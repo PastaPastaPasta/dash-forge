@@ -141,6 +141,11 @@ describe('org write guard', () => {
       expect(openLogin).toHaveBeenCalledWith('wallet-replace')
       expect(document.querySelector('[role="dialog"]')).toBeNull()
       openLogin.mockClear()
+      auth.value = { ...auth.value, groupKey: null }
+      render(<RequestCard view={v} request={v.requests[0]!} />)
+      act(() => (host.querySelector('[data-testid="org-sign"]') as HTMLButtonElement).click())
+      expect(openLogin).toHaveBeenCalledWith('wallet-replace')
+      openLogin.mockClear()
       auth.value = { ...auth.value, groupKey: true }
       render(<RequestCard view={v} request={v.requests[0]!} />)
       act(() => (host.querySelector('[data-testid="org-sign"]') as HTMLButtonElement).click())

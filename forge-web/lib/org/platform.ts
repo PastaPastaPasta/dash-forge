@@ -68,7 +68,7 @@ function decodePayload(fmt: number, payload: Uint8Array): unknown {
 const INFLATE_STEP = 256
 
 /** The one deflate stream `payload` holds, stopped as soon as its output passes {@link MAX_PAYLOAD}; throws when cut short. */
-function inflateBounded(payload: Uint8Array): Uint8Array {
+export function inflateBounded(payload: Uint8Array): Uint8Array {
   const chunks: Uint8Array[] = []
   let total = 0
   const inflate = new Inflate((chunk) => {

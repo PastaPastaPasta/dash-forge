@@ -53,12 +53,12 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
   const submit = async (build: (sdk: EvoSDK) => Promise<CreateRequestInput | null>, intent?: string): Promise<boolean> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
     if (record === null || forge === null) throw new Error('connect the organization first')
-    if (!guard(newRequestCost(1, needsMember), 'ask the co-signers') || signer === null) {
-      throw new Error('Sign in to Forge first: requests are posted with your own identity.')
-    }
     const sdk = await ensureSdk(DEFAULT_NETWORK)
     const input = await build(sdk)
     if (input === null) return false
+    if (!guard(newRequestCost(input.specs.length, needsMember), 'ask the co-signers') || signer === null) {
+      throw new Error('Sign in to Forge first: requests are posted with your own identity.')
+    }
     const u = await unlock(record)
     const id = await createRequest(sdk, record, u, input, { network: DEFAULT_NETWORK, forge, auth: signer, ...(intent ? { intent } : {}) })
     refreshOrgs()
