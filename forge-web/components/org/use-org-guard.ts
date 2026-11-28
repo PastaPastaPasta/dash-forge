@@ -21,7 +21,7 @@ export function useOrgWriteGuard(): (need: CostPreview, action: string) => boole
   return useCallback(
     (need, action) => {
       if (!guard.check(need, orgWriteScope(NETWORKS[DEFAULT_NETWORK].v2), action)) return false
-      if (groupKey !== false) return true
+      if (groupKey === true) return true
       openLogin(unlockScope === 'signing' ? 'unlock' : 'wallet-replace')
       return false
     },

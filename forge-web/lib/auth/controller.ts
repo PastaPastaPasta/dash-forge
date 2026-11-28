@@ -760,6 +760,11 @@ export class AuthController {
         if (!forge) throw new KeyNotUsableError(new NotDeployedError(NETWORKS[this.network]).message)
         extra = await this.verifyScopes(identity, secret, match.keyId, forge)
         if (origin !== null) extra = { ...extra, origin }
+      } else {
+        const forge = NETWORKS[this.network].v2
+        const key = identity.publicKeys.find((k) => k.keyId === match.keyId)
+        const scope = forge && key ? keyScope(key, forge) : null
+        extra = { groupKey: scope !== null && coversGroup(scope) }
       }
       // Held to be disabled later: listed while still live on the identity.
       const heldOnly = (secret.extra ?? [])

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { base58Encode } from '../auth/base58'
 import { participantKeys, seedFromMnemonic } from './derive'
 import { envelopeId, sealEnvelope, type Envelope } from './envelope'
-import { FMT_DEFLATE, FMT_JSON, PART_BYTES, encodeMessage, memberIdentities, mergeLogs, openShare, reassemble, sealShare, signMemberProof, verifyMemberProof, type MemberRow, type MessageRow } from './platform'
+import { FMT_DEFLATE, FMT_JSON, MAX_PAYLOAD, PART_BYTES, encodeMessage, inflateBounded, memberIdentities, mergeLogs, openShare, reassemble, sealShare, signMemberProof, verifyMemberProof, type MemberRow, type MessageRow } from './platform'
 import { deflateSync } from 'fflate'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { parseDeclaredOrg } from './gate'
@@ -62,11 +62,25 @@ describe('orgMessage parts', () => {
     expect(reassemble([{ id: 'x', ownerId: OWNER, createdAt: 1, digest, part: 0, parts: 1, fmt: FMT_JSON, body: text }], V.room)).toEqual([])
   })
 
-  it('stops inflating a deflate bomb at the payload limit', () => {
+  it('reads a valid envelope that inflates to just under the payload limit', () => {
+    const near = sealEnvelope(keys[0]!, V.room, 'proposal', { blob: 'ab'.repeat(130_000) })
+    const parts = rows(near)
+    expect(parts[0]!.fmt).toBe(FMT_DEFLATE)
+    expect(inflateBounded(Uint8Array.from(parts.flatMap((r) => [...r.body]))).length).toBeGreaterThan(MAX_PAYLOAD - 8192)
+    expect(reassemble(parts, V.room).map((c) => c.envelope)).toEqual([near])
+  })
+
+  it('inflates up to the payload limit and not a byte more', () => {
+    expect(inflateBounded(deflateSync(new Uint8Array(MAX_PAYLOAD), { level: 9 })).length).toBe(MAX_PAYLOAD)
+    expect(() => inflateBounded(deflateSync(new Uint8Array(MAX_PAYLOAD + 1), { level: 9 }))).toThrow('message too large')
+  })
+
+  it('stops a deflate bomb at the limit, before reading the rest of it', () => {
     const bomb = deflateSync(new Uint8Array(4 * 1024 * 1024), { level: 9 })
-    const digest = sha256(bomb)
+    const corrupt = Uint8Array.from(bomb, (b, i) => (i >= bomb.length / 2 ? 0xff : b))
+    expect(() => inflateBounded(corrupt)).toThrow('message too large')
     expect(bomb.length).toBeLessThan(PART_BYTES)
-    expect(reassemble([{ id: 'b', ownerId: OWNER, createdAt: 1, digest, part: 0, parts: 1, fmt: FMT_DEFLATE, body: bomb }], V.room)).toEqual([])
+    expect(reassemble([{ id: 'b', ownerId: OWNER, createdAt: 1, digest: sha256(bomb), part: 0, parts: 1, fmt: FMT_DEFLATE, body: bomb }], V.room)).toEqual([])
   })
 
   it('reads no network from a declared link with a malformed escape', () => {

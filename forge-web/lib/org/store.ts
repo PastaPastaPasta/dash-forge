@@ -73,14 +73,17 @@ export function connectedOrgs(network: string): readonly OrgRecord[] {
   return read(network)
 }
 
-export function connectedOrg(network: string, orgId: string): OrgRecord | null {
-  return read(network).find((r) => r.orgId === orgId) ?? null
+/** Whether stored `r` is `record`'s identity's record for the organization (or an older one for the same member key). */
+const sameRecord = (record: OrgRecord) => (r: OrgRecord): boolean => r.orgId === record.orgId && (r.identityId === record.identityId || (r.identityId === undefined && r.authPub === record.authPub))
+
+/** The stored record {@link saveOrg} would replace with `record`, as it is now. */
+export function storedOrg(record: OrgRecord): OrgRecord | null {
+  return read(record.network).find(sameRecord(record)) ?? null
 }
 
 /** Remembers `record`, replacing this identity's record for the organization (and an older one for the same member key). */
 export function saveOrg(record: OrgRecord): void {
-  const replaces = (r: OrgRecord): boolean => r.orgId === record.orgId && (r.identityId === record.identityId || (r.identityId === undefined && r.authPub === record.authPub))
-  write(record.network, [...read(record.network).filter((r) => !replaces(r)), record])
+  write(record.network, [...read(record.network).filter((r) => !sameRecord(record)(r)), record])
 }
 
 export function forgetOrg(network: string, orgId: string): void {
