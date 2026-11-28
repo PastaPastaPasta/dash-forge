@@ -6,13 +6,12 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
-import { useWriteGuard } from '@/hooks/use-write-guard'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { declaresRoster, publishRequest } from '@/lib/org/actions'
 import { orgNetworkName } from '@/lib/org/gate'
-import { orgWriteScope } from '@/lib/org/transport'
 import { orgPortFor, type OrgView } from '@/lib/org/service'
 import { readProfile } from '@/lib/repo/profile'
+import { useOrgWriteGuard } from './use-org-guard'
 import { useOrgRequester } from './use-org-requester'
 
 const writesOrgOrProfile = (r: OrgView['requests'][number]): boolean => r.proposals.some((p) => p.decoded?.documentType === 'org' || p.decoded?.documentType === 'profile')
@@ -23,7 +22,7 @@ const writesOrgOrProfile = (r: OrgView['requests'][number]): boolean => r.propos
  */
 export function PublishOrg({ view }: { view: OrgView }): JSX.Element | null {
   const { sdk, ready } = useSdk()
-  const guard = useWriteGuard()
+  const guard = useOrgWriteGuard()
   const org = useOrgRequester(view.record.orgId)
   const [confirming, setConfirming] = useState(false)
   const [published, setPublished] = useState(false)
@@ -44,7 +43,7 @@ export function PublishOrg({ view }: { view: OrgView }): JSX.Element | null {
       <Button
         variant="primary"
         onClick={() => {
-          if (guard.check(org.cost(2), orgWriteScope(forge), 'publish the organization')) setConfirming(true)
+          if (guard(org.cost(2), 'publish the organization')) setConfirming(true)
         }}
         data-testid="org-publish-start"
       >
