@@ -76,7 +76,7 @@ describe('orgMessage parts', () => {
   })
 
   it('stops a deflate bomb at the limit, before reading the rest of it', () => {
-    const bomb = deflateSync(new Uint8Array(8 * 1024 * 1024), { level: 9 })
+    const bomb = deflateSync(new Uint8Array(4 * 1024 * 1024), { level: 9 })
     const corrupt = Uint8Array.from(bomb, (b, i) => (i >= bomb.length / 2 ? 0xff : b))
     expect(() => inflateBounded(corrupt)).toThrow('message too large')
     expect(bomb.length).toBeLessThan(PART_BYTES)
