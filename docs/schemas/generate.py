@@ -748,6 +748,7 @@ cmd('org list', 'The organizations connected on this computer or found through t
                  'via': D('The Forge identity whose orgMember found it (only that identity sees it); absent for one connected here.', S)},
                 ['network', 'orgId', 'room', 'relay', 'authPub', 'label', 'threshold', 'members'])),
     'connectAgain': D('Organizations the signed-in identity is bound to whose current key no longer includes its member key.', SA),
+    'problems': D('What could not be read while looking for the signed-in identity\'s organizations on Platform.', SA),
 }, ['network', 'orgs'])
 cmd('org requests', 'Every request in the connected organizations.', {
     'requests': A(O(ORG_REQUEST, ORG_REQUEST_REQ)),

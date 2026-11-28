@@ -89,6 +89,13 @@
         "type": "string"
       },
       "description": "Organizations the signed-in identity is bound to whose current key no longer includes its member key."
+    },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What could not be read while looking for the signed-in identity's organizations on Platform."
     }
   },
   "required": [
