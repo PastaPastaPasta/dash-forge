@@ -129,6 +129,7 @@ pub async fn connect(
                 })
                 .collect(),
             dismissed: Vec::new(),
+            via: None,
         };
         let mut org = Org::load(client, org_contract, record.clone(), messages.clone()).await?;
         org.ensure_member(client, engine, seed, keys).await?;
@@ -201,11 +202,11 @@ pub async fn discover(
     let contract = client.fetch_contract(org_contract).await?;
     let identity = client.fetch_identity(&m.org_id).await?;
     let network = client.network().key();
-    let named = first_name(client, &m.org_id).await;
     if let Some(r) = read_roster(client, &contract, &identity).await? {
-        if r.room != m.room || !r.members.contains(&m.auth_pub) {
+        if !r.members.contains(&m.auth_pub) {
             return Ok(None);
         }
+        let named = first_name(client, &m.org_id).await;
         let relay = r
             .relay
             .clone()
@@ -243,9 +244,11 @@ pub async fn discover(
                 })
                 .collect(),
             dismissed: Vec::new(),
+            via: None,
         };
         return Ok(Some((record, ceremony)));
     }
+    let named = first_name(client, &m.org_id).await;
     let messages = ceremony_from_relay(super::DEFAULT_RELAY, &m.room).await?;
     let state = reduce(&messages, Some(&m.room));
     let found = signing_ceremonies(&state).into_iter().find(|c| {
@@ -277,6 +280,7 @@ pub async fn discover(
                 })
                 .collect(),
             dismissed: Vec::new(),
+            via: None,
         };
         (record, messages.clone())
     }))

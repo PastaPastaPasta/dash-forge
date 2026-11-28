@@ -188,19 +188,31 @@ fn save_all_to(path: &Path, list: &[OrgRecord]) -> Result<()> {
 
 /// The organizations connected on this computer for `ctx`'s network.
 pub fn connected(ctx: &Ctx) -> Vec<OrgRecord> {
-    let network = ctx.network_label();
-    store_path()
+    let all = store_path()
         .and_then(|p| load_all_from(&p))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    visible(all, &ctx.network_label(), ctx.identity_id_hint().as_deref())
+}
+
+/// The records `me` sees on `network`: those connected here, and those found through `me`; one
+/// per organization, a connected one first.
+fn visible(all: Vec<OrgRecord>, network: &str, me: Option<&str>) -> Vec<OrgRecord> {
+    let mut out: Vec<OrgRecord> = all
         .into_iter()
-        .filter(|r| r.network == network)
-        .collect()
+        .filter(|r| r.network == network && (r.via.is_none() || r.via.as_deref() == me))
+        .collect();
+    out.sort_by_key(|r| r.via.is_some());
+    let mut seen = std::collections::BTreeSet::new();
+    out.retain(|r| seen.insert(r.org_id.clone()));
+    out
 }
 
 fn remember(record: &OrgRecord) -> Result<()> {
     let path = store_path()?;
     let mut all = load_all_from(&path)?;
-    all.retain(|r| !(r.network == record.network && r.org_id == record.org_id));
+    all.retain(|r| {
+        !(r.network == record.network && r.org_id == record.org_id && r.via == record.via)
+    });
     all.push(record.clone());
     save_all_to(&path, &all)
 }
@@ -268,7 +280,8 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient) -> (Vec<OrgRecord>, Vec<S
         if orgs.iter().any(|r| r.org_id == m.org_id) {
             continue;
         }
-        let (record, ceremony) = match core_org::session::discover(client, &contract, &m).await {
+        let (mut record, ceremony) = match core_org::session::discover(client, &contract, &m).await
+        {
             Ok(Some(found)) => found,
             Ok(None) => {
                 if !found_any(&orgs, &stale, &m.org_id) {
@@ -279,6 +292,7 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient) -> (Vec<OrgRecord>, Vec<S
             Err(_) => continue,
         };
         stale.retain(|o| *o != record.org_id);
+        record.via = Some(me.clone());
         if !ceremony.is_empty() {
             if let Ok(dir) = crate::config::config_dir() {
                 let _ = save_ceremony_in(&dir, &record, &ceremony);
@@ -322,10 +336,14 @@ impl Member {
     }
 }
 
+/// The organization `which` names: its id, or a label only one organization has.
 fn pick<'a>(orgs: &'a [OrgRecord], which: &str) -> Option<&'a OrgRecord> {
-    orgs.iter()
-        .find(|r| r.org_id == which)
-        .or_else(|| orgs.iter().find(|r| r.label.eq_ignore_ascii_case(which)))
+    if let Some(r) = orgs.iter().find(|r| r.org_id == which) {
+        return Some(r);
+    }
+    let mut named = orgs.iter().filter(|r| r.label.eq_ignore_ascii_case(which));
+    let first = named.next()?;
+    named.next().is_none().then_some(first)
 }
 
 // --- the phrase ------------------------------------------------------------------------------
@@ -1294,7 +1312,7 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
         return None;
     }
     let local = connected(ctx);
-    if local.is_empty() && ctx.identity_id_hint().is_none() {
+    if local.is_empty() && (ctx.identity_id_hint().is_none() || org_contract(ctx).is_err()) {
         return None;
     }
     let client = tokio::time::timeout(std::time::Duration::from_secs(8), ctx.connect())
@@ -1335,6 +1353,7 @@ mod tests {
             threshold: 2,
             members: Vec::new(),
             dismissed: Vec::new(),
+            via: None,
         }
     }
 
@@ -1367,8 +1386,37 @@ mod tests {
         assert!(!text.to_lowercase().contains("phrase"));
         let back = load_all_from(&path).unwrap();
         assert_eq!(back.len(), 2);
-        assert_eq!(pick(&back, "ACME"), Some(&a));
-        assert_eq!(pick(&back, "A"), Some(&a));
-        assert_eq!(pick(&back, "nope"), None);
+        let testnet = visible(back, "testnet", None);
+        assert_eq!(pick(&testnet, "ACME"), Some(&a));
+        assert_eq!(pick(&testnet, "A"), Some(&a));
+        assert_eq!(pick(&testnet, "nope"), None);
+    }
+
+    #[test]
+    fn found_organizations_stay_with_their_identity_and_labels_must_be_unique() {
+        let mine = OrgRecord {
+            via: Some("ME".into()),
+            ..record("testnet", "A", "acme")
+        };
+        let theirs = OrgRecord {
+            via: Some("OTHER".into()),
+            ..record("testnet", "B", "beta")
+        };
+        let connected = record("testnet", "A", "acme");
+        let all = vec![mine.clone(), theirs, connected.clone()];
+        assert_eq!(visible(all.clone(), "testnet", Some("ME")), vec![connected]);
+        assert_eq!(
+            visible(vec![mine.clone()], "testnet", Some("ME")),
+            vec![mine.clone()]
+        );
+        assert!(visible(all, "testnet", None)
+            .iter()
+            .all(|r| r.org_id == "A"));
+        let twins = vec![
+            record("testnet", "A", "acme"),
+            record("testnet", "B", "ACME"),
+        ];
+        assert_eq!(pick(&twins, "acme"), None);
+        assert_eq!(pick(&twins, "B").map(|r| r.org_id.as_str()), Some("B"));
     }
 }

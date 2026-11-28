@@ -65,6 +65,10 @@
               "type": "string"
             },
             "description": "Requests dismissed on this computer."
+          },
+          "via": {
+            "type": "string",
+            "description": "The Forge identity whose orgMember found it (only that identity sees it); absent for one connected here."
           }
         },
         "required": [

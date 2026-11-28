@@ -744,7 +744,8 @@ cmd('org connect', 'An organization connected on this computer.', {
 cmd('org list', 'The organizations connected on this computer or found through the signed-in identity\'s orgMember documents, for the network (public values only).', {
     'network': S,
     'orgs': A(O({'network': S, 'orgId': S, 'room': S, 'relay': S, 'authPub': S, 'label': S, 'threshold': I,
-                 'members': A(ORG_MEMBER), 'dismissed': D('Requests dismissed on this computer.', SA)},
+                 'members': A(ORG_MEMBER), 'dismissed': D('Requests dismissed on this computer.', SA),
+                 'via': D('The Forge identity whose orgMember found it (only that identity sees it); absent for one connected here.', S)},
                 ['network', 'orgId', 'room', 'relay', 'authPub', 'label', 'threshold', 'members'])),
     'connectAgain': D('Organizations the signed-in identity is bound to whose current key no longer includes its member key.', SA),
 }, ['network', 'orgs'])
