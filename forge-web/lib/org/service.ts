@@ -44,7 +44,7 @@ import {
 import { memberIndex, rosterCeremony, rosterFromDoc, rosterFromIdentity, shareMatches, type Roster } from './roster'
 import { reduce, requirementKey, type ProposalBody, type RoomState } from './state'
 import { cacheCeremony, cachedCeremony, saveOrg, type OrgMember, type OrgRecord, type Unlocked } from './store'
-import { buildUnsigned, decodeUnsigned, derivedFor, intentFor, nonceProblem, reviewDecoded, signedTransition, type DecodedTransition, type ReviewContext, type WriteSpec } from './transition'
+import { buildUnsigned, decodeUnsigned, derivedFor, intentFor, nonceProblem, protectedProfileProblem, reviewDecoded, signedTransition, type DecodedTransition, type ReviewContext, type WriteSpec } from './transition'
 import { OrgUnavailableError, orgContractOf, platformOrgPort, type OrgPort } from './transport'
 import { assert, hex, unhex } from './util'
 import { memberChangeProblem } from './actions'
@@ -227,17 +227,24 @@ async function loadRoster(sdk: EvoSDK, port: OrgPort, record: OrgRecord): Promis
     const named = c?.status === 'complete' ? { label: c.config.label, names: fromDoc.members.map((a) => c.config.participants.find((p) => p.authPub === a)?.name ?? '') } : {}
     return { ...fromDoc, ...named }
   }
-  if (state === null) {
-    let messages = cachedCeremony(record.network, record.orgId)
-    if (messages === null) {
-      messages = ceremonyOnly((await pullRoom(record.relay, record.room)).messages)
-      cacheCeremony(record.network, record.orgId, messages)
-    }
-    state = reduce(messages, { room: record.room })
+  const resolves = async (candidate: RoomState): Promise<OrgIdentity | null> => {
+    const found = await findOrgIdentity(sdk, candidate)
+    return found?.orgId === record.orgId ? found : null
   }
-  ceremonyStates.set(record.orgId, state)
-  const found = await findOrgIdentity(sdk, state)
-  if (found === null || found.orgId !== record.orgId) throw new Error("This group's keys no longer control the organization's identity. Reconnect it from its invite.")
+  const kept = state ?? (() => {
+    const cached = cachedCeremony(record.network, record.orgId)
+    return cached ? reduce(cached, { room: record.room }) : null
+  })()
+  let found = kept ? await resolves(kept) : null
+  if (found && kept) ceremonyStates.set(record.orgId, kept)
+  if (!found) {
+    const messages = ceremonyOnly((await pullRoom(record.relay, record.room)).messages)
+    const fresh = reduce(messages, { room: record.room })
+    found = await resolves(fresh)
+    if (!found) throw new Error("This group's keys no longer control the organization's identity. Reconnect it from its invite.")
+    cacheCeremony(record.network, record.orgId, messages)
+    ceremonyStates.set(record.orgId, fresh)
+  }
   return rosterFromIdentity(found, record.relay)
 }
 
@@ -270,7 +277,7 @@ export interface ProposalView {
   /** A create reported done whose document is no longer on Platform. */
   readonly gone: boolean
   readonly nonceUnread: boolean
-  /** It can never land, so it holds no nonce (§9). */
+  /** It can never land, so it holds no nonce unless a member claimed it (§9, §11.6). */
   readonly superseded: boolean
 }
 
@@ -336,6 +343,16 @@ async function storedDoc(sdk: EvoSDK, contractId: string, type: string, id: stri
   return doc ? { revision: doc.revision ?? 1n, data: doc.toObject() } : null
 }
 
+/** A profile write's problem with the properties it must leave alone, checked against the document a replace changes (dg's `stored_target`). */
+async function profileProblems(sdk: EvoSDK, d: DecodedTransition): Promise<string[]> {
+  if (d.documentType !== 'profile') return []
+  const stored = d.action === 'create' ? null : await storedDoc(sdk, d.contractId, d.documentType, d.documentId)
+  const problem = protectedProfileProblem(d, stored?.data ?? null)
+  return problem === null ? [] : [problem]
+}
+
+const PROFILE_UNREAD = 'its profile could not be read to check what it changes; try again'
+
 const landedParts = new Set<string>()
 const doneSentences = new Map<string, string>()
 
@@ -392,11 +409,21 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
       visible.set(p.id, d === null ? { landed: false, superseded: false, absent: false } : await writtenOnChain(sdk, p.id, d, current !== undefined && isNonceSpent(current, d.nonce), p.status === 'executed'))
     }),
   )
+  const reviews = new Map(
+    await Promise.all(
+      parts.map(async ({ p, d }) => {
+        if (d === null) return [p.id, null] as const
+        const found = reviewDecoded(d, p.body, ctx)
+        if (found.length > 0 || visible.get(p.id)?.landed === true) return [p.id, found] as const
+        return [p.id, [...found, ...(await profileProblems(sdk, d).catch(() => [PROFILE_UNREAD]))]] as const
+      }),
+    ),
+  )
+  const ownSlot = (d: DecodedTransition): string => `${d.ownerId}:${d.contractId}:${d.nonce}`
   const landedBy = new Map<string, { readonly request: string; readonly signable: string }[]>()
   for (const { r, p, d } of parts) {
     if (!d || visible.get(p.id)?.landed !== true) continue
-    const slot = `${d.contractId}:${d.nonce}`
-    landedBy.set(slot, [...(landedBy.get(slot) ?? []), { request: r.id, signable: d.signable }])
+    landedBy.set(ownSlot(d), [...(landedBy.get(ownSlot(d)) ?? []), { request: r.id, signable: d.signable }])
   }
   const facts = new Map<string, ProposalFacts>()
   for (const { r, p, i, d } of parts) {
@@ -409,11 +436,11 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     const spent = d !== null && current !== undefined && isNonceSpent(current, d.nonce)
     const seen = visible.get(p.id)
     const nonceUnread = d !== null && current === undefined
-    const takenByOther = slot !== null && d !== null && (landedBy.get(slot) ?? []).some((x) => x.request !== r.id && x.signable !== d.signable)
+    const takenByOther = d !== null && (landedBy.get(ownSlot(d)) ?? []).some((x) => x.request !== r.id && x.signable !== d.signable)
     const onChain = seen?.landed === true && !takenByOther
     const gone = d !== null && goneCreate(d.action, p.status === 'executed', spent, seen?.absent, takenByOther)
     const superseded = seen?.superseded === true
-    const problems = d === null ? ['its transition cannot be read'] : [...reviewDecoded(d, p.body, ctx), ...(reused ? ['it uses the same nonce as another part of this request'] : [])]
+    const problems = d === null ? ['its transition cannot be read'] : [...(reviews.get(p.id) ?? []), ...(reused ? ['it uses the same nonce as another part of this request'] : [])]
     facts.set(p.id, { reviewProblems: problems, nonceProblem: d && current !== undefined && !spent ? nonceProblem(d, current) : null, nonceUnread, nonce: d?.nonce ?? null, contractId: d?.contractId ?? null, spent: spent || takenByOther, onChain, gone, superseded })
   }
   await resolveMemberNames(sdk, members, opts.network)
@@ -519,16 +546,17 @@ export function requestLink(orgId: string, id: string): string {
  * that the room accepted and that writes as the organization, whatever its request's status (a
  * landed nonce is at or below the tip, below anything handed out; a later part of an overtaken
  * request keeps its nonce until the tip passes it). A request still collecting that enough
- * members declined, without approving, holds none. dg holds by the same rule (`Org::open_nonces`).
+ * members declined, without approving, holds none, and so does a part that can never land, unless a
+ * member claimed it. dg holds by the same rule (`Org::held_nonces`).
  */
-function openNonces(view: OrgView): Map<string, Set<bigint>> {
+export function openNonces(view: OrgView): Map<string, Set<bigint>> {
   const held = new Map<string, Set<bigint>>()
   const members = new Set(view.roster.members)
   for (const r of view.requests) {
     if (declinedOut(r.request, members, view.roster.threshold)) continue
     for (const [i, p] of r.request.proposals.entries()) {
       const d = r.proposals[i]?.decoded
-      if (!d || p.status === 'invalid' || r.proposals[i]?.superseded || !members.has(p.from) || d.ownerId !== view.record.orgId) continue
+      if (!d || p.status === 'invalid' || (r.proposals[i]?.superseded && p.status !== 'executed') || !members.has(p.from) || d.ownerId !== view.record.orgId) continue
       const set = held.get(d.contractId) ?? new Set<bigint>()
       set.add(d.nonce)
       held.set(d.contractId, set)
@@ -682,7 +710,7 @@ export async function createRequest(sdk: EvoSDK, record: OrgRecord, unlocked: Un
       note: makeNote({ group, seq, of: input.specs.length, title: input.title }),
     }
     const decoded = await decodeUnsigned(built.unsigned)
-    const problems = [...reviewDecoded(decoded, body, ctx), nonceProblem(decoded, current(decoded.contractId) ?? 0n)].filter((p): p is string => typeof p === 'string')
+    const problems = [...reviewDecoded(decoded, body, ctx), nonceProblem(decoded, current(decoded.contractId) ?? 0n), ...(await profileProblems(sdk, decoded))].filter((p): p is string => typeof p === 'string')
     if (problems.length > 0) throw new Error(`this request would not pass review: ${problems.join('; ')}`)
     const proposal = propose(unlocked.keys, roster.room, body)
     envelopes.push(proposal, approveEnvelope(view, unlocked, mine, envelopeId(proposal), body))

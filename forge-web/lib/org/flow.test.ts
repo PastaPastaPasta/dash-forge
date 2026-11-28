@@ -8,8 +8,10 @@ import { publicKeyHash } from '../auth/identity-lookup'
 import { DEPLOYMENTS, forgeV2Ids, type ForgeIds } from '../deployments'
 import { membershipData } from '../repo/writes'
 import type { RepoRef } from '../repo/contract'
+import { contractOf } from '../repo/source'
 import { verify } from './bls'
-import { approveEnvelope, connect, createRequest, myShare, declineRequest, finishRequest, freeNonces, loadOrg, resetOrgCaches, signRequest, verifyInvite, type ConnectCandidate } from './service'
+import { buildUnsigned } from './transition'
+import { approveEnvelope, connect, createRequest, myShare, declineRequest, finishRequest, freeNonces, loadOrg, openNonces, resetOrgCaches, signRequest, verifyInvite, type ConnectCandidate } from './service'
 import { fakeOrgPort, type FakeOrgPort } from './fake-port'
 import { encodeMessage } from './platform'
 import { rosterFields, rosterFromIdentity } from './roster'
@@ -44,7 +46,9 @@ let latest = 0
 
 const orgIdentity = { id: { toBase58: () => ORG }, publicKeys: [{ keyId: 2, keyTypeNumber: 1, purposeNumber: 0, securityLevelNumber: 2, data: GROUP_KEY }] }
 let relayUp = true
+let relayShows = Infinity
 let nonceDown = false
+let unreadable: string | null = null
 
 const sdk = {
   version: () => latest,
@@ -58,6 +62,7 @@ const sdk = {
   },
   documents: {
     get: async (_c: string, _t: string, id: string) => {
+      if (id === unreadable) throw new Error('DAPI unavailable')
       const doc = stored.get(id)
       return doc ? { revision: doc.revision, toObject: () => doc.data } : undefined
     },
@@ -103,13 +108,15 @@ beforeAll(async () => {
     expect(u.pathname).toBe(`/v1/rooms/${V.room}/messages`)
     expect(init?.method ?? 'GET').toBe('GET')
     const after = Number(u.searchParams.get('after') ?? 0)
-    return new Response(JSON.stringify({ messages: room.slice(after), next: room.length, more: false }), { status: 200 })
+    const shown = room.slice(0, relayShows)
+    return new Response(JSON.stringify({ messages: shown.slice(after), next: shown.length, more: false }), { status: 200 })
   })
 })
 afterAll(() => vi.unstubAllGlobals())
 beforeEach(() => {
   port = fakeOrgPort()
   relayUp = true
+  relayShows = Infinity
   resetOrgCaches()
 })
 
@@ -210,6 +217,23 @@ describe('organization requests on Platform', () => {
     expect(after.requests.find((r) => r.request.id === id)!.status).toBe('done')
   })
 
+  it("another identity's write at the same contract nonce does not make the organization's done request read expired", async () => {
+    const r1 = await connected(0)
+    const r2 = await connected(1)
+    const id = await createRequest(sdk, r1, people[0]!, { title: 'c2', specs: [writer(32)] }, opts(0))
+    const v2 = await loadOrg(sdk, r2, readOpts())
+    expect((await signRequest(sdk, v2, v2.requests.find((r) => r.request.id === id)!, people[1]!, opts(1)))?.status).toBe('done')
+    const done = v2.requests.find((r) => r.request.id === id)!
+    const foreign = await buildUnsigned(writer(33), { ownerId: ALICE, keyId: 2, nonce: done.proposals[0]!.decoded!.nonce, platformVersion: latest })
+    stored.set(foreign.documentId, { revision: 1n, data: { ...writer(33).data } })
+    const body = { ...done.request.proposals[0]!.body, unsigned: foreign.unsigned, signable: foreign.signable, note: undefined }
+    await port.writeMessage(people[1]!.auth, ORG, encodeMessage(sealEnvelope(people[1]!.keys, V.room, 'proposal', body as unknown as Record<string, unknown>)))
+    const after = await loadOrg(sdk, r1, readOpts())
+    expect(after.requests.some((r) => r.proposals.some((q) => q.decoded?.ownerId === ALICE))).toBe(true)
+    expect(after.requests.find((r) => r.request.id === id)!.status).toBe('done')
+    stored.delete(foreign.documentId)
+  })
+
   it('a new request waits while some member logs are unreadable, so it never takes a nonce they hold', async () => {
     const r1 = await connected(0)
     await connected(1)
@@ -281,6 +305,16 @@ describe('organization requests on Platform', () => {
     }
   })
 
+  it('a half-finished ceremony from the relay is not kept: the next load asks the relay again', async () => {
+    const r1 = await connected(0)
+    resetOrgCaches()
+    relayShows = 5
+    await expect(loadOrg(sdk, r1, readOpts())).rejects.toThrow(/no longer control/)
+    relayShows = Infinity
+    const view = await loadOrg(sdk, r1, readOpts())
+    expect(view.roster.cid).toBeTruthy()
+  })
+
   it('a decline is recorded and does not block', async () => {
     stored.set(ALICE, { revision: 1n, data: membershipData(REPO, ALICE, { role: 1 }) })
     const r1 = await connected(0)
@@ -313,6 +347,54 @@ describe('organization requests on Platform', () => {
     expect(freeNonces(['c'], () => 33n | (1n << 40n), held)).toEqual([35n])
     const full = new Map([['c', new Set(Array.from({ length: 24 }, (_, i) => 11n + BigInt(i)))]])
     expect(() => freeNonces(['c'], () => 10n, full)).toThrow(/hold every nonce/)
+  })
+
+  it('a part that can never land frees its nonce unless a member claimed it', () => {
+    const part = (nonce: bigint, status: string, superseded: boolean) => ({
+      request: { proposals: [{ id: `p${nonce}`, status, from: 'm1', approvals: {}, rejections: {} }] },
+      proposals: [{ decoded: { contractId: 'c', nonce, ownerId: 'org' }, superseded }],
+    })
+    const view = {
+      record: { orgId: 'org' },
+      roster: { members: ['m1', 'm2', 'm3'], threshold: 2 },
+      requests: [part(11n, 'ready', true), part(12n, 'executed', true), part(13n, 'ready', false)],
+    } as unknown as Parameters<typeof openNonces>[0]
+    expect([...(openNonces(view).get('c') ?? [])].sort()).toEqual([12n, 13n])
+  })
+
+  it("an organization's roster write must match its key ceremony exactly", async () => {
+    const r1 = await connected(0)
+    const fields = rosterFields(rosterFromIdentity((await verifyInvite(sdk, V.room, 'testnet')).identity, RELAY))
+    const ask = (data: Record<string, unknown>) => createRequest(sdk, r1, people[0]!, { title: 'roster', specs: [{ action: 'create', contractId: forge.org!, documentType: 'org', data }] }, opts(0))
+    const reordered = Uint8Array.from([...fields.pubShares.slice(48, 96), ...fields.pubShares.slice(0, 48), ...fields.pubShares.slice(96)])
+    await expect(ask({ ...fields, pubShares: reordered })).rejects.toThrow(/the roster does not match the organization's key ceremony \(public shares\)/)
+    await expect(ask({ ...fields, threshold: 3 })).rejects.toThrow(/\(threshold\)/)
+    const id = await ask({ ...fields })
+    expect((await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!.status).toBe('collecting')
+  })
+
+  it("an organization's profile write never sets or changes its signing keys or bot claim", async () => {
+    const r1 = await connected(0)
+    const contractId = contractOf(forge, 'profile')
+    const ask = (spec: Parameters<typeof createRequest>[3]['specs'][number]) => createRequest(sdk, r1, people[0]!, { title: 'profile', specs: [spec] }, opts(0))
+    await expect(ask({ action: 'create', contractId, documentType: 'profile', data: { displayName: 'Acme', pubkeys: ['ssh-ed25519 AAAA'] } })).rejects.toThrow(/changes the profile's pubkeys, which an organization's request never does/)
+    const documentId = base58Encode(new Uint8Array(32).fill(21))
+    const bot = (fill: number) => ({ operator: new Uint8Array(32).fill(fill) })
+    stored.set(documentId, { revision: 1n, data: { displayName: 'Acme', bot: bot(4) } })
+    const replace = (data: Record<string, unknown>) => ({ action: 'replace' as const, contractId, documentType: 'profile', documentId, revision: 1n, data })
+    await expect(ask(replace({ displayName: 'Acme Inc' }))).rejects.toThrow(/changes the profile's bot/)
+    await expect(ask(replace({ displayName: 'Acme Inc', bot: bot(5) }))).rejects.toThrow(/changes the profile's bot/)
+    const id = await ask(replace({ displayName: 'Acme Inc', bot: bot(4) }))
+    expect((await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!.status).toBe('collecting')
+    stored.set(documentId, { revision: 1n, data: { displayName: 'Acme', bot: bot(6) } })
+    const moved = (await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!
+    expect(moved.status).toBe('invalid')
+    expect(moved.proposals[0]!.problems.join()).toMatch(/changes the profile's bot/)
+    unreadable = documentId
+    const unread = (await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!
+    expect(unread.proposals[0]!.problems.join()).toMatch(/profile could not be read/)
+    unreadable = null
+    stored.delete(documentId)
   })
 
   it('a phrase that is not this record\'s member cannot create a request', async () => {
