@@ -91,6 +91,15 @@ pub enum OrgCommand {
         #[command(flatten)]
         phrase: PhraseArgs,
     },
+    /// Publish the organization on Platform: its roster (so members sign from Platform alone)
+    /// and the "N of M" link in its profile (other profile fields kept). A request the members
+    /// sign.
+    Publish {
+        /// The organization (its identity id or name).
+        org: String,
+        #[command(flatten)]
+        phrase: PhraseArgs,
+    },
     /// Hide a request on this computer (free; nothing is written). For a request Forge won't
     /// sign; decline a valid request you disagree with instead.
     Dismiss {
@@ -116,7 +125,19 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             phrase,
         } => connect(ctx, group, relay.as_deref(), phrase).await,
         OrgCommand::List => {
-            list(ctx);
+            let found = match ctx.connect().await {
+                Ok(c) => known_all(ctx, &c).await,
+                Err(e) => Known {
+                    orgs: connected(ctx),
+                    problems: vec![format!(
+                        "Couldn't check Platform for your organizations: {}",
+                        line(&e.to_string())
+                    )],
+                    ..Known::default()
+                },
+            };
+            found.note(ctx);
+            list(ctx, &found.orgs, &found.stale, &found.problems);
             Ok(())
         }
         OrgCommand::Requests { org } => requests(ctx, org.as_deref()).await,
@@ -128,6 +149,7 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             phrase,
         } => decline(ctx, request, reason.as_deref().unwrap_or(""), phrase).await,
         OrgCommand::Finish { request, phrase } => finish(ctx, request, phrase).await,
+        OrgCommand::Publish { org, phrase } => publish(ctx, org, phrase).await,
         OrgCommand::Dismiss { request } => dismiss(ctx, request).await,
         OrgCommand::Migrate { org, phrase } => migrate(ctx, org, phrase).await,
     }
@@ -173,19 +195,31 @@ fn save_all_to(path: &Path, list: &[OrgRecord]) -> Result<()> {
 
 /// The organizations connected on this computer for `ctx`'s network.
 pub fn connected(ctx: &Ctx) -> Vec<OrgRecord> {
-    let network = ctx.network_label();
-    store_path()
+    let all = store_path()
         .and_then(|p| load_all_from(&p))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    visible(all, &ctx.network_label(), ctx.identity_id_hint().as_deref())
+}
+
+/// The records `me` sees on `network`: those connected here, and those found through `me`; one
+/// per organization, a connected one first.
+fn visible(all: Vec<OrgRecord>, network: &str, me: Option<&str>) -> Vec<OrgRecord> {
+    let mut out: Vec<OrgRecord> = all
         .into_iter()
-        .filter(|r| r.network == network)
-        .collect()
+        .filter(|r| r.network == network && (r.via.is_none() || r.via.as_deref() == me))
+        .collect();
+    out.sort_by_key(|r| r.via.is_some());
+    let mut seen = std::collections::BTreeSet::new();
+    out.retain(|r| seen.insert(r.org_id.clone()));
+    out
 }
 
 fn remember(record: &OrgRecord) -> Result<()> {
     let path = store_path()?;
     let mut all = load_all_from(&path)?;
-    all.retain(|r| !(r.network == record.network && r.org_id == record.org_id));
+    all.retain(|r| {
+        !(r.network == record.network && r.org_id == record.org_id && r.via == record.via)
+    });
     all.push(record.clone());
     save_all_to(&path, &all)
 }
@@ -231,6 +265,120 @@ fn org_contract(ctx: &Ctx) -> Result<String> {
     })
 }
 
+/// The organizations connected here, and those the signed-in identity is bound to on Platform
+/// (its `orgMember` documents), which a fresh computer then remembers (§10.5 "Inbox by
+/// identity"). Signing still needs the phrase.
+async fn known(ctx: &Ctx, client: &PlatformClient) -> Vec<OrgRecord> {
+    let found = known_all(ctx, client).await;
+    found.note(ctx);
+    found.orgs
+}
+
+/// What looking for the organizations found: the records, the organizations whose current key
+/// no longer includes the identity's member key (connect again), and what could not be read.
+#[derive(Debug, Default, PartialEq)]
+struct Known {
+    orgs: Vec<OrgRecord>,
+    stale: Vec<String>,
+    problems: Vec<String>,
+}
+
+impl Known {
+    /// Say what could not be read, one line each (on stderr, so JSON output stays whole).
+    fn note(&self, ctx: &Ctx) {
+        if !ctx.json {
+            for p in &self.problems {
+                eprintln!("{}", line(p));
+            }
+        }
+    }
+}
+
+/// What one membership gave.
+#[derive(Debug)]
+enum Found {
+    Record(OrgRecord),
+    NotInKey,
+    Failed(String),
+}
+
+/// Add what the identity `me`'s memberships gave to the `local` records: a connected record wins,
+/// a found one is `me`'s.
+fn merge_found(local: Vec<OrgRecord>, me: &str, found: Vec<(String, Found)>) -> Known {
+    let mut out = Known {
+        orgs: local,
+        ..Known::default()
+    };
+    for (org_id, f) in found {
+        if out.orgs.iter().any(|r| r.org_id == org_id) {
+            continue;
+        }
+        match f {
+            Found::Record(mut r) => {
+                r.via = Some(me.to_string());
+                out.stale.retain(|o| *o != org_id);
+                out.orgs.push(r);
+            }
+            Found::NotInKey => {
+                if !out.stale.contains(&org_id) {
+                    out.stale.push(org_id);
+                }
+            }
+            Found::Failed(e) => out.problems.push(format!(
+                "Couldn't read the organization {org_id} on Platform: {e}"
+            )),
+        }
+    }
+    out
+}
+
+async fn known_all(ctx: &Ctx, client: &PlatformClient) -> Known {
+    let local = connected(ctx);
+    let (Some(me), Ok(contract)) = (ctx.identity_id_hint(), org_contract(ctx)) else {
+        return Known {
+            orgs: local,
+            ..Known::default()
+        };
+    };
+    let memberships = match core_org::session::memberships(client, &contract, &me).await {
+        Ok(m) => m,
+        Err(e) => {
+            return Known {
+                orgs: local,
+                problems: vec![format!(
+                    "Couldn't check Platform for your organizations: {e}"
+                )],
+                ..Known::default()
+            }
+        }
+    };
+    let mut found = Vec::new();
+    for m in memberships {
+        if local.iter().any(|r| r.org_id == m.org_id) {
+            continue;
+        }
+        let outcome = match core_org::session::discover(client, &contract, &m).await {
+            Ok(Some((record, ceremony))) => {
+                if !ceremony.is_empty() {
+                    if let Ok(dir) = crate::config::config_dir() {
+                        let _ = save_ceremony_in(&dir, &record, &ceremony);
+                    }
+                }
+                Found::Record(record)
+            }
+            Ok(None) => Found::NotInKey,
+            Err(e) => Found::Failed(e.to_string()),
+        };
+        found.push((m.org_id, outcome));
+    }
+    let had: Vec<String> = local.iter().map(|r| r.org_id.clone()).collect();
+    let known = merge_found(local, &me, found);
+    for r in known.orgs.iter().filter(|r| !had.contains(&r.org_id)) {
+        let _ = remember(r);
+    }
+    known
+}
+
 /// Read `record`'s organization from Platform.
 async fn load(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Result<Org> {
     let contract = org_contract(ctx)?;
@@ -259,10 +407,14 @@ impl Member {
     }
 }
 
+/// The organization `which` names: its id, or a label only one organization has.
 fn pick<'a>(orgs: &'a [OrgRecord], which: &str) -> Option<&'a OrgRecord> {
-    orgs.iter()
-        .find(|r| r.org_id == which)
-        .or_else(|| orgs.iter().find(|r| r.label.eq_ignore_ascii_case(which)))
+    if let Some(r) = orgs.iter().find(|r| r.org_id == which) {
+        return Some(r);
+    }
+    let mut named = orgs.iter().filter(|r| r.label.eq_ignore_ascii_case(which));
+    let first = named.next()?;
+    named.next().is_none().then_some(first)
 }
 
 // --- the phrase ------------------------------------------------------------------------------
@@ -401,15 +553,17 @@ async fn connect(ctx: &Ctx, group: &str, relay: Option<&str>, phrase: &PhraseArg
     Ok(())
 }
 
-fn list(ctx: &Ctx) {
-    let orgs = connected(ctx);
+fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
     ctx.emit(
-        json!({ "network": ctx.network_label(), "orgs": orgs }),
+        json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems }),
         || {
-            if orgs.is_empty() {
+            for o in stale {
+                println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>`");
+            }
+            if orgs.is_empty() && stale.is_empty() && problems.is_empty() {
                 println!("No organizations connected. `dg org connect <group id>` connects one.");
             }
-            for r in &orgs {
+            for r in orgs {
                 println!(
                     "{}  {} of {}  {}",
                     line(&r.label),
@@ -524,16 +678,16 @@ impl Row {
 }
 
 async fn requests(ctx: &Ctx, which: Option<&str>) -> Result<()> {
-    let all = connected(ctx);
+    let client = ctx.connect().await?;
+    let all = known(ctx, &client).await;
     let orgs: Vec<OrgRecord> = match which {
         Some(w) => vec![pick(&all, w).cloned().ok_or_else(|| not_connected(w))?],
         None => all,
     };
     if orgs.is_empty() {
-        list(ctx);
+        list(ctx, &orgs, &[], &[]);
         return Ok(());
     }
-    let client = ctx.connect().await?;
     let forge = ctx.target.require_v2()?.clone();
     let mut rows = Vec::new();
     for record in orgs {
@@ -594,7 +748,12 @@ fn not_connected(which: &str) -> anyhow::Error {
 
 /// The connected organization holding request `id` on this network.
 async fn find_request(ctx: &Ctx, client: &PlatformClient, id: &str) -> Result<(Org, Request)> {
-    let orgs = connected(ctx);
+    let found = known_all(ctx, client).await;
+    found.note(ctx);
+    let orgs = found.orgs;
+    if orgs.is_empty() && !found.problems.is_empty() {
+        anyhow::bail!("{}", line(&found.problems.join("; ")));
+    }
     if orgs.is_empty() {
         return Err(
             UserError::new(codes::NOT_FOUND, "no organization is connected")
@@ -821,12 +980,9 @@ async fn dismiss(ctx: &Ctx, id: &str) -> Result<()> {
 }
 
 async fn migrate(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
-    let orgs = connected(ctx);
-    let record = pick(&orgs, which)
-        .cloned()
-        .ok_or_else(|| not_connected(which))?;
-    let (seed, keys) = unlock_for(ctx, phrase, &record)?;
     let client = ctx.connect().await?;
+    let record = connected_named(ctx, &client, which).await?;
+    let (seed, keys) = unlock_for(ctx, phrase, &record)?;
     let mut org = load(ctx, &client, record).await?;
     let relay = core_org::Relay::new(&org.record.relay)?;
     let room = relay.messages(&org.record.room).await?;
@@ -933,33 +1089,146 @@ async fn post_request(
     Ok(())
 }
 
-/// The organization acting as owner: loaded with its identity, this member's keys, and the
-/// signed-in identity that writes the request.
-struct OwnerSession {
-    org: Org,
-    identity: LoadedIdentity,
-    seed: Seed,
-    keys: MemberKeys,
-    member: Member,
+enum Kind {
+    RunnerAdd,
+    RunnerRemove,
+    Other,
 }
 
-async fn open_owner(
+/// An owner action an organization's members sign.
+pub enum Action<'a> {
+    RepoCreate(&'a forge_core::create::CreateRepoOpts),
+    Grant(&'a forge_core::scope::RepoRef, &'a str, &'a str, Role),
+    Revoke(&'a forge_core::scope::RepoRef, &'a str, &'a str, Role),
+    RunnerAdd(&'a forge_core::scope::RepoRef, &'a str, &'a str),
+    RunnerRemove(&'a forge_core::scope::RepoRef, &'a str, &'a str),
+    Profile(&'a forge_core::rules::profile::ProfileFields),
+    Publish,
+}
+
+/// Build `action` as the organization `record`'s writes and post them as a request signed with
+/// this member's share. `label` names what it acts on; `extra` is merged into the JSON result.
+pub async fn request_action(
     ctx: &Ctx,
     client: &PlatformClient,
     record: OrgRecord,
     phrase: &PhraseArgs,
-) -> Result<OwnerSession> {
+    label: &str,
+    action: Action<'_>,
+    mut extra: Value,
+) -> Result<()> {
+    use core_org::actions;
     let (seed, keys) = unlock_for(ctx, phrase, &record)?;
     let mut org = load(ctx, client, record).await?;
     let identity = org.bind(client).await?;
     let member = Member::of(ctx, client).await?;
-    Ok(OwnerSession {
-        org,
-        identity,
-        seed,
-        keys,
-        member,
-    })
+    let writer = forge_core::platform::org::OrgWriter::new(client, &identity, org.key_id)?;
+    let mut nonces = actions::Nonces::new(&writer, org.held_nonces(client).await?);
+    let owner = actions::Owner {
+        client,
+        org: &identity,
+        writer: &writer,
+        label,
+    };
+    let action_kind = match action {
+        Action::RunnerAdd(..) => Kind::RunnerAdd,
+        Action::RunnerRemove(..) => Kind::RunnerRemove,
+        _ => Kind::Other,
+    };
+    let planned = match action {
+        Action::RepoCreate(opts) => {
+            let p = actions::repo_create(&owner, &mut nonces, opts).await?;
+            extra["repoId"] = json!(p.writes[0].document_id);
+            p
+        }
+        Action::Grant(repo, who, name, role) => {
+            actions::grant(&owner, &mut nonces, repo, who, name, role).await?
+        }
+        Action::Revoke(repo, who, name, role) => {
+            actions::revoke(&owner, &mut nonces, repo, who, name, role).await?
+        }
+        Action::RunnerAdd(repo, who, name) => {
+            actions::runner_add(&owner, &mut nonces, repo, who, name).await?
+        }
+        Action::RunnerRemove(repo, who, name) => {
+            actions::runner_remove(&owner, &mut nonces, repo, who, name).await?
+        }
+        Action::Profile(fields) => actions::profile_set(&owner, &mut nonces, fields).await?,
+        Action::Publish => {
+            let roster = org
+                .ceremony()
+                .and_then(|c| core_org::transport::Roster::of_ceremony(c, Some(&org.record.relay)))
+                .ok_or_else(|| anyhow::anyhow!("{} has no key ceremony to publish", line(label)))?;
+            actions::publish(&owner, &mut nonces, &org_contract(ctx)?, &roster).await?
+        }
+    };
+    if planned.writes.is_empty() {
+        let status = match action_kind {
+            Kind::RunnerAdd => "exists",
+            Kind::RunnerRemove => "not_a_runner",
+            Kind::Other => "unchanged",
+        };
+        extra["status"] = json!(status);
+        extra["org"] = json!(org.record.label);
+        ctx.emit(extra, || {
+            println!(
+                "Nothing to ask {}: {}.",
+                line(label),
+                match status {
+                    "exists" => "that runner is already enrolled",
+                    "not_a_runner" => "that identity is not a runner",
+                    _ => "it is already that way",
+                }
+            );
+        });
+        return Ok(());
+    }
+    let forge = ctx.target.require_v2()?.clone();
+    let problems = org.review_writes(client, &forge, &planned.writes).await?;
+    if !problems.is_empty() {
+        return Err(
+            UserError::new(codes::ORG_REFUSED, request::refused_text(&problems))
+                .note("checked before posting: nothing was written")
+                .into(),
+        );
+    }
+    let engine = member.engine(client)?;
+    post_request(ctx, client, &engine, &mut org, &seed, &keys, planned, extra).await
+}
+
+/// The organization `which` (its identity id or name), connected here or found through the
+/// signed-in identity.
+pub async fn connected_named(ctx: &Ctx, client: &PlatformClient, which: &str) -> Result<OrgRecord> {
+    pick(&known(ctx, client).await, which)
+        .cloned()
+        .ok_or_else(|| not_connected(which))
+}
+
+async fn publish(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
+    let client = ctx.connect().await?;
+    let record = connected_named(ctx, &client, which).await?;
+    let label = record.label.clone();
+    request_action(
+        ctx,
+        &client,
+        record,
+        phrase,
+        &label,
+        Action::Publish,
+        json!({}),
+    )
+    .await
+}
+
+/// The connected organization that owns `handle`, when there is one (no network read when no
+/// organization is connected).
+pub fn owning_org(ctx: &Ctx, handle: &forge_core::scope::RepoRef) -> Option<OrgRecord> {
+    if !core_org::enabled(ctx.network()) {
+        return None;
+    }
+    connected(ctx)
+        .into_iter()
+        .find(|r| r.org_id == handle.owner_id())
 }
 
 /// Why `owner` cannot be used as an organization owner: it is not connected here.
@@ -1032,25 +1301,17 @@ pub async fn request_repo_create(
         protect: !o.no_protect,
         ..forge_core::create::CreateRepoOpts::public(name)
     };
-    let mut s = open_owner(ctx, &client, record, &args.phrase).await?;
-    let label = s.org.record.label.clone();
-    let writer = forge_core::platform::org::OrgWriter::new(&client, &s.identity, s.org.key_id)?;
-    let mut nonces = core_org::actions::Nonces::new(&writer, s.org.held_nonces(&client).await?);
-    let owner = core_org::actions::Owner {
-        client: &client,
-        org: &s.identity,
-        writer: &writer,
-        label: &label,
-    };
-    let planned = core_org::actions::repo_create(&owner, &mut nonces, &opts).await?;
-    let extra = json!({
-        "repoId": planned.writes[0].document_id,
-        "ownerId": s.identity.id(),
-        "name": forge_core::resolve::repo_slug(&opts.name)?,
-    });
-    let engine = s.member.engine(&client)?;
-    post_request(
-        ctx, &client, &engine, &mut s.org, &s.seed, &s.keys, planned, extra,
+    let label = record.label.clone();
+    let extra =
+        json!({ "ownerId": record.org_id, "name": forge_core::resolve::repo_slug(&opts.name)? });
+    request_action(
+        ctx,
+        &client,
+        record,
+        &args.phrase,
+        &label,
+        Action::RepoCreate(&opts),
+        extra,
     )
     .await
 }
@@ -1081,26 +1342,13 @@ pub async fn route_member_change(
     let member = crate::common::resolve_identity(&client, member, "member").await?;
     let member_name = forge_core::org::session::first_name(&client, &member).await;
     let label = format!("{}/{}", record.label, handle.name());
-    let mut s = open_owner(ctx, &client, record, phrase).await?;
-    let writer = forge_core::platform::org::OrgWriter::new(&client, &s.identity, s.org.key_id)?;
-    let mut nonces = core_org::actions::Nonces::new(&writer, s.org.held_nonces(&client).await?);
-    let owner = core_org::actions::Owner {
-        client: &client,
-        org: &s.identity,
-        writer: &writer,
-        label: &label,
-    };
-    let planned = if add {
-        core_org::actions::grant(&owner, &mut nonces, &handle, &member, &member_name, role).await?
-    } else {
-        core_org::actions::revoke(&owner, &mut nonces, &handle, &member, &member_name, role).await?
-    };
     let extra = json!({ "member": member, "role": role.as_str(), "repo": label });
-    let engine = s.member.engine(&client)?;
-    post_request(
-        ctx, &client, &engine, &mut s.org, &s.seed, &s.keys, planned, extra,
-    )
-    .await?;
+    let action = if add {
+        Action::Grant(&handle, &member, &member_name, role)
+    } else {
+        Action::Revoke(&handle, &member, &member_name, role)
+    };
+    request_action(ctx, &client, record, phrase, &label, action, extra).await?;
     Ok(Some(()))
 }
 
@@ -1136,14 +1384,23 @@ pub async fn org_owner_refusal(
 /// The `dg auth status` line: how many requests wait for this member's signature, or `None`
 /// when no organization is connected (nothing is read then).
 pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
-    let orgs = connected(ctx);
-    if orgs.is_empty() || !core_org::enabled(ctx.network()) {
+    if !core_org::enabled(ctx.network()) {
+        return None;
+    }
+    let local = connected(ctx);
+    if local.is_empty() && (ctx.identity_id_hint().is_none() || org_contract(ctx).is_err()) {
         return None;
     }
     let client = tokio::time::timeout(std::time::Duration::from_secs(8), ctx.connect())
         .await
         .ok()
         .and_then(Result::ok)?;
+    let orgs = tokio::time::timeout(std::time::Duration::from_secs(8), known_all(ctx, &client))
+        .await
+        .map_or(local, |k| k.orgs);
+    if orgs.is_empty() {
+        return None;
+    }
     let mut n = 0;
     for record in orgs {
         let read = tokio::time::timeout(
@@ -1172,6 +1429,7 @@ mod tests {
             threshold: 2,
             members: Vec::new(),
             dismissed: Vec::new(),
+            via: None,
         }
     }
 
@@ -1204,8 +1462,99 @@ mod tests {
         assert!(!text.to_lowercase().contains("phrase"));
         let back = load_all_from(&path).unwrap();
         assert_eq!(back.len(), 2);
-        assert_eq!(pick(&back, "ACME"), Some(&a));
-        assert_eq!(pick(&back, "A"), Some(&a));
-        assert_eq!(pick(&back, "nope"), None);
+        let testnet = visible(back, "testnet", None);
+        assert_eq!(pick(&testnet, "ACME"), Some(&a));
+        assert_eq!(pick(&testnet, "A"), Some(&a));
+        assert_eq!(pick(&testnet, "nope"), None);
+    }
+
+    #[test]
+    fn found_organizations_stay_with_their_identity_and_labels_must_be_unique() {
+        let mine = OrgRecord {
+            via: Some("ME".into()),
+            ..record("testnet", "A", "acme")
+        };
+        let theirs = OrgRecord {
+            via: Some("OTHER".into()),
+            ..record("testnet", "B", "beta")
+        };
+        let connected = record("testnet", "A", "acme");
+        let all = vec![mine.clone(), theirs, connected.clone()];
+        assert_eq!(visible(all.clone(), "testnet", Some("ME")), vec![connected]);
+        assert_eq!(
+            visible(vec![mine.clone()], "testnet", Some("ME")),
+            vec![mine.clone()]
+        );
+        assert!(visible(all, "testnet", None)
+            .iter()
+            .all(|r| r.org_id == "A"));
+        let twins = vec![
+            record("testnet", "A", "acme"),
+            record("testnet", "B", "ACME"),
+        ];
+        assert_eq!(pick(&twins, "acme"), None);
+        assert_eq!(pick(&twins, "B").map(|r| r.org_id.as_str()), Some("B"));
+    }
+
+    #[test]
+    fn found_organizations_join_the_connected_ones() {
+        let local = vec![record("testnet", "A", "acme")];
+        let found = vec![
+            (
+                "A".to_string(),
+                Found::Record(record("testnet", "A", "other name")),
+            ),
+            (
+                "B".to_string(),
+                Found::Record(record("testnet", "B", "beta")),
+            ),
+            ("C".to_string(), Found::NotInKey),
+            ("C".to_string(), Found::NotInKey),
+            ("D".to_string(), Found::NotInKey),
+            (
+                "D".to_string(),
+                Found::Record(record("testnet", "D", "delta")),
+            ),
+            ("E".to_string(), Found::Failed("timed out".into())),
+        ];
+        let k = merge_found(local.clone(), "ME", found);
+        let ids: Vec<(&str, Option<&str>)> = k
+            .orgs
+            .iter()
+            .map(|r| (r.org_id.as_str(), r.via.as_deref()))
+            .collect();
+        assert_eq!(ids, vec![("A", None), ("B", Some("ME")), ("D", Some("ME"))]);
+        assert_eq!(
+            k.orgs[0], local[0],
+            "a connected record wins over a found one"
+        );
+        assert_eq!(k.stale, vec!["C".to_string()]);
+        assert_eq!(
+            k.problems,
+            vec!["Couldn't read the organization E on Platform: timed out".to_string()]
+        );
+
+        let saved = k.orgs.clone();
+        assert_eq!(visible(saved.clone(), "testnet", Some("ME")).len(), 3);
+        let other: Vec<String> = visible(saved, "testnet", Some("OTHER"))
+            .into_iter()
+            .map(|r| r.org_id)
+            .collect();
+        assert_eq!(
+            other,
+            vec!["A".to_string()],
+            "another identity sees only the connected one"
+        );
+    }
+
+    #[test]
+    fn a_failed_check_is_said_not_hidden() {
+        let k = merge_found(
+            Vec::new(),
+            "ME",
+            vec![("A".into(), Found::Failed("no route".into()))],
+        );
+        assert!(k.orgs.is_empty() && k.stale.is_empty());
+        assert!(k.problems[0].starts_with("Couldn't read the organization A on Platform"));
     }
 }

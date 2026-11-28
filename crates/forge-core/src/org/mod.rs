@@ -105,6 +105,10 @@ pub struct OrgRecord {
     /// Requests this member dismissed on this computer (§11.1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dismissed: Vec<String>,
+    /// The Forge identity whose `orgMember` found it (§10.5 "Inbox by identity"); only that
+    /// identity sees it. `None` for an organization connected here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 impl OrgRecord {
