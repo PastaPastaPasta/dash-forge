@@ -110,7 +110,7 @@ export function useOrgPoller(): void {
             if (!known.has(record.orgId)) saveOrg(view.record)
             else if (!view.reconnect && (view.record.authPub !== record.authPub || view.record.label !== record.label)) {
               const now = storedOrg(record)
-              if (now) saveOrg({ ...now, authPub: view.record.authPub, label: view.record.label })
+              if (now) saveOrg({ ...now, authPub: view.record.authPub, label: now.label === record.label ? view.record.label : now.label })
             }
             useOrgsStore.setState((s) => {
               const errors = { ...s.errors }

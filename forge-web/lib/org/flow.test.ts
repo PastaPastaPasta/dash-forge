@@ -51,6 +51,7 @@ let latest = 0
 const orgIdentity = { id: { toBase58: () => ORG }, publicKeys: [{ keyId: 2, keyTypeNumber: 1, purposeNumber: 0, securityLevelNumber: 2, data: GROUP_KEY }] }
 let relayUp = true
 let relayShows = Infinity
+let relayCalls = 0
 let nonceDown = false
 let unreadable: string | null = null
 
@@ -106,6 +107,7 @@ beforeAll(async () => {
   latest = await evo.EvoSDK.getLatestVersionNumber()
   for (const e of V.ceremonyMessages) room.push({ envelope: e })
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    relayCalls++
     if (!relayUp) throw new Error('relay unreachable')
     const u = new URL(url)
     expect(u.origin).toBe(RELAY)
@@ -194,6 +196,32 @@ describe('organization requests on Platform', () => {
     expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe('acme.dash')
     expect((await loadOrg(sdk, { ...r1, label: 'Acme Co' }, readOpts())).record.label).toBe('Acme Co')
     dpnsNames.clear()
+  })
+
+  it("a fresh browser whose relay is down or short shows the short id, and asks the relay again only after a minute", async () => {
+    const r1 = await connected(0)
+    port.orgDocs.set(ORG, { id: 'orgdoc', revision: 1n, fields: rosterFields(rosterFromIdentity((await verifyInvite(sdk, V.room, 'testnet')).identity, RELAY)) })
+    const fresh = { ...r1, label: '' }
+    resetOrgCaches()
+    relayUp = false
+    expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe(shortIdentity(ORG))
+    relayUp = true
+    const calls = relayCalls
+    expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe(shortIdentity(ORG))
+    expect(relayCalls).toBe(calls)
+    const now = Date.now()
+    const later = vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+    try {
+      expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe('Forge vector org')
+    } finally {
+      later.mockRestore()
+    }
+    resetOrgCaches()
+    relayShows = 5
+    expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe(shortIdentity(ORG))
+    const short = relayCalls
+    await loadOrg(sdk, fresh, readOpts())
+    expect(relayCalls).toBe(short)
   })
 
   it('reads only member identities whose proof verifies, so a stranger cannot add to the log', async () => {

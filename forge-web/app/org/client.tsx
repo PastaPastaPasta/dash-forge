@@ -119,7 +119,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
         </div>
       ) : null}
 
-      {sent && requestId !== '' ? (
+      {sent && requestId !== '' && (linked === null || focused !== null) ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-forge-500 p-4" data-testid="org-send">
           <p className="text-dense">Send this to your co-signers. They sign it from this page.</p>
           <CopyRequestLink orgId={orgId} requestId={focused?.request.id ?? requestId} />

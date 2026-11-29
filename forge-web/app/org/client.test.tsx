@@ -71,13 +71,16 @@ afterEach(() => {
 it("Dismiss on a request's own link hides it there too, with the way back to the organization", () => {
   const linked = request('0123456789abcdef')
   page.view = { record, roster: {} as OrgView['roster'], state: {} as OrgView['state'], members: [], requests: [linked, request('fedcba9876543210')], unreadLogs: 0, reconnect: false } satisfies OrgView
-  page.params = new URLSearchParams({ id: record.orgId, request: '0123' })
+  page.params = new URLSearchParams({ id: record.orgId, request: '0123', sent: '1' })
   act(() => root.render(<OrgClient />))
   expect(host.querySelectorAll('[data-testid="org-request"]')).toHaveLength(2)
   expect(host.querySelector('[data-testid="org-dismissed"]')).toBeNull()
+  expect(host.querySelector('[data-testid="org-send"]')).not.toBeNull()
 
   act(() => (host.querySelector('[data-testid="org-dismiss"]') as HTMLButtonElement).click())
   expect(host.querySelectorAll('[data-testid="org-request"]')).toHaveLength(1)
+  expect(host.querySelector('[data-testid="org-request"]')!.textContent).toContain('fedcba98')
+  expect(host.querySelector('[data-testid="org-send"]')).toBeNull()
   const done = host.querySelector('[data-testid="org-dismissed"]')!
   expect(done.textContent).toBe('Dismissed · Back to Acme')
   expect(done.querySelector('a')!.getAttribute('href')).toMatch(new RegExp(`^/org/?\\?id=${record.orgId}$`))
