@@ -108,9 +108,9 @@ export function useOrgPoller(): void {
             const view = await loadOrg(sdk, record, { network: DEFAULT_NETWORK, forge, port })
             if (cancelled) return
             if (!known.has(record.orgId)) saveOrg(view.record)
-            else if (!view.reconnect && view.record.authPub !== record.authPub) {
+            else if (!view.reconnect && (view.record.authPub !== record.authPub || view.record.label !== record.label)) {
               const now = storedOrg(record)
-              if (now) saveOrg({ ...now, authPub: view.record.authPub })
+              if (now) saveOrg({ ...now, authPub: view.record.authPub, label: view.record.label })
             }
             useOrgsStore.setState((s) => {
               const errors = { ...s.errors }

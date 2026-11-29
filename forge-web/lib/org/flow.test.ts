@@ -23,6 +23,7 @@ import type { WriteAuth } from '../sdk/write'
 import type { OrgRecord } from './store'
 import { participantKeys, seedFromMnemonic } from './derive'
 import { hex } from './util'
+import { shortIdentity } from '../view/format'
 
 const V = JSON.parse(readFileSync(resolve(__dirname, '../../../forge-contracts/fixtures/org/dti-2of3.json'), 'utf8')) as {
   room: string
@@ -37,6 +38,9 @@ const ALICE = base58Encode(new Uint8Array(32).fill(5))
 const REPO: RepoRef = { forge, repoId: base58Encode(new Uint8Array(32).fill(9)), ownerId: ORG, name: 'widgets', visibility: 'public' }
 const GROUP_KEY = V.keys['high']!.groupPublicKey
 const RELAY = 'https://multisig.dashhq.org'
+
+const dpnsNames = vi.hoisted(() => new Map<string, string>())
+vi.mock('../view/dpns', async (orig) => ({ ...(await orig<typeof import('../view/dpns')>()), resolveDpnsName: async (_sdk: unknown, id: string) => dpnsNames.get(id) ?? null }))
 
 const room: { envelope: unknown }[] = []
 const broadcasts: { signable: string; signature: string }[] = []
@@ -174,6 +178,22 @@ describe('organization requests on Platform', () => {
     expect(req.card).toEqual({ kind: 'sign', collected: 1, needed: 2 })
     const done = await signRequest(sdk, v2, req, people[1]!, opts(1))
     expect(done?.status).toBe('done')
+  })
+
+  it('a fresh browser names the organization as dg does: its DPNS name, else its key ceremony label', async () => {
+    const r1 = await connected(0)
+    port.orgDocs.set(ORG, { id: 'orgdoc', revision: 1n, fields: rosterFields(rosterFromIdentity((await verifyInvite(sdk, V.room, 'testnet')).identity, RELAY)) })
+    resetOrgCaches()
+    const fresh = { ...r1, label: '' }
+    const view = await loadOrg(sdk, fresh, readOpts())
+    expect(view.roster.source).toBe('org')
+    expect(view.record.label).toBe('Forge vector org')
+    expect(view.record.members.map((m) => m.name)).toEqual(['p1', 'p2', 'p3'])
+    expect((await loadOrg(sdk, { ...r1, label: shortIdentity(ORG) }, readOpts())).record.label).toBe('Forge vector org')
+    dpnsNames.set(ORG, 'acme.dash')
+    expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe('acme.dash')
+    expect((await loadOrg(sdk, { ...r1, label: 'Acme Co' }, readOpts())).record.label).toBe('Acme Co')
+    dpnsNames.clear()
   })
 
   it('reads only member identities whose proof verifies, so a stranger cannot add to the log', async () => {

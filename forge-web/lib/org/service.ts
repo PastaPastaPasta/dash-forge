@@ -61,6 +61,7 @@ const ceremonyStates = new Map<string, RoomState>()
 const messageLogs = new Map<string, MessageRow[]>()
 const decodes = new Map<string, Promise<DecodedTransition | null>>()
 const memberNames = new Map<string, string>()
+const relayAsked = new Set<string>()
 
 export function orgPortFor(sdk: EvoSDK, forge: ForgeIds): OrgPort {
   const contract = orgContractOf(forge)
@@ -222,6 +223,16 @@ async function loadRoster(sdk: EvoSDK, port: OrgPort, record: OrgRecord): Promis
     if (state === null) {
       const cached = cachedCeremony(record.network, record.orgId)
       if (cached) state = reduce(cached, { room: fromDoc.room })
+    }
+    if (state?.ceremonies[fromDoc.cid]?.status !== 'complete' && !relayAsked.has(record.orgId)) {
+      relayAsked.add(record.orgId)
+      const messages = await pullRoom(record.relay, fromDoc.room).then((r) => ceremonyOnly(r.messages), () => null)
+      const fresh = messages && reduce(messages, { room: fromDoc.room })
+      if (messages && fresh?.ceremonies[fromDoc.cid]?.status === 'complete') {
+        cacheCeremony(record.network, record.orgId, messages)
+        ceremonyStates.set(record.orgId, fresh)
+        state = fresh
+      }
     }
     const c = state?.ceremonies[fromDoc.cid]
     const named = c?.status === 'complete' ? { label: c.config.label, names: fromDoc.members.map((a) => c.config.participants.find((p) => p.authPub === a)?.name ?? '') } : {}
@@ -448,7 +459,7 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     ...record,
     authPub: viewerKey ?? record.authPub,
     room: roster.room,
-    label: record.label || roster.label || shortIdentity(record.orgId),
+    label: await orgLabel(sdk, record, roster, opts.network),
     threshold: roster.threshold,
     members: roster.members.map((a, i) => ({ index: i + 1, name: nameOf(roster, members, a), authPub: a })),
   }
@@ -489,6 +500,13 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     })
   }
   return { record: enriched, roster, state, members, requests: views, unreadLogs, reconnect: viewerKey === null }
+}
+
+/** A name for the organization, as dg picks one: the label it was connected with, else its DPNS name, else its key ceremony's label, else a short id. */
+async function orgLabel(sdk: EvoSDK, record: OrgRecord, roster: Roster, network: Network): Promise<string> {
+  const short = shortIdentity(record.orgId)
+  if (record.label && record.label !== short) return record.label
+  return (await resolveDpnsName(sdk, record.orgId, network).catch(() => null)) || roster.label || short
 }
 
 async function resolveMemberNames(sdk: EvoSDK, members: readonly MemberRow[], network: Network): Promise<void> {
@@ -807,4 +825,5 @@ export function resetOrgCaches(): void {
   messageLogs.clear()
   decodes.clear()
   memberNames.clear()
+  relayAsked.clear()
 }
