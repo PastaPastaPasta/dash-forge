@@ -204,7 +204,7 @@ pub enum Discovered {
 
 /// What a fresh computer needs to know an organization a membership names: its local record,
 /// built from the published roster, else from the key ceremony on `relay` (the default relay
-/// unless the member's own records name another).
+/// unless a record of the organization on this computer names another).
 pub async fn discover(
     client: &PlatformClient,
     org_contract: &str,

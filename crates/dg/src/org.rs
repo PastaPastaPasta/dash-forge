@@ -190,7 +190,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
 }
@@ -323,16 +323,28 @@ struct Miss {
     identity: String,
     org_id: String,
     auth_pub: String,
+    room: String,
     at: u64,
     found: Found,
 }
 
 impl Miss {
+    /// Still to be believed at `now` (a time ahead of `now` is not).
+    fn is_fresh(&self, now: u64) -> bool {
+        let ttl = if matches!(self.found, Found::Failed { .. }) {
+            FAILED_TTL
+        } else {
+            MISS_TTL
+        };
+        self.at <= now && now - self.at < ttl
+    }
+
     fn is(&self, network: &str, me: &str, m: &core_org::session::Membership) -> bool {
         self.network == network
             && self.identity == me
             && self.org_id == m.org_id
             && self.auth_pub == m.auth_pub
+            && self.room == m.room
     }
 }
 
@@ -355,16 +367,10 @@ fn fresh_miss(
     m: &core_org::session::Membership,
     now: u64,
 ) -> Option<Found> {
-    let miss = misses.iter().find(|x| x.is(network, me, m))?;
-    let age = now.saturating_sub(miss.at);
-    let ttl = if matches!(miss.found, Found::Failed { .. }) {
-        FAILED_TTL
-    } else {
-        MISS_TTL
-    };
-    if age >= ttl {
-        return None;
-    }
+    let miss = misses
+        .iter()
+        .find(|x| x.is(network, me, m) && x.is_fresh(now))?;
+    let age = now - miss.at;
     Some(match &miss.found {
         Found::Failed { reason } => Found::Failed {
             reason: format!(
@@ -385,13 +391,14 @@ fn note_miss(
     found: &Found,
     now: u64,
 ) {
-    misses.retain(|x| !x.is(network, me, m));
+    misses.retain(|x| !x.is(network, me, m) && x.is_fresh(now));
     if !matches!(found, Found::Record(_)) {
         misses.push(Miss {
             network: network.to_string(),
             identity: me.to_string(),
             org_id: m.org_id.clone(),
             auth_pub: m.auth_pub.clone(),
+            room: m.room.clone(),
             at: now,
             found: found.clone(),
         });
@@ -434,7 +441,7 @@ fn merge_found(local: Vec<OrgRecord>, me: &str, found: Vec<(String, Found)>) -> 
                 }
             }
             Found::NoCeremony { room, relay } => out.problems.push(format!(
-                "The organization {org_id} has no roster on Platform yet, and {relay} has no finished key ceremony for its group: if the group is on another relay, connect it once with `dg org connect {room} --relay <url>`"
+                "The organization {org_id} has no roster on Platform yet, and {relay} has no finished key ceremony for its group: finish the ceremony there, or, if the group is on another relay, connect it once with `dg org connect {room} --relay <url>` (`dg org list --refresh` looks again)"
             )),
             Found::Failed { reason } => out.problems.push(format!(
                 "Couldn't read the organization {org_id} on Platform: {reason}"
@@ -470,7 +477,7 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient, refresh: bool) -> Known {
         .and_then(|p| load_all_from(&p))
         .unwrap_or_default();
     let mut misses = dir.as_deref().map(load_misses).unwrap_or_default();
-    let before = misses.clone();
+    let mut before = misses.clone();
     let now = unix_now();
     let mut found = Vec::new();
     for m in memberships {
@@ -499,13 +506,14 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient, refresh: bool) -> Known {
             },
         };
         note_miss(&mut misses, &network, &me, &m, &outcome, now);
+        if let (true, Some(d)) = (misses != before, dir.as_deref()) {
+            let _ = write_atomic(
+                &misses_path(d),
+                &serde_json::to_vec_pretty(&misses).unwrap_or_default(),
+            );
+            before.clone_from(&misses);
+        }
         found.push((m.org_id, outcome));
-    }
-    if let (true, Some(d)) = (misses != before, dir.as_deref()) {
-        let _ = write_atomic(
-            &misses_path(d),
-            &serde_json::to_vec_pretty(&misses).unwrap_or_default(),
-        );
     }
     let had: Vec<String> = local.iter().map(|r| r.org_id.clone()).collect();
     let known = merge_found(local, &me, found);
@@ -694,7 +702,7 @@ fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
         json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems }),
         || {
             for o in stale {
-                println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>`");
+                println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>` (`dg org list --refresh` looks again)");
             }
             if orgs.is_empty() && stale.is_empty() && problems.is_empty() {
                 println!("No organizations connected. `dg org connect <group id>` connects one.");
@@ -1801,6 +1809,27 @@ mod tests {
             None,
             "a new member key is looked up"
         );
+        let mut moved = a.clone();
+        moved.room = "t_ffffffffffffffffffffffffffffffff".into();
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &moved, 1001),
+            None,
+            "another room is looked up"
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &a, 999),
+            None,
+            "a time ahead of now is not believed"
+        );
+        let elsewhere = Found::NoCeremony {
+            room: a.room.clone(),
+            relay: core_org::DEFAULT_RELAY.into(),
+        };
+        note_miss(&mut misses, "testnet", "ME", &moved, &elsewhere, 1200);
+        assert_eq!(misses.len(), 3);
+        let back: Vec<Miss> =
+            serde_json::from_slice(&serde_json::to_vec(&misses).unwrap()).unwrap();
+        assert_eq!(back, misses);
         note_miss(
             &mut misses,
             "testnet",
@@ -1809,10 +1838,11 @@ mod tests {
             &Found::Record(record("testnet", "A", "acme")),
             1500,
         );
-        assert_eq!(misses.len(), 1, "a found record leaves the misses");
-        let back: Vec<Miss> =
-            serde_json::from_slice(&serde_json::to_vec(&misses).unwrap()).unwrap();
-        assert_eq!(back, misses);
+        assert_eq!(
+            misses.iter().map(|x| x.room.as_str()).collect::<Vec<_>>(),
+            vec!["t_ffffffffffffffffffffffffffffffff"],
+            "a found record and the expired failure leave the misses"
+        );
     }
 
     #[test]
