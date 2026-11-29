@@ -247,23 +247,7 @@ pub async fn discover(
             auth_pub: m.auth_pub.clone(),
             label,
             threshold: r.threshold,
-            members: r
-                .members
-                .iter()
-                .enumerate()
-                .map(|(i, auth)| {
-                    let index = u32::try_from(i + 1).unwrap_or(u32::MAX);
-                    MemberRecord {
-                        index,
-                        name: found
-                            .and_then(|c| {
-                                c.config.participants.iter().find(|p| p.auth_pub == *auth)
-                            })
-                            .map_or_else(|| transport::numbered_name(index), |p| p.name.clone()),
-                        auth_pub: auth.clone(),
-                    }
-                })
-                .collect(),
+            members: roster_members(&r, found),
             dismissed: Vec::new(),
             via: None,
         };
@@ -312,6 +296,24 @@ pub async fn discover(
         via: None,
     };
     Ok(Discovered::Found(Box::new(record), messages))
+}
+
+/// The roster's members, named from the key ceremony `found` when there is one.
+fn roster_members(r: &Roster, found: Option<&Ceremony>) -> Vec<MemberRecord> {
+    r.members
+        .iter()
+        .enumerate()
+        .map(|(i, auth)| {
+            let index = u32::try_from(i + 1).unwrap_or(u32::MAX);
+            MemberRecord {
+                index,
+                name: found
+                    .and_then(|c| c.config.participants.iter().find(|p| p.auth_pub == *auth))
+                    .map_or_else(|| transport::numbered_name(index), |p| p.name.clone()),
+                auth_pub: auth.clone(),
+            }
+        })
+        .collect()
 }
 
 fn is_numbered(m: &MemberRecord) -> bool {
