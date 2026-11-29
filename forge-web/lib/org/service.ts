@@ -61,6 +61,9 @@ const ceremonyStates = new Map<string, RoomState>()
 const messageLogs = new Map<string, MessageRow[]>()
 const decodes = new Map<string, Promise<DecodedTransition | null>>()
 const memberNames = new Map<string, string>()
+const relayRetryAt = new Map<string, number>()
+const RELAY_WAIT_MS = 8_000
+const RELAY_RETRY_MS = 60_000
 
 export function orgPortFor(sdk: EvoSDK, forge: ForgeIds): OrgPort {
   const contract = orgContractOf(forge)
@@ -210,6 +213,34 @@ async function keyEnabled(sdk: EvoSDK, orgId: string, keyId: number, groupKey: s
   }
 }
 
+/** The roster's key ceremony from its relay, for its label and member names (as dg reads it); a failed read is tried again a minute later. */
+async function rosterCeremonyFromRelay(record: OrgRecord, roster: Roster): Promise<RoomState | null> {
+  const key = `${record.orgId}|${roster.cid}`
+  if ((relayRetryAt.get(key) ?? 0) > Date.now()) return null
+  const relay = roster.relay?.startsWith('https://') ? roster.relay : record.relay
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the relay did not answer')), RELAY_WAIT_MS)
+  })
+  try {
+    const messages = ceremonyOnly((await Promise.race([pullRoom(relay, roster.room), late])).messages)
+    const fresh = reduce(messages, { room: roster.room })
+    if (fresh.ceremonies[roster.cid]?.status !== 'complete') {
+      relayRetryAt.set(key, Date.now() + RELAY_RETRY_MS)
+      return null
+    }
+    relayRetryAt.set(key, Infinity)
+    cacheCeremony(record.network, record.orgId, messages)
+    ceremonyStates.set(record.orgId, fresh)
+    return fresh
+  } catch {
+    relayRetryAt.set(key, Date.now() + RELAY_RETRY_MS)
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * The roster (§10.2): the organization's `org` document while its group key is the identity's
  * enabled key, else the ceremony kept in this browser, else the ceremony read from the relay.
@@ -222,7 +253,9 @@ async function loadRoster(sdk: EvoSDK, port: OrgPort, record: OrgRecord): Promis
     if (state === null) {
       const cached = cachedCeremony(record.network, record.orgId)
       if (cached) state = reduce(cached, { room: fromDoc.room })
+      if (state?.ceremonies[fromDoc.cid]?.status === 'complete') ceremonyStates.set(record.orgId, state)
     }
+    if (state?.ceremonies[fromDoc.cid]?.status !== 'complete') state = (await rosterCeremonyFromRelay(record, fromDoc)) ?? state
     const c = state?.ceremonies[fromDoc.cid]
     const named = c?.status === 'complete' ? { label: c.config.label, names: fromDoc.members.map((a) => c.config.participants.find((p) => p.authPub === a)?.name ?? '') } : {}
     return { ...fromDoc, ...named }
@@ -448,7 +481,7 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     ...record,
     authPub: viewerKey ?? record.authPub,
     room: roster.room,
-    label: record.label || roster.label || shortIdentity(record.orgId),
+    label: await orgLabel(sdk, record, roster, opts.network),
     threshold: roster.threshold,
     members: roster.members.map((a, i) => ({ index: i + 1, name: nameOf(roster, members, a), authPub: a })),
   }
@@ -489,6 +522,13 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     })
   }
   return { record: enriched, roster, state, members, requests: views, unreadLogs, reconnect: viewerKey === null }
+}
+
+/** A name for the organization, as dg picks one: the label it was connected with, else its DPNS name, else its key ceremony's label, else a short id. */
+async function orgLabel(sdk: EvoSDK, record: OrgRecord, roster: Roster, network: Network): Promise<string> {
+  const short = shortIdentity(record.orgId)
+  if (record.label && record.label !== short) return record.label
+  return (await resolveDpnsName(sdk, record.orgId, network).catch(() => null)) || roster.label || short
 }
 
 async function resolveMemberNames(sdk: EvoSDK, members: readonly MemberRow[], network: Network): Promise<void> {
@@ -807,4 +847,5 @@ export function resetOrgCaches(): void {
   messageLogs.clear()
   decodes.clear()
   memberNames.clear()
+  relayRetryAt.clear()
 }

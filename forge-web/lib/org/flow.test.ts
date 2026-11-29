@@ -23,6 +23,7 @@ import type { WriteAuth } from '../sdk/write'
 import type { OrgRecord } from './store'
 import { participantKeys, seedFromMnemonic } from './derive'
 import { hex } from './util'
+import { shortIdentity } from '../view/format'
 
 const V = JSON.parse(readFileSync(resolve(__dirname, '../../../forge-contracts/fixtures/org/dti-2of3.json'), 'utf8')) as {
   room: string
@@ -38,6 +39,9 @@ const REPO: RepoRef = { forge, repoId: base58Encode(new Uint8Array(32).fill(9)),
 const GROUP_KEY = V.keys['high']!.groupPublicKey
 const RELAY = 'https://multisig.dashhq.org'
 
+const dpnsNames = vi.hoisted(() => new Map<string, string>())
+vi.mock('../view/dpns', async (orig) => ({ ...(await orig<typeof import('../view/dpns')>()), resolveDpnsName: async (_sdk: unknown, id: string) => dpnsNames.get(id) ?? null }))
+
 const room: { envelope: unknown }[] = []
 const broadcasts: { signable: string; signature: string }[] = []
 const stored = new Map<string, { revision: bigint; data: Record<string, unknown> }>()
@@ -47,6 +51,7 @@ let latest = 0
 const orgIdentity = { id: { toBase58: () => ORG }, publicKeys: [{ keyId: 2, keyTypeNumber: 1, purposeNumber: 0, securityLevelNumber: 2, data: GROUP_KEY }] }
 let relayUp = true
 let relayShows = Infinity
+let relayCalls = 0
 let nonceDown = false
 let unreadable: string | null = null
 
@@ -102,6 +107,7 @@ beforeAll(async () => {
   latest = await evo.EvoSDK.getLatestVersionNumber()
   for (const e of V.ceremonyMessages) room.push({ envelope: e })
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    relayCalls++
     if (!relayUp) throw new Error('relay unreachable')
     const u = new URL(url)
     expect(u.origin).toBe(RELAY)
@@ -174,6 +180,77 @@ describe('organization requests on Platform', () => {
     expect(req.card).toEqual({ kind: 'sign', collected: 1, needed: 2 })
     const done = await signRequest(sdk, v2, req, people[1]!, opts(1))
     expect(done?.status).toBe('done')
+  })
+
+  it('a fresh browser names the organization as dg does: its DPNS name, else its key ceremony label', async () => {
+    const r1 = await connected(0)
+    port.orgDocs.set(ORG, { id: 'orgdoc', revision: 1n, fields: rosterFields(rosterFromIdentity((await verifyInvite(sdk, V.room, 'testnet')).identity, RELAY)) })
+    resetOrgCaches()
+    const fresh = { ...r1, label: '' }
+    const view = await loadOrg(sdk, fresh, readOpts())
+    expect(view.roster.source).toBe('org')
+    expect(view.record.label).toBe('Forge vector org')
+    expect(view.record.members.map((m) => m.name)).toEqual(['p1', 'p2', 'p3'])
+    expect((await loadOrg(sdk, { ...r1, label: shortIdentity(ORG) }, readOpts())).record.label).toBe('Forge vector org')
+    dpnsNames.set(ORG, 'acme.dash')
+    expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe('acme.dash')
+    expect((await loadOrg(sdk, { ...r1, label: 'Acme Co' }, readOpts())).record.label).toBe('Acme Co')
+    dpnsNames.clear()
+  })
+
+  it("a fresh browser whose relay is down or short shows the short id, and asks the relay again only after a minute", async () => {
+    const r1 = await connected(0)
+    port.orgDocs.set(ORG, { id: 'orgdoc', revision: 1n, fields: rosterFields(rosterFromIdentity((await verifyInvite(sdk, V.room, 'testnet')).identity, RELAY)) })
+    const fresh = { ...r1, label: '' }
+    resetOrgCaches()
+    relayUp = false
+    expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe(shortIdentity(ORG))
+    relayUp = true
+    const calls = relayCalls
+    expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe(shortIdentity(ORG))
+    expect(relayCalls).toBe(calls)
+    const now = Date.now()
+    const later = vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+    try {
+      expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe('Forge vector org')
+    } finally {
+      later.mockRestore()
+    }
+    resetOrgCaches()
+    relayShows = 5
+    expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe(shortIdentity(ORG))
+    const short = relayCalls
+    await loadOrg(sdk, fresh, readOpts())
+    expect(relayCalls).toBe(short)
+    relayShows = Infinity
+    const again = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    try {
+      expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe('Forge vector org')
+    } finally {
+      again.mockRestore()
+    }
+  })
+
+  it('after a reload, a member whose share is not on Platform signs from the ceremony this browser kept', async () => {
+    const kept = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) })
+    try {
+      const r1 = await connected(0)
+      const r2 = await connected(1)
+      const id = await createRequest(sdk, r1, people[0]!, { title: 'k', specs: [writer(34)] }, opts(0))
+      port.orgDocs.set(ORG, { id: 'orgdoc', revision: 1n, fields: rosterFields(rosterFromIdentity((await verifyInvite(sdk, V.room, 'testnet')).identity, RELAY)) })
+      const mine = port.shares.findIndex((s) => s.ownerId === people[1]!.auth.identityId)
+      expect(mine).toBeGreaterThanOrEqual(0)
+      port.shares.splice(mine, 1)
+      resetOrgCaches()
+      relayUp = false
+      const v2 = await loadOrg(sdk, r2, readOpts())
+      expect(v2.roster.source).toBe('org')
+      const done = await signRequest(sdk, v2, v2.requests.find((r) => r.request.id === id)!, people[1]!, opts(1))
+      expect(done?.status).toBe('done')
+    } finally {
+      vi.stubGlobal('localStorage', undefined)
+    }
   })
 
   it('reads only member identities whose proof verifies, so a stranger cannot add to the log', async () => {
