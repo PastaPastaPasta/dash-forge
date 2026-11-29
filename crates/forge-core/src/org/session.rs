@@ -1030,22 +1030,24 @@ impl Org {
             .collect()
     }
 
-    /// Whether Forge's review refuses `req` on what it carries alone: its structure, each
-    /// part's transition (§9 steps 1, 2, 3 and 5) and protected profile fields.
+    /// Whether Forge's review refuses `req` on what it carries alone: its structure and its
+    /// parts' offline reviews ([`review::refused_offline`]).
     pub fn refused_offline(&self, req: &Request, forge: &ForgeIds) -> bool {
         if !request::structural_problems(&self.state, req).is_empty() {
             return true;
         }
         let expect = self.expect(&self.network, forge);
-        req.proposals.iter().any(|id| {
-            self.state.proposals.get(id).is_none_or(|p| {
-                let r = review::review_offline(&expect, p);
-                !r.ok()
-                    || r.decoded
-                        .as_ref()
-                        .is_some_and(|d| review::protected_profile_problem(d, None).is_some())
+        let parts: Option<Vec<Reviewed>> = req
+            .proposals
+            .iter()
+            .map(|id| {
+                self.state
+                    .proposals
+                    .get(id)
+                    .map(|p| review::review_offline(&expect, p))
             })
-        })
+            .collect();
+        parts.is_none_or(|parts| review::refused_offline(&parts))
     }
 
     /// The request's status and sentence (§9, §11.3, §11.6). `review`: the problems a review

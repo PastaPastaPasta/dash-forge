@@ -1640,6 +1640,7 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
     if !core_org::enabled(ctx.network()) {
         return None;
     }
+    let forge = ctx.target.require_v2().ok()?.clone();
     let local = connected(ctx);
     if local.is_empty() && (ctx.identity_id().is_none() || org_contract(ctx).is_err()) {
         return None;
@@ -1657,7 +1658,6 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
     if orgs.is_empty() {
         return None;
     }
-    let forge = ctx.target.require_v2().ok()?.clone();
     let mut n = 0;
     for record in orgs {
         let read = tokio::time::timeout(
