@@ -13,7 +13,11 @@ $ dg org show 7cf0449a389716de-91f262f844210bdd            # refused (invalid)
   1. Set the organization's profile: bio “…”, company “Forge QA”, links “…”, location “Testnet QA lab”, pubkeys “ssh-ed25519 … qa-probe”
 $ dg org show 555de74daecabaff-91f262f844210bdd            # declined delete: still names what it deletes
   1. Remove the CI runner 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV from Forge QA org/org-qa-dg1
+$ dg org sign fda12ef6fe89b923-e4c45f1ab09916f3 --phrase-file … --yes   # closed: no diff printed first
+error: This request is done. [E201]
 ```
+
+PR #803. Once its document is gone, a finished delete reads "Remove a CI runner (its document is gone now)".
 
 Before this fix, `fda12ef6` read "Update the organization's profile: … remove company", because it was diffed against the profile as it is now.
 
