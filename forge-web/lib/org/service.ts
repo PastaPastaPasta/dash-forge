@@ -224,9 +224,12 @@ async function rosterCeremonyFromRelay(record: OrgRecord, roster: Roster): Promi
   })
   try {
     const messages = ceremonyOnly((await Promise.race([pullRoom(relay, roster.room), late])).messages)
-    relayRetryAt.set(key, Infinity)
     const fresh = reduce(messages, { room: roster.room })
-    if (fresh.ceremonies[roster.cid]?.status !== 'complete') return null
+    if (fresh.ceremonies[roster.cid]?.status !== 'complete') {
+      relayRetryAt.set(key, Date.now() + RELAY_RETRY_MS)
+      return null
+    }
+    relayRetryAt.set(key, Infinity)
     cacheCeremony(record.network, record.orgId, messages)
     ceremonyStates.set(record.orgId, fresh)
     return fresh
@@ -250,6 +253,7 @@ async function loadRoster(sdk: EvoSDK, port: OrgPort, record: OrgRecord): Promis
     if (state === null) {
       const cached = cachedCeremony(record.network, record.orgId)
       if (cached) state = reduce(cached, { room: fromDoc.room })
+      if (state?.ceremonies[fromDoc.cid]?.status === 'complete') ceremonyStates.set(record.orgId, state)
     }
     if (state?.ceremonies[fromDoc.cid]?.status !== 'complete') state = (await rosterCeremonyFromRelay(record, fromDoc)) ?? state
     const c = state?.ceremonies[fromDoc.cid]

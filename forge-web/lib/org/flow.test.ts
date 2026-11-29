@@ -222,6 +222,35 @@ describe('organization requests on Platform', () => {
     const short = relayCalls
     await loadOrg(sdk, fresh, readOpts())
     expect(relayCalls).toBe(short)
+    relayShows = Infinity
+    const again = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    try {
+      expect((await loadOrg(sdk, fresh, readOpts())).record.label).toBe('Forge vector org')
+    } finally {
+      again.mockRestore()
+    }
+  })
+
+  it('after a reload, a member whose share is not on Platform signs from the ceremony this browser kept', async () => {
+    const kept = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) })
+    try {
+      const r1 = await connected(0)
+      const r2 = await connected(1)
+      const id = await createRequest(sdk, r1, people[0]!, { title: 'k', specs: [writer(34)] }, opts(0))
+      port.orgDocs.set(ORG, { id: 'orgdoc', revision: 1n, fields: rosterFields(rosterFromIdentity((await verifyInvite(sdk, V.room, 'testnet')).identity, RELAY)) })
+      const mine = port.shares.findIndex((s) => s.ownerId === people[1]!.auth.identityId)
+      expect(mine).toBeGreaterThanOrEqual(0)
+      port.shares.splice(mine, 1)
+      resetOrgCaches()
+      relayUp = false
+      const v2 = await loadOrg(sdk, r2, readOpts())
+      expect(v2.roster.source).toBe('org')
+      const done = await signRequest(sdk, v2, v2.requests.find((r) => r.request.id === id)!, people[1]!, opts(1))
+      expect(done?.status).toBe('done')
+    } finally {
+      vi.stubGlobal('localStorage', undefined)
+    }
   })
 
   it('reads only member identities whose proof verifies, so a stranger cannot add to the log', async () => {
