@@ -58,7 +58,7 @@ import {
   type RepoDocEdit,
 } from '@/lib/repo'
 import { MAX_TOPICS, topicChanges } from '@/lib/repo/settings'
-import { readPrivateConfigFresh } from '@/lib/repo/private-writes'
+import { readPrivateConfigFresh, writeBlockReason } from '@/lib/repo/private-writes'
 import { writeContractKind } from '@/lib/layout'
 import { missingDefaultProtection } from '@/lib/rules'
 import { mirrorSourceOfRepo } from '@/lib/view/mirror-source'
@@ -203,14 +203,23 @@ function OwnerOnlyNote(): JSX.Element {
   return <Note>Only the owner can change this.</Note>
 }
 
-/** A private repo's config, while this tab can't open it: unlock first. */
-function LockedNote(): JSX.Element {
+/** Why a maintainer can't change a private repo's config from this tab (`note` of {@link useConfigWrite}). */
+function PrivateNote({ text }: { text: string }): JSX.Element {
   return (
     <p role="note" className="mt-3 flex items-center gap-2 text-dense text-anvil-500 dark:text-anvil-400">
       <Lock className="h-4 w-4 shrink-0 text-anvil-400" aria-hidden />
-      Unlock this private repo to change it.
+      {text}
     </p>
   )
+}
+
+/** Why this tab can't write `home`'s sealed config, or null (a public repo, or a member who can). */
+function privateConfigNote(home: RepoHome): string | null {
+  if (home.repo.visibility !== 'private') return null
+  const p = home.private
+  if (p?.access === 'member') return writeBlockReason(p.session.resolution)
+  if (p?.access === 'no-key') return 'Add your encryption key to this browser (Settings → Members-only and private content) to change it.'
+  return 'Unlock this tab to change it.'
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -247,6 +256,7 @@ function useConfigWrite(home: RepoHome, onSaved: () => void) {
   const session = home.private?.access === 'member' ? home.private.session : null
   const sealedEpoch = home.repo.visibility === 'private' ? (session?.resolution.writeEpoch ?? 0) : null
   const cost = (change: ConfigChange): Cost => previewConfig(applyConfigChange(current, change), first, sealedEpoch)
+  const note = privateConfigNote(home)
   const ask = (p: PendingConfig): void => {
     if (guard.check(cost(p.change))) setPending(p)
   }
@@ -256,7 +266,9 @@ function useConfigWrite(home: RepoHome, onSaved: () => void) {
     await updateConfig(sdk, signer, home.repo, home.config, change, intent)
     // The write was applied to a fresh read, so confirm by the edited field alone.
     await retryWhileMissing(async () => {
-      const read = home.repo.visibility === 'private' ? await readPrivateConfigFresh(sdk, signer, home.repo) : await readConfig(sdk, home.repo)
+      // A failed read (a node, a vault locked meanwhile) is "not seen yet": the write may have landed.
+      const read =
+        home.repo.visibility === 'private' ? await readPrivateConfigFresh(sdk, signer, home.repo).catch(() => null) : await readConfig(sdk, home.repo)
       return read !== null && changeHolds(read, change) ? true : null
     }, 8)
     pending.onDone?.()
@@ -273,7 +285,15 @@ function useConfigWrite(home: RepoHome, onSaved: () => void) {
       onConfirm={run}
     />
   )
-  return { ask, cost, dialog, disabledReason: guard.disabledReason, current, locked: home.repo.visibility === 'private' && session === null }
+  return {
+    ask,
+    cost,
+    dialog,
+    disabledReason: guard.disabledReason ?? note,
+    current,
+    locked: home.repo.visibility === 'private' && session === null,
+    note,
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -326,7 +346,7 @@ export function GeneralSettings({
           </select>
         </div>
         {live.length === 0 ? <Note>Push a branch first: the default is picked from the repo&apos;s branches.</Note> : null}
-        {maintainer && cfg.locked ? <LockedNote /> : null}
+        {maintainer && cfg.note !== null ? <PrivateNote text={cfg.note} /> : null}
         {canEdit && branchChanged ? (
           <div className="mt-3">
             <SaveBar
@@ -616,8 +636,8 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
           </form>
         ) : canEdit ? (
           <Note>{MAX_PROTECTED_PATTERNS} patterns is the most a repo holds: unprotect one to add another.</Note>
-        ) : maintainer && cfg.locked ? (
-          <LockedNote />
+        ) : maintainer && cfg.note !== null ? (
+          <PrivateNote text={cfg.note} />
         ) : null}
       </Card>
       <PolicyEditor home={home} maintainer={maintainer} />
@@ -1091,7 +1111,7 @@ export function DangerZone({ home, maintainer, owner = false, onSaved }: { home:
           </Button>
         ) : null}
       </div>
-      {maintainer && cfg.locked ? <LockedNote /> : null}
+      {maintainer && cfg.note !== null ? <PrivateNote text={cfg.note} /> : null}
       {cfg.dialog}
     </Section>
   )

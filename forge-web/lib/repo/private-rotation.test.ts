@@ -989,6 +989,27 @@ describe('a settings write to a private repo (#532; parity: forge-core update_co
     expect(s.resolution.alerts).toEqual([])
   })
 
+  it("stands in for its epoch's anchor once the anchor's author is no longer a maintainer", async () => {
+    // BOB, a maintainer, anchors epoch 1 and shares it with ALICE.
+    members = members.map((m) => (m.identity === b58(BOB) ? { ...m, role: 'maintainer' } : m))
+    const raw1 = new Uint8Array(32).fill(0x42)
+    await anchor(BOB, await EpochKeys.import(REPO, 1, raw1), { defaultBranch: 'main', prevEpoch: 0, prevEpochKey: new Uint8Array(K0) })
+    for (const m of [BOB, ALICE, CAROL]) wrap(BOB, m, 1, raw1)
+    // ALICE's own wrap (what Repair leaves her): a wrap counts only from a current maintainer (§5.4).
+    wrap(ALICE, ALICE, 1, raw1)
+    const before = await aliceSession()
+    expect(before.resolution.writeEpoch).toBe(1)
+    expect(before.anchors.get(1)?.owner).toBe(b58(BOB))
+    await updateConfig(sdk, auth, REPO_REF, before.config, { archived: true }, 'archive', undefined, undefined, writer)
+    // BOB stops being a maintainer (a writer still holds the key): ALICE's web-written config is epoch 1's anchor now.
+    members = members.map((m) => (m.identity === b58(BOB) ? { ...m, role: 'writer' } : m))
+    const after = await aliceSession()
+    expect(after.anchors.get(1)?.owner).toBe(b58(ALICE))
+    expect(after.resolution.writeEpoch).toBe(1)
+    expect(after.resolution.alerts).toEqual([])
+    expect(after.config).toMatchObject({ archived: true, defaultBranch: 'main' })
+  })
+
   it('signs nothing when the config already holds the change, and refuses a stale page', async () => {
     const before = chain['config']!.length
     const seen = (await aliceSession()).config

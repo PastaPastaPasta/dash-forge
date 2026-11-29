@@ -245,7 +245,7 @@ export function previewConfig(next: RepoConfig, first: FirstWrite = {}, sealedEp
   if (sealedEpoch === null) return previewCreate(DOC.config, configData(next), first)
   // A sealed config stores its `enc`, priced like that many bytes of text.
   const { defaultBranch: _branch, protectedPatterns: _patterns, ...plain } = configData(next)
-  return previewCreate(DOC.config, { ...plain, enc: 'x'.repeat(sealedConfigBytes(next, sealedEpoch)) }, first)
+  return previewCreate(DOC.config, { ...plain, epoch: sealedEpoch, enc: 'x'.repeat(sealedConfigBytes(next, sealedEpoch)) }, first)
 }
 
 /**
@@ -389,6 +389,7 @@ export async function updateConfig(
     if (problem) throw new Error(problem)
   }
   const sealed = repo.visibility === 'private' ? await writer(sdk, auth, repo) : null
+  let signing = false
   try {
     const fresh = sealed !== null ? sealed.session.config : await read(sdk, repo)
     const stale = staleProblem(seen ?? DEFAULT_CONFIG, fresh ?? DEFAULT_CONFIG, change)
@@ -404,6 +405,7 @@ export async function updateConfig(
       const data = { repoId, ...(await sealPrivateConfig(keys, auth.identityId, next, await chainLinkOf(sealed.session, keys.epoch))) }
       assertNoPlaintext(repo, DOC.config, data)
       const sealedFor = sealedIntent(intent, keys)
+      signing = true
       return await write(sdk, auth, {
         contractId: repo.forge.core,
         documentType: DOC.config,
@@ -420,7 +422,7 @@ export async function updateConfig(
   } finally {
     if (sealed !== null) {
       sealed.session.close()
-      invalidatePrivateSession(repo)
+      if (signing) invalidatePrivateSession(repo)
     }
     // Landed, refused or unknown: the repo's cached config (the chrome store, the home, the browse
     // context) is read again, never answered by a read issued before this write.
