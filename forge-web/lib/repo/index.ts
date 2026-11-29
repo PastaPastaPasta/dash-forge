@@ -436,7 +436,6 @@ export {
   MAX_PATTERN_CHARS,
   MAX_PROTECTED_PATTERNS,
   MERGE_METHODS,
-  SealedConfigError,
   applyConfigChange,
   branchProblem,
   changeHolds,

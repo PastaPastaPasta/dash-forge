@@ -21,6 +21,7 @@ import { encryptionOps } from '../auth/encryption-key'
 import { idbDelete, idbEntries, idbGet, idbPut } from '../idb'
 import { EpochKeys, MalformedError, TooLargeError, checkBlind, type EpochResolution, openPack, propOf, refNameHash, sealDoc, sealPack, sealPrivateV3, type DocFields, type PrivateDoc, type PrivateDocType } from '../private'
 import type { WriteAuth } from '../sdk'
+import type { RepoConfig } from './config'
 import { DOC, type RepoRef } from './contract'
 import { contractOf } from './source'
 import { loadPrivateSessionUncached, sessionUnwrapper, type PrivateSession } from './private-session'
@@ -92,6 +93,16 @@ async function freshSession(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef): Promis
   void _page
   void _lane
   return loadPrivateSessionUncached(sdk, plain, auth.network, auth.identityId, sessionUnwrapper(ops))
+}
+
+/** The private `repo`'s config in force now, from a fresh session of the signer (the page's may be minutes old). */
+export async function readPrivateConfigFresh(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef): Promise<RepoConfig | null> {
+  const s = await freshSession(sdk, auth, repo)
+  try {
+    return s.config
+  } finally {
+    s.close()
+  }
 }
 
 /**
