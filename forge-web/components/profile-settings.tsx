@@ -38,7 +38,7 @@ import { ErrorState, LoadingBlock } from '@/components/ui/states'
 /** How the avatar is chosen: the default initial, a pattern, or an image link. */
 type AvatarChoice = 'default' | 'identicon' | 'url'
 
-interface Draft {
+export interface Draft {
   readonly displayName: string
   readonly bio: string
   readonly company: string
@@ -55,11 +55,11 @@ interface Draft {
   readonly unknownAvatar: string | null
 }
 
-function draftOf(fields: ProfileFields): Draft {
+export function draftOf(fields: ProfileFields, maxLinks: number = MAX_LINKS): Draft {
   const config = fields.avatarConfig ?? ''
   const spec = avatarSpec(config, '')
   const links = [...(fields.links ?? [])]
-  while (links.length < MAX_LINKS) links.push('')
+  while (links.length < maxLinks) links.push('')
   return {
     displayName: fields.displayName ?? '',
     bio: fields.bio ?? '',
@@ -83,7 +83,7 @@ export function withScheme(link: string): string {
   return t === '' || /^[a-z][a-z0-9+.-]*:(?:\/\/|[^0-9])/i.test(t) ? t : `https://${t}`
 }
 
-function inputOf(d: Draft): ProfileInput {
+export function inputOf(d: Draft): ProfileInput {
   const avatarConfig = d.avatar === 'identicon' ? (d.seed === '' ? 'identicon' : `identicon:${d.seed}`) : d.avatar === 'url' ? withScheme(d.avatarUrl) : null
   return {
     displayName: d.displayName,
@@ -122,6 +122,146 @@ export function ProfilePublicNote({ className }: { className?: string }): JSX.El
       <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden />
       <span>Your profile is public, even beside private repos.</span>
     </p>
+  )
+}
+
+export interface ProfileCopy {
+  readonly nameHint: string
+  readonly bioPlaceholder: string
+  readonly seedOwner: string
+  readonly initialOwner: string
+  readonly storedOwner: string
+}
+
+const YOUR_PROFILE: ProfileCopy = {
+  nameHint: 'Shown above your username. Your DPNS username stays your address.',
+  bioPlaceholder: 'Tell people a little about yourself',
+  seedOwner: 'your identity id',
+  initialOwner: 'your',
+  storedOwner: 'Your',
+}
+
+/** The profile's fields (name, bio, company, location, links, avatar), each checked as it is typed. */
+export function ProfileFieldsEditor({
+  draft,
+  set,
+  problems,
+  name,
+  copy = YOUR_PROFILE,
+}: {
+  draft: Draft
+  set: <K extends keyof Draft>(k: K, v: Draft[K]) => void
+  problems: Partial<Record<ProfileField, string>>
+  name: string | null
+  copy?: ProfileCopy
+}): JSX.Element {
+  const err = (f: ProfileField): JSX.Element | null =>
+    problems[f] ? (
+      <p className="text-[12px] text-danger-700 dark:text-danger-400" role="alert" data-testid={`profile-error-${f}`}>
+        {f === 'avatarConfig' && draft.avatar === 'url' ? 'The avatar image link must be an https:// link of at most 200 characters, with no spaces' : `${LABEL[f]} ${problems[f]}`}
+      </p>
+    ) : null
+  const chars = (v: string, max: number): JSX.Element => (
+    <span className={cn('font-mono text-[11px]', [...v.trim()].length > max ? 'text-danger-700 dark:text-danger-400' : 'text-anvil-500 dark:text-anvil-400')}>
+      {[...v.trim()].length} / {max}
+    </span>
+  )
+  const choices: readonly { id: AvatarChoice; label: string }[] = [
+    { id: 'default', label: 'Initial' },
+    { id: 'identicon', label: 'Pattern' },
+    { id: 'url', label: 'Image link' },
+  ]
+  return (
+    <>
+      <Field label="Name" htmlFor="profile-name" hint={copy.nameHint}>
+        <Input id="profile-name" value={draft.displayName} onChange={(e) => set('displayName', e.target.value)} autoComplete="name" placeholder={name ?? ''} />
+        {err('displayName')}
+      </Field>
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between">
+          <label htmlFor="profile-bio" className="block text-dense font-medium text-anvil-700 dark:text-anvil-200">
+            Bio
+          </label>
+          {chars(draft.bio, PROFILE_LIMITS.bio.chars)}
+        </div>
+        <Textarea id="profile-bio" value={draft.bio} onChange={(e) => set('bio', e.target.value)} placeholder={copy.bioPlaceholder} />
+        {err('bio')}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Company" htmlFor="profile-company">
+          <Input id="profile-company" value={draft.company} onChange={(e) => set('company', e.target.value)} autoComplete="organization" />
+          {err('company')}
+        </Field>
+        <Field label="Location" htmlFor="profile-location">
+          <Input id="profile-location" value={draft.location} onChange={(e) => set('location', e.target.value)} />
+          {err('location')}
+        </Field>
+      </div>
+      <fieldset className="space-y-2">
+        <legend className="text-dense font-medium text-anvil-700 dark:text-anvil-200">Links</legend>
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Up to {MAX_LINKS}, https only. A link typed without https:// gets it.</p>
+        {draft.links.map((l, i) => (
+          <Input
+            key={i}
+            aria-label={`Link ${i + 1}`}
+            value={l}
+            inputMode="url"
+            placeholder="https://"
+            onChange={(e) => set('links', draft.links.map((x, j) => (j === i ? e.target.value : x)))}
+          />
+        ))}
+        {err('links')}
+      </fieldset>
+      <fieldset className="space-y-2">
+        <legend className="text-dense font-medium text-anvil-700 dark:text-anvil-200">Avatar</legend>
+        <div role="radiogroup" aria-label="Avatar" className="flex flex-wrap gap-2" onKeyDown={onRadioGroupKeyDown}>
+          {choices.map((c, i) => {
+            const checked = draft.avatar === c.id
+            return (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                tabIndex={radioTabIndex(checked, i, true)}
+                onClick={() => set('avatar', c.id)}
+                className={cn(
+                  'hit-area rounded-md border px-3 py-1.5 text-dense coarse:min-h-11',
+                  checked
+                    ? 'border-forge-600 bg-forge-500/10 font-medium text-anvil-900 dark:text-anvil-50'
+                    : 'border-anvil-300 text-anvil-700 hover:bg-anvil-100 dark:border-anvil-700 dark:text-anvil-200 dark:hover:bg-anvil-800',
+                )}
+              >
+                {c.label}
+              </button>
+            )
+          })}
+        </div>
+        {draft.avatar === 'identicon' ? (
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-300">
+            <span>Drawn in each browser from {draft.seed === '' ? copy.seedOwner : <span className="font-mono">{draft.seed}</span>}; nothing is fetched.</span>
+            <Button type="button" size="sm" variant="ghost" onClick={() => set('seed', randomSeed())}>
+              <Shuffle className="h-3.5 w-3.5" aria-hidden /> Shuffle
+            </Button>
+          </div>
+        ) : null}
+        {draft.avatar === 'url' ? (
+          <div className="space-y-1.5">
+            <Input aria-label="Avatar image link" value={draft.avatarUrl} inputMode="url" placeholder="https://example.com/me.png" onChange={(e) => set('avatarUrl', e.target.value)} />
+            <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
+              Forge stores the link, not the image. Visitors see {copy.initialOwner} initial until they choose to load images from its host, which then learns their IP address.
+            </p>
+          </div>
+        ) : null}
+        {draft.unknownAvatar !== null ? (
+          <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="profile-unknown-avatar">
+            {copy.storedOwner} stored avatar setting <span className="font-mono [overflow-wrap:anywhere]">{draft.unknownAvatar}</span> is not one Forge reads, so {copy.initialOwner} initial
+            shows instead. Saving replaces it with the choice above.
+          </p>
+        ) : null}
+        {err('avatarConfig')}
+      </fieldset>
+    </>
   )
 }
 
@@ -196,23 +336,7 @@ function ProfileForm({
     await settle((p) => p === null)
   }
 
-  const err = (f: ProfileField): JSX.Element | null =>
-    problems[f] ? (
-      <p className="text-[12px] text-danger-700 dark:text-danger-400" role="alert" data-testid={`profile-error-${f}`}>
-        {f === 'avatarConfig' && draft.avatar === 'url' ? 'The avatar image link must be an https:// link of at most 200 characters, with no spaces' : `${LABEL[f]} ${problems[f]}`}
-      </p>
-    ) : null
-  const chars = (v: string, max: number): JSX.Element => (
-    <span className={cn('font-mono text-[11px]', [...v.trim()].length > max ? 'text-danger-700 dark:text-danger-400' : 'text-anvil-500 dark:text-anvil-400')}>
-      {[...v.trim()].length} / {max}
-    </span>
-  )
   const avatarConfig = input.avatarConfig ?? undefined
-  const choices: readonly { id: AvatarChoice; label: string }[] = [
-    { id: 'default', label: 'Initial' },
-    { id: 'identicon', label: 'Pattern' },
-    { id: 'url', label: 'Image link' },
-  ]
 
   return (
     <div className="space-y-5" data-testid="profile-settings">
@@ -225,94 +349,7 @@ function ProfileForm({
             if (changed && cost !== null && guard.check(cost, writeContractKind(forge, DOC.profile), 'save your profile')) setConfirm('save')
           }}
         >
-          <Field label="Name" htmlFor="profile-name" hint="Shown above your username. Your DPNS username stays your address.">
-            <Input id="profile-name" value={draft.displayName} onChange={(e) => set('displayName', e.target.value)} autoComplete="name" placeholder={name ?? ''} />
-            {err('displayName')}
-          </Field>
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between">
-              <label htmlFor="profile-bio" className="block text-dense font-medium text-anvil-700 dark:text-anvil-200">
-                Bio
-              </label>
-              {chars(draft.bio, PROFILE_LIMITS.bio.chars)}
-            </div>
-            <Textarea id="profile-bio" value={draft.bio} onChange={(e) => set('bio', e.target.value)} placeholder="Tell people a little about yourself" />
-            {err('bio')}
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Company" htmlFor="profile-company">
-              <Input id="profile-company" value={draft.company} onChange={(e) => set('company', e.target.value)} autoComplete="organization" />
-              {err('company')}
-            </Field>
-            <Field label="Location" htmlFor="profile-location">
-              <Input id="profile-location" value={draft.location} onChange={(e) => set('location', e.target.value)} />
-              {err('location')}
-            </Field>
-          </div>
-          <fieldset className="space-y-2">
-            <legend className="text-dense font-medium text-anvil-700 dark:text-anvil-200">Links</legend>
-            <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Up to {MAX_LINKS}, https only. A link typed without https:// gets it.</p>
-            {draft.links.map((l, i) => (
-              <Input
-                key={i}
-                aria-label={`Link ${i + 1}`}
-                value={l}
-                inputMode="url"
-                placeholder="https://"
-                onChange={(e) => set('links', draft.links.map((x, j) => (j === i ? e.target.value : x)))}
-              />
-            ))}
-            {err('links')}
-          </fieldset>
-          <fieldset className="space-y-2">
-            <legend className="text-dense font-medium text-anvil-700 dark:text-anvil-200">Avatar</legend>
-            <div role="radiogroup" aria-label="Avatar" className="flex flex-wrap gap-2" onKeyDown={onRadioGroupKeyDown}>
-              {choices.map((c, i) => {
-                const checked = draft.avatar === c.id
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={checked}
-                    tabIndex={radioTabIndex(checked, i, true)}
-                    onClick={() => set('avatar', c.id)}
-                    className={cn(
-                      'hit-area rounded-md border px-3 py-1.5 text-dense coarse:min-h-11',
-                      checked
-                        ? 'border-forge-600 bg-forge-500/10 font-medium text-anvil-900 dark:text-anvil-50'
-                        : 'border-anvil-300 text-anvil-700 hover:bg-anvil-100 dark:border-anvil-700 dark:text-anvil-200 dark:hover:bg-anvil-800',
-                    )}
-                  >
-                    {c.label}
-                  </button>
-                )
-              })}
-            </div>
-            {draft.avatar === 'identicon' ? (
-              <div className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-300">
-                <span>Drawn in each browser from {draft.seed === '' ? 'your identity id' : <span className="font-mono">{draft.seed}</span>}; nothing is fetched.</span>
-                <Button type="button" size="sm" variant="ghost" onClick={() => set('seed', randomSeed())}>
-                  <Shuffle className="h-3.5 w-3.5" aria-hidden /> Shuffle
-                </Button>
-              </div>
-            ) : null}
-            {draft.avatar === 'url' ? (
-              <div className="space-y-1.5">
-                <Input aria-label="Avatar image link" value={draft.avatarUrl} inputMode="url" placeholder="https://example.com/me.png" onChange={(e) => set('avatarUrl', e.target.value)} />
-                <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
-                  Forge stores the link, not the image. Visitors see your initial until they choose to load images from its host, which then learns their IP address.
-                </p>
-              </div>
-            ) : null}
-            {draft.unknownAvatar !== null ? (
-              <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="profile-unknown-avatar">
-                Your stored avatar setting <span className="font-mono [overflow-wrap:anywhere]">{draft.unknownAvatar}</span> is not one Forge reads, so your initial
-                shows instead. Saving replaces it with the choice above.
-              </p>
-            ) : null}
-            {err('avatarConfig')}
-          </fieldset>
+          <ProfileFieldsEditor draft={draft} set={set} problems={problems} name={name} />
 
           <div className="flex flex-wrap items-center gap-2 border-t border-anvil-100 pt-4 dark:border-anvil-850">
             <Button type="submit" variant="primary" disabled={!ready || !changed || guard.disabledReason !== null} data-testid="profile-save">
