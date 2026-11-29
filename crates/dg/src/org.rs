@@ -905,19 +905,33 @@ async fn requests(ctx: &Ctx, which: Option<&str>) -> Result<()> {
                     line(&r.state_text())
                 );
             }
-            if let Some(r) = open.iter().find(|r| r.waits_for_you()) {
-                println!(
-                    "Review and sign: dg org show {0}, then dg org sign {0}",
-                    r.request.id
-                );
-            } else if let Some(r) = open.iter().find(|r| r.status() == RequestStatus::Ready) {
-                println!("Put it on Platform: dg org finish {}", r.request.id);
-            } else if let Some(r) = open.iter().find(|r| r.status() == RequestStatus::Invalid) {
-                println!("Hide it on this computer: dg org dismiss {}", r.request.id);
+            let listed: Vec<(&str, RequestStatus, bool)> = open
+                .iter()
+                .map(|r| (r.request.id.as_str(), r.status(), r.waits_for_you()))
+                .collect();
+            for step in next_steps(&listed) {
+                println!("{step}");
             }
         },
     );
     Ok(())
+}
+
+/// What to run next for the open requests listed (id, status, waits for you): sign the first
+/// that waits for you, else finish the first that is ready; and hide each one Forge refuses.
+fn next_steps(open: &[(&str, RequestStatus, bool)]) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some((id, ..)) = open.iter().find(|(_, _, waits)| *waits) {
+        out.push(format!(
+            "Review and sign: dg org show {id}, then dg org sign {id}"
+        ));
+    } else if let Some((id, ..)) = open.iter().find(|(_, s, _)| *s == RequestStatus::Ready) {
+        out.push(format!("Put it on Platform: dg org finish {id}"));
+    }
+    for (id, ..) in open.iter().filter(|(_, s, _)| *s == RequestStatus::Invalid) {
+        out.push(format!("Hide it on this computer: dg org dismiss {id}"));
+    }
+    out
 }
 
 fn not_connected(which: &str) -> anyhow::Error {
@@ -1643,6 +1657,7 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
     if orgs.is_empty() {
         return None;
     }
+    let forge = ctx.target.require_v2().ok()?.clone();
     let mut n = 0;
     for record in orgs {
         let read = tokio::time::timeout(
@@ -1650,7 +1665,7 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
             load_unnamed(ctx, &client, record),
         );
         if let Ok(Ok(org)) = read.await {
-            n += org.waiting().len();
+            n += org.waiting(&forge).len();
         }
     }
     Some(n)
@@ -1686,6 +1701,34 @@ mod tests {
             declined_line(&declined).as_deref(),
             Some("Declined by: alice, bob (not yet)")
         );
+    }
+
+    #[test]
+    fn every_refused_request_gets_its_own_dismiss_line() {
+        use RequestStatus::{Collecting, Invalid, Ready};
+        assert_eq!(
+            next_steps(&[("a", Invalid, false), ("b", Invalid, false)]),
+            vec![
+                "Hide it on this computer: dg org dismiss a",
+                "Hide it on this computer: dg org dismiss b"
+            ]
+        );
+        assert_eq!(
+            next_steps(&[
+                ("a", Invalid, false),
+                ("c", Collecting, true),
+                ("d", Ready, false)
+            ]),
+            vec![
+                "Review and sign: dg org show c, then dg org sign c",
+                "Hide it on this computer: dg org dismiss a"
+            ]
+        );
+        assert_eq!(
+            next_steps(&[("c", Collecting, false), ("d", Ready, false)]),
+            vec!["Put it on Platform: dg org finish d"]
+        );
+        assert!(next_steps(&[("c", Collecting, false)]).is_empty());
     }
 
     #[test]
