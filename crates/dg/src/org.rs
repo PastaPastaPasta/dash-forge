@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 use forge_core::org::owner::OwnerKind;
 use forge_core::org::request::{self, Request, RequestStatus, Summary};
+use forge_core::org::session::Discovered;
 use forge_core::org::{self as core_org, MemberKeys, Org, OrgRecord, Seed};
 use forge_core::platform::{LoadedIdentity, PlatformClient, WriteEngine};
 use forge_core::rules::v2::Role;
@@ -54,7 +55,12 @@ pub enum OrgCommand {
         phrase: PhraseArgs,
     },
     /// List the organizations connected on this computer.
-    List,
+    List {
+        /// Look up again the organizations your memberships name that gave no record lately
+        /// (connect again, not readable, group on another relay).
+        #[arg(long)]
+        refresh: bool,
+    },
     /// Open requests in your organizations, and which wait for your signature.
     Requests {
         /// Only this organization (its identity id or name).
@@ -124,9 +130,9 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             relay,
             phrase,
         } => connect(ctx, group, relay.as_deref(), phrase).await,
-        OrgCommand::List => {
+        OrgCommand::List { refresh } => {
             let found = match ctx.connect().await {
-                Ok(c) => known_all(ctx, &c).await,
+                Ok(c) => known_all(ctx, &c, *refresh).await,
                 Err(e) => Known {
                     orgs: connected(ctx),
                     problems: vec![format!(
@@ -184,7 +190,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
 }
@@ -266,7 +272,7 @@ fn org_contract(ctx: &Ctx) -> Result<String> {
 /// (its `orgMember` documents), which a fresh computer then remembers (§10.5 "Inbox by
 /// identity"). Signing still needs the phrase.
 async fn known(ctx: &Ctx, client: &PlatformClient) -> Vec<OrgRecord> {
-    let found = known_all(ctx, client).await;
+    let found = known_all(ctx, client, false).await;
     found.note(ctx);
     found.orgs
 }
@@ -300,11 +306,128 @@ impl Known {
 const LOCKED: &str = "Organizations found through your identity show in commands that open its key (dg org sign, decline, finish); a read doesn't open it.";
 
 /// What one membership gave.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
 enum Found {
     Record(OrgRecord),
     NotInKey,
-    Failed(String),
+    NoCeremony { room: String, relay: String },
+    Failed { reason: String },
+}
+
+/// How long a membership that gave no record is not looked up again, in seconds: a failed
+/// read, and the others (`dg org list --refresh` looks again sooner).
+const FAILED_TTL: u64 = 300;
+const MISS_TTL: u64 = 3600;
+
+/// A membership of `identity` that gave no record at `at` (unix seconds).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Miss {
+    network: String,
+    identity: String,
+    org_id: String,
+    auth_pub: String,
+    room: String,
+    at: u64,
+    found: Found,
+}
+
+impl Miss {
+    /// Still to be believed at `now` (a time ahead of `now` is not).
+    fn is_fresh(&self, now: u64) -> bool {
+        let ttl = if matches!(self.found, Found::Failed { .. }) {
+            FAILED_TTL
+        } else {
+            MISS_TTL
+        };
+        self.at <= now && now - self.at < ttl
+    }
+
+    fn is(&self, network: &str, me: &str, m: &core_org::session::Membership) -> bool {
+        self.network == network
+            && self.identity == me
+            && self.org_id == m.org_id
+            && self.auth_pub == m.auth_pub
+            && self.room == m.room
+    }
+}
+
+fn misses_path(dir: &Path) -> PathBuf {
+    dir.join("org-misses.json")
+}
+
+fn load_misses(dir: &Path) -> Vec<Miss> {
+    std::fs::read(misses_path(dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_misses(dir: &Path, misses: &[Miss]) -> Result<()> {
+    write_atomic(
+        &misses_path(dir),
+        &serde_json::to_vec_pretty(misses).unwrap_or_default(),
+    )
+}
+
+/// What membership `m` of `me` gave when it was looked up lately, if it gave no record.
+fn fresh_miss(
+    misses: &[Miss],
+    network: &str,
+    me: &str,
+    m: &core_org::session::Membership,
+    now: u64,
+) -> Option<Found> {
+    let miss = misses
+        .iter()
+        .find(|x| x.is(network, me, m) && x.is_fresh(now))?;
+    let age = now - miss.at;
+    Some(match &miss.found {
+        Found::Failed { reason } => Found::Failed {
+            reason: format!(
+                "{reason} (checked {} min ago; `dg org list --refresh` checks again)",
+                age / 60
+            ),
+        },
+        f => f.clone(),
+    })
+}
+
+/// Remember what membership `m` of `me` gave (a record is not kept here: it is in `orgs.json`).
+fn note_miss(
+    misses: &mut Vec<Miss>,
+    network: &str,
+    me: &str,
+    m: &core_org::session::Membership,
+    found: &Found,
+    now: u64,
+) {
+    misses.retain(|x| !x.is(network, me, m) && x.is_fresh(now));
+    if !matches!(found, Found::Record(_)) {
+        misses.push(Miss {
+            network: network.to_string(),
+            identity: me.to_string(),
+            org_id: m.org_id.clone(),
+            auth_pub: m.auth_pub.clone(),
+            room: m.room.clone(),
+            at: now,
+            found: found.clone(),
+        });
+    }
+}
+
+/// The relay a record on this computer names for `org_id` (any identity's), else the default.
+fn relay_for(all: &[OrgRecord], network: &str, org_id: &str) -> String {
+    all.iter()
+        .find(|r| r.network == network && r.org_id == org_id)
+        .map_or_else(|| core_org::DEFAULT_RELAY.to_string(), |r| r.relay.clone())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Add what the identity `me`'s memberships gave to the `local` records: a connected record wins,
@@ -329,15 +452,18 @@ fn merge_found(local: Vec<OrgRecord>, me: &str, found: Vec<(String, Found)>) -> 
                     out.stale.push(org_id);
                 }
             }
-            Found::Failed(e) => out.problems.push(format!(
-                "Couldn't read the organization {org_id} on Platform: {e}"
+            Found::NoCeremony { room, relay } => out.problems.push(format!(
+                "The organization {org_id} has no roster on Platform yet, and {relay} has no finished key ceremony for its group: finish the ceremony there, or, if the group is on another relay, connect it once with `dg org connect {room} --relay <url>` (`dg org list --refresh` looks again)"
+            )),
+            Found::Failed { reason } => out.problems.push(format!(
+                "Couldn't read the organization {org_id} on Platform: {reason}"
             )),
         }
     }
     out
 }
 
-async fn known_all(ctx: &Ctx, client: &PlatformClient) -> Known {
+async fn known_all(ctx: &Ctx, client: &PlatformClient, refresh: bool) -> Known {
     let local = connected(ctx);
     let Ok(contract) = org_contract(ctx) else {
         return Known {
@@ -364,23 +490,45 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient) -> Known {
             }
         }
     };
+    let dir = crate::config::config_dir().ok();
+    let network = ctx.network_label();
+    let all = store_path()
+        .and_then(|p| load_all_from(&p))
+        .unwrap_or_default();
+    let mut misses = dir.as_deref().map(load_misses).unwrap_or_default();
+    let mut before = misses.clone();
+    let now = unix_now();
     let mut found = Vec::new();
     for m in memberships {
         if local.iter().any(|r| r.org_id == m.org_id) {
             continue;
         }
-        let outcome = match core_org::session::discover(client, &contract, &m).await {
-            Ok(Some((record, ceremony))) => {
-                if !ceremony.is_empty() {
-                    if let Ok(dir) = crate::config::config_dir() {
-                        let _ = save_ceremony_in(&dir, &record, &ceremony);
-                    }
+        if let Some(f) = fresh_miss(&misses, &network, &me, &m, now).filter(|_| !refresh) {
+            found.push((m.org_id, f));
+            continue;
+        }
+        let relay = relay_for(&all, &network, &m.org_id);
+        let outcome = match core_org::session::discover(client, &contract, &m, &relay).await {
+            Ok(Discovered::Found(record, ceremony)) => {
+                if let (false, Some(d)) = (ceremony.is_empty(), dir.as_deref()) {
+                    let _ = save_ceremony_in(d, &record, &ceremony);
                 }
-                Found::Record(record)
+                Found::Record(*record)
             }
-            Ok(None) => Found::NotInKey,
-            Err(e) => Found::Failed(e.to_string()),
+            Ok(Discovered::NotInKey) => Found::NotInKey,
+            Ok(Discovered::NoCeremony { relay }) => Found::NoCeremony {
+                room: m.room.clone(),
+                relay,
+            },
+            Err(e) => Found::Failed {
+                reason: e.to_string(),
+            },
         };
+        note_miss(&mut misses, &network, &me, &m, &outcome, now);
+        if let (true, Some(d)) = (misses != before, dir.as_deref()) {
+            let _ = save_misses(d, &misses);
+            before.clone_from(&misses);
+        }
         found.push((m.org_id, outcome));
     }
     let had: Vec<String> = local.iter().map(|r| r.org_id.clone()).collect();
@@ -593,7 +741,7 @@ fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
         json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems }),
         || {
             for o in stale {
-                println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>`");
+                println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>` (`dg org list --refresh` looks again)");
             }
             if orgs.is_empty() && stale.is_empty() && problems.is_empty() {
                 println!("No organizations connected. `dg org connect <group id>` connects one.");
@@ -783,7 +931,7 @@ fn not_connected(which: &str) -> anyhow::Error {
 
 /// The connected organization holding request `id` on this network.
 async fn find_request(ctx: &Ctx, client: &PlatformClient, id: &str) -> Result<(Org, Request)> {
-    let found = known_all(ctx, client).await;
+    let found = known_all(ctx, client, false).await;
     found.note(ctx);
     let orgs = found.orgs;
     if orgs.is_empty() && !found.problems.is_empty() {
@@ -1486,9 +1634,12 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
         .await
         .ok()
         .and_then(Result::ok)?;
-    let orgs = tokio::time::timeout(std::time::Duration::from_secs(8), known_all(ctx, &client))
-        .await
-        .map_or(local, |k| k.orgs);
+    let orgs = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        known_all(ctx, &client, false),
+    )
+    .await
+    .map_or(local, |k| k.orgs);
     if orgs.is_empty() {
         return None;
     }
@@ -1619,7 +1770,12 @@ mod tests {
                 "D".to_string(),
                 Found::Record(record("testnet", "D", "delta")),
             ),
-            ("E".to_string(), Found::Failed("timed out".into())),
+            (
+                "E".to_string(),
+                Found::Failed {
+                    reason: "timed out".into(),
+                },
+            ),
         ];
         let k = merge_found(local.clone(), "ME", found);
         let ids: Vec<(&str, Option<&str>)> = k
@@ -1651,12 +1807,131 @@ mod tests {
         );
     }
 
+    fn membership(org: &str, auth: &str) -> core_org::session::Membership {
+        core_org::session::Membership {
+            org_id: org.into(),
+            room: "t_000102030405060708090a0b0c0d0e0f".into(),
+            auth_pub: auth.into(),
+        }
+    }
+
+    #[test]
+    fn a_membership_that_gave_no_record_is_not_looked_up_again_for_a_while() {
+        let (a, b) = (membership("A", "k1"), membership("B", "k1"));
+        let mut misses = Vec::new();
+        note_miss(&mut misses, "testnet", "ME", &a, &Found::NotInKey, 1000);
+        let failed = Found::Failed {
+            reason: "timed out".into(),
+        };
+        note_miss(&mut misses, "testnet", "ME", &b, &failed, 1000);
+        assert_eq!(misses.len(), 2);
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &a, 1000 + MISS_TTL - 1),
+            Some(Found::NotInKey)
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &a, 1000 + MISS_TTL),
+            None
+        );
+        let Some(Found::Failed { reason }) = fresh_miss(&misses, "testnet", "ME", &b, 1120) else {
+            panic!("a recent failure is remembered");
+        };
+        assert!(
+            reason.starts_with("timed out (checked 2 min ago;") && reason.contains("--refresh")
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &b, 1000 + FAILED_TTL),
+            None
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "OTHER", &a, 1001),
+            None,
+            "per identity"
+        );
+        assert_eq!(
+            fresh_miss(&misses, "devnet-x", "ME", &a, 1001),
+            None,
+            "per network"
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &membership("A", "k2"), 1001),
+            None,
+            "a new member key is looked up"
+        );
+        let mut moved = a.clone();
+        moved.room = "t_ffffffffffffffffffffffffffffffff".into();
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &moved, 1001),
+            None,
+            "another room is looked up"
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &a, 999),
+            None,
+            "a time ahead of now is not believed"
+        );
+        let elsewhere = Found::NoCeremony {
+            room: a.room.clone(),
+            relay: core_org::DEFAULT_RELAY.into(),
+        };
+        note_miss(&mut misses, "testnet", "ME", &moved, &elsewhere, 1200);
+        assert_eq!(misses.len(), 3);
+        let back: Vec<Miss> =
+            serde_json::from_slice(&serde_json::to_vec(&misses).unwrap()).unwrap();
+        assert_eq!(back, misses);
+        note_miss(
+            &mut misses,
+            "testnet",
+            "ME",
+            &a,
+            &Found::Record(record("testnet", "A", "acme")),
+            1500,
+        );
+        assert_eq!(
+            misses.iter().map(|x| x.room.as_str()).collect::<Vec<_>>(),
+            vec!["t_ffffffffffffffffffffffffffffffff"],
+            "a found record and the expired failure leave the misses"
+        );
+    }
+
+    #[test]
+    fn a_group_on_another_relay_says_how_to_connect_it() {
+        let mut other = record("testnet", "A", "acme");
+        other.relay = "https://relay.example".into();
+        other.via = Some("OTHER".into());
+        assert_eq!(
+            relay_for(&[other.clone()], "testnet", "A"),
+            "https://relay.example"
+        );
+        assert_eq!(relay_for(&[other], "testnet", "B"), core_org::DEFAULT_RELAY);
+        let k = merge_found(
+            Vec::new(),
+            "ME",
+            vec![(
+                "A".into(),
+                Found::NoCeremony {
+                    room: "t_000102030405060708090a0b0c0d0e0f".into(),
+                    relay: core_org::DEFAULT_RELAY.into(),
+                },
+            )],
+        );
+        assert!(k.orgs.is_empty() && k.stale.is_empty());
+        assert!(k.problems[0].contains(
+            "connect it once with `dg org connect t_000102030405060708090a0b0c0d0e0f --relay <url>`"
+        ));
+    }
+
     #[test]
     fn a_failed_check_is_said_not_hidden() {
         let k = merge_found(
             Vec::new(),
             "ME",
-            vec![("A".into(), Found::Failed("no route".into()))],
+            vec![(
+                "A".into(),
+                Found::Failed {
+                    reason: "no route".into(),
+                },
+            )],
         );
         assert!(k.orgs.is_empty() && k.stale.is_empty());
         assert!(k.problems[0].starts_with("Couldn't read the organization A on Platform"));

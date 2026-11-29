@@ -96,7 +96,7 @@ Organizations are on for every network except mainnet (`orgsEnabled(network)` in
 
 Protocol reference: `dash-threshold-identity` `docs/PROTOCOL.md` and `src/{util,envelope,derive,bls,ceremony,state,participant}.mjs`. Forge implements the reading and signing side only (no key ceremony): envelope verification, the `reduce` state function restricted to what a completed ceremony and its proposals need, share recovery (`recoverShares`), `approve`, `reject`, `combine` and `broadcast`.
 
-**Local record of a connected organization** (public values only): `{ network, orgId, room, relay, authPub, label, threshold, members }`. Web: `localStorage` key `forge:orgs:<network>`. dg: `orgs.json` beside its config.
+**Local record of a connected organization** (public values only): `{ network, orgId, room, relay, authPub, label, threshold, members }`. Web: `localStorage` key `forge:orgs:<network>`. dg: `orgs.json` beside its config; memberships that gave no record are noted in `org-misses.json` (network, identity, organization, member key, room, outcome, time) for an hour, a failed read for five minutes.
 
 **Which identity a group controls.** Take the completed ceremony's slot with purpose `AUTHENTICATION` and security level `HIGH` (the default layout's `high`, key id 2). The organization is the identity that holds that group public key (lookup by public key hash, then check the key id, type `BLS12_381`, and that it is enabled). A room with several completed ceremonies uses the newest one whose key is enabled on an identity.
 
