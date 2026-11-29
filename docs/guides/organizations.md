@@ -70,7 +70,7 @@ Request 3f2a9c1e0b7d4a55-e40009bfc871bc5c: Create acme/widgets
   dg org sign 3f2a9c1e0b7d4a55-e40009bfc871bc5c
 ```
 
-A request id names the member who made it. The first part alone also works while no one else used it. Each message is a small Platform write by your identity (about 0.001 DASH for a request, 0.0003 DASH for a signature); the organization pays only for its own writes when a request finishes.
+A request id names the member who made it. The first part alone also works while no one else used it. Each message is a small Platform write by your identity (on testnet about 0.0006 DASH for a small request and 0.0004 DASH for a signature); the organization pays only for its own writes when a request finishes.
 
 An organization's repositories are public for now. A member added with `dg collab add` must accept first (`dg collab accept`), as on any repository. A repository with members-only content refuses member changes by an organization for now.
 
@@ -104,6 +104,6 @@ Requests made with an older dg or Forge live on the relay and are not shown. Eac
 dg org migrate acme
 ```
 
-It copies only your own messages in the relay's open requests (your requests, signatures, declines and broadcast records), so nobody can drop or re-time another member's. Requests nobody copies can still be finished or declined in multisig.dashhq.org.
+It copies only your own messages in the relay's open requests (your requests, signatures, declines and broadcast records), so nobody can drop or re-time another member's. Requests nobody copies can still be declined in multisig.dashhq.org, and finished there unless they edit a listing or a profile, which its review refuses ([#787](https://github.com/PastaPastaPasta/dash-forge/issues/787)): migrate those.
 
 `dg auth status` prints one line when requests wait for your signature (only when an organization is connected).
