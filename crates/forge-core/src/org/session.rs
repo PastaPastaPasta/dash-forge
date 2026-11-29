@@ -32,6 +32,8 @@ const CONFIRM_DELAY: std::time::Duration = std::time::Duration::from_millis(1500
 /// enough identities are bound or this many were read.
 const MEMBER_DOCS_PAGE: u32 = 100;
 const MEMBER_DOCS_BOUND: usize = 1000;
+/// How long naming the members waits for the relay.
+const RELAY_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// "Forge won't sign this: <reasons>." (§11.1): its own code, and the free next step.
 pub fn refused(req_id: &str, problems: &[String]) -> Error {
@@ -237,10 +239,17 @@ pub async fn discover(
                 .members
                 .iter()
                 .enumerate()
-                .map(|(i, auth)| MemberRecord {
-                    index: u32::try_from(i + 1).unwrap_or(u32::MAX),
-                    name: format!("member {}", i + 1),
-                    auth_pub: auth.clone(),
+                .map(|(i, auth)| {
+                    let index = u32::try_from(i + 1).unwrap_or(u32::MAX);
+                    MemberRecord {
+                        index,
+                        name: found
+                            .and_then(|c| {
+                                c.config.participants.iter().find(|p| p.auth_pub == *auth)
+                            })
+                            .map_or_else(|| numbered_name(index), |p| p.name.clone()),
+                        auth_pub: auth.clone(),
+                    }
                 })
                 .collect(),
             dismissed: Vec::new(),
@@ -284,6 +293,36 @@ pub async fn discover(
         };
         (record, messages.clone())
     }))
+}
+
+/// The name a member has before its own is known.
+fn numbered_name(index: u32) -> String {
+    format!("member {index}")
+}
+
+fn is_numbered(m: &MemberRecord) -> bool {
+    m.name == numbered_name(m.index)
+}
+
+/// The members' names, by member key, from the key ceremony `cid` in `messages`, when they hold
+/// it whole (the cid is the digest of the ceremony's config, so a relay can't rename anyone).
+pub(super) fn ceremony_names(
+    messages: &[Value],
+    room: &str,
+    cid: &str,
+) -> BTreeMap<String, String> {
+    reduce(messages, Some(room))
+        .ceremonies
+        .get(cid)
+        .filter(|c| c.is_complete())
+        .map(|c| {
+            c.config
+                .participants
+                .iter()
+                .map(|p| (p.auth_pub.clone(), p.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The key ceremony's envelopes in `room` on the relay at `relay_url`.
@@ -577,6 +616,47 @@ impl Org {
             Some(&self.record.room),
             self.stand_in.iter().cloned().collect(),
         );
+    }
+
+    /// Name the members the record only numbers ("member 2"): from the key ceremony this
+    /// computer keeps, else, when `ask` (once per organization), from the roster's relay, else
+    /// from a DPNS name of an identity bound to the member's key. With `ask`, returns what the
+    /// relay gave (empty when it didn't hold the roster's ceremony), to keep.
+    pub async fn name_members(&mut self, client: &PlatformClient, ask: bool) -> Option<Vec<Value>> {
+        if !self.record.members.iter().any(is_numbered) {
+            return None;
+        }
+        let mut names = ceremony_names(&self.ceremony, &self.record.room, &self.cid);
+        let mut fetched = None;
+        if ask {
+            let mut kept = Vec::new();
+            if let (true, Some(r)) = (names.is_empty(), &self.roster) {
+                let relay = r.relay.as_deref().unwrap_or(super::DEFAULT_RELAY);
+                let read = tokio::time::timeout(RELAY_WAIT, ceremony_from_relay(relay, &r.room));
+                let messages = read.await.ok().and_then(Result::ok).unwrap_or_default();
+                names = ceremony_names(&messages, &r.room, &r.cid);
+                if !names.is_empty() {
+                    kept = messages;
+                }
+            }
+            fetched = Some(kept);
+        }
+        for m in self.record.members.iter_mut().filter(|m| is_numbered(m)) {
+            if let Some(name) = names.get(&m.auth_pub) {
+                m.name.clone_from(name);
+                continue;
+            }
+            let Some(owner) = self.bound.get(&m.auth_pub).and_then(|os| os.first()) else {
+                continue;
+            };
+            if ask {
+                let name = first_name(client, owner).await;
+                if name != *owner {
+                    m.name = name;
+                }
+            }
+        }
+        fetched
     }
 
     /// Whether `owner` (a Forge identity) is bound to the member key `auth_pub`.

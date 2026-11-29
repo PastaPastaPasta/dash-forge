@@ -198,7 +198,7 @@ pub fn connected(ctx: &Ctx) -> Vec<OrgRecord> {
     let all = store_path()
         .and_then(|p| load_all_from(&p))
         .unwrap_or_default();
-    visible(all, &ctx.network_label(), ctx.identity_id_hint().as_deref())
+    visible(all, &ctx.network_label(), ctx.identity_id().as_deref())
 }
 
 /// The records `me` sees on `network`: those connected here, and those found through `me`; one
@@ -245,12 +245,6 @@ fn load_ceremony_in(dir: &Path, record: &OrgRecord) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn load_ceremony(record: &OrgRecord) -> Vec<Value> {
-    crate::config::config_dir()
-        .map(|d| load_ceremony_in(&d, record))
-        .unwrap_or_default()
-}
-
 /// forge-org's id on this network, or why organizations can't be used here yet.
 fn org_contract(ctx: &Ctx) -> Result<String> {
     ctx.target.require_v2()?.org.clone().ok_or_else(|| {
@@ -281,6 +275,8 @@ struct Known {
     orgs: Vec<OrgRecord>,
     stale: Vec<String>,
     problems: Vec<String>,
+    /// The identity's id can't be told without opening its key, which a read doesn't do.
+    locked: bool,
 }
 
 impl Known {
@@ -290,9 +286,15 @@ impl Known {
             for p in &self.problems {
                 eprintln!("{}", line(p));
             }
+            if self.locked {
+                eprintln!("{LOCKED}");
+            }
         }
     }
 }
+
+/// Why the organizations found through a sealed identity don't show in a read.
+const LOCKED: &str = "Organizations found through your identity show in commands that open its key (dg org sign, decline, finish); a read doesn't open it.";
 
 /// What one membership gave.
 #[derive(Debug)]
@@ -334,9 +336,16 @@ fn merge_found(local: Vec<OrgRecord>, me: &str, found: Vec<(String, Found)>) -> 
 
 async fn known_all(ctx: &Ctx, client: &PlatformClient) -> Known {
     let local = connected(ctx);
-    let (Some(me), Ok(contract)) = (ctx.identity_id_hint(), org_contract(ctx)) else {
+    let Ok(contract) = org_contract(ctx) else {
         return Known {
             orgs: local,
+            ..Known::default()
+        };
+    };
+    let Some(me) = ctx.identity_id() else {
+        return Known {
+            orgs: local,
+            locked: ctx.identity_path.is_some(),
             ..Known::default()
         };
     };
@@ -380,10 +389,27 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient) -> Known {
 }
 
 /// Read `record`'s organization from Platform.
+/// Read the organization, and name the members its record only numbers (the network part of
+/// that runs once: what it found is kept beside the record).
 async fn load(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Result<Org> {
     let contract = org_contract(ctx)?;
-    let ceremony = load_ceremony(&record);
-    Ok(Org::load(client, &contract, record, ceremony).await?)
+    let dir = crate::config::config_dir().ok();
+    let ceremony = dir
+        .as_deref()
+        .map(|d| load_ceremony_in(d, &record))
+        .unwrap_or_default();
+    let ask = dir
+        .as_deref()
+        .is_some_and(|d| !ceremony_path_in(d, &record).exists());
+    let mut org = Org::load(client, &contract, record, ceremony).await?;
+    let before = org.record.members.clone();
+    if let (Some(kept), Some(d)) = (org.name_members(client, ask).await, dir.as_deref()) {
+        let _ = save_ceremony_in(d, &org.record, &kept);
+    }
+    if org.record.members != before {
+        let _ = remember(&org.record);
+    }
+    Ok(org)
 }
 
 /// The signed-in identity, which writes this member's messages.
@@ -854,6 +880,7 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
 
 async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
+    ctx.know_identity()?;
     let (mut org, req) = find_request(ctx, &client, id).await?;
     let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
     let member = Member::of(ctx, &client).await?;
@@ -905,6 +932,7 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
 
 async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
+    ctx.know_identity()?;
     let (mut org, req) = find_request(ctx, &client, id).await?;
     let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
     let member = Member::of(ctx, &client).await?;
@@ -921,6 +949,7 @@ async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Resu
 
 async fn finish(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
+    ctx.know_identity()?;
     let (mut org, req) = find_request(ctx, &client, id).await?;
     let (_, keys) = unlock_for(ctx, phrase, &org.record)?;
     let member = Member::of(ctx, &client).await?;
@@ -977,6 +1006,7 @@ async fn dismiss(ctx: &Ctx, id: &str) -> Result<()> {
 
 async fn migrate(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
+    ctx.know_identity()?;
     let record = connected_named(ctx, &client, which).await?;
     let (seed, keys) = unlock_for(ctx, phrase, &record)?;
     let mut org = load(ctx, &client, record).await?;
@@ -1220,6 +1250,7 @@ pub async fn connected_named(ctx: &Ctx, client: &PlatformClient, which: &str) ->
 
 async fn publish(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
+    ctx.know_identity()?;
     let record = connected_named(ctx, &client, which).await?;
     let label = record.label.clone();
     request_action(
@@ -1243,8 +1274,7 @@ pub async fn owning_org(
     handle: &forge_core::scope::RepoRef,
     what: &str,
 ) -> Result<Option<OrgRecord>> {
-    if !core_org::enabled(ctx.network())
-        || ctx.identity_id_hint().as_deref() == Some(handle.owner_id())
+    if !core_org::enabled(ctx.network()) || ctx.identity_id().as_deref() == Some(handle.owner_id())
     {
         return Ok(None);
     }
@@ -1255,6 +1285,7 @@ pub async fn owning_org(
     let Some(refusal) = org_owner_refusal(client, handle, what).await else {
         return Ok(None);
     };
+    ctx.know_identity()?;
     known(ctx, client)
         .await
         .into_iter()
@@ -1313,6 +1344,7 @@ pub async fn request_repo_create(
         .into());
     }
     let client = ctx.connect().await?;
+    ctx.know_identity()?;
     let orgs = known(ctx, &client).await;
     let Some(record) = pick(&orgs, owner).cloned() else {
         return Err(owner_refusal(&client, owner).await);
@@ -1434,7 +1466,7 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
         return None;
     }
     let local = connected(ctx);
-    if local.is_empty() && (ctx.identity_id_hint().is_none() || org_contract(ctx).is_err()) {
+    if local.is_empty() && (ctx.identity_id().is_none() || org_contract(ctx).is_err()) {
         return None;
     }
     let client = tokio::time::timeout(std::time::Duration::from_secs(8), ctx.connect())

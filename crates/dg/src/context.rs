@@ -521,6 +521,26 @@ impl Ctx {
             .filter(|id| forge_core::resolve::looks_like_identity_id(id))
     }
 
+    /// The configured identity's id: [`Self::identity_id_hint`], else the id in the key this
+    /// run already unlocked.
+    pub fn identity_id(&self) -> Option<String> {
+        self.identity_id_hint().or_else(|| {
+            let key = self.unlocked.get()?;
+            BridgeIdentity::from_source_text(key.expose())
+                .ok()
+                .map(|b| b.identity_id)
+        })
+    }
+
+    /// Unlock the identity when its id can't be told otherwise (a sealed file given by path),
+    /// for a command that signs with it anyway.
+    pub fn know_identity(&self) -> Result<()> {
+        if self.identity_path.is_some() && self.identity_id().is_none() {
+            self.load_bridge()?;
+        }
+        Ok(())
+    }
+
     /// Load the signing identity (bridge-format key material) from the resolved path.
     pub fn load_bridge(&self) -> Result<BridgeIdentity> {
         let path = self.require_identity_path()?;
