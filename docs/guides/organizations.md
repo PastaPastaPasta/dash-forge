@@ -104,6 +104,6 @@ Requests made with an older dg or Forge live on the relay and are not shown. Eac
 dg org migrate acme
 ```
 
-It copies only your own messages in the relay's open requests (your requests, signatures, declines and broadcast records), so nobody can drop or re-time another member's. Requests nobody copies can still be declined in multisig.dashhq.org, and finished there unless they edit a listing or a profile, which its review refuses ([#787](https://github.com/PastaPastaPasta/dash-forge/issues/787)): migrate those.
+It copies only your own messages in the relay's open requests (your requests, signatures, declines and broadcast records), so nobody can drop or re-time another member's. Requests nobody copies can still be declined in multisig.dashhq.org, and finished there unless they edit a listing or a profile: older dg and Forge made those without `newRevision`, which its review refuses ([#787](https://github.com/PastaPastaPasta/dash-forge/issues/787)): migrate those.
 
 `dg auth status` prints one line when requests wait for your signature (only when an organization is connected).
