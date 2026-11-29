@@ -148,12 +148,14 @@ export function ProfileFieldsEditor({
   problems,
   name,
   copy = YOUR_PROFILE,
+  maxLinks = MAX_LINKS,
 }: {
   draft: Draft
   set: <K extends keyof Draft>(k: K, v: Draft[K]) => void
   problems: Partial<Record<ProfileField, string>>
   name: string | null
   copy?: ProfileCopy
+  maxLinks?: number
 }): JSX.Element {
   const err = (f: ProfileField): JSX.Element | null =>
     problems[f] ? (
@@ -199,7 +201,7 @@ export function ProfileFieldsEditor({
       </div>
       <fieldset className="space-y-2">
         <legend className="text-dense font-medium text-anvil-700 dark:text-anvil-200">Links</legend>
-        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Up to {MAX_LINKS}, https only. A link typed without https:// gets it.</p>
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Up to {maxLinks}, https only. A link typed without https:// gets it.</p>
         {draft.links.map((l, i) => (
           <Input
             key={i}

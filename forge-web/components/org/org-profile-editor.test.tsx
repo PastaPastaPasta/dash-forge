@@ -36,7 +36,7 @@ vi.mock('./use-org-requester', async () => {
   return { useOrgRequester: () => ({ record, dialog: null, submit: org.submit, cost: (parts: number) => newRequestCost(parts, false) }) }
 })
 
-const { OrgProfileEditor } = await import('./org-profile-editor')
+const { OrgProfileEditor, NOTHING_TO_SEND } = await import('./org-profile-editor')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -70,6 +70,7 @@ it('a member edits the profile in the normal form, without its declared link, an
   act(() => (host.querySelector('[data-testid="org-profile-edit"]') as HTMLButtonElement).click())
   const links = [...host.querySelectorAll<HTMLInputElement>('input[aria-label^="Link "]')]
   expect(links.map((l) => l.value)).toEqual(['https://acme.dev', '', ''])
+  expect(host.textContent).toContain('Up to 3, https only.')
   expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(true)
   act(() => type(host.querySelector('#profile-bio') as HTMLTextAreaElement, 'We build tools'))
   expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(false)
@@ -79,6 +80,30 @@ it('a member edits the profile in the normal form, without its declared link, an
   await act(async () => confirm.click())
   await settle()
   expect(org.submit).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('[data-testid="org-profile-form"]')).toBeNull()
+})
+
+it('an edit that would write nothing says so, and the form stays', async () => {
+  org.submit.mockImplementationOnce(async () => false)
+  act(() => root.render(<OrgProfileEditor view={view()} />))
+  await settle()
+  act(() => (host.querySelector('[data-testid="org-profile-edit"]') as HTMLButtonElement).click())
+  act(() => type(host.querySelector('#profile-bio') as HTMLTextAreaElement, 'We build tools'))
+  act(() => (host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).click())
+  await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign & ask co-signers')!.click())
+  await settle()
+  expect(document.body.textContent).toContain(NOTHING_TO_SEND)
+  expect(host.querySelector('[data-testid="org-profile-form"]')).not.toBeNull()
+})
+
+it('a field that breaks the rule shows its error, not "No changes."', async () => {
+  act(() => root.render(<OrgProfileEditor view={view()} />))
+  await settle()
+  act(() => (host.querySelector('[data-testid="org-profile-edit"]') as HTMLButtonElement).click())
+  act(() => type(host.querySelector('#profile-location') as HTMLInputElement, 'x'.repeat(200)))
+  expect(host.querySelector('[data-testid="profile-error-location"]')).not.toBeNull()
+  expect(host.textContent).not.toContain('No changes.')
+  expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('while a profile change waits for signatures, Edit profile is unavailable and says why', async () => {

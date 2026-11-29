@@ -206,7 +206,8 @@ export async function profileRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string
   const stored = typeof profileId === 'string' ? await documentsOf(sdk).get(contractId, DOC.profile, profileId) : null
   const title = `Update ${label}'s profile`
   if (!stored) {
-    const data = profileData(next)
+    const data = profileData({ ...next, ...(next.links ? { links: next.links.filter((l) => !isDeclaredLink(l)) } : {}) })
+    if (Array.isArray(data['links']) && data['links'].length === 0) delete data['links']
     return Object.keys(data).length === 0 ? null : { title, specs: [{ action: 'create', contractId, documentType: DOC.profile, data }] }
   }
   const props: Record<string, unknown> = {}
@@ -214,7 +215,7 @@ export async function profileRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string
   const data: Record<string, unknown> = { ...props }
   for (const f of PROFILE_FIELDS) delete data[f]
   Object.assign(data, profileData(next))
-  const links = [...(next.links ?? []), ...declaredLinks(Array.isArray(props['links']) ? props['links'] : [])]
+  const links = [...(next.links ?? []).filter((l) => !isDeclaredLink(l)), ...declaredLinks(Array.isArray(props['links']) ? props['links'] : [])]
   if (links.length > MAX_LINKS) throw new Error(`${label}'s profile can hold ${MAX_LINKS} links, its declared link included; remove one first.`)
   if (links.length > 0) data['links'] = links
   else delete data['links']
