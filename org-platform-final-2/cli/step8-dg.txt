@@ -1,0 +1,14 @@
+exit=2
+Forge QA org  2 of 3  7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL
+exit=0
+
++ /home/user/bin/dg --network mainnet org list
+error: Organizations are not available on mainnet yet.                  [E205]
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e205
++ echo exit=2
++ XDG_CONFIG_HOME=/home/user/x/alice
++ /home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json org list --refresh
++ echo exit=0
+
+e30e4a41517da7f0ed5b90ddeb9ed7bdfaa5b449	mainnet
+e30e4a41517da7f0ed5b90ddeb9ed7bdfaa5b449	testnet

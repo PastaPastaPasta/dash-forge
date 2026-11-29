@@ -1,0 +1,10 @@
+exit=6
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json collab add 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-web1 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV --role read --phrase-file /home/user/s/carol.phrase
+error: 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV has not accepted membership of 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-web1 yet [E604]
+  cause: a member document must name the member's own consent (member_consent)
+  fix:   ask them to run `dg collab accept 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-web1`, then add them again (or pass `--wait` to wait for it)
+  note:  nothing was written
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e604
++ echo exit=6
+

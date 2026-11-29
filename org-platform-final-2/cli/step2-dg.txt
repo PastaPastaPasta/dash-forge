@@ -1,0 +1,8 @@
+Nothing to ask Forge QA org: it is already that way.
+exit=0
+Forge QA org  2 of 3  7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json org publish 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL --phrase-file /home/user/s/alice.phrase
++ echo exit=0
++ /home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json org list
+

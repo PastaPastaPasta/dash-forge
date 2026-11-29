@@ -1,0 +1,30 @@
+files: 0
+Key:      #1 unlimited (not a Forge limited key)
+Orgs:     2 requests wait for your signature: `dg org requests`
+Forge QA org (2 of 3)
+  9daca476062711a4-91f262f844210bdd  Refused probe (web e2e)  Forge won't sign this: it writes as another identity, not the organization.
+  7cf0449a389716de-91f262f844210bdd  QA probe: profile pubkeys  Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does.
+  d9d69dc2350a0187-e4c45f1ab09916f3  Update Forge QA org's profile  1 of 2 signed · waiting for you
+Review and sign: dg org show d9d69dc2350a0187-e4c45f1ab09916f3, then dg org sign d9d69dc2350a0187-e4c45f1ab09916f3
+Update Forge QA org's profile
+Forge QA org · request d9d69dc2350a0187-e4c45f1ab09916f3 · 1 of 2 signed · waiting for you
+  1. Update the organization's profile: set location to “Testnet QA lab (final QA 2)”
+Signed by: alice
+Next: dg org sign d9d69dc2350a0187-e4c45f1ab09916f3
+Signing for Forge QA org:
+  1. Update the organization's profile: set location to “Testnet QA lab (final QA 2)”
+Signed. That was the last signature: Update Forge QA org's profile is on Platform.
+exit=0
+Update Forge QA org's profile
+Forge QA org · request d9d69dc2350a0187-e4c45f1ab09916f3 · done
+  1. Set the organization's profile: bio “Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA).”, company “Forge QA”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab (final QA 2)”
+Signed by: alice, bob
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json auth status
++ grep -i org
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org requests
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org show d9d69dc2
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json -y org sign d9d69dc2 --phrase-file /home/user/s/bob.phrase
++ echo exit=0
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org show d9d69dc2
+

@@ -1,0 +1,32 @@
+Request 6ac6b6e30f4f2e0c-91f262f844210bdd: Update Forge QA org's profile
+1 of 2 collected. Send this to your co-signers:
+  dg org sign 6ac6b6e30f4f2e0c-91f262f844210bdd
+exit=0
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json -y profile set --owner 'Forge QA org' --company 'Decline probe 2 (final QA)' --phrase-file /home/user/s/carol.phrase
+This asks Forge QA org to:
+  1. Update the organization's profile: set company to “Decline probe 2 (final QA)”
++ echo exit=0
+
+05:10:15 card before: sign Update the organization's profile: set the company to “Decline probe 2 (final QA)” | Asked by carol · just now | Sign (1 of 2 collected) | Decline
+05:10:15 shot 6-web-decline-before
+05:10:15 phrase field type password
+05:10:16 shot 6-web-decline-confirm
+05:10:59 dialog open after action: 0 
+05:10:59 shot 6-web-decline-result
+05:11:21 card after: sign Update the organization's profile: set the company to “Decline probe 2 (final QA)” | Asked by carol · 1m ago | Sign (1 of 2 collected) | You declined
+05:11:21 shot 6-web-decline-after
+Declined: Update Forge QA org's profile.
+exit=0
+Update Forge QA org's profile
+Forge QA org · request 6ac6b6e30f4f2e0c-91f262f844210bdd · Declined: too many members declined it to reach 2 of 3.
+  1. Set the organization's profile: bio “Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA).”, company “Decline probe 2 (final QA)”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab (final QA 2)”
+Signed by: carol
+Declined by: alice, bob (QA: decline probe 2)
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json -y org decline 6ac6b6e3 --reason 'QA: decline probe 2' --phrase-file /home/user/s/bob.phrase
++ echo exit=0
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org show 6ac6b6e3
+
+05:12:02 card before: declined Set the organization's profile: bio “Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA).”, company “Decline probe 2 (final QA)”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab (final QA 2)” | Asked by carol · 2m ago | Declined: too many members declined it to reach 2 of 3.
+
