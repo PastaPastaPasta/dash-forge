@@ -359,6 +359,13 @@ fn load_misses(dir: &Path) -> Vec<Miss> {
         .unwrap_or_default()
 }
 
+fn save_misses(dir: &Path, misses: &[Miss]) -> Result<()> {
+    write_atomic(
+        &misses_path(dir),
+        &serde_json::to_vec_pretty(misses).unwrap_or_default(),
+    )
+}
+
 /// What membership `m` of `me` gave when it was looked up lately, if it gave no record.
 fn fresh_miss(
     misses: &[Miss],
@@ -507,10 +514,7 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient, refresh: bool) -> Known {
         };
         note_miss(&mut misses, &network, &me, &m, &outcome, now);
         if let (true, Some(d)) = (misses != before, dir.as_deref()) {
-            let _ = write_atomic(
-                &misses_path(d),
-                &serde_json::to_vec_pretty(&misses).unwrap_or_default(),
-            );
+            let _ = save_misses(d, &misses);
             before.clone_from(&misses);
         }
         found.push((m.org_id, outcome));
