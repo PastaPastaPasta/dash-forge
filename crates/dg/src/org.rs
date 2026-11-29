@@ -217,10 +217,13 @@ fn visible(all: Vec<OrgRecord>, network: &str, me: Option<&str>) -> Vec<OrgRecor
 fn remember(record: &OrgRecord) -> Result<()> {
     let path = store_path()?;
     let mut all = load_all_from(&path)?;
-    all.retain(|r| {
-        !(r.network == record.network && r.org_id == record.org_id && r.via == record.via)
-    });
-    all.push(record.clone());
+    let same = |r: &OrgRecord| {
+        r.network == record.network && r.org_id == record.org_id && r.via == record.via
+    };
+    match all.iter().position(same) {
+        Some(i) => record.clone_into(&mut all[i]),
+        None => all.push(record.clone()),
+    }
     save_all_to(&path, &all)
 }
 
@@ -388,20 +391,15 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient) -> Known {
     known
 }
 
-/// Read `record`'s organization from Platform.
-/// Read the organization, and name the members its record only numbers (the network part of
-/// that runs once: what it found is kept beside the record).
+/// Read `record`'s organization from Platform, and name the members its record only numbers
+/// (the network part of that runs until the relay has answered once: what it found is kept
+/// beside the record).
 async fn load(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Result<Org> {
-    let contract = org_contract(ctx)?;
+    let mut org = load_unnamed(ctx, client, record).await?;
     let dir = crate::config::config_dir().ok();
-    let ceremony = dir
-        .as_deref()
-        .map(|d| load_ceremony_in(d, &record))
-        .unwrap_or_default();
     let ask = dir
         .as_deref()
-        .is_some_and(|d| !ceremony_path_in(d, &record).exists());
-    let mut org = Org::load(client, &contract, record, ceremony).await?;
+        .is_some_and(|d| !ceremony_path_in(d, &org.record).exists());
     let before = org.record.members.clone();
     if let (Some(kept), Some(d)) = (org.name_members(client, ask).await, dir.as_deref()) {
         let _ = save_ceremony_in(d, &org.record, &kept);
@@ -410,6 +408,17 @@ async fn load(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Result<O
         let _ = remember(&org.record);
     }
     Ok(org)
+}
+
+/// Read `record`'s organization from Platform, as this computer knows it.
+async fn load_unnamed(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Result<Org> {
+    let contract = org_contract(ctx)?;
+    let dir = crate::config::config_dir().ok();
+    let ceremony = dir
+        .as_deref()
+        .map(|d| load_ceremony_in(d, &record))
+        .unwrap_or_default();
+    Ok(Org::load(client, &contract, record, ceremony).await?)
 }
 
 /// The signed-in identity, which writes this member's messages.
@@ -1483,7 +1492,7 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
     for record in orgs {
         let read = tokio::time::timeout(
             std::time::Duration::from_secs(8),
-            load(ctx, &client, record),
+            load_unnamed(ctx, &client, record),
         );
         if let Ok(Ok(org)) = read.await {
             n += org.waiting().len();

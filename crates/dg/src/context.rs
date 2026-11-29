@@ -1162,6 +1162,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sealed_key_names_its_identity_once_this_run_opened_it() {
+        const ID: &str = "8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("id.key");
+        std::fs::write(
+            &path,
+            forge_core::sealed::seal(b"{}", "a long passphrase").unwrap(),
+        )
+        .unwrap();
+        let ctx = Ctx::scripted(false, false, false, Some(path));
+        assert_eq!(ctx.identity_id(), None);
+        let opened = format!(
+            r#"{{"network":"testnet","identityId":"{ID}","identityKeys":[],"mnemonic":"fake","assetLockKey":{{"wif":"fake","publicKeyHex":"02","derivationPath":"m"}}}}"#
+        );
+        assert!(ctx.unlocked.set(Secret::new(opened)).is_ok());
+        assert_eq!(ctx.identity_id().as_deref(), Some(ID));
+        assert!(ctx.know_identity().is_ok(), "nothing left to open");
+    }
+
+    #[test]
     fn devnet_name_flag_overrides_a_testnet_config() {
         let flags = NetworkSettings::from_flags(None, Some("moutai".into()), None);
         let t = stack(flags, &config("testnet"), NetworkSettings::default())

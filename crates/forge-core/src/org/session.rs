@@ -33,7 +33,7 @@ const CONFIRM_DELAY: std::time::Duration = std::time::Duration::from_millis(1500
 const MEMBER_DOCS_PAGE: u32 = 100;
 const MEMBER_DOCS_BOUND: usize = 1000;
 /// How long naming the members waits for the relay.
-const RELAY_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+const RELAY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// "Forge won't sign this: <reasons>." (§11.1): its own code, and the free next step.
 pub fn refused(req_id: &str, problems: &[String]) -> Error {
@@ -247,7 +247,7 @@ pub async fn discover(
                             .and_then(|c| {
                                 c.config.participants.iter().find(|p| p.auth_pub == *auth)
                             })
-                            .map_or_else(|| numbered_name(index), |p| p.name.clone()),
+                            .map_or_else(|| transport::numbered_name(index), |p| p.name.clone()),
                         auth_pub: auth.clone(),
                     }
                 })
@@ -295,13 +295,8 @@ pub async fn discover(
     }))
 }
 
-/// The name a member has before its own is known.
-fn numbered_name(index: u32) -> String {
-    format!("member {index}")
-}
-
 fn is_numbered(m: &MemberRecord) -> bool {
-    m.name == numbered_name(m.index)
+    m.name == transport::numbered_name(m.index)
 }
 
 /// The members' names, by member key, from the key ceremony `cid` in `messages`, when they hold
@@ -620,8 +615,9 @@ impl Org {
 
     /// Name the members the record only numbers ("member 2"): from the key ceremony this
     /// computer keeps, else, when `ask` (once per organization), from the roster's relay, else
-    /// from a DPNS name of an identity bound to the member's key. With `ask`, returns what the
-    /// relay gave (empty when it didn't hold the roster's ceremony), to keep.
+    /// from a DPNS name of an identity bound to the member's key. With `ask`, returns what to keep:
+    /// the relay's ceremony, or nothing when it answered without the roster's (`None` when it
+    /// didn't answer, to ask again).
     pub async fn name_members(&mut self, client: &PlatformClient, ask: bool) -> Option<Vec<Value>> {
         if !self.record.members.iter().any(is_numbered) {
             return None;
@@ -629,17 +625,20 @@ impl Org {
         let mut names = ceremony_names(&self.ceremony, &self.record.room, &self.cid);
         let mut fetched = None;
         if ask {
-            let mut kept = Vec::new();
+            fetched = Some(Vec::new());
             if let (true, Some(r)) = (names.is_empty(), &self.roster) {
                 let relay = r.relay.as_deref().unwrap_or(super::DEFAULT_RELAY);
                 let read = tokio::time::timeout(RELAY_WAIT, ceremony_from_relay(relay, &r.room));
-                let messages = read.await.ok().and_then(Result::ok).unwrap_or_default();
-                names = ceremony_names(&messages, &r.room, &r.cid);
-                if !names.is_empty() {
-                    kept = messages;
+                fetched = None;
+                if let Ok(Ok(messages)) = read.await {
+                    names = ceremony_names(&messages, &r.room, &r.cid);
+                    fetched = Some(if names.is_empty() {
+                        Vec::new()
+                    } else {
+                        messages
+                    });
                 }
             }
-            fetched = Some(kept);
         }
         for m in self.record.members.iter_mut().filter(|m| is_numbered(m)) {
             if let Some(name) = names.get(&m.auth_pub) {
