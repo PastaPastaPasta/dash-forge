@@ -28,6 +28,8 @@
 			@absent status 404
 			handle_response @absent {
 				header X-Content-Type-Options nosniff
+				header Access-Control-Allow-Origin *
+				header Access-Control-Expose-Headers x-forge-stale
 				respond 404 {
 					body "no public repository {re.repo.1}/{re.repo.2} on mainnet. Testnet repositories moved to https://testnet-git-forge.dashhq.org/{re.repo.1}/{re.repo.2}.git"
 				}
