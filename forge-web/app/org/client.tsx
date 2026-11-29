@@ -104,7 +104,8 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   const isOpen = (r: RequestView): boolean => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid'
   const open = visible.filter(isOpen)
   const earlier = visible.filter((r) => !isOpen(r))
-  const focused = view && requestId !== '' ? findRequest(view.requests, requestId) : null
+  const linked = view && requestId !== '' ? findRequest(view.requests, requestId) : null
+  const focused = linked && !dismissed.has(linked.request.id) ? linked : null
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
@@ -136,7 +137,15 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
             {view.unreadLogs === 1 ? "One member's messages" : `${view.unreadLogs} members' messages`} could not be read just now, so some signatures may be missing. Forge tries again shortly.
           </p>
         ) : null}
-        {view !== null && open.length === 0 && focused === null ? <p className="text-dense text-anvil-500 dark:text-anvil-400">Nothing waiting.</p> : null}
+        {linked !== null && focused === null ? (
+          <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="org-dismissed">
+            Dismissed ·{' '}
+            <Link href={`/org/?id=${encodeURIComponent(orgId)}`} className="text-forge-700 underline dark:text-forge-400">
+              Back to {shownRecord.label}
+            </Link>
+          </p>
+        ) : null}
+        {view !== null && open.length === 0 && linked === null ? <p className="text-dense text-anvil-500 dark:text-anvil-400">Nothing waiting.</p> : null}
         {view !== null && focused !== null && !open.includes(focused) ? <RequestCard view={view} request={focused} highlight /> : null}
         {view !== null ? open.map((r) => <RequestCard key={r.request.id} view={view} request={r} highlight={r.request.id === requestId} />) : null}
         {view !== null && earlier.length > 0 ? (

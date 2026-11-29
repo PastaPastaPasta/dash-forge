@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { cardState } from '@/lib/org/requests'
+import type { OrgView, RequestView } from '@/lib/org/service'
+import { forgetOrg, type OrgRecord } from '@/lib/org/store'
+
+const ME = 'a'.repeat(64)
+const record: OrgRecord = {
+  network: 'testnet',
+  orgId: 'Org1111111111111111111111111111111111111111',
+  room: 't_000102030405060708090a0b0c0d0e0f',
+  relay: 'https://multisig.dashhq.org',
+  authPub: ME,
+  label: 'Acme',
+  threshold: 2,
+  members: [
+    { index: 1, name: 'p1', authPub: ME },
+    { index: 2, name: 'p2', authPub: 'b'.repeat(64) },
+  ],
+}
+
+function request(id: string): RequestView {
+  return {
+    request: { id, title: 'x', forge: true, proposals: [], from: 'b'.repeat(64), at: new Date().toISOString(), malformed: false },
+    status: 'invalid',
+    card: cardState('invalid', 1, 2, false, ['the nonce was already used'], 2),
+    proposals: [{ id: 'p', decoded: null, problems: [], sentence: 'Give alice.dash Write access to Acme/widgets', done: false, gone: false, nonceUnread: false, superseded: false }],
+    collected: 1,
+    needed: 2,
+    proposer: 'p2',
+    signers: ['p2'],
+    decliners: [],
+    viewerSigned: false,
+    viewerDeclined: false,
+  }
+}
+
+const page = vi.hoisted(() => ({ params: new URLSearchParams(), view: null as unknown }))
+vi.mock('next/navigation', async (orig) => ({ ...(await orig<typeof import('next/navigation')>()), useSearchParams: () => page.params, usePathname: () => '/org/', useRouter: () => ({ push: () => undefined, replace: () => undefined, prefetch: () => undefined }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: null, signer: null }) }))
+vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null, ready: false }) }))
+vi.mock('@/components/org/publish-org', () => ({ PublishOrg: () => null }))
+vi.mock('@/hooks/use-orgs', async (orig) => ({
+  ...(await orig<typeof import('@/hooks/use-orgs')>()),
+  ORGS_ON: true,
+  useOrgRecords: () => [record],
+  useOrgView: () => ({ view: page.view, error: null, polling: false, reload: () => undefined }),
+}))
+
+const { OrgClient } = await import('./client')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let host: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  forgetOrg('testnet', record.orgId)
+  localStorage.clear()
+})
+
+it("Dismiss on a request's own link hides it there too, with the way back to the organization", () => {
+  const linked = request('0123456789abcdef')
+  page.view = { record, roster: {} as OrgView['roster'], state: {} as OrgView['state'], members: [], requests: [linked, request('fedcba9876543210')], unreadLogs: 0, reconnect: false } satisfies OrgView
+  page.params = new URLSearchParams({ id: record.orgId, request: '0123' })
+  act(() => root.render(<OrgClient />))
+  expect(host.querySelectorAll('[data-testid="org-request"]')).toHaveLength(2)
+  expect(host.querySelector('[data-testid="org-dismissed"]')).toBeNull()
+
+  act(() => (host.querySelector('[data-testid="org-dismiss"]') as HTMLButtonElement).click())
+  expect(host.querySelectorAll('[data-testid="org-request"]')).toHaveLength(1)
+  const done = host.querySelector('[data-testid="org-dismissed"]')!
+  expect(done.textContent).toBe('Dismissed · Back to Acme')
+  expect(done.querySelector('a')!.getAttribute('href')).toMatch(new RegExp(`^/org/?\\?id=${record.orgId}$`))
+  expect(host.textContent).not.toContain('Nothing waiting.')
+})
