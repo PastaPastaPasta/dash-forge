@@ -703,9 +703,17 @@ async fn private_unknown_and_oversized_repos_are_refused() {
         "/alice/secret.git/forge-manifest.json",
         "/alice/nothing.git/info/refs?service=git-upload-pack",
     ] {
-        let (s, _, body) = gw.get(path).await;
+        let (s, headers, body) = request(&gw.base, path).await;
         assert_eq!(s, 404, "{path}: {body}");
         assert!(body.contains("no public repository"), "{body}");
+        // The web app's Verify reads the refusal from the browser.
+        assert_eq!(
+            headers
+                .get("access-control-allow-origin")
+                .map(|v| v.to_str().unwrap()),
+            Some("*"),
+            "{path}: {headers:?}"
+        );
     }
     let out = gw.clone("/alice/secret.git", "s").await;
     assert!(!out.status.success());
@@ -1276,6 +1284,15 @@ async fn limits_and_eviction() {
     }
     let r = limited.expect("rate limited");
     assert!(r.headers().contains_key("retry-after"));
+    // A limited Verify read still carries CORS headers, so the browser can show why.
+    let r = reqwest::get(format!(
+        "{}/alice/a.git/info/refs?service=git-upload-pack",
+        gw.base
+    ))
+    .await
+    .unwrap();
+    assert_eq!(r.status().as_u16(), 429);
+    assert_eq!(r.headers()["access-control-allow-origin"], "*");
     // Health probes are never limited.
     let (s, _, _) = gw.get("/healthz").await;
     assert_eq!(s, 200);

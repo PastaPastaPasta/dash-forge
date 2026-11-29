@@ -494,7 +494,8 @@ async fn guard(State(state): St, req: Request<Body>, next: Next) -> Response {
     if !probe {
         if let Err(wait) = state.rate.check(ip) {
             Metrics::inc(&state.metrics.rate_limited);
-            return too_many(wait, "too many requests from your address; slow down\n");
+            let r = too_many(wait, "too many requests from your address; slow down\n");
+            return if browser_read(&path) { cors(r) } else { r };
         }
     }
     let started = Instant::now();
@@ -506,6 +507,9 @@ async fn guard(State(state): St, req: Request<Body>, next: Next) -> Response {
             "the request took too long; try again shortly\n",
         ),
     };
+    if browser_read(&path) {
+        resp = cors(resp);
+    }
     let h = resp.headers_mut();
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -525,6 +529,12 @@ async fn guard(State(state): St, req: Request<Body>, next: Next) -> Response {
         );
     }
     resp
+}
+
+/// Routes the web app's Verify reads from the browser: every reply carries CORS headers, errors
+/// too, so the page can show the gateway's own message.
+fn browser_read(path: &str) -> bool {
+    path.ends_with("/info/refs") || path.ends_with("/forge-manifest.json")
 }
 
 fn text(status: StatusCode, body: impl Into<String>) -> Response {

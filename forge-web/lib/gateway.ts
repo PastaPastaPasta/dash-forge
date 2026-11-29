@@ -156,6 +156,14 @@ export interface GatewayCheck {
 /** The page's branches and tags (what it proved) are the refs judged. */
 export const BRANCHES_AND_TAGS = (name: string): boolean => name.startsWith('refs/heads/') || name.startsWith('refs/tags/')
 
+/** The gateway answered the ref advertisement with an error: `message` is its own words. */
+export class GatewayRefusal extends Error {
+  static async from(r: Response): Promise<GatewayRefusal> {
+    const said = (await r.text().catch(() => '')).split('\n')[0]?.trim().slice(0, 200) ?? ''
+    return new GatewayRefusal(said !== '' ? said : `HTTP ${r.status}`)
+  }
+}
+
 /**
  * Check the gateway's mirror at `cloneUrl` against `proved`. Throws when the gateway cannot be
  * read (it is down, or refuses this origin): the caller says so, and dash:// is unaffected.
@@ -168,7 +176,7 @@ export async function verifyGateway(
 ): Promise<GatewayCheck> {
   const f = opts.fetchImpl ?? fetch
   const advert = await f(`${cloneUrl}/info/refs?service=git-upload-pack`, { signal: opts.signal, cache: 'no-store' })
-  if (!advert.ok) throw new Error(`the gateway answered HTTP ${advert.status}`)
+  if (!advert.ok) throw await GatewayRefusal.from(advert)
   const served = parseAdvertisement(new Uint8Array(await advert.arrayBuffer()))
   let manifest: ManifestSummary | null = null
   const problems: string[] = []
