@@ -190,21 +190,33 @@ pub async fn memberships(
     Ok(out)
 }
 
+/// What looking up an organization a membership names gave.
+#[derive(Debug)]
+pub enum Discovered {
+    /// Its local record, and the key ceremony to keep beside it (empty when unknown).
+    Found(Box<OrgRecord>, Vec<Value>),
+    /// The member's key is not in the organization's current key: connect again.
+    NotInKey,
+    /// No roster on Platform yet, and `relay` has no finished key ceremony in the membership's
+    /// room: the group may live on another relay.
+    NoCeremony { relay: String },
+}
+
 /// What a fresh computer needs to know an organization a membership names: its local record,
-/// built from the published roster, else from the key ceremony on the relay (returned too, to
-/// keep). `None` when the member's key is not in the organization's current key: connect
-/// again.
+/// built from the published roster, else from the key ceremony on `relay` (the default relay
+/// unless the member's own records name another).
 pub async fn discover(
     client: &PlatformClient,
     org_contract: &str,
     m: &Membership,
-) -> Result<Option<(OrgRecord, Vec<Value>)>> {
+    relay: &str,
+) -> Result<Discovered> {
     let contract = client.fetch_contract(org_contract).await?;
     let identity = client.fetch_identity(&m.org_id).await?;
     let network = client.network().key();
     if let Some(r) = read_roster(client, &contract, &identity).await? {
         if !r.members.contains(&m.auth_pub) {
-            return Ok(None);
+            return Ok(Discovered::NotInKey);
         }
         let named = first_name(client, &m.org_id).await;
         let relay = r
@@ -246,44 +258,51 @@ pub async fn discover(
             dismissed: Vec::new(),
             via: None,
         };
-        return Ok(Some((record, ceremony)));
+        return Ok(Discovered::Found(Box::new(record), ceremony));
     }
-    let named = first_name(client, &m.org_id).await;
-    let messages = ceremony_from_relay(super::DEFAULT_RELAY, &m.room).await?;
+    let messages = ceremony_from_relay(relay, &m.room).await?;
     let state = reduce(&messages, Some(&m.room));
-    let found = signing_ceremonies(&state).into_iter().find(|c| {
+    let ceremonies = signing_ceremonies(&state);
+    if ceremonies.is_empty() {
+        return Ok(Discovered::NoCeremony {
+            relay: relay.to_string(),
+        });
+    }
+    let found = ceremonies.into_iter().find(|c| {
         c.config.index_of(&m.auth_pub).is_some()
             && signing_slot(c)
                 .is_some_and(|(k, s)| holds_group_key(&identity, k.key_id, &s.group_public_key))
     });
-    Ok(found.map(|c| {
-        let record = OrgRecord {
-            network,
-            org_id: m.org_id.clone(),
-            room: m.room.clone(),
-            relay: super::DEFAULT_RELAY.to_string(),
-            auth_pub: m.auth_pub.clone(),
-            label: if named == m.org_id {
-                c.config.label.clone()
-            } else {
-                named
-            },
-            threshold: c.config.threshold,
-            members: c
-                .config
-                .participants
-                .iter()
-                .map(|p| MemberRecord {
-                    index: p.index,
-                    name: p.name.clone(),
-                    auth_pub: p.auth_pub.clone(),
-                })
-                .collect(),
-            dismissed: Vec::new(),
-            via: None,
-        };
-        (record, messages.clone())
-    }))
+    let Some(c) = found else {
+        return Ok(Discovered::NotInKey);
+    };
+    let named = first_name(client, &m.org_id).await;
+    let record = OrgRecord {
+        network,
+        org_id: m.org_id.clone(),
+        room: m.room.clone(),
+        relay: relay.to_string(),
+        auth_pub: m.auth_pub.clone(),
+        label: if named == m.org_id {
+            c.config.label.clone()
+        } else {
+            named
+        },
+        threshold: c.config.threshold,
+        members: c
+            .config
+            .participants
+            .iter()
+            .map(|p| MemberRecord {
+                index: p.index,
+                name: p.name.clone(),
+                auth_pub: p.auth_pub.clone(),
+            })
+            .collect(),
+        dismissed: Vec::new(),
+        via: None,
+    };
+    Ok(Discovered::Found(Box::new(record), messages))
 }
 
 /// The key ceremony's envelopes in `room` on the relay at `relay_url`.

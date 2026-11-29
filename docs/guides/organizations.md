@@ -54,7 +54,7 @@ dg reads the key ceremony from the group's relay (`--relay`, default `https://mu
 
 Your recovery phrase is read from `--phrase-file <file>`, else `DG_ORG_PHRASE`, else a hidden prompt. A passphrase comes from `--passphrase-file`, `DG_ORG_PASSPHRASE`, or the prompt. dg never writes either to disk.
 
-`dg org list` shows the organizations connected on this computer. On another computer, signing in with the same Forge identity is enough: `dg org list`, `dg org requests` and `dg auth status` find your organizations on Platform (signing still asks for the phrase). An organization whose current key no longer includes yours is listed with "connect again".
+`dg org list` shows the organizations connected on this computer. On another computer, signing in with the same Forge identity is enough: `dg org list`, `dg org requests` and `dg auth status` find your organizations on Platform (signing still asks for the phrase). An organization whose current key no longer includes yours is listed with "connect again"; an organization that gave no record is looked up again after an hour (a failed read after five minutes), or now with `dg org list --refresh`. Before an organization publishes its roster, a fresh computer finds it through the default relay only: for a group on another relay, run `dg org connect <group id> --relay <url>` once.
 
 ### Make a request
 
