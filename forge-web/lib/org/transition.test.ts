@@ -103,6 +103,18 @@ describe('organization transitions', () => {
     expect(reviewDecoded(await decodeUnsigned(del.unsigned), del, review).join()).toMatch(/does not sign this kind of write/)
   })
 
+  it('a write no longer open is described by the values it wrote, with no diff against today', async () => {
+    const profile = await decodeUnsigned((await buildUnsigned({ action: 'replace', contractId: contractOf(forge, 'profile'), documentType: 'profile', documentId: ORG, revision: 1n, data: { location: 'Lisbon', bio: 'We build tools' } }, ctx(5n))).unsigned)
+    const today = { location: 'Porto', bio: 'We build tools', company: 'Acme Inc' }
+    expect(describeTransition(profile, { ...names, stored: today })).toBe("Update the organization's profile: set the location to “Lisbon”, remove the company")
+    expect(describeTransition(profile, { ...names, stored: today, written: true })).toBe("Set the organization's profile: bio “We build tools”, location “Lisbon”")
+    const listing = await decodeUnsigned((await buildUnsigned(specs[5]![1], ctx(5n))).unsigned)
+    expect(describeTransition(listing, { ...names, stored: null, written: true })).toBe('Set the listing of acme/widgets: description “new words”, name “widgets”, visibility “public”')
+    const revoke = await decodeUnsigned((await buildUnsigned(specs[4]![1], ctx(5n))).unsigned)
+    expect(describeTransition(revoke, { ...names, stored: null, written: true })).toBe(`Remove a Maintain access (${base58Encode(new Uint8Array(32).fill(1)).slice(0, 6)}…${base58Encode(new Uint8Array(32).fill(1)).slice(-6)})`)
+    expect(describeTransition(revoke, { ...names, stored: { repoId: decodeIdentifier(REPO_ID), memberId: decodeIdentifier(ALICE) }, written: true })).toBe("Remove alice.dash's Maintain access to acme/widgets")
+  })
+
   it('review refuses a fee increase, a padded transition and a non-document transition', async () => {
     const m = await import('@dashevo/evo-sdk')
     const built = await buildUnsigned(specs[3]![1], ctx(5n))

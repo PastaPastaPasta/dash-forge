@@ -388,6 +388,7 @@ const PROFILE_UNREAD = 'its profile could not be read to check what it changes; 
 
 const landedParts = new Set<string>()
 const doneSentences = new Map<string, string>()
+const removedDocs = new Map<string, Record<string, unknown>>()
 
 /** Whether a part's write is visible on Platform (§11.6); undefined when the read failed. Once seen, kept for the tab. */
 async function writtenOnChain(sdk: EvoSDK, proposalId: string, d: DecodedTransition, spent: boolean, claimed: boolean): Promise<PartWrite | undefined> {
@@ -497,8 +498,9 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
       const f = facts.get(p.id)
       let sentence = 'An action Forge cannot read'
       if (d !== null && opts.describe !== false) {
-        sentence = doneSentences.get(p.id) ?? (await describe(sdk, d, enriched, opts, names, repoNames))
-        if (proposalDone(f)) doneSentences.set(p.id, sentence)
+        const asWritten = (status !== 'collecting' && status !== 'ready') || proposalDone(f)
+        sentence = (asWritten ? doneSentences.get(p.id) : undefined) ?? (await describe(sdk, p.id, d, enriched, opts, names, repoNames, asWritten))
+        if (asWritten) doneSentences.set(p.id, sentence)
       }
       proposals.push({ id: p.id, decoded: d, problems: f?.reviewProblems ?? [], sentence, done: proposalDone(f), gone: f?.gone === true, nonceUnread: f?.nonceUnread === true, superseded: f?.superseded === true })
     }
@@ -544,18 +546,21 @@ async function resolveMemberNames(sdk: EvoSDK, members: readonly MemberRow[], ne
 
 async function describe(
   sdk: EvoSDK,
+  proposalId: string,
   d: DecodedTransition,
   record: OrgRecord,
   opts: LoadOptions,
   names: Map<string, string>,
   repoNames: Map<string, string | null>,
+  asWritten: boolean,
 ): Promise<string> {
   const ids = new Set<string>()
-  let stored: Record<string, unknown> | null = null
-  if (d.action === 'delete' || d.action === 'replace') {
+  let stored: Record<string, unknown> | null = asWritten && d.action === 'delete' ? (removedDocs.get(proposalId) ?? null) : null
+  if (!asWritten && (d.action === 'delete' || d.action === 'replace')) {
     stored = await storedDoc(sdk, d.contractId, d.documentType, d.documentId)
       .then((s) => s?.data ?? null)
       .catch(() => null)
+    if (stored && d.action === 'delete') removedDocs.set(proposalId, stored)
   }
   const source = d.action === 'delete' ? (stored ?? {}) : d.data
   const memberId = source['memberId'] instanceof Uint8Array ? base58Encode(source['memberId']) : null
@@ -574,6 +579,7 @@ async function describe(
     person: (id) => names.get(id) ?? shortIdentity(id),
     repo: (id) => repoNames.get(id) ?? null,
     stored,
+    written: asWritten,
   })
 }
 
@@ -841,6 +847,7 @@ export async function finishRequest(sdk: EvoSDK, view: OrgView, request: Request
 export function resetOrgCaches(): void {
   landedParts.clear()
   doneSentences.clear()
+  removedDocs.clear()
   written.clear()
   builtEnvelopes.clear()
   ceremonyStates.clear()

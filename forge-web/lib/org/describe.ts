@@ -10,6 +10,12 @@ export interface DescribeNames {
   readonly person: (identityId: string) => string
   readonly repo: (repoId: string) => string | null
   readonly stored?: Record<string, unknown> | null
+  /**
+   * Describe the write from its own values, with no diff against today's documents: for a
+   * request no longer open, or a part already on Platform. `stored` is then what a delete
+   * removed, as read before it landed, or null when this tab never saw it.
+   */
+  readonly written?: boolean
 }
 
 const idOf = (v: unknown): string => (v instanceof Uint8Array && v.length === 32 ? base58Encode(v) : typeof v === 'string' ? v : '')
@@ -46,8 +52,33 @@ function changes(next: Record<string, unknown>, stored: Record<string, unknown> 
     .join(', ')
 }
 
+const shown = (v: unknown): string => {
+  const p = plain(v)
+  return Array.isArray(p) ? p.map((x) => String(x)).join(', ') || 'none' : p !== null && typeof p === 'object' ? JSON.stringify(p) : quote(String(p))
+}
+
+/** The values a create or replace writes, every field named. */
+function written(data: Record<string, unknown>): string {
+  const keys = Object.keys(data)
+    .filter((k) => !k.startsWith('$') && data[k] !== undefined)
+    .sort()
+  return keys.length === 0 ? 'no fields' : keys.map((k) => `${FIELD_LABELS[k] ?? k} ${shown(data[k])}`).join(', ')
+}
+
+const short = (id: string): string => (id.length > 13 ? `${id.slice(0, 6)}…${id.slice(-6)}` : id)
+
+/** A delete whose removed document this tab never read: named by its id. */
+const GONE: Readonly<Record<string, string>> = {
+  maintainer: 'Remove a Maintain access',
+  writer: 'Remove a repository access',
+  topic: 'Remove a topic',
+  runner: 'Stop a CI runner',
+}
+
 export function describeTransition(d: DecodedTransition, names: DescribeNames): string {
   if (!isAllowed(d.documentType, d.action)) return `Unrecognised action (${d.action || 'unknown'} ${d.documentType || 'document'}): Forge will not sign it`
+  if (names.written && d.action === 'delete' && !names.stored && GONE[d.documentType]) return `${GONE[d.documentType]} (${short(d.documentId)})`
+  if (names.written && d.documentType === 'profile' && (d.action === 'create' || d.action === 'replace')) return `Set the organization's profile: ${written(d.data)}`
   const source = d.action === 'delete' ? (names.stored ?? {}) : d.data
   const repoId = idOf(source['repoId'])
   const repoName = repoId ? (names.repo(repoId) ?? 'a repository') : 'a repository'
@@ -58,6 +89,7 @@ export function describeTransition(d: DecodedTransition, names: DescribeNames): 
       return `Create the repository ${names.org}/${text(d.data['name'])}`
     case 'repo:replace': {
       const name = text(d.data['name']) || text(names.stored?.['name'])
+      if (names.written) return `Set the listing of ${names.org}/${name}: ${written(d.data)}`
       return `Edit the listing of ${names.org}/${name}: ${changes(d.data, names.stored, names.repo)}`
     }
     case 'maintainer:create':
