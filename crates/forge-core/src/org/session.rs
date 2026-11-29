@@ -1355,10 +1355,15 @@ impl Org {
     }
 
     /// Describe each proposal of `req` in words.
-    pub async fn describe(&self, client: &PlatformClient, req: &Request) -> Vec<String> {
+    pub async fn describe(
+        &self,
+        client: &PlatformClient,
+        req: &Request,
+        open: bool,
+    ) -> Vec<String> {
         let decoded: Vec<Option<DecodedWrite>> =
             req.proposals.iter().map(|id| self.decoded(id)).collect();
-        self.describe_all(client, &decoded).await
+        self.describe_all(client, &decoded, open).await
     }
 
     /// Describe writes not posted yet, as [`Self::describe`] would once they are.
@@ -1371,13 +1376,16 @@ impl Org {
             .iter()
             .map(|w| decode_unsigned(&w.unsigned).ok())
             .collect();
-        self.describe_all(client, &decoded).await
+        self.describe_all(client, &decoded, true).await
     }
 
+    /// Each write in words: an open request against the documents as they are now (what
+    /// signing changes), a closed one from its own writes ([`review::describe_written`]).
     async fn describe_all(
         &self,
         client: &PlatformClient,
         decoded: &[Option<DecodedWrite>],
+        open: bool,
     ) -> Vec<String> {
         let known: Vec<DecodedWrite> = decoded.iter().flatten().cloned().collect();
         let names = self.names_of(client, &known).await;
@@ -1385,8 +1393,16 @@ impl Org {
         for d in decoded {
             match d {
                 Some(d) => {
-                    let stored = review::stored_target(client, d).await.ok().flatten();
-                    out.push(review::describe(d, stored.as_ref(), &names));
+                    let stored = if open || d.action == "delete" {
+                        review::stored_target(client, d).await.ok().flatten()
+                    } else {
+                        None
+                    };
+                    out.push(if open {
+                        review::describe(d, stored.as_ref(), &names)
+                    } else {
+                        review::describe_written(d, stored.as_ref(), &names)
+                    });
                 }
                 None => out.push("Unrecognized write".into()),
             }

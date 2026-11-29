@@ -298,6 +298,47 @@ pub fn describe(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: &Names) 
     }
 }
 
+/// What the write did, in words, from the write alone: for a request no longer open, whose
+/// documents may have changed since, so nothing is compared with them. A delete still names
+/// what it deletes from `stored`.
+pub fn describe_written(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: &Names) -> String {
+    match (d.document_type.as_str(), d.action.as_str()) {
+        ("profile", "create" | "replace") => {
+            format!("Set the organization's profile{}", written(d, names))
+        }
+        ("repo", "replace") => format!(
+            "Set the listing of {}{}",
+            names.repo(Some(d.document_id.clone())),
+            written(d, names)
+        ),
+        (kind, "delete") if stored.is_none() => format!(
+            "Remove {} (its document is gone now)",
+            match kind {
+                "maintainer" | "writer" => "an access",
+                "runner" => "a CI runner",
+                "topic" => "a topic",
+                _ => "a document",
+            }
+        ),
+        _ => describe(d, stored, names),
+    }
+}
+
+/// `: bio “…”, location “X”` — the values a write puts in its document.
+fn written(d: &DecodedWrite, names: &Names) -> String {
+    let values: Vec<String> = d
+        .properties
+        .iter()
+        .filter(|(k, _)| !k.starts_with('$'))
+        .map(|(k, v)| format!("{k} {}", shown(k, v, names)))
+        .collect();
+    if values.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", values.join(", "))
+    }
+}
+
 fn shown(key: &str, v: &FieldValue, names: &Names) -> String {
     match v {
         FieldValue::Text(t) => format!("“{t}”"),
@@ -589,6 +630,63 @@ mod tests {
             checked(&d, Some(roster())),
             None,
             "another network's link is not checked"
+        );
+    }
+
+    #[test]
+    fn a_closed_request_is_described_from_its_own_writes() {
+        let names = Names {
+            repos: BTreeMap::from([("R".to_string(), "acme/widgets".to_string())]),
+            ..Names::default()
+        };
+        let mut profile = write(
+            "replace",
+            &[
+                ("location", FieldValue::text("X")),
+                ("bio", FieldValue::text("hello")),
+            ],
+        );
+        profile.document_type = "profile".into();
+        let today = write("replace", &[("company", FieldValue::text("Acme"))]);
+        assert_eq!(
+            describe_written(&profile, Some(&today), &names),
+            "Set the organization's profile: bio “hello”, location “X”"
+        );
+        profile.action = "create".into();
+        assert_eq!(
+            describe_written(&profile, None, &names),
+            "Set the organization's profile: bio “hello”, location “X”"
+        );
+        let listing = write("replace", &[("description", FieldValue::text("new"))]);
+        assert_eq!(
+            describe_written(&listing, Some(&today), &names),
+            "Set the listing of acme/widgets: description “new”"
+        );
+        let mut runner = write("delete", &[]);
+        runner.document_type = "runner".into();
+        assert_eq!(
+            describe_written(&runner, None, &names),
+            "Remove a CI runner (its document is gone now)"
+        );
+        let mut held = write("create", &[("memberId", FieldValue::Identifier([2; 32]))]);
+        held.document_type = "runner".into();
+        assert_eq!(
+            describe_written(&runner, Some(&held), &names),
+            describe(&runner, Some(&held), &names)
+        );
+        let mut bare = write("replace", &[("$updatedAt", FieldValue::Integer(1))]);
+        bare.document_type = "profile".into();
+        assert_eq!(
+            describe_written(&bare, None, &names),
+            "Set the organization's profile"
+        );
+        bare.properties.insert(
+            "links".into(),
+            FieldValue::text_list(vec!["https://a".to_string(), "https://b".to_string()]),
+        );
+        assert_eq!(
+            describe_written(&bare, None, &names),
+            "Set the organization's profile: links “https://a”, “https://b”"
         );
     }
 
