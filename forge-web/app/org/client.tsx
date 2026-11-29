@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react'
 import { ConnectFlow, NewOrganizationSteps } from '@/components/org/connect-flow'
 import { CopyRequestLink, RequestCard } from '@/components/org/request-card'
 import { OwnerChip } from '@/components/org/owner-chip'
+import { OrgProfileEditor } from '@/components/org/org-profile-editor'
 import { PublishOrg } from '@/components/org/publish-org'
 import { RepoCard } from '@/components/repo-card'
 import { ErrorState, LoadingBlock } from '@/components/ui/states'
@@ -127,6 +128,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
       ) : null}
 
       {view !== null ? <PublishOrg view={view} /> : null}
+      {view !== null ? <OrgProfileEditor view={view} /> : null}
 
       <section className="space-y-3" aria-label="Open requests">
         <h2 className="text-prose">Open requests</h2>

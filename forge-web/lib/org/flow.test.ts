@@ -15,7 +15,7 @@ import { approveEnvelope, connect, createRequest, myShare, declineRequest, finis
 import { fakeOrgPort, type FakeOrgPort } from './fake-port'
 import { encodeMessage } from './platform'
 import { rosterFields, rosterFromIdentity } from './roster'
-import { publishRequest } from './actions'
+import { PROFILE_MOVED, profileRequest, publishRequest } from './actions'
 import { declaredOrgLink } from './gate'
 import type { WriteSpec } from './transition'
 import { envelopeId, sealEnvelope, type Envelope } from './envelope'
@@ -45,6 +45,7 @@ vi.mock('../view/dpns', async (orig) => ({ ...(await orig<typeof import('../view
 const room: { envelope: unknown }[] = []
 const broadcasts: { signable: string; signature: string }[] = []
 const stored = new Map<string, { revision: bigint; data: Record<string, unknown> }>()
+const profiles = new Map<string, string>()
 let nonce = 0n
 let latest = 0
 
@@ -71,7 +72,12 @@ const sdk = {
       const doc = stored.get(id)
       return doc ? { revision: doc.revision, toObject: () => doc.data } : undefined
     },
-    query: async () => new Map(),
+    query: async (q: { documentTypeName: string; where?: unknown[][] }) => {
+      const owner = q.where?.find((w) => w[0] === '$ownerId')?.[2]
+      const id = q.documentTypeName === 'profile' && typeof owner === 'string' ? profiles.get(owner) : undefined
+      const doc = id ? stored.get(id) : undefined
+      return new Map(id && doc ? [[id, { $id: id, $ownerId: owner, $revision: doc.revision, ...doc.data }]] : [])
+    },
   },
   stateTransitions: {
     broadcastStateTransition: async (st: { getSignableBytes(): Uint8Array; signature?: Uint8Array; toBytes(): Uint8Array }) => {
@@ -472,6 +478,38 @@ describe('organization requests on Platform', () => {
     expect(unread.proposals[0]!.problems.join()).toMatch(/profile could not be read/)
     unreadable = null
     stored.delete(documentId)
+  })
+
+  it("a member's profile edit keeps the organization's signing keys, bot claim and declared link, and passes review", async () => {
+    const r1 = await connected(0)
+    const documentId = base58Encode(new Uint8Array(32).fill(24))
+    const declared = declaredOrgLink('testnet', 2, 3)
+    const kept = { pubkeys: ['ssh-ed25519 AAAA'], bot: { operator: new Uint8Array(32).fill(4) }, keyProofs: ['YQ=='] }
+    stored.set(documentId, { revision: 1n, data: { displayName: 'Acme', company: 'Old Co', links: ['https://acme.dev', declared], ...kept } })
+    profiles.set(ORG, documentId)
+    try {
+      expect(await profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme', company: 'Old Co', links: ['https://acme.dev'] })).toBeNull()
+      const input = (await profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme', bio: 'We build tools', links: ['https://acme.dev'] }))!
+      expect(input.title).toBe("Update Acme's profile")
+      expect(input.specs).toEqual([
+        { action: 'replace', contractId: contractOf(forge, 'profile'), documentType: 'profile', documentId, revision: 1n, data: { displayName: 'Acme', bio: 'We build tools', links: ['https://acme.dev', declared], ...kept } },
+      ])
+      await expect(profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme', bio: 'x' }, { displayName: 'Acme' })).rejects.toThrow(PROFILE_MOVED)
+      expect(await profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme', bio: 'x' }, { displayName: 'Acme', company: 'Old Co', links: ['https://acme.dev'] })).not.toBeNull()
+      const typed = (await profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme', bio: 'We build tools', links: [declared, 'https://acme.dev'] }))!
+      expect(typed.specs[0]).toMatchObject({ data: { links: ['https://acme.dev', declared] } })
+      const id = await createRequest(sdk, r1, people[0]!, input, opts(0))
+      const req = (await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!
+      expect(req.status).toBe('collecting')
+      expect(req.proposals[0]!.problems).toEqual([])
+      expect(req.proposals[0]!.sentence).toBe("Update the organization's profile: set the bio to “We build tools”, remove the company")
+      profiles.delete(ORG)
+      const created = (await profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme' }))!
+      expect(created.specs).toEqual([{ action: 'create', contractId: contractOf(forge, 'profile'), documentType: 'profile', data: { displayName: 'Acme' } }])
+    } finally {
+      profiles.delete(ORG)
+      stored.delete(documentId)
+    }
   })
 
   it('a phrase that is not this record\'s member cannot create a request', async () => {
