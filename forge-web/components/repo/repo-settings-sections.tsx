@@ -265,12 +265,14 @@ function useConfigWrite(home: RepoHome, onSaved: () => void) {
     const change = pending.change
     await updateConfig(sdk, signer, home.repo, home.config, change, intent)
     // The write was applied to a fresh read, so confirm by the edited field alone.
-    await retryWhileMissing(async () => {
+    const seen = await retryWhileMissing(async () => {
       // A failed read (a node, a vault locked meanwhile) is "not seen yet": the write may have landed.
       const read =
         home.repo.visibility === 'private' ? await readPrivateConfigFresh(sdk, signer, home.repo).catch(() => null) : await readConfig(sdk, home.repo)
       return read !== null && changeHolds(read, change) ? true : null
     }, 8)
+    // Unconfirmed: keep the draft. Saving again is safe: a config that already holds the change signs nothing.
+    if (seen === null) throw new Error("Sent, but Dash Platform doesn't show it yet. Reload in a minute to check.")
     pending.onDone?.()
     onSaved()
   }
@@ -636,9 +638,8 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
           </form>
         ) : canEdit ? (
           <Note>{MAX_PROTECTED_PATTERNS} patterns is the most a repo holds: unprotect one to add another.</Note>
-        ) : maintainer && cfg.note !== null ? (
-          <PrivateNote text={cfg.note} />
         ) : null}
+        {maintainer && cfg.note !== null ? <PrivateNote text={cfg.note} /> : null}
       </Card>
       <PolicyEditor home={home} maintainer={maintainer} />
       {cfg.dialog}
