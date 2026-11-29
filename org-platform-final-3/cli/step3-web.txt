@@ -1,0 +1,16 @@
+07:12:23 title: Forge QA org · Organization · 2 of 3
+07:12:23 shot 3-web-profile-form
+07:12:23 confirm dialog: Change Forge QA org's profile? | This asks the members to sign the profile with these fields; its organization link and signing keys stay as they are. Once 2 of 3 sign, the profile shows the change. | Cost | ~0.001219 DASH | free test DASH | ≈ $0.04 on mainnet | The organization pays for its own writes when the last co-signer finishes it. | Cancel | Sign & ask co-signers
+07:12:23 shot 3-web-profile-confirm
+07:12:24 phrase field type password
+07:12:24 phrase type before show: password
+07:12:25 shot 3-web-profile-phrase-masked
+07:12:25 phrase type after show: text aria-pressed true
+07:12:25 phrase type after hide: password
+07:12:33 url: https://testnet-forge.dashhq.org/org/?id=7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL&request=f24f3b67bb72fe39-e4c45f1ab09916f3&sent=1
+07:12:38 shot 3-web-profile-sent
+
+
+07:14:03 card before: done Set the organization's profile: bio “Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA).”, company “Forge QA”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab (final QA 3)” | Asked by alice · 1m ago | Done
+07:14:16 profile text: Profile of 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL | 7xmySib…UbPhL | Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA). | Follow | 0 followers | 0 following | 6 repos | Forge QA | Testnet QA lab (final QA 3) | multisig.dashhq.org/?network=testnet#org=2of3 | Identity | 7xmySib
+

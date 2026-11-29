@@ -1,0 +1,35 @@
+Request 1900cc288082f5fb-91f262f844210bdd: Update Forge QA org's profile
+1 of 2 collected. Send this to your co-signers:
+  dg org sign 1900cc288082f5fb-91f262f844210bdd
+exit=0
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json -y profile set --owner 'Forge QA org' --company 'Decline probe 3 (final QA)' --phrase-file /home/user/s/carol.phrase
+This asks Forge QA org to:
+  1. Update the organization's profile: set company to “Decline probe 3 (final QA)”
++ echo exit=0
+
+07:18:13 card before: sign Update the organization's profile: set the company to “Decline probe 3 (final QA)” | Asked by carol · just now | Sign (1 of 2 collected) | Decline
+07:18:13 shot 6-web-decline-before
+07:18:13 phrase field type password
+07:18:14 shot 6-web-decline-confirm
+07:18:51 dialog open after action: 0 
+07:18:51 shot 6-web-decline-result
+07:19:11 card after: sign Update the organization's profile: set the company to “Decline probe 3 (final QA)” | Asked by carol · 1m ago | Sign (1 of 2 collected) | You declined
+07:19:11 shot 6-web-decline-after
+Declined: Update Forge QA org's profile.
+exit=0
+Update Forge QA org's profile
+Forge QA org · request 1900cc288082f5fb-91f262f844210bdd · Declined: too many members declined it to reach 2 of 3.
+  1. Set the organization's profile: bio “Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA).”, company “Decline probe 3 (final QA)”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab (final QA 3)”
+Signed by: carol
+Declined by: alice, bob (QA: decline probe 3)
+0
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json -y org decline 1900cc28 --reason 'QA: decline probe 3' --phrase-file /home/user/s/bob.phrase
++ echo exit=0
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org show 1900cc28
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json auth status
++ grep -ci wait
+
+07:19:48 card before: declined Set the organization's profile: bio “Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA).”, company “Decline probe 3 (final QA)”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab (final QA 3)” | Asked by carol · 2m ago | Declined: too many members declined it to reach 2 of 3.
+

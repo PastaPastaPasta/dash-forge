@@ -1,0 +1,23 @@
+no runners
+files: 0
+Request 628802b8df936df1-91f262f844210bdd: Add 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV as a CI runner of Forge QA org/org-qa-live-dg
+1 of 2 collected. Send this to your co-signers:
+  dg org sign 628802b8df936df1-91f262f844210bdd
+exit=0
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json -y ci runner add 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-live-dg 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV --phrase-file /home/user/s/carol.phrase
+This asks Forge QA org to:
+  1. Add 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV as a CI runner of Forge QA org/org-qa-live-dg
++ echo exit=0
+
+07:15:11 card before: sign Let 8bQvtr…cm7daV report CI checks on Forge QA org/org-qa-live-dg | Asked by carol · just now | Sign (1 of 2 collected) | Decline
+07:15:11 shot 4-web-sign-before
+07:15:11 phrase field type password
+07:15:11 shot 4-web-sign-confirm
+07:15:56 dialog open after action: 0 
+07:15:56 shot 4-web-sign-result
+07:16:16 card after: done Let 8bQvtr…cm7daV report CI checks on Forge QA org/org-qa-live-dg | Asked by carol · 1m ago | Done
+07:16:16 shot 4-web-sign-after
+8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV  (membership CugFgjCTYp5kEhjjeGZy34bfx1TsEsLTiGNCwFYJoK1s)
+
+

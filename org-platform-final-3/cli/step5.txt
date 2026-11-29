@@ -1,0 +1,20 @@
+07:16:47 card before: invalid Set the organization's profile: bio “Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA).”, company “Forge QA”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab (final QA 2)”, pubkeys “ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd8d5Qd2bQq6cUe1o3vXo5f0QaProbeOnlyNotAKey…” | Asked by carol · 2h ago | Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does. | Dismiss
+07:16:47 shot 5-web-refused-before
+07:16:49 cards with id after dismiss: 0 visible: false
+07:16:49 shot 5-web-refused-dismissed
+exit=6
+Dismissed on this computer: QA probe 2: profile pubkeys.
+Forge QA org (2 of 3)
+  9daca476062711a4-91f262f844210bdd  Refused probe (web e2e)  Forge won't sign this: it writes as another identity, not the organization.
+  7cf0449a389716de-91f262f844210bdd  QA probe: profile pubkeys  Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does.
+Hide it on this computer: dg org dismiss 9daca476062711a4-91f262f844210bdd
+Hide it on this computer: dg org dismiss 7cf0449a389716de-91f262f844210bdd
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json -y org sign 09959463 --phrase-file /home/user/s/bob.phrase
+error: Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does. [E613]
+  fix:   it can't be signed as it is: `dg org dismiss 09959463ff8f54b3-91f262f844210bdd` hides it on this computer
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e613
++ echo exit=6
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org dismiss 09959463
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org requests
+

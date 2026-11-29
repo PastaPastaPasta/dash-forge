@@ -1,0 +1,34 @@
+files: 0
+Network:  testnet
+Identity: HJu2c168iR72DYPVTakTBSy68zs1PpQrTpQgcHTLiLkD
+Key:      #1 unlimited (not a Forge limited key)
+Origin:   an identity file
+Private:  encryption key #4 stored (opens private repositories you are a member of)
+Balance:  0.3253666 DASH
+Stored:   /home/user/s/MAINTAINER.identity.json (identity file)
+          warning: this key has no budget or expiry, so it can spend the whole balance; `dg auth login <identity file>` registers a capped key
+          (holds the master key: `dg auth login <file>` would store only a limited key and the encryption key)
+Forge QA org (2 of 3)
+  9daca476062711a4-91f262f844210bdd  Refused probe (web e2e)  Forge won't sign this: it writes as another identity, not the organization.
+  7cf0449a389716de-91f262f844210bdd  QA probe: profile pubkeys  Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does.
+  09959463ff8f54b3-91f262f844210bdd  QA probe 2: profile pubkeys  Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does.
+Hide it on this computer: dg org dismiss 9daca476062711a4-91f262f844210bdd
+Hide it on this computer: dg org dismiss 7cf0449a389716de-91f262f844210bdd
+Hide it on this computer: dg org dismiss 09959463ff8f54b3-91f262f844210bdd
+Nothing to ask Forge QA org: it is already that way.
+exit=0
+exit=2
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json auth status
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org requests
++ export XDG_CONFIG_HOME=/home/user/x/alice
++ XDG_CONFIG_HOME=/home/user/x/alice
++ DG='/home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json'
++ /home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json org publish 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL --phrase-file /home/user/s/alice.phrase
++ echo exit=0
++ XDG_CONFIG_HOME=/home/user/x/mainnet
++ /home/user/bin/dg --network mainnet org list
+error: Organizations are not available on mainnet yet.                  [E205]
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e205
++ echo exit=2
+
