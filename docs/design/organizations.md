@@ -107,7 +107,7 @@ Protocol reference: `dash-threshold-identity` `docs/PROTOCOL.md` and `src/{util,
 - `signable`: hex of its signable bytes.
 - `requirements`: `[{ cid, slot }]` for the slot above.
 - `intent`: a `dti` `document` intent describing the same write (`type`, `userFeeIncrease: 0`, `ownerId`, `contractId`, `identityContractNonce`, `document: { action, documentType, properties?, entropy?, id?, revision? }`, `signer: { keyId, cid, slot }`), with byte values as hex strings. Forge clients do not read it back; they decode `unsigned`.
-- `derived`: `{ documentId }`.
+- `derived`: `{ documentId }`, and for a replace `{ documentId, newRevision }` (the stored revision + 1, as a decimal string), as `dti` derives them.
 - `note`: `{"forge":1,"group":"<16 hex>","seq":<0-based>,"of":<count>,"title":"<at most 120 characters>"}` as a JSON string.
 
 **Request.** One proposer's proposals sharing a `note.group`, ordered by `seq`, among the proposals that ask for the organization's ceremony. Its id is `<group>-<first 16 hex of the proposer's key>`, for every proposer; a bare group id resolves to the request when exactly one proposer used that group (§11.5). It is whole only when its parts are exactly `seq` 0 to `of`−1 with one `of`. A proposal without a Forge note is a request of its own, with the proposal id as request id, shown as "Made outside Forge" and signable only when its decoded transition passes the review below.
@@ -142,10 +142,11 @@ The vectors are `forge-contracts/fixtures/org/cross-sdk.json` (regenerate with `
 |---|---|
 | `repo` create, `profile` create | passes |
 | `maintainer`, `writer`, `topic`, `runner` delete | passes |
-| `repo` replace, `profile` replace | same bytes, but refused: its rebuild derives `{ documentId, newRevision }` and Forge's `derived` is `{ documentId }` |
+| `repo` replace, `profile` replace | passes (Forge's `derived` carries `newRevision`, #787; re-run 2026-11-29) |
 | `maintainer`, `writer`, `config`, `topic`, `runner` create | refused: a `dti` intent has no byte type, so its rebuild turns `repoId`, `memberId` and `consentBy` into text |
+| `org` create, `org` replace (the roster) | refused for the same reason: `cid`, `groupKey`, `members` and `pubShares` are bytes |
 
-Members sign the refused ones in Forge. Making identifier writes reviewable in multisig.dashhq.org needs a byte encoding for `dti` intents; making replaces reviewable needs only `newRevision` in Forge's `derived`.
+Members sign the refused ones in Forge. Making identifier and byte writes reviewable in multisig.dashhq.org needs a byte encoding for `dti` intents.
 
 Shared test vector: `forge-contracts/fixtures/org/dti-2of3.json` (three members with their test phrases, the ceremony messages, proposals, approvals, the expected states and the combined signature).
 

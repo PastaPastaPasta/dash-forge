@@ -65,7 +65,7 @@ export const VECTORS: readonly Vector[] = [
 export interface FixtureVector {
   label: string
   intent: Record<string, unknown>
-  derived: { documentId: string }
+  derived: Record<string, string>
   unsigned: string
   signable: string
   dtiReview?: Record<string, string>
