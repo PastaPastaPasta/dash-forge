@@ -953,13 +953,11 @@ mod tests {
                     }
                     if let Some(derived) = p.get("derived") {
                         assert_eq!(w.document_id, derived["documentId"].as_str().unwrap());
-                        if name == "cross-sdk.json" {
-                            assert_eq!(
-                                &crate::org::session::derived(&w),
-                                derived,
-                                "{name} {label}: dg's derived is forge-web's"
-                            );
-                        }
+                        assert_eq!(
+                            &crate::org::session::derived(&w),
+                            derived,
+                            "{name} {label}: dg's derived is forge-web's"
+                        );
                     }
                     assert_eq!(w.intent["document"], intent["document"], "{name} {label}");
                     assert_eq!(

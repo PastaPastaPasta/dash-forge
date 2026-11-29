@@ -72,7 +72,8 @@ describe(`forge-web's organization builder on evo-sdk ${sdkVersion}`, () => {
     })()
     const vectors = written.map((v, i) => {
       const was = previous?.vectors[i]
-      const dtiReview = was?.label === v.label && was.unsigned === v.unsigned && was.signable === v.signable ? was.dtiReview : undefined
+      const same = was?.label === v.label && was.unsigned === v.unsigned && was.signable === v.signable && JSON.stringify(was.derived) === JSON.stringify(v.derived)
+      const dtiReview = same ? was.dtiReview : undefined
       return dtiReview ? { ...v, dtiReview } : v
     })
     const out = {
