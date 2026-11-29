@@ -103,7 +103,7 @@ export async function readProfile(sdk: EvoSDK, forge: ForgeIds, identityId: stri
 }
 
 /** The document data of `fields` (what a create stores; links as a typed string array). */
-function profileData(fields: ProfileFields): Record<string, unknown> {
+export function profileData(fields: ProfileFields): Record<string, unknown> {
   const data: Record<string, unknown> = {}
   for (const f of PROFILE_FIELDS) {
     const v = fields[f]

@@ -1347,8 +1347,8 @@ pub(crate) async fn key_report(
 async fn status(ctx: &Ctx) -> Result<()> {
     let config = Config::load()?;
     let network = ctx.network_label();
-    let org_waiting = crate::org::waiting_count(ctx).await;
     let Some(source) = ctx.identity_path.clone() else {
+        let org_waiting = crate::org::waiting_count(ctx).await;
         ctx.emit(
             json!({ "network": network, "authenticated": false, "keyOrigin": null, "renew": null, "orgRequestsWaiting": org_waiting }),
             || {
@@ -1373,6 +1373,7 @@ async fn status(ctx: &Ctx) -> Result<()> {
             None => return Err(e),
         },
     };
+    let org_waiting = crate::org::waiting_count(ctx).await;
     let identity_id = match &bridge {
         Some(b) => b.identity_id.clone(),
         None => ctx.identity_id_hint().unwrap_or_default(),

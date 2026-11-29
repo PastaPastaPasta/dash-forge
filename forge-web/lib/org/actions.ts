@@ -17,7 +17,9 @@ import { declaredOrgLink, isDeclaredLink } from './gate'
 import { DOC_ORG } from './platform'
 import { rosterFields, rosterMismatch, type Roster } from './roster'
 import { OrgUnavailableError, orgContractOf, type OrgPort } from './transport'
-import { MAX_LINKS } from '../rules/profile'
+import { MAX_LINKS, PROFILE_FIELDS, type ProfileFields } from '../rules/profile'
+import { profileData, profileFromDoc, sameProfile } from '../repo/profile'
+import { sameValue } from './util'
 import type { DecodedTransition, WriteSpec } from './transition'
 
 interface StoredDoc {
@@ -187,4 +189,54 @@ export async function publishRequest(sdk: EvoSDK, forge: ForgeIds, port: OrgPort
     specs.push({ action: 'create', contractId: profileContract, documentType: DOC.profile, data: { links: [link] } })
   }
   return specs.length === 0 ? null : { title: `Publish ${label} as an organization`, specs }
+}
+
+/** The links of an organization's profile that declare it (§10.5): an edit keeps them as they are. */
+export const declaredLinks = (links: readonly unknown[]): string[] => links.filter(isDeclaredLink)
+
+/** A profile's fields a member edits: all but its declared links. */
+export function editableFields(stored: ProfileFields): ProfileFields {
+  const links = (stored.links ?? []).filter((l) => !isDeclaredLink(l))
+  const fields: ProfileFields = { ...stored }
+  if (links.length > 0) fields.links = links
+  else delete fields.links
+  return fields
+}
+
+/**
+ * The organization's profile set to `next` (normalized, without its declared link), as dg's
+ * `profile_set` builds it: a create, or a replace of the stored document that keeps every other
+ * property (signing keys, bot claim, key proofs) and its declared link. Null when nothing changes.
+ */
+export const PROFILE_MOVED = 'The profile changed since you opened it; open Edit profile again to start from the current one.'
+
+/**
+ * The organization's profile set to `next` (see above). With `base`, the editable fields the
+ * edit started from: refused with {@link PROFILE_MOVED} when the stored profile no longer holds
+ * them, so an edit never writes back over a change that landed meanwhile.
+ */
+export async function profileRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string, label: string, next: ProfileFields, base?: ProfileFields): Promise<CreateRequestInput | null> {
+  const contractId = contractOf(forge, DOC.profile)
+  const found = await queryDocumentsWithProof(sdk, { dataContractId: contractId, documentTypeName: DOC.profile, where: [['$ownerId', '==', orgId]], limit: 1 })
+  const profileId = found.documents[0]?.['$id']
+  const stored = typeof profileId === 'string' ? await documentsOf(sdk).get(contractId, DOC.profile, profileId) : null
+  const title = `Update ${label}'s profile`
+  if (base !== undefined && !sameProfile(editableFields(stored ? profileFromDoc(stored.toObject()).fields : {}), base)) throw new Error(PROFILE_MOVED)
+  if (!stored) {
+    const data = profileData({ ...next, ...(next.links ? { links: next.links.filter((l) => !isDeclaredLink(l)) } : {}) })
+    if (Array.isArray(data['links']) && data['links'].length === 0) delete data['links']
+    return Object.keys(data).length === 0 ? null : { title, specs: [{ action: 'create', contractId, documentType: DOC.profile, data }] }
+  }
+  const props: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(stored.toObject())) if (!k.startsWith('$')) props[k] = v
+  const data: Record<string, unknown> = { ...props }
+  for (const f of PROFILE_FIELDS) delete data[f]
+  Object.assign(data, profileData(next))
+  const links = [...(next.links ?? []).filter((l) => !isDeclaredLink(l)), ...declaredLinks(Array.isArray(props['links']) ? props['links'] : [])]
+  if (links.length > MAX_LINKS) throw new Error(`${label}'s profile can hold ${MAX_LINKS} links, its declared link included; remove one first.`)
+  if (links.length > 0) data['links'] = links
+  else delete data['links']
+  const keys = new Set([...Object.keys(props), ...Object.keys(data)])
+  if ([...keys].every((k) => sameValue(props[k], data[k]))) return null
+  return { title, specs: [{ action: 'replace', contractId, documentType: DOC.profile, documentId: profileId as string, revision: stored.revision ?? 1n, data }] }
 }

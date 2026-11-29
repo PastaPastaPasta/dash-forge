@@ -32,6 +32,8 @@ const CONFIRM_DELAY: std::time::Duration = std::time::Duration::from_millis(1500
 /// enough identities are bound or this many were read.
 const MEMBER_DOCS_PAGE: u32 = 100;
 const MEMBER_DOCS_BOUND: usize = 1000;
+/// How long naming the members waits for the relay.
+const RELAY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// "Forge won't sign this: <reasons>." (§11.1): its own code, and the free next step.
 pub fn refused(req_id: &str, problems: &[String]) -> Error {
@@ -249,10 +251,17 @@ pub async fn discover(
                 .members
                 .iter()
                 .enumerate()
-                .map(|(i, auth)| MemberRecord {
-                    index: u32::try_from(i + 1).unwrap_or(u32::MAX),
-                    name: format!("member {}", i + 1),
-                    auth_pub: auth.clone(),
+                .map(|(i, auth)| {
+                    let index = u32::try_from(i + 1).unwrap_or(u32::MAX);
+                    MemberRecord {
+                        index,
+                        name: found
+                            .and_then(|c| {
+                                c.config.participants.iter().find(|p| p.auth_pub == *auth)
+                            })
+                            .map_or_else(|| transport::numbered_name(index), |p| p.name.clone()),
+                        auth_pub: auth.clone(),
+                    }
                 })
                 .collect(),
             dismissed: Vec::new(),
@@ -303,6 +312,31 @@ pub async fn discover(
         via: None,
     };
     Ok(Discovered::Found(Box::new(record), messages))
+}
+
+fn is_numbered(m: &MemberRecord) -> bool {
+    m.name == transport::numbered_name(m.index)
+}
+
+/// The members' names, by member key, from the key ceremony `cid` in `messages`, when they hold
+/// it whole (the cid is the digest of the ceremony's config, so a relay can't rename anyone).
+pub(super) fn ceremony_names(
+    messages: &[Value],
+    room: &str,
+    cid: &str,
+) -> BTreeMap<String, String> {
+    reduce(messages, Some(room))
+        .ceremonies
+        .get(cid)
+        .filter(|c| c.is_complete())
+        .map(|c| {
+            c.config
+                .participants
+                .iter()
+                .map(|p| (p.auth_pub.clone(), p.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The key ceremony's envelopes in `room` on the relay at `relay_url`.
@@ -596,6 +630,53 @@ impl Org {
             Some(&self.record.room),
             self.stand_in.iter().cloned().collect(),
         );
+    }
+
+    /// Name the members the record only numbers ("member 2"): from the key ceremony this
+    /// computer keeps, else, when `ask` (once per organization), from the roster's relay, else
+    /// from a DPNS name of an identity bound to the member's key. With `ask`, returns what to keep:
+    /// the relay's ceremony, or nothing when it answered without the roster's (`None` when it
+    /// didn't answer, to ask again).
+    pub async fn name_members(&mut self, client: &PlatformClient, ask: bool) -> Option<Vec<Value>> {
+        if !self.record.members.iter().any(is_numbered) {
+            return None;
+        }
+        let mut names = ceremony_names(&self.ceremony, &self.record.room, &self.cid);
+        let fetched = if !ask {
+            None
+        } else if let (true, Some(r)) = (names.is_empty(), &self.roster) {
+            let relay = r.relay.as_deref().unwrap_or(super::DEFAULT_RELAY);
+            let read = tokio::time::timeout(RELAY_WAIT, ceremony_from_relay(relay, &r.room));
+            match read.await {
+                Ok(Ok(messages)) => {
+                    names = ceremony_names(&messages, &r.room, &r.cid);
+                    Some(if names.is_empty() {
+                        Vec::new()
+                    } else {
+                        messages
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            Some(Vec::new())
+        };
+        for m in self.record.members.iter_mut().filter(|m| is_numbered(m)) {
+            if let Some(name) = names.get(&m.auth_pub) {
+                m.name.clone_from(name);
+                continue;
+            }
+            let Some(owner) = self.bound.get(&m.auth_pub).and_then(|os| os.first()) else {
+                continue;
+            };
+            if ask {
+                let name = first_name(client, owner).await;
+                if name != *owner {
+                    m.name = name;
+                }
+            }
+        }
+        fetched
     }
 
     /// Whether `owner` (a Forge identity) is bound to the member key `auth_pub`.
@@ -1293,10 +1374,15 @@ impl Org {
     }
 
     /// Describe each proposal of `req` in words.
-    pub async fn describe(&self, client: &PlatformClient, req: &Request) -> Vec<String> {
+    pub async fn describe(
+        &self,
+        client: &PlatformClient,
+        req: &Request,
+        open: bool,
+    ) -> Vec<String> {
         let decoded: Vec<Option<DecodedWrite>> =
             req.proposals.iter().map(|id| self.decoded(id)).collect();
-        self.describe_all(client, &decoded).await
+        self.describe_all(client, &decoded, open).await
     }
 
     /// Describe writes not posted yet, as [`Self::describe`] would once they are.
@@ -1309,13 +1395,16 @@ impl Org {
             .iter()
             .map(|w| decode_unsigned(&w.unsigned).ok())
             .collect();
-        self.describe_all(client, &decoded).await
+        self.describe_all(client, &decoded, true).await
     }
 
+    /// Each write in words: an open request against the documents as they are now (what
+    /// signing changes), a closed one from its own writes ([`review::describe_written`]).
     async fn describe_all(
         &self,
         client: &PlatformClient,
         decoded: &[Option<DecodedWrite>],
+        open: bool,
     ) -> Vec<String> {
         let known: Vec<DecodedWrite> = decoded.iter().flatten().cloned().collect();
         let names = self.names_of(client, &known).await;
@@ -1323,8 +1412,16 @@ impl Org {
         for d in decoded {
             match d {
                 Some(d) => {
-                    let stored = review::stored_target(client, d).await.ok().flatten();
-                    out.push(review::describe(d, stored.as_ref(), &names));
+                    let stored = if open || d.action == "delete" {
+                        review::stored_target(client, d).await.ok().flatten()
+                    } else {
+                        None
+                    };
+                    out.push(if open {
+                        review::describe(d, stored.as_ref(), &names)
+                    } else {
+                        review::describe_written(d, stored.as_ref(), &names)
+                    });
                 }
                 None => out.push("Unrecognized write".into()),
             }
