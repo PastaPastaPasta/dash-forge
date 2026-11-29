@@ -1248,19 +1248,22 @@ pub async fn owning_org(
     {
         return Ok(None);
     }
-    let found = known(ctx, client)
+    let owns = |r: &OrgRecord| r.org_id == handle.owner_id();
+    if let Some(record) = connected(ctx).into_iter().find(owns) {
+        return Ok(Some(record));
+    }
+    let Some(refusal) = org_owner_refusal(client, handle, what).await else {
+        return Ok(None);
+    };
+    known(ctx, client)
         .await
         .into_iter()
-        .find(|r| r.org_id == handle.owner_id());
-    match found {
-        Some(record) => Ok(Some(record)),
-        None => org_owner_refusal(client, handle, what)
-            .await
-            .map_or(Ok(None), Err),
-    }
+        .find(owns)
+        .map(Some)
+        .ok_or(refusal)
 }
 
-/// Why `owner` cannot be used as an organization owner: it is not connected here.
+/// Why `owner` cannot be used as an organization owner: this computer can't sign for it.
 async fn owner_refusal(client: &PlatformClient, owner: &str) -> anyhow::Error {
     let multisig = client
         .fetch_identity(owner)
@@ -1269,9 +1272,9 @@ async fn owner_refusal(client: &PlatformClient, owner: &str) -> anyhow::Error {
     if multisig {
         UserError::new(
             codes::NOT_FOUND,
-            format!("{owner} is an organization that is not connected on this computer"),
+            format!("{owner} is an organization this identity can't sign for here"),
         )
-        .fix("if you are one of its members, run `dg org connect <group id>` first")
+        .fix(MEMBER_FIX)
         .into()
     } else {
         UserError::new(
@@ -1363,14 +1366,7 @@ pub async fn route_member_change(
     let Ok(handle) = crate::common::resolve_for(&client, None, &repo_ref).await else {
         return Ok(None);
     };
-    let Some(record) = owning_org(
-        ctx,
-        &client,
-        &handle,
-        "sign a request to change who has access",
-    )
-    .await?
-    else {
+    let Some(record) = owning_org(ctx, &client, &handle, ACCESS_REQUEST).await? else {
         return Ok(None);
     };
     let member = crate::common::resolve_identity(&client, member, "member").await?;
@@ -1385,6 +1381,12 @@ pub async fn route_member_change(
     request_action(ctx, &client, record, phrase, &label, action, extra).await?;
     Ok(Some(()))
 }
+
+/// What an organization's members must do to change who has access to its repository.
+pub const ACCESS_REQUEST: &str = "sign a request to change who has access";
+
+/// How a member gets to sign for an organization this computer can't sign for yet.
+const MEMBER_FIX: &str = "if you are one of its members, sign in with the identity you joined it with, or run `dg org connect <group id>`; then run this command again";
 
 /// The refusal a maintainer gets for an owner action on an organization's repository they
 /// cannot sign for, or `None` when the owner is not an organization (an owner that can't be read
@@ -1415,9 +1417,12 @@ pub async fn org_owner_refusal(
     Some(
         UserError::new(
             codes::NOT_A_WRITER,
-            format!("{} is owned by {owner}: its members must {what}", handle.display()),
+            format!(
+                "{} is owned by {owner}: its members must {what}",
+                handle.display()
+            ),
         )
-        .fix("a member connects it with `dg org connect <group id>`, then runs this command; the others sign with `dg org sign`")
+        .fix(MEMBER_FIX)
         .into(),
     )
 }
