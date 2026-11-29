@@ -83,7 +83,7 @@ const sdk = {
       const batch = m.BatchTransition.fromStateTransition(m.StateTransition.fromBytes(st.toBytes())).toObject() as unknown as { transitions: Record<string, unknown>[] }
       const t = batch.transitions[0]!
       nonce = BigInt(t['$identityContractNonce'] as bigint)
-      stored.set(base58Encode(t['$id'] as Uint8Array), { revision: 1n, data: t })
+      stored.set(base58Encode(t['$id'] as Uint8Array), { revision: t['$revision'] === undefined ? 1n : BigInt(t['$revision'] as bigint), data: t })
     },
     waitForResponse: async () => undefined,
     waitForAffectedState: async () => undefined,
@@ -490,20 +490,43 @@ describe('organization requests on Platform', () => {
     const contractId = contractOf(forge, 'profile')
     const documentId = base58Encode(new Uint8Array(32).fill(23))
     stored.set(documentId, { revision: 1n, data: { displayName: 'Acme', bio: 'old' } })
-    const id = await createRequest(sdk, r1, people[0]!, { title: 'bio', specs: [{ action: 'replace', contractId, documentType: 'profile', documentId, revision: 1n, data: { displayName: 'Acme', bio: 'new' } }] }, opts(0))
+    try {
+      const id = await createRequest(sdk, r1, people[0]!, { title: 'bio', specs: [{ action: 'replace', contractId, documentType: 'profile', documentId, revision: 1n, data: { displayName: 'Acme', bio: 'new' } }] }, opts(0))
+      const r2 = await connected(1)
+      const r3 = await connected(2)
+      const v2 = await loadOrg(sdk, r2, readOpts())
+      expect(v2.requests.find((r) => r.request.id === id)!.proposals[0]!.sentence).toBe("Update the organization's profile: set the bio to “new”")
+      await declineRequest(sdk, v2, v2.requests.find((r) => r.request.id === id)!, people[1]!, opts(1))
+      const v3 = await loadOrg(sdk, r3, readOpts())
+      await declineRequest(sdk, v3, v3.requests.find((r) => r.request.id === id)!, people[2]!, opts(2))
+      stored.set(documentId, { revision: 2n, data: { displayName: 'Acme', bio: 'later', company: 'Acme Inc' } })
+      resetOrgCaches()
+      const after = (await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!
+      expect(after.status).toBe('declined')
+      expect(after.proposals[0]!.sentence).toBe("Set the organization's profile: bio “new”, display name “Acme”")
+    } finally {
+      stored.delete(documentId)
+    }
+  })
+
+  it('a profile edit that landed reads as its own values after a later edit (#794)', async () => {
+    const r1 = await connected(0)
     const r2 = await connected(1)
-    const r3 = await connected(2)
-    const v2 = await loadOrg(sdk, r2, readOpts())
-    expect(v2.requests.find((r) => r.request.id === id)!.proposals[0]!.sentence).toBe("Update the organization's profile: set the bio to “new”")
-    await declineRequest(sdk, v2, v2.requests.find((r) => r.request.id === id)!, people[1]!, opts(1))
-    const v3 = await loadOrg(sdk, r3, readOpts())
-    await declineRequest(sdk, v3, v3.requests.find((r) => r.request.id === id)!, people[2]!, opts(2))
-    stored.set(documentId, { revision: 2n, data: { displayName: 'Acme', bio: 'later', company: 'Acme Inc' } })
-    resetOrgCaches()
-    const after = (await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!
-    expect(after.status).toBe('declined')
-    expect(after.proposals[0]!.sentence).toBe("Set the organization's profile: bio “new”, display name “Acme”")
-    stored.delete(documentId)
+    const contractId = contractOf(forge, 'profile')
+    const documentId = base58Encode(new Uint8Array(32).fill(25))
+    stored.set(documentId, { revision: 1n, data: { displayName: 'Acme', bio: 'old' } })
+    try {
+      const id = await createRequest(sdk, r1, people[0]!, { title: 'bio', specs: [{ action: 'replace', contractId, documentType: 'profile', documentId, revision: 1n, data: { displayName: 'Acme', bio: 'new' } }] }, opts(0))
+      const v2 = await loadOrg(sdk, r2, readOpts())
+      expect((await signRequest(sdk, v2, v2.requests.find((r) => r.request.id === id)!, people[1]!, opts(1)))?.status).toBe('done')
+      stored.set(documentId, { revision: 3n, data: { displayName: 'Acme', bio: 'later', company: 'Acme Inc' } })
+      resetOrgCaches()
+      const after = (await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!
+      expect(after.status).toBe('done')
+      expect(after.proposals[0]!.sentence).toBe("Set the organization's profile: bio “new”, display name “Acme”")
+    } finally {
+      stored.delete(documentId)
+    }
   })
 
   it('a request declined by more than M-N members reads declined and frees its nonce', async () => {

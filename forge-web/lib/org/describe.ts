@@ -23,6 +23,7 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 const quote = (s: string, max = 80): string => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`
 
 const FIELD_LABELS: Readonly<Record<string, string>> = {
+  avatarConfig: 'avatar',
   description: 'description',
   displayName: 'display name',
   topics: 'topics',
@@ -52,33 +53,48 @@ function changes(next: Record<string, unknown>, stored: Record<string, unknown> 
     .join(', ')
 }
 
-const shown = (v: unknown): string => {
+const LIST_SHOWN = 4
+
+const one = (v: unknown): string => {
   const p = plain(v)
-  return Array.isArray(p) ? p.map((x) => String(x)).join(', ') || 'none' : p !== null && typeof p === 'object' ? JSON.stringify(p) : quote(String(p))
+  return p !== null && typeof p === 'object' ? '(a nested value)' : quote(String(p))
+}
+
+const shown = (v: unknown): string => {
+  if (!Array.isArray(v)) return one(v)
+  if (v.length === 0) return 'none'
+  const items = v.slice(0, LIST_SHOWN).map(one).join(', ')
+  return v.length > LIST_SHOWN ? `${items} and ${v.length - LIST_SHOWN} more` : items
 }
 
 /** The values a create or replace writes, every field named. */
-function written(data: Record<string, unknown>): string {
+function written(data: Record<string, unknown>, repo: (id: string) => string | null): string {
   const keys = Object.keys(data)
     .filter((k) => !k.startsWith('$') && data[k] !== undefined)
     .sort()
-  return keys.length === 0 ? 'no fields' : keys.map((k) => `${FIELD_LABELS[k] ?? k} ${shown(data[k])}`).join(', ')
+  if (keys.length === 0) return 'no fields'
+  return keys
+    .map((k) => {
+      const renamed = k === 'renamedTo' ? plain(data[k]) : null
+      return `${FIELD_LABELS[k] ?? k} ${typeof renamed === 'string' ? (repo(renamed) ?? quote(renamed)) : shown(data[k])}`
+    })
+    .join(', ')
 }
 
 const short = (id: string): string => (id.length > 13 ? `${id.slice(0, 6)}…${id.slice(-6)}` : id)
 
 /** A delete whose removed document this tab never read: named by its id. */
 const GONE: Readonly<Record<string, string>> = {
-  maintainer: 'Remove a Maintain access',
-  writer: 'Remove a repository access',
+  maintainer: 'Remove Maintain access',
+  writer: 'Remove repository access',
   topic: 'Remove a topic',
-  runner: 'Stop a CI runner',
+  runner: 'Remove a CI runner',
 }
 
 export function describeTransition(d: DecodedTransition, names: DescribeNames): string {
   if (!isAllowed(d.documentType, d.action)) return `Unrecognised action (${d.action || 'unknown'} ${d.documentType || 'document'}): Forge will not sign it`
-  if (names.written && d.action === 'delete' && !names.stored && GONE[d.documentType]) return `${GONE[d.documentType]} (${short(d.documentId)})`
-  if (names.written && d.documentType === 'profile' && (d.action === 'create' || d.action === 'replace')) return `Set the organization's profile: ${written(d.data)}`
+  if (names.written && d.action === 'delete' && !names.stored && GONE[d.documentType]) return `${GONE[d.documentType]} (no longer on Platform, id ${short(d.documentId)})`
+  if (names.written && d.documentType === 'profile' && (d.action === 'create' || d.action === 'replace')) return `${d.action === 'create' ? 'Create' : 'Set'} the organization's profile: ${written(d.data, names.repo)}`
   const source = d.action === 'delete' ? (names.stored ?? {}) : d.data
   const repoId = idOf(source['repoId'])
   const repoName = repoId ? (names.repo(repoId) ?? 'a repository') : 'a repository'
@@ -89,7 +105,7 @@ export function describeTransition(d: DecodedTransition, names: DescribeNames): 
       return `Create the repository ${names.org}/${text(d.data['name'])}`
     case 'repo:replace': {
       const name = text(d.data['name']) || text(names.stored?.['name'])
-      if (names.written) return `Set the listing of ${names.org}/${name}: ${written(d.data)}`
+      if (names.written) return `Set the listing of ${names.org}/${name}: ${written(d.data, names.repo)}`
       return `Edit the listing of ${names.org}/${name}: ${changes(d.data, names.stored, names.repo)}`
     }
     case 'maintainer:create':

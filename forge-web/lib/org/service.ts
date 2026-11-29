@@ -498,8 +498,10 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
       const f = facts.get(p.id)
       let sentence = 'An action Forge cannot read'
       if (d !== null && opts.describe !== false) {
-        const asWritten = (status !== 'collecting' && status !== 'ready') || proposalDone(f)
-        sentence = (asWritten ? doneSentences.get(p.id) : undefined) ?? (await describe(sdk, p.id, d, enriched, opts, names, repoNames, asWritten))
+        const landed = proposalDone(f)
+        const asWritten = (status !== 'collecting' && status !== 'ready') || landed
+        if (!asWritten) doneSentences.delete(p.id)
+        sentence = (asWritten ? doneSentences.get(p.id) : undefined) ?? (await describe(sdk, p.id, d, enriched, opts, names, repoNames, { asWritten, landed }))
         if (asWritten) doneSentences.set(p.id, sentence)
       }
       proposals.push({ id: p.id, decoded: d, problems: f?.reviewProblems ?? [], sentence, done: proposalDone(f), gone: f?.gone === true, nonceUnread: f?.nonceUnread === true, superseded: f?.superseded === true })
@@ -552,11 +554,12 @@ async function describe(
   opts: LoadOptions,
   names: Map<string, string>,
   repoNames: Map<string, string | null>,
-  asWritten: boolean,
+  { asWritten, landed }: { readonly asWritten: boolean; readonly landed: boolean },
 ): Promise<string> {
   const ids = new Set<string>()
   let stored: Record<string, unknown> | null = asWritten && d.action === 'delete' ? (removedDocs.get(proposalId) ?? null) : null
-  if (!asWritten && (d.action === 'delete' || d.action === 'replace')) {
+  const readTarget = d.action === 'delete' ? stored === null && !landed : !asWritten && d.action === 'replace'
+  if (readTarget) {
     stored = await storedDoc(sdk, d.contractId, d.documentType, d.documentId)
       .then((s) => s?.data ?? null)
       .catch(() => null)
