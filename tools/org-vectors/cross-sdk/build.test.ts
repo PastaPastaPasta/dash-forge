@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { buildUnsigned, decodeUnsigned, intentFor, reviewDecoded, signedTransition, type BuiltTransition } from '../../../forge-web/lib/org/transition'
+import { buildUnsigned, decodeUnsigned, derivedFor, intentFor, reviewDecoded, signedTransition, type BuiltTransition } from '../../../forge-web/lib/org/transition'
 import { FIXTURE, KEY_ID, ORG, PLATFORM_VERSIONS, SIGNER, VECTORS, forge, hexOf, readFixture, type FixtureVector } from './vectors'
 
 const pkg = process.env['EVO_SDK_PACKAGE'] as string
@@ -42,7 +42,7 @@ describe(`forge-web's organization builder on evo-sdk ${sdkVersion}`, () => {
         else expect(await at15).toEqual(built)
       }
       const intent = intentFor(v.spec, built, { ownerId: ORG, nonce: v.nonce, signer: SIGNER })
-      const got: FixtureVector = { label: v.label, intent, derived: { documentId: built.documentId }, unsigned: built.unsigned, signable: built.signable }
+      const got: FixtureVector = { label: v.label, intent, derived: derivedFor(v.spec, built), unsigned: built.unsigned, signable: built.signable }
       if (update) {
         written[i] = got
       } else {
