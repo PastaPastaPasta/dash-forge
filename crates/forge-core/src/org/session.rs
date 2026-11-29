@@ -623,23 +623,25 @@ impl Org {
             return None;
         }
         let mut names = ceremony_names(&self.ceremony, &self.record.room, &self.cid);
-        let mut fetched = None;
-        if ask {
-            fetched = Some(Vec::new());
-            if let (true, Some(r)) = (names.is_empty(), &self.roster) {
-                let relay = r.relay.as_deref().unwrap_or(super::DEFAULT_RELAY);
-                let read = tokio::time::timeout(RELAY_WAIT, ceremony_from_relay(relay, &r.room));
-                fetched = None;
-                if let Ok(Ok(messages)) = read.await {
+        let fetched = if !ask {
+            None
+        } else if let (true, Some(r)) = (names.is_empty(), &self.roster) {
+            let relay = r.relay.as_deref().unwrap_or(super::DEFAULT_RELAY);
+            let read = tokio::time::timeout(RELAY_WAIT, ceremony_from_relay(relay, &r.room));
+            match read.await {
+                Ok(Ok(messages)) => {
                     names = ceremony_names(&messages, &r.room, &r.cid);
-                    fetched = Some(if names.is_empty() {
+                    Some(if names.is_empty() {
                         Vec::new()
                     } else {
                         messages
-                    });
+                    })
                 }
+                _ => None,
             }
-        }
+        } else {
+            Some(Vec::new())
+        };
         for m in self.record.members.iter_mut().filter(|m| is_numbered(m)) {
             if let Some(name) = names.get(&m.auth_pub) {
                 m.name.clone_from(name);

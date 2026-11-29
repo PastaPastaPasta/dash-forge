@@ -38,12 +38,12 @@ pub const MAX_IDENTITIES_PER_KEY: usize = 4;
 /// The envelope types an `orgMessage` carries; others are ignored.
 pub const MESSAGE_TYPES: [&str; 4] = ["proposal", "approve", "reject", "broadcast"];
 
-/// What an `orgMember` proof signs: binds the Forge identity `owner` to the member key.
 /// The name a member has before its own is known.
 pub fn numbered_name(index: u32) -> String {
     format!("member {index}")
 }
 
+/// What an `orgMember` proof signs: binds the Forge identity `owner` to the member key.
 pub fn proof_message(network: &str, org: &str, owner: &str) -> String {
     format!("dash-forge/org-member/1\n{network}\n{org}\n{owner}")
 }
@@ -411,11 +411,14 @@ impl Roster {
             .members
             .iter()
             .enumerate()
-            .map(|(i, auth)| Participant {
-                index: u32::try_from(i + 1).unwrap_or(u32::MAX),
-                name: numbered_name(u32::try_from(i + 1).unwrap_or(u32::MAX)),
-                auth_pub: auth.clone(),
-                transport_pub: String::new(),
+            .map(|(i, auth)| {
+                let index = u32::try_from(i + 1).unwrap_or(u32::MAX);
+                Participant {
+                    index,
+                    name: numbered_name(index),
+                    auth_pub: auth.clone(),
+                    transport_pub: String::new(),
+                }
             })
             .collect();
         let slot = KeySlot {
