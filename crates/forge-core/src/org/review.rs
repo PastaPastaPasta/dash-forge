@@ -298,6 +298,38 @@ pub fn describe(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: &Names) 
     }
 }
 
+/// What the write did, in words, from the write alone: for a request no longer open, whose
+/// documents may have changed since, so nothing is compared with them. A delete still names
+/// what it deletes from `stored`.
+pub fn describe_written(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: &Names) -> String {
+    match (d.document_type.as_str(), d.action.as_str()) {
+        ("profile", "create" | "replace") => {
+            format!("Set the organization's profile{}", written(d, names))
+        }
+        ("repo", "replace") => format!(
+            "Set the listing of {}{}",
+            names.repo(Some(d.document_id.clone())),
+            written(d, names)
+        ),
+        _ => describe(d, stored, names),
+    }
+}
+
+/// `: bio “…”, location “X”` — the values a write puts in its document.
+fn written(d: &DecodedWrite, names: &Names) -> String {
+    let values: Vec<String> = d
+        .properties
+        .iter()
+        .filter(|(k, _)| !k.starts_with('$'))
+        .map(|(k, v)| format!("{k} {}", shown(k, v, names)))
+        .collect();
+    if values.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", values.join(", "))
+    }
+}
+
 fn shown(key: &str, v: &FieldValue, names: &Names) -> String {
     match v {
         FieldValue::Text(t) => format!("“{t}”"),
@@ -589,6 +621,43 @@ mod tests {
             checked(&d, Some(roster())),
             None,
             "another network's link is not checked"
+        );
+    }
+
+    #[test]
+    fn a_closed_request_is_described_from_its_own_writes() {
+        let names = Names {
+            repos: BTreeMap::from([("R".to_string(), "acme/widgets".to_string())]),
+            ..Names::default()
+        };
+        let mut profile = write(
+            "replace",
+            &[
+                ("location", FieldValue::text("X")),
+                ("bio", FieldValue::text("hello")),
+            ],
+        );
+        profile.document_type = "profile".into();
+        let today = write("replace", &[("company", FieldValue::text("Acme"))]);
+        assert_eq!(
+            describe_written(&profile, Some(&today), &names),
+            "Set the organization's profile: bio “hello”, location “X”"
+        );
+        profile.action = "create".into();
+        assert_eq!(
+            describe_written(&profile, None, &names),
+            "Set the organization's profile: bio “hello”, location “X”"
+        );
+        let listing = write("replace", &[("description", FieldValue::text("new"))]);
+        assert_eq!(
+            describe_written(&listing, Some(&today), &names),
+            "Set the listing of acme/widgets: description “new”"
+        );
+        let mut runner = write("delete", &[]);
+        runner.document_type = "runner".into();
+        assert_eq!(
+            describe_written(&runner, None, &names),
+            describe(&runner, None, &names)
         );
     }
 

@@ -791,7 +791,7 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
     org.bind(&client).await?;
     let forge = ctx.target.require_v2()?.clone();
     let row = Row::of(&org, Some((&client, &forge)), req.clone()).await;
-    let described = org.describe(&client, &req).await;
+    let described = org.describe(&client, &req, row.status().is_open()).await;
     let name = |auth: &String| org.record.member_name(auth);
     let mut signers: Vec<String> = Vec::new();
     let mut declined: Vec<(String, String)> = Vec::new();
@@ -861,7 +861,7 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     let forge = ctx.target.require_v2()?.clone();
     if !ctx.json {
         println!("Signing for {}:", line(&org.record.label));
-        for (i, d) in org.describe(&client, &req).await.iter().enumerate() {
+        for (i, d) in org.describe(&client, &req, true).await.iter().enumerate() {
             println!("  {}. {}", i + 1, line(d));
         }
     }
