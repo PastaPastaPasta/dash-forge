@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { base58Encode } from '../auth/base58'
+import { base58Encode, decodeIdentifier } from '../auth/base58'
 import { publicKeyHash } from '../auth/identity-lookup'
 import { DEPLOYMENTS, forgeV2Ids, type ForgeIds } from '../deployments'
 import { membershipData } from '../repo/writes'
@@ -563,6 +563,31 @@ describe('organization requests on Platform', () => {
       expect(after.status).toBe('done')
       expect(after.proposals[0]!.sentence).toBe("Set the organization's profile: bio “new”, display name “Acme”")
     } finally {
+      stored.delete(documentId)
+    }
+  })
+
+  it("a closed delete whose target could not be read is described again once it reads, not kept as gone", async () => {
+    const r1 = await connected(0)
+    const documentId = base58Encode(new Uint8Array(32).fill(26))
+    stored.set(documentId, { revision: 1n, data: { repoId: decodeIdentifier(REPO.repoId), memberId: decodeIdentifier(ALICE) } })
+    try {
+      const id = await createRequest(sdk, r1, people[0]!, { title: 'revoke', specs: [{ action: 'delete', contractId: forge.core, documentType: 'maintainer', documentId }] }, opts(0))
+      unreadable = documentId
+      const r2 = await connected(1)
+      const r3 = await connected(2)
+      const v2 = await loadOrg(sdk, r2, readOpts())
+      await declineRequest(sdk, v2, v2.requests.find((r) => r.request.id === id)!, people[1]!, opts(1))
+      const v3 = await loadOrg(sdk, r3, readOpts())
+      await declineRequest(sdk, v3, v3.requests.find((r) => r.request.id === id)!, people[2]!, opts(2))
+      const failed = (await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!
+      expect(failed.status).toBe('declined')
+      expect(failed.proposals[0]!.sentence).toMatch(/^Remove Maintain access \(no longer on Platform/)
+      unreadable = null
+      const read = (await loadOrg(sdk, r1, readOpts())).requests.find((r) => r.request.id === id)!
+      expect(read.proposals[0]!.sentence).toMatch(/^Remove .+'s Maintain access to /)
+    } finally {
+      unreadable = null
       stored.delete(documentId)
     }
   })

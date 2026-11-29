@@ -501,8 +501,13 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
         const landed = proposalDone(f)
         const asWritten = (status !== 'collecting' && status !== 'ready') || landed
         if (!asWritten) doneSentences.delete(p.id)
-        sentence = (asWritten ? doneSentences.get(p.id) : undefined) ?? (await describe(sdk, p.id, d, enriched, opts, names, repoNames, { asWritten, landed }))
-        if (asWritten) doneSentences.set(p.id, sentence)
+        const kept = asWritten ? doneSentences.get(p.id) : undefined
+        if (kept !== undefined) sentence = kept
+        else {
+          const told = await describe(sdk, p.id, d, enriched, opts, names, repoNames, { asWritten, landed })
+          sentence = told.text
+          if (asWritten && told.final) doneSentences.set(p.id, sentence)
+        }
       }
       proposals.push({ id: p.id, decoded: d, problems: f?.reviewProblems ?? [], sentence, done: proposalDone(f), gone: f?.gone === true, nonceUnread: f?.nonceUnread === true, superseded: f?.superseded === true })
     }
@@ -555,14 +560,19 @@ async function describe(
   names: Map<string, string>,
   repoNames: Map<string, string | null>,
   { asWritten, landed }: { readonly asWritten: boolean; readonly landed: boolean },
-): Promise<string> {
+): Promise<{ readonly text: string; readonly final: boolean }> {
   const ids = new Set<string>()
+  let final = true
   let stored: Record<string, unknown> | null = asWritten && d.action === 'delete' ? (removedDocs.get(proposalId) ?? null) : null
   const readTarget = d.action === 'delete' ? stored === null && !landed : !asWritten && d.action === 'replace'
   if (readTarget) {
-    stored = await storedDoc(sdk, d.contractId, d.documentType, d.documentId)
-      .then((s) => s?.data ?? null)
-      .catch(() => null)
+    stored = await storedDoc(sdk, d.contractId, d.documentType, d.documentId).then(
+      (s) => s?.data ?? null,
+      () => {
+        final = false
+        return null
+      },
+    )
     if (stored && d.action === 'delete') removedDocs.set(proposalId, stored)
   }
   const source = d.action === 'delete' ? (stored ?? {}) : d.data
@@ -573,10 +583,16 @@ async function describe(
     [...ids].filter((id) => !names.has(id)).map(async (id) => names.set(id, (await resolveDpnsName(sdk, id, opts.network)) ?? shortIdentity(id))),
   )
   for (const repoId of repoIds.filter((id) => !repoNames.has(id))) {
-    const repo = await storedDoc(sdk, opts.forge.core, DOC.repo, repoId).catch(() => null)
-    repoNames.set(repoId, repo ? `${record.label}/${String(repo.data['name'] ?? '')}` : null)
+    const repo = await storedDoc(sdk, opts.forge.core, DOC.repo, repoId).then(
+      (r) => r,
+      () => {
+        final = false
+        return undefined
+      },
+    )
+    if (repo !== undefined) repoNames.set(repoId, repo ? `${record.label}/${String(repo.data['name'] ?? '')}` : null)
   }
-  return describeTransition(d, {
+  const text = describeTransition(d, {
     org: record.label,
     orgId: record.orgId,
     person: (id) => names.get(id) ?? shortIdentity(id),
@@ -584,6 +600,7 @@ async function describe(
     stored,
     written: asWritten,
   })
+  return { text, final }
 }
 
 export function requestLink(orgId: string, id: string): string {
