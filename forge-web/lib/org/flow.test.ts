@@ -15,7 +15,7 @@ import { approveEnvelope, connect, createRequest, myShare, declineRequest, finis
 import { fakeOrgPort, type FakeOrgPort } from './fake-port'
 import { encodeMessage } from './platform'
 import { rosterFields, rosterFromIdentity } from './roster'
-import { profileRequest, publishRequest } from './actions'
+import { PROFILE_MOVED, profileRequest, publishRequest } from './actions'
 import { declaredOrgLink } from './gate'
 import type { WriteSpec } from './transition'
 import { envelopeId, sealEnvelope, type Envelope } from './envelope'
@@ -494,6 +494,8 @@ describe('organization requests on Platform', () => {
       expect(input.specs).toEqual([
         { action: 'replace', contractId: contractOf(forge, 'profile'), documentType: 'profile', documentId, revision: 1n, data: { displayName: 'Acme', bio: 'We build tools', links: ['https://acme.dev', declared], ...kept } },
       ])
+      await expect(profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme', bio: 'x' }, { displayName: 'Acme' })).rejects.toThrow(PROFILE_MOVED)
+      expect(await profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme', bio: 'x' }, { displayName: 'Acme', company: 'Old Co', links: ['https://acme.dev'] })).not.toBeNull()
       const typed = (await profileRequest(sdk, forge, ORG, 'Acme', { displayName: 'Acme', bio: 'We build tools', links: [declared, 'https://acme.dev'] }))!
       expect(typed.specs[0]).toMatchObject({ data: { links: ['https://acme.dev', declared] } })
       const id = await createRequest(sdk, r1, people[0]!, input, opts(0))

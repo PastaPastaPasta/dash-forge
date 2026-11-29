@@ -9,7 +9,7 @@ import { CostPreview } from '@/components/ui/cost-preview'
 import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
-import { declaredLinks, profileRequest } from '@/lib/org/actions'
+import { declaredLinks, editableFields, profileRequest } from '@/lib/org/actions'
 import type { OrgView } from '@/lib/org/service'
 import { normalizeProfile, readProfile, sameProfile } from '@/lib/repo/profile'
 import { MAX_LINKS, profileProblems, type ProfileFields } from '@/lib/rules/profile'
@@ -36,12 +36,7 @@ interface Editable {
 
 /** The fields a member edits: the stored profile without its declared link, which an edit keeps. */
 function editableOf(stored: ProfileFields): Editable {
-  const declared = declaredLinks(stored.links ?? [])
-  const links = (stored.links ?? []).filter((l) => !declared.includes(l))
-  const fields: ProfileFields = { ...stored }
-  if (links.length > 0) fields.links = links
-  else delete fields.links
-  return { fields, maxLinks: MAX_LINKS - declared.length }
+  return { fields: editableFields(stored), maxLinks: MAX_LINKS - declaredLinks(stored.links ?? []).length }
 }
 
 /**
@@ -59,11 +54,14 @@ export function OrgProfileEditor({ view }: { view: OrgView }): JSX.Element | nul
   const profile = useAsync(() => readProfile(sdk!, forge!, record.orgId), [record.orgId, ready, landed], { enabled: ready && sdk !== null && forge !== null })
   const pending = view.requests.some((r) => isOpen(r) && writesProfile(r))
   useEffect(() => {
-    if (editing === null && refocus.current) {
+    if (pending) setEditing(null)
+  }, [pending])
+  useEffect(() => {
+    if (editing === null && refocus.current && editButton.current) {
       refocus.current = false
-      editButton.current?.focus()
+      editButton.current.focus()
     }
-  }, [editing])
+  })
   if (forge === null || view.reconnect) return null
   if (editing !== null && !pending) {
     return (
@@ -147,8 +145,8 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
         confirmLabel="Sign & ask co-signers"
         request
         onConfirm={async (intent) => {
-          if (next === null) return
-          if (!(await org.submit((s) => profileRequest(s, forge, record.orgId, record.label, next), intent))) throw new Error(NOTHING_TO_SEND)
+          if (next === null) throw new Error('Fix the fields marked above first.')
+          if (!(await org.submit((s) => profileRequest(s, forge, record.orgId, record.label, next, editable.fields), intent))) throw new Error(NOTHING_TO_SEND)
           onClose(true)
         }}
       />

@@ -113,3 +113,17 @@ it('while a profile change waits for signatures, Edit profile is unavailable and
   expect((host.querySelector('[data-testid="org-profile-edit"]') as HTMLButtonElement).disabled).toBe(true)
   expect(host.textContent).toContain('A profile change is waiting for signatures.')
 })
+
+it('a profile request that opens while the form is open closes the form, so an old draft is never sent', async () => {
+  act(() => root.render(<OrgProfileEditor view={view()} />))
+  await settle()
+  act(() => (host.querySelector('[data-testid="org-profile-edit"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="org-profile-form"]')).not.toBeNull()
+  const waiting = { status: 'collecting', proposals: [{ decoded: { documentType: 'profile' } }] } as unknown as OrgView['requests'][number]
+  act(() => root.render(<OrgProfileEditor view={view([waiting])} />))
+  await settle()
+  act(() => root.render(<OrgProfileEditor view={view([{ ...waiting, status: 'done' } as OrgView['requests'][number]])} />))
+  await settle()
+  expect(host.querySelector('[data-testid="org-profile-form"]')).toBeNull()
+  expect(host.querySelector('[data-testid="org-profile-edit"]')).not.toBeNull()
+})

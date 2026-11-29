@@ -18,7 +18,7 @@ import { DOC_ORG } from './platform'
 import { rosterFields, rosterMismatch, type Roster } from './roster'
 import { OrgUnavailableError, orgContractOf, type OrgPort } from './transport'
 import { MAX_LINKS, PROFILE_FIELDS, type ProfileFields } from '../rules/profile'
-import { profileData } from '../repo/profile'
+import { profileData, profileFromDoc, sameProfile } from '../repo/profile'
 import { sameValue } from './util'
 import type { DecodedTransition, WriteSpec } from './transition'
 
@@ -194,17 +194,34 @@ export async function publishRequest(sdk: EvoSDK, forge: ForgeIds, port: OrgPort
 /** The links of an organization's profile that declare it (§10.5): an edit keeps them as they are. */
 export const declaredLinks = (links: readonly unknown[]): string[] => links.filter(isDeclaredLink)
 
+/** A profile's fields a member edits: all but its declared links. */
+export function editableFields(stored: ProfileFields): ProfileFields {
+  const links = (stored.links ?? []).filter((l) => !isDeclaredLink(l))
+  const fields: ProfileFields = { ...stored }
+  if (links.length > 0) fields.links = links
+  else delete fields.links
+  return fields
+}
+
 /**
  * The organization's profile set to `next` (normalized, without its declared link), as dg's
  * `profile_set` builds it: a create, or a replace of the stored document that keeps every other
  * property (signing keys, bot claim, key proofs) and its declared link. Null when nothing changes.
  */
-export async function profileRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string, label: string, next: ProfileFields): Promise<CreateRequestInput | null> {
+export const PROFILE_MOVED = 'The profile changed since you opened it; open Edit profile again to start from the current one.'
+
+/**
+ * The organization's profile set to `next` (see above). With `base`, the editable fields the
+ * edit started from: refused with {@link PROFILE_MOVED} when the stored profile no longer holds
+ * them, so an edit never writes back over a change that landed meanwhile.
+ */
+export async function profileRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string, label: string, next: ProfileFields, base?: ProfileFields): Promise<CreateRequestInput | null> {
   const contractId = contractOf(forge, DOC.profile)
   const found = await queryDocumentsWithProof(sdk, { dataContractId: contractId, documentTypeName: DOC.profile, where: [['$ownerId', '==', orgId]], limit: 1 })
   const profileId = found.documents[0]?.['$id']
   const stored = typeof profileId === 'string' ? await documentsOf(sdk).get(contractId, DOC.profile, profileId) : null
   const title = `Update ${label}'s profile`
+  if (base !== undefined && !sameProfile(editableFields(stored ? profileFromDoc(stored.toObject()).fields : {}), base)) throw new Error(PROFILE_MOVED)
   if (!stored) {
     const data = profileData({ ...next, ...(next.links ? { links: next.links.filter((l) => !isDeclaredLink(l)) } : {}) })
     if (Array.isArray(data['links']) && data['links'].length === 0) delete data['links']
