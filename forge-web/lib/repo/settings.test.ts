@@ -24,7 +24,6 @@ import {
   CONFIG_LAG_MS,
   DEFAULT_CONFIG,
   suggestionConfig,
-  SealedConfigError,
   applyConfigChange,
   changeHolds,
   branchProblem,
@@ -44,6 +43,7 @@ import {
   syncTopicDocs,
   topicChanges,
   topicsProblem,
+  previewConfig,
   updateConfig,
 } from './settings'
 
@@ -84,11 +84,12 @@ describe('config changes', () => {
     expect(sameConfig(moved, NOW)).toBe(false)
   })
 
-  it('refuse a private repo before signing: its config is sealed', async () => {
-    const repo = { visibility: 'private' } as RepoRef
-    const sdk = { documents: { create: vi.fn() } }
-    await expect(updateConfig(sdk as never, {} as never, repo, NOW, { archived: true })).rejects.toBeInstanceOf(SealedConfigError)
-    expect(sdk.documents.create).not.toHaveBeenCalled()
+  it('price a sealed config by its enc, a rotated epoch\'s chain link included', () => {
+    const plain = previewConfig(NOW).credits
+    const sealed0 = previewConfig(NOW, {}, 0).credits
+    const sealed1 = previewConfig(NOW, {}, 1).credits
+    expect(sealed0).toBeGreaterThan(plain)
+    expect(sealed1).toBeGreaterThan(sealed0)
   })
 
   it('apply to the config read at write time, keeping what changed elsewhere since the page loaded (H1)', async () => {

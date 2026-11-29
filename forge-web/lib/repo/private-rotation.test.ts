@@ -10,7 +10,7 @@
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { base58Encode } from '../auth/base58'
+import { base58Decode, base58Encode } from '../auth/base58'
 import type { EncKeyLike, EncryptionOps } from '../auth/encryption-key'
 import { EpochKeys, WrapError, bytesToHex, sealDoc } from '../private'
 import type { Membership } from '../rules/v2'
@@ -933,5 +933,68 @@ describe('seal-off follow-up confirmation', () => {
     const before = chain['config']!.length
     await expect(ensureSealOffMarker(ctx, marker, 'confirm-size')).rejects.toThrow(/Shorten the protected patterns/)
     expect(chain['config']).toHaveLength(before)
+  })
+})
+
+const { updateConfig } = await import('./settings')
+const { openContent } = await import('../private')
+
+describe('a settings write to a private repo (#532; parity: forge-core update_config)', () => {
+  /** A fresh session's writer, as `privateWriterWithSession` resolves it (its vault is faked here). */
+  const writer = async () => {
+    const session = await aliceSession()
+    const keys = session.resolution.keys.get(session.resolution.writeEpoch as number) as EpochKeys
+    return { writer: { keys, protectedPatterns: session.config?.protectedPatterns ?? [] }, session }
+  }
+  const newestConfig = (): Doc => chain['config']!.at(-1)!
+  const openNewest = async () => {
+    const s = await aliceSession()
+    const d = newestConfig()
+    const opened = await openContent(
+      { type: 'config', ownerId: ALICE, epoch: d['epoch'] as number, id: base58Decode(String(d['$id'])), createdAtBlockHeight: d['$createdAtBlockHeight'] as number, enc: base64ToBytes(String(d['enc'])) },
+      s.ctx,
+    )
+    if (opened.status !== 'readable') throw new Error(`not readable: ${opened.status}`)
+    return opened.fields
+  }
+
+  it('seals the change under epoch 0: nothing readable in plaintext, and it reads back', async () => {
+    const seen = (await aliceSession()).config
+    await updateConfig(sdk, auth, REPO_REF, seen, { addPatterns: ['refs/heads/main', 'refs/tags/**'] }, 'protect', undefined, undefined, writer)
+    const d = newestConfig()
+    expect(Object.keys(d).filter((k) => !k.startsWith('$') && k !== 'vis').sort()).toEqual(['archived', 'backend', 'enc', 'epoch', 'repoId'])
+    expect(d['epoch']).toBe(0)
+    expect(d['backend']).toEqual({ mode: 0 })
+    expect(JSON.stringify(d)).not.toContain('refs/')
+    const fields = await openNewest()
+    expect(fields).toEqual({ defaultBranch: 'main', protectedPatterns: ['refs/heads/main', 'refs/tags/**'] })
+    const s = await aliceSession()
+    expect(s.config).toMatchObject({ defaultBranch: 'main', protectedPatterns: ['refs/heads/main', 'refs/tags/**'], archived: false })
+    expect(s.configHistory).toHaveLength(2)
+  })
+
+  it('under a rotated epoch, repeats its anchor\'s chain link (it can stand in for the anchor); archived stays plaintext', async () => {
+    await expect(rotateRepoKey(ctx, [b58(CAROL)], 'rm-carol')).resolves.toBe(1)
+    const seen = (await aliceSession()).config
+    await updateConfig(sdk, auth, REPO_REF, seen, { defaultBranch: 'develop', archived: true }, 'edit', undefined, undefined, writer)
+    const d = newestConfig()
+    expect(d['epoch']).toBe(1)
+    expect(d['archived']).toBe(true)
+    const fields = await openNewest()
+    expect(fields.defaultBranch).toBe('develop')
+    expect(fields.prevEpoch).toBe(0)
+    expect(fields.prevEpochKey).toEqual(K0)
+    const s = await aliceSession()
+    expect(s.config).toMatchObject({ defaultBranch: 'develop', archived: true })
+    expect(s.resolution.alerts).toEqual([])
+  })
+
+  it('signs nothing when the config already holds the change, and refuses a stale page', async () => {
+    const before = chain['config']!.length
+    const seen = (await aliceSession()).config
+    await expect(updateConfig(sdk, auth, REPO_REF, seen, { defaultBranch: 'main' }, 'same', undefined, undefined, writer)).resolves.toBeNull()
+    await updateConfig(sdk, auth, REPO_REF, seen, { defaultBranch: 'dev' }, 'dev', undefined, undefined, writer)
+    await expect(updateConfig(sdk, auth, REPO_REF, seen, { defaultBranch: 'other' }, 'stale', undefined, undefined, writer)).rejects.toThrow(/changed since you opened/)
+    expect(chain['config']!.length).toBe(before + 1)
   })
 })
