@@ -533,6 +533,8 @@ A devnet name that does not exist is reported here too, because a lookup failure
 
 **What to do:** check the network selection. If the network was reset, update `dg` and `git-remote-dash` to a release made after Forge was deployed on it again. `dg doctor` shows the network and the contract ids in use. Check that the network is the one you meant: `--network` for `dg`; git config `dash.network` / `dash.devnetName` or `DASH_FORGE_NETWORK` for the helper.
 
+`organizations need the forge-org contract, which is not registered on <network> yet` is also E702: organizations work only where Forge's organization contract is registered, which today is testnet only (on mainnet they stop with [E205](#e205)). Use `--network testnet` for organization commands.
+
 *Protocol detail:* in the first case the build's embedded `forge-contracts/deployments/<network>.json` records no forge-v2 contracts (forge-core, forge-collab, forge-community and their contract group); the CLI says "forge-v2 isn't deployed". The second requires Platform proving one of those contracts absent. A node's refusal alone is retryable, including when it reaches the generic invalid-read error path.
 
 ## E703
