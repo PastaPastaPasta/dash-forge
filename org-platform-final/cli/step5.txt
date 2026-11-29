@@ -1,0 +1,31 @@
+00:12:28 card before: invalid Update the organization's profile: set the pubkeys to ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd8d5Qd2bQq6cUe1o3vXo5f0QaProbeOnlyNotAKey00 qa-probe | Asked by Member 3 · just now | Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does. | Dismiss
+00:12:28 shot 5-web-refused-before
+00:12:31 cards with id after dismiss: 1
+00:12:31 shot 5-web-refused-dismissed
+Forge QA org (2 of 3)
+  9daca476062711a4-91f262f844210bdd  Refused probe (web e2e)  Forge won't sign this: it writes as another identity, not the organization.
+  7cf0449a389716de-91f262f844210bdd  QA probe: profile pubkeys  Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does.
+Hide it on this computer: dg org dismiss 9daca476062711a4-91f262f844210bdd
+QA probe: profile pubkeys
+Forge QA org · request 7cf0449a389716de-91f262f844210bdd · Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does.
+  1. Update the organization's profile: set pubkeys to “ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd8d5Qd2bQq6cUe1o3vXo5f0QaProbeOnlyNotAKey00 qa-probe”
+Signed by: member 3
+Next: dg org dismiss 7cf0449a389716de-91f262f844210bdd
+Signing for Forge QA org:
+  1. Update the organization's profile: set pubkeys to “ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd8d5Qd2bQq6cUe1o3vXo5f0QaProbeOnlyNotAKey00 qa-probe”
+exit=6
+Dismissed on this computer: QA probe: profile pubkeys.
+Forge QA org (2 of 3)
+  9daca476062711a4-91f262f844210bdd  Refused probe (web e2e)  Forge won't sign this: it writes as another identity, not the organization.
+Hide it on this computer: dg org dismiss 9daca476062711a4-91f262f844210bdd
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org requests
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org show 7cf0449a
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json -y org sign 7cf0449a --phrase-file /home/user/s/bob.phrase
+error: Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does. [E613]
+  fix:   it can't be signed as it is: `dg org dismiss 7cf0449a389716de-91f262f844210bdd` hides it on this computer
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e613
++ echo exit=6
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org dismiss 7cf0449a
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org requests
+

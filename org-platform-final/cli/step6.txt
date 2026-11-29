@@ -1,0 +1,42 @@
+Request cda6838adedd11ff-91f262f844210bdd: Update Forge QA org's profile
+1 of 2 collected. Send this to your co-signers:
+  dg org sign cda6838adedd11ff-91f262f844210bdd
+exit=0
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json -y profile set --owner 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL --company 'Decline probe (final QA)' --phrase-file /home/user/s/carol.phrase
+This asks Forge QA org to:
+  1. Update the organization's profile: set company to “Decline probe (final QA)”
++ echo exit=0
+
+00:14:23 card before: sign Update the organization's profile: set the company to “Decline probe (final QA)” | Asked by Member 3 · just now | Sign (1 of 2 collected) | Decline
+00:14:23 shot 6-web-decline-before
+00:14:23 phrase field type password
+00:14:24 shot 6-web-decline-confirm
+00:15:01 dialog open after action: 0 
+00:15:01 shot 6-web-decline-result
+00:15:18 card after: sign Update the organization's profile: set the company to “Decline probe (final QA)” | Asked by Member 3 · 1m ago | Sign (1 of 2 collected) | You declined
+00:15:19 shot 6-web-decline-after
+Update Forge QA org's profile
+Forge QA org · request cda6838adedd11ff-91f262f844210bdd · 1 of 2 signed · waiting for you
+  1. Update the organization's profile: set company to “Decline probe (final QA)”
+Signed by: member 3
+Declined by: member 1
+Next: dg org sign cda6838adedd11ff-91f262f844210bdd
+Declined: Update Forge QA org's profile.
+exit=0
+Update Forge QA org's profile
+Forge QA org · request cda6838adedd11ff-91f262f844210bdd · Declined: too many members declined it to reach 2 of 3.
+  1. Update the organization's profile: set company to “Decline probe (final QA)”
+Signed by: member 3
+Declined by: member 1
+Declined by: member 2 (QA: decline probe)
+Forge QA org (2 of 3)
+  9daca476062711a4-91f262f844210bdd  Refused probe (web e2e)  Forge won't sign this: it writes as another identity, not the organization.
+Hide it on this computer: dg org dismiss 9daca476062711a4-91f262f844210bdd
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org show cda6838a
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json -y org decline cda6838a --reason 'QA: decline probe' --phrase-file /home/user/s/bob.phrase
++ echo exit=0
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org show cda6838a
++ /home/user/bin/dg --network testnet --identity /home/user/s/MAINTAINER.identity.json org requests
+

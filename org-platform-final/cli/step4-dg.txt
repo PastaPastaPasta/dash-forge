@@ -1,0 +1,10 @@
+exit=6
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json -y ci runner add 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-dg2 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV --phrase-file /home/user/s/carol.phrase
+error: runner not enrolled: you cannot change the runners of 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-dg2 [E601]
+  cause: only its owner (7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL) can enrol or revoke a runner
+  fix:   only the author can edit it; comment instead, or ask them to make the change
+  note:  checked before anything was signed; nothing was written or paid
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e601
++ echo exit=6
+

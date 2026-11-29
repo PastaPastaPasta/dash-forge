@@ -1,0 +1,13 @@
+Forge QA org  2 of 3  7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL
+Nothing to ask Forge QA org: it is already that way.
+exit=0
+Forge QA org (2 of 3)
+  9daca476062711a4-91f262f844210bdd  Refused probe (web e2e)  Forge won't sign this: it writes as another identity, not the organization.
+Hide it on this computer: dg org dismiss 9daca476062711a4-91f262f844210bdd
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json org list
++ /home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json org publish 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL --phrase-file /home/user/s/alice.phrase
++ echo exit=0
++ /home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json org requests
++ head -40
+

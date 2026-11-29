@@ -1,0 +1,33 @@
+exit=8
+Forge QA org  2 of 3  7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL
+org-ceremonies
+orgs.json
+Request 2bcd77bb2a978ed9-91f262f844210bdd: Add 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV as a CI runner of Forge QA org/org-qa-dg2
+1 of 2 collected. Send this to your co-signers:
+  dg org sign 2bcd77bb2a978ed9-91f262f844210bdd
+exit=0
+
++ ls -A /home/user/x/carol
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json ci runner add 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-dg2 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV --phrase-file /home/user/s/carol.phrase
+error: confirmation required                                            [E802]
+  cause: Enrol 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV as a runner of 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-dg2? (~0.00055 DASH (≈ $0.02 on mainnet)) — and stdin is not a terminal
+  fix:   check the estimate, then run the same command with --yes
+  note:  nothing was written
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e802
++ echo exit=8
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json org list
++ ls -A /home/user/x/carol-fresh2/dash-forge
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json -y ci runner add 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-dg2 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV --phrase-file /home/user/s/carol.phrase
+This asks Forge QA org to:
+  1. Add 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV as a CI runner of Forge QA org/org-qa-dg2
++ echo exit=0
+
+8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV  (membership DfZr64rw6wu34h3Fck4By7JjvfEWwFY89XRJ1RBN8ryR)
+Add 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV as a CI runner of Forge QA org/org-qa-dg2
+Forge QA org · request 2bcd77bb2a978ed9-91f262f844210bdd · done
+  1. Add 8bQvtrkmFvaPa29sQ4SGCZXdYwYbLCCZ926yCNcm7daV as a CI runner of Forge QA org/org-qa-dg2
+Signed by: member 1, member 3
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json ci runner list 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL/org-qa-dg2
++ /home/user/bin/dg --network testnet --identity /home/user/s/COLLAB.identity.json org show 2bcd77bb
+

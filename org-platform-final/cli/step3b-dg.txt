@@ -1,0 +1,29 @@
+      --json
+      --name <NAME>
+      --bio <BIO>
+      --fiat <CODE|off>
+      --bio-file <PATH>
+      --company <COMPANY>
+      --network <NETWORK>
+      --devnet-name <NAME>
+      --location <LOCATION>
+      --dapi-addresses <ADDRS>
+      --link <URL>
+      --clear-links
+      --quorum-url <URL>
+      --avatar <CONFIG>
+      --identity <FILE>
+      --allow-archived
+      --owner <ORG>
+      --phrase-file <FILE>
+      --passphrase-file <FILE>
+Request 1420b2f1af0f0773-e4c45f1ab09916f3: Update Forge QA org's profile
+1 of 2 collected. Send this to your co-signers:
+  dg org sign 1420b2f1af0f0773-e4c45f1ab09916f3
+exit=0
+
++ /home/user/bin/dg --network testnet --identity /home/user/s/OWNER.identity.json -y profile set --owner 7xmySibLg9RELWNvBcaU4ErgK9w7tyjjb3zjWW1UbPhL --location 'Testnet QA lab' --phrase-file /home/user/s/alice.phrase
+This asks Forge QA org to:
+  1. Update the organization's profile: set location to “Testnet QA lab”
++ echo exit=0
+

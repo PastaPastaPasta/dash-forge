@@ -1,0 +1,9 @@
+exit=2
+
+error: Organizations are not available on mainnet yet.                  [E205]
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e205
+
+a88c04c9d58727d7025438f8dfe85153fe4cfe0c
+mainnet
+a88c04c9d58727d7025438f8dfe85153fe4cfe0c
+testnet
