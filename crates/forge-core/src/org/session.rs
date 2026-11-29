@@ -1016,25 +1016,38 @@ impl Org {
         })
     }
 
-    /// Whether every proposal of `req` writes as this organization (checked offline).
-    pub fn writes_as_org(&self, req: &Request) -> bool {
-        req.proposals.iter().all(|id| {
-            self.decoded(id)
-                .is_some_and(|d| d.owner_id == self.record.org_id)
-        })
-    }
-
-    /// Requests waiting for this member's signature (signatures only, no chain read).
-    pub fn waiting(&self) -> Vec<Request> {
+    /// Requests waiting for this member's signature (signatures and the offline review, no
+    /// chain read): one Forge refuses to sign waits for no one.
+    pub fn waiting(&self, forge: &ForgeIds) -> Vec<Request> {
         self.requests()
             .into_iter()
             .filter(|r| {
                 request::waits_for(&self.state, r, &self.record.auth_pub)
                     && !self.unreachable(r)
-                    && self.writes_as_org(r)
+                    && !self.refused_offline(r, forge)
                     && !self.record.dismissed.contains(&r.id)
             })
             .collect()
+    }
+
+    /// Whether Forge's review refuses `req` on what it carries alone: its structure and its
+    /// parts' offline reviews ([`review::refused_offline`]).
+    pub fn refused_offline(&self, req: &Request, forge: &ForgeIds) -> bool {
+        if !request::structural_problems(&self.state, req).is_empty() {
+            return true;
+        }
+        let expect = self.expect(&self.network, forge);
+        let parts: Option<Vec<Reviewed>> = req
+            .proposals
+            .iter()
+            .map(|id| {
+                self.state
+                    .proposals
+                    .get(id)
+                    .map(|p| review::review_offline(&expect, p))
+            })
+            .collect();
+        parts.is_none_or(|parts| review::refused_offline(&parts))
     }
 
     /// The request's status and sentence (§9, §11.3, §11.6). `review`: the problems a review

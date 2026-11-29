@@ -1,7 +1,7 @@
 //! Review before signing (organizations design §9): every check a signer makes on a proposal's
 //! decoded transition, and the plain description of what it writes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::network::ForgeIds;
 use crate::platform::org::{decode_unsigned, DecodedWrite, NonceState};
@@ -94,6 +94,21 @@ pub fn review_offline(expect: &Expect<'_>, proposal: &Proposal) -> Reviewed {
         problems,
         nonce: None,
     }
+}
+
+/// Whether Forge refuses a request from its parts' offline reviews alone: a part with problems,
+/// two parts on one nonce, or a protected profile field in a write. An organization's requests
+/// never set those fields, so the stored profile holds none and a replace carrying one changes
+/// it (signing compares with the stored profile).
+pub fn refused_offline(parts: &[Reviewed]) -> bool {
+    let mut used = BTreeSet::new();
+    parts.iter().any(|r| {
+        !r.ok()
+            || r.decoded.as_ref().is_some_and(|d| {
+                !used.insert((d.contract_id.clone(), d.nonce))
+                    || protected_profile_problem(d, None).is_some()
+            })
+    })
 }
 
 /// Steps 1, 2, 3 and 5 on a decoded transition and the bytes the proposal asks to sign.
@@ -688,6 +703,43 @@ mod tests {
             describe_written(&bare, None, &names),
             "Set the organization's profile: links “https://a”, “https://b”"
         );
+    }
+
+    #[test]
+    fn a_request_forge_refuses_offline_waits_for_no_one() {
+        let part = |d: DecodedWrite| Reviewed {
+            decoded: Some(d),
+            problems: Vec::new(),
+            nonce: None,
+        };
+        let listing = write("replace", &[("description", FieldValue::text("new"))]);
+        assert!(!refused_offline(&[part(listing.clone())]));
+        let mut keys = write(
+            "replace",
+            &[(
+                "pubkeys",
+                FieldValue::text_list(vec!["ssh-ed25519 AAAA".to_string()]),
+            )],
+        );
+        keys.document_type = "profile".into();
+        assert!(refused_offline(&[part(keys)]));
+        let mut next = listing.clone();
+        next.document_id = "S".into();
+        assert!(
+            refused_offline(&[part(listing.clone()), part(next.clone())]),
+            "one nonce twice"
+        );
+        next.nonce = 2;
+        assert!(!refused_offline(&[part(listing.clone()), part(next)]));
+        let mut bad = part(listing);
+        bad.problems
+            .push("it writes as another identity, not the organization".into());
+        assert!(refused_offline(&[bad]));
+        assert!(refused_offline(&[Reviewed {
+            decoded: None,
+            problems: vec!["its transition cannot be read".into()],
+            nonce: None,
+        }]));
     }
 
     #[test]
