@@ -859,7 +859,11 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
     let forge = ctx.target.require_v2()?.clone();
-    if !ctx.json {
+    let open = Row::of(&org, Some((&client, &forge)), req.clone())
+        .await
+        .status()
+        .is_open();
+    if !ctx.json && open {
         println!("Signing for {}:", line(&org.record.label));
         for (i, d) in org.describe(&client, &req, true).await.iter().enumerate() {
             println!("  {}. {}", i + 1, line(d));

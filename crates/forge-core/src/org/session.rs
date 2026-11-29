@@ -1311,17 +1311,17 @@ impl Org {
         let mut out = Vec::new();
         for d in decoded {
             match d {
-                Some(d) if open => {
-                    let stored = review::stored_target(client, d).await.ok().flatten();
-                    out.push(review::describe(d, stored.as_ref(), &names));
-                }
                 Some(d) => {
-                    let stored = if d.action == "delete" {
+                    let stored = if open || d.action == "delete" {
                         review::stored_target(client, d).await.ok().flatten()
                     } else {
                         None
                     };
-                    out.push(review::describe_written(d, stored.as_ref(), &names));
+                    out.push(if open {
+                        review::describe(d, stored.as_ref(), &names)
+                    } else {
+                        review::describe_written(d, stored.as_ref(), &names)
+                    });
                 }
                 None => out.push("Unrecognized write".into()),
             }

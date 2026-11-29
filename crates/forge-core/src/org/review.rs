@@ -311,6 +311,15 @@ pub fn describe_written(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: 
             names.repo(Some(d.document_id.clone())),
             written(d, names)
         ),
+        (kind, "delete") if stored.is_none() => format!(
+            "Remove {} (its document is gone now)",
+            match kind {
+                "maintainer" | "writer" => "an access",
+                "runner" => "a CI runner",
+                "topic" => "a topic",
+                _ => "a document",
+            }
+        ),
         _ => describe(d, stored, names),
     }
 }
@@ -657,7 +666,27 @@ mod tests {
         runner.document_type = "runner".into();
         assert_eq!(
             describe_written(&runner, None, &names),
-            describe(&runner, None, &names)
+            "Remove a CI runner (its document is gone now)"
+        );
+        let mut held = write("create", &[("memberId", FieldValue::Identifier([2; 32]))]);
+        held.document_type = "runner".into();
+        assert_eq!(
+            describe_written(&runner, Some(&held), &names),
+            describe(&runner, Some(&held), &names)
+        );
+        let mut bare = write("replace", &[("$updatedAt", FieldValue::Integer(1))]);
+        bare.document_type = "profile".into();
+        assert_eq!(
+            describe_written(&bare, None, &names),
+            "Set the organization's profile"
+        );
+        bare.properties.insert(
+            "links".into(),
+            FieldValue::text_list(vec!["https://a".to_string(), "https://b".to_string()]),
+        );
+        assert_eq!(
+            describe_written(&bare, None, &names),
+            "Set the organization's profile: links “https://a”, “https://b”"
         );
     }
 
