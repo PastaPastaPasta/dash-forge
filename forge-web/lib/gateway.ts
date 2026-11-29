@@ -159,7 +159,10 @@ export const BRANCHES_AND_TAGS = (name: string): boolean => name.startsWith('ref
 /** The gateway answered the ref advertisement with an error: `message` is its own words. */
 export class GatewayRefusal extends Error {
   static async from(r: Response): Promise<GatewayRefusal> {
-    const said = (await r.text().catch(() => '')).split('\n')[0]?.trim().slice(0, 200) ?? ''
+    // Only the gateway's own plain-text replies: a proxy's HTML error page is no message.
+    const plain = (r.headers.get('content-type') ?? '').startsWith('text/plain')
+    const line = plain ? ((await r.text().catch(() => '')).split('\n')[0]?.trim() ?? '') : ''
+    const said = line.length > 200 ? `${line.slice(0, 200)}…` : line
     return new GatewayRefusal(said !== '' ? said : `HTTP ${r.status}`)
   }
 }

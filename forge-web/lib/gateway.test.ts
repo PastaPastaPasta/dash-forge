@@ -172,9 +172,11 @@ describe('verifyGateway', () => {
 
   it("a gateway's error reply is thrown in its own words", async () => {
     const said = 'this repository is being mirrored from Dash Platform for the first time; try again in a minute'
-    const f = fetchFrom({ '/info/refs?service=git-upload-pack': () => new Response(`${said}\n`, { status: 503 }) })
+    const f = fetchFrom({ '/info/refs?service=git-upload-pack': () => new Response(`${said}\n`, { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } }) })
     const e = await verifyGateway('https://g/alice/proj.git', proved, { repoId: 'R', network: 'devnet-sakura' }, { fetchImpl: f }).catch((x: unknown) => x)
     expect(e).toBeInstanceOf(GatewayRefusal)
     expect((e as Error).message).toBe(said)
+    const html = fetchFrom({ '/info/refs?service=git-upload-pack': () => new Response('<!DOCTYPE html><p>Bad gateway', { status: 502, headers: { 'content-type': 'text/html' } }) })
+    await expect(verifyGateway('https://g/alice/proj.git', proved, { repoId: 'R', network: 'devnet-sakura' }, { fetchImpl: html })).rejects.toThrow(/^HTTP 502$/)
   })
 })

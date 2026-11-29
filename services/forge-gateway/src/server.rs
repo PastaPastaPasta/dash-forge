@@ -908,7 +908,7 @@ async fn info_refs(
     )
     .await
     {
-        Ok(r) => cors(mark_mirror(r, &slot, stale)),
+        Ok(r) => mark_mirror(r, &slot, stale),
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "info/refs failed");
             text(
@@ -1032,17 +1032,17 @@ async fn manifest_route(
     Metrics::inc(&state.metrics.requests_other);
     let Target { info, stale, .. } = match resolve(&state, &owner, repo_name(&repo)).await {
         Ok(t) => t,
-        Err(r) => return cors(*r),
+        Err(r) => return *r,
     };
     let slot = match ready_mirror(&state, ip, &info).await {
         Ok(s) => s,
-        Err(r) => return cors(*r),
+        Err(r) => return *r,
     };
     let Some(m) = slot.manifest() else {
-        return cors(not_served(&state, &slot));
+        return not_served(&state, &slot);
     };
     let body = serde_json::to_string_pretty(&*m).unwrap_or_default();
-    cors(mark_mirror(
+    mark_mirror(
         (
             [
                 (header::CONTENT_TYPE, "application/json"),
@@ -1053,7 +1053,7 @@ async fn manifest_route(
             .into_response(),
         &slot,
         stale,
-    ))
+    )
 }
 
 async fn repo_page(State(state): St, Path((owner, repo)): Path<(String, String)>) -> Response {

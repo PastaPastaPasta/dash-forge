@@ -189,8 +189,8 @@ export function GatewayRow({ gateway, home, addr }: { gateway: GatewayConfig; ho
       const check = await verifyGateway(url, proved, { repoId: home.repo.repoId, network: ACTIVE_NETWORK.key }, { inScope })
       setState({ kind: 'done', check })
     } catch (e) {
-      // A fetch the browser blocked or that never connected (a reply without CORS headers, such as
-      // the gateway's first-copy 503) is a TypeError with no detail worth showing.
+      // A fetch the browser blocked or that never connected (a gateway too old to send CORS headers
+      // on its errors, a proxy's error page, the network) is a TypeError with no detail worth showing.
       setState(
         e instanceof TypeError
           ? { kind: 'unreachable' }

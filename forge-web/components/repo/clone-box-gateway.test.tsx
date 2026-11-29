@@ -139,7 +139,7 @@ describe('CloneBox with a gateway', () => {
   })
 
   it("verify shows the gateway's own words when it refuses", async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('no public repository at alice/proj\n', { status: 404 })))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('no public repository at alice/proj\n', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })))
     await render()
     await click(host.querySelector('[data-testid="gateway-verify"]'))
     const verdict = host.querySelector('[data-testid="gateway-verdict"]')?.textContent ?? ''
