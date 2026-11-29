@@ -54,7 +54,7 @@ dg reads the key ceremony from the group's relay (`--relay`, default `https://mu
 
 Your recovery phrase is read from `--phrase-file <file>`, else `DG_ORG_PHRASE`, else a hidden prompt. A passphrase comes from `--passphrase-file`, `DG_ORG_PASSPHRASE`, or the prompt. dg never writes either to disk.
 
-`dg org list` shows the organizations connected on this computer. On another computer, signing in with the same Forge identity is enough: `dg org list`, `dg org requests` and `dg auth status` find your organizations on Platform (signing still asks for the phrase). An organization whose current key no longer includes yours is listed with "connect again".
+`dg org list` shows the organizations connected on this computer. On another computer, signing in with the same Forge identity is enough: `dg org list`, `dg org requests` and `dg auth status` find your organizations on Platform (signing still asks for the phrase). An organization whose current key no longer includes yours is listed with "connect again". With a passphrase-protected `--identity` file, reads can't tell whose it is, so they show only organizations connected on this computer; commands that sign (`dg org sign`, `dg ci runner add`, `dg collab add`, …) open the key and find them.
 
 ### Make a request
 

@@ -158,6 +158,25 @@ fn member_identities_bind_as_the_vector_says() {
 }
 
 #[test]
+fn members_are_named_only_from_the_whole_ceremony_at_the_rosters_id() {
+    let v = vector();
+    let b = base();
+    let msgs = b["ceremonyMessages"].as_array().unwrap();
+    let (room, cid) = (s(&v, "room"), s(&v["roster"], "cid"));
+    let c = signing_ceremonies(&reduce(msgs, Some(room)))[0].clone();
+    let names = super::session::ceremony_names(msgs, room, cid);
+    assert_eq!(names.len(), c.config.participants.len());
+    for p in &c.config.participants {
+        assert_eq!(names[&p.auth_pub], p.name);
+    }
+    assert!(super::session::ceremony_names(msgs, room, &"00".repeat(32)).is_empty());
+    assert!(super::session::ceremony_names(&msgs[..msgs.len() - 1], room, cid).is_empty());
+    assert!(
+        super::session::ceremony_names(msgs, "t_ffffffffffffffffffffffffffffffff", cid).is_empty()
+    );
+}
+
+#[test]
 fn the_roster_matches_the_ceremony_and_stands_in_for_it() {
     let v = vector();
     let b = base();

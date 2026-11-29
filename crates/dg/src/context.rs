@@ -521,6 +521,26 @@ impl Ctx {
             .filter(|id| forge_core::resolve::looks_like_identity_id(id))
     }
 
+    /// The configured identity's id: [`Self::identity_id_hint`], else the id in the key this
+    /// run already unlocked.
+    pub fn identity_id(&self) -> Option<String> {
+        self.identity_id_hint().or_else(|| {
+            let key = self.unlocked.get()?;
+            BridgeIdentity::from_source_text(key.expose())
+                .ok()
+                .map(|b| b.identity_id)
+        })
+    }
+
+    /// Unlock the identity when its id can't be told otherwise (a sealed file given by path),
+    /// for a command that signs with it anyway.
+    pub fn know_identity(&self) -> Result<()> {
+        if self.identity_path.is_some() && self.identity_id().is_none() {
+            self.load_bridge()?;
+        }
+        Ok(())
+    }
+
     /// Load the signing identity (bridge-format key material) from the resolved path.
     pub fn load_bridge(&self) -> Result<BridgeIdentity> {
         let path = self.require_identity_path()?;
@@ -1139,6 +1159,26 @@ mod tests {
         // No identity at all: nobody.
         let anon = Ctx::scripted(false, false, false, None);
         assert_eq!(anon.identity_id_hint(), None);
+    }
+
+    #[test]
+    fn a_sealed_key_names_its_identity_once_this_run_opened_it() {
+        const ID: &str = "8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("id.key");
+        std::fs::write(
+            &path,
+            forge_core::sealed::seal(b"{}", "a long passphrase").unwrap(),
+        )
+        .unwrap();
+        let ctx = Ctx::scripted(false, false, false, Some(path));
+        assert_eq!(ctx.identity_id(), None);
+        let opened = format!(
+            r#"{{"network":"testnet","identityId":"{ID}","identityKeys":[],"mnemonic":"fake","assetLockKey":{{"wif":"fake","publicKeyHex":"02","derivationPath":"m"}}}}"#
+        );
+        assert!(ctx.unlocked.set(Secret::new(opened)).is_ok());
+        assert_eq!(ctx.identity_id().as_deref(), Some(ID));
+        assert!(ctx.know_identity().is_ok(), "nothing left to open");
     }
 
     #[test]
