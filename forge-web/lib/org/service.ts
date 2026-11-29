@@ -388,6 +388,7 @@ const PROFILE_UNREAD = 'its profile could not be read to check what it changes; 
 
 const landedParts = new Set<string>()
 const doneSentences = new Map<string, string>()
+const removedDocs = new Map<string, Record<string, unknown>>()
 
 /** Whether a part's write is visible on Platform (§11.6); undefined when the read failed. Once seen, kept for the tab. */
 async function writtenOnChain(sdk: EvoSDK, proposalId: string, d: DecodedTransition, spent: boolean, claimed: boolean): Promise<PartWrite | undefined> {
@@ -497,8 +498,16 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
       const f = facts.get(p.id)
       let sentence = 'An action Forge cannot read'
       if (d !== null && opts.describe !== false) {
-        sentence = doneSentences.get(p.id) ?? (await describe(sdk, d, enriched, opts, names, repoNames))
-        if (proposalDone(f)) doneSentences.set(p.id, sentence)
+        const landed = proposalDone(f)
+        const asWritten = (status !== 'collecting' && status !== 'ready') || landed
+        if (!asWritten) doneSentences.delete(p.id)
+        const kept = asWritten ? doneSentences.get(p.id) : undefined
+        if (kept !== undefined) sentence = kept
+        else {
+          const told = await describe(sdk, p.id, d, enriched, opts, names, repoNames, { asWritten, landed })
+          sentence = told.text
+          if (asWritten && told.final) doneSentences.set(p.id, sentence)
+        }
       }
       proposals.push({ id: p.id, decoded: d, problems: f?.reviewProblems ?? [], sentence, done: proposalDone(f), gone: f?.gone === true, nonceUnread: f?.nonceUnread === true, superseded: f?.superseded === true })
     }
@@ -544,18 +553,27 @@ async function resolveMemberNames(sdk: EvoSDK, members: readonly MemberRow[], ne
 
 async function describe(
   sdk: EvoSDK,
+  proposalId: string,
   d: DecodedTransition,
   record: OrgRecord,
   opts: LoadOptions,
   names: Map<string, string>,
   repoNames: Map<string, string | null>,
-): Promise<string> {
+  { asWritten, landed }: { readonly asWritten: boolean; readonly landed: boolean },
+): Promise<{ readonly text: string; readonly final: boolean }> {
   const ids = new Set<string>()
-  let stored: Record<string, unknown> | null = null
-  if (d.action === 'delete' || d.action === 'replace') {
-    stored = await storedDoc(sdk, d.contractId, d.documentType, d.documentId)
-      .then((s) => s?.data ?? null)
-      .catch(() => null)
+  let final = true
+  let stored: Record<string, unknown> | null = asWritten && d.action === 'delete' ? (removedDocs.get(proposalId) ?? null) : null
+  const readTarget = d.action === 'delete' ? stored === null && !landed : !asWritten && d.action === 'replace'
+  if (readTarget) {
+    stored = await storedDoc(sdk, d.contractId, d.documentType, d.documentId).then(
+      (s) => s?.data ?? null,
+      () => {
+        final = false
+        return null
+      },
+    )
+    if (stored && d.action === 'delete') removedDocs.set(proposalId, stored)
   }
   const source = d.action === 'delete' ? (stored ?? {}) : d.data
   const memberId = source['memberId'] instanceof Uint8Array ? base58Encode(source['memberId']) : null
@@ -565,16 +583,24 @@ async function describe(
     [...ids].filter((id) => !names.has(id)).map(async (id) => names.set(id, (await resolveDpnsName(sdk, id, opts.network)) ?? shortIdentity(id))),
   )
   for (const repoId of repoIds.filter((id) => !repoNames.has(id))) {
-    const repo = await storedDoc(sdk, opts.forge.core, DOC.repo, repoId).catch(() => null)
-    repoNames.set(repoId, repo ? `${record.label}/${String(repo.data['name'] ?? '')}` : null)
+    const repo = await storedDoc(sdk, opts.forge.core, DOC.repo, repoId).then(
+      (r) => r,
+      () => {
+        final = false
+        return undefined
+      },
+    )
+    if (repo !== undefined) repoNames.set(repoId, repo ? `${record.label}/${String(repo.data['name'] ?? '')}` : null)
   }
-  return describeTransition(d, {
+  const text = describeTransition(d, {
     org: record.label,
     orgId: record.orgId,
     person: (id) => names.get(id) ?? shortIdentity(id),
     repo: (id) => repoNames.get(id) ?? null,
     stored,
+    written: asWritten,
   })
+  return { text, final }
 }
 
 export function requestLink(orgId: string, id: string): string {
@@ -841,6 +867,7 @@ export async function finishRequest(sdk: EvoSDK, view: OrgView, request: Request
 export function resetOrgCaches(): void {
   landedParts.clear()
   doneSentences.clear()
+  removedDocs.clear()
   written.clear()
   builtEnvelopes.clear()
   ceremonyStates.clear()

@@ -103,6 +103,24 @@ describe('organization transitions', () => {
     expect(reviewDecoded(await decodeUnsigned(del.unsigned), del, review).join()).toMatch(/does not sign this kind of write/)
   })
 
+  it('a write no longer open is described by the values it wrote, with no diff against today', async () => {
+    const profile = await decodeUnsigned((await buildUnsigned({ action: 'replace', contractId: contractOf(forge, 'profile'), documentType: 'profile', documentId: ORG, revision: 1n, data: { location: 'Lisbon', bio: 'We build tools' } }, ctx(5n))).unsigned)
+    const today = { location: 'Porto', bio: 'We build tools', company: 'Acme Inc' }
+    expect(describeTransition(profile, { ...names, stored: today })).toBe("Update the organization's profile: set the location to “Lisbon”, remove the company")
+    expect(describeTransition(profile, { ...names, stored: today, written: true })).toBe("Set the organization's profile: bio “We build tools”, location “Lisbon”")
+    const listing = await decodeUnsigned((await buildUnsigned(specs[5]![1], ctx(5n))).unsigned)
+    expect(describeTransition(listing, { ...names, stored: null, written: true })).toBe('Set the listing of acme/widgets: description “new words”, name “widgets”, visibility “public”')
+    const revoke = await decodeUnsigned((await buildUnsigned(specs[4]![1], ctx(5n))).unsigned)
+    const gone = base58Encode(new Uint8Array(32).fill(1))
+    expect(describeTransition(revoke, { ...names, stored: null, written: true })).toBe(`Remove Maintain access (no longer on Platform, id ${gone.slice(0, 6)}…${gone.slice(-6)})`)
+    expect(describeTransition(revoke, { ...names, stored: { repoId: decodeIdentifier(REPO_ID), memberId: decodeIdentifier(ALICE) }, written: true })).toBe("Remove alice.dash's Maintain access to acme/widgets")
+    const links = ['https://a.dev', 'https://b.dev', 'https://c.dev', 'https://d.dev']
+    const created = await decodeUnsigned((await buildUnsigned({ action: 'create', contractId: contractOf(forge, 'profile'), documentType: 'profile', data: { displayName: 'Acme', links } }, ctx(5n))).unsigned)
+    expect(describeTransition(created, { ...names, written: true })).toBe("Create the organization's profile: display name “Acme”, links “https://a.dev”, “https://b.dev”, “https://c.dev”, “https://d.dev”")
+    const nested = { ...profile, data: { bot: { operator: new Uint8Array(32).fill(4) }, pubkeys: ['k1', 'k2', 'k3', 'k4', 'k5', 'k6'] } }
+    expect(describeTransition(nested, { ...names, written: true })).toBe("Set the organization's profile: bot (a nested value), pubkeys “k1”, “k2”, “k3”, “k4” and 2 more")
+  })
+
   it('review refuses a fee increase, a padded transition and a non-document transition', async () => {
     const m = await import('@dashevo/evo-sdk')
     const built = await buildUnsigned(specs[3]![1], ctx(5n))
