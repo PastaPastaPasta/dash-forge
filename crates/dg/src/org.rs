@@ -842,12 +842,8 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
         if !signers.is_empty() {
             println!("Signed by: {}", line(&signers.join(", ")));
         }
-        for (by, reason) in &declined {
-            if reason.is_empty() {
-                println!("Declined by: {}", line(by));
-            } else {
-                println!("Declined by: {} ({})", line(by), line(reason));
-            }
+        if let Some(l) = declined_line(&declined) {
+            println!("{}", line(&l));
         }
         if let Some(n) = &next {
             println!("Next: {n}");
@@ -1028,6 +1024,24 @@ fn title_of(req: &Request) -> String {
 
 fn line(text: &str) -> String {
     core_org::one_line(text)
+}
+
+/// One `Declined by:` line for everyone who declined, each with their reason when they gave one.
+fn declined_line(declined: &[(String, String)]) -> Option<String> {
+    if declined.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = declined
+        .iter()
+        .map(|(by, reason)| {
+            if reason.is_empty() {
+                by.clone()
+            } else {
+                format!("{by} ({reason})")
+            }
+        })
+        .collect();
+    Some(format!("Declined by: {}", names.join(", ")))
 }
 
 // --- owner actions on an organization's repository -------------------------------------------
@@ -1220,18 +1234,36 @@ async fn publish(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     .await
 }
 
-/// The connected organization that owns `handle`, when there is one (no network read when no
-/// organization is connected).
-pub fn owning_org(ctx: &Ctx, handle: &forge_core::scope::RepoRef) -> Option<OrgRecord> {
-    if !core_org::enabled(ctx.network()) {
-        return None;
+/// The organization that owns `handle`, connected here or found through the signed-in identity,
+/// or `None` when a person owns it. An organization's repository this computer can't sign for is
+/// refused (the members must `what`), so no personal write is offered for it.
+pub async fn owning_org(
+    ctx: &Ctx,
+    client: &PlatformClient,
+    handle: &forge_core::scope::RepoRef,
+    what: &str,
+) -> Result<Option<OrgRecord>> {
+    if !core_org::enabled(ctx.network())
+        || ctx.identity_id_hint().as_deref() == Some(handle.owner_id())
+    {
+        return Ok(None);
     }
-    connected(ctx)
+    let owns = |r: &OrgRecord| r.org_id == handle.owner_id();
+    if let Some(record) = connected(ctx).into_iter().find(owns) {
+        return Ok(Some(record));
+    }
+    let Some(refusal) = org_owner_refusal(client, handle, what).await else {
+        return Ok(None);
+    };
+    known(ctx, client)
+        .await
         .into_iter()
-        .find(|r| r.org_id == handle.owner_id())
+        .find(owns)
+        .map(Some)
+        .ok_or(refusal)
 }
 
-/// Why `owner` cannot be used as an organization owner: it is not connected here.
+/// Why `owner` cannot be used as an organization owner: this computer can't sign for it.
 async fn owner_refusal(client: &PlatformClient, owner: &str) -> anyhow::Error {
     let multisig = client
         .fetch_identity(owner)
@@ -1240,9 +1272,9 @@ async fn owner_refusal(client: &PlatformClient, owner: &str) -> anyhow::Error {
     if multisig {
         UserError::new(
             codes::NOT_FOUND,
-            format!("{owner} is an organization that is not connected on this computer"),
+            format!("{owner} is an organization this identity can't sign for here"),
         )
-        .fix("if you are one of its members, run `dg org connect <group id>` first")
+        .fix(MEMBER_FIX)
         .into()
     } else {
         UserError::new(
@@ -1281,7 +1313,7 @@ pub async fn request_repo_create(
         .into());
     }
     let client = ctx.connect().await?;
-    let orgs = connected(ctx);
+    let orgs = known(ctx, &client).await;
     let Some(record) = pick(&orgs, owner).cloned() else {
         return Err(owner_refusal(&client, owner).await);
     };
@@ -1316,9 +1348,8 @@ pub async fn request_repo_create(
     .await
 }
 
-/// `dg collab add|remove` on a repository a connected organization owns: a request instead of a
-/// write. `None` when the repository is not an organization's this computer is connected to
-/// (no network read when no organization is connected).
+/// `dg collab add|remove` on a repository an organization owns: a request instead of a write.
+/// `None` when a person owns the repository.
 pub async fn route_member_change(
     ctx: &Ctx,
     repo: &str,
@@ -1327,8 +1358,7 @@ pub async fn route_member_change(
     add: bool,
     phrase: &PhraseArgs,
 ) -> Result<Option<()>> {
-    let orgs = connected(ctx);
-    if orgs.is_empty() || !core_org::enabled(ctx.network()) {
+    if !core_org::enabled(ctx.network()) {
         return Ok(None);
     }
     let client = ctx.connect().await?;
@@ -1336,7 +1366,7 @@ pub async fn route_member_change(
     let Ok(handle) = crate::common::resolve_for(&client, None, &repo_ref).await else {
         return Ok(None);
     };
-    let Some(record) = orgs.iter().find(|r| r.org_id == handle.owner_id()).cloned() else {
+    let Some(record) = owning_org(ctx, &client, &handle, ACCESS_REQUEST).await? else {
         return Ok(None);
     };
     let member = crate::common::resolve_identity(&client, member, "member").await?;
@@ -1352,8 +1382,15 @@ pub async fn route_member_change(
     Ok(Some(()))
 }
 
+/// What an organization's members must do to change who has access to its repository.
+pub const ACCESS_REQUEST: &str = "sign a request to change who has access";
+
+/// How a member gets to sign for an organization this computer can't sign for yet.
+const MEMBER_FIX: &str = "if you are one of its members, sign in with the identity you joined it with, or run `dg org connect <group id>`; then run this command again";
+
 /// The refusal a maintainer gets for an owner action on an organization's repository they
-/// cannot sign for, or `None` when the owner is not an organization.
+/// cannot sign for, or `None` when the owner is not an organization (an owner that can't be read
+/// is refused too).
 pub async fn org_owner_refusal(
     client: &PlatformClient,
     handle: &forge_core::scope::RepoRef,
@@ -1363,9 +1400,15 @@ pub async fn org_owner_refusal(
         return None;
     }
     let forge = client.target().require_v2().ok()?;
-    let kind = core_org::owner::owner_kind(client, forge, handle.owner_id())
-        .await
-        .ok()?;
+    let kind = match core_org::owner::owner_kind(client, forge, handle.owner_id()).await {
+        Ok(kind) => kind,
+        Err(e) => {
+            return Some(
+                anyhow::Error::from(e)
+                    .context(format!("couldn't check who owns {}", handle.display())),
+            )
+        }
+    };
     let owner = match kind {
         OwnerKind::Person => return None,
         OwnerKind::Org { threshold, size } => format!("an organization ({threshold} of {size})"),
@@ -1374,9 +1417,12 @@ pub async fn org_owner_refusal(
     Some(
         UserError::new(
             codes::NOT_A_WRITER,
-            format!("{} is owned by {owner}: its members must {what}", handle.display()),
+            format!(
+                "{} is owned by {owner}: its members must {what}",
+                handle.display()
+            ),
         )
-        .fix("a member connects it with `dg org connect <group id>`, then runs this command; the others sign with `dg org sign`")
+        .fix(MEMBER_FIX)
         .into(),
     )
 }
@@ -1431,6 +1477,19 @@ mod tests {
             dismissed: Vec::new(),
             via: None,
         }
+    }
+
+    #[test]
+    fn everyone_who_declined_is_on_one_line() {
+        assert_eq!(declined_line(&[]), None);
+        let declined = [
+            ("alice".to_string(), String::new()),
+            ("bob".to_string(), "not yet".to_string()),
+        ];
+        assert_eq!(
+            declined_line(&declined).as_deref(),
+            Some("Declined by: alice, bob (not yet)")
+        );
     }
 
     #[test]

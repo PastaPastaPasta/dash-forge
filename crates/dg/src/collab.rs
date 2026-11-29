@@ -208,8 +208,7 @@ async fn add(ctx: &Ctx, repo: &str, member: &str, role: RoleArg, wait: Option<u6
     let (client, handle) = (&s.client, &s.repo);
     if handle.owner_id() != s.identity.id() {
         if let Some(e) =
-            crate::org::org_owner_refusal(client, handle, "sign a request to change who has access")
-                .await
+            crate::org::org_owner_refusal(client, handle, crate::org::ACCESS_REQUEST).await
         {
             return Err(e);
         }
@@ -562,8 +561,7 @@ async fn remove(ctx: &Ctx, repo: &str, member: &str, role: RoleArg, no_resave: b
     );
     if handle.owner_id() != s.identity.id() {
         if let Some(e) =
-            crate::org::org_owner_refusal(client, handle, "sign a request to change who has access")
-                .await
+            crate::org::org_owner_refusal(client, handle, crate::org::ACCESS_REQUEST).await
         {
             return Err(e);
         }

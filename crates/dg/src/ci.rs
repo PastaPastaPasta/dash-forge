@@ -769,7 +769,10 @@ async fn register_runner_key(
     Ok(key_id)
 }
 
-/// `dg ci runner add|revoke` on a repository a connected organization owns: a request.
+/// What an organization's members must do to change its repository's runners.
+const RUNNER_REQUEST: &str = "sign a request to change its CI runners";
+
+/// `dg ci runner add|revoke` on a repository an organization owns: a request.
 async fn runner_request(
     ctx: &Ctx,
     s: &Session,
@@ -802,7 +805,7 @@ async fn runner_add(
     // `runner` is an identity id or a DPNS name; resolve it once so the existence check and
     // enrolment below both see a plain identity id.
     let runner: &str = &resolve_identity(&s.client, runner, "runner").await?;
-    if let Some(record) = crate::org::owning_org(ctx, &s.repo) {
+    if let Some(record) = crate::org::owning_org(ctx, &s.client, &s.repo, RUNNER_REQUEST).await? {
         return Box::pin(runner_request(ctx, &s, record, runner, true, phrase)).await;
     }
     s.client
@@ -862,7 +865,7 @@ async fn runner_revoke(
     // `runner` is an identity id or a DPNS name; resolve it once so the revoke below sees a
     // plain identity id.
     let runner: &str = &resolve_identity(&s.client, runner, "runner").await?;
-    if let Some(record) = crate::org::owning_org(ctx, &s.repo) {
+    if let Some(record) = crate::org::owning_org(ctx, &s.client, &s.repo, RUNNER_REQUEST).await? {
         return Box::pin(runner_request(ctx, &s, record, runner, false, phrase)).await;
     }
     ctx.confirm_or_cancel(&format!(
