@@ -11,15 +11,20 @@ let answer: Record<string, unknown>[] = []
 // Pages the recent feed is read from, in order (recentFeed).
 let feedPages: { repos: unknown[]; next: unknown; pushesComplete?: boolean; fallback?: boolean }[] = []
 const feedReads: unknown[] = []
+// The newest repos' documents the feed plans its later pages from (null: none, read page by page).
+let feedRows: Record<string, unknown>[] | null = null
+let feedByStart: Map<number | null, { repos: unknown[]; next: unknown }> | null = null
 vi.mock('./discovery', async (orig) => {
   const real = await orig<typeof import('./discovery')>()
   return {
     ...real,
-    recentReposPage: vi.fn(async (_sdk: unknown, opts: { after?: unknown }) => {
+    recentReposPage: vi.fn(async (_sdk: unknown, opts: { after?: { at: number } | null }) => {
       feedReads.push(opts.after ?? null)
-      const page = feedPages[feedReads.length - 1] ?? { repos: [], next: null }
+      // With `feedByStart`, a page is answered by where it starts (pages read ahead come in any order).
+      const page = feedByStart !== null ? (feedByStart.get(opts.after?.at ?? null) ?? { repos: [], next: null }) : (feedPages[feedReads.length - 1] ?? { repos: [], next: null })
       return { pushesComplete: true, fallback: false, skippedTies: false, ...page }
     }),
+    recentRepoRows: vi.fn(async () => feedRows),
     // The composite's rows, as `reposOf` turns them into cards.
     discoverReposById: vi.fn(async (_sdk: unknown, ids: readonly string[]) => {
       queries.push({ where: [['$id', 'in', ids]] })
@@ -30,6 +35,7 @@ vi.mock('./discovery', async (orig) => {
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { RECENT_PER_OWNER, capPerOwner, dropTestFixtures, isCurated, isTestFixture, landingRecent, listShowcaseRepos, recentFeed, type ShowcaseEntry } from './showcase'
+import { planRecentPages } from './discovery'
 
 // A network's entries, as SHOWCASE lists them (bonsia's mirrors and demo repo).
 const entries: readonly ShowcaseEntry[] = [
@@ -240,5 +246,58 @@ describe('recentFeed: read on while a flood leaves the feed short', () => {
     feedReads.length = 0
     feedPages = [{ repos: [], next: null }]
     expect((await recentFeed({} as EvoSDK, { network: 'devnet' })).more).toBe(false)
+  })
+})
+
+describe('recentFeed: the pages after the first are read side by side', () => {
+  const row = (key: string, ownerId: string) => ({ key, ownerId, name: key, slug: key, description: 'A tool', createdAt: 0, visibility: 'public', pushedAt: 1 })
+  /** `n` repo documents, newest first, created a second apart from `top` down. */
+  const docs = (n: number, top = 1_000_000): Record<string, unknown>[] => Array.from({ length: n }, (_, i) => ({ $id: `d${String(i).padStart(3, '0')}`, $createdAt: top - i * 1000 }))
+
+  it('plans each page start from the documents as the node would cut it', () => {
+    const rows = docs(100)
+    const from = { at: 977_000, seen: ['d023'] }
+    const starts = planRecentPages(rows as never, from, 24, 9)
+    // From d023 (shown): d024–d047, then d048–d071, d072–d095; d095 on is past the documents.
+    expect(starts).toEqual([from, { at: 953_000, seen: ['d047'] }, { at: 929_000, seen: ['d071'] }, { at: 905_000, seen: ['d095'] }])
+    // A whole list (fewer rows than a read holds) plans to its end; a cap holds.
+    expect(planRecentPages(docs(40) as never, from, 24, 9)).toEqual([from])
+    expect(planRecentPages(rows as never, from, 24, 2)).toHaveLength(2)
+  })
+
+  it('after a short first page, reads every planned page at once, then stops where the serial read would', async () => {
+    feedReads.length = 0
+    feedRows = docs(100)
+    const fixtures = (n: number) => Array.from({ length: 24 }, (_, i) => row(`e2e-${n}-${i}`, `t${n}-${i}`))
+    const first = { at: 977_000, seen: ['d023'] }
+    const starts = planRecentPages(feedRows as never, first, 24, 9)
+    expect(starts).toHaveLength(4)
+    // Each page ends where the next planned one starts; the last one holds real repos.
+    feedByStart = new Map([
+      [null, { repos: fixtures(0), next: first }],
+      ...starts.map((start, i): [number, { repos: unknown[]; next: unknown }] => [
+        start.at,
+        { repos: i < 3 ? fixtures(i + 1) : Array.from({ length: 14 }, (_, j) => row(`r${j}`, `o${j}`)), next: starts[i + 1] ?? { at: 881_000, seen: ['d119'] } },
+      ]),
+    ])
+    const r = await recentFeed({} as EvoSDK, { network: 'devnet' })
+    expect(landingRecent(r.repos, { pushesKnown: true, showAll: false }).shown.map((x) => x.slug)).toContain('r0')
+    // Page 1, then pages 2–5 read ahead: each start read once, none read again.
+    expect(feedReads).toEqual([null, ...starts])
+    feedRows = null
+    feedByStart = null
+  })
+
+  it('reads on page by page when the documents cannot be read', async () => {
+    feedReads.length = 0
+    feedRows = null
+    const flood = Array.from({ length: 24 }, (_, i) => row(`f${i}`, 'spammer'))
+    feedPages = [
+      { repos: flood, next: { at: 9, seen: [] } },
+      { repos: Array.from({ length: 24 }, (_, i) => row(`r${i}`, `o${i}`)), next: { at: 5, seen: [] } },
+    ]
+    const r = await recentFeed({} as EvoSDK, { network: 'devnet' })
+    expect(feedReads).toEqual([null, { at: 9, seen: [] }])
+    expect(r.repos).toHaveLength(48)
   })
 })
