@@ -211,10 +211,10 @@ jobs:
     needs: [fixtures, seed-read-fixture]
     if: ${{ !cancelled() && needs.fixtures.outputs.present == 'true' }}
     runs-on: ubuntu-latest
-    # checkout + node, expect, fixture refill (≤20), balance pre-flight (≤5) + protoc + toolchain
-    # + cache (~3 min), storage fixture (≤3), build (≤30), run-only identities (≤15),
-    # fixture wait (≤3), suite (≤75), plus room for the log upload after a failure.
-    timeout-minutes: 160
+    # checkout + node, expect, balance pre-flight (≤5) + protoc + toolchain + cache (~3 min),
+    # storage fixture (≤3), build (≤30), run-only identities (≤15), fixture wait (≤3),
+    # suite (≤75), spend (≤5), fixture refill (≤25), plus room for the log upload.
+    timeout-minutes: 170
     env:
       DASH_FORGE_FIAT: "off"
       # e2e/cli/config.sh: testnet, written knowingly (QA-14), with the identities and the
@@ -257,31 +257,6 @@ jobs:
         working-directory: tools/mint-identity
       - name: Install expect
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends expect
-
-      # Top a fixture identity up from the funding wallet once it falls below a few runs' spend
-      # (OWNER spends about 0.25 tDASH a run), so only the funding wallet needs a faucet refill.
-      # Not fatal: if a top-up fails, the pre-flight below decides whether the run can go on.
-      - name: Refill low fixture identities from the funding wallet
-        timeout-minutes: 20
-        continue-on-error: true
-        run: |
-          dir="${HOME}/.config/dash-forge/test-identities/testnet-scratch"
-          declare -A amount=([OWNER]=3 [COLLAB]=0.3 [CONTRIB]=0.6 [CI-RUNNER]=0.2)
-          ids=(--identity "OWNER=$dir/OWNER.identity.json=1.25"
-               --identity "COLLAB=$dir/COLLAB.identity.json=0.15"
-               --identity "CONTRIB=$dir/CONTRIB.identity.json=0.3")
-          if [ -f "$dir/CI-RUNNER.identity.json" ]; then
-            ids+=(--identity "CI-RUNNER=$dir/CI-RUNNER.identity.json=0.05")
-          fi
-          node tools/mint-identity/credits.mjs --network testnet "${ids[@]}" \
-            --out "${RUNNER_TEMP}/balances-refill.json" || true
-          [ -s "${RUNNER_TEMP}/balances-refill.json" ] || exit 0
-          for role in $(jq -r '.[] | select(.dash != null and .dash < .min) | .label' "${RUNNER_TEMP}/balances-refill.json"); do
-            echo "::notice title=Fixture top-up::$role +${amount[$role]} tDASH from the funding wallet"
-            node tools/mint-identity/mint.mjs topup --network testnet --identity "$dir/$role.identity.json" \
-              --amount "${amount[$role]}" --funding fund-from-key --funding-key-file "$E2E_MINT_FUNDING" \
-              || echo "::warning title=Fixture top-up failed::$role; top it up by hand with tools/mint-identity/mint.mjs topup"
-          done
 
       # Fail in one line, before the build, when a fixture identity or the funding wallet cannot pay
       # for a run, instead of twenty scenarios failing on E401. The minimums are a little over one
@@ -459,6 +434,49 @@ jobs:
           done
           node tools/mint-identity/credits.mjs --network testnet "${ids[@]}" \
             --funding "$E2E_MINT_FUNDING=0" --before "${RUNNER_TEMP}/balances-before.json"
+
+      # Top a fixture identity up from the funding wallet once it falls below a few runs' spend
+      # (OWNER spends about 0.25 tDASH a run), so only the funding wallet needs a faucet refill.
+      # At the end of the job, so it pays for the next run: the pool mint above never races a
+      # top-up for the funding wallet's confirmed coins, and a run the pre-flight stopped still
+      # refills. A top-up that would leave the funding wallet below the pre-flight's 2 tDASH plus
+      # one run's mints is skipped. Not fatal: the next pre-flight decides.
+      - name: Refill low fixture identities from the funding wallet
+        if: always() && env.E2E_MINT_FUNDING != ''
+        timeout-minutes: 25
+        continue-on-error: true
+        run: |
+          dir="${HOME}/.config/dash-forge/test-identities/testnet-scratch"
+          out="${RUNNER_TEMP}/balances-refill.json"
+          declare -A amount=([OWNER]=3 [COLLAB]=0.3 [CONTRIB]=0.6 [CI-RUNNER]=0.2)
+          ids=(--identity "OWNER=$dir/OWNER.identity.json=1.25"
+               --identity "COLLAB=$dir/COLLAB.identity.json=0.15"
+               --identity "CONTRIB=$dir/CONTRIB.identity.json=0.3")
+          if [ -f "$dir/CI-RUNNER.identity.json" ]; then
+            ids+=(--identity "CI-RUNNER=$dir/CI-RUNNER.identity.json=0.05")
+          fi
+          # Below a refill threshold is not an error: keep credits.mjs off the annotations and summary.
+          GITHUB_ACTIONS='' GITHUB_STEP_SUMMARY='' node tools/mint-identity/credits.mjs --network testnet \
+            "${ids[@]}" --funding "$E2E_MINT_FUNDING=0" --out "$out" || true
+          [ -s "$out" ] || exit 0
+          funds=$(jq -r '.[] | select(.label == "funding wallet") | .dash // empty' "$out")
+          for role in $(jq -r '.[] | select(.label != "funding wallet" and .dash != null and .dash < .min) | .label' "$out"); do
+            add=${amount[$role]}
+            if [ -z "$funds" ] || awk -v f="$funds" -v a="$add" 'BEGIN { exit !(f - a < 3) }'; then
+              echo "::warning title=Fixture top-up skipped::$role needs +$add tDASH but the funding wallet has ${funds:-an unreadable balance}; refill the funding wallet from the faucet"
+              continue
+            fi
+            echo "::notice title=Fixture top-up::$role +$add tDASH from the funding wallet"
+            topup=(node tools/mint-identity/mint.mjs topup --network testnet --identity "$dir/$role.identity.json"
+                   --amount "$add" --funding fund-from-key --funding-key-file "$E2E_MINT_FUNDING" --wait 600)
+            # A retry resumes the same deposit and asset lock from the pending file beside the identity.
+            if "${topup[@]}" || "${topup[@]}"; then
+              funds=$(awk -v f="$funds" -v a="$add" 'BEGIN { printf "%.8f", f - a }')
+            else
+              echo "::warning title=Fixture top-up failed::$role; top it up by hand with tools/mint-identity/mint.mjs topup"
+              break
+            fi
+          done
 
       - name: Storage fixture logs
         if: failure() || steps.storage.outcome == 'failure' || steps.storage_wait.outcome == 'failure'
