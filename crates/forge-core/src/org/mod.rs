@@ -10,6 +10,8 @@ pub mod canon;
 pub mod ceremony;
 pub mod derive;
 pub mod envelope;
+pub mod grow;
+pub mod grow_session;
 pub mod member;
 pub mod owner;
 pub mod relay;
@@ -19,6 +21,10 @@ pub mod session;
 pub mod state;
 pub mod transport;
 
+#[cfg(test)]
+mod grow_tests;
+#[cfg(test)]
+mod grow_vector_tests;
 #[cfg(test)]
 mod platform_vector_tests;
 #[cfg(test)]

@@ -13,7 +13,8 @@
       "enum": [
         "created",
         "exists",
-        "requested"
+        "requested",
+        "done"
       ]
     },
     "generation": {},
@@ -167,6 +168,10 @@
     },
     "signCommand": {
       "type": "string"
+    },
+    "maintainer": {
+      "type": "boolean",
+      "description": "A 1-of-1 organization's new repository: its creator was given Maintain access too (`status` `done`)."
     }
   },
   "required": [

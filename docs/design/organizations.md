@@ -292,3 +292,12 @@ Both clients follow these; the shared vectors are `forge-contracts/fixtures/org/
 7. **Creation profile.** `{ displayName: <label>, links: [<#org=1of1 link>] }`, created with the new `high` key at the organization's first forge-meta nonce.
 8. **Phrases in the vectors.** alice, bob and carol are the three mnemonics of `dti-2of3.json` used with an empty passphrase, as §12.2 uses member phrases (they are 12 words; real member phrases are 24).
 
+### 12.10 dg's readings (2026-11-30)
+
+dg follows §12.9 (forge-web's decisions) and rebuilds `grow-v1.json` byte for byte (forge-core `org::grow_vector_tests`). Where §12 left more open:
+
+1. **A key change posted part way.** Readers wait while its parts are missing; only its author posts the missing `seq`s, so nobody signs a request that is not whole.
+2. **Later parts' nonces.** dg's parts 2 and 3 take the next nonce of their contract when posted; forge-web's take the lowest nonce above the current one that no open request holds. Reviewers in both clients accept either (above the current nonce). An open document request holding that nonce then expires when the key change lands (§11.6: no data is lost; it is made again).
+3. **Declared links.** `#org=NofM` parses for 1 ≤ N ≤ M ≤ 64, so `#org=1of1` reads as an organization.
+4. **Registration key index.** dg funds a new organization from the phrase's registration key `i` = 0 (journaled); a second organization from the same phrase reuses that key's address with a new asset lock, which gives another identity id.
+5. **Typed phrases.** A member who joins with `--phrase-file` keeps typing it; dg does not copy a typed phrase into the slot.

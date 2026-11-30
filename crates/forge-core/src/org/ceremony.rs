@@ -9,8 +9,12 @@ use sha2::{Digest, Sha512};
 
 use super::bls;
 use super::canon::{digest, int_of, js_len};
-use super::derive::{dkg_coefficients, length_prefixed, MemberKeys, Part, Seed};
-use super::envelope::{box_context, is_hex, is_hex_value, open_box, PROTOCOL};
+use super::derive::{
+    deterministic_nonce, dkg_coefficients, length_prefixed, MemberKeys, Part, Seed,
+};
+use super::envelope::{
+    box_context, box_keys, is_hex, is_hex_value, open_box_with, seal_box, PROTOCOL,
+};
 use super::OrgError;
 
 const PURPOSES: [&str; 6] = [
@@ -107,9 +111,33 @@ fn small_int(v: Option<&Value>) -> Option<i64> {
     v.and_then(int_of)
 }
 
+/// Which ceremony bounds a config is held to: `dti`'s (2 ≤ t ≤ n ≤ 64), or Forge's for the
+/// ceremonies it runs (1 ≤ t ≤ n ≤ 16; organizations design §12.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bounds {
+    Dti,
+    Forge,
+}
+
+impl Bounds {
+    /// `(fewest participants, most participants, lowest threshold)`.
+    fn limits(self) -> (usize, usize, usize) {
+        match self {
+            Self::Dti => (2, 64, 2),
+            Self::Forge => (1, 16, 1),
+        }
+    }
+}
+
 /// `dti`'s `validateConfig`.
-#[allow(clippy::too_many_lines)] // one check after another, in dti's order
 pub fn validate_config(raw: &Value) -> Result<Config, OrgError> {
+    validate_config_with(raw, Bounds::Dti)
+}
+
+/// [`validate_config`] under `bounds`.
+#[allow(clippy::too_many_lines)] // one check after another, in dti's order
+pub fn validate_config_with(raw: &Value, bounds: Bounds) -> Result<Config, OrgError> {
+    let (min_n, max_n, min_t) = bounds.limits();
     let o = raw
         .as_object()
         .ok_or_else(|| bad("config must be an object"))?;
@@ -133,12 +161,12 @@ pub fn validate_config(raw: &Value) -> Result<Config, OrgError> {
         return Err(bad("participants and keys must be lists"));
     };
     let n = ps.len();
-    if !(2..=64).contains(&n) {
-        return Err(bad("between 2 and 64 participants"));
+    if !(min_n..=max_n).contains(&n) {
+        return Err(bad(&format!("between {min_n} and {max_n} participants")));
     }
     let threshold = small_int(o.get("threshold"))
         .and_then(|t| usize::try_from(t).ok())
-        .filter(|t| (2..=n).contains(t))
+        .filter(|t| (min_t..=n).contains(t))
         .ok_or_else(|| bad("bad threshold"))?;
     let mut participants = Vec::with_capacity(n);
     for (i, p) in ps.iter().enumerate() {
@@ -438,21 +466,74 @@ pub fn receive_shares(
     cid: &str,
     reveals: &BTreeMap<u32, Value>,
 ) -> Result<BTreeMap<String, Scalar>, OrgError> {
+    let (shares, complaints) = receive_shares_checked(seed, keys, config, cid, reveals)?;
+    match complaints.first() {
+        None => Ok(shares),
+        Some(c) => Err(OrgError::Share(format!(
+            "{}: member {} {}",
+            c.slot, c.against, c.reason
+        ))),
+    }
+}
+
+/// A complaint against a member's share box (`dkg-complaint`), with the box's one-message key
+/// and nonce as evidence when it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Complaint {
+    pub against: u32,
+    pub slot: String,
+    pub reason: String,
+    /// `(key hex, nonce hex)`.
+    pub evidence: Option<(String, String)>,
+}
+
+impl Complaint {
+    /// The `dkg-complaint` body for ceremony `cid`.
+    pub fn body(&self, cid: &str) -> Value {
+        let mut b = json!({
+            "cid": cid,
+            "against": self.against,
+            "slot": self.slot,
+            "reason": self.reason,
+        });
+        if let Some((key, nonce)) = &self.evidence {
+            b["evidence"] = json!({ "key": key, "nonce": nonce });
+        }
+        b
+    }
+}
+
+/// `receiveShares`: this member's shares, and a complaint for every box that fails.
+pub fn receive_shares_checked(
+    seed: &Seed,
+    keys: &MemberKeys,
+    config: &Config,
+    cid: &str,
+    reveals: &BTreeMap<u32, Value>,
+) -> Result<(BTreeMap<String, Scalar>, Vec<Complaint>), OrgError> {
     let me = config
         .index_of(&keys.auth_pub)
         .ok_or(OrgError::NotAMember)?;
     let mut shares = BTreeMap::new();
+    let mut complaints = Vec::new();
     for k in &config.keys {
         let mut share = bls::eval_poly(
             &dkg_coefficients(seed, cid, &k.slot, config.threshold),
             u64::from(me),
         );
         for p in config.participants.iter().filter(|p| p.index != me) {
-            let complaint =
-                |reason: &str| OrgError::Share(format!("{}: member {} {reason}", k.slot, p.index));
-            let reveal = reveals
-                .get(&p.index)
-                .ok_or_else(|| complaint("sent no reveal"))?;
+            let mut complain = |reason: &str, evidence: Option<(String, String)>| {
+                complaints.push(Complaint {
+                    against: p.index,
+                    slot: k.slot.clone(),
+                    reason: reason.to_string(),
+                    evidence,
+                });
+            };
+            let Some(reveal) = reveals.get(&p.index) else {
+                complain("no reveal", None);
+                continue;
+            };
             let ctx = box_context(
                 cid,
                 &k.slot,
@@ -461,23 +542,214 @@ pub fn receive_shares(
                 &p.transport_pub,
                 &keys.transport_pub,
             );
+            let Some(material) = box_keys(keys, &p.transport_pub, &ctx) else {
+                complain("share box does not decrypt", None);
+                continue;
+            };
+            let evidence = Some((hex::encode(&material[..32]), hex::encode(&material[32..44])));
             let sealed = reveal["slots"][&k.slot]["boxes"][me.to_string()]
                 .as_str()
                 .unwrap_or_default();
-            let text = open_box(keys, &p.transport_pub, &ctx, sealed)
-                .ok_or_else(|| complaint("sent a share box that does not decrypt"))?;
-            let value = bls::parse_share(&text)
-                .ok_or_else(|| complaint("sent a share that is not a valid scalar"))?;
-            let commitments = commitments_of(reveal, &k.slot)
-                .ok_or_else(|| complaint("sent malformed commitments"))?;
-            if bls::g1(&value) != bls::eval_commitments(&commitments, u64::from(me)) {
-                return Err(complaint(
-                    "sent a share that does not match its commitments",
-                ));
+            let Some(text) = open_box_with(&material[..32], &material[32..44], &ctx, sealed) else {
+                complain("share box does not decrypt", evidence);
+                continue;
+            };
+            let Some(value) = bls::parse_share(&text) else {
+                complain("share is not a valid scalar", evidence);
+                continue;
+            };
+            let matches = commitments_of(reveal, &k.slot)
+                .is_some_and(|c| bls::g1(&value) == bls::eval_commitments(&c, u64::from(me)));
+            if !matches {
+                complain("share does not match commitments", evidence);
+                continue;
             }
             share += value;
         }
         shares.insert(k.slot.clone(), share);
     }
-    Ok(shares)
+    Ok((shares, complaints))
+}
+
+/// A scalar as `dti` writes it: 64 lower-case hex digits.
+pub fn scalar_hex(s: &Scalar) -> String {
+    hex::encode(s.to_be_bytes())
+}
+
+/// `pokProve`: a Schnorr proof of knowledge of `secret` bound to (cid, slot, index), with its
+/// nonce derived from the seed. Returns `(R, z)` as hex.
+pub fn pok_prove(
+    seed: &Seed,
+    secret: &Scalar,
+    cid: &str,
+    slot: &str,
+    index: u32,
+) -> (String, String) {
+    let ctx = length_prefixed(&[
+        Part::Text(&format!("{PROTOCOL}/pok")),
+        Part::Text(cid),
+        Part::Text(slot),
+        Part::Num(index),
+    ]);
+    let secret_hex = scalar_hex(secret);
+    let k = deterministic_nonce(
+        seed,
+        "pok",
+        &[
+            Part::Text(cid),
+            Part::Text(slot),
+            Part::Num(index),
+            Part::Text(&secret_hex),
+        ],
+    );
+    let r = bls::g1(&k);
+    let c = pok_challenge(&ctx, &r, &bls::g1(secret));
+    (bls::g1_hex(&r), scalar_hex(&(k + c * secret)))
+}
+
+/// `buildReveal`: this member's Feldman commitments, proofs of knowledge and the share boxes
+/// for every other participant, for each slot.
+pub fn build_reveal(
+    seed: &Seed,
+    keys: &MemberKeys,
+    config: &Config,
+    cid: &str,
+) -> Result<Value, OrgError> {
+    let me = config
+        .index_of(&keys.auth_pub)
+        .ok_or(OrgError::NotAMember)?;
+    let mut slots = Map::new();
+    for k in &config.keys {
+        let coefficients = dkg_coefficients(seed, cid, &k.slot, config.threshold);
+        let mut boxes = Map::new();
+        for p in config.participants.iter().filter(|p| p.index != me) {
+            let ctx = box_context(
+                cid,
+                &k.slot,
+                me,
+                p.index,
+                &keys.transport_pub,
+                &p.transport_pub,
+            );
+            let value = scalar_hex(&bls::eval_poly(&coefficients, u64::from(p.index)));
+            let sealed = seal_box(keys, &p.transport_pub, &ctx, &value)
+                .ok_or_else(|| bad("a participant's transport key is not usable"))?;
+            boxes.insert(p.index.to_string(), Value::String(sealed));
+        }
+        let (r, z) = pok_prove(seed, &coefficients[0], cid, &k.slot, me);
+        let commitments: Vec<Value> = coefficients
+            .iter()
+            .map(|a| Value::String(bls::g1_hex(&bls::g1(a))))
+            .collect();
+        slots.insert(
+            k.slot.clone(),
+            json!({ "commitments": commitments, "pok": { "R": r, "z": z }, "boxes": boxes }),
+        );
+    }
+    Ok(json!({ "cid": cid, "index": me, "slots": slots }))
+}
+
+/// `buildCompletion`: the `dkg-complete` body from every member's reveal (with their digests,
+/// by index) and this member's shares, which must match the public commitments.
+pub fn build_completion(
+    config: &Config,
+    cid: &str,
+    reveals: &BTreeMap<u32, Value>,
+    digests: &BTreeMap<u32, String>,
+    shares: &BTreeMap<String, Scalar>,
+) -> Result<Value, OrgError> {
+    let keys_out = group_keys(config, reveals)?;
+    let mut keys = Map::new();
+    for k in &config.keys {
+        let slot = &keys_out[&k.slot];
+        let mine = shares
+            .get(&k.slot)
+            .map(|s| bls::g1_hex(&bls::g1(s)))
+            .ok_or_else(|| bad("a slot share is missing"))?;
+        if !slot.public_shares.values().any(|p| *p == mine) {
+            return Err(OrgError::Share(format!(
+                "{}: my share does not match the public commitments",
+                k.slot
+            )));
+        }
+        keys.insert(
+            k.slot.clone(),
+            json!({ "groupPublicKey": slot.group_public_key, "publicSharesDigest": slot.public_shares_digest()? }),
+        );
+    }
+    let list: Vec<String> = config
+        .participants
+        .iter()
+        .map(|p| digests.get(&p.index).cloned())
+        .collect::<Option<_>>()
+        .ok_or_else(|| bad("a reveal digest is missing"))?;
+    Ok(json!({
+        "cid": cid,
+        "reveals": list,
+        "transcript": transcript_digest(cid, &list)?,
+        "keys": keys,
+    }))
+}
+
+/// How a complaint is judged from its evidence (`judgeComplaint`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// The box decrypts but fails the Feldman check: the sender is at fault.
+    Proven,
+    /// The box decrypts and passes: the complaint is false.
+    False,
+    /// The box does not decrypt with the revealed key: blame cannot be assigned.
+    Unproven,
+}
+
+/// Judge a complaint by member `from` against member `against` about `slot`, with `evidence`
+/// (key and nonce hex), from the sender's reveal.
+pub fn judge_complaint(
+    config: &Config,
+    cid: &str,
+    from: u32,
+    against: u32,
+    slot: &str,
+    evidence: &Value,
+    reveal: Option<&Value>,
+) -> Verdict {
+    let find = |i: u32| config.participants.iter().find(|p| p.index == i);
+    let (Some(receiver), Some(sender), Some(reveal)) = (find(from), find(against), reveal) else {
+        return Verdict::Unproven;
+    };
+    if from == against || !config.keys.iter().any(|k| k.slot == slot) {
+        return Verdict::Unproven;
+    }
+    let Some(sealed) = reveal["slots"][slot]["boxes"][from.to_string()].as_str() else {
+        return Verdict::Unproven;
+    };
+    let (Some(key), Some(nonce)) = (evidence["key"].as_str(), evidence["nonce"].as_str()) else {
+        return Verdict::Unproven;
+    };
+    if !is_hex(key, Some(32)) || !is_hex(nonce, Some(12)) {
+        return Verdict::Unproven;
+    }
+    let ctx = box_context(
+        cid,
+        slot,
+        sender.index,
+        receiver.index,
+        &sender.transport_pub,
+        &receiver.transport_pub,
+    );
+    let (Ok(key), Ok(nonce)) = (hex::decode(key), hex::decode(nonce)) else {
+        return Verdict::Unproven;
+    };
+    let Some(text) = open_box_with(&key, &nonce, &ctx, sealed) else {
+        return Verdict::Unproven;
+    };
+    let Some(value) = bls::parse_share(&text) else {
+        return Verdict::Proven;
+    };
+    match commitments_of(reveal, slot) {
+        Some(c) if bls::g1(&value) == bls::eval_commitments(&c, u64::from(receiver.index)) => {
+            Verdict::False
+        }
+        _ => Verdict::Proven,
+    }
 }

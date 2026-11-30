@@ -56,6 +56,8 @@ const PROOF_WAIT: Duration = Duration::from_mins(20);
 /// How long after the broadcast to wait for an InstantSend lock before falling back to a
 /// chain lock (one normally arrives within seconds).
 const ISLOCK_WAIT: Duration = Duration::from_secs(60);
+/// How an interrupted creation is picked up.
+const RESUME: &str = "dg auth new --resume";
 
 /// `dg auth new` arguments.
 #[derive(Debug, clap::Args)]
@@ -213,14 +215,14 @@ fn clear_journal(network: &str) {
 }
 
 /// Progress on stderr (never in `--json` output).
-fn say(ctx: &Ctx, msg: impl AsRef<str>) {
+pub(crate) fn say(ctx: &Ctx, msg: impl AsRef<str>) {
     if !ctx.json {
         eprintln!("{}", msg.as_ref());
     }
 }
 
 /// The deposit address as a terminal QR code (half-block characters).
-fn qr(address: &str, duffs: u64) -> String {
+pub(crate) fn qr(address: &str, duffs: u64) -> String {
     qr_text(&format!(
         "dash:{address}?amount={}",
         dash_amount(duffs_to_dash(duffs))
@@ -309,13 +311,14 @@ fn backup_ceremony(screen: &mut dyn std::io::Write, words: &Secret, to: WordsTo)
 
 /// Wait until the deposit address holds `min_duffs` (DAPI feed first, the explorer when the
 /// feed is idle or down). Returns the verified outputs.
-async fn wait_for_deposit(
+pub(crate) async fn wait_for_deposit(
     ctx: &Ctx,
     client: &PlatformClient,
     insight: &Insight,
     address: &str,
     min_duffs: u64,
     from_height: u32,
+    resume: &str,
 ) -> Result<Vec<VerifiedUtxo>> {
     let mut on_seen = |duffs: u64| {
         if duffs > 0 {
@@ -345,7 +348,9 @@ async fn wait_for_deposit(
                 "nothing arrived at {address} within {} minutes",
                 DEPOSIT_WAIT.as_secs() / 60
             ))
-            .fix("send the deposit, then run `dg auth new --resume` (the address stays the same)")
+            .fix(format!(
+                "send the deposit, then run `{resume}` (the address stays the same)"
+            ))
             .note("nothing was spent; the journal keeps the address")
             .into()
     })
@@ -381,12 +386,13 @@ fn instant_proof_refused(error: &str) -> bool {
 /// Broadcast the lock and prove it: with its InstantSend lock when one arrives within
 /// [`ISLOCK_WAIT`] (from the DAPI stream, watched from before the broadcast, or the
 /// `--islock-rpc` endpoint when one is set), else with a chain lock.
-async fn send_and_prove(
+pub(crate) async fn send_and_prove(
     ctx: &Ctx,
     client: &PlatformClient,
     endpoints: &CoreEndpoints,
     insight: &Insight,
     lock: &SignedAssetLock,
+    resume: &str,
 ) -> Result<LockProof> {
     let start = Instant::now();
     let route = funding::send_and_await_instant_lock(
@@ -418,17 +424,18 @@ async fn send_and_prove(
             "  no InstantSend lock; proving with a chain lock instead",
         ),
     }
-    prove_chain(ctx, client, insight, lock, start).await
+    prove_chain(ctx, client, insight, lock, start, resume).await
 }
 
 /// Wait until the lock is mined and Platform has chain-locked it, `start` being when this
 /// proof began (the wait is bounded by [`PROOF_WAIT`] from there).
-async fn prove_chain(
+pub(crate) async fn prove_chain(
     ctx: &Ctx,
     client: &PlatformClient,
     insight: &Insight,
     lock: &SignedAssetLock,
     start: Instant,
+    resume: &str,
 ) -> Result<LockProof> {
     let mut height = None;
     let mut last_clh = 0;
@@ -465,15 +472,23 @@ async fn prove_chain(
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
-    Err(UserError::new(codes::TIMED_OUT, "the asset lock is not provable yet")
-        .cause(format!("{} is broadcast but was not locked within {} minutes", lock.txid, PROOF_WAIT.as_secs() / 60))
-        .fix("run `dg auth new --resume` later: it reuses this asset lock and spends nothing new")
-        .note("the funds are safe: they belong to the recovery phrase")
-        .into())
+    Err(
+        UserError::new(codes::TIMED_OUT, "the asset lock is not provable yet")
+            .cause(format!(
+                "{} is broadcast but was not locked within {} minutes",
+                lock.txid,
+                PROOF_WAIT.as_secs() / 60
+            ))
+            .fix(format!(
+                "run `{resume}` later: it reuses this asset lock and spends nothing new"
+            ))
+            .note("the funds are safe: they belong to the recovery phrase")
+            .into(),
+    )
 }
 
 /// Deposit amount in duffs from `--amount` DASH.
-fn deposit_duffs(amount: f64) -> Result<u64> {
+pub(crate) fn deposit_duffs(amount: f64) -> Result<u64> {
     if !(0.02..=1_000.0).contains(&amount) {
         return Err(crate::errors::usage(
             "--amount must be between 0.02 and 1000 DASH",
@@ -489,7 +504,7 @@ fn deposit_duffs(amount: f64) -> Result<u64> {
 
 /// Duffs as DASH, for display.
 #[allow(clippy::cast_precision_loss)]
-fn duffs_to_dash(duffs: u64) -> f64 {
+pub(crate) fn duffs_to_dash(duffs: u64) -> f64 {
     duffs as f64 / DUFFS_PER_DASH as f64
 }
 
@@ -771,6 +786,7 @@ async fn fund_and_lock(
             &j.deposit_address,
             want * 9 / 10,
             from,
+            RESUME,
         )
         .await?;
         let lock = build_asset_lock(keys, &utxos)?;
@@ -788,7 +804,7 @@ async fn fund_and_lock(
         );
         lock
     };
-    let proof = send_and_prove(ctx, client, &endpoints, &insight, &lock).await?;
+    let proof = send_and_prove(ctx, client, &endpoints, &insight, &lock, RESUME).await?;
     Ok((lock, proof))
 }
 
@@ -899,7 +915,7 @@ async fn register(
             "  Platform refused the InstantSend proof; proving with a chain lock instead",
         );
         let insight = Insight::new(&endpoints_for(ctx, args)?);
-        let chain = prove_chain(ctx, client, &insight, lock, Instant::now()).await?;
+        let chain = prove_chain(ctx, client, &insight, lock, Instant::now(), RESUME).await?;
         if identity_id_for(&chain)? != identity_id {
             anyhow::bail!(
                 "the chain-lock proof names a different identity than the InstantSend one"

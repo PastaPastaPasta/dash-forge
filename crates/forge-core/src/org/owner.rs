@@ -45,7 +45,7 @@ pub fn parse_declared_org(link: &str, network: &str) -> Option<(u32, u32)> {
             .flatten()
     };
     let (threshold, size) = (num(n)?, num(m)?);
-    (threshold >= 2 && threshold <= size && size <= 64).then_some((threshold, size))
+    (threshold >= 1 && threshold <= size && size <= 64).then_some((threshold, size))
 }
 
 fn percent_decode(s: &str) -> Option<String> {
@@ -137,7 +137,7 @@ mod tests {
         );
         assert_eq!(parse_declared_org(&l, "mainnet"), None);
         for bad in [
-            "https://multisig.dashhq.org/?network=testnet#org=1of3",
+            "https://multisig.dashhq.org/?network=testnet#org=0of3",
             "https://multisig.dashhq.org/?network=testnet#org=4of3",
             "https://multisig.dashhq.org/?network=testnet#org=2of65",
             "https://multisig.dashhq.org/?network=testnet#org=2of3x",

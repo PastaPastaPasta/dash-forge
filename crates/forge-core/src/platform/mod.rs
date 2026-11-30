@@ -170,6 +170,7 @@ pub mod wrap;
 pub mod core_chain;
 pub mod identity;
 pub mod org;
+pub mod org_identity;
 
 /// The `dashcore` network the SDK and its context provider use for `network`.
 pub(crate) fn to_dashcore(network: &Network) -> DashcoreNetwork {

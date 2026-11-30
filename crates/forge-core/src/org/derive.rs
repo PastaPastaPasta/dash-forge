@@ -47,6 +47,16 @@ impl Seed {
         Self(Zeroizing::new(bytes))
     }
 
+    /// `dti`'s identity-registration credit key `i` of this seed (`m/44'/coin'/17492'/1'/i'`):
+    /// what funds a new organization (organizations design §12.5).
+    pub fn registration_key(
+        &self,
+        network: &crate::network::Network,
+        i: u32,
+    ) -> crate::error::Result<crate::platform::identity::LockKey> {
+        crate::platform::identity::LockKey::registration(self.bytes(), network, i)
+    }
+
     pub(crate) fn bytes(&self) -> &[u8] {
         self.0.as_slice()
     }
@@ -175,4 +185,9 @@ pub fn dkg_coefficients(seed: &Seed, cid: &str, slot: &str, threshold: usize) ->
             )
         })
         .collect()
+}
+
+/// `kdfScalar(seed, "nonce/<label>", parts)` (`deterministicNonce`).
+pub fn deterministic_nonce(seed: &Seed, label: &str, parts: &[Part<'_>]) -> Scalar {
+    kdf_scalar(seed, &format!("nonce/{label}"), parts)
 }

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/org-show.schema.json",
   "title": "dg org show --json",
-  "description": "One request: what it writes, who signed and declined, and what is next.",
+  "description": "One request: what it writes, who signed and declined, and what is next; or, given an organization, its signers (N of M) and any change under way.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -116,22 +116,258 @@
         "null"
       ],
       "description": "The command to run next, or null."
+    },
+    "label": {
+      "type": "string"
+    },
+    "size": {
+      "type": "integer"
+    },
+    "members": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The current signers' names."
+    },
+    "keyId": {
+      "type": "integer"
+    },
+    "openChange": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "orgId": {
+              "type": "string"
+            },
+            "change": {
+              "type": "string"
+            },
+            "threshold": {
+              "type": "integer"
+            },
+            "members": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The new signers' identities, in order."
+            }
+          },
+          "required": [
+            "change",
+            "threshold",
+            "members"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "A change of signers under way, or null."
     }
   },
   "required": [
-    "schemaVersion",
-    "org",
-    "orgId",
-    "id",
-    "title",
-    "status",
-    "collected",
-    "threshold",
-    "writes",
-    "signers",
-    "declined",
-    "problems",
-    "next"
+    "schemaVersion"
   ],
-  "additionalProperties": true
+  "additionalProperties": true,
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "org": {
+          "type": "string"
+        },
+        "orgId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "forge": {
+          "type": "boolean",
+          "description": "Made by Forge; false for a proposal made elsewhere (in multisig.dashhq.org)."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "collecting",
+            "ready",
+            "done",
+            "expired",
+            "declined",
+            "invalid"
+          ]
+        },
+        "collected": {
+          "type": "integer",
+          "description": "Valid signatures (the fewest any part of the request has)."
+        },
+        "threshold": {
+          "type": "integer"
+        },
+        "signedByYou": {
+          "type": "boolean"
+        },
+        "declinedByYou": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The sentence both clients show for `invalid` (\"Forge won't sign this: …\"), `declined` and a done request whose document is gone; null otherwise."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why Forge won't sign it; empty when it passes review."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "collecting",
+              "ready",
+              "done",
+              "gone",
+              "expired"
+            ]
+          },
+          "description": "Each part's state, in order."
+        },
+        "dismissed": {
+          "type": "boolean",
+          "description": "Dismissed on this computer (`dg org dismiss`)."
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "signers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "declined": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "by": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "by",
+              "reason"
+            ]
+          }
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The command to run next, or null."
+        }
+      },
+      "required": [
+        "org",
+        "orgId",
+        "id",
+        "title",
+        "status",
+        "collected",
+        "threshold",
+        "writes",
+        "signers",
+        "declined",
+        "problems",
+        "next"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "orgId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "threshold": {
+          "type": "integer"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The current signers' names."
+        },
+        "keyId": {
+          "type": "integer"
+        },
+        "openChange": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "orgId": {
+                  "type": "string"
+                },
+                "change": {
+                  "type": "string"
+                },
+                "threshold": {
+                  "type": "integer"
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The new signers' identities, in order."
+                }
+              },
+              "required": [
+                "change",
+                "threshold",
+                "members"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A change of signers under way, or null."
+        }
+      },
+      "required": [
+        "orgId",
+        "label",
+        "threshold",
+        "size",
+        "members"
+      ]
+    }
+  ]
 }
