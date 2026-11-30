@@ -53,6 +53,8 @@ on:
       # edit to it deploys (docs/hosted-curation.md).
       - 'forge-contracts/config/**'
       - '.github/workflows/pages.yml'
+      # The Workers deploy (docs/hosting.md, "Cloudflare Workers static assets").
+      - 'infra/workers-site/**'
   workflow_dispatch:
     inputs:
       confirm_network:

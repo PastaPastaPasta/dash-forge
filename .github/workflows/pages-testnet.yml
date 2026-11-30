@@ -33,6 +33,8 @@ on:
       - 'forge-contracts/deployments/**'
       - 'forge-contracts/config/**'
       - '.github/workflows/pages-testnet.yml'
+      # The Workers deploy (docs/hosting.md, "Cloudflare Workers static assets").
+      - 'infra/workers-site/**'
   workflow_dispatch:
 
 permissions:

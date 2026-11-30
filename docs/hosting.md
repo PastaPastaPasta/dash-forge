@@ -174,6 +174,69 @@ How it answers:
 
 **Zone features must not touch the pages.** Behind a Workers custom domain the hostname is proxied, so the zone's HTML rewriting reaches every page. Web Analytics' automatic setup injected its beacon into all 85 pages on a test hostname (2026-11-30), and `dg verify-app` failed. For both hostnames, set Web Analytics to inject nothing: Web Analytics → the site `dashhq.org` → **Manage site** → **Advanced options** → **Add rule**: hostname, path `*`, **Exclude**. The mainnet build carries its own beacon (section 6), so the numbers keep coming. Rocket Loader, Email Address Obfuscation and Server Side Excludes must also stay off for them; a Configuration Rule for the two hostnames can turn each one off without changing the zone. A `Cache-Control: no-transform` header would also stop the injection, but Cloudflare then compresses nothing, including the wasm.
 
+**Attach a hostname** once per hostname, after its Worker has been deployed and checked, and only when the last Workers deploy logged no "Not deployed to Workers" warning. Until then a kept build still uses the whole wasm (from before the split), which a Workers asset cannot be, so tabs on that build could not load the SDK. Two deploys after this change, every kept build uses the parts.
+
+1. Delete the hostname's DNS-only CNAME to `pastapastapasta.github.io`: a custom domain can't be added over an existing record.
+2. Attach it:
+
+   ```sh
+   curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/domains" \
+     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -d '{"hostname":"testnet-forge.dashhq.org","service":"forge-web-testnet","zone_id":"'$ZONE'","environment":"production"}'
+   ```
+
+   Cloudflare adds a proxied record for it, which answers A and AAAA. Deploys never touch it, because `wrangler.jsonc` lists no routes.
+3. Run the checks below.
+
+**Roll back** by deleting the custom domain (`DELETE …/workers/domains/<id>`) and adding back the DNS-only CNAME `pastapastapasta.github.io`. GitHub Pages serves again, since its deploys keep running; it may take a while to reissue its certificate.
+
+**Check it:**
+
+```sh
+curl -sI https://forge.dashhq.org/ | grep -i -E 'strict-transport|content-security|x-frame|referrer-policy|permissions-policy|x-content-type'
+curl -sI http://forge.dashhq.org/ | grep -i -E '^(HTTP|location)'   # expect a 301 to https://
+```
+
+Expect all six headers, and the plain-HTTP request redirected.
+
+**Preload.** The browsers' HSTS preload list (hstspreload.org) takes only a registrable domain. For Forge that means `dashhq.org` with `includeSubDomains` and `preload`, which makes every subdomain of dashhq.org HTTPS-only in every browser, for good. That is a decision for the owner of dashhq.org. Once every subdomain serves HTTPS, turn on the zone's HSTS (SSL/TLS → Edge Certificates) with includeSubDomains, Preload and a max age of at least a year, then submit `dashhq.org` at hstspreload.org.
+
+### 8. CAA records
+
+CAA records name the certificate authorities allowed to issue a certificate for the domain, so a mis-issued certificate for forge.dashhq.org is harder to get. DNS → Records → Add record, in the `dashhq.org` zone:
+
+| Type | Name | Flags | Tag | CA domain name |
+|---|---|---|---|---|
+| CAA | `forge` | 0 | Only allow specific hostnames (`issue`) | `letsencrypt.org` |
+| CAA | `forge` | 0 | Send violation reports to URL (`iodef`) | `mailto:` and the address that should get reports |
+
+- **`letsencrypt.org`** is the CA GitHub Pages uses for the origin's certificate. Without it, GitHub can't renew its certificate.
+- **Cloudflare's own CAs** (Let's Encrypt, Google Trust Services, SSL.com and Sectigo) are added for Universal SSL automatically, as soon as the zone has any CAA record. They don't appear in the dashboard, but `dig` shows them ([Cloudflare: Add CAA records](https://developers.cloudflare.com/ssl/edge-certificates/caa-records/)).
+
+To cover every subdomain instead, put the same records on `dashhq.org` itself (Name `@`), if that suits the zone's other hosts.
+
+**Check it:**
+
+```sh
+dig +short CAA forge.dashhq.org
+```
+
+Expect your records and Cloudflare's. Then confirm Universal SSL still shows **Active** under SSL/TLS → Edge Certificates.
+
+### 9. Cloudflare Workers static assets
+
+The Workers `forge-web-mainnet` and `forge-web-testnet` serve the export as static assets, with no Worker code ([`infra/workers-site/`](../infra/workers-site/wrangler.jsonc)). The `workers` jobs of `pages.yml` and `pages-testnet.yml` deploy them with [`deploy.sh`](../infra/workers-site/deploy.sh), so the attestation that `dg verify-app` checks covers both hosts. wrangler is pinned by `infra/workers-site/package-lock.json` and installed without install scripts. Each deploy carries the previous builds' chunks too (the Pages artifact for mainnet, the site repository's `gh-pages` tree for testnet), less any file over 25 MiB, the most a Workers asset may be. The jobs run in the `cloudflare-workers` environment (master only), and skip the deploy while it has no `CLOUDFLARE_API_TOKEN` secret or the repository has no `CLOUDFLARE_ACCOUNT_ID` variable. The token needs **Account → Workers Scripts → Edit** and nothing else.
+
+How it answers:
+
+- **Every unknown path gets `index.html` with status 200** (`not_found_handling = "single-page-application"`). A repo's short URL (`/alice/project/issues/7`) answers 200, so link unfurlers show the site's card. The home page's inline shim (`landingShimScript` in `forge-web/lib/short-url.ts`) rewrites a short URL to its canonical route, as `404.html`'s shim does on GitHub Pages, and sends any other unknown path to `/404/`. Previews show the home page's generic title and card, so they don't name the repo; `forge-gateway`'s `/og/` links do that ([Share links](hosting/forge-gateway.md#share-links-preview-cards)).
+- **`/explore` redirects to `/explore/`, and `/index.html` to `/`** (`html_handling = "auto-trailing-slash"`, HTTP 307). `dg verify-app` follows the redirects.
+- **The Platform SDK's wasm is served in parts.** It is larger than 25 MiB, so every build except dash.site's splits it into `wasm_sdk_bg.<hash>.<i>.wasm` parts of at most 20 MiB (`forge-web/scripts/split-wasm.mjs`, `wasm-parts.cjs`), which the app downloads one after another as one stream (`lib/sdk/wasm-fetch.ts`). They are served as `application/wasm`, compressed.
+- **A missing file also gets `index.html` with 200**, a missing chunk or wasm part included: a tab still running a build older than the chunks kept fails to load it as script or wasm, not with a 404.
+- **Headers:** every file gets Workers' default `Cache-Control: public, max-age=0, must-revalidate`, with an ETag, so a reload revalidates. There is no `_headers` file: a long-lived `immutable` rule for `/_next/static/*` would also reach the fallback above, and a chunk asked for while a deploy is still reaching every Cloudflare location would keep the HTML under its name for a year.
+
+**Zone features must not touch the pages.** Behind a Workers custom domain the hostname is proxied, so the zone's HTML rewriting reaches every page. Web Analytics' automatic setup injected its beacon into all 85 pages on a test hostname (2026-11-30), and `dg verify-app` failed. For both hostnames, set Web Analytics to inject nothing: Web Analytics → the site `dashhq.org` → **Manage site** → **Advanced options** → **Add rule**: hostname, path `*`, **Exclude**. The mainnet build carries its own beacon (section 6), so the numbers keep coming. Rocket Loader, Email Address Obfuscation and Server Side Excludes must also stay off for them; a Configuration Rule for the two hostnames can turn each one off without changing the zone. A `Cache-Control: no-transform` header would also stop the injection, but Cloudflare then compresses nothing, including the wasm.
+
 **Attach a hostname** (once per hostname, after its Worker has been deployed and checked):
 
 ```sh
