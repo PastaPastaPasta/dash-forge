@@ -950,8 +950,12 @@ cmd('storage sync move-key', 'Synced settings moved to a new sync key, or alread
     'grantsRewritten': I, 'grantsDropped': I,
     'storedAt': D('Where this computer keeps the key; null when nothing changed.', nl(S)),
 }, ['status', 'identityId', 'keyId'])
-cmd('storage sync add-key', 'This computer\'s sync key, added or already current.', {
-    'status': E('added', 'current'), 'identityId': S, 'keyId': I, 'storedAt': nl(S),
+cmd('storage sync add-key', 'This computer\'s sync key: added, already current, or registered from the recovery phrase to turn sync on.', {
+    'status': D('added: the identity\'s current key, now on this computer; current: already here; on: sync turned on (or a turn-on finished) with a key made from the phrase.', E('added', 'current', 'on')),
+    'identityId': S, 'keyId': I, 'storedAt': nl(S),
+    'registered': D('With `on`: whether this run\'s identity update added the key.', B),
+    'resealed': D('With `on`: slots sealed again under the key.', SA),
+    'created': D('With `on`: slots started empty under the key.', SA),
 }, ['status', 'identityId', 'keyId'])
 
 # -- webhooks, CI -----------------------------------------------------------------------------
