@@ -1,6 +1,6 @@
 # Hosting the web app
 
-The web app is a static export (`forge-web/out`). forge.dashhq.org (mainnet) and testnet-forge.dashhq.org (testnet) are deployed by `.github/workflows/pages.yml` and `pages-testnet.yml` to GitHub Pages. Their DNS points straight at GitHub Pages, with no Cloudflare proxy in front. GitHub Pages sets its own headers, which can't be configured, and redirects plain http to https.
+The web app is a static export (`forge-web/out`). forge.dashhq.org (mainnet) and testnet-forge.dashhq.org (testnet) are built by `.github/workflows/pages.yml` and `pages-testnet.yml`. Each run deploys the same files to GitHub Pages and to Cloudflare Workers static assets ([section 9](#9-cloudflare-workers-static-assets)). The hostname's DNS decides which one serves. GitHub Pages sets its own headers, which can't be configured, and redirects plain http to https.
 
 ## What is served today
 
@@ -160,39 +160,37 @@ dig +short CAA forge.dashhq.org
 
 Expect your records and Cloudflare's. Then confirm Universal SSL still shows **Active** under SSL/TLS → Edge Certificates.
 
-### 9. Deep links answer 200
+### 9. Cloudflare Workers static assets
 
-**Not active today.** This is an owner-run step: it needs the Cloudflare proxy in front of the site, and nothing in this repository deploys it.
+The Workers `forge-web-mainnet` and `forge-web-testnet` serve the export as static assets, with no Worker code ([`infra/workers-site/`](../infra/workers-site/wrangler.jsonc)). `pages.yml` and `pages-testnet.yml` deploy them after the Pages deploy, with [`deploy.sh`](../infra/workers-site/deploy.sh), so the Pages attestation that `dg verify-app` checks covers both hosts. Each deploy carries the previous builds' chunks too (the Pages artifact for mainnet, the site repository's `gh-pages` tree for testnet), less any file over 25 MiB, the most a Workers asset may be. The deploy step is skipped while the environment (`github-pages`, `testnet-site`) has no `CLOUDFLARE_API_TOKEN` secret or the repository has no `CLOUDFLARE_ACCOUNT_ID` variable. The token needs **Account → Workers Scripts → Edit** and nothing else.
 
-GitHub Pages answers every path it has no file for with the build's `404.html` and status 404. A repo's short URL (`/alice/project`, `/alice/project/issues/7`) is such a path. The page's shim opens the app, so people don't notice, but `curl` and link unfurlers get a 404 (`curl -s -o /dev/null -w '%{http_code}' https://forge.dashhq.org/<owner>/<repo>` prints `404`, 2026-11-27). Pages has no setting for rewrites or status codes.
+How it answers:
 
-The Worker [`infra/pages-deep-links/worker.js`](../infra/pages-deep-links/worker.js) passes every response through unchanged, except a 404 for a path the 404.html shim expands (a short repo URL, or `/github.com/<owner>/<repo>`). It sends that one with status 200, with the same body and headers. It is generated from the shim's source (`forge-web/lib/deep-link-worker.ts`; a unit test fails when the committed file differs). Any other missing path keeps its 404.
+- **Every unknown path gets `index.html` with status 200** (`not_found_handling = "single-page-application"`). A repo's short URL (`/alice/project/issues/7`) answers 200, so link unfurlers show the site's card. The home page's inline shim (`landingShimScript` in `forge-web/lib/short-url.ts`) rewrites a short URL to its canonical route, as `404.html`'s shim does on GitHub Pages, and sends any other unknown path to `/404/`. The page keeps its `noindex` and generic title, so previews don't name the repo; `forge-gateway`'s `/og/` links do that ([Share links](hosting/forge-gateway.md#share-links-preview-cards)).
+- **`/explore` redirects to `/explore/`, and `/index.html` to `/`** (`html_handling = "auto-trailing-slash"`, HTTP 307). `dg verify-app` follows the redirects.
+- **The Platform SDK's wasm is served in parts.** It is larger than 25 MiB, so every build except dash.site's splits it into `wasm_sdk_bg.<hash>.<i>.wasm` parts of at most 20 MiB (`forge-web/scripts/split-wasm.mjs`, `wasm-parts.cjs`), which the app downloads one after another as one stream (`lib/sdk/wasm-fetch.ts`). They are served as `application/wasm`, compressed.
+- **Headers:** `_headers` adds `Cache-Control: public, max-age=31536000, immutable` to `/_next/static/*` (section 1). Everything else gets Workers' default `public, max-age=0, must-revalidate`, with an ETag.
 
-What changes with it: such a URL answers 200 with the same page, so unfurlers show the site's generic card instead of nothing. What doesn't: the page keeps its `noindex` and generic title, so search engines still don't index repo pages, and previews don't name the repo. `forge-gateway`'s `/og/` links do that ([Share links](hosting/forge-gateway.md#share-links-preview-cards)).
+**Zone features must not touch the pages.** Behind a Workers custom domain the hostname is proxied, so the zone's HTML rewriting reaches every page. Web Analytics' automatic setup injected its beacon into all 85 pages on a test hostname (2026-11-30), and `dg verify-app` failed. For both hostnames, set Web Analytics to inject nothing: Web Analytics → the site `dashhq.org` → **Manage site** → **Advanced options** → **Add rule**: hostname, path `*`, **Exclude**. The mainnet build carries its own beacon (section 6), so the numbers keep coming. Rocket Loader, Email Address Obfuscation and Server Side Excludes must also stay off for them; a Configuration Rule for the two hostnames can turn each one off without changing the zone. A `Cache-Control: no-transform` header would also stop the injection, but Cloudflare then compresses nothing, including the wasm.
 
-**Set it up:**
-
-1. Workers & Pages → **Create** → **Create Worker**, paste `worker.js`, deploy.
-2. The Worker → Settings → **Domains & Routes** → **Add** → **Route**: `forge.dashhq.org/*`, zone `dashhq.org`, failure mode **Fail open (proceed)**, so a Worker over its request limit leaves the site served straight from Pages.
-3. Add routes with **no Worker** for the paths that never need it: `forge.dashhq.org/_next/*` and `forge.dashhq.org/icons/*`. That keeps the build's chunks and wasm off the Worker's request count.
-4. For testnet-forge.dashhq.org, once that host is proxied, add the same routes for it. The same file serves both, because it reads only the path.
-5. When `worker.js` changes in this repository, paste the new version. The live Worker doesn't follow the repository on its own.
-
-Running locally with `wrangler dev` (workerd) in front of the live forge.dashhq.org (2026-11-27), it returned:
-
-- 200 for `/forge/dash-forge` and `/forge/dash-forge/issues`, with the same decoded body the site sends today;
-- 404 for `/nope/x/y/z` and for a missing `/_next/static/` file;
-- the site's own 200 for `/` and `/explore/`.
-
-The rules in the sections above were not part of that run.
-
-**Check it** once it is live:
+**Attach a hostname** (once per hostname, after its Worker has been deployed and checked):
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' https://forge.dashhq.org/forge/dash-forge   # expect 200
-curl -s -o /dev/null -w '%{http_code}\n' https://forge.dashhq.org/nope/x/y/z         # expect 404
-curl -sD- -o /dev/null https://forge.dashhq.org/forge/dash-forge | grep -i -E 'strict-transport|x-frame|content-security'   # section 7's headers
+curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/domains" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"hostname":"testnet-forge.dashhq.org","service":"forge-web-testnet","zone_id":"'$ZONE'","environment":"production","override_existing_dns_record":true}'
+```
+
+This replaces the hostname's CNAME to `pastapastapasta.github.io` with Cloudflare's proxied record, which answers A and AAAA. Deploys never touch it: `wrangler.jsonc` lists no routes. **Roll back** by deleting the custom domain (`DELETE …/workers/domains/<id>`) and adding back the DNS-only CNAME `pastapastapasta.github.io`. GitHub Pages serves again while its deploys keep running; it may take a while to reissue its certificate.
+
+**Check it:**
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://forge.dashhq.org/forge/dash-forge   # 200
+curl -s -H 'Accept: text/html' -A 'Mozilla/5.0' https://forge.dashhq.org/ | grep -o -i '<script[^>]*static\.cloudflareinsights\.com' | wc -l   # the build's own: 1 on mainnet, 0 on testnet
+curl -s https://forge.dashhq.org/forge-manifest.json | jq -r .commit
 dg verify-app https://forge.dashhq.org
+dg verify-app https://testnet-forge.dashhq.org --signer-workflow PastaPastaPasta/dash-forge/.github/workflows/pages-testnet.yml
 ```
 
 ## How a deploy runs

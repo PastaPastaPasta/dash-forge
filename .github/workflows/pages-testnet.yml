@@ -239,6 +239,25 @@ jobs:
           git commit -q -m "deploy ${SHA}"
           git push -q origin gh-pages
           du -sh --exclude=.git .
+      # The same tree (this build and the two before it) goes to Cloudflare Workers static assets,
+      # which serves testnet-forge.dashhq.org once its custom domain is attached
+      # (docs/hosting.md, "Cloudflare Workers"). Skipped while the testnet-site environment has no
+      # CLOUDFLARE_API_TOKEN or the repository no CLOUDFLARE_ACCOUNT_ID variable.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: repo
+          sparse-checkout: infra/workers-site
+          persist-credentials: false
+      - name: Deploy to Cloudflare Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice title=Workers deploy skipped::no CLOUDFLARE_API_TOKEN secret or CLOUDFLARE_ACCOUNT_ID variable"
+            exit 0
+          fi
+          repo/infra/workers-site/deploy.sh dest testnet
       # The deploy is done only when the site serves this build's manifest: the whole file, so a
       # redeploy of the same commit waits too. The site repository's Pages build runs first, then
       # the CDN caches for up to 10 minutes.

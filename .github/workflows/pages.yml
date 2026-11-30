@@ -345,6 +345,31 @@ jobs:
           path: built
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+      # The same site (this build and the previous builds' chunks) goes to Cloudflare Workers
+      # static assets, which serves forge.dashhq.org once its custom domain is attached
+      # (docs/hosting.md, "Cloudflare Workers"). Skipped while the github-pages environment has no
+      # CLOUDFLARE_API_TOKEN or the repository no CLOUDFLARE_ACCOUNT_ID variable.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: github-pages
+          path: pages-artifact
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: repo
+          sparse-checkout: infra/workers-site
+          persist-credentials: false
+      - name: Deploy to Cloudflare Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice title=Workers deploy skipped::no CLOUDFLARE_API_TOKEN secret or CLOUDFLARE_ACCOUNT_ID variable"
+            exit 0
+          fi
+          mkdir site
+          tar -xf pages-artifact/artifact.tar -C site
+          repo/infra/workers-site/deploy.sh site mainnet
       # The deploy is done only when the site serves this build's manifest: the whole file, so a
       # redeploy of the same commit (a pause notice, a network flip) waits too. Pages' CDN caches
       # for up to 10 minutes.

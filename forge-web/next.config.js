@@ -159,6 +159,7 @@ const fs = require('node:fs');
 const pkgDir = (name) => fs.realpathSync(path.join(__dirname, 'node_modules', name));
 const evoSdkDist = path.join(pkgDir('@dashevo/evo-sdk'), 'dist');
 const WASM_FILE = path.join(pkgDir('@dashevo/wasm-sdk'), 'dist', 'raw', 'wasm_sdk_bg.wasm');
+const { wasmParts } = require('./scripts/wasm-parts.cjs');
 // The shim runs evo-sdk's JS over wasm-sdk's glue and wasm, taken from forge-web's own
 // @dashevo/wasm-sdk. That must be the copy evo-sdk itself resolves (whatever range or peer
 // dependency it declares): a mismatch compiles and then fails at runtime, so fail the build.
@@ -198,6 +199,8 @@ const nextConfig = {
   env: {
     // The wasm's size, so the download can show a percentage whatever the host's encoding.
     FORGE_WASM_SDK_BYTES: String(fs.statSync(WASM_FILE).size),
+    // How many parts scripts/split-wasm.mjs splits it into (scripts/wasm-parts.cjs).
+    FORGE_WASM_SDK_PARTS: String(wasmParts(fs.statSync(WASM_FILE).size)),
     // The OpenPGP.js version the app contains (app/licenses/page.tsx).
     FORGE_OPENPGP_VERSION: openpgpVersion,
     // The build's commit ('' unless the build was told): the /mirror wizard pins the Mirror Action

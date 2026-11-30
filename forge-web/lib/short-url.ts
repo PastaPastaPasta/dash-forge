@@ -388,6 +388,20 @@ export function shortUrlShimScript(base: string = BASE_PATH): string {
 }
 
 /**
+ * The inline script for `index.html`. A host that answers every unknown path with `index.html`
+ * and status 200 (Cloudflare Workers static assets with single-page-application fallback, which
+ * serves forge.dashhq.org) sends short URLs here instead of to `404.html`: this rewrites them as
+ * the 404 shim does, and sends any other unknown path to `/404/`. The home page itself, and an
+ * IPFS gateway's `/ipfs/<cid>/` or `/ipns/<name>/` root, are left alone.
+ */
+export function landingShimScript(base: string = BASE_PATH): string {
+  const b = JSON.stringify(base)
+  return `(function(){var b=${b},p=location.pathname;if(p===b||p===b+'/'||p===b+'/index.html'||/^\\/ip[fn]s\\/[^/]+\\/?(index\\.html)?$/.test(p))return;${shortUrlShimScript(
+    base,
+  )}if(!document.documentElement.hasAttribute('data-short-url'))location.replace(b+'/404/');})();`
+}
+
+/**
  * {@link SHORT_URL_EXPAND_SOURCE} in TypeScript, for the app itself: the address bar keeps a short
  * URL, so the router can hand one back after Back or Forward (`hooks/use-route.ts`). The page's
  * CSP refuses `eval`, so the shim's string cannot run here; the tests run both over the same
