@@ -247,6 +247,9 @@ const nextConfig = {
       define.definitions['process.env.NEXT_PUBLIC_BASE_PATH'] = RUNTIME_BASE_PATH;
     }
     config.resolve.alias = {
+      // Links prefetch on intent, not on sight (components/intent-link.tsx). First: webpack takes
+      // the first alias that matches, and Next's own `next` alias matches `next/link` too.
+      'next/link$': path.resolve(__dirname, 'components/intent-link.tsx'),
       ...config.resolve.alias,
       '@dashevo/evo-sdk$': path.join(evoSdkDist, 'sdk.js'),
     };
