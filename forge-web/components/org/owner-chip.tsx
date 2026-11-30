@@ -58,7 +58,7 @@ export function useOwnerKind(ownerId: string): OwnerKindView {
     connected: false,
     isOrg: text !== null,
     name: k?.kind === 'org' || k?.kind === 'multisig' ? k.name : null,
-    forgeMade: k === null ? null : k.kind === 'org' && k.forgeMade,
+    forgeMade: k === null ? null : k.kind === 'org' ? k.forgeMade : false,
   }
 }
 

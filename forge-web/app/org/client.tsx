@@ -47,17 +47,31 @@ function OrgRoute(): JSX.Element {
 }
 
 function OrgHub({ invite }: { invite: string }): JSX.Element {
-  const { identity } = useAuth()
+  const { identity, locked, resuming } = useAuth()
   const records = useOrgRecords()
   const router = useRouter()
+  const list =
+    records.length > 0 ? (
+      <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="org-list">
+        {records.map((r) => (
+          <OrgRow key={r.orgId} record={r} />
+        ))}
+      </ul>
+    ) : null
   if (identity === null) {
+    const what = invite !== '' ? 'connect the organization you were invited to' : locked ? 'make an organization' : 'make an organization or open yours'
     return (
       <div className="mx-auto max-w-3xl space-y-4">
         <h1 className="text-xl">Organizations</h1>
-        <div className="space-y-3" data-testid="org-signed-out">
-          <p className="text-dense">Sign in to make an organization or open yours.</p>
-          <SignInButton />
-        </div>
+        {locked ? list : null}
+        {resuming ? null : (
+          <div className="space-y-3" data-testid="org-signed-out">
+            <p className="text-dense">
+              {locked ? 'Unlock' : 'Sign in'} to {what}.
+            </p>
+            <SignInButton />
+          </div>
+        )}
       </div>
     )
   }
@@ -65,13 +79,7 @@ function OrgHub({ invite }: { invite: string }): JSX.Element {
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-xl">Organizations</h1>
-      {records.length > 0 ? (
-        <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="org-list">
-          {records.map((r) => (
-            <OrgRow key={r.orgId} record={r} />
-          ))}
-        </ul>
-      ) : null}
+      {list}
       {records.length === 0 || invite !== '' ? (
         create
       ) : (

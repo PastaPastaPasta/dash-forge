@@ -65,6 +65,22 @@ it('/org signed out: one line and Sign in, which opens the sign-in sheet; no New
   expect(useUiStore.getState().loginOpen).toBe(true)
 })
 
+it('/org while the session resumes shows no Sign in line; locked says Unlock; an invite says what signing in is for', () => {
+  page.params = new URLSearchParams()
+  page.auth = { ...SIGNED_OUT, resuming: true }
+  act(() => root.render(<OrgClient />))
+  expect($('org-signed-out')).toBeNull()
+
+  page.auth = { ...SIGNED_OUT, locked: true }
+  act(() => root.render(<OrgClient key="locked" />))
+  expect($('org-signed-out')!.textContent).toBe('Unlock to make an organization. Unlock')
+
+  page.auth = SIGNED_OUT
+  page.params = new URLSearchParams({ invite: 'https://multisig.dashhq.org/#x' })
+  act(() => root.render(<OrgClient key="invite" />))
+  expect($('org-signed-out')!.textContent).toContain('Sign in to connect the organization you were invited to.')
+})
+
 it('/org signed in: the New organization form, connect collapsed', () => {
   page.auth = { ...SIGNED_OUT, identity: 'A'.repeat(43), signer: { identityId: 'A'.repeat(43) } }
   page.params = new URLSearchParams()

@@ -63,32 +63,34 @@ export function allBlsAuthKeys(keys: readonly Pick<WasmKey, 'purposeNumber' | 'd
 }
 
 /**
- * Who owns a repository, as a visitor reads it. An organization's `name` is its profile's display
- * name; `forgeMade` says Forge made it (its roster's room is its own id, or it has no roster yet),
- * so its members never connect it with a multisig.dashhq.org invite.
+ * Who owns a repository. An organization's `name` is its profile's display name; `forgeMade` says
+ * Forge made it (its roster's room is its own id, or it has no roster yet), so its members never
+ * connect it with a multisig.dashhq.org invite (null when its roster could not be read).
  */
 export type OwnerKind =
   | { readonly kind: 'person' }
-  | { readonly kind: 'org'; readonly threshold: number; readonly size: number; readonly name: string | null; readonly forgeMade: boolean }
+  | { readonly kind: 'org'; readonly threshold: number; readonly size: number; readonly name: string | null; readonly forgeMade: boolean | null }
   | { readonly kind: 'multisig'; readonly name: string | null }
 
 export async function detectOwnerKind(sdk: EvoSDK, forge: ForgeIds, identityId: string, network: string): Promise<OwnerKind> {
   const identity = await authSdk(sdk).identities.fetch(identityId)
   if (identity === undefined || !allBlsAuthKeys(identity.publicKeys)) return { kind: 'person' }
-  const profile = await readProfile(sdk, forge, identityId).catch(() => null)
+  const [profile, forgeMade] = await Promise.all([readProfile(sdk, forge, identityId).catch(() => null), forgeMadeOrg(sdk, forge, identityId)])
   const name = profile?.fields.displayName?.trim() || null
   for (const link of profile?.fields.links ?? []) {
     const declared = parseDeclaredOrg(link, network)
-    if (declared) return { kind: 'org', ...declared, name, forgeMade: await forgeMadeOrg(sdk, forge, identityId) }
+    if (declared) return { kind: 'org', ...declared, name, forgeMade }
   }
   return { kind: 'multisig', name }
 }
 
-async function forgeMadeOrg(sdk: EvoSDK, forge: ForgeIds, orgId: string): Promise<boolean> {
+async function forgeMadeOrg(sdk: EvoSDK, forge: ForgeIds, orgId: string): Promise<boolean | null> {
   const contract = orgContractOf(forge)
   if (contract === null) return false
-  const roster = await platformOrgPort(sdk, contract)
-    .orgDoc(orgId)
-    .catch(() => null)
-  return roster === null || roster.fields.room === orgId
+  try {
+    const roster = await platformOrgPort(sdk, contract).orgDoc(orgId)
+    return roster === null || roster.fields.room === orgId
+  } catch {
+    return null
+  }
 }
