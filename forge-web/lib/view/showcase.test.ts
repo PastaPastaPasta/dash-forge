@@ -186,6 +186,18 @@ describe('recentFeed: read on while a flood leaves the feed short', () => {
     expect(landingRecent(r.repos, { pushesKnown: true, showAll: false }).shown.length).toBeGreaterThanOrEqual(12)
   })
 
+  it('hands each page but the last to onPage as it lands, the rows read so far', async () => {
+    const flood = Array.from({ length: 24 }, (_, i) => row(`f${i}`, 'spammer'))
+    feedPages = [
+      { repos: flood, next: { at: 9, seen: [] } },
+      { repos: Array.from({ length: 24 }, (_, i) => row(`r${i}`, `o${i}`)), next: { at: 5, seen: [] } },
+    ]
+    const seen: number[] = []
+    const r = await recentFeed({} as EvoSDK, { network: 'devnet', onPage: (soFar) => seen.push(soFar.repos.length) })
+    expect(seen).toEqual([24])
+    expect(r.repos).toHaveLength(48)
+  })
+
   it('stops at three pages, and at the end of the list', async () => {
     const flood = (n: number) => Array.from({ length: 24 }, (_, i) => row(`f${n}-${i}`, 'spammer'))
     feedPages = [1, 2, 3, 4].map((n) => ({ repos: flood(n), next: { at: n, seen: [] } }))

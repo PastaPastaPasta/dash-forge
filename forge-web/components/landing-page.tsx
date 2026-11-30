@@ -26,7 +26,7 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { useQuorumCheck } from '@/hooks/use-quorum-check'
 import { deriveConnectionTrust, type DiscoveredRepo } from '@/lib/view'
-import { RECENT_PER_OWNER, dropTestFixtures, landingRecent, listShowcaseRepos, recentFeed, showcaseFor } from '@/lib/view/showcase'
+import { RECENT_PER_OWNER, dropTestFixtures, landingRecent, listShowcaseRepos, recentFeed, showcaseFor, type RecentFeed } from '@/lib/view/showcase'
 import { creditsToDash, typicalIssueCredits } from '@/lib/sdk'
 import { PushCostShort } from '@/components/ui/push-cost-text'
 import { TestCreditsBadge, isTestNetwork } from '@/components/ui/test-credits'
@@ -41,12 +41,6 @@ export function LandingPage(): JSX.Element {
   const quorum = useQuorumCheck(network, connection === 'trusted')
   const proofs = deriveConnectionTrust(network, connection, quorum)
   const deployed = isForgeDeployed()
-  // The page, not just its repos: whether its push lookup was complete decides what "pushed" can mean.
-  const feedPage = useAsync(
-    () => recentFeed(sdk!, { network, limit: 24 }),
-    [ready, network],
-    { enabled: deployed && ready && sdk !== null },
-  )
   const featured = showcaseFor(ACTIVE_NETWORK.key).length > 0
   const showcase = useAsync(
     () => listShowcaseRepos(sdk!, network, ACTIVE_NETWORK.key),
@@ -56,20 +50,36 @@ export function LandingPage(): JSX.Element {
   // The recent feed without the featured repos (they are shown above it), once the featured read
   // has settled, so a featured card never shows in the feed and then leaves it.
   const shown = new Set((showcase.data ?? []).map((r) => r.key))
-  const feed = { ...feedPage, data: feedPage.data?.repos ?? null }
-  // A page whose push lookup was cut short or refused cannot tell "not pushed" from "not read".
-  const pushesKnown = feedPage.data !== null && feedPage.data.pushesComplete && !feedPage.data.fallback
   // Only described, pushed repos unless the visitor asks for all of them (CJ-1), and at most two
   // per owner either way (ABU-V-03): one identity creating repos in bulk must not own the front page.
   const [showAll, setShowAll] = useState(false)
-  const settledFeed = featured && showcase.loading ? null : feed.data
-  const listed = settledFeed === null ? null : landingRecent(settledFeed, { exclude: shown, pushesKnown, showAll })
+  // A page whose push lookup was cut short or refused cannot tell "not pushed" from "not read".
+  const listOf = (page: RecentFeed) => landingRecent(page.repos, { exclude: shown, pushesKnown: page.pushesComplete && !page.fallback, showAll })
+  // The page, not just its repos: whether its push lookup was complete decides what "pushed" can mean.
+  // The feed may read several pages, one after another: once a page leaves cards to show, they are
+  // shown while the rest are read (the spinner stays, the "more" notes wait for the last page).
+  const [partialFeed, setPartialFeed] = useState<RecentFeed | null>(null)
+  const feedRun = useAsync(
+    (signal) => {
+      setPartialFeed(null)
+      return recentFeed(sdk!, { network, limit: 24, onPage: (soFar) => signal.aborted || setPartialFeed(soFar) })
+    },
+    [ready, network],
+    { enabled: deployed && ready && sdk !== null },
+  )
+  const showcaseSettled = !(featured && showcase.loading)
+  const partialShown = feedRun.loading && feedRun.data === null && partialFeed !== null && showcaseSettled && listOf(partialFeed).shown.length > 0
+  const feedPage = partialShown ? { ...feedRun, data: partialFeed } : feedRun
+  const feedSettled = !partialShown
+  const feed = { ...feedPage, data: feedPage.data?.repos ?? null }
+  const settledFeed = showcaseSettled && feedPage.data !== null ? feedPage.data : null
+  const listed = settledFeed === null ? null : listOf(settledFeed)
   const recent = listed?.shown ?? null
   const hidden = listed?.notCurated ?? 0
   const capped = listed?.capped ?? 0
   // The rows the feed can show at all: the test fixtures never are (landingRecent).
   const realRows = feed.data === null ? null : dropTestFixtures(feed.data)
-  const feedNotFeatured = settledFeed === null ? null : dropTestFixtures(settledFeed).filter((r) => !shown.has(r.key))
+  const feedNotFeatured = settledFeed === null ? null : dropTestFixtures(settledFeed.repos).filter((r) => !shown.has(r.key))
   const faucet = faucetUrl()
   const testNetwork = isTestNetwork()
 
@@ -157,12 +167,12 @@ export function LandingPage(): JSX.Element {
             ) : (
               <RepoGrid repos={recent} />
             )}
-            {hidden > 0 ? (
+            {feedSettled && hidden > 0 ? (
               <Button variant="ghost" size="sm" className="mt-3" onClick={() => setShowAll(true)} data-testid="show-all-recent">
                 Show all recent repos ({hidden} more)
               </Button>
             ) : null}
-            {capped > 0 ? (
+            {feedSettled && capped > 0 ? (
               <p className="mt-3 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="recent-owner-cap">
                 At most {RECENT_PER_OWNER} repos per owner are shown here.{' '}
                 <Link href="/explore/" className="hit-area underline">

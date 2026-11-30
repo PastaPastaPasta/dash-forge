@@ -129,10 +129,17 @@ const LANDING_MAX_PAGES = 10
  * nothing but test fixtures, and {@link LANDING_MAX_PAGES} in all. One page, when it already fills
  * the feed. Hidden repos are already gone (`recentReposPage`).
  */
+export interface RecentFeed {
+  readonly repos: DiscoveredRepo[]
+  readonly pushesComplete: boolean
+  readonly fallback: boolean
+  readonly more: boolean
+}
+
 export async function recentFeed(
   sdk: EvoSDK,
-  opts: { network: Network; limit?: number },
-): Promise<{ repos: DiscoveredRepo[]; pushesComplete: boolean; fallback: boolean; more: boolean }> {
+  opts: { network: Network; limit?: number; onPage?: (soFar: RecentFeed) => void },
+): Promise<RecentFeed> {
   const repos: DiscoveredRepo[] = []
   let pushesComplete = true
   let fallback = false
@@ -145,6 +152,7 @@ export async function recentFeed(
     fallback ||= page.fallback
     after = page.next
     if (page.next === null || landingRecent(repos, { pushesKnown: pushesComplete && !fallback, showAll: false }).shown.length >= LANDING_TARGET) break
+    opts.onPage?.({ repos: [...repos], pushesComplete, fallback, more: true })
   }
   // `more`: older repos follow, so an empty result (every row read was hidden on this site) is not
   // an empty network.
