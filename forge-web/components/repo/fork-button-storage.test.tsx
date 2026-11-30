@@ -127,3 +127,13 @@ describe('a fork and storage', () => {
     expect(Number(host.querySelector('[data-testid="cost"]')?.textContent)).toBeGreaterThan(byRef)
   })
 })
+
+describe('the Fork button', () => {
+  it('is the main action for a visitor, and an outline button for one of the repo’s members', async () => {
+    await act(async () => root.render(<ForkButton parent={parent} defaults={{ defaultBranch: 'main', description: '' }} />))
+    expect(button('Fork').className).toContain('bg-forge-700')
+    await act(async () => root.render(<ForkButton parent={parent} defaults={{ defaultBranch: 'main', description: '' }} primary={false} />))
+    expect(button('Fork').className).not.toContain('bg-forge-700')
+    expect(button('Fork').className).toContain('border-anvil-300')
+  })
+})
