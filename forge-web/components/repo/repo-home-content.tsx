@@ -318,13 +318,13 @@ function useCanConfigureStorage(home: RepoHome): boolean {
   return identity !== null && (identity === home.repo.ownerId || role === 'maintainer' || role === 'writer')
 }
 
-/** Copying a `dg auth login` here tells the new-key alert a dg key may follow (TS-07). */
-const expectDgKey = (): void => expectCliKey(ACTIVE_NETWORK.network)
-
 function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddress; branch: string }): JSX.Element {
   const cmd = repoCommands(addr.owner, addr.name)
   const configured = home.backend.kind !== 'platform' || home.backend.uris.length > 0
   const canConfigure = useCanConfigureStorage(home)
+  const { identity } = useAuth()
+  // Copying a `dg auth login` here tells the new-key alert that a dg key may follow (TS-07).
+  const expectDgKey = (): void => expectCliKey(ACTIVE_NETWORK.network, identity)
   const branchName = shellWord(branch.replace(/^refs\/heads\//, ''))
   const repoName = home.repo.name || addr.name
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'

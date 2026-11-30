@@ -22,7 +22,7 @@ export function CopyRow({ text, display, label, className, onCopied }: { text: s
   }
   return (
     <div
-      onCopy={onCopied}
+      onCopy={() => onCopied?.()}
       className={cn(
         'mb-1.5 flex items-center gap-2 rounded-md border border-anvil-200 bg-anvil-50 px-2 py-1.5 dark:border-anvil-800 dark:bg-anvil-950',
         className,

@@ -37,7 +37,7 @@ describe('the new-key alert', () => {
     expect(q('[data-testid="new-key-alert"]')).toBeNull()
     const notice = q('[data-testid="new-key-notice"]')!
     expect(notice.getAttribute('role')).toBe('status')
-    expect(notice.textContent).toContain('Key #6 was added to your identity: your dg auth login? It can act as you on Forge until it expires.')
+    expect(notice.textContent).toContain('Key #6 was added to your identity: your dg auth login? It can act as you on Forge until it expires or is disabled.')
     expect(q('[data-testid="new-key-review"]')!.getAttribute('href')).toBe('/settings/keys/#disable')
     act(() => q('[data-testid="new-key-mine"]')!.click())
     expect(auth.acknowledge).toHaveBeenCalledOnce()

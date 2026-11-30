@@ -6,11 +6,12 @@
  * can add keys, so a key nobody here expected is the first sign of a leak. "It was me" stops the
  * alert for these keys; Review opens Devices & keys, where any of them can be disabled.
  *
- * One exception reads calmer: the user copied a `dg auth login` command on this device in the
- * last day, and exactly one key appeared, shaped like a dg sign-in key (`isForgeSignInKey`).
- * That is almost surely their own dg, and an attacker cannot see or cause the copy. The bar
- * then asks "your dg sign-in?" and says what the key can do; Review stays first. Anything
- * else (a master key, two keys, another shape, no copy here) keeps the alarm.
+ * One exception reads calmer (`markExpected`): the signed-in identity copied a `dg auth login`
+ * command on this device in the last 6 hours, and exactly one key appeared, shaped like a dg
+ * sign-in key (`isForgeSignInKey`). That is almost surely their own dg: an attacker cannot see
+ * when the copy happens. The bar then asks "your dg sign-in?" and says what the key can do;
+ * Review stays first. Anything else (a master key, two keys, another shape, no copy here, a key
+ * other than the one first matched) keeps the alarm.
  */
 
 import Link from 'next/link'
@@ -56,8 +57,8 @@ function ExpectedKeyNotice({ keyId, onSeen }: { keyId: number; onSeen: () => voi
       <div className="mx-auto flex max-w-[1280px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-dense sm:px-6">
         <KeyRound className="h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
         <p className="min-w-0 flex-1 text-anvil-700 dark:text-anvil-200">
-          Key #{keyId} was added to your identity: your <span className="font-mono">dg auth login</span>? It can act as you on Forge until it expires. If you
-          didn&apos;t just sign in with dg, disable it.
+          Key #{keyId} was added to your identity: your <span className="font-mono">dg auth login</span>? It can act as you on Forge until it expires or is
+          disabled. If you didn&apos;t just sign in with dg or in another browser, disable it.
         </p>
         <div className="flex items-center gap-1">
           <Link href="/settings/keys/#disable" className={buttonClass({ size: 'sm', variant: 'outline' })} data-testid="new-key-review">

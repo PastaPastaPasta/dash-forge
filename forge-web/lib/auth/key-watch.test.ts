@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { acknowledgeKeys, checkKeys, clearCliKeyExpected, cliKeyExpected, expectCliKey, forgetKeySnapshot, isForgeSignInKey, keyKind, markExpected, newKeysSince, type SignInKeyShape, type WatchedKey } from './key-watch'
+import { acknowledgeKeys, checkKeys, clearCliKeyExpected, expectCliKey, forgetKeySnapshot, isForgeSignInKey, keyKind, markExpected, newKeysSince, type SignInKeyShape, type WatchedKey } from './key-watch'
 
 const k = (keyId: number, o: Partial<WatchedKey> = {}): WatchedKey => ({ keyId, purpose: 0, level: 2, disabled: false, ...o })
 
@@ -75,21 +75,29 @@ describe('a dg sign-in this device expected', () => {
     expect(isForgeSignInKey(shape(), undefined, NOW)).toBe(false)
   })
 
-  it('is expected for a day after a dg auth login was copied here, per network, until cleared', () => {
-    expect(cliKeyExpected('testnet', NOW)).toBe(false)
-    expectCliKey('testnet', NOW)
-    expect(cliKeyExpected('testnet', NOW + DAY - 1)).toBe(true)
-    expect(cliKeyExpected('testnet', NOW + DAY)).toBe(false)
-    expect(cliKeyExpected('mainnet', NOW)).toBe(false)
+  it('marks a lone sign-in-shaped key within 6 hours of a copy by this identity, and then only that key', () => {
+    const H = 60 * 60 * 1000
+    const shapes = new Map([[6, true], [7, false], [9, true]])
+    expect(markExpected('testnet', 'me', [k(6)], shapes, NOW)).toEqual([k(6)])
+    expectCliKey('testnet', 'me', NOW)
+    expect(markExpected('testnet', 'other', [k(6)], shapes, NOW + H)).toEqual([k(6)])
+    expect(markExpected('mainnet', 'me', [k(6)], shapes, NOW + H)).toEqual([k(6)])
+    expect(markExpected('testnet', 'me', [k(7)], shapes, NOW + H)).toEqual([k(7)])
+    expect(markExpected('testnet', 'me', [k(6), k(9)], shapes, NOW + H)).toEqual([k(6), k(9)])
+    expect(markExpected('testnet', 'me', [k(6)], shapes, NOW + 6 * H)).toEqual([k(6)])
+    expect(markExpected('testnet', 'me', [k(6)], shapes, NOW + H)).toEqual([k(6, { expected: true })])
+    // Bound to key 6 now: a reload keeps it calm, another key is not.
+    expect(markExpected('testnet', 'me', [k(6)], shapes, NOW + 2 * H)).toEqual([k(6, { expected: true })])
+    expect(markExpected('testnet', 'me', [k(9)], shapes, NOW + 2 * H)).toEqual([k(9)])
     clearCliKeyExpected('testnet')
-    expect(cliKeyExpected('testnet', NOW)).toBe(false)
+    expect(markExpected('testnet', 'me', [k(6)], shapes, NOW + 2 * H)).toEqual([k(6)])
   })
 
-  it('marks only a lone new key of the right shape, and only when one was expected', () => {
-    const shapes = new Map([[6, true], [7, false]])
-    expect(markExpected([k(6)], shapes, true)).toEqual([k(6, { expected: true })])
-    expect(markExpected([k(6)], shapes, false)).toEqual([k(6)])
-    expect(markExpected([k(7)], shapes, true)).toEqual([k(7)])
-    expect(markExpected([k(6), k(8)], new Map([[6, true], [8, true]]), true)).toEqual([k(6), k(8)])
+  it('takes a copy made while signed out for whoever signs in, and refuses a mark from the future', () => {
+    const shapes = new Map([[6, true]])
+    expectCliKey('testnet', null, NOW)
+    expect(markExpected('testnet', 'anyone', [k(6)], shapes, NOW + 1)).toEqual([k(6, { expected: true })])
+    expectCliKey('testnet', 'me', NOW + 1000)
+    expect(markExpected('testnet', 'me', [k(6)], shapes, NOW)).toEqual([k(6)])
   })
 })

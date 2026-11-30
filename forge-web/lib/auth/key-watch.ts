@@ -54,29 +54,45 @@ export function isForgeSignInKey(k: SignInKeyShape, forgeGroup: string | undefin
 }
 
 /** How long a copied `dg auth login` command makes this device expect a new key. */
-const EXPECT_CLI_KEY_MS = DAY_MS
+const EXPECT_CLI_KEY_MS = 6 * 60 * 60 * 1000
 const expectKey = (network: Network): string => `forge:expect-cli-key:${network}`
 
-/** The user copied a `dg auth login` command on this device: a dg key may appear soon. */
-export function expectCliKey(network: Network, now = Date.now()): void {
+/**
+ * A copied `dg auth login`: when, the identity signed in here then (null: none), and once a key
+ * has been matched to it, that key's id. A matched mark calms that one key and no other.
+ */
+interface CliKeyMark {
+  readonly at: number
+  readonly identityId: string | null
+  readonly keyId?: number
+}
+
+function readMark(network: Network): CliKeyMark | null {
   try {
-    globalThis.localStorage?.setItem(expectKey(network), String(now))
+    const raw = globalThis.localStorage?.getItem(expectKey(network))
+    if (!raw) return null
+    const m = JSON.parse(raw) as CliKeyMark
+    if (!Number.isFinite(m.at) || (m.identityId !== null && typeof m.identityId !== 'string')) return null
+    return m.keyId === undefined || Number.isInteger(m.keyId) ? m : null
+  } catch {
+    return null
+  }
+}
+
+function writeMark(network: Network, mark: CliKeyMark): void {
+  try {
+    globalThis.localStorage?.setItem(expectKey(network), JSON.stringify(mark))
   } catch {
     /* storage blocked: the alert stays an alarm */
   }
 }
 
-/** Whether a `dg auth login` command was copied here within the last day. */
-export function cliKeyExpected(network: Network, now = Date.now()): boolean {
-  try {
-    const at = Number(globalThis.localStorage?.getItem(expectKey(network)) ?? NaN)
-    return Number.isFinite(at) && at <= now && now - at < EXPECT_CLI_KEY_MS
-  } catch {
-    return false
-  }
+/** The user copied a `dg auth login` command on this device (signed in as `identityId`, if anyone). */
+export function expectCliKey(network: Network, identityId: string | null, now = Date.now()): void {
+  writeMark(network, { at: now, identityId })
 }
 
-/** The expected key arrived and was seen (or the user signed out): expect nothing more. */
+/** Forget the copied command: its key was seen or disabled, or the user signed out. */
 export function clearCliKeyExpected(network: Network): void {
   try {
     globalThis.localStorage?.removeItem(expectKey(network))
@@ -86,12 +102,20 @@ export function clearCliKeyExpected(network: Network): void {
 }
 
 /**
- * Mark the one expected key (see {@link WatchedKey.expected}): exactly one new key, of a sign-in
- * key's shape, after a `dg auth login` was copied here. Two or more new keys are never marked.
+ * Mark the one expected key (see {@link WatchedKey.expected}). It needs a `dg auth login` copied
+ * here in the last 6 hours, by this identity (or while no one was signed in), and exactly one new
+ * key, of a sign-in key's shape. The first key matched is bound to the mark: later, only that key
+ * can be the expected one. Two or more new keys are never marked.
  */
-export function markExpected(added: readonly WatchedKey[], shapes: ReadonlyMap<number, boolean>, expecting: boolean): WatchedKey[] {
-  if (!expecting || added.length !== 1 || shapes.get(added[0]!.keyId) !== true) return [...added]
-  return [{ ...added[0]!, expected: true }]
+export function markExpected(network: Network, identityId: string, added: readonly WatchedKey[], shapes: ReadonlyMap<number, boolean>, now = Date.now()): WatchedKey[] {
+  const mark = readMark(network)
+  const one = added.length === 1 ? added[0]! : null
+  if (mark === null || one === null || shapes.get(one.keyId) !== true) return [...added]
+  if (mark.at > now || now - mark.at >= EXPECT_CLI_KEY_MS) return [...added]
+  if (mark.identityId !== null && mark.identityId !== identityId) return [...added]
+  if (mark.keyId !== undefined && mark.keyId !== one.keyId) return [...added]
+  if (mark.keyId === undefined) writeMark(network, { ...mark, identityId, keyId: one.keyId })
+  return [{ ...one, expected: true }]
 }
 
 /** The ids the device knew when it last looked. */
