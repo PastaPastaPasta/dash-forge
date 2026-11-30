@@ -14,6 +14,8 @@ So browsers revalidate everything after 10 minutes, including files under `/_nex
 
 ## Settings for a Cloudflare proxy in front of forge.dashhq.org
 
+These are for Cloudflare's proxy in front of GitHub Pages. A hostname served by Workers static assets ([section 9](#9-cloudflare-workers-static-assets)) must be left out of the Cache Rule and the Transform Rule in section 1: they would also reach the `index.html` Workers sends with status 200 for a missing file.
+
 ### 1. Cache the hashed build output forever
 
 Every file under `/_next/static/` has a content hash in its name (Next's `[contenthash]`, and `static/wasm/[name].[contenthash:16].wasm`), so a changed file always has a new name.
@@ -173,6 +175,10 @@ How it answers:
 - **Headers:** every file gets Workers' default `Cache-Control: public, max-age=0, must-revalidate`, with an ETag, so a reload revalidates. There is no `_headers` file: a long-lived `immutable` rule for `/_next/static/*` would also reach the fallback above, and a chunk asked for while a deploy is still reaching every Cloudflare location would keep the HTML under its name for a year.
 
 **Zone features must not touch the pages.** Behind a Workers custom domain the hostname is proxied, so the zone's HTML rewriting reaches every page. Web Analytics' automatic setup injected its beacon into all 85 pages on a test hostname (2026-11-30), and `dg verify-app` failed. For both hostnames, set Web Analytics to inject nothing: Web Analytics → the site `dashhq.org` → **Manage site** → **Advanced options** → **Add rule**: hostname, path `*`, **Exclude**. The mainnet build carries its own beacon (section 6), so the numbers keep coming. Rocket Loader, Email Address Obfuscation and Server Side Excludes must also stay off for them; a Configuration Rule for the two hostnames can turn each one off without changing the zone. A `Cache-Control: no-transform` header would also stop the injection, but Cloudflare then compresses nothing, including the wasm.
+
+**Cache and header rules must leave these hostnames out.** Section 1's Cache Rule (Browser TTL of a year) and Transform Rule (`immutable` on status 200) would also reach the `index.html` sent for a missing chunk, and keep it under the chunk's name. Before attaching a hostname, check that no zone rule for `/_next/static/` matches it.
+
+The first deploys warn "Not deployed to Workers" for each kept build's whole wasm; that's expected until those builds age out (see below).
 
 **Attach a hostname** once per hostname, after its Worker has been deployed and checked, and only when the last Workers deploy logged no "Not deployed to Workers" warning. Until then a kept build still uses the whole wasm (from before the split), which a Workers asset cannot be, so tabs on that build could not load the SDK. Two deploys after this change, every kept build uses the parts.
 
