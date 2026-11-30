@@ -9,6 +9,9 @@
  * plain `fetch` (no chunk timeout), counted as it streams in (progress), compiled while it
  * downloads (`compileStreaming`), content-hashed and cacheable, and fetched again by the next
  * call after a failure.
+ *
+ * The file is larger than the 25 MiB a Cloudflare Workers static asset may be, so the build
+ * splits it into parts (`scripts/split-wasm.mjs`); they download one after another as one stream.
  */
 
 import { isClientErrorDownload, isDownloadFailure } from './unreachable'
@@ -25,6 +28,9 @@ const STALL_MS = 60_000
 
 /** The wasm's byte size, recorded by `next.config.js` at build time. */
 const WASM_BYTES = Number(process.env.FORGE_WASM_SDK_BYTES) || 0
+
+/** How many parts the build split the wasm into (`scripts/wasm-parts.cjs`); 1 is the whole file. */
+const WASM_PARTS = Number(process.env.FORGE_WASM_SDK_PARTS) || 1
 
 export interface FetchWasmOptions {
   readonly fetchImpl?: typeof fetch
@@ -51,15 +57,17 @@ async function compileResponse(response: Response): Promise<WebAssembly.Module> 
 }
 
 /**
- * Fetch `url` and compile it as it streams in, reporting each chunk to `onProgress`. Rejects on
- * an HTTP error, a network error, or `stallMs` without a byte.
+ * Fetch `url` (or each part of a split file, in order, as one stream) and compile it as it
+ * streams in, reporting each chunk to `onProgress`. Rejects on an HTTP error, a network error,
+ * or `stallMs` without a byte.
  */
 export async function fetchAndCompile(
-  url: string | URL,
+  url: string | URL | readonly (string | URL)[],
   total: number,
   onProgress?: (p: DownloadProgress) => void,
   { fetchImpl = defaultFetch, stallMs = STALL_MS, compile = compileResponse }: FetchWasmOptions = {},
 ): Promise<WebAssembly.Module> {
+  const parts = Array.isArray(url) ? url : [url as string | URL]
   const controller = new AbortController()
   let stalled = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -72,31 +80,82 @@ export async function fetchAndCompile(
   }
   arm()
   let loaded = 0
-  // Reported before the request, so a server that never answers still shows the download view.
-  onProgress?.({ loaded, total })
-  try {
-    const response = await fetchImpl(url, { signal: controller.signal })
+  // A later part's failure, kept so the rejection names it whatever the compiler reports.
+  let partError: unknown = null
+  const open = async (part: string | URL): Promise<ReadableStream<Uint8Array>> => {
+    const response = await fetchImpl(part, { signal: controller.signal })
     if (!response.ok || response.body === null) {
       throw new Error(`the Platform SDK download failed (HTTP ${response.status})`)
     }
-    const counted = response.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, out) {
-          loaded += chunk.byteLength
-          arm()
-          onProgress?.({ loaded, total })
-          out.enqueue(chunk)
-        },
-      }),
-    )
+    return response.body
+  }
+  // Reported before the request, so a server that never answers still shows the download view.
+  onProgress?.({ loaded, total })
+  try {
+    // The first part is opened here, so an HTTP error rejects before anything is compiled.
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = (await open(parts[0]!)).getReader()
+    let next = 1
+    // Set once the compiler gives up on the stream: no further part is fetched or reported.
+    let cancelled = false
+    const joined = new ReadableStream<Uint8Array>({
+      async pull(out) {
+        try {
+          for (;;) {
+            if (reader === null) {
+              if (next >= parts.length) {
+                out.close()
+                return
+              }
+              const body = await open(parts[next++]!)
+              if (cancelled) {
+                await body.cancel()
+                return
+              }
+              reader = body.getReader()
+            }
+            const { done, value } = await reader.read()
+            if (cancelled) return
+            if (done) {
+              reader = null
+              continue
+            }
+            loaded += value.byteLength
+            arm()
+            onProgress?.({ loaded, total })
+            out.enqueue(value)
+            return
+          }
+        } catch (e) {
+          if (cancelled) return
+          partError = e
+          throw e
+        }
+      },
+      cancel(reason) {
+        cancelled = true
+        controller.abort()
+        return reader?.cancel(reason)
+      },
+    })
     // Set the type here rather than trusting the host: `compileStreaming` needs application/wasm.
-    return await compile(new Response(counted, { headers: { 'content-type': 'application/wasm' } }))
+    return await compile(new Response(joined, { headers: { 'content-type': 'application/wasm' } }))
   } catch (e) {
     if (stalled) throw new Error(`the Platform SDK download stalled (nothing received for ${Math.round(stallMs / 1000)} s)`)
-    throw e
+    throw partError ?? e
   } finally {
     clearTimeout(timer)
+    // Every body is read after a success; after a failure this stops whatever is still downloading.
+    controller.abort()
   }
+}
+
+/**
+ * The URLs of a wasm the build split into `count` parts: `name.0.wasm`, `name.1.wasm`, … As
+ * strings: webpack's asset URL is its own relative-URL object, whose `href` is a path.
+ */
+export function wasmPartUrls(url: URL, count: number): (string | URL)[] {
+  if (count <= 1) return [url]
+  return Array.from({ length: count }, (_, i) => url.href.replace(/\.wasm$/, `.${i}.wasm`))
 }
 
 /** Waits before each automatic retry of a failed download (L-19). */
@@ -108,7 +167,7 @@ export const DOWNLOAD_RETRY_MS: readonly number[] = [1_000, 3_000]
  * usually succeeds at once on a second try. An HTTP 4xx is not transient and is not retried.
  */
 export async function fetchAndCompileWithRetry(
-  url: string | URL,
+  url: string | URL | readonly (string | URL)[],
   total: number,
   onProgress?: (p: DownloadProgress) => void,
   options: FetchWasmOptions & { readonly retryMs?: readonly number[] } = {},
@@ -152,7 +211,7 @@ export function compileWasm(): Promise<WebAssembly.Module> {
     // `new URL` specifier is a URL, so the path is relative, not a package name).
     const url = new URL('../../node_modules/@dashevo/wasm-sdk/dist/raw/wasm_sdk_bg.wasm', import.meta.url)
     // Every failure names the download, so the connect's failure copy says what did not arrive.
-    const run = fetchAndCompileWithRetry(url, WASM_BYTES, (p) => listeners.forEach((l) => l(p))).catch((e: unknown) => {
+    const run = fetchAndCompileWithRetry(wasmPartUrls(url, WASM_PARTS), WASM_BYTES, (p) => listeners.forEach((l) => l(p))).catch((e: unknown) => {
       // A body that is not wasm (a stale deploy) is not a failed download: it keeps its own error.
       if (isDownloadFailure(e) || e instanceof WebAssembly.CompileError) throw e
       throw new Error(`the Platform SDK download failed: ${e instanceof Error ? e.message : String(e)}`, { cause: e })

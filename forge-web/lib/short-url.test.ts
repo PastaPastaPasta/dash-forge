@@ -20,6 +20,7 @@ import {
   shortRepoUrl,
   shortRouteFor,
   shortUrlShimScript,
+  landingShimScript,
   upstreamAliasPath,
   type ShortTarget,
 } from './short-url'
@@ -279,6 +280,44 @@ describe('shortUrlShimScript', () => {
     expect(script).not.toContain('</script')
     // It parses as a script.
     expect(() => new Function(script)).not.toThrow()
+  })
+})
+
+describe('landingShimScript (index.html served for every unknown path)', () => {
+  const run = (pathname: string, base = '', search = '', hash = ''): string[] => {
+    const replaced: string[] = []
+    const attrs = new Set<string>()
+    const location = { pathname, search, hash, replace: (to: string) => replaced.push(to) }
+    const documentElement = { setAttribute: (k: string) => attrs.add(k), hasAttribute: (k: string) => attrs.has(k) }
+    new Function('location', 'document', landingShimScript(base))(location, { documentElement })
+    return replaced
+  }
+
+  it.each(['/', '/index.html', '/ipfs/bafyabc/', '/ipns/forge.example/index.html'])('leaves the home page %s alone', (path) => {
+    expect(run(path)).toEqual([])
+  })
+
+  it('leaves the home page under a base path alone', () => {
+    expect(run('/dash-forge', '/dash-forge')).toEqual([])
+    expect(run('/dash-forge/', '/dash-forge')).toEqual([])
+  })
+
+  it('rewrites a short URL as the 404 shim does, keeping the query and fragment', () => {
+    expect(run('/alice/project/issues', '', '?q=is%3Aopen', '#top')).toEqual(['/repo/issues/?owner=alice&name=project&q=is%3Aopen#top'])
+    expect(run('/dash-forge/alice/project', '/dash-forge')).toEqual(['/dash-forge/repo/?owner=alice&name=project'])
+  })
+
+  it.each(['/nope', '/explore/x/y', '/alice/project/commit/xyz'])('sends the unknown path %s to /404/', (path) => {
+    expect(run(path)).toEqual(['/404/'])
+  })
+
+  it('leaves any path on an IPFS path gateway alone', () => {
+    expect(run('/ipfs/bafyabc/missing')).toEqual([])
+  })
+
+  it('parses as one script', () => {
+    expect(landingShimScript('/dash-forge')).not.toContain('</script')
+    expect(() => new Function(landingShimScript('/dash-forge'))).not.toThrow()
   })
 })
 
