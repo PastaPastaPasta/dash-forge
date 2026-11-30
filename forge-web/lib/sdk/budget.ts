@@ -314,7 +314,10 @@ export class RequestBudget implements DapiBudget {
    */
   shouldFailOver(node: string, now = Date.now()): boolean {
     this.failovers = this.failovers.filter((t) => t > now - FAILOVER_WINDOW_MS && t <= now)
-    if (this.failovers.length >= FAILOVER_BURST) return false
+    // The budget guards the SDK's few attempts against refusals sent while it would pick from a
+    // large list. Pinned to the page's few nodes, it takes them in turn, so a read spends at most
+    // one refusal per held node before a free one answers: no budget then.
+    if (this.pinned === null && this.failovers.length >= FAILOVER_BURST) return false
     let held = 0
     let free = false
     for (const other of this.candidates()) {

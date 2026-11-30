@@ -117,9 +117,17 @@ describe('RequestBudget', () => {
     budget.markDown(OTHER, Date.now() + DOWN_MS)
     expect(budget.shouldFailOver(NODE)).toBe(false)
     expect(budget.freeNode(NODE)).toBe(THIRD)
-    // Unpinned again (an empty set): every known node counts.
+    // Pinned, a held node fails over every time while another pinned node is free: the SDK takes
+    // its few nodes in turn, so the fail-over budget does not apply.
+    budget.setNodes([NODE, OTHER, THIRD])
+    budget.hold(NODE, Date.now() + 30_000)
+    for (let i = 0; i < 10; i++) {
+      expect(budget.shouldFailOver(NODE)).toBe(true)
+      budget.failedOver()
+    }
+    // Unpinned again (an empty set): the budget applies, and those ten spent it.
     budget.setNodes([])
-    expect(budget.shouldFailOver(NODE)).toBe(true)
+    expect(budget.shouldFailOver(NODE)).toBe(false)
   })
 
   it('lets a burst through, then paces one request per interval', () => {
