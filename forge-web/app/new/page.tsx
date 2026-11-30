@@ -619,7 +619,7 @@ export default function NewRepoPage(): JSX.Element {
                     if (guard.check(cost, usesKey && forge ? ['core', writeContractKind(forge, DOC.repoKey)] : 'core', 'create a repository')) setConfirm(input())
                   }}
                 >
-                  {forOrg ? 'Create request' : 'Create repository'}
+                  {forOrg && !org.solo ? 'Create request' : 'Create repository'}
                 </Button>
                 {blockedReason !== null ? (
                   <p id="new-repo-blocked" data-testid="new-repo-blocked" className="text-center text-[12px] text-anvil-500 dark:text-anvil-400">

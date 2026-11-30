@@ -257,7 +257,9 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mine = signer ? view.change.body.members.indexOf(signer.identityId) : -1
-  const needsMe = mine >= 0 && view.change.hellos[mine] === null
+  // Approve is a current signer's; an invitee joins from its own card (JoinCard), not here.
+  const currentSigner = signer !== null && (read.current?.config.participants ?? []).some((p) => memberIdentity(read, p.authPub) === signer.identityId)
+  const needsMe = mine >= 0 && view.change.hellos[mine] === null && currentSigner
   const isAuthor = signer?.identityId === view.change.authorIdentity
   const approve = async (): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2

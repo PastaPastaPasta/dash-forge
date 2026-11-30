@@ -51,7 +51,8 @@ const change = (hellos: (string | null)[]): ForgeChange => ({
   cid: null,
 })
 const viewOf = (c: ForgeChange, stage: KeyChangeView['stage']): KeyChangeView => ({ change: c, ceremony: null, parts: [], stage, joined: c.hellos.filter((h) => h !== null).length, size: 2, threshold: 2, ready: false, landed: false, problems: [] })
-const readOf = (c: ForgeChange): ForgeOrgRead => ({ orgId: 'Org1', room: 'Org1', identity: null, changes: [c], state: { hellos: {}, ceremonies: {}, proposals: {}, messageCount: 0 }, current: null, bindings: new Map(), log: [] })
+const current = { config: { participants: [{ index: 1, name: 'alice', authPub: 'a'.repeat(64), transportPub: '' }, { index: 2, name: 'bob', authPub: 'b'.repeat(64), transportPub: '' }] } } as unknown as ForgeOrgRead['current']
+const readOf = (c: ForgeChange): ForgeOrgRead => ({ orgId: 'Org1', room: 'Org1', identity: null, changes: [c], state: { hellos: {}, ceremonies: {}, proposals: {}, messageCount: 0 }, current, bindings: new Map([[ALICE, new Set(['a'.repeat(64)])], [BOB, new Set(['b'.repeat(64)])]]), log: [] })
 
 describe('New organization', () => {
   it('asks for a name, then Create; without sync, the one next step is turning sync on', async () => {
@@ -99,6 +100,8 @@ describe('a change of signers', () => {
   it('the invitee page says what joining is, with one button', async () => {
     auth.value = { identity: BOB, signer: { identityId: BOB } }
     const c = change(['a'.repeat(64), null])
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'joining')} read={{ ...readOf(c), bindings: new Map([[ALICE, new Set(['a'.repeat(64)])]]) }} />))
+    expect(host.querySelector('[data-testid="org-change-approve"]')).toBeNull()
     await act(async () => root.render(<JoinCard read={readOf(c)} change={c.id} label="Acme" />))
     expect(host.querySelector('h2')!.textContent).toBe('Join Acme as one of 2 signers')
     expect(host.querySelector('[data-testid="org-join-button"]')!.textContent).toBe('Join')
