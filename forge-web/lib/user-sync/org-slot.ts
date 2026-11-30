@@ -10,6 +10,7 @@ import { decodeIdentifier } from '../auth/base58'
 import { canonicalJson, openState, sealState, type StateContext } from './crypto'
 import { LWW_VERSION, emptyDoc, parseDoc, type LwwDoc, type LwwEntry } from './lww'
 import type { UserSyncPort } from './platform'
+import { assertCurrentSyncKey } from './service'
 
 export const ORG_SLOT = 'org'
 export const PHRASE_KEY = 'phrase'
@@ -121,13 +122,17 @@ export async function readOrgSlot(ctx: OrgSlotContext): Promise<{ stored: Awaite
 /**
  * Change the slot and write it back, then read it back. Another device writing in between makes the
  * write fail (it names the revision it read): the change is made again on what that device wrote.
+ * Refused ({@link assertCurrentSyncKey}) when this browser's key is no longer the identity's current one.
  */
 export async function updateOrgSlot(ctx: OrgSlotContext, change: (doc: LwwDoc) => LwwDoc): Promise<LwwDoc> {
+  let checked: Promise<boolean> | null = null
   for (let attempt = 0; ; attempt++) {
     const { stored, doc } = await readOrgSlot(ctx)
     const current = doc ?? emptyDoc(ORG_SLOT)
     const next = change(current)
     if (doc !== null && canonicalJson(next) === canonicalJson(doc)) return doc
+    // A key the identity moved away from never starts or changes the slot (forge-core `merge_with`).
+    await (checked ??= assertCurrentSyncKey(ctx.port, ctx.identityId, ctx.keyId, ctx.E))
     try {
       await ctx.port.writeState(await sealState(stateCtx(ctx), ORG_SLOT, next), stored)
     } catch (e) {
