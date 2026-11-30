@@ -125,13 +125,14 @@ export async function readOrgSlot(ctx: OrgSlotContext): Promise<{ stored: Awaite
  * Refused ({@link assertCurrentSyncKey}) when this browser's key is no longer the identity's current one.
  */
 export async function updateOrgSlot(ctx: OrgSlotContext, change: (doc: LwwDoc) => LwwDoc): Promise<LwwDoc> {
+  let checked: Promise<boolean> | null = null
   for (let attempt = 0; ; attempt++) {
     const { stored, doc } = await readOrgSlot(ctx)
     const current = doc ?? emptyDoc(ORG_SLOT)
     const next = change(current)
     if (doc !== null && canonicalJson(next) === canonicalJson(doc)) return doc
     // A key the identity moved away from never starts or changes the slot (forge-core `merge_with`).
-    await assertCurrentSyncKey(ctx.port, ctx.identityId, ctx.keyId, ctx.E)
+    await (checked ??= assertCurrentSyncKey(ctx.port, ctx.identityId, ctx.keyId, ctx.E))
     try {
       await ctx.port.writeState(await sealState(stateCtx(ctx), ORG_SLOT, next), stored)
     } catch (e) {

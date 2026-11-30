@@ -16,6 +16,7 @@ import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { openPhrase } from '@/lib/org/grow-service'
 import type { Unlocked } from '@/lib/org/store'
 import { forgeUserPort } from '@/lib/user-sync/platform'
+import { SyncKeyMovedError } from '@/lib/user-sync/service'
 import { getOrCreatePhrase, orgSlotView, readOrgSlot, setOrgPointer, type OrgPointer, type OrgSlotContext } from '@/lib/user-sync/org-slot'
 
 export type OrgKeyState = 'off' | 'checking' | 'no-sync' | 'ready'
@@ -31,6 +32,7 @@ export interface OrgKey {
 }
 
 const NO_SYNC = 'Turn on settings sync first: Forge keeps your organization key with your synced settings.'
+export const ORG_KEY_MOVED = 'Your synced settings moved to a new key, so nothing was saved. Add the new key in Settings → Storage, then try again.'
 
 export function useOrgKey(): OrgKey {
   const { identity, signer } = useAuth()
@@ -57,7 +59,9 @@ export function useOrgKey(): OrgKey {
 
   const slot = async <T,>(use: (ctx: OrgSlotContext) => Promise<T>): Promise<T> => {
     if (identity === null || user === undefined || sdk === null) throw new Error('Sign in to Forge first.')
-    const got = await withSyncKey(DEFAULT_NETWORK, identity, (keyId, E) => use({ port: forgeUserPort(sdk, user, signer), identityId: identity, keyId, E, networkKey: ACTIVE_NETWORK.key }))
+    const got = await withSyncKey(DEFAULT_NETWORK, identity, (keyId, E) => use({ port: forgeUserPort(sdk, user, signer), identityId: identity, keyId, E, networkKey: ACTIVE_NETWORK.key })).catch((e: unknown) => {
+      throw e instanceof SyncKeyMovedError ? new Error(ORG_KEY_MOVED) : e
+    })
     if (got === null) throw new Error(NO_SYNC)
     return got
   }

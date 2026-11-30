@@ -34,8 +34,22 @@ describe('org slot writes', () => {
     expect(await getOrCreatePhrase(ctx(30, NEW), async () => 'current phrase')).toBe('current phrase')
     expect(p.states.get(`${ID}/org`)?.fields.keyId).toBe(30)
     const writes = p.writes
-    await expect(setOrgPointer(ctx(16, OLD), 'org1', POINTER)).rejects.toThrow()
+    await expect(setOrgPointer(ctx(16, OLD), 'org1', POINTER)).rejects.toThrow(/sealed with sync key 30/)
     expect(p.writes).toBe(writes)
     expect(orgSlotView((await readOrgSlot(ctx(30, NEW))).doc).phrase).toBe('current phrase')
+  })
+
+  it('a slot still sealed under the moved-away key is not changed with it', async () => {
+    const p = fakePlatform()
+    p.keys.set(ID, { keyId: 16, pub: pub(OLD) })
+    const ctx = (keyId: number, E: Uint8Array): OrgSlotContext => ({ port: p.port(ID), identityId: ID, keyId, E, networkKey: 'testnet' })
+    expect(await getOrCreatePhrase(ctx(16, OLD), async () => 'old phrase')).toBe('old phrase')
+    p.keys.set(ID, { keyId: 30, pub: pub(NEW) })
+    p.disabledKeys.set(ID, [{ keyId: 16, pub: pub(OLD) }])
+    const before = p.states.get(`${ID}/org`)
+    const writes = p.writes
+    await expect(setOrgPointer(ctx(16, OLD), 'org1', POINTER)).rejects.toBeInstanceOf(SyncKeyMovedError)
+    expect(p.writes).toBe(writes)
+    expect(p.states.get(`${ID}/org`)).toBe(before)
   })
 })
