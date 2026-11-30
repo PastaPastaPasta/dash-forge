@@ -252,7 +252,7 @@ To push to a repository someone created without `dg init` (or from another clone
 ```sh
 git remote add origin dash://<owner identity id>/my-project
 dg storage use r2-main                 # this repository's packs go to r2-main
-git push -u origin main
+git push -u origin HEAD:main           # HEAD: a `git init` repository may be on master
 ```
 
 Anyone can clone a public repository without an identity: `git clone dash://<owner>/<repo>` reads refs and packs anonymously (`<owner>` is the identity id or DPNS name). Pushing needs your key. On a computer where `dg` has recorded no network, name it in the clone, which keeps it in the clone's git config:

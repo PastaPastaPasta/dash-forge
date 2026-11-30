@@ -23,7 +23,7 @@ import { useCopy } from '@/hooks/use-copy'
 import { saveBytes } from '@/lib/view/release-download'
 import { GATEWAY, GatewayRefusal, gatewayCloneUrl, verifyGateway, type GatewayCheck, type GatewayConfig, type ProvedRef } from '@/lib/gateway'
 import { formatBytes, isPublicRef, plural, selectedTip, tipOidOf, type RepoHome, type SelectedRef } from '@/lib/view'
-import { dgNetworkFlags, repoCommands } from '@/lib/view/repo-commands'
+import { dgNetworkFlags, INSTALL_COMMAND, repoCommands } from '@/lib/view/repo-commands'
 import { resolveTip } from '@/lib/view/tip'
 import { repoKey } from '@/lib/repo'
 import { DOCS } from '@/lib/docs-links'
@@ -393,7 +393,7 @@ function InstallSheet({ open, onClose }: { open: boolean; onClose: () => void })
         <div>
           <h3 className="mb-1 font-medium">Prebuilt binaries (Linux and macOS)</h3>
           <div className="mb-1.5 flex">
-            <CommandBox text="curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh" what="install command" />
+            <CommandBox text={INSTALL_COMMAND} what="install command" />
           </div>
           <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
             It downloads the latest release, checks its SHA-256 (and its GitHub attestation when <span className="font-mono">gh</span> is signed in),

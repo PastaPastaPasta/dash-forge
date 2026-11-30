@@ -41,6 +41,9 @@ export function cloneByIdCommand(repoId: string, config: NetworkConfig = ACTIVE_
   return ['git clone', ...pairs.map(([k, v]) => `-c ${shellWord(`${k}=${v}`)}`), shellWord(`dash://${repoId}`)].join(' ')
 }
 
+/** Installs the latest release's `dg` and `git-remote-dash` on Linux and macOS (`install.sh`, checksum-verified). */
+export const INSTALL_COMMAND = 'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh'
+
 export interface RepoCommands {
   /** `dash://owner/name`: the remote URL. */
   readonly remote: string
