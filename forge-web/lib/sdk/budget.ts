@@ -77,6 +77,8 @@ export const RESET_JITTER_MS = 1000
 export const WAITER_JITTER_MS = 250
 /** How long an unreachable node stays out of rotation. */
 export const DOWN_MS = 15_000
+/** A request held this long and then given up on by its caller counts against the node. */
+export const STALL_MS = 5_000
 /**
  * A document read not answering within this long is also sent to another free node, and the
  * first good answer is used (L-15). A read answers in 60–400 ms; the slow tail seen live was
@@ -137,6 +139,11 @@ export interface DapiBudget {
    * "no available addresses": wait this long first).
    */
   retryAfterMs(): number
+  /**
+   * Call `listener` with each node (a URL origin) found down, or that kept a request until the
+   * caller gave up on it ({@link STALL_MS}). Returns the unsubscribe function.
+   */
+  onNodeFault(listener: (node: string) => void): () => void
 }
 
 /** One node's state: GCRA theoretical arrival time, rate-limit hold, and down-until. */
@@ -200,8 +207,11 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
 export class RequestBudget implements DapiBudget {
   private readonly nodes = new Map<string, NodeState>()
   private readonly known = new Set<string>()
+  /** The nodes {@link setNodes} named: only they are fail-over targets (a hedge may go anywhere). */
+  private pinned: Set<string> | null = null
   private readonly waits = new Map<symbol, { until: number; cause: 'rate-limit' | 'pacing' }>()
   private readonly listeners = new Set<() => void>()
+  private readonly faultListeners = new Set<(node: string) => void>()
   /** When this tab handed out fail-overs (refusals the caller retries elsewhere). */
   private failovers: number[] = []
   private current: BudgetStatus = IDLE
@@ -238,6 +248,13 @@ export class RequestBudget implements DapiBudget {
     }
   }
 
+  readonly onNodeFault = (listener: (node: string) => void): (() => void) => {
+    this.faultListeners.add(listener)
+    return () => {
+      this.faultListeners.delete(listener)
+    }
+  }
+
   // ---- internal: used by the gate and the tests, not by app code -------------------------
 
   /** @internal The DAPI nodes of the network, so a node without traffic yet counts as free. */
@@ -262,6 +279,32 @@ export class RequestBudget implements DapiBudget {
   markDown(node: string, untilMs: number): void {
     const state = this.state(node)
     state.downUntil = Math.max(state.downUntil, Math.min(untilMs, Date.now() + DOWN_MS))
+    this.noteFault(node)
+  }
+
+  /** @internal Tell the fault listeners `node` failed a request (down, or stalled until abandoned). */
+  noteFault(node: string): void {
+    for (const listener of this.faultListeners) {
+      try {
+        listener(node)
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
+  }
+
+  /**
+   * @internal The nodes the page's SDK reads from (`setDapiNodes`): once set, a fail-over goes to
+   * one of them only (the SDK can retry on no other). Empty: no longer pinned.
+   */
+  setNodes(nodes: readonly string[]): void {
+    this.pinned = nodes.length > 0 ? new Set(nodes) : null
+    for (const node of nodes) this.known.add(node)
+  }
+
+  /** The nodes a request may fail over to. */
+  private candidates(): Set<string> {
+    return this.pinned ?? new Set([...this.known, ...this.nodes.keys()])
   }
 
   /**
@@ -271,10 +314,13 @@ export class RequestBudget implements DapiBudget {
    */
   shouldFailOver(node: string, now = Date.now()): boolean {
     this.failovers = this.failovers.filter((t) => t > now - FAILOVER_WINDOW_MS && t <= now)
-    if (this.failovers.length >= FAILOVER_BURST) return false
+    // The budget guards the SDK's few attempts against refusals sent while it would pick from a
+    // large list. Pinned to the page's few nodes, it takes them in turn, so a read spends at most
+    // one refusal per held node before a free one answers: no budget then.
+    if (this.pinned === null && this.failovers.length >= FAILOVER_BURST) return false
     let held = 0
     let free = false
-    for (const other of new Set([...this.known, ...this.nodes.keys()])) {
+    for (const other of this.candidates()) {
       const state = this.state(other, now)
       if (state.holdUntil > now) held++
       if (other !== node && state.downUntil <= now && this.waitFor(other, now).ms <= SHORT_WAIT_MS) free = true
@@ -714,6 +760,8 @@ export function gatedFetch(base: typeof fetch, budget: RequestBudget): typeof fe
         ;({ response, from } = await sendHedged(base, budget, request, body, node))
       } catch (e) {
         if (!request.signal.aborted && !isAbort(e)) budget.markDown(node, Date.now() + DOWN_MS)
+        // The caller gave up on a request the node held past STALL_MS (the SDK's timeout).
+        else if (Date.now() - now >= STALL_MS) budget.noteFault(node)
         throw e
       }
       const after = Date.now()
@@ -769,6 +817,14 @@ const GATED = Symbol.for('forge.dapiFetchGate')
  * configured DAPI addresses, so nodes without traffic yet count as free for failover.
  * Idempotent; browser only.
  */
+/**
+ * The DAPI nodes the page's SDK reads from, in place of those the gate knew: a fail-over or a
+ * hedge then goes to one of them, never to a node the SDK does not use (`node-set.ts`).
+ */
+export function setDapiNodes(nodes: readonly string[]): void {
+  budget.setNodes(nodes.map((n) => dapiNodeOf(`${n.replace(/\/+$/, '')}/org.dash.platform.dapi.v0.`)).filter((n): n is string => n !== null))
+}
+
 export function installDapiFetchGate(nodes: readonly string[] = []): void {
   budget.addNodes(nodes.map((n) => dapiNodeOf(`${n.replace(/\/+$/, '')}/org.dash.platform.dapi.v0.`)).filter((n): n is string => n !== null))
   const scope = globalThis as typeof globalThis & { [GATED]?: true }
