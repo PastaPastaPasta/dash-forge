@@ -1,0 +1,25 @@
+Started sfk-dgnew2.service - [systemd-run] /work/scratch/sfk/dg.sh auth new --json -y --backup-file /work/scratch/sfk/dghome/B.identity.json --reveal-secrets.
+{"event":"awaiting_deposit","address":"ycNUjJB8TR7pW9RWjbE399rTeupudVbJGk","amountDuffs":5000000}
+{
+  "status": "created",
+  "identityId": "DktsSLn5Q8z1Ev6o5bUUDQBKmcvSQ6jnygzbHP2oVjMa",
+  "network": "testnet",
+  "keyId": 5,
+  "budgetCredits": 25000000000,
+  "expiresAt": 1811585022300,
+  "storage": "sealed-file",
+  "storedAt": "/work/scratch/sfk/dghome/.config/dash-forge/identities/testnet-DktsSLn5Q8z1Ev6o5bUUDQBKmcvSQ6jnygzbHP2oVjMa.key (passphrase-encrypted)",
+  "encryptionKeyIds": [
+    4
+  ],
+  "assetLockTxid": "5ed71ad0de6fc66414a2542dd57ab345d6799e1364963c6e65854f919b6e4284",
+  "proof": "instant",
+  "balanceCredits": 4819738580,
+  "balanceDash": 0.0481973858,
+  "name": null,
+  "backupFile": "/work/scratch/sfk/dghome/B.identity.json",
+  "unknownGroupMembers": [],
+  "uncheckedGroupMembers": [],
+  "schemaVersion": 1
+}
+sfk-dgnew2.service: Consumed 1.496s CPU time over 16.755s wall clock time, 84M memory peak.

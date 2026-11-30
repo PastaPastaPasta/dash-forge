@@ -1,0 +1,39 @@
+10:12:54 phrase saved (12 words)
+10:12:54 identity deposit address yTr4VbMBozH4TCWnWJ5pHTTRLNH2TinKPc
+10:12:55 shot 1-create-funding
+10:12:59 faucet yTr4VbMBozH4TCWnWJ5pHTTRLNH2TinKPc 52b3a017f500cdafe4f9855a6ceeb430709a34012a476dca66f2f1c9e054d5c6
+10:13:03 identity created
+10:13:03 shot 2-created
+10:13:14 console.error Failed to load resource: the server responded with a status of 404 ()
+10:13:16 unlocked fully
+10:13:18 org screen offers: Turn on settings sync to create an organization. Forge keeps your organization key with your synced settings, so every device you sign in on has it. |  | Turn on sync
+10:13:18 shot 3-org-turn-on-sync
+10:13:18 sheet: Turn on settings sync |  | Turn on settings sync: adds a sync key made from your recovery phrase to your identity (one small fee). |  | Your recovery phrase controls your identity. Forge asks for it only after you start a key action yourself, never because a message, an email or a pop-up says so. If you didn't start this, stop here. |  | Recovery phrase (12 or 24 words) | Turn on sync
+10:13:18 shot 4-turn-on-sheet
+10:18:18 shot fail-syncon
+10:18:18 FAILED syncon locator.waitFor: Timeout 300000ms exceeded.
+Call log:
+  - waiting for getByRole('dialog').getByTestId('sync-key-done').or(getByRole('dialog').getByRole('alert')).first() to be visible
+
+    at main (/work/scratch/sfk/harness/first-key-e2e.mjs:147:26)
+10:18:37 console.error Failed to load resource: the server responded with a status of 404 ()
+10:18:39 unlocked fully
+10:18:56 sync note: On this device only |  | Your identity syncs its settings with a key this browser doesn't have yet. |  | Add the sync key
+10:18:56 shot 7-settings-synced
+10:19:09 console.error Failed to load resource: the server responded with a status of 404 ()
+10:19:13 unlocked fully
+10:19:19 add result: Add the sync key |  | Done. Your settings sync in this browser. |  | Close
+10:19:19 shot 7a-add-key-done
+10:19:22 console.error Failed to load resource: the server responded with a status of 404 ()
+10:19:25 unlocked fully
+10:19:41 sync note: Synced with your identity |  | Your storage and display settings follow your identity to every device where you sign in with your Dash wallet. Last synced Nov 30, 2026. |  | Move sync to a new key
+10:19:41 shot 7b-settings-synced
+10:19:51 console.error Failed to load resource: the server responded with a status of 404 ()
+10:19:54 unlocked fully
+10:20:06 org deposit address yTnBMUbW3px2MJuc52mFsukHejyZ4KxzZV
+10:20:06 shot 8-org-funding
+10:20:11 faucet yTnBMUbW3px2MJuc52mFsukHejyZ4KxzZV c56d50aabc197c4fc04cf1eb0ea8811ec45e40baf254f849f9cf9e52bf50b5cf
+10:20:11 steps: Your organization key | Funding | Waiting for InstantSend… | Making its keys | Creating the organization | Publishing its profile
+10:20:41 steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+10:20:47 org url http://localhost:4391/org/?id=9i7HfbHXnuiyKv3VrAt2qSNHrBAjPnUwDmgeUvBEuoeE
+10:20:55 shot 9-org-1of1

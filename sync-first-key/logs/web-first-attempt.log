@@ -1,0 +1,20 @@
+10:07:01 phrase saved (12 words)
+10:07:01 identity deposit address ycYfrR2Syw2LJpqXray8z3XbTYsv6GMgnQ
+10:07:01 shot 1-create-funding
+10:07:06 faucet ycYfrR2Syw2LJpqXray8z3XbTYsv6GMgnQ 001f87ec7fa2608093d653d9518faf4e73861d90dabbed6db64524d3160ec553
+10:07:11 identity created
+10:07:11 shot 2-created
+10:07:35 console.error Failed to load resource: the server responded with a status of 403 ()
+10:07:38 unlocked fully
+10:07:39 org screen offers: Turn on settings sync to create an organization. Forge keeps your organization key with your synced settings, so every device you sign in on has it. |  | Turn on sync
+10:07:39 shot 3-org-turn-on-sync
+10:07:39 sheet: Turn on settings sync |  | Turn on settings sync: adds a sync key made from your recovery phrase to your identity (one small fee). |  | Your recovery phrase controls your identity. Forge asks for it only after you start a key action yourself, never because a message, an email or a pop-up says so. If you didn't start this, stop here. |  | Recovery phrase (12 or 24 words) | Turn on sync
+10:07:39 shot 4-turn-on-sheet
+10:07:45 sheet result: the synced storage settings did not read back as written
+10:07:45 shot 5-turn-on-done
+10:09:45 shot fail-syncon
+10:09:45 FAILED syncon locator.waitFor: Timeout 120000ms exceeded.
+Call log:
+  - waiting for getByTestId('org-name') to be visible
+
+    at main (/work/scratch/sfk/harness/first-key-e2e.mjs:152:42)
