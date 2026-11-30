@@ -11,8 +11,9 @@
  *   `(repoId, $createdAt)` index: `config`, `refUpdate`, `protectedRefUpdate`, `packManifest`;
  * - the owner's DPNS name (`$ownerId → records.identity`).
  *
- * A timeline whose page came back full is read on with plain pages (`queryAllDocuments`
- * continuing from that page), so the answer is complete: ⌈rows/100⌉ − 1 requests more. That
+ * A timeline whose page came back full is read on to the end, so the answer is complete: the ref
+ * timelines as key ranges side by side, the others (the pack list) as time slices side by side
+ * (`readTimelineSlices`), or, for a short rest, with plain pages continuing from that page. That
  * read-on waits for a reader that needs the whole timeline ({@link ChromeTimelines}): an issue
  * or PR list needs only the config and a ref or two, and takes each ref's history alone (one
  * equality read per ref-update type whose page came back full) instead of the dash mirror's
@@ -317,15 +318,18 @@ async function completeTimelines(
   // A first read of a repo's ref updates past a page (dashpay/dash: ~700) reads the rest as key
   // ranges side by side, not page after page (QW-087). Null: read serially instead — every delta
   // read, and a node that does not honor the ranges or fails one outright.
+  // The other timelines (the pack list: one row per push) read their rest as time slices side by
+  // side (`readTimelineSlices`). Null again: read serially.
   const ranged = async (type: TimelineType): Promise<PlainDocument[] | null> => {
-    if (known !== undefined || !REF_TYPES.has(type) || pageOf(type).length < PAGE) return null
+    if (known !== undefined || pageOf(type).length < PAGE) return null
+    if (!REF_TYPES.has(type)) return readTimelineSlices(sdk, repo, type, pageOf(type), Date.now()).catch(() => null)
     const rows = await readRefRowsInRanges(sdk, repo, type).catch(() => null)
     return rows === null ? null : [...pageOf(type), ...rows]
   }
   const read = await Promise.all(
     TIMELINE_TYPES.map(async (type) => {
       const fromRanges = await ranged(type)
-      return { type, fromRanges: fromRanges !== null, rows: fromRanges ?? (await serial(type)) }
+      return { type, fromRanges: fromRanges !== null && REF_TYPES.has(type), rows: fromRanges ?? (await serial(type)) }
     }),
   )
   const rows = Object.fromEntries(read.map((r) => [r.type, r.rows])) as Record<TimelineType, PlainDocument[]>
@@ -340,6 +344,62 @@ async function completeTimelines(
     )
   }
   return Object.fromEntries(TIMELINE_TYPES.map((type) => [type, mergeRows(known?.[type] ?? [], rows[type])])) as unknown as RepoTimelines
+}
+
+/** Most time slices {@link readTimelineSlices} reads side by side. */
+export const TIMELINE_SLICES = 8
+/** Rows a time slice is sized for: under a page, so most slices answer in one request. */
+const SLICE_ROWS = 70
+/** The fewest rows past the first page worth slicing for (by the first page's pace). */
+const SLICE_MIN_ROWS = 200
+/** How far behind now the last slice starts, at least (see {@link timelineSlices}). */
+const SETTLED_MS = 60_000
+
+/**
+ * Where a timeline's rest is cut into time slices, from its full first page (oldest first) and
+ * the time now: the slices' inner bounds (`$createdAt`), sized from how fast that page's rows
+ * came, so each holds about {@link SLICE_ROWS}. Null when one slice would do (or the page says
+ * nothing about the pace): read on serially then.
+ */
+export function timelineSlices(page: readonly PlainDocument[], now: number): number[] | null {
+  const first = page[0]
+  const last = page[page.length - 1]
+  if (page.length < PAGE || first === undefined || last === undefined) return null
+  const from = createdAtOf(first)
+  const to = createdAtOf(last)
+  // The newest minute stays in the open last slice: a node a few blocks behind another then
+  // misses only rows the next delta read asks for again, never one older than a row it kept.
+  const until = now - SETTLED_MS
+  if (to <= from || until <= to) return null
+  const rest = ((page.length - 1) * (until - to)) / (to - from)
+  // A rest a couple of pages would read is read serially: slices then cost more than they save.
+  if (rest < SLICE_MIN_ROWS) return null
+  const slices = Math.min(TIMELINE_SLICES, Math.ceil(rest / SLICE_ROWS))
+  return Array.from({ length: slices - 1 }, (_, i) => Math.floor(to + ((until - to) * (i + 1)) / slices))
+}
+
+/**
+ * The whole of a timeline whose first page (`page`, oldest first) came back full: the rest read
+ * as {@link timelineSlices} side by side, not page after page. Each slice is `$createdAt >=` its
+ * start and `<` the next one's (the last one open), on the same `(repoId, $createdAt)` index the
+ * serial read pages, so every row falls in exactly one; a slice that fills a page is read on
+ * with plain pages (single-branch, so its cursor drops nothing). The first slice starts at the
+ * page's last `$createdAt`, so a row of that block past the page is not missed (rows are merged
+ * by `$id`). Null when the pace says one slice would do.
+ */
+export async function readTimelineSlices(sdk: EvoSDK, repo: RepoRef, type: TimelineType, page: readonly PlainDocument[], now: number): Promise<PlainDocument[] | null> {
+  const bounds = timelineSlices(page, now)
+  const last = page[page.length - 1]
+  if (bounds === null || last === undefined) return null
+  const starts = [createdAtOf(last), ...bounds]
+  const parts = await Promise.all(
+    starts.map((start, i) => {
+      const end = bounds[i]
+      const where: WhereClause[] = [['$createdAt', '>=', start], ...(end === undefined ? [] : [['$createdAt', '<', end] as WhereClause])]
+      return queryAllDocuments(sdk, repoSource(repo).repoQuery(type, { where, orderBy: [['$createdAt', 'asc']] }))
+    }),
+  )
+  return mergeRows(page, parts.flat())
 }
 
 /** {@link refRowsMissParent} over the ref timelines; a row it cannot attribute counts as a loss. */

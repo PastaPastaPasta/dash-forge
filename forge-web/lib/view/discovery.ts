@@ -358,6 +358,40 @@ export async function recentReposPage(
 }
 
 /**
+ * The newest public repos' documents alone, newest first, at most one read's worth: no counts,
+ * names or pushes. What {@link planRecentPages} plans the feed's later pages from, read beside the
+ * first page so they can all be read at once. Null on a network without a forge-v2 deployment.
+ */
+export async function recentRepoRows(sdk: EvoSDK, opts: { network?: Network } = {}): Promise<PlainDocument[] | null> {
+  const forge = forgeOf(opts.network ?? DEFAULT_NETWORK)
+  if (forge === null) return null
+  const where: WhereClause[] = [['visibility', '==', 'public']]
+  return (await queryDocumentsWithProof(sdk, { dataContractId: forge.core, documentTypeName: DOC.repo, where, orderBy: [['$createdAt', 'desc']], limit: MAX_ROWS })).documents
+}
+
+/**
+ * Where {@link recentReposPage}'s pages start, from `from` (the next page's start) on, worked out
+ * from `rows` ({@link recentRepoRows}): `from`, then each page's `next` as the node would cut it
+ * ({@link keysetPage}, `limit` repos a page), as far as `rows` reach (all the way when they are the
+ * whole list), `max` starts at most. A page whose hidden repos make it read on past its cut ends
+ * elsewhere; a reader then reads on from there instead.
+ */
+export function planRecentPages(rows: readonly PlainDocument[], from: Keyset<number>, limit: number, max: number): Keyset<number>[] {
+  const whole = rows.length < MAX_ROWS
+  const starts: Keyset<number>[] = []
+  for (let after: Keyset<number> | null = from; after !== null && starts.length < max; ) {
+    starts.push(after)
+    const at: number = after.at
+    if (after.seen.length + limit > MAX_ROWS) break
+    const requested = Math.min(MAX_ROWS, limit + after.seen.length)
+    const from = rows.filter((d) => typeof d['$createdAt'] === 'number' && d['$createdAt'] <= at)
+    if (from.length < requested && !whole) break
+    after = keysetPage<number>(from.slice(0, requested), '$createdAt', limit, requested, after).next
+  }
+  return starts
+}
+
+/**
  * The landing feed: the newest public repos, newest first. Empty on a network without a forge-v2
  * deployment (the caller shows "not deployed" before asking).
  */

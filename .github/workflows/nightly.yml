@@ -212,9 +212,9 @@ jobs:
     if: ${{ !cancelled() && needs.fixtures.outputs.present == 'true' }}
     runs-on: ubuntu-latest
     # checkout + node, expect, balance pre-flight (≤5) + protoc + toolchain + cache (~3 min),
-    # storage fixture (≤3), build (≤30), run-only identities (≤15),
-    # fixture wait (≤3), suite (≤60), plus room for the log upload after a failure.
-    timeout-minutes: 125
+    # storage fixture (≤3), build (≤30), run-only identities (≤15), fixture wait (≤3),
+    # suite (≤75), spend (≤5), fixture refill (≤25), plus room for the log upload.
+    timeout-minutes: 170
     env:
       DASH_FORGE_FIAT: "off"
       # e2e/cli/config.sh: testnet, written knowingly (QA-14), with the identities and the
@@ -385,16 +385,17 @@ jobs:
       # run.sh exits non-zero if any scenario FAILs, or if more than E2E_MAX_SKIPS scenarios
       # SKIP (a SKIP means a check flaked on every one of its retries). Every command is
       # bounded by E2E_TIMEOUT, every scenario by E2E_SCENARIO_TIMEOUT and the suite,
-      # cleanup included, by E2E_SUITE_BUDGET (55 min), so a hang costs one scenario and the
+      # cleanup included, by E2E_SUITE_BUDGET (70 min), so a hang costs one scenario and the
       # matrix is always written; the step timeout is only a backstop. The matrix goes to
       # stderr, so capture it, put it in the step summary, and still warn loudly when
       # nothing actually ran.
       - name: CLI e2e suite
-        timeout-minutes: 60
+        timeout-minutes: 75
         env:
-          # The default 40 min predates the minting scenarios and 35 running: about 45 min of
-          # scenarios on testnet, plus the cleanup reserve.
-          E2E_SUITE_BUDGET: '3300'
+          # The default 40 min predates the minting scenarios, 35, 38, 39 and 40: 43–47 min of
+          # scenarios on testnet (10 and 21 alone take up to 15 min when testnet is slow), plus
+          # the 7 min cleanup reserve, which left 55 min no margin (Nov 27/28 ran out).
+          E2E_SUITE_BUDGET: '4200'
         run: |
           # GH Actions runs this under `bash -e`, so the pipeline's failure must be caught
           # with `|| rc=$?` — otherwise the step exits before writing the summary, which is
@@ -433,6 +434,49 @@ jobs:
           done
           node tools/mint-identity/credits.mjs --network testnet "${ids[@]}" \
             --funding "$E2E_MINT_FUNDING=0" --before "${RUNNER_TEMP}/balances-before.json"
+
+      # Top a fixture identity up from the funding wallet once it falls below a few runs' spend
+      # (OWNER spends about 0.25 tDASH a run), so only the funding wallet needs a faucet refill.
+      # At the end of the job, so it pays for the next run: the pool mint above never races a
+      # top-up for the funding wallet's confirmed coins, and a run the pre-flight stopped still
+      # refills. A top-up that would leave the funding wallet below the pre-flight's 2 tDASH plus
+      # one run's mints is skipped. Not fatal: the next pre-flight decides.
+      - name: Refill low fixture identities from the funding wallet
+        if: always() && env.E2E_MINT_FUNDING != ''
+        timeout-minutes: 25
+        continue-on-error: true
+        run: |
+          dir="${HOME}/.config/dash-forge/test-identities/testnet-scratch"
+          out="${RUNNER_TEMP}/balances-refill.json"
+          declare -A amount=([OWNER]=3 [COLLAB]=0.3 [CONTRIB]=0.6 [CI-RUNNER]=0.2)
+          ids=(--identity "OWNER=$dir/OWNER.identity.json=1.25"
+               --identity "COLLAB=$dir/COLLAB.identity.json=0.15"
+               --identity "CONTRIB=$dir/CONTRIB.identity.json=0.3")
+          if [ -f "$dir/CI-RUNNER.identity.json" ]; then
+            ids+=(--identity "CI-RUNNER=$dir/CI-RUNNER.identity.json=0.05")
+          fi
+          # Below a refill threshold is not an error: keep credits.mjs off the annotations and summary.
+          GITHUB_ACTIONS='' GITHUB_STEP_SUMMARY='' node tools/mint-identity/credits.mjs --network testnet \
+            "${ids[@]}" --funding "$E2E_MINT_FUNDING=0" --out "$out" || true
+          [ -s "$out" ] || exit 0
+          funds=$(jq -r '.[] | select(.label == "funding wallet") | .dash // empty' "$out")
+          for role in $(jq -r '.[] | select(.label != "funding wallet" and .dash != null and .dash < .min) | .label' "$out"); do
+            add=${amount[$role]}
+            if [ -z "$funds" ] || awk -v f="$funds" -v a="$add" 'BEGIN { exit !(f - a < 3) }'; then
+              echo "::warning title=Fixture top-up skipped::$role needs +$add tDASH but the funding wallet has ${funds:-an unreadable balance}; refill the funding wallet from the faucet"
+              continue
+            fi
+            echo "::notice title=Fixture top-up::$role +$add tDASH from the funding wallet"
+            topup=(node tools/mint-identity/mint.mjs topup --network testnet --identity "$dir/$role.identity.json"
+                   --amount "$add" --funding fund-from-key --funding-key-file "$E2E_MINT_FUNDING" --wait 600)
+            # A retry resumes the same deposit and asset lock from the pending file beside the identity.
+            if "${topup[@]}" || "${topup[@]}"; then
+              funds=$(awk -v f="$funds" -v a="$add" 'BEGIN { printf "%.8f", f - a }')
+            else
+              echo "::warning title=Fixture top-up failed::$role; top it up by hand with tools/mint-identity/mint.mjs topup"
+              break
+            fi
+          done
 
       - name: Storage fixture logs
         if: failure() || steps.storage.outcome == 'failure' || steps.storage_wait.outcome == 'failure'
