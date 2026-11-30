@@ -29,6 +29,7 @@ export function fakeOrgPort(): FakeOrgPort {
     orgDoc: async (orgId) => orgDocs.get(orgId) ?? null,
     membersByKey: async (orgId, authPub) => [...members].sort((a, b) => a.createdAt - b.createdAt).filter((m) => m.org === orgId && hex(m.authPub) === authPub),
     membershipsOf: async (ownerId) => members.filter((m) => m.ownerId === ownerId),
+    membersOfOrg: async (orgId) => [...members].filter((m) => m.org === orgId).sort((a, b) => a.ownerId.localeCompare(b.ownerId)).slice(0, 64),
     messagesOf: async (orgId, ownerId, since) => messages.filter((m) => m.org === orgId && m.ownerId === ownerId && m.createdAt >= since),
     shareOf: async (orgId, ownerId, cid) => shares.find((r) => r.org === orgId && r.ownerId === ownerId && hex(r.cid) === cid) ?? null,
     async writeShare(auth, f) {

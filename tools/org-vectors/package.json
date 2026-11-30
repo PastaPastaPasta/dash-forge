@@ -8,7 +8,8 @@
   "scripts": {
     "test": "vitest run",
     "update": "UPDATE_VECTORS=1 vitest run --project current",
-    "dti": "node cross-sdk/dti-review.mjs"
+    "dti": "node cross-sdk/dti-review.mjs",
+    "grow": "cd ../../forge-web && UPDATE_VECTORS=1 pnpm vitest run lib/org/grow-vectors.test.ts"
   },
   "engines": {
     "node": ">=22"
