@@ -162,6 +162,8 @@ describe('gating and links', () => {
     expect(parseDeclaredOrg('https://multisig.dashhq.org/?network=testnet#org=2of3', 'testnet')).toEqual({ threshold: 2, size: 3 })
     expect(parseDeclaredOrg('https://multisig.dashhq.org/?network=mainnet#org=2of3', 'testnet')).toBeNull()
     expect(parseDeclaredOrg('https://multisig.dashhq.org/?network=testnet#org=4of3', 'testnet')).toBeNull()
+    expect(parseDeclaredOrg('https://multisig.dashhq.org/?network=testnet#org=1of1', 'testnet')).toEqual({ threshold: 1, size: 1 })
+    expect(parseDeclaredOrg('https://multisig.dashhq.org/?network=testnet#org=0of1', 'testnet')).toBeNull()
     expect(parseDeclaredOrg('https://evil.example/?network=testnet#org=2of3', 'testnet')).toBeNull()
   })
 

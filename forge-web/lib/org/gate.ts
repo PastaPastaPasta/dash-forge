@@ -31,7 +31,7 @@ export function parseDeclaredOrg(link: string, network: string): { threshold: nu
   if (!m || decodedOrNull(m[1] as string) !== network) return null
   const threshold = Number(m[2])
   const size = Number(m[3])
-  return threshold >= 2 && threshold <= size && size <= 64 ? { threshold, size } : null
+  return threshold >= 1 && threshold <= size && size <= 64 ? { threshold, size } : null
 }
 
 /** Whether `link` claims to declare an organization, whatever its network and counts. */
