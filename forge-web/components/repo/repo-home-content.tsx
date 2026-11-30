@@ -348,7 +348,8 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         <h3 className="text-dense font-medium">Push an existing repository</h3>
         <CopyRow text={cmd.remoteAdd} label="Copy the remote add command" />
         <CopyRow text={cmd.setNetwork} label="Copy the network setting" />
-        <CopyRow text={`git push -u origin HEAD:${branchName}`} label="Copy the push command" />
+        <CopyRow text={`git branch -m ${branchName}`} label="Copy the branch rename command" />
+        <CopyRow text={`git push -u origin ${branchName}`} label="Copy the push command" />
       </div>
 
       <div className="space-y-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">

@@ -213,7 +213,8 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     expect(lines).toEqual([
       `git remote add origin dash://${MAINTAINER}/forge-v2-empty`,
       SET_NETWORK,
-      'git push -u origin HEAD:main',
+      'git branch -m main',
+      'git push -u origin main',
       `dg repo clone ${MAINTAINER}/forge-v2-empty ${DG_NETWORK} && cd forge-v2-empty`,
       "echo '# forge-v2-empty' > README.md && git add README.md && git commit -m 'First commit' && git push -u origin HEAD:main",
       'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',

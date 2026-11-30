@@ -107,8 +107,8 @@ describe('the empty repo’s first-push steps', () => {
     expect(summaries).toEqual(['Start from scratch', 'First time? Install tools & sign in', 'Storage & push cost'])
     const lines = [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
     expect(lines[0]).toMatch(/^git remote add origin dash:\/\//)
-    // A repository made with `git init` is on master unless git was told otherwise, so the push names HEAD.
-    expect(lines[2]).toBe('git push -u origin HEAD:main')
+    // A repository made with `git init` is on master unless git was told otherwise: name the branch first (-m never overwrites one).
+    expect(lines.slice(2, 4)).toEqual(['git branch -m main', 'git push -u origin main'])
     expect(lines).toContain('curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh')
     // Released DashPay can't sign in on testnet, so there the command takes the 12 words.
     const signIn = host.querySelector('[data-testid="empty-repo-sign-in"]')?.textContent ?? ''
