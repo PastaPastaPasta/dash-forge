@@ -366,8 +366,9 @@ export function useHiddenThreads(sdk: EvoSDK | null, ready: boolean, repo: RepoR
   const withHides = (rows ?? []).filter((r) => (r.threadHides?.length ?? 0) > 0)
   const key = withHides.map((r) => `${r.id}:${r.threadHides?.length ?? 0}`).join(',')
   const read = useAsync(() => hiddenThreadIds(sdk!, repo, network, withHides), [ready, repoKey(repo), key], { enabled: ready && sdk !== null && key !== '' })
-  // The repo's bans (UPDATE-1): one read per repo, shared with its other pages for a while.
-  const bans = useAsync(() => readStandingBans(sdk!, repo, network), [ready, repoKey(repo), network], { enabled: ready && sdk !== null && rows !== undefined })
+  // The repo's bans (UPDATE-1): one read per repo, shared with its other pages for a while, read
+  // beside the list's own reads rather than after them.
+  const bans = useAsync(() => readStandingBans(sdk!, repo, network), [ready, repoKey(repo), network], { enabled: ready && sdk !== null })
   // Until the read lands: every hide counts (the registration's default), so no hidden row flashes in.
   const hides = key === '' ? NO_IDS : (read.data ?? hiddenRowIds(withHides, repo.ownerId, [], true))
   const banned = bans.data
