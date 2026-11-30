@@ -17,11 +17,81 @@ export interface WatchedKey {
   readonly level: number
   readonly disabled: boolean
   /**
-   * A Forge key with a spending limit: bound to the Forge contract group, with a total budget
-   * (`keyKindOf` 'forge-limited'). It is the kind `dg auth login` and a browser sign-in add, and
-   * it can only spend its budget on Forge documents.
+   * This device was told to expect it: the user copied a `dg auth login` command here lately
+   * ({@link expectCliKey}), it is the only new key, and it has a sign-in key's shape
+   * ({@link isForgeSignInKey}). The alert then reads as "your dg sign-in?", not as an alarm.
    */
-  readonly limited?: boolean
+  readonly expected?: boolean
+}
+
+/** What {@link isForgeSignInKey} reads of a chain key. */
+export interface SignInKeyShape {
+  readonly purposeNumber: number
+  readonly securityLevelNumber: number
+  readonly totalBudget?: bigint
+  readonly expiresAt?: bigint
+  readonly contractBounds?: { toJSON(): { $type: string; id: string } }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+/** dg's largest sign-in budget (`WALLET_MAX_BUDGET_DASH`, 5 DASH), in credits. */
+const SIGN_IN_MAX_BUDGET = 5n * 100_000_000_000n
+/** A sign-in key lives at most a year (TS-06), plus a day for clock skew. */
+const SIGN_IN_MAX_LIFETIME_MS = 366 * DAY_MS
+
+/**
+ * Whether a chain key has the shape of the key `dg auth login` (or a browser or wallet sign-in)
+ * registers: AUTHENTICATION at HIGH, bound to the Forge contract group, with a budget of at most
+ * 5 DASH and an expiry within a year. Such a key still acts as the identity on Forge (it can add
+ * members, push and change settings) until it expires or is disabled.
+ */
+export function isForgeSignInKey(k: SignInKeyShape, forgeGroup: string | undefined, now = Date.now()): boolean {
+  if (forgeGroup === undefined || k.purposeNumber !== 0 || k.securityLevelNumber !== 2) return false
+  if (k.totalBudget === undefined || k.totalBudget <= 0n || k.totalBudget > SIGN_IN_MAX_BUDGET) return false
+  if (k.expiresAt === undefined || Number(k.expiresAt) <= now || Number(k.expiresAt) > now + SIGN_IN_MAX_LIFETIME_MS) return false
+  const b = k.contractBounds?.toJSON()
+  return b?.$type === 'contractGroup' && b.id === forgeGroup
+}
+
+/** How long a copied `dg auth login` command makes this device expect a new key. */
+const EXPECT_CLI_KEY_MS = DAY_MS
+const expectKey = (network: Network): string => `forge:expect-cli-key:${network}`
+
+/** The user copied a `dg auth login` command on this device: a dg key may appear soon. */
+export function expectCliKey(network: Network, now = Date.now()): void {
+  try {
+    globalThis.localStorage?.setItem(expectKey(network), String(now))
+  } catch {
+    /* storage blocked: the alert stays an alarm */
+  }
+}
+
+/** Whether a `dg auth login` command was copied here within the last day. */
+export function cliKeyExpected(network: Network, now = Date.now()): boolean {
+  try {
+    const at = Number(globalThis.localStorage?.getItem(expectKey(network)) ?? NaN)
+    return Number.isFinite(at) && at <= now && now - at < EXPECT_CLI_KEY_MS
+  } catch {
+    return false
+  }
+}
+
+/** The expected key arrived and was seen (or the user signed out): expect nothing more. */
+export function clearCliKeyExpected(network: Network): void {
+  try {
+    globalThis.localStorage?.removeItem(expectKey(network))
+  } catch {
+    /* nothing to clear */
+  }
+}
+
+/**
+ * Mark the one expected key (see {@link WatchedKey.expected}): exactly one new key, of a sign-in
+ * key's shape, after a `dg auth login` was copied here. Two or more new keys are never marked.
+ */
+export function markExpected(added: readonly WatchedKey[], shapes: ReadonlyMap<number, boolean>, expecting: boolean): WatchedKey[] {
+  if (!expecting || added.length !== 1 || shapes.get(added[0]!.keyId) !== true) return [...added]
+  return [{ ...added[0]!, expected: true }]
 }
 
 /** The ids the device knew when it last looked. */

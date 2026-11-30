@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { acknowledgeKeys, checkKeys, forgetKeySnapshot, keyKind, newKeysSince, type WatchedKey } from './key-watch'
+import { acknowledgeKeys, checkKeys, clearCliKeyExpected, cliKeyExpected, expectCliKey, forgetKeySnapshot, isForgeSignInKey, keyKind, markExpected, newKeysSince, type SignInKeyShape, type WatchedKey } from './key-watch'
 
 const k = (keyId: number, o: Partial<WatchedKey> = {}): WatchedKey => ({ keyId, purpose: 0, level: 2, disabled: false, ...o })
 
@@ -47,5 +47,49 @@ describe('new-key alert', () => {
     expect(keyKind({ purpose: 0, level: 0 })).toBe('master key')
     expect(keyKind({ purpose: 0, level: 2 })).toBe('high signing key')
     expect(keyKind({ purpose: 1, level: 3 })).toBe('medium encryption key')
+  })
+})
+
+describe('a dg sign-in this device expected', () => {
+  beforeEach(() => localStorage.clear())
+  const NOW = 1_800_000_000_000
+  const DAY = 24 * 60 * 60 * 1000
+  const group = (id = 'GROUP') => ({ toJSON: () => ({ $type: 'contractGroup', id }) })
+  const shape = (o: Partial<SignInKeyShape> = {}): SignInKeyShape => ({ purposeNumber: 0, securityLevelNumber: 2, totalBudget: 25_000_000_000n, expiresAt: BigInt(NOW + 180 * DAY), contractBounds: group(), ...o })
+
+  it('has the shape of a dg sign-in key: HIGH authentication, the Forge group, a budget of at most 5 DASH, expiring within a year', () => {
+    expect(isForgeSignInKey(shape(), 'GROUP', NOW)).toBe(true)
+    expect(isForgeSignInKey(shape({ totalBudget: 500_000_000_000n }), 'GROUP', NOW)).toBe(true)
+  })
+
+  it('is no sign-in key in any other shape', () => {
+    for (const o of [
+      { securityLevelNumber: 0 }, { securityLevelNumber: 1 }, { securityLevelNumber: 3 }, { purposeNumber: 3 },
+      { totalBudget: undefined }, { totalBudget: 0n }, { totalBudget: 500_000_000_001n },
+      { expiresAt: undefined }, { expiresAt: BigInt(NOW - 1) }, { expiresAt: BigInt(NOW + 400 * DAY) },
+      { contractBounds: undefined }, { contractBounds: group('OTHER') },
+      { contractBounds: { toJSON: () => ({ $type: 'singleContract', id: 'GROUP' }) } },
+    ] satisfies Partial<SignInKeyShape>[]) {
+      expect(isForgeSignInKey(shape(o), 'GROUP', NOW), JSON.stringify(o, (_, v) => (typeof v === 'bigint' ? String(v) : v))).toBe(false)
+    }
+    expect(isForgeSignInKey(shape(), undefined, NOW)).toBe(false)
+  })
+
+  it('is expected for a day after a dg auth login was copied here, per network, until cleared', () => {
+    expect(cliKeyExpected('testnet', NOW)).toBe(false)
+    expectCliKey('testnet', NOW)
+    expect(cliKeyExpected('testnet', NOW + DAY - 1)).toBe(true)
+    expect(cliKeyExpected('testnet', NOW + DAY)).toBe(false)
+    expect(cliKeyExpected('mainnet', NOW)).toBe(false)
+    clearCliKeyExpected('testnet')
+    expect(cliKeyExpected('testnet', NOW)).toBe(false)
+  })
+
+  it('marks only a lone new key of the right shape, and only when one was expected', () => {
+    const shapes = new Map([[6, true], [7, false]])
+    expect(markExpected([k(6)], shapes, true)).toEqual([k(6, { expected: true })])
+    expect(markExpected([k(6)], shapes, false)).toEqual([k(6)])
+    expect(markExpected([k(7)], shapes, true)).toEqual([k(7)])
+    expect(markExpected([k(6), k(8)], new Map([[6, true], [8, true]]), true)).toEqual([k(6), k(8)])
   })
 })

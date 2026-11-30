@@ -63,8 +63,8 @@ import { forgetLastIdentity, readLastIdentity, rememberLastIdentity } from './la
 import { checkWalletKey, coversGroup, hasNoLimits, isSigningContract, keyScope, scopeCovers, type KeyScope, type WalletKey } from './wallet-key'
 import { PRIVATE_REPOS_FLOW, adoptEncryptionKey, encryptionMaterialFromFile, importEncryptionKey, wipeMaterial, type EncryptionMaterial } from './encryption-key'
 import { openHandoffReply, parseHandoffPayload, type HandoffRequest } from './key-handoff'
-import { acknowledgeKeys, checkKeys, forgetKeySnapshot, type WatchedKey } from './key-watch'
-import { DISABLEABLE, chunkKeyIds, keyKindOf, keyRole, keyRows, otherKeysToDisable, type KeyRow } from './devices'
+import { acknowledgeKeys, checkKeys, clearCliKeyExpected, cliKeyExpected, forgetKeySnapshot, isForgeSignInKey, markExpected, type WatchedKey } from './key-watch'
+import { DISABLEABLE, chunkKeyIds, keyRole, keyRows, otherKeysToDisable, type KeyRow } from './devices'
 import { hexToBytes } from '@noble/hashes/utils.js'
 import {
   KeyPurpose,
@@ -174,8 +174,8 @@ import {
 } from './vault'
 
 /** A chain key as the new-key alert reads it. */
-function watched(k: WasmKey, forge: ForgeIds | undefined): WatchedKey {
-  return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined, limited: k.purposeNumber === 0 && k.securityLevelNumber !== 0 && keyKindOf(k, forge) === 'forge-limited' }
+function watched(k: WasmKey): WatchedKey {
+  return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined }
 }
 
 /**
@@ -786,7 +786,10 @@ export class AuthController {
       if (generation !== vaultLockGeneration()) throw new VaultLockedError('this browser locked while signing in — unlock to continue')
       // The identity just read is compared with what this device saw last: no read of its own.
       const own = [match.keyId, ...(secret.extra ?? []).map((e) => e.keyId)]
-      const newKeys = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map((k) => watched(k, NETWORKS[this.network].v2 ?? undefined)), own) : []
+      const added = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map(watched), own) : []
+      const group = NETWORKS[this.network].v2?.group
+      const shapes = new Map(identity.publicKeys.map((k) => [k.keyId, isForgeSignInKey(k, group)]))
+      const newKeys = markExpected(added, shapes, cliKeyExpected(this.network))
       this.setState({ session, scope: unlockScope(this.network, secret.identityId), newKeys })
       if (storage === 'vault') {
         clearKeyDisconnected(this.network, secret.identityId)
@@ -2067,6 +2070,7 @@ export class AuthController {
     const session = this.state.session
     if (session === null || !this.state.newKeys?.length) return
     acknowledgeKeys(this.network, session.identityId, this.state.newKeys.map((k) => k.keyId))
+    if (this.state.newKeys.some((k) => k.expected === true)) clearCliKeyExpected(this.network)
     this.setState({ newKeys: [] })
   }
 

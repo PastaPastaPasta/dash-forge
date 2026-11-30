@@ -32,19 +32,19 @@ afterEach(() => {
 })
 
 describe('the new-key alert', () => {
-  it('is a calm notice, still naming the key and offering Review, when every new key is a limited Forge key', () => {
-    render([k(6, { limited: true })])
+  it('asks "your dg sign-in?" for the one key this device expected, still naming it and offering Review', () => {
+    render([k(6, { expected: true })])
     expect(q('[data-testid="new-key-alert"]')).toBeNull()
     const notice = q('[data-testid="new-key-notice"]')!
     expect(notice.getAttribute('role')).toBe('status')
-    expect(notice.textContent).toContain('Forge key #6 was added to your identity, with a spending limit')
+    expect(notice.textContent).toContain('Key #6 was added to your identity: your dg auth login? It can act as you on Forge until it expires.')
     expect(q('[data-testid="new-key-review"]')!.getAttribute('href')).toBe('/settings/keys/#disable')
     act(() => q('[data-testid="new-key-mine"]')!.click())
     expect(auth.acknowledge).toHaveBeenCalledOnce()
   })
 
-  it('stays an alarm for a master key, an unlimited key, or a mix', () => {
-    for (const keys of [[k(0, { level: 0 })], [k(7)], [k(6, { limited: true }), k(7)]]) {
+  it('stays an alarm for any key not expected, or for more than one key', () => {
+    for (const keys of [[k(0, { level: 0 })], [k(7)], [k(6, { expected: true }), k(7)]]) {
       render(keys)
       expect(q('[data-testid="new-key-notice"]')).toBeNull()
       expect(q('[data-testid="new-key-alert"]')!.getAttribute('role')).toBe('alert')
