@@ -95,6 +95,8 @@ export async function fetchAndCompile(
     // The first part is opened here, so an HTTP error rejects before anything is compiled.
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = (await open(parts[0]!)).getReader()
     let next = 1
+    // Set once the compiler gives up on the stream: no further part is fetched or reported.
+    let cancelled = false
     const joined = new ReadableStream<Uint8Array>({
       async pull(out) {
         try {
@@ -104,9 +106,15 @@ export async function fetchAndCompile(
                 out.close()
                 return
               }
-              reader = (await open(parts[next++]!)).getReader()
+              const body = await open(parts[next++]!)
+              if (cancelled) {
+                await body.cancel()
+                return
+              }
+              reader = body.getReader()
             }
             const { done, value } = await reader.read()
+            if (cancelled) return
             if (done) {
               reader = null
               continue
@@ -118,11 +126,14 @@ export async function fetchAndCompile(
             return
           }
         } catch (e) {
+          if (cancelled) return
           partError = e
           throw e
         }
       },
       cancel(reason) {
+        cancelled = true
+        controller.abort()
         return reader?.cancel(reason)
       },
     })
@@ -133,6 +144,8 @@ export async function fetchAndCompile(
     throw partError ?? e
   } finally {
     clearTimeout(timer)
+    // Every body is read after a success; after a failure this stops whatever is still downloading.
+    controller.abort()
   }
 }
 

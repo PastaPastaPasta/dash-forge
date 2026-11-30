@@ -64,6 +64,23 @@ describe('fetchAndCompile (D-025)', () => {
     expect(wasmPartUrls(relative, 2)).toEqual(['/_next/static/wasm/wasm_sdk_bg.0123abcd.0.wasm', '/_next/static/wasm/wasm_sdk_bg.0123abcd.1.wasm'])
   })
 
+  it('fetches no further part once the compiler cancels the stream', async () => {
+    const order: string[] = []
+    const fetchImpl = vi.fn(async (u: string | URL | Request) => {
+      order.push(String(u))
+      return new Response(streamOf([new Uint8Array(3), new Uint8Array(3)], 5), { status: 200 })
+    })
+    const compile = async (r: Response): Promise<WebAssembly.Module> => {
+      const reader = r.body!.getReader()
+      await reader.read()
+      await reader.cancel()
+      throw new WebAssembly.CompileError('not wasm')
+    }
+    await expect(fetchAndCompile(['/x.0.wasm', '/x.1.wasm'], 0, undefined, { fetchImpl, compile })).rejects.toBeInstanceOf(WebAssembly.CompileError)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(order).toEqual(['/x.0.wasm'])
+  })
+
   it('names the parts of a split wasm after the whole file', () => {
     const url = new URL('https://forge.example/_next/static/wasm/wasm_sdk_bg.0123abcd.wasm')
     expect(wasmPartUrls(url, 1)).toEqual([url])

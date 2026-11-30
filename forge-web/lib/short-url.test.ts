@@ -307,8 +307,12 @@ describe('landingShimScript (index.html served for every unknown path)', () => {
     expect(run('/dash-forge/alice/project', '/dash-forge')).toEqual(['/dash-forge/repo/?owner=alice&name=project'])
   })
 
-  it.each(['/nope', '/explore/x/y', '/alice/project/commit/xyz', '/ipfs/bafyabc/missing'])('sends the unknown path %s to /404/', (path) => {
+  it.each(['/nope', '/explore/x/y', '/alice/project/commit/xyz'])('sends the unknown path %s to /404/', (path) => {
     expect(run(path)).toEqual(['/404/'])
+  })
+
+  it('leaves any path on an IPFS path gateway alone', () => {
+    expect(run('/ipfs/bafyabc/missing')).toEqual([])
   })
 
   it('parses as one script', () => {

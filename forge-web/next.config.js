@@ -200,7 +200,8 @@ const nextConfig = {
     // The wasm's size, so the download can show a percentage whatever the host's encoding.
     FORGE_WASM_SDK_BYTES: String(fs.statSync(WASM_FILE).size),
     // How many parts scripts/split-wasm.mjs splits it into (scripts/wasm-parts.cjs).
-    FORGE_WASM_SDK_PARTS: String(wasmParts(fs.statSync(WASM_FILE).size)),
+    // `next dev` serves the whole file: only a build runs the split.
+    FORGE_WASM_SDK_PARTS: String(process.env.NODE_ENV === 'development' ? 1 : wasmParts(fs.statSync(WASM_FILE).size)),
     // The OpenPGP.js version the app contains (app/licenses/page.tsx).
     FORGE_OPENPGP_VERSION: openpgpVersion,
     // The build's commit ('' unless the build was told): the /mirror wizard pins the Mirror Action

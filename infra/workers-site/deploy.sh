@@ -5,7 +5,8 @@
 #
 # <site-dir> is what GitHub Pages served: the export plus the previous builds' chunks. Pages-only
 # files (CNAME, .nojekyll, .deploys/) are left out, and so is any file over the 25 MiB a Workers
-# asset may be (an older build's whole wasm, from before it was split).
+# asset may be (an older build's whole wasm, from before it was split). wrangler comes from
+# package-lock.json, installed without install scripts.
 set -euo pipefail
 src="${1:?site dir}"
 env="${2:?mainnet or testnet}"
@@ -16,9 +17,12 @@ rm -rf "$here/site"
 mkdir "$here/site"
 cp -R "$src/." "$here/site/"
 rm -rf "$here/site/.git" "$here/site/.deploys" "$here/site/CNAME" "$here/site/.nojekyll" "$here/site/_headers" "$here/site/_redirects"
-while IFS= read -r -d '' f; do
-  echo "::warning title=Not deployed to Workers::${f#"$here/site/"} is over 25 MiB"
-  rm -f "$f"
-done < <(find "$here/site" -type f -size +25M -print0)
-cp "$here/_headers" "$here/site/_headers"
-npx --yes wrangler@4.163.0 deploy --config "$here/wrangler.jsonc" --env "$env"
+big="$(find "$here/site" -type f -size +25M)"
+if [ -n "$big" ]; then
+  while IFS= read -r f; do
+    echo "::warning title=Not deployed to Workers::${f#"$here/site/"} is over 25 MiB"
+    rm -f "$f"
+  done <<< "$big"
+fi
+npm ci --prefix "$here" --ignore-scripts --no-audit --no-fund
+WRANGLER_SEND_METRICS=false "$here/node_modules/.bin/wrangler" deploy --config "$here/wrangler.jsonc" --env "$env"

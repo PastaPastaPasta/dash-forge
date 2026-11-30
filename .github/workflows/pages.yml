@@ -345,31 +345,6 @@ jobs:
           path: built
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
-      # The same site (this build and the previous builds' chunks) goes to Cloudflare Workers
-      # static assets, which serves forge.dashhq.org once its custom domain is attached
-      # (docs/hosting.md, "Cloudflare Workers"). Skipped while the github-pages environment has no
-      # CLOUDFLARE_API_TOKEN or the repository no CLOUDFLARE_ACCOUNT_ID variable.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: github-pages
-          path: pages-artifact
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          path: repo
-          sparse-checkout: infra/workers-site
-          persist-credentials: false
-      - name: Deploy to Cloudflare Workers
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::notice title=Workers deploy skipped::no CLOUDFLARE_API_TOKEN secret or CLOUDFLARE_ACCOUNT_ID variable"
-            exit 0
-          fi
-          mkdir site
-          tar -xf pages-artifact/artifact.tar -C site
-          repo/infra/workers-site/deploy.sh site mainnet
       # The deploy is done only when the site serves this build's manifest: the whole file, so a
       # redeploy of the same commit (a pause notice, a network flip) waits too. Pages' CDN caches
       # for up to 10 minutes.
@@ -430,11 +405,65 @@ jobs:
             echo "No injected analytics beacon on $PAGE_URL ($served, as built)"
           fi
 
+  # Cloudflare Workers static assets get the same site as Pages (this build and the previous
+  # builds' chunks): they serve forge.dashhq.org once its custom domain is attached
+  # (docs/hosting.md, "Cloudflare Workers"). In its own job, holding only the Cloudflare token, and
+  # only for master; it runs beside the Pages deploy, whose live check waits for whichever host
+  # serves. Skipped while the cloudflare-workers environment has no CLOUDFLARE_API_TOKEN or the
+  # repository no CLOUDFLARE_ACCOUNT_ID variable.
+  workers:
+    needs: [build, attest]
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment:
+      name: cloudflare-workers
+    steps:
+      - name: Refuse a re-run of a superseded commit
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          head="$(gh api "repos/${GITHUB_REPOSITORY}/commits/master" -q .sha)"
+          [[ $head =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not read master's head"; exit 1; }
+          if [ "$head" != "$SHA" ]; then
+            echo "::error title=Old commit::this re-run is for ${SHA}, but master is at ${head}"
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: github-pages
+          path: pages-artifact
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: repo
+          sparse-checkout: infra/workers-site
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Deploy to Cloudflare Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice title=Workers deploy skipped::no CLOUDFLARE_API_TOKEN secret or CLOUDFLARE_ACCOUNT_ID variable"
+            exit 0
+          fi
+          mkdir site
+          tar -xf pages-artifact/artifact.tar -C site
+          repo/infra/workers-site/deploy.sh site mainnet
+
   # "Re-run failed jobs" re-runs the failed jobs and the jobs after them, but not a `current` that
   # passed. Whatever this re-run's jobs did, if its commit is no longer master's head, start the
   # workflow on master so the newest commit deploys.
   recover:
-    needs: [current, build, deploy]
+    needs: [current, build, deploy, workers]
     if: always() && github.ref == 'refs/heads/master' && github.run_attempt != '1' && needs.current.outputs.superseded != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
