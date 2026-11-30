@@ -10,7 +10,7 @@ import { verify } from './bls'
 import { fakeOrgPort, type FakeOrgPort } from './fake-port'
 import { orgDocOf } from './transport'
 import { declaredOrgLink } from './gate'
-import { advance, createOrganization, joinChange, keyChangeViews, openPhrase, readForgeOrg, resetGrowCaches, soloWrites, startChange, type Funding, type GrowContext } from './grow-service'
+import { advance, keyChangeProfileProblem, createOrganization, joinChange, keyChangeViews, openPhrase, readForgeOrg, resetGrowCaches, soloWrites, startChange, type Funding, type GrowContext } from './grow-service'
 import { createRequest, loadOrg, resetOrgCaches, signRequest, ceremonyStateOf } from './service'
 import { hex } from './util'
 
@@ -43,6 +43,8 @@ const identities = new Map<string, ChainIdentity>()
 const docs = new Map<string, { type: string; contractId: string; ownerId: string; revision: bigint; data: Record<string, unknown> }>()
 const fees: string[] = []
 let latest = 0
+/** Transitions to refuse once, by kind or document type: a node that drops one. */
+const failOnce = new Set<string>()
 
 const PURPOSE: Record<number, number> = { 0: 0, 3: 3 }
 
@@ -52,6 +54,7 @@ async function apply(st: { toBytes(): Uint8Array; getSignableBytes(): Uint8Array
   const kind = String(parsed.actionType)
   const signable = parsed.getSignableBytes()
   fees.push(kind)
+  if (failOnce.delete(kind)) throw new Error(`DAPI unavailable (${kind})`)
   if (kind === 'IdentityCreate') {
     const t = m.IdentityCreateTransition.fromStateTransition(parsed)
     const o = t.toObject() as unknown as { publicKeys: { id: number; type: number; purpose: number; securityLevel: number; data: Uint8Array; signature: Uint8Array }[] }
@@ -81,6 +84,7 @@ async function apply(st: { toBytes(): Uint8Array; getSignableBytes(): Uint8Array
   const key = who?.keys.find((k) => k.keyId === parsed.signaturePublicKeyId && k.disabledAt === undefined)
   if (!key || !verify(hex(parsed.signature ?? new Uint8Array()), signable, key.data)) throw new Error(`bad document signature (key ${parsed.signaturePublicKeyId})`)
   const t = batch.transitions[0]!
+  if (failOnce.delete(String(t['$type']))) throw new Error(`DAPI unavailable (${String(t['$type'])})`)
   const contractId = base58Encode(t['$dataContractId'] as Uint8Array)
   const nonce = BigInt(t['$identityContractNonce'] as bigint)
   if (nonce <= (who!.contractNonces.get(contractId) ?? 0n)) throw new Error('nonce already used')
@@ -181,6 +185,7 @@ beforeEach(() => {
   docs.clear()
   journal.clear()
   fees.length = 0
+  failOnce.clear()
   resetGrowCaches()
   resetOrgCaches()
 })
@@ -262,6 +267,51 @@ describe('organizations made and grown in Forge', () => {
     expect(view3.roster.members).toHaveLength(3)
     expect(view3.requests.filter((r) => r.status !== 'done')).toHaveLength(0)
   }, 120_000)
+
+  it('a key change whose roster write failed after the identity update landed is finished later', async () => {
+    const record = await createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding })
+    const orgId = record.orgId
+    let read = await readForgeOrg(ctxOf(alice), orgId, orgId)
+    const c2 = await startChange(ctxOf(alice), read, alice.unlocked, { members: [alice.auth.identityId, bob.auth.identityId], threshold: 2, label: 'Acme', name: 'alice' })
+    read = await readForgeOrg(ctxOf(bob), orgId, orgId, { seeds: [alice.auth.identityId] })
+    await joinChange(ctxOf(bob), read, bob.unlocked, c2, 'bob')
+    failOnce.add('org')
+    const errors: string[] = []
+    for (let round = 0; round < 30; round++) {
+      for (const m of [alice, bob]) {
+        try {
+          await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked)
+        } catch (e) {
+          errors.push(String(e))
+        }
+      }
+      if (keyChangeViews(await readForgeOrg(ctxOf(alice), orgId, orgId)).find((v) => v.change.id === c2)?.stage === 'done') break
+    }
+    expect(errors.some((e) => /DAPI unavailable \(org\)/.test(e))).toBe(true)
+    expect(keyChangeViews(await readForgeOrg(ctxOf(alice), orgId, orgId)).find((v) => v.change.id === c2)?.stage).toBe('done')
+    expect([...docs.values()].filter((d) => d.type === 'org')).toHaveLength(1)
+    expect(profileOf(orgId)!.data['links']).toEqual([declaredOrgLink('testnet', 2, 2)])
+  }, 120_000)
+
+  it("members don't sign a key change whose profile part changes more than the declared link", async () => {
+    const record = await createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding })
+    const read = await readForgeOrg(ctxOf(alice), record.orgId, record.orgId)
+    const next = read.current!
+    const stored = { data: { displayName: 'Acme', links: [declaredOrgLink('testnet', 1, 1)] } }
+    const change = read.changes[0]!
+    const d = (data: Record<string, unknown>) => ({ action: 'replace', data }) as unknown as Parameters<typeof keyChangeProfileProblem>[0]
+    expect(keyChangeProfileProblem(d({ displayName: 'Acme', links: [declaredOrgLink('testnet', 1, 1)] }), stored, change, next, 'testnet')).toBeNull()
+    expect(keyChangeProfileProblem(d({ displayName: 'Acme', links: [declaredOrgLink('testnet', 1, 1)], pubkeys: [new Uint8Array(33)] }), stored, change, next, 'testnet')).toMatch(/more than the declared link/)
+    expect(keyChangeProfileProblem(d({ displayName: 'Mine', links: [declaredOrgLink('testnet', 1, 1)] }), stored, change, next, 'testnet')).toMatch(/more than the declared link/)
+  }, 60_000)
+
+  it('a creation resumed after its ceremony was posted keeps the name it started with', async () => {
+    failOnce.add('IdentityCreate')
+    await expect(createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding })).rejects.toThrow()
+    const record = await createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice.dash', phrase: alice.phrase, lockIndex: 0, funding })
+    expect(record.members[0]!.name).toBe('alice')
+    expect((await readForgeOrg(ctxOf(alice), record.orgId, record.orgId)).current).not.toBeNull()
+  }, 150_000)
 
   it('a resumed creation uses the same lock and envelopes, and posts nothing twice', async () => {
     let calls = 0

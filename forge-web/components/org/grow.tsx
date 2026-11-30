@@ -261,6 +261,8 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
   const currentSigner = signer !== null && (read.current?.config.participants ?? []).some((p) => memberIdentity(read, p.authPub) === signer.identityId)
   const needsMe = mine >= 0 && view.change.hellos[mine] === null && currentSigner
   const isAuthor = signer?.identityId === view.change.authorIdentity
+  const currentIds = new Set((read.current?.config.participants ?? []).map((p) => memberIdentity(read, p.authPub)))
+  const incoming = view.change.body.members.filter((id) => !currentIds.has(id))
   const approve = async (): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
     if (!signer || forge === null) return
@@ -281,6 +283,11 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
       <h2 className="text-prose">
         Change signers to {view.threshold} of {view.size}
       </h2>
+      {incoming.length > 0 ? (
+        <p className="text-dense" data-testid="org-change-adds">
+          Adds {incoming.map((id) => shortIdentity(id)).join(', ')} as {incoming.length === 1 ? 'a signer' : 'signers'}; {view.threshold} of {view.size} will sign.
+        </p>
+      ) : null}
       <StepList steps={changeSteps(view)} testId="org-change-steps" />
       {needsMe ? (
         key.state === 'no-sync' ? (

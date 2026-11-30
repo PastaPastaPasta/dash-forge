@@ -50,7 +50,7 @@ const change = (hellos: (string | null)[]): ForgeChange => ({
   config: null,
   cid: null,
 })
-const viewOf = (c: ForgeChange, stage: KeyChangeView['stage']): KeyChangeView => ({ change: c, ceremony: null, parts: [], stage, joined: c.hellos.filter((h) => h !== null).length, size: 2, threshold: 2, ready: false, landed: false, problems: [] })
+const viewOf = (c: ForgeChange, stage: KeyChangeView['stage']): KeyChangeView => ({ change: c, ceremony: null, parts: [], stage, joined: c.hellos.filter((h) => h !== null).length, size: 2, threshold: 2, ready: false, landed: false, problems: [], expectedParts: 0 })
 const current = { config: { participants: [{ index: 1, name: 'alice', authPub: 'a'.repeat(64), transportPub: '' }, { index: 2, name: 'bob', authPub: 'b'.repeat(64), transportPub: '' }] } } as unknown as ForgeOrgRead['current']
 const readOf = (c: ForgeChange): ForgeOrgRead => ({ orgId: 'Org1', room: 'Org1', identity: null, changes: [c], state: { hellos: {}, ceremonies: {}, proposals: {}, messageCount: 0 }, current, bindings: new Map([[ALICE, new Set(['a'.repeat(64)])], [BOB, new Set(['b'.repeat(64)])]]), log: [] })
 

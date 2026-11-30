@@ -13,14 +13,14 @@ import { hexToBytes } from '@noble/hashes/utils.js'
 import type { ForgeIds } from '../deployments'
 import { idbDelete, idbGet, idbPut } from '../idb'
 import { authSdk, type WasmIdentity } from '../sdk/facade'
-import { broadcastPresigned, type WriteAuth } from '../sdk/write'
+import { asConsensusRefusal, broadcastPresigned, type WriteAuth } from '../sdk/write'
 import { assertWritesAllowed } from '../sdk/write'
 import { errorMessage } from '../utils'
 import { signShare } from './bls'
 import { ceremonyId, keySlots, publicShareOf } from './ceremony'
 import { participantKeys, seedFromMnemonic, type MemberKeys } from './derive'
 import { envelopeId, sealEnvelope, type Envelope } from './envelope'
-import { RELAY_ORIGIN, declaredOrgLink } from './gate'
+import { RELAY_ORIGIN, declaredOrgLink, isDeclaredLink } from './gate'
 import {
   approveAll,
   ceremonyStep,
@@ -44,6 +44,7 @@ import {
   type IdentityFacts,
   type LogEnvelope,
 } from './grow'
+import { isNonceTooFar, nonceTip } from '../sdk/nonce'
 import { buildIdentityCreate, decodeIdentityUpdate, identityIdOfLock, signWithLockKey, signedIdentityUpdate, type LockProof } from './identity-transition'
 import { combine, recoverShares } from './participant'
 import { FORGE_MESSAGE_TYPES, encodeMessage, openShare, reassemble, sealShare, signMemberProof, verifyMemberProof, type MemberRow, type MessageRow } from './platform'
@@ -51,9 +52,9 @@ import { makeNote, parseNote } from './requests'
 import { rosterFields } from './roster-fields'
 import { reduce, requirementKey, type Ceremony, type Proposal, type ProposalBody, type RoomState } from './state'
 import { saveOrg, type OrgRecord, type Unlocked } from './store'
-import { buildUnsigned, decodeUnsigned, derivedFor, intentFor, reviewDecoded, signedTransition, type WriteSpec } from './transition'
+import { buildUnsigned, decodeUnsigned, derivedFor, intentFor, protectedProfileProblem, reviewDecoded, signedTransition, type DecodedTransition, type WriteSpec } from './transition'
 import type { OrgPort } from './transport'
-import { assert, hex, unhex } from './util'
+import { assert, hex, sameFields, sha256hex, unhex } from './util'
 
 export interface GrowContext {
   readonly sdk: EvoSDK
@@ -219,6 +220,8 @@ export interface KeyChangeView {
   /** Part 1 is on Platform. */
   readonly landed: boolean
   readonly problems: readonly string[]
+  /** How many parts the request has (its note's `of`); 0 before the ceremony is complete. */
+  readonly expectedParts: number
 }
 
 function keyChangeParts(read: ForgeOrgRead, change: ForgeChange): Proposal[] {
@@ -244,9 +247,10 @@ export function keyChangeViews(read: ForgeOrgRead): KeyChangeView[] {
     const ready = parts.length > 0 && parts.every((p) => p.status === 'ready' || p.status === 'executed')
     const maxKeyId = read.identity === null || read.identity.keyIds.length === 0 ? -1 : Math.max(...read.identity.keyIds)
     const stale = !landed && change.body.keys[0]!.keyId <= maxKeyId
-    const docsDone = parts.slice(1).every((p) => p.status === 'executed')
+    const expectedParts = parts.length > 0 ? (parseNote(parts[0]!.body.note)?.of ?? parts.length) : ceremony?.status === 'complete' && change.body.keys[0]!.keyId > 0 ? 1 : 0
+    const docsDone = parts.length >= expectedParts && parts.slice(1).every((p) => p.status === 'executed')
     const stage: ChangeStage = landed ? (docsDone ? 'done' : 'finishing') : stale ? 'stale' : ceremony?.status === 'complete' ? (ready ? 'finishing' : 'signing') : change.config ? 'keys' : 'joining'
-    return { change, ceremony, parts, stage, joined, size: change.body.members.length, threshold: change.body.threshold, ready, landed, problems: [] }
+    return { change, ceremony, parts, stage, joined, size: change.body.members.length, threshold: change.body.threshold, ready: ready && parts.length >= expectedParts, landed, problems: [], expectedParts }
   })
 }
 
@@ -292,6 +296,8 @@ export interface OrgJournal {
   readonly network: string
   readonly creator: string
   readonly label: string
+  /** The creator's name in the ceremony: part of its config, so a resumed run must use the same one. */
+  readonly name?: string
   readonly change: string
   /** When the creation started (ms): the ceremony envelopes are dated from it, so a resumed run makes the same ones. */
   readonly startedAt: number
@@ -351,7 +357,7 @@ export async function createOrganization(ctx: GrowContext, opts: CreateOptions):
   let journal: OrgJournal | undefined = await readOrgJournal(ctx.network, ctx.auth.identityId)
   const key = await opts.funding.key(journal?.lockIndex ?? opts.lockIndex)
   if (journal === undefined || journal.depositAddress !== key.address) {
-    journal = { network: ctx.network, creator: ctx.auth.identityId, label: opts.label, change: newChangeId(), startedAt: now(), lockIndex: opts.lockIndex, depositAddress: key.address, startHeight: await opts.funding.startHeight().catch(() => null), step: 'funding' }
+    journal = { network: ctx.network, creator: ctx.auth.identityId, label: opts.label, name: opts.name.slice(0, 64), change: newChangeId(), startedAt: now(), lockIndex: opts.lockIndex, depositAddress: key.address, startHeight: await opts.funding.startHeight().catch(() => null), step: 'funding' }
   }
   const save = async (patch: Partial<OrgJournal>): Promise<void> => {
     journal = { ...(journal as OrgJournal), ...patch }
@@ -375,7 +381,8 @@ export async function createOrganization(ctx: GrowContext, opts: CreateOptions):
   await ensureBound(ctx, orgId, room, unlocked.keys)
   const label = j().label
   const t0 = j().startedAt
-  const solo = soloCeremony({ seed: unlocked.seed, keys: unlocked.keys, room, network: ctx.network, label, name: opts.name, creator: ctx.auth.identityId, change: j().change, at: (i) => new Date(t0 + i * 1000).toISOString() })
+  const name = j().name ?? opts.name
+  const solo = soloCeremony({ seed: unlocked.seed, keys: unlocked.keys, room, network: ctx.network, label, name, creator: ctx.auth.identityId, change: j().change, at: (i) => new Date(t0 + i * 1000).toISOString() })
   await postEnvelopes(ctx, orgId, solo.envelopes, `org-create:${j().change}`)
   const c = solo.state.ceremonies[solo.cid] as Ceremony
   const keys = setKeys(c)
@@ -397,7 +404,7 @@ export async function createOrganization(ctx: GrowContext, opts: CreateOptions):
   await ensureShare(ctx, orgId, unlocked, solo.state, solo.cid)
   await soloWrites(ctx, orgId, solo.state, solo.cid, unlocked, [{ action: 'create', contractId: profileContract(ctx.forge), documentType: 'profile', data: { displayName: label, links: [declaredOrgLink(ctx.network, 1, 1)] } }], { skipIfProfile: true })
   await opts.pointer?.(orgId, { room, cid: solo.cid, organizer: ctx.auth.identityId, label })
-  const record: OrgRecord = { network: ctx.network, orgId, room, relay: RELAY_ORIGIN, authPub: unlocked.keys.authPub, label, threshold: 1, members: [{ index: 1, name: opts.name, authPub: unlocked.keys.authPub }], identityId: ctx.auth.identityId, boundKeys: [unlocked.keys.authPub] }
+  const record: OrgRecord = { network: ctx.network, orgId, room, relay: RELAY_ORIGIN, authPub: unlocked.keys.authPub, label, threshold: 1, members: [{ index: 1, name, authPub: unlocked.keys.authPub }], identityId: ctx.auth.identityId, boundKeys: [unlocked.keys.authPub] }
   saveOrg(record)
   await clearOrgJournal(ctx.network, ctx.auth.identityId)
   step('done')
@@ -415,7 +422,8 @@ export async function broadcastIdentity(sdk: EvoSDK, st: import('@dashevo/evo-sd
   } catch (e) {
     failure = e
   }
-  const until = Date.now() + timeoutMs
+  // Refused outright: a short look in case an earlier attempt landed; unanswered: the full wait.
+  const until = Date.now() + (failure !== null && asConsensusRefusal(failure) !== null ? Math.min(timeoutMs, 6_000) : timeoutMs)
   while (Date.now() < until) {
     if (await landed().catch(() => false)) return
     await new Promise((r) => setTimeout(r, 2000))
@@ -437,7 +445,7 @@ export async function soloWrites(
   cid: string,
   unlocked: Unlocked,
   specs: readonly (WriteSpec | ((ids: readonly string[]) => WriteSpec))[],
-  opts: { readonly skipIfProfile?: boolean; readonly before?: (spec: WriteSpec, ids: readonly string[]) => Promise<void> } = {},
+  opts: { readonly skipIfProfile?: boolean; readonly before?: (spec: WriteSpec, ids: readonly string[]) => Promise<void>; readonly held?: ReadonlyMap<string, ReadonlySet<bigint>> } = {},
 ): Promise<string[]> {
   const c = state.ceremonies[cid]
   assert(c?.status === 'complete' && c.config.threshold === 1, 'only a 1-of-1 organization signs at once')
@@ -452,10 +460,18 @@ export async function soloWrites(
       ids.push('')
       continue
     }
-    const current = nonces.get(spec.contractId) ?? ((await facadesOf(ctx.sdk).identities.contractNonce(orgId, spec.contractId)) ?? 0n)
-    const nonce = current + 1n
+    let nonce = (nonces.get(spec.contractId) ?? ((await facadesOf(ctx.sdk).identities.contractNonce(orgId, spec.contractId)) ?? 0n)) + 1n
+    while (opts.held?.get(spec.contractId)?.has(nonce)) nonce += 1n
     nonces.set(spec.contractId, nonce)
     const built = await buildUnsigned(spec, { ownerId: orgId, keyId: high.keyId, nonce, platformVersion: ctx.sdk.version() })
+    const decoded = await decodeUnsigned(built.unsigned)
+    const problems = reviewDecoded(decoded, built, { orgId, keyId: high.keyId, forge: ctx.forge, currentNonce: () => undefined, orgContract: ctx.forge.org ?? null, network: ctx.network })
+    if (spec.documentType === 'profile') {
+      const stored = spec.action === 'create' ? null : await profileDoc(ctx, orgId)
+      const problem = protectedProfileProblem(decoded, stored?.data ?? null)
+      if (problem) problems.push(problem)
+    }
+    if (problems.length > 0) throw new Error(`Forge won't sign this: ${problems.join('; ')}`)
     const st = await signedTransition(built.unsigned, signShare(share, unhex(built.signable)))
     await broadcastPresigned(ctx.sdk, st, {
       identityId: orgId,
@@ -577,12 +593,19 @@ export async function advance(ctx: GrowContext, read: ForgeOrgRead, unlocked: Un
       continue
     }
     if (!c || c.status !== 'complete' || read.current === null || read.identity === null) continue
-    if (isAuthor && view.parts.length === 0) {
+    const consented = myHello !== null && myHello.authPub === unlocked.keys.authPub
+    if (view.landed) {
+      // Part 1 is on Platform (the new set is current): only the roster and profile are left.
+      if (view.ready && (consented || opts.signRemoval) && (await reviewKeyChange(ctx, read, change, c, view.parts, { landed: true })).length === 0) {
+        acted = (await finishKeyChange(ctx, read, unlocked, change, c, view.parts)) || acted
+      }
+      continue
+    }
+    if (isAuthor && view.parts.length < view.expectedParts) {
       await postKeyChange(ctx, read, unlocked, change, c)
       return true
     }
     if (view.parts.length === 0) continue
-    const consented = myHello !== null && myHello.authPub === unlocked.keys.authPub
     if (consented || opts.signRemoval) {
       const problems = await reviewKeyChange(ctx, read, change, c, view.parts)
       if (problems.length > 0) continue
@@ -621,17 +644,20 @@ async function postKeyChange(ctx: GrowContext, read: ForgeOrgRead, unlocked: Unl
   }
   const profile = await profileDoc(ctx, read.orgId)
   const link = declaredOrgLink(ctx.network, next.config.threshold, next.config.participants.length)
-  const keepLinks = ((profile?.data['links'] as unknown[] | undefined) ?? []).filter((l) => !(typeof l === 'string' && l.includes('#org=')))
+  const keepLinks = ((profile?.data['links'] as unknown[] | undefined) ?? []).filter((l) => !isDeclaredLink(l))
   const profileData = { ...(profile?.data ?? { displayName: change.body.label }), links: [...keepLinks, link] }
   specs.push(profile === null ? { action: 'create', contractId: profileContract(ctx.forge), documentType: 'profile', data: profileData } : { action: 'replace', contractId: profileContract(ctx.forge), documentType: 'profile', documentId: profile.id, revision: profile.revision, data: profileData })
   const of = 1 + specs.length
   const bodies: ProposalBody[] = [await identityUpdateBody({ orgId: read.orgId, network: ctx.network, change, current, next, identity, of })]
-  const nonces = new Map<string, bigint>()
+  const contracts = specs.map((x) => x.contractId)
+  const tips = new Map<string, bigint>()
+  for (const c of new Set(contracts)) tips.set(c, (await facadesOf(ctx.sdk).identities.contractNonce(read.orgId, c)) ?? 0n)
+  const nonces = freeNonces(contracts, (c) => tips.get(c), await heldNonces(read, change.id))
   for (const [i, spec] of specs.entries()) {
-    const base = nonces.get(spec.contractId) ?? ((await facadesOf(ctx.sdk).identities.contractNonce(read.orgId, spec.contractId)) ?? 0n)
-    const nonce = base + 1n
-    nonces.set(spec.contractId, nonce)
-    const built = await buildUnsigned(spec, { ownerId: read.orgId, keyId: high.keyId, nonce, platformVersion: ctx.sdk.version() })
+    const nonce = nonces[i] as bigint
+    // Entropy from the change, so a retry of a request cut short makes the same parts.
+    const entropy = unhex(sha256hex(`dash-forge/org-key-change/1\n${read.orgId}\n${change.id}\n${i + 1}`))
+    const built = await buildUnsigned(spec, { ownerId: read.orgId, keyId: high.keyId, nonce, platformVersion: ctx.sdk.version(), entropy })
     bodies.push({
       network: ctx.network,
       unsigned: built.unsigned,
@@ -642,30 +668,32 @@ async function postKeyChange(ctx: GrowContext, read: ForgeOrgRead, unlocked: Unl
       note: makeNote({ group: change.id, seq: i + 1, of, title: keyChangeTitle(next) }),
     })
   }
-  const proposals = bodies.map((b) => sealEnvelope(unlocked.keys, read.room, 'proposal', b as unknown as Record<string, unknown>))
+  const at = (i: number): string => new Date(change.createdAt + 1000 * (i + 1)).toISOString()
+  const have = new Set(keyChangeParts(read, change).map((p) => parseNote(p.body.note)?.seq))
+  const proposals = bodies.map((b, i) => sealEnvelope(unlocked.keys, read.room, 'proposal', b as unknown as Record<string, unknown>, at(i))).filter((_, i) => !have.has(i))
+  if (proposals.length === 0) return
   const state = reduce([...read.log.map((e) => e.envelope), ...proposals], { room: read.room, forgeConfigs: forgeConfigIds(read) })
-  const approvals = proposals.map((p, i) => approveAll(unlocked.seed, unlocked.keys, read.room, state, envelopeId(p), bodies[i] as ProposalBody))
+  const approvals = proposals.map((p) => approveAll(unlocked.seed, unlocked.keys, read.room, state, envelopeId(p), p.body as unknown as ProposalBody))
   await postEnvelopes(ctx, read.orgId, [...proposals, ...approvals])
 }
 
 const forgeConfigIds = (read: ForgeOrgRead): Set<string> => new Set(read.changes.flatMap((c) => (c.config ? [c.config] : [])).concat(Object.values(read.state.ceremonies).map((c) => c.configMessage)))
 
 /** Review of a key change's parts (§12.4): part 1 against the identity, the others against the new set. */
-export async function reviewKeyChange(ctx: Pick<GrowContext, 'forge' | 'network'>, read: ForgeOrgRead, change: ForgeChange, next: Ceremony, parts: readonly Proposal[]): Promise<string[]> {
+export async function reviewKeyChange(
+  ctx: Pick<GrowContext, 'forge' | 'network'> & { readonly sdk?: EvoSDK },
+  read: ForgeOrgRead,
+  change: ForgeChange,
+  next: Ceremony,
+  parts: readonly Proposal[],
+  opts: { readonly landed?: boolean } = {},
+): Promise<string[]> {
   if (read.current === null || read.identity === null) return ["the organization's current keys could not be read"]
   const [first, ...rest] = parts
   if (!first) return ['the request has no parts']
-  const master = read.current.config.keys.find((k) => k.securityLevel === 'MASTER' && k.purpose === 'AUTHENTICATION')
-  const onChainMaster = master ? read.identity.keys.find((k) => k.keyId === master.keyId && k.enabled) : undefined
-  const problems = reviewIdentityUpdate(await decodeIdentityUpdate(first.body.unsigned).catch(() => null), first.body, {
-    orgId: read.orgId,
-    change,
-    current: read.current,
-    next,
-    identity: read.identity,
-    masterOnChain: onChainMaster ? { keyId: onChainMaster.keyId, publicKey: onChainMaster.publicKey } : null,
-  })
   const roster = rosterOfCeremony(read.orgId, next)
+  const problems: string[] = opts.landed ? [] : await reviewFirst(read, change, next, first)
+  const stored = ctx.sdk ? await profileDoc(ctx as GrowContext, read.orgId).catch(() => undefined) : undefined
   for (const p of rest) {
     const d = await decodeUnsigned(p.body.unsigned).catch(() => null)
     if (d === null) {
@@ -674,9 +702,43 @@ export async function reviewKeyChange(ctx: Pick<GrowContext, 'forge' | 'network'
     }
     if (d.documentType !== 'org' && d.documentType !== 'profile') problems.push(`a key change does not write ${d.documentType}`)
     if (d.documentType === 'org' && !rosterAllowed(next)) problems.push('the new set is too small for a roster')
+    if (d.documentType === 'profile' && p.status !== 'executed') {
+      const problem = stored === undefined ? 'its profile could not be read to check what it changes; try again' : keyChangeProfileProblem(d, stored, change, next, ctx.network)
+      if (problem) problems.push(problem)
+    }
     problems.push(...reviewDecoded(d, p.body, { orgId: read.orgId, keyId: roster.keyId, forge: ctx.forge, currentNonce: () => undefined, orgContract: ctx.forge.org ?? null, roster, network: ctx.network }))
   }
   return problems
+}
+
+/**
+ * A key change's profile part may only set the declared link (§12.4 part 3): a replace keeps every
+ * other field of the stored profile (its keys and claims included) and every other link; a create
+ * is exactly `{displayName: <label>, links: [<link>]}`.
+ */
+export function keyChangeProfileProblem(d: DecodedTransition, stored: { readonly data: Record<string, unknown> } | null, change: ForgeChange, next: Ceremony, network: string): string | null {
+  const link = declaredOrgLink(network, next.config.threshold, next.config.participants.length)
+  const want: Record<string, unknown> =
+    stored === null
+      ? { displayName: change.body.label, links: [link] }
+      : { ...stored.data, links: [...((stored.data['links'] as unknown[] | undefined) ?? []).filter((l) => !isDeclaredLink(l)), link] }
+  if (d.action !== (stored === null ? 'create' : 'replace') || !sameFields(want, d.data)) return 'its profile part changes more than the declared link'
+  return null
+}
+
+async function reviewFirst(read: ForgeOrgRead, change: ForgeChange, next: Ceremony, first: Proposal): Promise<string[]> {
+  const current = read.current as Ceremony
+  const identity = read.identity as OrgIdentityFacts
+  const master = current.config.keys.find((k) => k.securityLevel === 'MASTER' && k.purpose === 'AUTHENTICATION')
+  const onChainMaster = master ? identity.keys.find((k) => k.keyId === master.keyId && k.enabled) : undefined
+  return reviewIdentityUpdate(await decodeIdentityUpdate(first.body.unsigned).catch(() => null), first.body, {
+    orgId: read.orgId,
+    change,
+    current,
+    next,
+    identity,
+    masterOnChain: onChainMaster ? { keyId: onChainMaster.keyId, publicKey: onChainMaster.publicKey } : null,
+  })
 }
 
 /** Finish a ready key change (§12.4): part 1 (master signature, four proofs of possession), then the roster and profile. */
@@ -754,3 +816,33 @@ export function resetGrowCaches(): void {
 }
 
 export { ceremonyId, hexToBytes }
+
+/**
+ * The nonces per contract that the room's proposals hold (§4), except those of change `except`:
+ * every document write as the organization that a proposal in its members' logs carries. A landed
+ * one is at or below the tip, so holding it costs nothing.
+ */
+export async function heldNonces(read: ForgeOrgRead, except?: string): Promise<Map<string, Set<bigint>>> {
+  const held = new Map<string, Set<bigint>>()
+  for (const p of Object.values(read.state.proposals)) {
+    if (except !== undefined && parseNote(p.body.note)?.group === except) continue
+    const d = await decodeUnsigned(p.body.unsigned).catch(() => null)
+    if (d === null || !d.kind.startsWith('DocumentsBatch') || d.ownerId !== read.orgId) continue
+    held.set(d.contractId, (held.get(d.contractId) ?? new Set<bigint>()).add(d.nonce))
+  }
+  return held
+}
+
+/** The lowest nonces above each contract's tip that `held` does not hold, one per write (as service.ts's freeNonces). */
+function freeNonces(contracts: readonly string[], current: (contractId: string) => bigint | undefined, held: ReadonlyMap<string, ReadonlySet<bigint>>): bigint[] {
+  const last = new Map<string, bigint>()
+  return contracts.map((contractId) => {
+    const c = current(contractId)
+    if (c === undefined) throw new Error("the organization's nonce could not be read; try again")
+    let n = (last.get(contractId) ?? nonceTip(c)) + 1n
+    while (held.get(contractId)?.has(n)) n += 1n
+    if (isNonceTooFar(c, n)) throw new Error("the organization's open requests hold every nonce Platform accepts: finish some first")
+    last.set(contractId, n)
+    return n
+  })
+}

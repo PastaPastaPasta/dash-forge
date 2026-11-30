@@ -10,7 +10,7 @@ import { newRequestCost } from '@/lib/org/cost'
 import { useOrgWriteGuard } from './use-org-guard'
 import type { CostPreview } from '@/lib/sdk'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
-import { ceremonyStateOf, createRequest, isForgeRoom, orgPortFor, requestLink, type CreateRequestInput, type LaterSpec } from '@/lib/org/service'
+import { ceremonyStateOf, createRequest, isForgeRoom, openNonces, orgPortFor, requestLink, type CreateRequestInput, type LaterSpec } from '@/lib/org/service'
 import { consentBeforeGrant } from '@/lib/org/actions'
 import { soloWrites } from '@/lib/org/grow-service'
 import { orgNetworkName } from '@/lib/org/gate'
@@ -76,6 +76,7 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
       const auth = signer
       const specs = input.specs.map((x) => ('after' in x ? (ids: readonly string[]) => (x as LaterSpec).after(ids) : (x as WriteSpec)))
       await soloWrites({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth }, record.orgId, state, view.roster.cid, u, specs, {
+        held: openNonces(view),
         before: async (spec) => {
           if (spec.action === 'create') await consentBeforeGrant(sdk, forge, auth, record.orgId, spec.documentType, spec.data)
         },
