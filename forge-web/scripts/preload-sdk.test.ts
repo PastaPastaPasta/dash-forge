@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { addPreload, buildNetwork, preloadLinks, preloadSdk, quorumUrls } from './preload-sdk.mjs'
+import { addPreload, buildNetwork, preloadLinks, preloadSdk, quorumUrls, wasmFiles } from './preload-sdk.mjs'
 import { cspHashes } from './csp-hashes.mjs'
 
 const CSP = '<meta http-equiv="Content-Security-Policy" content="default-src &#x27;self&#x27;; script-src &#x27;self&#x27; &#x27;wasm-unsafe-eval&#x27; &#x27;unsafe-inline&#x27;"/>'
@@ -68,6 +68,20 @@ describe('the SDK preload', () => {
     expect(() => addPreload(page(''), '<link x/>')).toThrow(/no layout CSP/)
     const once = addPreload(page(), preloadLinks(exportDir(), 'testnet'))
     expect(() => addPreload(once, preloadLinks(exportDir(), 'testnet'))).toThrow(/already/)
+  })
+
+  it('preloads every part of a split wasm, in order', () => {
+    const dir = exportDir()
+    const wasm = join(dir, '_next', 'static', 'wasm')
+    rmSync(join(wasm, 'wasm_sdk_bg.3d79473b993cbf83.wasm'))
+    for (const i of [1, 0, 2]) writeFileSync(join(wasm, `wasm_sdk_bg.3d79473b993cbf83.${i}.wasm`), '')
+    expect(wasmFiles(wasm)).toEqual([0, 1, 2].map((i) => `wasm_sdk_bg.3d79473b993cbf83.${i}.wasm`))
+    expect(preloadLinks(dir, 'testnet').match(/as="fetch" crossorigin="anonymous" fetchpriority="low"/g)).toHaveLength(3)
+    rmSync(join(wasm, 'wasm_sdk_bg.3d79473b993cbf83.1.wasm'))
+    expect(() => wasmFiles(wasm)).toThrow(/parts 0\.\.n/)
+    writeFileSync(join(wasm, 'wasm_sdk_bg.3d79473b993cbf83.1.wasm'), '')
+    writeFileSync(join(wasm, 'wasm_sdk_bg.3d79473b993cbf83.wasm'), '')
+    expect(() => wasmFiles(wasm)).toThrow(/expected one wasm/)
   })
 
   it('fails the build on a missing or ambiguous asset', () => {

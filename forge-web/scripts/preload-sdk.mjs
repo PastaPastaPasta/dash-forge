@@ -16,7 +16,7 @@
  *
  * The Pages builds only: the IPFS variant finds its base path at run time, and the dash.site variant
  * fetches the wasm from an npm CDN (dash-site-postbuild.mjs), so a fixed URL would be a
- * second download. Run it after `next build` and before csp-hashes and build-manifest.
+ * second download. Run it after `next build` and split-wasm, and before csp-hashes and build-manifest.
  * Deterministic: the same build gives the same pages.
  *
  * Usage: node scripts/preload-sdk.mjs [out-dir]
@@ -34,6 +34,22 @@ function only(dir, pattern) {
   const found = readdirSync(dir).filter((f) => pattern.test(f))
   if (found.length !== 1) throw new Error(`preload-sdk: expected one ${pattern} in ${dir}, found ${found.length}`)
   return found[0]
+}
+
+/**
+ * The wasm's files in `dir`, in download order: the whole file, or the parts scripts/split-wasm.mjs
+ * wrote (`name.0.wasm`, `name.1.wasm`, …), which lib/sdk/wasm-fetch.ts fetches one after another
+ * (preloaded, they download side by side).
+ */
+export function wasmFiles(dir) {
+  const names = readdirSync(dir).filter((f) => /^wasm_sdk_bg\.[0-9a-f]+(\.\d+)?\.wasm$/.test(f))
+  const whole = names.filter((f) => /^wasm_sdk_bg\.[0-9a-f]+\.wasm$/.test(f))
+  const index = (f) => Number(f.split('.').at(-2))
+  const parts = names.filter((f) => !whole.includes(f)).sort((a, b) => index(a) - index(b))
+  if (whole.length === 1 && parts.length === 0) return whole
+  const oneFile = new Set(parts.map((f) => f.split('.')[1])).size === 1
+  if (whole.length === 0 && parts.length > 0 && oneFile && parts.every((f, i) => index(f) === i)) return parts
+  throw new Error(`preload-sdk: expected one wasm, or its parts 0..n, in ${dir}; found ${names.join(', ') || 'none'}`)
 }
 
 /**
@@ -57,12 +73,12 @@ const fetchLink = (href, low = false) => `<link rel="preload" href="${href}" as=
 
 /** The preload links for an export in `dir` of `network`, served under `basePath` ('' at a site's root). */
 export function preloadLinks(dir, network, basePath = '') {
-  const wasm = only(join(dir, '_next', 'static', 'wasm'), /^wasm_sdk_bg\.[0-9a-f]+\.wasm$/)
+  const wasm = wasmFiles(join(dir, '_next', 'static', 'wasm'))
   const chunk = only(join(dir, '_next', 'static', 'chunks'), /^evo-sdk\.[0-9a-f]+\.js$/)
   return (
-    fetchLink(`${basePath}/_next/static/wasm/${wasm}`, true) +
+    wasm.map((f) => fetchLink(`${basePath}/_next/static/wasm/${f}`, true)).join('') +
     `<link rel="preload" href="${basePath}/_next/static/chunks/${chunk}" as="script" fetchpriority="low" ${MARK}=""/>` +
-    quorumUrls(network).map(fetchLink).join('')
+    quorumUrls(network).map((url) => fetchLink(url)).join('')
   )
 }
 
