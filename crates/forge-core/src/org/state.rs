@@ -320,7 +320,7 @@ pub struct RoomState {
     pub hellos: BTreeMap<String, Hello>,
     /// Forge changes by change id (§12.3), the first posted of each id.
     pub changes: BTreeMap<String, Change>,
-    /// Forge hellos by (change id, member key).
+    /// Forge hellos by (change id, member identity): the earliest each identity posted.
     pub forge_hellos: BTreeMap<(String, String), ForgeHello>,
     pub ceremonies: BTreeMap<String, Ceremony>,
     pub proposals: BTreeMap<String, Proposal>,
@@ -477,6 +477,10 @@ fn apply(state: &mut RoomState, m: &Message) {
             let (Some(carriers), Some(body)) = (&m.carriers, ChangeBody::parse(b)) else {
                 return;
             };
+            let Some(author_identity) = body.members.iter().find(|i| carriers.contains(*i)) else {
+                return;
+            };
+            let author_identity = author_identity.clone();
             state
                 .changes
                 .entry(body.change.clone())
@@ -484,8 +488,9 @@ fn apply(state: &mut RoomState, m: &Message) {
                     body,
                     envelope: m.id.clone(),
                     author: m.from.clone(),
-                    carriers: carriers.clone(),
+                    author_identity,
                     at: m.at.clone(),
+                    cid: None,
                 });
         }
         "hello" => {
@@ -497,15 +502,7 @@ fn apply(state: &mut RoomState, m: &Message) {
             }
             if let (Some(carriers), Some(change)) = (&m.carriers, b["change"].as_str()) {
                 if super::canon::js_len(name) <= 64 && is_hex(change, Some(8)) {
-                    state
-                        .forge_hellos
-                        .entry((change.to_string(), m.from.clone()))
-                        .or_insert_with(|| ForgeHello {
-                            name: name.to_string(),
-                            transport_pub: t.to_string(),
-                            carriers: carriers.clone(),
-                            at: m.at.clone(),
-                        });
+                    add_forge_hello(state, change, carriers, &m.from, name, t, &m.at);
                 }
                 return;
             }
@@ -533,6 +530,9 @@ fn apply(state: &mut RoomState, m: &Message) {
             let Ok(cid) = ceremony_id(&config) else {
                 return;
             };
+            if let Some(c) = change.as_ref().and_then(|id| state.changes.get_mut(id)) {
+                c.cid = Some(cid.clone());
+            }
             state
                 .ceremonies
                 .entry(cid.clone())
@@ -662,7 +662,8 @@ fn config_for_change(state: &RoomState, raw: &Value, from: &str) -> Option<(Conf
     let config = validate_config_with(raw, Bounds::Forge).ok()?;
     let change = state.changes.values().find(|c| {
         let b = &c.body;
-        c.author == from
+        c.cid.is_none()
+            && c.author == from
             && config.network == b.network
             && config.label == b.label
             && config.threshold == b.threshold
@@ -675,15 +676,45 @@ fn config_for_change(state: &RoomState, raw: &Value, from: &str) -> Option<(Conf
                 .all(|(p, identity)| {
                     state
                         .forge_hellos
-                        .get(&(b.change.clone(), p.auth_pub.clone()))
+                        .get(&(b.change.clone(), identity.clone()))
                         .is_some_and(|h| {
-                            h.carriers.contains(identity)
+                            h.auth_pub == p.auth_pub
                                 && h.name == p.name
                                 && h.transport_pub == p.transport_pub
                         })
                 })
     })?;
     Some((config, change.body.change.clone()))
+}
+
+/// Keep a Forge hello as each carrying identity's for `change`, unless that identity has an
+/// earlier one, or another identity's hello for it uses the same member or transport key.
+fn add_forge_hello(
+    state: &mut RoomState,
+    change: &str,
+    carriers: &BTreeSet<String>,
+    from: &str,
+    name: &str,
+    transport: &str,
+    at: &str,
+) {
+    for identity in carriers {
+        let reused = state.forge_hellos.iter().any(|((c, i), h)| {
+            c == change && i != identity && (h.auth_pub == from || h.transport_pub == transport)
+        });
+        if reused {
+            continue;
+        }
+        state
+            .forge_hellos
+            .entry((change.to_string(), identity.clone()))
+            .or_insert_with(|| ForgeHello {
+                auth_pub: from.to_string(),
+                name: name.to_string(),
+                transport_pub: transport.to_string(),
+                at: at.to_string(),
+            });
+    }
 }
 
 struct ValidReveal {

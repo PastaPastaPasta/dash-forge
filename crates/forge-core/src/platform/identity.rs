@@ -602,7 +602,81 @@ pub struct SignedAssetLock {
 /// Build and sign a type-8 asset lock that spends `utxos` (all paid to the deposit key) into
 /// one credit output controlled by that same key.
 pub fn build_asset_lock(keys: &NewIdentityKeys, utxos: &[VerifiedUtxo]) -> Result<SignedAssetLock> {
-    let (secret, public) = (&keys.asset_lock.secret, &keys.asset_lock.public);
+    lock_with(&keys.asset_lock.secret, &keys.asset_lock.public, utxos)
+}
+
+/// An asset-lock credit key that is not a Forge identity's own: an organization member's
+/// registration key (`dti`'s `m/44'/coin'/17492'/1'/i'`, organizations design §12.5).
+pub struct LockKey {
+    secret: SecretKey,
+    public: PublicKey,
+    network: Network,
+    /// Its derivation path.
+    pub path: String,
+}
+
+impl std::fmt::Debug for LockKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LockKey")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LockKey {
+    /// The key at BIP-32 `path` from a 64-byte BIP-39 `seed`.
+    pub fn from_seed(seed: &[u8], path: &str, network: &Network) -> Result<Self> {
+        let master = ExtendedPrivKey::new_master(super::to_dashcore(network), seed)
+            .map_err(|e| Error::Config(format!("deriving keys: {e}")))?;
+        let dp = DerivationPath::from_str(path)
+            .map_err(|e| Error::Config(format!("derivation path {path}: {e}")))?;
+        let key = master
+            .derive_priv(&dp)
+            .map_err(|e| Error::Config(format!("deriving {path}: {e}")))?;
+        let secret = key.private_key.clone();
+        Ok(Self {
+            public: PublicKey::new(secret.public_key()),
+            secret,
+            network: network.clone(),
+            path: path.to_string(),
+        })
+    }
+
+    /// `dti`'s identity-registration credit key `i` of `seed` (`m/44'/coin'/17492'/1'/i'`).
+    pub fn registration(seed: &[u8], network: &Network, i: u32) -> Result<Self> {
+        Self::from_seed(
+            seed,
+            &format!("m/44'/{}'/17492'/1'/{i}'", coin_type(network)),
+            network,
+        )
+    }
+
+    /// The address to fund.
+    pub fn deposit_address(&self) -> String {
+        p2pkh_address(&self.public, &self.network)
+    }
+
+    /// The compressed public key.
+    pub fn public_key(&self) -> [u8; 33] {
+        self.public.inner.to_compressed()
+    }
+
+    /// The private key's bytes (to sign the registration with).
+    pub fn secret_bytes(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(*self.secret.to_bytes())
+    }
+
+    /// An asset lock spending `utxos` (all paid to this key) into one credit output it controls.
+    pub fn asset_lock(&self, utxos: &[VerifiedUtxo]) -> Result<SignedAssetLock> {
+        lock_with(&self.secret, &self.public, utxos)
+    }
+}
+
+fn lock_with(
+    secret: &SecretKey,
+    public: &PublicKey,
+    utxos: &[VerifiedUtxo],
+) -> Result<SignedAssetLock> {
     if utxos.is_empty() {
         return Err(Error::Config("no funds to lock".into()));
     }
@@ -703,7 +777,7 @@ pub enum LockProof {
     },
 }
 
-fn to_sdk_proof(proof: &LockProof) -> Result<AssetLockProof> {
+pub(super) fn to_sdk_proof(proof: &LockProof) -> Result<AssetLockProof> {
     Ok(match proof {
         LockProof::Instant { raw_tx, islock } => {
             let tx: Transaction = deserialize(raw_tx)
