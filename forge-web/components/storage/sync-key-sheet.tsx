@@ -20,6 +20,7 @@ import { addSyncKeyWithPhrase, moveSyncKeyWithPhrase, turnOnSyncWithPhrase } fro
 import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { namedAction, spendAction } from '@/lib/spend-toast'
+import { noteLocalSettingsChange } from '@/lib/user-sync/session'
 import { errorMessage } from '@/lib/utils'
 
 export type SyncKeyMode = 'move' | 'add' | 'first'
@@ -29,9 +30,9 @@ export const ADD_ACTION = 'Add the new key'
 /** The same action where nothing moved: this browser lacks the identity's sync key. */
 export const ADD_SYNC_KEY = 'Add the sync key'
 export const MOVED_LINE = 'Your synced settings moved to a new key.'
-export const BEHIND_LINE = 'Some of your synced settings are still on an older key.'
+export const BEHIND_LINE = "Moving sync to a new key isn't finished."
 export const FINISH_ACTION = 'Finish the move'
-export const FINISH_WHY = 'Some of your synced settings are still on an older key. Enter your recovery phrase to finish moving them to your newest key.'
+export const FINISH_WHY = "Moving sync to a new key isn't finished. Enter your recovery phrase to finish moving your synced settings to your newest key."
 export const MOVE_WHY = 'A site you approved in your wallet may have kept your sync key. A new key, made from your recovery phrase, shuts the old one out of your synced settings and shared storage.'
 export const ADD_WHY = 'Your settings sync with a key made from your recovery phrase. Enter it once to add that key to this browser.'
 export const ADDED = 'Done. Your settings sync in this browser.'
@@ -50,7 +51,8 @@ const BUTTON: Record<SyncKeyMode, string> = { move: 'Move to a new key', add: 'A
 const TITLE: Record<SyncKeyMode, string> = { move: MOVE_ACTION, add: ADD_ACTION, first: TURN_ON_TITLE }
 const WHY: Record<SyncKeyMode, string> = { move: MOVE_WHY, add: ADD_WHY, first: TURN_ON_WHY }
 
-export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mode: SyncKeyMode; readonly open: boolean; readonly onClose: () => void; readonly title?: string; readonly why?: string }): JSX.Element | null {
+/** `finish`: it carries on a move that stopped part-way, so its end says what a move's does even when this run wrote nothing. */
+export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }: { readonly mode: SyncKeyMode; readonly open: boolean; readonly onClose: () => void; readonly title?: string; readonly why?: string; readonly finish?: boolean }): JSX.Element | null {
   const { identity, signer, controller } = useAuth()
   const { sdk, ready } = useSdk()
   const contractId = ACTIVE_NETWORK.v2?.user
@@ -97,11 +99,14 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
         )
         // The key this browser just registered is not the new-key alert's business.
         if (out.created) controller.noteOwnKey(identity, out.keyId)
-        if (mode === 'first') setDone(out.created || out.written > 0 ? 'on' : 'added')
+        if (finish) setDone(mode === 'first' ? 'on' : 'moved')
+        else if (mode === 'first') setDone(out.created || out.written > 0 ? 'on' : 'added')
         else setDone(!out.created && out.written === 0 ? 'unchanged' : 'moved')
       }
     } catch (e) {
       setError(errorMessage(e))
+      // A move or turn-on may have stopped after the identity update: the note then says to finish it.
+      if (mode !== 'add') noteLocalSettingsChange()
     } finally {
       setBusy(false)
     }

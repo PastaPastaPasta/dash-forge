@@ -6,8 +6,6 @@
  */
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
-
 import { NETWORKS, type Network } from '../constants'
 import { readMaintainers } from '../repo/members'
 import { readRepoById } from '../repo/resolveRepo'
@@ -19,6 +17,7 @@ import { VaultLockedError, heldSyncKeyId, storeSyncKey, unlockedSecret } from '.
 import type { WriteAuth } from '../sdk/write'
 import { addSyncKey, moveSyncKey, turnOnSync, type DeriveSyncKey, type MoveContext, type MoveOutcome, type ReplaceSyncKey } from '../user-sync/move-key'
 import { forgeUserPort } from '../user-sync/platform'
+import { pendingMove } from '../user-sync/unfinished-move'
 
 /** Identity indexes whose master key a phrase is tried at (a wallet's first identities). */
 const IDENTITY_INDEXES = 5
@@ -98,29 +97,6 @@ export function phraseReplaceSyncKey(sdk: EvoSDK, network: Network, identityId: 
       fresh.free()
       master.free()
     }
-  }
-}
-
-/** The key a move from this browser registered and has not finished: an id and a public key (no secret), in localStorage. */
-function pendingMove(networkKey: string, identityId: string): NonNullable<MoveContext['pending']> {
-  const key = `forge.syncMovePending:${networkKey}:${identityId}`
-  return {
-    get() {
-      try {
-        const v = JSON.parse(localStorage.getItem(key) ?? 'null') as { keyId?: unknown; pub?: unknown } | null
-        return v !== null && typeof v.keyId === 'number' && typeof v.pub === 'string' ? { keyId: v.keyId, pub: hexToBytes(v.pub) } : null
-      } catch {
-        return null
-      }
-    },
-    set(v) {
-      try {
-        if (v === null) localStorage.removeItem(key)
-        else localStorage.setItem(key, JSON.stringify({ keyId: v.keyId, pub: bytesToHex(v.pub) }))
-      } catch {
-        /* storage refused: a retry from here reads the identity alone */
-      }
-    },
   }
 }
 

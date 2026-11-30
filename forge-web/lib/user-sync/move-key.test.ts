@@ -18,6 +18,7 @@ import { GUARDED_SLOTS, SyncNotSetUpError, WrongSyncPhraseError, addSyncKey, mov
 import type { UserSyncPort } from './platform'
 import { SyncKeyBehindError, SyncKeyChangedError, SyncKeyMovedError, SyncReadBackError, syncUserSettings } from './service'
 import { storageEntries } from './storage-slot'
+import { PENDING_TRUST_MS, assertMoveFinished, forgetFinishedMoves, moveUnfinished, pendingMove } from './unfinished-move'
 
 const OWNER = '9oaYDFZ9n1zsuzMRdGLyUatghRj1zhTGJNi7uNQZzDjX'
 const ALICE = 'HeHGBRkJ9zWrJ6RNRx5vtSWEDizrY6eGbYMuBqK8GfRw'
@@ -770,5 +771,128 @@ describe('turn sync on (an identity with no live sync key)', () => {
     expect(replace).not.toHaveBeenCalled()
     expect(pending.get()).toBeNull()
     expect(ctx.stored.map((s) => s.keyId)).toEqual([5])
+  })
+})
+
+describe('a move that stopped part-way, as the browser that ran it sees it', () => {
+  beforeEach(() => forgetFinishedMoves())
+
+  const NONE = { get: () => null, set: () => {} }
+
+  /** A web move whose network went after the identity update and the first `n` documents it sealed again (`org` first). */
+  async function cut(n = 1) {
+    const w = await world()
+    w.platform.keys.delete(BOB)
+    const pending = pendingMove(NET, OWNER)
+    await expect(moveSyncKey(moveCtx(w.platform, { port: failingAt(w.platform.port(OWNER), n), held: OLD_ID, pending }))).rejects.toThrow('the connection dropped')
+    return { w, pending, port: w.platform.port(OWNER) }
+  }
+  const down = (port: UserSyncPort): UserSyncPort => ({ ...port, identitySyncKeys: async () => Promise.reject(new Error('node unreachable')) })
+
+  it('reads as unfinished from the marker and from Platform, though its old key still syncs the slots left behind', async () => {
+    const { w, pending, port } = await cut()
+    expect(w.platform.states.get(`${OWNER}/org`)!.fields.keyId).toBe(OLD_ID + 1)
+    expect(w.platform.states.get(`${OWNER}/storage`)!.fields.keyId).toBe(OLD_ID)
+    // What the browser showed before: its old key still syncs the storage and prefs slots ("Synced").
+    const e0 = await E('owner', 0)
+    await expect(syncUserSettings({ port, networkKey: NET, network: NET, identityId: OWNER, keyId: OLD_ID, E: e0, deviceId: 'aaaa', storage: null, localStore: memoryStorage() })).resolves.toBeDefined()
+    expect(pending.get()?.keyId).toBe(OLD_ID + 1)
+    expect(await moveUnfinished(port, OWNER, OLD_ID, pending)).toBe(true)
+    await expect(assertMoveFinished(port, NET, OWNER, OLD_ID)).rejects.toBeInstanceOf(SyncKeyBehindError)
+    // A fresh load with the marker gone (another browser, cleared storage): the documents still say so.
+    expect(await moveUnfinished(port, OWNER, OLD_ID, NONE)).toBe(true)
+    // The network still down: a recent marker alone says so; without one nothing can be told.
+    expect(await moveUnfinished(down(port), OWNER, OLD_ID, pending)).toBe(true)
+    expect(await moveUnfinished(down(port), OWNER, OLD_ID, NONE)).toBe(false)
+  })
+
+  it('the sync line says to finish it, and finishing it clears it with no second key', async () => {
+    const { w, pending, port } = await cut()
+    const { requestUserSync, setSyncSubject, userSyncStatus } = await import('./session')
+    setSyncSubject(OWNER, { kind: 'synced', syncedAt: 1 })
+    await requestUserSync(OWNER, async () => {
+      await assertMoveFinished(port, NET, OWNER, OLD_ID)
+      return null
+    })
+    expect(userSyncStatus()).toEqual({ kind: 'behind', syncedAt: 1 })
+    expect(await moveSyncKey(moveCtx(w.platform, { held: OLD_ID, pending }))).toMatchObject({ keyId: OLD_ID + 1, created: false })
+    await expectMoved(w)
+    expect(pending.get()).toBeNull()
+    await expect(assertMoveFinished(port, NET, OWNER, OLD_ID + 1)).resolves.toBeUndefined()
+  })
+
+  it('cut right after the update, before any document moved: unfinished, and the move finishes it', async () => {
+    const { w, pending, port } = await cut(0)
+    expect(await moveUnfinished(port, OWNER, OLD_ID, pending)).toBe(true)
+    expect(await moveUnfinished(port, OWNER, OLD_ID, NONE)).toBe(true)
+    expect(await moveSyncKey(moveCtx(w.platform, { held: OLD_ID, pending }))).toMatchObject({ created: false })
+    await expectMoved(w)
+  })
+
+  it('cut after every document moved, before the key was kept: the marker says so, and finishing writes nothing', async () => {
+    const w = await world()
+    w.platform.keys.delete(BOB)
+    const pending = pendingMove(NET, OWNER)
+    await expect(moveSyncKey(moveCtx(w.platform, { held: OLD_ID, pending, store: async () => Promise.reject(new Error('vault locked')) }))).rejects.toThrow('vault locked')
+    const port = w.platform.port(OWNER)
+    expect(await moveUnfinished(port, OWNER, OLD_ID, NONE)).toBe(false)
+    expect(await moveUnfinished(port, OWNER, OLD_ID, pending)).toBe(true)
+    const before = w.platform.writes
+    expect(await moveSyncKey(moveCtx(w.platform, { held: OLD_ID, pending }))).toMatchObject({ created: false, written: 0 })
+    expect(w.platform.writes).toBe(before)
+    expect(pending.get()).toBeNull()
+  })
+
+  it('only the grants left: the browser that already holds the new key still reads as unfinished', async () => {
+    const w = await world()
+    w.platform.keys.delete(BOB)
+    const port = w.platform.port(OWNER)
+    let grants = 0
+    const cutAtGrant: UserSyncPort = { ...port, writeGrant: async (f, e) => { if (grants++ === 0) throw new Error('the connection dropped'); await port.writeGrant(f, e) } }
+    await expect(moveSyncKey(moveCtx(w.platform, { port: cutAtGrant }))).rejects.toThrow('the connection dropped')
+    expect([...w.platform.states.values()].every((s) => s.fields.keyId === OLD_ID + 1)).toBe(true)
+    expect(w.platform.shares.get(`${OWNER}/${REPO}`)!.fields.keyId).toBe(OLD_ID + 1)
+    expect(await moveUnfinished(port, OWNER, OLD_ID + 1, NONE)).toBe(true)
+  })
+
+  it('a move another device finished is not unfinished here: this browser just lacks the new key (moved)', async () => {
+    const w = await world()
+    w.platform.keys.delete(BOB)
+    await moveSyncKey(moveCtx(w.platform))
+    const port = w.platform.port(OWNER)
+    expect(await moveUnfinished(port, OWNER, OLD_ID, NONE)).toBe(false)
+    const e0 = await E('owner', 0)
+    await expect(syncUserSettings({ port, networkKey: NET, network: NET, identityId: OWNER, keyId: OLD_ID, E: e0, deviceId: 'aaaa', storage: null, localStore: memoryStorage() })).rejects.toBeInstanceOf(SyncKeyMovedError)
+  })
+
+  it('a marker whose update never landed is not a move to finish; once old it is dropped, and offline it no longer counts', async () => {
+    const w = await world()
+    w.platform.keys.delete(BOB)
+    const t = 1_000_000
+    const pending = pendingMove(NET, OWNER, () => t)
+    await expect(moveSyncKey(moveCtx(w.platform, { pending, replace: async () => Promise.reject(new Error('rejected')) }))).rejects.toThrow('rejected')
+    const port = w.platform.port(OWNER)
+    expect(await moveUnfinished(port, OWNER, OLD_ID, pending, () => t)).toBe(false)
+    expect(pending.get()).not.toBeNull()
+    expect(await moveUnfinished(down(port), OWNER, OLD_ID, pending, () => t + 60_000)).toBe(true)
+    expect(await moveUnfinished(down(port), OWNER, OLD_ID, pending, () => t + PENDING_TRUST_MS)).toBe(false)
+    expect(await moveUnfinished(port, OWNER, OLD_ID, pending, () => t + PENDING_TRUST_MS)).toBe(false)
+    expect(pending.get()).toBeNull()
+  })
+
+  it('a turn-on cut after its update: a browser with no key reads it as unfinished, and the turn-on finishes it', async () => {
+    const platform = fakePlatform()
+    platform.maxKeyIds.set(OWNER, 4)
+    const pending = pendingMove(NET, OWNER)
+    const ctx = moveCtx(platform, { pending, port: failingAt(platform.port(OWNER), 1) })
+    await expect(turnOnSync(ctx)).rejects.toThrow('the connection dropped')
+    const port = platform.port(OWNER)
+    expect(await moveUnfinished(port, OWNER, null, pending)).toBe(true)
+    expect(await moveUnfinished(port, OWNER, null, NONE)).toBe(false)
+    const done = moveCtx(platform, { pending })
+    expect(await turnOnSync(done)).toMatchObject({ keyId: platform.keys.get(OWNER)!.keyId, created: false })
+    expect(done.stored.map((s) => s.keyId)).toEqual([platform.keys.get(OWNER)!.keyId])
+    expect(GUARDED_SLOTS.every((slot) => platform.states.get(`${OWNER}/${slot}`)?.fields.keyId === platform.keys.get(OWNER)!.keyId)).toBe(true)
+    expect(await moveUnfinished(port, OWNER, null, pending)).toBe(false)
   })
 })
