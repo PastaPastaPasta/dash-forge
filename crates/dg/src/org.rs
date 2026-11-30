@@ -532,9 +532,10 @@ fn note_miss(
 }
 
 /// The relay a record on this computer names for `org_id` (any identity's), else the default.
+/// A record made in Forge names none.
 fn relay_for(all: &[OrgRecord], network: &str, org_id: &str) -> String {
     all.iter()
-        .find(|r| r.network == network && r.org_id == org_id)
+        .find(|r| r.network == network && r.org_id == org_id && !r.relay.is_empty())
         .map_or_else(|| core_org::DEFAULT_RELAY.to_string(), |r| r.relay.clone())
 }
 
@@ -2285,6 +2286,13 @@ mod tests {
             vec!["t_ffffffffffffffffffffffffffffffff"],
             "a found record and the expired failure leave the misses"
         );
+    }
+
+    #[test]
+    fn an_organization_made_in_forge_names_no_relay_to_look_in() {
+        let mut forge = record("testnet", "A", "acme");
+        forge.relay = String::new();
+        assert_eq!(relay_for(&[forge], "testnet", "A"), core_org::DEFAULT_RELAY);
     }
 
     #[test]
