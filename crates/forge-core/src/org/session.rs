@@ -19,6 +19,7 @@ use crate::user_error::{codes, UserError};
 
 use super::derive::{MemberKeys, Seed};
 use super::envelope::{now_iso, seal};
+use super::grow_session::OrgLog;
 use super::member::{self, Shares};
 use super::request::{self, ChainView, DocState, Note, PartFacts, PartState, Request, Summary};
 use super::review::{self, Expect, Names, Reviewed};
@@ -199,14 +200,16 @@ pub enum Discovered {
     Found(Box<OrgRecord>, Vec<Value>),
     /// The member's key is not in the organization's current key: connect again.
     NotInKey,
-    /// No roster on Platform yet, and `relay` has no finished key ceremony in the membership's
-    /// room: the group may live on another relay.
+    /// No roster on Platform yet, no complete Forge ceremony on Platform that the identity holds,
+    /// and `relay` has no finished key ceremony in the membership's room: the group may live on
+    /// another relay.
     NoCeremony { relay: String },
 }
 
 /// What a fresh computer needs to know an organization a membership names: its local record,
-/// built from the published roster, else from the key ceremony on `relay` (the default relay
-/// unless a record of the organization on this computer names another).
+/// built from the published roster, else from the newest complete key ceremony on Platform that
+/// the identity holds (an organization made in Forge, §12.6), else from the key ceremony on
+/// `relay` (the default relay unless a record of the organization on this computer names another).
 pub async fn discover(
     client: &PlatformClient,
     org_contract: &str,
@@ -219,6 +222,16 @@ pub async fn discover(
     if let Some(r) = read_roster(client, &contract, &identity).await? {
         if !r.members.contains(&m.auth_pub) {
             return Ok(Discovered::NotInKey);
+        }
+        // A roster without a relay is a Forge-made organization's (§12.9 item 6): its ceremonies
+        // are on Platform.
+        if r.relay.is_none() {
+            let log =
+                OrgLog::read(client, org_contract, &m.org_id, &r.room, &[], Vec::new()).await?;
+            if let Some(c) = log.state.ceremonies.get(&r.cid).filter(|c| c.is_complete()) {
+                let record = forge_record(client, network, m, &r.room, c).await;
+                return Ok(Discovered::Found(Box::new(record), Vec::new()));
+            }
         }
         let named = first_name(client, &m.org_id).await;
         let relay = r
@@ -253,6 +266,14 @@ pub async fn discover(
         };
         return Ok(Discovered::Found(Box::new(record), ceremony));
     }
+    let log = OrgLog::read(client, org_contract, &m.org_id, &m.room, &[], Vec::new()).await?;
+    if let Some(c) = log.current() {
+        if c.config.index_of(&m.auth_pub).is_none() {
+            return Ok(Discovered::NotInKey);
+        }
+        let record = forge_record(client, network, m, &m.room, c).await;
+        return Ok(Discovered::Found(Box::new(record), Vec::new()));
+    }
     let messages = ceremony_from_relay(relay, &m.room).await?;
     let state = reduce(&messages, Some(&m.room));
     let ceremonies = signing_ceremonies(&state);
@@ -269,12 +290,26 @@ pub async fn discover(
     let Some(c) = found else {
         return Ok(Discovered::NotInKey);
     };
+    let mut record = forge_record(client, network, m, &m.room, c).await;
+    record.relay = relay.to_string();
+    Ok(Discovered::Found(Box::new(record), messages))
+}
+
+/// The local record of membership `m` in the organization whose current key set is ceremony `c`
+/// in `room`. Its relay is empty: the organization keeps its ceremonies on Platform (§12.6).
+async fn forge_record(
+    client: &PlatformClient,
+    network: String,
+    m: &Membership,
+    room: &str,
+    c: &Ceremony,
+) -> OrgRecord {
     let named = first_name(client, &m.org_id).await;
-    let record = OrgRecord {
+    OrgRecord {
         network,
         org_id: m.org_id.clone(),
-        room: m.room.clone(),
-        relay: relay.to_string(),
+        room: room.to_string(),
+        relay: String::new(),
         auth_pub: m.auth_pub.clone(),
         label: if named == m.org_id {
             c.config.label.clone()
@@ -294,8 +329,7 @@ pub async fn discover(
             .collect(),
         dismissed: Vec::new(),
         via: None,
-    };
-    Ok(Discovered::Found(Box::new(record), messages))
+    }
 }
 
 /// The roster's members, named from the key ceremony `found` when there is one.
@@ -466,10 +500,12 @@ impl Org {
             slot: String::new(),
             key_id: 0,
         };
-        // An organization made or grown in Forge keeps its ceremonies on Platform (§12.6).
-        let forge_made = org.record.relay.is_empty();
+        // An organization made or grown in Forge keeps its ceremonies on Platform (§12.6), and
+        // its roster names no relay (§12.9 item 6).
+        let forge_made =
+            org.record.relay.is_empty() || org.roster.as_ref().is_some_and(|r| r.relay.is_none());
         if forge_made || org.bind_key(&identity).is_err() {
-            let log = super::grow_session::OrgLog::read(
+            let log = OrgLog::read(
                 client,
                 org_contract,
                 &org.record.org_id,
