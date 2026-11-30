@@ -11,8 +11,9 @@
  *   `(repoId, $createdAt)` index: `config`, `refUpdate`, `protectedRefUpdate`, `packManifest`;
  * - the owner's DPNS name (`$ownerId → records.identity`).
  *
- * A timeline whose page came back full is read on with plain pages (`queryAllDocuments`
- * continuing from that page), so the answer is complete: ⌈rows/100⌉ − 1 requests more. That
+ * A timeline whose page came back full is read on to the end, so the answer is complete: the ref
+ * timelines as key ranges side by side, the others (the pack list) as time slices side by side
+ * (`readTimelineSlices`), or, for a short rest, with plain pages continuing from that page. That
  * read-on waits for a reader that needs the whole timeline ({@link ChromeTimelines}): an issue
  * or PR list needs only the config and a ref or two, and takes each ref's history alone (one
  * equality read per ref-update type whose page came back full) instead of the dash mirror's
@@ -349,6 +350,10 @@ async function completeTimelines(
 export const TIMELINE_SLICES = 8
 /** Rows a time slice is sized for: under a page, so most slices answer in one request. */
 const SLICE_ROWS = 70
+/** The fewest rows past the first page worth slicing for (by the first page's pace). */
+const SLICE_MIN_ROWS = 200
+/** How far behind now the last slice starts, at least (see {@link timelineSlices}). */
+const SETTLED_MS = 60_000
 
 /**
  * Where a timeline's rest is cut into time slices, from its full first page (oldest first) and
@@ -362,10 +367,15 @@ export function timelineSlices(page: readonly PlainDocument[], now: number): num
   if (page.length < PAGE || first === undefined || last === undefined) return null
   const from = createdAtOf(first)
   const to = createdAtOf(last)
-  if (to <= from || now <= to) return null
-  const slices = Math.min(TIMELINE_SLICES, Math.ceil(((page.length - 1) * (now - to)) / (to - from) / SLICE_ROWS))
-  if (slices < 2) return null
-  return Array.from({ length: slices - 1 }, (_, i) => Math.floor(to + ((now - to) * (i + 1)) / slices))
+  // The newest minute stays in the open last slice: a node a few blocks behind another then
+  // misses only rows the next delta read asks for again, never one older than a row it kept.
+  const until = now - SETTLED_MS
+  if (to <= from || until <= to) return null
+  const rest = ((page.length - 1) * (until - to)) / (to - from)
+  // A rest a couple of pages would read is read serially: slices then cost more than they save.
+  if (rest < SLICE_MIN_ROWS) return null
+  const slices = Math.min(TIMELINE_SLICES, Math.ceil(rest / SLICE_ROWS))
+  return Array.from({ length: slices - 1 }, (_, i) => Math.floor(to + ((until - to) * (i + 1)) / slices))
 }
 
 /**

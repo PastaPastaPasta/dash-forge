@@ -685,8 +685,10 @@ describe('a long pack list is read on as time slices side by side, not page afte
 
   it('sizes the slices from the first page’s pace', () => {
     const page = packs(100, (i) => 1000 + i * 1000)
-    // 99 rows took 99 s; 300 s more holds about 300 rows: five slices of about 60.
-    expect(timelineSlices(page, 100_000 + 300_000)).toEqual([160_000, 220_000, 280_000, 340_000])
+    // 99 rows took 99 s; the 300 s up to a minute ago hold about 300 rows: five slices of about 60.
+    expect(timelineSlices(page, 100_000 + 360_000)).toEqual([160_000, 220_000, 280_000, 340_000])
+    // Under 200 rows to go: read serially.
+    expect(timelineSlices(page, 100_000 + 60_000 + 150_000)).toBeNull()
     // Never more than the cap, however long the rest.
     expect(timelineSlices(page, 1e12)).toHaveLength(TIMELINE_SLICES - 1)
     // One slice would do, a short page, or a page whose rows came in one block: read serially.
@@ -700,7 +702,7 @@ describe('a long pack list is read on as time slices side by side, not page afte
     const all = packs(400, (i) => 1000 + i * 1000)
     store.CORE!.packManifest = all
     const fake = fakeSdk(store)
-    const rows = await readTimelineSlices(fake.sdk, REF, 'packManifest', all.slice(0, 100), 400_000)
+    const rows = await readTimelineSlices(fake.sdk, REF, 'packManifest', all.slice(0, 100), 460_000)
     expect(rows?.map((d) => d['$id'])).toEqual(all.map((d) => d['$id']))
     expect(fake.calls).toEqual(Array(5).fill('query:packManifest'))
   })
