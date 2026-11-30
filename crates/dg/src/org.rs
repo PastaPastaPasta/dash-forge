@@ -200,22 +200,22 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             name,
             amount,
             phrase,
-        } => grow::create(ctx, name, *amount, phrase).await,
+        } => Box::pin(grow::create(ctx, name, *amount, phrase)).await,
         OrgCommand::Add {
             org,
             member,
             threshold,
             phrase,
-        } => grow::change(ctx, org, Some(member), *threshold, phrase).await,
+        } => Box::pin(grow::change(ctx, org, Some(member), *threshold, phrase)).await,
         OrgCommand::Threshold { org, n, phrase } => {
-            grow::change(ctx, org, None, Some(*n), phrase).await
+            Box::pin(grow::change(ctx, org, None, Some(*n), phrase)).await
         }
         OrgCommand::Join {
             org,
             change,
             phrase,
-        } => grow::join(ctx, org, change.as_deref(), phrase).await,
-        OrgCommand::Continue { org, phrase } => grow::resume(ctx, org, phrase).await,
+        } => Box::pin(grow::join(ctx, org, change.as_deref(), phrase)).await,
+        OrgCommand::Continue { org, phrase } => Box::pin(grow::resume(ctx, org, phrase)).await,
         OrgCommand::Key {
             cmd: KeyCommand::Backup { reveal },
         } => grow::key_backup(ctx, *reveal).await,
@@ -242,7 +242,7 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
         }
         OrgCommand::Requests { org } => requests(ctx, org.as_deref()).await,
         OrgCommand::Show { request } => show(ctx, request).await,
-        OrgCommand::Sign { request, phrase } => sign(ctx, request, phrase).await,
+        OrgCommand::Sign { request, phrase } => Box::pin(sign(ctx, request, phrase)).await,
         OrgCommand::Decline {
             request,
             reason,
@@ -1248,7 +1248,7 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
         Err(e) => {
             // a key change is a change's request (§12.4): signed through its change
             for record in known(ctx, &client).await {
-                if grow::sign_key_change(ctx, &record.org_id, id, phrase).await? {
+                if Box::pin(grow::sign_key_change(ctx, &record.org_id, id, phrase)).await? {
                     return Ok(());
                 }
             }
@@ -1529,6 +1529,7 @@ pub enum Action<'a> {
 
 /// Build `action` as the organization `record`'s writes and post them as a request signed with
 /// this member's share. `label` names what it acts on; `extra` is merged into the JSON result.
+#[allow(clippy::too_many_lines)] // one arm per owner action
 pub async fn request_action(
     ctx: &Ctx,
     client: &PlatformClient,

@@ -169,6 +169,7 @@ ORG_REQUESTED = {
     'org': S, 'orgId': S,
     'requestId': D('The request the members sign with `dg org sign <requestId>`.', S),
     'title': S, 'collected': I, 'threshold': I, 'signCommand': S,
+    'maintainer': D('A 1-of-1 organization\'s new repository: its creator was given Maintain access too (`status` `done`).', B),
 }
 
 # -- auth -------------------------------------------------------------------------------------
@@ -263,7 +264,7 @@ PUBLISH = {
     'balanceCredits': nl(I),
 }
 cmd('repo create', 'A new repository, or (with --owner) the request an organization\'s members sign to create it.',
-    {**PUBLISH, 'status': E('created', 'exists', 'requested'), **ORG_REQUESTED}, ['status', 'repoId', 'ownerId', 'name'])
+    {**PUBLISH, **ORG_REQUESTED, 'status': E('created', 'exists', 'requested', 'done')}, ['status', 'repoId', 'ownerId', 'name'])
 cmd('init', 'The current git repository published as a new repository.', PUBLISH, ['status', 'repoId', 'ownerId', 'name'])
 cmd('repo clone', 'Where the repository was cloned.', {
     'remoteUrl': S, 'directory': S, 'network': S, 'gitConfig': ANY,
@@ -706,7 +707,7 @@ cmd('collab accept', 'An invitation accepted (or withdrawn).', {
     'status': S, 'repo': S, 'identityId': S, 'documentId': S, 'id': S, 'cost': COST,
 }, ['status', 'repo'])
 cmd('collab remove', 'A member removed (on an organization\'s repository: the request for it).', {
-    **ORG_REQUESTED, 'status': E('removed', 'not_a_member', 'requested'), 'member': S, 'role': S, 'repo': S, 'rotation': nl(R('rotation')),
+    **ORG_REQUESTED, 'status': E('removed', 'not_a_member', 'requested', 'done'), 'member': S, 'role': S, 'repo': S, 'rotation': nl(R('rotation')),
     'droppedEpochs': ANY, 'losingMembers': ANY, 'environments': ANY, 'resavedEnvironments': ANY, 'environmentPlan': ANY,
     'branchesShared': D('Branches for fewer people the removal renewed the key of, as for `collab add`.', ANY),
 }, ['status', 'member'])
@@ -750,13 +751,42 @@ cmd('org list', 'The organizations connected on this computer or found through t
     'connectAgain': D('Organizations the signed-in identity is bound to whose current key no longer includes its member key.', SA),
     'problems': D('What could not be read while looking for the signed-in identity\'s organizations on Platform.', SA),
 }, ['network', 'orgs'])
-cmd('org requests', 'Every request in the connected organizations.', {
+ORG_CHANGE = O({'orgId': S, 'change': S, 'threshold': I, 'members': D('The new signers\' identities, in order.', SA)},
+               ['change', 'threshold', 'members'])
+cmd('org requests', 'Every request in the connected organizations, and their changes of signers under way.', {
     'requests': A(O(ORG_REQUEST, ORG_REQUEST_REQ)),
+    'changes': D('Changes of signers under way (`dg org continue` picks one up).', A(ORG_CHANGE)),
 }, ['requests'])
-cmd('org show', 'One request: what it writes, who signed and declined, and what is next.', {
+ORG_SHOW_REQUEST = {
     **ORG_REQUEST, 'writes': SA, 'signers': SA, 'declined': A(O({'by': S, 'reason': S}, ['by', 'reason'])),
     'next': D('The command to run next, or null.', nl(S)),
-}, ORG_REQUEST_REQ + ['writes', 'signers', 'declined', 'problems', 'next'])
+}
+ORG_SHOW_ORG = {
+    'orgId': S, 'label': S, 'threshold': I, 'size': I,
+    'members': D('The current signers\' names.', SA), 'keyId': I,
+    'openChange': D('A change of signers under way, or null.', nl(ORG_CHANGE)),
+}
+cmd('org show', 'One request: what it writes, who signed and declined, and what is next; or, given an organization, its signers (N of M) and any change under way.',
+    {**ORG_SHOW_REQUEST, **ORG_SHOW_ORG}, [], one_of=[
+        (ORG_SHOW_REQUEST, ORG_REQUEST_REQ + ['writes', 'signers', 'declined', 'problems', 'next']),
+        (ORG_SHOW_ORG, ['orgId', 'label', 'threshold', 'size', 'members']),
+    ])
+cmd('org create', 'A new organization with you as its only signer (1 of 1).', {
+    'status': E('created'), 'orgId': S, 'label': S, 'threshold': I, 'members': I, 'network': S,
+}, ['status', 'orgId', 'label', 'threshold', 'members'])
+ORG_CHANGED = ({
+    'status': D('`done`: the organization uses the new signers; `waiting`: paused until the others act (`dg org continue`); `sign`: the key change waits for your signature (`dg org sign`).', E('done', 'waiting', 'sign')),
+    'orgId': S, 'label': S, 'change': S,
+    'threshold': D('Signatures needed now.', I), 'members': D('Signers now.', I),
+}, ['status', 'orgId', 'change', 'threshold', 'members'])
+cmd('org add', 'A change of signers that adds one (the organization stays the same).', *ORG_CHANGED)
+cmd('org threshold', 'A change of how many signatures the organization needs.', *ORG_CHANGED)
+cmd('org join', 'Joining an organization a member added you to.', *ORG_CHANGED)
+cmd('org continue', 'An organization\'s creation or change of signers picked up where it stopped.', {
+    **ORG_CHANGED[0], 'status': E('done', 'waiting', 'sign', 'nothing', 'created'),
+    'network': S,
+}, ['status', 'orgId'])
+none('org key backup', 'it shows the organization key only to a person at a terminal')
 cmd('org sign', 'A request signed (and put on Platform when this signature completed it).', {
     'status': E('signed', 'alreadySigned', 'done'), 'org': S, 'id': S, 'collected': I, 'threshold': I,
     'broadcast': D('Parts of the request this run put on Platform.', I),
@@ -768,7 +798,7 @@ cmd('org finish', 'A fully signed request put on Platform. A request that cannot
     'status': E('done'), 'org': S, 'id': S, 'broadcast': I, 'collected': I, 'threshold': I,
 }, ['status', 'id'])
 cmd('org publish', 'The request that publishes the organization on Platform: its roster and the N-of-M link in its profile (`unchanged`: both are already there, nothing posted).', {
-    **ORG_REQUESTED, 'status': E('requested', 'unchanged'),
+    **ORG_REQUESTED, 'status': E('requested', 'unchanged', 'done'),
 }, ['status'])
 cmd('org dismiss', 'A request hidden on this computer (nothing is written).', {
     'status': E('dismissed'), 'org': S, 'id': S,
@@ -968,12 +998,12 @@ cmd('ci runner new', 'A runner identity and key created, and enrolled.', {
     'path': S, 'enrolled': nl(S), 'alreadyEnrolled': nl(S), 'keyCost': COST, 'enrolCost': COST,
 }, ['status', 'runner'])
 cmd('ci runner add', 'A runner enrolled (on an organization\'s repository: the request for it).', {
-    **ORG_REQUESTED, 'status': E('enrolled', 'exists', 'requested'), 'runner': S, 'documentId': S, 'id': S, 'written': B,
+    **ORG_REQUESTED, 'status': E('enrolled', 'exists', 'requested', 'done'), 'runner': S, 'documentId': S, 'id': S, 'written': B,
     'cost': COST, 'repo': S,
 }, ['status', 'runner'])
 cmd('ci runner list', 'The repository\'s runners.', {'count': I, 'runners': A(OBJ)}, ['count', 'runners'])
 cmd('ci runner revoke', 'A runner no longer trusted (on an organization\'s repository: the request for it).', {
-    **ORG_REQUESTED, 'status': E('revoked', 'not_a_runner', 'requested'), 'runner': S, 'repo': S}, ['status', 'runner'])
+    **ORG_REQUESTED, 'status': E('revoked', 'not_a_runner', 'requested', 'done'), 'runner': S, 'repo': S}, ['status', 'runner'])
 cmd('ci report', 'A check run reported on a commit.', {
     'status': S, 'documentId': S, 'id': S, 'name': S, 'checkStatus': S, 'conclusion': nl(S), 'headOid': S,
     'logUrl': nl(S), 'logSha256': nl(S), 'artifacts': ANY, 'artifactsLeftOut': ANY, 'leftOut': ANY, 'url': nl(S),

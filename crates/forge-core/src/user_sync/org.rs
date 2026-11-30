@@ -144,6 +144,7 @@ mod tests {
 
     /// The shared vector's slot: plaintext, pointer and both merges, in either order.
     #[test]
+    #[allow(clippy::many_single_char_names)]
     fn the_slot_merges_as_the_shared_vector_says() {
         let v = vector();
         let s = &v["slot"];

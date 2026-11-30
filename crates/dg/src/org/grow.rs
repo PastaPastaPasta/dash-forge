@@ -171,6 +171,7 @@ fn show_deposit(ctx: &Ctx, address: &str, duffs: u64) {
 }
 
 /// `dg org create <name>`: a 1-of-1 organization (§12.5), journaled and resumable.
+#[allow(clippy::too_many_lines)] // §12.5's steps in order
 pub async fn create(ctx: &Ctx, name: &str, amount: f64, phrase: &PhraseArgs) -> Result<()> {
     let label = name.trim();
     if label.is_empty() || label.chars().count() > 120 {
@@ -237,21 +238,21 @@ pub async fn create(ctx: &Ctx, name: &str, amount: f64, phrase: &PhraseArgs) -> 
         &contract,
         &org_id,
         &org_id,
-        &[me.clone()],
+        std::slice::from_ref(&me),
         Vec::new(),
     )
     .await?;
-    let change = match log
+    let started = log
         .state
         .changes
         .values()
         .find(|c| c.author == keys.auth_pub && c.body.members == [me.clone()])
-    {
-        Some(c) => c.body.change.clone(),
-        None => {
-            say(ctx, "  making the organization's keys…");
-            grow_session::start_change(&mut log, &actor, label, 1, vec![me.clone()], 0).await?
-        }
+        .map(|c| c.body.change.clone());
+    let change = if let Some(c) = started {
+        c
+    } else {
+        say(ctx, "  making the organization's keys…");
+        grow_session::start_change(&mut log, &actor, label, 1, vec![me.clone()], 0).await?
     };
     let mut status = grow_session::advance(&mut log, &actor, &change, false).await?;
     if status == Status::NeedsIdentity {
@@ -561,20 +562,18 @@ async fn conclude(
         "threshold": t,
         "members": n,
     });
-    match status {
-        Status::Failed(why) => Err(UserError::new(codes::ORG_REFUSED, why.clone()).into()),
-        _ => {
-            ctx.emit(value, || match status {
-                Status::Done => println!("{} is now {t} of {n}.", line(&s.label)),
-                Status::SignByHand(id) => println!("Next: `dg org sign {id}`"),
-                _ => println!(
-                    "Paused; nothing is lost. Next: `dg org continue \"{}\"`",
-                    line(&s.label)
-                ),
-            });
-            Ok(())
-        }
+    if let Status::Failed(why) = status {
+        return Err(UserError::new(codes::ORG_REFUSED, why.clone()).into());
     }
+    ctx.emit(value, || match status {
+        Status::Done => println!("{} is now {t} of {n}.", line(&s.label)),
+        Status::SignByHand(id) => println!("Next: `dg org sign {id}`"),
+        _ => println!(
+            "Paused; nothing is lost. Next: `dg org continue \"{}\"`",
+            line(&s.label)
+        ),
+    });
+    Ok(())
 }
 
 /// `dg org add <org> <member> [--threshold N]` and `dg org threshold <org> <N>`: a change of the
@@ -715,7 +714,7 @@ pub async fn join(ctx: &Ctx, which: &str, change: Option<&str>, phrase: &PhraseA
 pub async fn resume(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     if let Some(j) = read_journal(&ctx.network_label()) {
         if j.label.eq_ignore_ascii_case(which) || j.org_id.as_deref() == Some(which) {
-            return create(ctx, &j.label, 0.05, phrase).await;
+            return Box::pin(create(ctx, &j.label, 0.05, phrase)).await;
         }
     }
     let s = open(ctx, which, phrase, false).await?;

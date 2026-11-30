@@ -703,7 +703,7 @@ pub enum Verdict {
 }
 
 /// Judge a complaint by member `from` against member `against` about `slot`, with `evidence`
-/// (key and nonce hex), from the accused's reveal.
+/// (key and nonce hex), from the sender's reveal.
 pub fn judge_complaint(
     config: &Config,
     cid: &str,
@@ -714,7 +714,7 @@ pub fn judge_complaint(
     reveal: Option<&Value>,
 ) -> Verdict {
     let find = |i: u32| config.participants.iter().find(|p| p.index == i);
-    let (Some(accuser), Some(accused), Some(reveal)) = (find(from), find(against), reveal) else {
+    let (Some(receiver), Some(sender), Some(reveal)) = (find(from), find(against), reveal) else {
         return Verdict::Unproven;
     };
     if from == against || !config.keys.iter().any(|k| k.slot == slot) {
@@ -732,10 +732,10 @@ pub fn judge_complaint(
     let ctx = box_context(
         cid,
         slot,
-        accused.index,
-        accuser.index,
-        &accused.transport_pub,
-        &accuser.transport_pub,
+        sender.index,
+        receiver.index,
+        &sender.transport_pub,
+        &receiver.transport_pub,
     );
     let (Ok(key), Ok(nonce)) = (hex::decode(key), hex::decode(nonce)) else {
         return Verdict::Unproven;
@@ -747,7 +747,7 @@ pub fn judge_complaint(
         return Verdict::Proven;
     };
     match commitments_of(reveal, slot) {
-        Some(c) if bls::g1(&value) == bls::eval_commitments(&c, u64::from(accuser.index)) => {
+        Some(c) if bls::g1(&value) == bls::eval_commitments(&c, u64::from(receiver.index)) => {
             Verdict::False
         }
         _ => Verdict::Proven,

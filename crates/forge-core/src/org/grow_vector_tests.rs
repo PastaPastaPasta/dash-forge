@@ -164,7 +164,10 @@ fn slot_keys_match(state: &RoomState, cid: &str, keys: &Value) {
     let c = &state.ceremonies[cid];
     for (slot, k) in keys.as_object().unwrap() {
         let (ks, sk) = c.slot(slot).unwrap();
-        assert_eq!(ks.key_id, k["keyId"].as_u64().unwrap() as u32);
+        assert_eq!(
+            ks.key_id,
+            u32::try_from(k["keyId"].as_u64().unwrap()).unwrap()
+        );
         assert_eq!(sk.group_public_key, s(k, "groupPublicKey"), "{slot}");
     }
 }
@@ -185,12 +188,11 @@ async fn document_part(
         "documentType": doc_type,
         "properties": properties_json(props),
     });
-    match s(&spec["spec"], "action") {
-        "create" => document["entropy"] = spec["entropy"].clone(),
-        _ => {
-            document["id"] = spec["spec"]["documentId"].clone();
-            document["revision"] = spec["spec"]["revision"].clone();
-        }
+    if s(&spec["spec"], "action") == "create" {
+        document["entropy"] = spec["entropy"].clone();
+    } else {
+        document["id"] = spec["spec"]["documentId"].clone();
+        document["revision"] = spec["spec"]["revision"].clone();
     }
     assert_eq!(
         document["properties"], spec["spec"]["data"],
@@ -278,7 +280,7 @@ async fn rebuilds_the_one_of_one_creation() {
         keys: grow::set_keys(c).unwrap(),
         proof: LockProof::Chain {
             txid: s(&ic["assetLockProof"], "txid").to_string(),
-            height: ic["assetLockProof"]["height"].as_u64().unwrap() as u32,
+            height: u32::try_from(ic["assetLockProof"]["height"].as_u64().unwrap()).unwrap(),
         },
     };
     assert_eq!(create.identity_id().unwrap(), s(ic, "identityId"));
@@ -303,12 +305,12 @@ async fn rebuilds_the_one_of_one_creation() {
         links: Some(vec![owner::declared_org_link(network, 1, 1)]),
         ..Default::default()
     };
-    let props = crate::profile::created_props(&fields);
+    let profile_props = crate::profile::created_props(&fields);
     let w = document_part(
         &v,
         s(&p["spec"], "contractId"),
         "profile",
-        &props,
+        &profile_props,
         &json!({ "spec": p["spec"], "entropy": p["entropy"], "nonce": p["nonce"] }),
         2,
         s(high, "groupPublicKey"),
@@ -330,6 +332,7 @@ async fn rebuilds_the_one_of_one_creation() {
 
 /// One growth step: its ceremony, then the key-change request: every part's body and envelope,
 /// every member's approvals, the combined signatures, the proofs and each signed transition.
+#[allow(clippy::too_many_lines)] // the whole growth step, in the vector's order
 async fn rebuild_growth(
     v: &Value,
     ms: &[Member],
@@ -378,7 +381,7 @@ async fn rebuild_growth(
             .as_array()
             .unwrap()
             .iter()
-            .map(|x| x.as_u64().unwrap() as u32)
+            .map(|x| u32::try_from(x.as_u64().unwrap()).unwrap())
             .collect()
     };
     let facts = IdentityFacts {
@@ -440,8 +443,8 @@ async fn rebuild_growth(
         display_name: Some("Acme".into()),
         links: Some(vec![owner::declared_org_link(
             network,
-            next.config.threshold as u32,
-            next.config.n() as u32,
+            u32::try_from(next.config.threshold).unwrap(),
+            u32::try_from(next.config.n()).unwrap(),
         )]),
         ..Default::default()
     };

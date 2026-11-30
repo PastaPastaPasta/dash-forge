@@ -632,6 +632,7 @@ pub async fn start_change(
 
 /// Do what is due in change `change_id` now and say what it waits for. `consent`: the member
 /// asked to sign the key change by hand (a current member the change removes).
+#[allow(clippy::too_many_lines)] // one duty after another, as §12.3 lists them
 pub async fn advance(
     log: &mut OrgLog,
     a: &Actor<'_>,
@@ -867,6 +868,7 @@ pub async fn approve_parts(log: &mut OrgLog, a: &Actor<'_>, req: &Request) -> Re
 
 /// The writes of a key change's later parts (§12.4 parts 2 and 3), signed by the new `high` key:
 /// the roster when the new set may publish one, and the profile with its declared link.
+#[allow(clippy::too_many_lines)] // the roster, then the profile
 async fn later_parts(log: &OrgLog, a: &Actor<'_>, next: &Ceremony) -> Result<Vec<UnsignedWrite>> {
     let client = a.client;
     let (high, high_keys) = next
@@ -891,7 +893,7 @@ async fn later_parts(log: &OrgLog, a: &Actor<'_>, next: &Ceremony) -> Result<Vec
         taken.insert(contract.to_string(), n);
         Ok(n)
     };
-    let mut writes = Vec::new();
+    let mut parts = Vec::new();
     if grow::roster_allowed(next) {
         let roster = Roster::of_ceremony(next, None).ok_or(OrgError::NotReady)?;
         let org_contract = log.contract.id();
@@ -908,7 +910,7 @@ async fn later_parts(log: &OrgLog, a: &Actor<'_>, next: &Ceremony) -> Result<Vec
             .into_iter()
             .next();
         let nonce = nonce_for(&org_contract).await?;
-        writes.push(match stored {
+        parts.push(match stored {
             Some(d) => {
                 writer
                     .replace(
@@ -952,7 +954,7 @@ async fn later_parts(log: &OrgLog, a: &Actor<'_>, next: &Ceremony) -> Result<Vec
     let home = a.forge.home(crate::profile::DOC_PROFILE).to_string();
     let meta = client.fetch_contract(&home).await?;
     let nonce = nonce_for(&home).await?;
-    writes.push(match &doc {
+    parts.push(match &doc {
         Some(d) => {
             writer
                 .replace(
@@ -976,7 +978,7 @@ async fn later_parts(log: &OrgLog, a: &Actor<'_>, next: &Ceremony) -> Result<Vec
                 .await?
         }
     });
-    Ok(writes)
+    Ok(parts)
 }
 
 /// Post the key-change request (the change's author, §12.4) and sign it with every share held.
@@ -1080,7 +1082,7 @@ async fn review_key_change(
             &ctx,
         ));
     }
-    let high = next.slot("high").map(|(k, _)| k.key_id).unwrap_or(u32::MAX);
+    let high = next.slot("high").map_or(u32::MAX, |(k, _)| k.key_id);
     let expect = Expect {
         network: &log.network,
         org_id: &log.org_id,
@@ -1090,7 +1092,7 @@ async fn review_key_change(
         forge: a.forge,
         roster: Roster::of_ceremony(next, None),
     };
-    for id in &req.proposals[1..] {
+    for id in req.proposals.iter().skip(1) {
         let r = review::review_offline(&expect, &log.state.proposals[id]);
         problems.extend(r.problems);
     }
@@ -1182,6 +1184,7 @@ async fn finish_key_change(
 }
 
 /// Broadcast the key change's later parts that are signed and not on Platform yet.
+#[allow(clippy::many_single_char_names)]
 async fn finish_documents(
     log: &mut OrgLog,
     a: &Actor<'_>,
@@ -1191,8 +1194,8 @@ async fn finish_documents(
     let Some(req) = log.key_change_request(ch) else {
         return Ok(Status::Done);
     };
-    for id in req.proposals[1..].to_vec() {
-        let p = &log.state.proposals[&id];
+    for id in req.proposals.iter().skip(1) {
+        let p = &log.state.proposals[id];
         let Ok(d) = decode_unsigned(&hex::decode(p.unsigned_hex()).unwrap_or_default()) else {
             continue;
         };
@@ -1200,7 +1203,7 @@ async fn finish_documents(
         let f = super::session::facts(a.client, &d).await?;
         if request::landed(&d.action, &f, claimed) {
             if !claimed {
-                report(log, a, &id, json!({ "ok": true, "confirmed": true })).await?;
+                report(log, a, id, json!({ "ok": true, "confirmed": true })).await?;
             }
             continue;
         }
@@ -1212,7 +1215,7 @@ async fn finish_documents(
                 request: req.id.clone(),
             });
         }
-        let combined = member::combine(&log.state, &id)?;
+        let combined = member::combine(&log.state, id)?;
         let sig = combined
             .get(&format!("{}/high", next.cid))
             .ok_or(OrgError::NotReady)?
@@ -1225,12 +1228,12 @@ async fn finish_documents(
                 | BroadcastOutcome::NonceConsumed,
             ) => {}
             Err(e) => {
-                report(log, a, &id, json!({ "ok": false, "error": e.to_string() })).await?;
+                report(log, a, id, json!({ "ok": false, "error": e.to_string() })).await?;
                 return Err(e);
             }
         }
         let confirmed = super::session::confirm(a.client, &d).await;
-        report(log, a, &id, json!({ "ok": true, "confirmed": confirmed })).await?;
+        report(log, a, id, json!({ "ok": true, "confirmed": confirmed })).await?;
     }
     Ok(Status::Done)
 }
