@@ -18,6 +18,7 @@ import {
   deleteBranchOffer,
   deleteBranchProblem,
   mergeBaseTip,
+  nobodyElseReviews,
   mergeBoxShown,
   mergeBoxSlot,
   mergeButton,
@@ -613,5 +614,25 @@ describe('code owner rules (requireCodeOwners)', () => {
       ok: false,
       text: "Waiting for a code owner's approval: a, b, c and 2 more. No owner of 2 files can approve, so fix CODEOWNERS on the base branch",
     })
+  })
+})
+
+describe('nobodyElseReviews: a PR whose approvals card has nothing for anyone to act on', () => {
+  const m = (identity: string, role: 'maintainer' | 'writer' | 'triage' | 'reader') => ({ identity, role, createdAt: 1 })
+  const solo = { reviews: 0, policy: null, members: [m('owner', 'maintainer')], author: 'owner' }
+
+  it('is a solo owner’s PR with no reviews and no approval rule', () => {
+    expect(nobodyElseReviews(solo)).toBe(true)
+    // Triage and Read members can't approve, so they don't make a reviewer either.
+    expect(nobodyElseReviews({ ...solo, members: [...solo.members, m('t', 'triage'), m('r', 'reader')] })).toBe(true)
+    expect(nobodyElseReviews({ ...solo, policy: { requiredApprovals: 0 } })).toBe(true)
+  })
+
+  it('keeps the card when someone else could review, a review exists, or approvals are required or unknown', () => {
+    expect(nobodyElseReviews({ ...solo, members: [...solo.members, m('w', 'writer')] })).toBe(false)
+    expect(nobodyElseReviews({ ...solo, author: 'outsider' })).toBe(false)
+    expect(nobodyElseReviews({ ...solo, reviews: 1 })).toBe(false)
+    expect(nobodyElseReviews({ ...solo, policy: { requiredApprovals: 1 } })).toBe(false)
+    expect(nobodyElseReviews({ ...solo, policy: 'unknown' })).toBe(false)
   })
 })
