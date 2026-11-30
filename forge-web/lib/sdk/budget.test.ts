@@ -109,12 +109,17 @@ describe('RequestBudget', () => {
     expect(seen).toEqual([NODE])
   })
 
-  it('fails over and hedges only to the nodes set for the page once they are set', () => {
+  it('fails over only to the nodes set for the page once they are set; a hedge may still go elsewhere', () => {
     const budget = new RequestBudget()
     budget.addNodes([NODE, OTHER, THIRD])
-    budget.take(FOURTH)
     budget.setNodes([NODE, OTHER])
-    for (let i = 0; i < 20; i++) expect(budget.freeNode(NODE)).toBe(OTHER)
+    // OTHER is down: no pinned node is free, so NODE's wait is not handed off to THIRD.
+    budget.markDown(OTHER, Date.now() + DOWN_MS)
+    expect(budget.shouldFailOver(NODE)).toBe(false)
+    expect(budget.freeNode(NODE)).toBe(THIRD)
+    // Unpinned again (an empty set): every known node counts.
+    budget.setNodes([])
+    expect(budget.shouldFailOver(NODE)).toBe(true)
   })
 
   it('lets a burst through, then paces one request per interval', () => {

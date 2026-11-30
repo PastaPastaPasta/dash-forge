@@ -207,8 +207,8 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
 export class RequestBudget implements DapiBudget {
   private readonly nodes = new Map<string, NodeState>()
   private readonly known = new Set<string>()
-  /** {@link setNodes} named the nodes: only they are fail-over and hedge targets. */
-  private pinned = false
+  /** The nodes {@link setNodes} named: only they are fail-over targets (a hedge may go anywhere). */
+  private pinned: Set<string> | null = null
   private readonly waits = new Map<symbol, { until: number; cause: 'rate-limit' | 'pacing' }>()
   private readonly listeners = new Set<() => void>()
   private readonly faultListeners = new Set<(node: string) => void>()
@@ -294,18 +294,17 @@ export class RequestBudget implements DapiBudget {
   }
 
   /**
-   * @internal The DAPI nodes of the network from now on, in place of those known so far: once
-   * set, a fail-over or hedge goes to one of them only, not to another node this tab once used.
+   * @internal The nodes the page's SDK reads from (`setDapiNodes`): once set, a fail-over goes to
+   * one of them only (the SDK can retry on no other). Empty: no longer pinned.
    */
   setNodes(nodes: readonly string[]): void {
-    this.known.clear()
+    this.pinned = nodes.length > 0 ? new Set(nodes) : null
     for (const node of nodes) this.known.add(node)
-    this.pinned = nodes.length > 0
   }
 
-  /** The nodes a request may fail over or hedge to. */
+  /** The nodes a request may fail over to. */
   private candidates(): Set<string> {
-    return this.pinned ? this.known : new Set([...this.known, ...this.nodes.keys()])
+    return this.pinned ?? new Set([...this.known, ...this.nodes.keys()])
   }
 
   /**
@@ -328,7 +327,7 @@ export class RequestBudget implements DapiBudget {
 
   /** @internal A node other than `node` that is up and may take a request now (random among them), or null. */
   freeNode(node: string, now = Date.now()): string | null {
-    const free = [...this.candidates()].filter(
+    const free = [...new Set([...this.known, ...this.nodes.keys()])].filter(
       (other) => other !== node && this.state(other, now).downUntil <= now && this.waitFor(other, now).ms === 0,
     )
     return free[Math.floor(Math.random() * free.length)] ?? null
@@ -364,7 +363,7 @@ export class RequestBudget implements DapiBudget {
     if (this.hedgesInFlight >= HEDGE_MAX_IN_FLIGHT) return null
     if (this.hedges.length >= Math.max(HEDGE_FLOOR, Math.floor(this.sent.length * HEDGE_SHARE))) return null
     let impaired = 0
-    for (const n of this.candidates()) {
+    for (const n of new Set([...this.known, ...this.nodes.keys()])) {
       const state = this.state(n, now)
       if (state.holdUntil > now || state.downUntil > now) impaired++
     }

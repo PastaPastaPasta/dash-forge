@@ -48,9 +48,9 @@ import { isOffline } from '../online'
 import { userQuorumUrl } from '../quorum-url'
 import { installQuorumFetch } from './quorum-fetch'
 import { dapiBudget, installDapiFetchGate, setDapiNodes } from './budget'
-import { dropNodeSet, noteNodeFault, preconnectNodes, readNodeSet } from './node-set'
+import { dropNodeSet, noteNodeFault, originOf, preconnectNodes, readNodeSet } from './node-set'
 import { ContractReadRefusedError, isContractMissingError } from './contract-missing'
-import { isQuorumMiss, isStaleConnectionError } from './unreachable'
+import { isQuorumMiss, isQuorumServiceError, isStaleConnectionError } from './unreachable'
 import { loadContractSnapshots, type ContractSnapshots } from './contract-seed'
 import { followSdkVersion, setStaleContractHandler, shareInFlight, type StaleContractCause } from './query'
 import { compileWasm, onWasmProgress, type DownloadProgress } from './wasm-fetch'
@@ -479,6 +479,7 @@ export class EvoSdkService {
   async initialize(config: EvoSdkConfig): Promise<void> {
     if (this.network !== null && this.network !== config.network) this.cleanup()
     this.network = config.network
+    liveServices.add(this)
     if (this.timeoutMs === undefined) this.timeoutMs = config.timeoutMs
     const missing = config.contractIds.filter((id) => !this.contractIds.includes(id))
     this.contractIds.push(...missing)
@@ -915,6 +916,7 @@ export class EvoSdkService {
 
   /** Drop the connection and reset state; attempts still running are aborted and dropped. */
   cleanup(): void {
+    liveServices.delete(this)
     this.epoch++
     this.aborts.forEach((a) => a.abort())
     this.aborts.clear()
@@ -1369,22 +1371,31 @@ export function withTimeout<T>(work: Promise<T>, ms: number, what: string, contr
 }
 
 let watchingNodeFaults = false
+/** The nodes the page's SDK was last given, by URL origin. */
+let pageNodeSet = new Set<string>()
+/** The live services, refreshed when a node of theirs leaves the kept set. */
+const liveServices = new Set<{ refresh(): Promise<boolean> }>()
 
 /**
  * The addresses the SDK of `network` reads from on this page: in a browser a few kept nodes
- * (`node-set.ts`), the only ones the request gate then fails over or hedges to, connected to at
- * once; a node that keeps failing leaves the kept set. Elsewhere (the live tests) the whole
- * recorded list.
+ * (`node-set.ts`), the only ones the request gate then fails over to, connected to at once.
+ * A node that keeps failing leaves the kept set, and a connection reading from it is replaced
+ * (`refresh`), so hung nodes hold a reader no longer than the faults take. Elsewhere (the live
+ * tests) the whole recorded list.
  */
 function pageNodes(network: Network): Promise<readonly string[]> {
   const config = NETWORKS[network]
   if (typeof window === 'undefined') return Promise.resolve(dapiReadAddresses(config))
   if (!watchingNodeFaults) {
     watchingNodeFaults = true
-    dapiBudget.onNodeFault((node) => noteNodeFault(node))
+    dapiBudget.onNodeFault((node) => {
+      if (!noteNodeFault(node) || !pageNodeSet.has(originOf(node) ?? node)) return
+      for (const service of liveServices) void service.refresh()
+    })
   }
   return readNodeSet(config).then((nodes) => {
-    if (nodes.length > 0) setDapiNodes(nodes)
+    pageNodeSet = new Set(nodes.map((n) => originOf(n) ?? n))
+    setDapiNodes(nodes)
     preconnectNodes(nodes)
     return nodes
   })
@@ -1418,7 +1429,8 @@ async function connectTrusted(config: EvoSdkConfig, carry: Carry, signal: AbortS
   return withTimeout(work, CONNECT_TIMEOUT_MS, 'Connecting to Platform', controller).catch((e: unknown) => {
     // A connect that failed (not one a cleanup abandoned) drops the kept nodes: whatever retries
     // reads from others, so no set of hung nodes can hold a reader for the day it is kept.
-    if (!signal.aborted && typeof window !== 'undefined') dropNodeSet(NETWORKS[config.network])
+    // Not when the quorum service failed: the nodes were never asked.
+    if (!signal.aborted && typeof window !== 'undefined' && !isQuorumServiceError(e)) dropNodeSet(NETWORKS[config.network])
     throw e
   })
 }

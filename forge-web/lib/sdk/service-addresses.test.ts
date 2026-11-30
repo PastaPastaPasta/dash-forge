@@ -138,9 +138,17 @@ describe('trusted SDK endpoint selection', () => {
       await connect('testnet')
       expect(recorded.options[0]!.addresses).toEqual(KEPT)
       expect(recorded.pinned).toHaveBeenCalledWith(KEPT)
+      // One fault is forgiven; the second takes the node out, and the connection reading from it
+      // is replaced by one reading from the other two and a new node.
       recorded.onFault!(KEPT[1]!)
+      expect(recorded.options).toHaveLength(1)
       recorded.onFault!(KEPT[1]!)
-      expect(JSON.parse(map.get('forge.dapiNodes.testnet')!).nodes).toEqual([KEPT[0], KEPT[2]])
+      await vi.waitFor(() => expect(recorded.options).toHaveLength(2), { timeout: 5000 })
+      const kept = JSON.parse(map.get('forge.dapiNodes.testnet')!) as { nodes: string[]; avoid: string[] }
+      expect(kept.avoid).toEqual([KEPT[1]])
+      expect(kept.nodes.slice(0, 2)).toEqual([KEPT[0], KEPT[2]])
+      expect(recorded.options[1]!.addresses).toEqual(kept.nodes)
+      expect(kept.nodes).toHaveLength(3)
     })
 
     it('a failed connect drops the kept set, so the next connect reads from other nodes', async () => {
@@ -149,11 +157,10 @@ describe('trusted SDK endpoint selection', () => {
       const service = new EvoSdkService()
       services.push(service)
       void service.initialize({ network: 'testnet', contractIds: [] }).catch(() => undefined)
-      for (let i = 0; i < 50 && recorded.options.length === 0; i++) await vi.advanceTimersByTimeAsync(1)
+      await vi.waitFor(() => expect(recorded.options).toHaveLength(1), { timeout: 5000 })
       expect(recorded.options[0]!.addresses).toEqual(KEPT)
-      await vi.advanceTimersByTimeAsync(1)
+      await vi.waitFor(() => expect(JSON.parse(map.get('forge.dapiNodes.testnet')!).nodes).toEqual([]), { timeout: 5000 })
       const kept = JSON.parse(map.get('forge.dapiNodes.testnet')!) as { nodes: string[]; avoid: string[] }
-      expect(kept.nodes).toEqual([])
       expect(kept.avoid).toEqual(KEPT)
       // The reader's "Try again" (or a reconnect) connects anew.
       recorded.connectError = null

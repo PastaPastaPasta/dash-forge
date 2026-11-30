@@ -65,7 +65,7 @@ describe('eligibleMasternodes', () => {
 describe('publicHost', () => {
   it('takes host names and public IPv4 addresses only', () => {
     for (const ok of ['1.2.3.4', '68.67.122.1', 'node.example.org', '172.32.0.1']) expect(publicHost(ok)).toBe(true)
-    for (const bad of ['10.0.0.1', '127.0.0.1', '192.168.1.3', '172.16.0.1', '169.254.1.1', '100.64.0.1', '0.0.0.0', '224.0.0.1', '999.1.1.1', 'localhost', 'a.localhost', '[::1]', '1.2.3', '']) {
+    for (const bad of ['10.0.0.1', '127.0.0.1', '192.168.1.3', '172.16.0.1', '169.254.1.1', '100.64.0.1', '0.0.0.0', '224.0.0.1', '999.1.1.1', 'localhost', 'a.localhost', '[::1]', '0x7f.1', '0x7f000001', '0xc0.0xa8.1.3', 'printer.local', '']) {
       expect(publicHost(bad)).toBe(false)
     }
   })
@@ -141,6 +141,14 @@ describe('readNodeSet', () => {
     expect(nodes.slice(0, 2)).toEqual(['https://1.1.1.1:443', 'https://3.3.3.3:443'])
     expect(nodes).toHaveLength(3)
     expect(nodes).not.toContain('https://2.2.2.2:443')
+  })
+
+  it("matches the gate's name for a node on the default port (mainnet's :443 is dropped from an origin)", () => {
+    const s = new MemoryStorage()
+    s.setItem('forge.dapiNodes.mainnet', JSON.stringify({ at: NOW - 1000, nodes: ['https://11.1.1.1:443', 'https://11.2.2.2:443', 'https://11.3.3.3:443'] }))
+    expect(noteNodeFault('https://11.2.2.2', s, true)).toBe(false)
+    expect(noteNodeFault('https://11.2.2.2', s, true)).toBe(true)
+    expect(keptNodes(s, 'mainnet', NOW)).toEqual(['https://11.1.1.1:443', 'https://11.3.3.3:443'])
   })
 
   it('counts no fault while the browser is offline', () => {

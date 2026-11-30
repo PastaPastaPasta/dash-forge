@@ -67,6 +67,21 @@ const browserDeps = (): NodeSetDeps => ({ storage: browserStorage, now: Date.now
 
 const ORIGIN = /^https:\/\/[^/\s]+$/
 
+/**
+ * `node`'s URL origin, the form the request gate names a node by (`budget.ts` `dapiNodeOf`): a
+ * default port is dropped (`https://1.2.3.4:443` is `https://1.2.3.4`), so a node is the same
+ * node whichever form it was written in. Null for a string that is not a URL.
+ */
+export function originOf(node: string): string | null {
+  try {
+    return new URL(node).origin
+  } catch {
+    return null
+  }
+}
+
+const sameNode = (a: string, b: string): boolean => a === b || (originOf(a) !== null && originOf(a) === originOf(b))
+
 /** The set kept for `networkKey`, when it is young enough; else null. */
 function readKept(storage: NodeStorage | null, networkKey: string, now: number): Kept | null {
   try {
@@ -76,7 +91,8 @@ function readKept(storage: NodeStorage | null, networkKey: string, now: number):
     if (typeof kept.at !== 'number' || !Array.isArray(kept.nodes)) return null
     const age = now - kept.at
     if (age < 0 || age > NODE_SET_MAX_AGE_MS) return null
-    const origins = (list: unknown): string[] => (Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string' && ORIGIN.test(n)) : [])
+    const origins = (list: unknown): string[] =>
+      Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string' && ORIGIN.test(n) && publicHost(new URL(n).hostname)) : []
     return { at: kept.at, nodes: origins(kept.nodes), avoid: origins(kept.avoid) }
   } catch {
     return null
@@ -117,9 +133,11 @@ function avoidNodes(nodes: readonly string[], storage: NodeStorage | null): void
     try {
       const raw = storage.getItem(key)
       const kept = raw ? (JSON.parse(raw) as Partial<Kept>) : null
-      if (kept === null || typeof kept.at !== 'number' || !Array.isArray(kept.nodes) || !kept.nodes.some((n) => nodes.includes(n))) continue
-      const avoid = [...(Array.isArray(kept.avoid) ? kept.avoid : []).filter((n) => !nodes.includes(n)), ...nodes].slice(-AVOID_MAX)
-      storage.setItem(key, JSON.stringify({ at: kept.at, nodes: kept.nodes.filter((n) => !nodes.includes(n)), avoid }))
+      const listed = (n: unknown): boolean => typeof n === 'string' && nodes.some((m) => sameNode(m, n))
+      if (kept === null || typeof kept.at !== 'number' || !Array.isArray(kept.nodes) || !kept.nodes.some(listed)) continue
+      const gone = kept.nodes.filter(listed)
+      const avoid = [...(Array.isArray(kept.avoid) ? kept.avoid : []).filter((n) => !listed(n)), ...gone].slice(-AVOID_MAX)
+      storage.setItem(key, JSON.stringify({ at: kept.at, nodes: kept.nodes.filter((n) => !listed(n)), avoid }))
     } catch {
       // A corrupt or unwritable entry: the others are still updated.
     }
@@ -135,13 +153,17 @@ const strikes = new Map<string, number>()
 /**
  * `node` (a URL origin) failed a request: down, or holding it until the SDK gave up
  * (`budget.ts` `onNodeFault`). Its {@link STRIKES_TO_FORGET}th fault on this page moves it out of
- * the kept set. Nothing counts while the browser is offline: a dropped link fails every node.
+ * the kept set (true then). Nothing counts while the browser is offline: a dropped link fails
+ * every node.
  */
-export function noteNodeFault(node: string, storage: NodeStorage | null = browserStorage(), isOnline = online()): void {
-  if (!isOnline) return
-  const n = (strikes.get(node) ?? 0) + 1
-  strikes.set(node, n)
-  if (n >= STRIKES_TO_FORGET) avoidNodes([node], storage)
+export function noteNodeFault(node: string, storage: NodeStorage | null = browserStorage(), isOnline = online()): boolean {
+  if (!isOnline) return false
+  const key = originOf(node) ?? node
+  const n = (strikes.get(key) ?? 0) + 1
+  strikes.set(key, n)
+  if (n < STRIKES_TO_FORGET) return false
+  avoidNodes([node], storage)
+  return true
 }
 
 /**
@@ -161,7 +183,7 @@ export function dropNodeSet(config: NetworkConfig, storage: NodeStorage | null =
  */
 export function stickyNodes(eligible: readonly string[], kept: readonly string[], size: number, random: () => number): string[] {
   const pool = [...new Set(eligible)]
-  const chosen = [...new Set(kept)].filter((n) => pool.includes(n)).slice(0, size)
+  const chosen = pool.filter((n) => kept.some((k) => sameNode(k, n))).sort((a, b) => kept.findIndex((k) => sameNode(k, a)) - kept.findIndex((k) => sameNode(k, b))).slice(0, size)
   const rest = pool.filter((n) => !chosen.includes(n))
   while (chosen.length < size && rest.length > 0) {
     const [pick] = rest.splice(Math.floor(random() * rest.length), 1)
@@ -186,19 +208,28 @@ export function eligibleMasternodes(body: unknown, defaultPort: number): string[
     if (entry?.status !== 'ENABLED' || entry.versionCheck !== 'success' || typeof entry.address !== 'string') continue
     const host = entry.address.includes(':') ? entry.address.slice(0, entry.address.lastIndexOf(':')) : entry.address
     const port = typeof entry.platformHTTPPort === 'number' && Number.isInteger(entry.platformHTTPPort) ? entry.platformHTTPPort : defaultPort
-    if (!publicHost(host) || port <= 0 || port > 65535) continue
+    if (!/^[A-Za-z0-9.-]+$/.test(host) || !publicHost(host) || port <= 0 || port > 65535) continue
     out.push(`https://${host}:${port}`)
   }
   return out
 }
 
-/** A host name, or a public IPv4 address; no IPv6 literal, private range, loopback or `localhost`. */
+/**
+ * Whether `host` names a public host: a name (not `localhost`, `*.local` or `*.internal`), or a
+ * public IPv4 address. The host is read as a browser reads it first (`0x7f.1` is 127.0.0.1); an
+ * IPv6 literal, a private, loopback, link-local, shared or multicast range is not.
+ */
 export function publicHost(host: string): boolean {
-  if (!/^[A-Za-z0-9.-]+$/.test(host) || /(^|\.)localhost$/i.test(host)) return false
-  const ip = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host)
-  if (ip === null) return /[A-Za-z]/.test(host)
+  let name: string
+  try {
+    name = new URL(`https://${host}/`).hostname
+  } catch {
+    return false
+  }
+  if (name === '' || name.startsWith('[') || /(^|\.)(localhost|local|internal)$/i.test(name)) return false
+  const ip = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(name)
+  if (ip === null) return /^[a-z0-9.-]+$/i.test(name) && /[a-z]/i.test(name)
   const [a, b] = [Number(ip[1]), Number(ip[2])]
-  if ([ip[1], ip[2], ip[3], ip[4]].some((o) => Number(o) > 255)) return false
   return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168))
 }
 
@@ -235,8 +266,8 @@ export async function readNodeSet(config: NetworkConfig, deps: NodeSetDeps = bro
   // Mainnet's kept set answers at once; the list is read only to replace a node that left it.
   if (mainnet && held.length >= NODE_SET_SIZE) return held.slice(0, NODE_SET_SIZE)
   const listed = mainnet ? await readMasternodes(config, deps) : [...config.dapiAddresses]
-  const avoid = new Set(kept?.avoid ?? [])
-  const usable = listed.filter((n) => !avoid.has(n))
+  const avoid = kept?.avoid ?? []
+  const usable = listed.filter((n) => !avoid.some((a) => sameNode(a, n)))
   const eligible = usable.length >= NODE_SET_SIZE ? usable : listed
   // No list: the nodes still kept, else the SDK's own discovery.
   if (eligible.length === 0) return [...held]
