@@ -98,6 +98,20 @@ function keepable(body: string): boolean {
   }
 }
 
+/** The answers this page's quorum key requests got from the service itself, by URL. */
+const fresh = new Map<string, Kept>()
+
+/**
+ * The body of the answer a quorum key request to `url` got from the service on this page, when
+ * one did no longer than `maxAgeMs` ago (never a kept copy answered in its place): what the
+ * SDK checks its proofs against, for a caller that would otherwise fetch it again (the quorum
+ * cross-check, `lib/view/quorum-check.ts`).
+ */
+export function recentQuorumAnswer(url: string, maxAgeMs: number, now = Date.now()): string | null {
+  const hit = fresh.get(url)
+  return hit !== undefined && now - hit.at >= 0 && now - hit.at <= maxAgeMs ? hit.body : null
+}
+
 /**
  * `base` with quorum key requests to `quorumBase()` handled as described above; every other
  * request passes through untouched.
@@ -127,6 +141,7 @@ export function quorumFetch(base: typeof fetch, quorumBase: () => string, deps: 
         const body = await response.clone().text()
         if (keepable(body)) {
           keep(storage, url, { at: deps.now(), body })
+          fresh.set(url, { at: deps.now(), body })
           return response
         }
       }

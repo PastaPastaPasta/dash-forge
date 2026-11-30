@@ -134,6 +134,22 @@ describe('crossCheckQuorumKeys', () => {
     expect(r).toEqual({ state: 'agreed', primary: 'quorums.moutai.networks.dash.org', secondary: '10.0.0.1:1443', overlap: 4 })
   })
 
+  it("takes the SDK's recent answer from the quorum service instead of fetching it again", async () => {
+    const { fetch, calls } = fakeFetch({ [rpc('10.0.0.1')]: dapi() })
+    const recent = vi.fn((url: string) => (url === SVC ? JSON.stringify(fixture.quorumService) : null))
+    const r = await crossCheckQuorumKeys(config(['https://10.0.0.1:1443']), { fetch, recent, random: () => 0, now: capturedNow })
+    expect(r).toMatchObject({ state: 'agreed', overlap: 4 })
+    expect(recent).toHaveBeenCalledWith(SVC)
+    expect(calls).toEqual([rpc('10.0.0.1')])
+  })
+
+  it('fetches the list when the held answer does not parse', async () => {
+    const { fetch, calls } = fakeFetch({ [SVC]: service, [rpc('10.0.0.1')]: dapi() })
+    const r = await crossCheckQuorumKeys(config(['https://10.0.0.1:1443']), { fetch, recent: () => '{', random: () => 0, now: capturedNow })
+    expect(r).toMatchObject({ state: 'agreed' })
+    expect(calls).toContain(SVC)
+  })
+
   it('tries further DAPI nodes when the first is down', async () => {
     const { fetch, calls } = fakeFetch({ [SVC]: service, [rpc('10.0.0.2')]: dapi() })
     const r = await crossCheckQuorumKeys(config(['https://10.0.0.1:1443', 'https://10.0.0.2:1443']), {
