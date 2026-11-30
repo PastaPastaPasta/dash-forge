@@ -20,7 +20,8 @@ import { namedAction, spendAction } from '@/lib/spend-toast'
 import { loadStorageConfig, updateStorageConfig, type StorageConfig } from '@/lib/storage'
 import { setActive } from '@/lib/user-sync/overlay'
 import { forgeUserPort } from '@/lib/user-sync/platform'
-import { syncedAt, syncUserSettings } from '@/lib/user-sync/service'
+import { SyncKeyBehindError, syncedAt, syncUserSettings } from '@/lib/user-sync/service'
+import { moveUnfinished, pendingMove } from '@/lib/user-sync/unfinished-move'
 import { dropSyncedStorage, onLocalSettingsChange, requestUserSync, syncSubject, setSyncSubject, subscribeUserSync, userSyncStatus, type UserSyncStatus } from '@/lib/user-sync/session'
 
 /** The least time between two syncs a tab switch starts. */
@@ -92,11 +93,13 @@ export function UserSyncDriver(): null {
           : null
       const deviceId = deviceShortId()
       void requestUserSync(identity, () =>
-        withSyncKey(DEFAULT_NETWORK, identity, (kid, E) =>
-          spendAction(namedAction('Settings synced'), (tag) =>
+        withSyncKey(DEFAULT_NETWORK, identity, async (kid, E) => {
+          // A move that stopped part-way is finished before anything syncs (this browser may still hold the key it left).
+          if (await moveUnfinished(forgeUserPort(sdk, user, null), identity, kid, pendingMove(ACTIVE_NETWORK.key, identity).get())) throw new SyncKeyBehindError(kid, kid)
+          return spendAction(namedAction('Settings synced'), (tag) =>
             syncUserSettings({ port: forgeUserPort(sdk, user, tag(quietSigner(controller, signer))), networkKey: ACTIVE_NETWORK.key, network: DEFAULT_NETWORK, identityId: identity, keyId: kid, E, deviceId, storage: local, stillActive: () => syncSubject() === identity }),
-          ),
-        ),
+          )
+        }),
       )
     })()
     return () => {

@@ -20,6 +20,7 @@ import { addSyncKeyWithPhrase, moveSyncKeyWithPhrase, turnOnSyncWithPhrase } fro
 import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { namedAction, spendAction } from '@/lib/spend-toast'
+import { noteLocalSettingsChange } from '@/lib/user-sync/session'
 import { errorMessage } from '@/lib/utils'
 
 export type SyncKeyMode = 'move' | 'add' | 'first'
@@ -29,9 +30,9 @@ export const ADD_ACTION = 'Add the new key'
 /** The same action where nothing moved: this browser lacks the identity's sync key. */
 export const ADD_SYNC_KEY = 'Add the sync key'
 export const MOVED_LINE = 'Your synced settings moved to a new key.'
-export const BEHIND_LINE = 'Some of your synced settings are still on an older key.'
+export const BEHIND_LINE = "Moving sync to a new key isn't finished: some of your synced settings are still on an older key."
 export const FINISH_ACTION = 'Finish the move'
-export const FINISH_WHY = 'Some of your synced settings are still on an older key. Enter your recovery phrase to finish moving them to your newest key.'
+export const FINISH_WHY = "Moving sync to a new key isn't finished. Enter your recovery phrase to finish moving your synced settings to your newest key."
 export const MOVE_WHY = 'A site you approved in your wallet may have kept your sync key. A new key, made from your recovery phrase, shuts the old one out of your synced settings and shared storage.'
 export const ADD_WHY = 'Your settings sync with a key made from your recovery phrase. Enter it once to add that key to this browser.'
 export const ADDED = 'Done. Your settings sync in this browser.'
@@ -102,6 +103,8 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
       }
     } catch (e) {
       setError(errorMessage(e))
+      // A move or turn-on may have stopped after the identity update: the note then says to finish it.
+      if (mode !== 'add') noteLocalSettingsChange()
     } finally {
       setBusy(false)
     }
