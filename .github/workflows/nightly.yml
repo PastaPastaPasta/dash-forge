@@ -211,10 +211,10 @@ jobs:
     needs: [fixtures, seed-read-fixture]
     if: ${{ !cancelled() && needs.fixtures.outputs.present == 'true' }}
     runs-on: ubuntu-latest
-    # checkout + node, expect, balance pre-flight (≤5) + protoc + toolchain + cache (~3 min),
-    # storage fixture (≤3), build (≤30), run-only identities (≤15),
-    # fixture wait (≤3), suite (≤60), plus room for the log upload after a failure.
-    timeout-minutes: 125
+    # checkout + node, expect, fixture refill (≤20), balance pre-flight (≤5) + protoc + toolchain
+    # + cache (~3 min), storage fixture (≤3), build (≤30), run-only identities (≤15),
+    # fixture wait (≤3), suite (≤75), plus room for the log upload after a failure.
+    timeout-minutes: 160
     env:
       DASH_FORGE_FIAT: "off"
       # e2e/cli/config.sh: testnet, written knowingly (QA-14), with the identities and the
@@ -257,6 +257,31 @@ jobs:
         working-directory: tools/mint-identity
       - name: Install expect
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends expect
+
+      # Top a fixture identity up from the funding wallet once it falls below a few runs' spend
+      # (OWNER spends about 0.25 tDASH a run), so only the funding wallet needs a faucet refill.
+      # Not fatal: if a top-up fails, the pre-flight below decides whether the run can go on.
+      - name: Refill low fixture identities from the funding wallet
+        timeout-minutes: 20
+        continue-on-error: true
+        run: |
+          dir="${HOME}/.config/dash-forge/test-identities/testnet-scratch"
+          declare -A amount=([OWNER]=3 [COLLAB]=0.3 [CONTRIB]=0.6 [CI-RUNNER]=0.2)
+          ids=(--identity "OWNER=$dir/OWNER.identity.json=1.25"
+               --identity "COLLAB=$dir/COLLAB.identity.json=0.15"
+               --identity "CONTRIB=$dir/CONTRIB.identity.json=0.3")
+          if [ -f "$dir/CI-RUNNER.identity.json" ]; then
+            ids+=(--identity "CI-RUNNER=$dir/CI-RUNNER.identity.json=0.05")
+          fi
+          node tools/mint-identity/credits.mjs --network testnet "${ids[@]}" \
+            --out "${RUNNER_TEMP}/balances-refill.json" || true
+          [ -s "${RUNNER_TEMP}/balances-refill.json" ] || exit 0
+          for role in $(jq -r '.[] | select(.dash != null and .dash < .min) | .label' "${RUNNER_TEMP}/balances-refill.json"); do
+            echo "::notice title=Fixture top-up::$role +${amount[$role]} tDASH from the funding wallet"
+            node tools/mint-identity/mint.mjs topup --network testnet --identity "$dir/$role.identity.json" \
+              --amount "${amount[$role]}" --funding fund-from-key --funding-key-file "$E2E_MINT_FUNDING" \
+              || echo "::warning title=Fixture top-up failed::$role; top it up by hand with tools/mint-identity/mint.mjs topup"
+          done
 
       # Fail in one line, before the build, when a fixture identity or the funding wallet cannot pay
       # for a run, instead of twenty scenarios failing on E401. The minimums are a little over one
@@ -385,16 +410,17 @@ jobs:
       # run.sh exits non-zero if any scenario FAILs, or if more than E2E_MAX_SKIPS scenarios
       # SKIP (a SKIP means a check flaked on every one of its retries). Every command is
       # bounded by E2E_TIMEOUT, every scenario by E2E_SCENARIO_TIMEOUT and the suite,
-      # cleanup included, by E2E_SUITE_BUDGET (55 min), so a hang costs one scenario and the
+      # cleanup included, by E2E_SUITE_BUDGET (70 min), so a hang costs one scenario and the
       # matrix is always written; the step timeout is only a backstop. The matrix goes to
       # stderr, so capture it, put it in the step summary, and still warn loudly when
       # nothing actually ran.
       - name: CLI e2e suite
-        timeout-minutes: 60
+        timeout-minutes: 75
         env:
-          # The default 40 min predates the minting scenarios and 35 running: about 45 min of
-          # scenarios on testnet, plus the cleanup reserve.
-          E2E_SUITE_BUDGET: '3300'
+          # The default 40 min predates the minting scenarios, 35, 38, 39 and 40: 43–47 min of
+          # scenarios on testnet (10 and 21 alone take up to 15 min when testnet is slow), plus
+          # the 7 min cleanup reserve, which left 55 min no margin (Nov 27/28 ran out).
+          E2E_SUITE_BUDGET: '4200'
         run: |
           # GH Actions runs this under `bash -e`, so the pipeline's failure must be caught
           # with `|| rc=$?` — otherwise the step exits before writing the summary, which is
