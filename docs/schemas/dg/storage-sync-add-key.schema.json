@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/storage-sync-add-key.schema.json",
   "title": "dg storage sync add-key --json",
-  "description": "This computer's sync key, added or already current.",
+  "description": "This computer's sync key: added, already current, or registered from the recovery phrase to turn sync on.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -12,8 +12,10 @@
       "type": "string",
       "enum": [
         "added",
-        "current"
-      ]
+        "current",
+        "on"
+      ],
+      "description": "added: the identity's current key, now on this computer; current: already here; on: sync turned on (or a turn-on finished) with a key made from the phrase."
     },
     "identityId": {
       "type": "string"
@@ -26,6 +28,24 @@
         "string",
         "null"
       ]
+    },
+    "registered": {
+      "type": "boolean",
+      "description": "With `on`: whether this run's identity update added the key."
+    },
+    "resealed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "With `on`: slots sealed again under the key."
+    },
+    "created": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "With `on`: slots started empty under the key."
     }
   },
   "required": [

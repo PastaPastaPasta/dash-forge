@@ -449,8 +449,9 @@ struct KeyRun {
 }
 
 /// The identity this computer signs in as, and what the phrase makes of its sync keys; refuses,
-/// before anything is written, an identity that doesn't sync yet or a phrase that is not its.
-async fn key_run(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<KeyRun> {
+/// before anything is written, a phrase that is not its, and (unless `first`) an identity that
+/// doesn't sync yet.
+async fn key_run(ctx: &Ctx, master: Option<&std::path::Path>, first: bool) -> Result<KeyRun> {
     use user_sync::rotate::{self, PhraseCheck};
     let Some(contract) = ctx.target.v2.as_ref().and_then(|f| f.user.clone()) else {
         return Err(
@@ -465,9 +466,10 @@ async fn key_run(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<KeyRun> 
     let check = rotate::phrase_keys(&ledger, &seed, &network, &identity.id(), &contract).await?;
     let keys = match check {
         PhraseCheck::Keys(k) => k,
-        PhraseCheck::NotSyncing => {
+        PhraseCheck::NotSyncing(k) if first => k,
+        PhraseCheck::NotSyncing(_) => {
             return Err(UserError::new(codes::UNSUPPORTED, rotate::NOT_SYNCING)
-                .fix("sign in with your wallet (`dg auth login --wallet`) to start syncing")
+                .fix("turn sync on first: `dg storage sync add-key`")
                 .note("nothing was changed")
                 .into())
         }
@@ -527,33 +529,49 @@ fn move_failure(e: &anyhow::Error) -> UserError {
     }
 }
 
-/// `dg storage sync move-key`.
-#[allow(clippy::too_many_lines)] // the steps of one move, and its two outcomes
-async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
-    let run = key_run(ctx, master)
-        .await
-        .map_err(|e| anyhow::Error::from(move_failure(&e)))?;
-    let me = run.identity.id();
-    let held = held_key_id(&run.network, &me);
-    let master_wif =
+/// The master key the phrase makes for `run`'s identity, which signs the update (`what`: what
+/// needs it); refused, before anything is written, when the phrase doesn't make it.
+fn master_of(ctx: &Ctx, run: &KeyRun, what: &str) -> Result<forge_core::keystore::Secret> {
+    Ok(
         forge_core::platform::identity::master_wif_of(&run.words, ctx.network(), &run.identity)?
             .ok_or_else(|| {
                 UserError::new(
                     codes::KEY_CANNOT_SIGN,
                     "this recovery phrase doesn't make this identity's master key",
                 )
-                .cause(
-                    "moving sync needs the identity's master key, and this phrase doesn't make it",
-                )
+                .cause(format!(
+                    "{what} needs the identity's master key, and this phrase doesn't make it"
+                ))
                 .fix("check the phrase: it is the one of the wallet that holds this identity")
                 .note("nothing was changed")
-            })?;
+            })?,
+    )
+}
+
+/// The ledger that sends `run`'s update, signed by `master` (none: a run that sends no update),
+/// recording the key it registers first; and the key an earlier run recorded, if any.
+fn ledger_of(
+    run: &KeyRun,
+    master: Option<forge_core::keystore::Secret>,
+) -> Result<(user_sync::platform::PlatformKeyLedger<'_>, Option<Vec<u8>>)> {
     let (expected_id, _) = run.keys.next_key()?;
-    let ledger =
-        user_sync::platform::PlatformKeyLedger::new(&run.client, &run.contract, Some(master_wif))
-            .marking_pending(expected_id);
-    let pending = user_sync::local::pending_key(&run.network, &me)
+    let ledger = user_sync::platform::PlatformKeyLedger::new(&run.client, &run.contract, master)
+        .marking_pending(expected_id);
+    let pending = user_sync::local::pending_key(&run.network, &run.identity.id())
         .and_then(|p| hex::decode(p.public_key).ok());
+    Ok((ledger, pending))
+}
+
+/// `dg storage sync move-key`.
+#[allow(clippy::too_many_lines)] // the steps of one move, and its two outcomes
+async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
+    let run = key_run(ctx, master, false)
+        .await
+        .map_err(|e| anyhow::Error::from(move_failure(&e)))?;
+    let me = run.identity.id();
+    let held = held_key_id(&run.network, &me);
+    let master_wif = master_of(ctx, &run, "moving sync")?;
+    let (ledger, pending) = ledger_of(&run, Some(master_wif))?;
     let (key, moved) = Writer::new(&run.client, &run.bridge, &run.identity)
         .with_store(&run.contract, async |store| {
             Ok(user_sync::rotate::move_key_with(
@@ -629,11 +647,33 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
     Ok(())
 }
 
-/// `dg storage sync add-key`.
+/// `dg storage sync add-key`: the identity's current sync key, or, when it has none, its first
+/// one, registered from the phrase ([`turn_on`]).
 async fn add_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
-    let run = key_run(ctx, master).await?;
-    let key = user_sync::rotate::add_key(&run.keys);
+    let run = key_run(ctx, master, true).await?;
     let me = run.identity.id();
+    let pending = user_sync::local::pending_key(&run.network, &me)
+        .and_then(|p| hex::decode(p.public_key).ok());
+    let key = match user_sync::rotate::add_key(&run.keys) {
+        None => return turn_on(ctx, &run).await,
+        // This computer registered the current key and did not finish: finish it, else (it
+        // refused before writing anything) just add the key, as before.
+        Some(key) if run.keys.current_registered_by(pending.as_deref()) => {
+            match turn_on(ctx, &run).await {
+                Err(e)
+                    if e.downcast_ref::<UserError>()
+                        .is_some_and(|u| u.code == codes::UNEXPECTED) =>
+                {
+                    if !ctx.json {
+                        eprintln!("note: an earlier run's synced settings were not finished ({e:#}); adding the key only");
+                    }
+                    key
+                }
+                r => return r,
+            }
+        }
+        Some(key) => key,
+    };
     let already = held_key_id(&run.network, &me) == Some(key.key_id);
     let stored = if already { None } else { Some(keep(&key)?) };
     let _ = user_sync::local::clear_pending_key(&run.network, &me);
@@ -650,6 +690,76 @@ async fn add_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
             } else {
                 println!("✓ This computer now holds your sync key (key #{}): your synced settings work here.", key.key_id);
             }
+        },
+    );
+    Ok(())
+}
+
+/// What a failed turn-on tells the user, as [`move_failure`] does for a move.
+fn turn_on_failure(e: &anyhow::Error) -> UserError {
+    if let Some(u) = e.downcast_ref::<UserError>() {
+        return u.clone();
+    }
+    let started = e
+        .downcast_ref::<user_sync::rotate::MoveError>()
+        .is_some_and(|m| m.started);
+    if started {
+        UserError::new(codes::PARTIAL, "settings sync did not finish turning on")
+            .cause(format!("{e:#}"))
+            .fix("run `dg storage sync add-key` again: it picks up where this one stopped")
+    } else {
+        UserError::new(codes::UNEXPECTED, "settings sync was not turned on")
+            .cause(format!("{e:#}"))
+            .note("nothing was changed")
+    }
+}
+
+/// Turn sync on for `run`'s identity: one master-key update adds a sync key made from the
+/// phrase, the synced settings start under it, and this computer keeps it. Finishes an earlier
+/// run of this computer's whose update landed.
+async fn turn_on(ctx: &Ctx, run: &KeyRun) -> Result<()> {
+    let me = run.identity.id();
+    // Only a first key needs the update; finishing one already registered sends none.
+    let master_wif = if run.keys.current().is_none() {
+        Some(master_of(ctx, run, "turning sync on")?)
+    } else {
+        None
+    };
+    let (ledger, pending) = ledger_of(run, master_wif)?;
+    let (key, done) = Writer::new(&run.client, &run.bridge, &run.identity)
+        .with_store(&run.contract, async |store| {
+            Ok(user_sync::rotate::turn_on(store, &ledger, &run.keys, pending.as_deref()).await?)
+        })
+        .await
+        .map_err(|e| turn_on_failure(&e))?;
+    let stored = keep(&key).map_err(|e| {
+        UserError::new(
+            codes::PARTIAL,
+            format!(
+                "settings sync is on with key #{}, but this computer could not keep it",
+                key.key_id
+            ),
+        )
+        .cause(format!("{e:#}"))
+        .fix("run `dg storage sync add-key` again to add it here")
+    })?;
+    let _ = user_sync::local::clear_pending_key(&run.network, &me);
+    ctx.emit(
+        json!({
+            "status": "on",
+            "identityId": me,
+            "keyId": key.key_id,
+            "registered": done.registered,
+            "resealed": done.states,
+            "created": done.created,
+            "storedAt": stored.describe(),
+        }),
+        || {
+            println!(
+                "✓ Settings sync is on: your identity has a sync key made from your recovery phrase (key #{}), and this computer holds it.",
+                key.key_id
+            );
+            println!("  Your other devices add it once with `dg storage sync add-key`.");
         },
     );
     Ok(())

@@ -11,19 +11,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UserSyncStatus } from '@/lib/user-sync/session'
 
 const state = vi.hoisted(() => ({ status: { kind: 'off' } as UserSyncStatus }))
-const calls = vi.hoisted(() => ({ move: vi.fn(), add: vi.fn(), charged: vi.fn() }))
+const calls = vi.hoisted(() => ({ move: vi.fn(), add: vi.fn(), first: vi.fn(), charged: vi.fn(), own: vi.fn() }))
 vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => state.status }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'Owner11111111111111111111111111111111111111', signer: {}, controller: { chargedUpdate: calls.charged } }) }))
-vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: calls.move, addSyncKeyWithPhrase: calls.add }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'Owner11111111111111111111111111111111111111', signer: {}, controller: { chargedUpdate: calls.charged, noteOwnKey: calls.own } }) }))
+vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: calls.move, addSyncKeyWithPhrase: calls.add, turnOnSyncWithPhrase: calls.first }))
 vi.mock('@/lib/spend-toast', () => ({ namedAction: (t: string) => ({ title: t, done: t }), spendAction: (_l: unknown, run: (tag: <A>(a: A) => A) => Promise<unknown>) => run((a) => a) }))
 vi.mock('@/lib/constants', async (orig) => {
   const real = await orig<typeof import('@/lib/constants')>()
   return { ...real, ACTIVE_NETWORK: { ...real.ACTIVE_NETWORK, key: 'testnet', v2: { ...real.ACTIVE_NETWORK.v2, user: 'User111111111111111111111111111111111111111' } } }
 })
 
-import { ADD_ACTION, ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ADDED, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, WALLET_NOTE } from './sync-key-sheet'
-import { ADD_KEY_LINE, SyncNote } from './sync-note'
+import { ADD_ACTION, ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ADDED, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURNED_ON, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE } from './sync-key-sheet'
+import { ADD_KEY_LINE, FIRST_KEY_LINE, SyncNote } from './sync-note'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let host: HTMLDivElement
@@ -35,7 +35,9 @@ beforeEach(() => {
   root = createRoot(host)
   calls.move.mockReset().mockResolvedValue({ keyId: 6, created: true, slots: 2, shares: 0, startedSlots: [], written: 2 })
   calls.add.mockReset().mockResolvedValue(6)
+  calls.first.mockReset().mockResolvedValue({ keyId: 5, created: true, slots: 0, shares: 0, startedSlots: ['storage', 'prefs', 'org'], written: 3 })
   calls.charged.mockReset()
+  calls.own.mockReset()
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -89,6 +91,42 @@ describe('the sync line', () => {
     show({ kind: 'local', syncedAt: null })
     expect(buttons()).toEqual([])
     expect(byTestId('sync-note')?.textContent).not.toContain(ADD_KEY_LINE)
+  })
+
+  it('an identity with no sync key yet: "Turn on sync", one line of why, then on', async () => {
+    show({ kind: 'local', syncedAt: null, firstKey: true })
+    expect(byTestId('sync-note')?.textContent).toContain(FIRST_KEY_LINE)
+    expect(byTestId('sync-note')?.textContent).not.toContain(ADD_KEY_LINE)
+    expect(buttons()).toEqual([TURN_ON_ACTION])
+    expect(TURN_ON_ACTION).toBe('Turn on sync')
+    click(byTestId('sync-turn-on'))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('h2')?.textContent).toBe(TURN_ON_TITLE)
+    expect(dialog.textContent).toContain(TURN_ON_WHY)
+    expect(TURN_ON_WHY).toBe('Turn on settings sync: adds a sync key made from your recovery phrase to your identity (one small fee).')
+    expect([...dialog.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t !== '')).toEqual([TURN_ON_ACTION])
+    calls.first.mockImplementation(async (p: { charged: (u: () => Promise<void>) => Promise<void> }) => {
+      await p.charged(async () => {})
+      return { keyId: 5, created: true, slots: 0, shares: 0, startedSlots: [], written: 3 }
+    })
+    calls.charged.mockImplementation(async (_id: string, _kind: string, run: () => Promise<boolean>) => run())
+    await submit('words')
+    expect(calls.first).toHaveBeenCalledTimes(1)
+    expect(calls.first.mock.calls[0]![0]).toMatchObject({ mnemonic: 'words', networkKey: 'testnet' })
+    expect(calls.charged).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 'key:encryption', expect.any(Function))
+    expect(calls.add).not.toHaveBeenCalled()
+    expect(calls.move).not.toHaveBeenCalled()
+    expect(byTestId('sync-key-done')?.textContent).toBe(TURNED_ON)
+    expect(calls.own).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 5)
+  })
+
+  it('turn on where the identity got a key meanwhile: it is added, as Add the sync key', async () => {
+    calls.first.mockResolvedValue({ keyId: 7, created: false, slots: 0, shares: 0, startedSlots: [], written: 0 })
+    show({ kind: 'local', syncedAt: null, firstKey: true })
+    click(byTestId('sync-turn-on'))
+    await submit('words')
+    expect(byTestId('sync-key-done')?.textContent).toBe(ADDED)
+    expect(calls.own).not.toHaveBeenCalled()
   })
 
   it('offers "Move sync to a new key" only when synced', () => {

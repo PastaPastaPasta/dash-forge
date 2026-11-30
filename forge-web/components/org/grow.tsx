@@ -12,7 +12,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
 import { FaucetButton } from '@/components/faucet-links'
-import { SyncKeySheet, ADD_SYNC_KEY } from '@/components/storage/sync-key-sheet'
+import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { useAuth } from '@/contexts/auth-context'
@@ -29,26 +29,30 @@ import { createOrganization, joinChange, joinLink, openPhrase, readOrgJournal, s
 import { orgPortFor } from '@/lib/org/service'
 import { ensureSdk } from '@/lib/sdk'
 import { errorMessage } from '@/lib/utils'
+import { keyStepOf } from '@/lib/user-sync/session'
 import { resolveDpnsId, resolveDpnsName } from '@/lib/view/dpns'
 import { shortIdentity } from '@/lib/view/format'
 
 const NOTE = 'text-[12px] text-anvil-500 dark:text-anvil-400'
 const CARD = 'rounded-lg border border-anvil-200 p-4 dark:border-anvil-800'
 
-/** The one next step when this browser lacks the sync key (§12.2). */
+/**
+ * The one next step when this browser lacks the sync key (§12.2): add the identity's key, or, for
+ * an identity with no sync key yet, turn sync on with a first one, both from the recovery phrase.
+ */
 export function SyncFirst({ what }: { what: string }): JSX.Element {
   const status = useUserSyncStatus()
   const [open, setOpen] = useState(false)
-  const addKey = status.kind === 'local' && status.addKey === true
+  const step = keyStepOf(status)
   return (
     <div className="space-y-2" data-testid="org-sync-first">
       <p className="text-dense">Turn on settings sync to {what}. Forge keeps your organization key with your synced settings, so every device you sign in on has it.</p>
-      {addKey ? (
+      {step !== null ? (
         <>
-          <Button variant="primary" onClick={() => setOpen(true)} data-testid="org-sync-add">
-            {ADD_SYNC_KEY}
+          <Button variant="primary" onClick={() => setOpen(true)} data-testid={step === 'add' ? 'org-sync-add' : 'org-sync-turn-on'}>
+            {step === 'add' ? ADD_SYNC_KEY : TURN_ON_ACTION}
           </Button>
-          <SyncKeySheet mode="add" open={open} onClose={() => setOpen(false)} />
+          <SyncKeySheet mode={step} open={open} onClose={() => setOpen(false)} />
         </>
       ) : (
         <Link href="/settings/storage/" className="text-dense font-medium text-forge-700 underline dark:text-forge-400" data-testid="org-sync-link">

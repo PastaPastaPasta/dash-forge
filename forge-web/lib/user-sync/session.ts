@@ -14,8 +14,9 @@ export type UserSyncStatus =
   /**
    * Signed in without the sync key (not a wallet sign-in, or the wallet did not send it, or locked).
    * `addKey`: unlocked, and the identity has a sync key this browser lacks (the recovery phrase adds it).
+   * `firstKey`: unlocked, and the identity has no sync key yet (the recovery phrase registers one: "Turn on sync").
    */
-  | { readonly kind: 'local'; readonly syncedAt: number | null; readonly addKey?: boolean }
+  | { readonly kind: 'local'; readonly syncedAt: number | null; readonly addKey?: boolean; readonly firstKey?: boolean }
   /** This browser holds a sync key the identity moved away from: the recovery phrase adds the new one. */
   | { readonly kind: 'moved'; readonly syncedAt: number | null }
   /** This browser holds the current key, but a move stopped part-way: running it again finishes it. */
@@ -82,14 +83,18 @@ export function syncedRemovedKeys(identityId: string): readonly string[] | null 
 /** Who sync is for now, and whether it can run (it holds the key); drops the last outcome on a change. */
 export function setSyncSubject(identityId: string | null, status: UserSyncStatus): void {
   if (identityId !== state.identityId) set({ identityId, status, storage: null, synced: null })
-  else if (state.status.kind !== 'syncing' && (status.kind !== state.status.kind || status.kind === 'off' || addKeyOf(status) !== addKeyOf(state.status))) set({ ...state, status, ...(status.kind === 'off' || status.kind === 'local' ? { storage: null, synced: null } : {}) })
+  else if (state.status.kind !== 'syncing' && (status.kind !== state.status.kind || status.kind === 'off' || keyStepOf(status) !== keyStepOf(state.status))) set({ ...state, status, ...(status.kind === 'off' || status.kind === 'local' ? { storage: null, synced: null } : {}) })
 }
 
 /** `SyncKeyMovedError` and `SyncKeyBehindError`, by name: `./service` is not loaded with this module (it brings the slot readers). */
 const isMoved = (e: unknown): boolean => e instanceof Error && e.name === 'SyncKeyMovedError'
 const isBehind = (e: unknown): boolean => e instanceof Error && e.name === 'SyncKeyBehindError'
 
-const addKeyOf = (s: UserSyncStatus): boolean => s.kind === 'local' && s.addKey === true
+/** The recovery-phrase step a `local` status offers: add the identity's key, or turn sync on with a first one. */
+export function keyStepOf(s: UserSyncStatus): 'add' | 'first' | null {
+  if (s.kind !== 'local') return null
+  return s.addKey === true ? 'add' : s.firstKey === true ? 'first' : null
+}
 
 let running: Promise<void> | null = null
 interface Request {

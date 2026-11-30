@@ -3,7 +3,8 @@
 /**
  * The recovery-phrase sheet for settings sync's key (#751): "Move sync to a new key" (the owner
  * leaves a key a site they approved may have kept) and "Add the new key" (this browser takes the
- * key sync moved to). One line of why, the phrase, one button; the phrase is dropped after use.
+ * key sync moved to), and "Turn on sync" (an identity with no sync key registers its first, made
+ * from the phrase). One line of why, the phrase, one button; the phrase is dropped after use.
  */
 
 import Link from 'next/link'
@@ -15,13 +16,13 @@ import { Dialog } from '@/components/ui/dialog'
 import { Field, Textarea } from '@/components/ui/input'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
-import { addSyncKeyWithPhrase, moveSyncKeyWithPhrase } from '@/lib/auth/sync-key-move'
+import { addSyncKeyWithPhrase, moveSyncKeyWithPhrase, turnOnSyncWithPhrase } from '@/lib/auth/sync-key-move'
 import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { namedAction, spendAction } from '@/lib/spend-toast'
 import { errorMessage } from '@/lib/utils'
 
-export type SyncKeyMode = 'move' | 'add'
+export type SyncKeyMode = 'move' | 'add' | 'first'
 
 export const MOVE_ACTION = 'Move sync to a new key'
 export const ADD_ACTION = 'Add the new key'
@@ -39,8 +40,15 @@ export const ROTATE_NOW = 'Rotate your storage credentials now: the old key saw 
 export const OTHER_DEVICES = 'Your other devices need the new key once: Settings → Storage → Add the new key, with your recovery phrase.'
 export const WALLET_NOTE = 'Wallet sign-ins no longer carry the sync key.'
 export const ALREADY_NEWEST = 'Your synced settings already use your newest key.'
+/** The step for an identity with no sync key yet: the button, the sheet's title, and its one line. */
+export const TURN_ON_ACTION = 'Turn on sync'
+export const TURN_ON_TITLE = 'Turn on settings sync'
+export const TURN_ON_WHY = 'Turn on settings sync: adds a sync key made from your recovery phrase to your identity (one small fee).'
+export const TURNED_ON = 'Done. Settings sync is on: your settings follow your identity.'
 
-const BUTTON: Record<SyncKeyMode, string> = { move: 'Move to a new key', add: 'Add the key' }
+const BUTTON: Record<SyncKeyMode, string> = { move: 'Move to a new key', add: 'Add the key', first: TURN_ON_ACTION }
+const TITLE: Record<SyncKeyMode, string> = { move: MOVE_ACTION, add: ADD_ACTION, first: TURN_ON_TITLE }
+const WHY: Record<SyncKeyMode, string> = { move: MOVE_WHY, add: ADD_WHY, first: TURN_ON_WHY }
 
 export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mode: SyncKeyMode; readonly open: boolean; readonly onClose: () => void; readonly title?: string; readonly why?: string }): JSX.Element | null {
   const { identity, signer, controller } = useAuth()
@@ -49,7 +57,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
   const phrase = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState<'added' | 'moved' | 'unchanged' | null>(null)
+  const [done, setDone] = useState<'added' | 'on' | 'moved' | 'unchanged' | null>(null)
 
   const close = (): void => {
     if (busy) return
@@ -74,8 +82,9 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
         setDone('added')
       } else {
         if (signer === null) throw new Error('Sign in again to change your sync key.')
-        const out = await spendAction(namedAction('Sync moved to a new key'), (tag) =>
-          moveSyncKeyWithPhrase({
+        const run = mode === 'first' ? turnOnSyncWithPhrase : moveSyncKeyWithPhrase
+        const out = await spendAction(namedAction(mode === 'first' ? 'Settings sync turned on' : 'Sync moved to a new key'), (tag) =>
+          run({
             ...input,
             auth: tag(signer),
             charged: async (update) => {
@@ -86,7 +95,10 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
             },
           }),
         )
-        setDone(!out.created && out.written === 0 ? 'unchanged' : 'moved')
+        // The key this browser just registered is not the new-key alert's business.
+        if (out.created) controller.noteOwnKey(identity, out.keyId)
+        if (mode === 'first') setDone(out.created || out.written > 0 ? 'on' : 'added')
+        else setDone(!out.created && out.written === 0 ? 'unchanged' : 'moved')
       }
     } catch (e) {
       setError(errorMessage(e))
@@ -99,7 +111,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
     <Dialog
       open={open}
       onClose={close}
-      title={title ?? (mode === 'move' ? MOVE_ACTION : ADD_ACTION)}
+      title={title ?? TITLE[mode]}
       footer={
         done ? (
           <Button variant="primary" onClick={close}>
@@ -116,6 +128,8 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
         <div className="space-y-2 text-dense" data-testid="sync-key-done">
           {done === 'added' ? (
             <p>{ADDED}</p>
+          ) : done === 'on' ? (
+            <p>{TURNED_ON}</p>
           ) : done === 'unchanged' ? (
             <p>{ALREADY_NEWEST}</p>
           ) : (
@@ -134,7 +148,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
         </div>
       ) : (
         <div className="space-y-2">
-          <p className="text-dense text-anvil-600 dark:text-anvil-300">{why ?? (mode === 'move' ? MOVE_WHY : ADD_WHY)}</p>
+          <p className="text-dense text-anvil-600 dark:text-anvil-300">{why ?? WHY[mode]}</p>
           <PhraseWarning />
           <Field label="Recovery phrase (12 or 24 words)" htmlFor="sync-key-phrase">
             <Textarea id="sync-key-phrase" ref={phrase} autoFocus className="min-h-[64px] font-mono" spellCheck={false} autoComplete="off" />
