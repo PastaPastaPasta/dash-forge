@@ -548,16 +548,15 @@ fn master_of(ctx: &Ctx, run: &KeyRun, what: &str) -> Result<forge_core::keystore
     )
 }
 
-/// The ledger that sends `run`'s update, signed by `master`, recording the key it registers
-/// first; and the key an earlier run recorded, if any.
+/// The ledger that sends `run`'s update, signed by `master` (none: a run that sends no update),
+/// recording the key it registers first; and the key an earlier run recorded, if any.
 fn ledger_of(
     run: &KeyRun,
-    master: forge_core::keystore::Secret,
+    master: Option<forge_core::keystore::Secret>,
 ) -> Result<(user_sync::platform::PlatformKeyLedger<'_>, Option<Vec<u8>>)> {
     let (expected_id, _) = run.keys.next_key()?;
-    let ledger =
-        user_sync::platform::PlatformKeyLedger::new(&run.client, &run.contract, Some(master))
-            .marking_pending(expected_id);
+    let ledger = user_sync::platform::PlatformKeyLedger::new(&run.client, &run.contract, master)
+        .marking_pending(expected_id);
     let pending = user_sync::local::pending_key(&run.network, &run.identity.id())
         .and_then(|p| hex::decode(p.public_key).ok());
     Ok((ledger, pending))
@@ -572,7 +571,7 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
     let me = run.identity.id();
     let held = held_key_id(&run.network, &me);
     let master_wif = master_of(ctx, &run, "moving sync")?;
-    let (ledger, pending) = ledger_of(&run, master_wif)?;
+    let (ledger, pending) = ledger_of(&run, Some(master_wif))?;
     let (key, moved) = Writer::new(&run.client, &run.bridge, &run.identity)
         .with_store(&run.contract, async |store| {
             Ok(user_sync::rotate::move_key_with(
@@ -656,8 +655,24 @@ async fn add_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
     let pending = user_sync::local::pending_key(&run.network, &me)
         .and_then(|p| hex::decode(p.public_key).ok());
     let key = match user_sync::rotate::add_key(&run.keys) {
-        Some(key) if !run.keys.current_registered_by(pending.as_deref()) => key,
-        _ => return turn_on(ctx, &run).await,
+        None => return turn_on(ctx, &run).await,
+        // This computer registered the current key and did not finish: finish it, else (it
+        // refused before writing anything) just add the key, as before.
+        Some(key) if run.keys.current_registered_by(pending.as_deref()) => {
+            match turn_on(ctx, &run).await {
+                Err(e)
+                    if e.downcast_ref::<UserError>()
+                        .is_some_and(|u| u.code == codes::UNEXPECTED) =>
+                {
+                    if !ctx.json {
+                        eprintln!("note: an earlier run's synced settings were not finished ({e:#}); adding the key only");
+                    }
+                    key
+                }
+                r => return r,
+            }
+        }
+        Some(key) => key,
     };
     let already = held_key_id(&run.network, &me) == Some(key.key_id);
     let stored = if already { None } else { Some(keep(&key)?) };
@@ -704,7 +719,12 @@ fn turn_on_failure(e: &anyhow::Error) -> UserError {
 /// run of this computer's whose update landed.
 async fn turn_on(ctx: &Ctx, run: &KeyRun) -> Result<()> {
     let me = run.identity.id();
-    let master_wif = master_of(ctx, run, "turning sync on")?;
+    // Only a first key needs the update; finishing one already registered sends none.
+    let master_wif = if run.keys.current().is_none() {
+        Some(master_of(ctx, run, "turning sync on")?)
+    } else {
+        None
+    };
     let (ledger, pending) = ledger_of(run, master_wif)?;
     let (key, done) = Writer::new(&run.client, &run.bridge, &run.identity)
         .with_store(&run.contract, async |store| {
