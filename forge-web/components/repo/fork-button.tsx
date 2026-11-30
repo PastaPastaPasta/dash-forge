@@ -70,7 +70,8 @@ export interface ForkDefaults {
   readonly description: string
 }
 
-export function ForkButton({ parent, defaults }: { parent: RepoRef; defaults: ForkDefaults }): JSX.Element {
+/** `primary` (the default) styles it as the page's main action: for visitors, not for the repo's own members. */
+export function ForkButton({ parent, defaults, primary = true }: { parent: RepoRef; defaults: ForkDefaults; primary?: boolean }): JSX.Element {
   const { identity } = useAuth()
   const guard = useWriteGuard()
   const [open, setOpen] = useState(false)
@@ -78,7 +79,7 @@ export function ForkButton({ parent, defaults }: { parent: RepoRef; defaults: Fo
     <>
       <Button
         size="sm"
-        variant="primary"
+        variant={primary ? 'primary' : 'outline'}
         onClick={() => {
           // Signed out, the sheet names the fork (L-62); its price is in the fork dialog, which
           // reads the parent's packs and refs first.
