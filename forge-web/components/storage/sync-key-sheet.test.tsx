@@ -163,9 +163,11 @@ describe('the sync line', () => {
     expect(checks).toHaveBeenCalledTimes(1)
     expect(document.querySelector('[role="alert"]')?.textContent).toBe('the synced storage settings did not read back as written')
     show({ kind: 'behind', syncedAt: 1 })
-    expect(BEHIND_LINE).toBe("Moving sync to a new key isn't finished: some of your synced settings are still on an older key.")
+    expect(BEHIND_LINE).toBe("Moving sync to a new key isn't finished.")
     expect(byTestId('sync-note')?.textContent).toBe(`${BEHIND_LINE} ${FINISH_ACTION}`)
     expect(buttons().filter((b) => b === MOVE_ACTION || b === ADD_ACTION)).toEqual([])
+    // The sheet that failed stays open with its error across the change of line.
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('the synced storage settings did not read back as written')
     act(() => root.unmount())
     root = createRoot(host)
     show({ kind: 'behind', syncedAt: 1 })
@@ -175,6 +177,25 @@ describe('the sync line', () => {
     expect(calls.move).toHaveBeenCalledTimes(2)
     expect(byTestId('sync-key-done')?.textContent).toContain(MOVED_DONE)
     off()
+  })
+
+  it('finishing a move whose run had nothing left to write still says what a move does next', async () => {
+    calls.move.mockResolvedValue({ keyId: 6, created: false, slots: 2, shares: 0, startedSlots: [], written: 0 })
+    show({ kind: 'behind', syncedAt: 1 })
+    click(byTestId('sync-finish-move'))
+    await submit('words')
+    expect(byTestId('sync-key-done')?.textContent).toContain(MOVED_DONE)
+    expect(byTestId('sync-key-done')?.textContent).toContain(OTHER_DEVICES)
+  })
+
+  it('a turn-on that stopped part-way, in a browser with no key: "Finish the move" runs the turn-on', async () => {
+    show({ kind: 'behind', syncedAt: null, turnOn: true })
+    expect(buttons()).toEqual([FINISH_ACTION])
+    click(byTestId('sync-finish-move'))
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(FINISH_ACTION)
+    await submit('words')
+    expect(calls.first).toHaveBeenCalledTimes(1)
+    expect(calls.move).not.toHaveBeenCalled()
   })
 
   it('a refused add never asks for a check: nothing moved', async () => {

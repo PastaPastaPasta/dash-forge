@@ -6,8 +6,9 @@
  * Synced: it also holds "Move sync to a new key". Moved (this browser holds a key the identity left):
  * one action, "Add the new key"; a browser that lacks the identity's sync key: "Add the sync key";
  * an identity with no sync key yet: "Turn on sync" (its recovery phrase registers one).
- * A move that stopped part-way (this browser holds the current key, a slot is still on an older one):
- * "Finish the move", the same sheet as a move, which carries on from where it stopped.
+ * A move that stopped part-way (a slot, share or grant still on an older key, or a key this browser
+ * registered and doesn't hold yet): "Finish the move", the same sheet as a move (a turn-on's where this
+ * browser holds no key), which carries on from where it stopped.
  */
 
 import { useState } from 'react'
@@ -35,16 +36,16 @@ const ACTION = 'text-forge-700 underline hover:no-underline dark:text-forge-400 
 
 export function SyncNote(): JSX.Element | null {
   const status = useUserSyncStatus()
-  const [sheet, setSheet] = useState<{ readonly mode: SyncKeyMode; readonly title: string; readonly why?: string } | null>(null)
+  const [sheet, setSheet] = useState<{ readonly mode: SyncKeyMode; readonly title: string; readonly why?: string; readonly finish?: boolean } | null>(null)
   if (status.kind === 'off') return null
   const synced = status.kind === 'synced' || (status.kind === 'syncing' && status.syncedAt !== null)
-  const sheetEl = sheet === null ? null : <SyncKeySheet mode={sheet.mode} title={sheet.title} why={sheet.why} open onClose={() => setSheet(null)} />
+  const sheetEl = sheet === null ? null : <SyncKeySheet mode={sheet.mode} title={sheet.title} why={sheet.why} finish={sheet.finish} open onClose={() => setSheet(null)} />
   if (status.kind === 'behind') {
     return (
       <>
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
           {BEHIND_LINE}{' '}
-          <button type="button" className={ACTION} onClick={() => setSheet({ mode: 'move', title: FINISH_ACTION, why: FINISH_WHY })} data-testid="sync-finish-move">
+          <button type="button" className={ACTION} onClick={() => setSheet({ mode: status.turnOn === true ? 'first' : 'move', title: FINISH_ACTION, why: FINISH_WHY, finish: true })} data-testid="sync-finish-move">
             {FINISH_ACTION}
           </button>
         </p>

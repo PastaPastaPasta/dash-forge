@@ -30,7 +30,7 @@ export const ADD_ACTION = 'Add the new key'
 /** The same action where nothing moved: this browser lacks the identity's sync key. */
 export const ADD_SYNC_KEY = 'Add the sync key'
 export const MOVED_LINE = 'Your synced settings moved to a new key.'
-export const BEHIND_LINE = "Moving sync to a new key isn't finished: some of your synced settings are still on an older key."
+export const BEHIND_LINE = "Moving sync to a new key isn't finished."
 export const FINISH_ACTION = 'Finish the move'
 export const FINISH_WHY = "Moving sync to a new key isn't finished. Enter your recovery phrase to finish moving your synced settings to your newest key."
 export const MOVE_WHY = 'A site you approved in your wallet may have kept your sync key. A new key, made from your recovery phrase, shuts the old one out of your synced settings and shared storage.'
@@ -51,7 +51,8 @@ const BUTTON: Record<SyncKeyMode, string> = { move: 'Move to a new key', add: 'A
 const TITLE: Record<SyncKeyMode, string> = { move: MOVE_ACTION, add: ADD_ACTION, first: TURN_ON_TITLE }
 const WHY: Record<SyncKeyMode, string> = { move: MOVE_WHY, add: ADD_WHY, first: TURN_ON_WHY }
 
-export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mode: SyncKeyMode; readonly open: boolean; readonly onClose: () => void; readonly title?: string; readonly why?: string }): JSX.Element | null {
+/** `finish`: it carries on a move that stopped part-way, so its end says what a move's does even when this run wrote nothing. */
+export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }: { readonly mode: SyncKeyMode; readonly open: boolean; readonly onClose: () => void; readonly title?: string; readonly why?: string; readonly finish?: boolean }): JSX.Element | null {
   const { identity, signer, controller } = useAuth()
   const { sdk, ready } = useSdk()
   const contractId = ACTIVE_NETWORK.v2?.user
@@ -98,7 +99,8 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
         )
         // The key this browser just registered is not the new-key alert's business.
         if (out.created) controller.noteOwnKey(identity, out.keyId)
-        if (mode === 'first') setDone(out.created || out.written > 0 ? 'on' : 'added')
+        if (finish) setDone('moved')
+        else if (mode === 'first') setDone(out.created || out.written > 0 ? 'on' : 'added')
         else setDone(!out.created && out.written === 0 ? 'unchanged' : 'moved')
       }
     } catch (e) {

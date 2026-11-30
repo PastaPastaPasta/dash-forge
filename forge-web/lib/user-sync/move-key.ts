@@ -27,6 +27,7 @@ import { WRAPPED_BYTES, canonicalJson, openShareBytes, openState, sealState, ope
 import type { GrantFields, IdentitySyncKey, IdentitySyncKeys, Stored, UserSyncPort } from './platform'
 import { emptyDoc } from './lww'
 import { SyncReadBackError } from './service'
+import type { PendingMove } from './unfinished-move'
 
 /** The identity has no live forge-user key: there is nothing to move or add. */
 export class SyncNotSetUpError extends Error {
@@ -81,7 +82,7 @@ export interface MoveContext extends KeyPhraseContext {
    * The key a move from this device registered and has not finished (kept outside the vault: an
    * id and a public key only), so a retry after a lost answer finishes it instead of adding another.
    */
-  readonly pending?: { get(): { readonly keyId: number; readonly pub: Uint8Array } | null; set(key: { readonly keyId: number; readonly pub: Uint8Array } | null): void }
+  readonly pending?: PendingMove
   /** Waits between reads of the identity while a node catches up with the update. */
   readonly sleep?: (ms: number) => Promise<void>
 }

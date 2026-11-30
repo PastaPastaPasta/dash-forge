@@ -61,7 +61,7 @@ export interface SyncOutcome {
 /** The synced settings were written with another key of this identity: nothing is merged or written. */
 export class SyncKeyChangedError extends Error {
   constructor(readonly storedKeyId: number, readonly heldKeyId: number) {
-    super(`your synced settings are sealed with key ${storedKeyId}, and this browser holds key ${heldKeyId}; sign in with your wallet again`)
+    super(`your synced settings are sealed with key ${storedKeyId}, and this browser holds key ${heldKeyId}; add your current sync key in Settings → Storage`)
     this.name = 'SyncKeyChangedError'
   }
 }
@@ -79,8 +79,9 @@ export class SyncKeyMovedError extends SyncKeyChangedError {
 }
 
 /**
- * This device holds the identity's current sync key, but a slot is still sealed under an older key
- * of it: a move stopped part-way. Nothing is merged or written; running the move again finishes it.
+ * A move stopped part-way: a slot is still sealed under an older key of the identity (or, from
+ * `assertMoveFinished`, a share or grant is, or this device registered the current key and doesn't
+ * hold it yet). Nothing is merged or written; running the move again finishes it.
  */
 export class SyncKeyBehindError extends SyncKeyChangedError {
   constructor(storedKeyId: number, heldKeyId: number) {

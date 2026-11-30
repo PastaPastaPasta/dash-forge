@@ -19,8 +19,12 @@ export type UserSyncStatus =
   | { readonly kind: 'local'; readonly syncedAt: number | null; readonly addKey?: boolean; readonly firstKey?: boolean }
   /** This browser holds a sync key the identity moved away from: the recovery phrase adds the new one. */
   | { readonly kind: 'moved'; readonly syncedAt: number | null }
-  /** This browser holds the current key, but a move stopped part-way: running it again finishes it. */
-  | { readonly kind: 'behind'; readonly syncedAt: number | null }
+  /**
+   * A move stopped part-way: a slot, share or grant is still under an older key, or this browser
+   * registered the current key and doesn't hold it yet. Running the move again finishes it.
+   * `turnOn`: this browser holds no sync key (the turn-on finishes it).
+   */
+  | { readonly kind: 'behind'; readonly syncedAt: number | null; readonly turnOn?: boolean }
   | { readonly kind: 'syncing'; readonly syncedAt: number | null }
   | { readonly kind: 'synced'; readonly syncedAt: number }
   | { readonly kind: 'error'; readonly syncedAt: number | null; readonly message: string }
