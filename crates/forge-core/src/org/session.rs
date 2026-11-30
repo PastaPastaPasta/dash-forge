@@ -421,6 +421,8 @@ pub struct Org {
     /// The published roster, when it is current.
     pub roster: Option<Roster>,
     ceremony: Vec<Value>,
+    /// Forge ceremonies read from Platform (§12.6).
+    forge: Vec<Timed>,
     stand_in: Option<Ceremony>,
     timed: Vec<Timed>,
     members: Vec<MemberDoc>,
@@ -452,6 +454,7 @@ impl Org {
             state: RoomState::default(),
             roster,
             ceremony,
+            forge: Vec::new(),
             stand_in: None,
             timed: Vec::new(),
             members: Vec::new(),
@@ -463,7 +466,21 @@ impl Org {
             slot: String::new(),
             key_id: 0,
         };
-        org.bind_key(&identity)?;
+        // An organization made or grown in Forge keeps its ceremonies on Platform (§12.6).
+        let forge_made = org.record.relay.is_empty();
+        if forge_made || org.bind_key(&identity).is_err() {
+            let log = super::grow_session::OrgLog::read(
+                client,
+                org_contract,
+                &org.record.org_id,
+                &org.record.room,
+                &[],
+                Vec::new(),
+            )
+            .await?;
+            org.forge = log.ceremony_timed();
+            org.bind_key(&identity)?;
+        }
         org.refresh(client).await?;
         Ok(org)
     }
@@ -472,7 +489,12 @@ impl Org {
     /// when it is the same ceremony), else the newest cached ceremony whose key the identity
     /// holds.
     fn bind_key(&mut self, identity: &LoadedIdentity) -> Result<()> {
-        let cstate = reduce(&self.ceremony, Some(&self.record.room));
+        let cstate = reduce_with(
+            &self.ceremony,
+            &self.forge,
+            Some(&self.record.room),
+            Vec::new(),
+        );
         let auth = self.record.auth_pub.clone();
         if let Some(r) = &self.roster {
             if r.room != self.record.room {
@@ -626,9 +648,10 @@ impl Org {
     }
 
     fn rebuild(&mut self) {
+        let timed: Vec<Timed> = self.timed.iter().chain(&self.forge).cloned().collect();
         self.state = reduce_with(
             &self.ceremony,
-            &self.timed,
+            &timed,
             Some(&self.record.room),
             self.stand_in.iter().cloned().collect(),
         );
@@ -1003,8 +1026,41 @@ impl Org {
         self.quorum().0
     }
 
+    /// The organization's document requests; key changes (a change's group, §12.4) are shown by
+    /// the change instead.
     pub fn requests(&self) -> Vec<Request> {
         request::requests(&self.state, &self.cid)
+            .into_iter()
+            .filter(|r| {
+                let group = r.id.split('-').next().unwrap_or_default();
+                !(r.forge && self.state.changes.contains_key(group))
+            })
+            .collect()
+    }
+
+    /// Changes of signers whose author is a member of the current set and whose new set the
+    /// organization does not use yet (§12.3), newest first.
+    pub fn open_changes(&self) -> Vec<&super::grow::Change> {
+        let Some(current) = self.ceremony() else {
+            return Vec::new();
+        };
+        let mut list: Vec<&super::grow::Change> = self
+            .state
+            .changes
+            .values()
+            .filter(|ch| {
+                current.config.index_of(&ch.author).is_some()
+                    && ch.at >= current.config_at
+                    && ch.cid.as_deref() != Some(current.cid.as_str())
+                    && ch
+                        .cid
+                        .as_ref()
+                        .and_then(|c| self.state.ceremonies.get(c))
+                        .is_none_or(|c| c.failure.is_none())
+            })
+            .collect();
+        list.sort_by(|a, b| b.at.cmp(&a.at));
+        list
     }
 
     pub fn find(&self, id: &str) -> Result<Request> {
@@ -1878,7 +1934,7 @@ fn same_write(a: &DecodedWrite, b: &DecodedWrite) -> bool {
 }
 
 /// What Platform shows of `d`'s document and nonce.
-async fn facts(client: &PlatformClient, d: &DecodedWrite) -> Result<PartFacts> {
+pub(super) async fn facts(client: &PlatformClient, d: &DecodedWrite) -> Result<PartFacts> {
     let contract = client.fetch_contract(&d.contract_id).await?;
     let doc = client
         .fetch_document(&contract, &d.document_type, &d.document_id)
@@ -1917,7 +1973,7 @@ async fn facts(client: &PlatformClient, d: &DecodedWrite) -> Result<PartFacts> {
     })
 }
 
-async fn confirm(client: &PlatformClient, d: &DecodedWrite) -> bool {
+pub(super) async fn confirm(client: &PlatformClient, d: &DecodedWrite) -> bool {
     for attempt in 1..=CONFIRM_ATTEMPTS {
         if facts(client, d)
             .await

@@ -322,6 +322,21 @@ impl PlatformClient {
     }
 }
 
+/// The identity's revision.
+pub fn identity_revision(identity: &LoadedIdentity) -> u64 {
+    identity.0.revision()
+}
+
+/// Every key of the identity by id: `(enabled, public key hex)`.
+pub fn identity_keys(identity: &LoadedIdentity) -> BTreeMap<u32, (bool, String)> {
+    identity
+        .0
+        .public_keys()
+        .iter()
+        .map(|(id, k)| (*id, (!k.is_disabled(), hex::encode(k.data().as_slice()))))
+        .collect()
+}
+
 /// The identity's enabled keys, by id.
 pub fn enabled_keys(identity: &LoadedIdentity) -> BTreeMap<u32, (String, String, String, String)> {
     identity
