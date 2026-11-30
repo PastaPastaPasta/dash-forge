@@ -71,6 +71,8 @@ const platformText = (v) => `https://github.com/dashpay/platform/blob/v${v}/LICE
  *   - @swc/counter: swc-project/pkgs, packages/counter/LICENSE.txt (Apache-2.0).
  *   - client-only: a marker package with no repository of its own; its package.json says MIT and
  *     points at facebook/react, whose LICENSE (tag v18.3.1) is reproduced.
+ *   - eckey-utils: bundled into openpgp's dist since openpgp 6.3.3. The 0.7.x tarballs declare ISC
+ *     but ship no text; the repository added its ISC LICENSE (same author) in commit e568a0a6.
  */
 export const CLARIFIED = {
   '@dashevo/evo-sdk': { license: 'MIT', versions: /^5\.1\.0(?:-|$)/, textFile: 'dash-platform-LICENSE.md', checksum: 'e504a118186ed7e3a0b319d4d72cc8f8107e6d854a95c8b1ba2aff5fb4563ff3', source: platformText },
@@ -78,6 +80,7 @@ export const CLARIFIED = {
   '@next/env': { license: 'MIT', versions: /^14\.2\./, textFile: 'next-LICENSE.md', checksum: 'e4f76a7a19ef2989dd79339bd3abf8afcf1d6f065e5a10c76c19415ffd727eb3', source: () => 'https://github.com/vercel/next.js/blob/v14.2.25/license.md' },
   '@swc/counter': { license: 'Apache-2.0', versions: /^0\.1\./, textFile: 'swc-counter-LICENSE.txt', checksum: 'd96eba1f1881334d50ffc144276dfa98e147a415e7c591ecdfcb81680361dc91', source: () => 'https://github.com/swc-project/pkgs/blob/main/packages/counter/LICENSE.txt' },
   'client-only': { license: 'MIT', versions: /^0\.0\./, textFile: 'react-LICENSE', checksum: '52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85', source: () => 'https://github.com/facebook/react/blob/v18.3.1/LICENSE' },
+  'eckey-utils': { license: 'ISC', versions: /^0\.7\./, textFile: 'eckey-utils-LICENSE', checksum: 'f52d1f5f4dc6cc6974a64937612175048c3026b0e295864eae7eab8717ffcf1c', source: () => 'https://github.com/tibetty/eckey-utils/blob/e568a0a6d15e258dbf85cfff2481b72653fd84b4/LICENSE' },
 }
 
 /**
