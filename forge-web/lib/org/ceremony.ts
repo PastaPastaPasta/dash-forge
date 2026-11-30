@@ -1,8 +1,8 @@
 import { sha512 } from '@noble/hashes/sha2.js'
 
-import { G1, bytesToScalar, evalCommitments, evalPoly, g1, g1Hex, mod, scalarFromHex, R as ORDER } from './bls'
-import { dkgCoefficients, type MemberKeys } from './derive'
-import { PROTOCOL, boxContext, decryptBox } from './envelope'
+import { G1, bytesToScalar, evalCommitments, evalPoly, g1, g1Hex, mod, scalarFromHex, scalarToHex, R as ORDER, type G1Point } from './bls'
+import { deterministicNonce, dkgCoefficients, type MemberKeys } from './derive'
+import { PROTOCOL, boxContext, decryptBox, encryptBox } from './envelope'
 import { ROOM_PATTERN, assert, digest, isHex, lengthPrefixed } from './util'
 
 const PURPOSES = ['AUTHENTICATION', 'ENCRYPTION', 'DECRYPTION', 'TRANSFER', 'VOTING', 'OWNER']
@@ -52,7 +52,51 @@ export interface Reveal {
   readonly slots: Readonly<Record<string, SlotReveal>>
 }
 
-export function validateConfig(config: unknown): CeremonyConfig {
+/** The four slots of every organization key set (`dti`'s default layout), key ids from `first` (§12.3). */
+export function keySlots(first = 0): KeySlot[] {
+  return [
+    { slot: 'master', keyId: first, purpose: 'AUTHENTICATION', securityLevel: 'MASTER' },
+    { slot: 'critical', keyId: first + 1, purpose: 'AUTHENTICATION', securityLevel: 'CRITICAL' },
+    { slot: 'high', keyId: first + 2, purpose: 'AUTHENTICATION', securityLevel: 'HIGH' },
+    { slot: 'transfer', keyId: first + 3, purpose: 'TRANSFER', securityLevel: 'CRITICAL' },
+  ]
+}
+
+export const DEFAULT_KEYS: readonly KeySlot[] = keySlots(0)
+
+/** The most participants a ceremony Forge runs may have (§12.1). */
+export const FORGE_MAX_PARTICIPANTS = 16
+
+export interface ConfigBounds {
+  /** A ceremony Forge runs (§12.1): 1 to 16 participants, any threshold from 1. */
+  readonly forge?: boolean
+}
+
+export function makeConfig(p: {
+  readonly room: string
+  readonly network: string
+  readonly label: string
+  readonly threshold: number
+  readonly organizer: string
+  readonly participants: readonly Omit<Participant, 'index'>[]
+  readonly keys?: readonly KeySlot[]
+  readonly createdAt: string
+}, bounds: ConfigBounds = {}): CeremonyConfig {
+  const config: CeremonyConfig = {
+    protocol: PROTOCOL,
+    room: p.room,
+    network: p.network,
+    label: p.label,
+    threshold: p.threshold,
+    organizer: p.organizer,
+    participants: p.participants.map((x, i) => ({ index: i + 1, name: x.name, authPub: x.authPub, transportPub: x.transportPub })),
+    keys: (p.keys ?? DEFAULT_KEYS).map((k) => ({ slot: k.slot, keyId: k.keyId, purpose: k.purpose, securityLevel: k.securityLevel })),
+    createdAt: p.createdAt,
+  }
+  return validateConfig(config, bounds)
+}
+
+export function validateConfig(config: unknown, { forge = false }: ConfigBounds = {}): CeremonyConfig {
   const c = config as CeremonyConfig
   assert(c && typeof c === 'object', 'config must be an object')
   assert(c.protocol === PROTOCOL, `unsupported protocol ${String(c.protocol)}`)
@@ -61,8 +105,9 @@ export function validateConfig(config: unknown): CeremonyConfig {
   assert(typeof c.label === 'string' && c.label.length > 0 && c.label.length <= 120, 'label must be 1-120 characters')
   assert(Array.isArray(c.participants) && Array.isArray(c.keys), 'participants and keys must be lists')
   const n = c.participants.length
-  assert(n >= 2 && n <= 64, 'between 2 and 64 participants')
-  assert(Number.isInteger(c.threshold) && c.threshold >= 2 && c.threshold <= n, `threshold must be between 2 and ${n}`)
+  const [minN, maxN, minT] = forge ? [1, FORGE_MAX_PARTICIPANTS, 1] : [2, 64, 2]
+  assert(n >= minN && n <= maxN, `between ${minN} and ${maxN} participants`)
+  assert(Number.isInteger(c.threshold) && c.threshold >= minT && c.threshold <= n, `threshold must be between ${minT} and ${n}`)
   const auth = new Set<string>()
   const transport = new Set<string>()
   c.participants.forEach((p, i) => {
@@ -100,14 +145,62 @@ export function participantIndex(config: CeremonyConfig, authPub: string): numbe
 
 const pokContext = (cid: string, slot: string, index: number): Uint8Array => lengthPrefixed(`${PROTOCOL}/pok`, cid, slot, index)
 
+const pokChallenge = (ctx: Uint8Array, Rp: G1Point, A: G1Point): bigint => mod(bytesToScalar(sha512(lengthPrefixed(ctx, Rp.toBytes(true), A.toBytes(true)))))
+
+function pokProve(seed: Uint8Array, secret: bigint, cid: string, slot: string, index: number): { R: string; z: string } {
+  const k = deterministicNonce(seed, 'pok', [cid, slot, index, scalarToHex(secret)])
+  const Rp = g1(k)
+  const c = pokChallenge(pokContext(cid, slot, index), Rp, g1(secret))
+  return { R: g1Hex(Rp), z: scalarToHex(mod(k + c * secret)) }
+}
+
 function pokVerify(commitmentHex: string, proof: { R: string; z: string }, cid: string, slot: string, index: number): boolean {
   try {
     const A = G1.fromHex(commitmentHex)
     const Rp = G1.fromHex(proof.R)
-    const c = mod(bytesToScalar(sha512(lengthPrefixed(pokContext(cid, slot, index), Rp.toBytes(true), A.toBytes(true)))))
-    return g1(scalarFromHex(proof.z)).equals(Rp.add(A.multiply(c)))
+    return g1(scalarFromHex(proof.z)).equals(Rp.add(A.multiply(pokChallenge(pokContext(cid, slot, index), Rp, A))))
   } catch {
     return false
+  }
+}
+
+/** This participant's `dkg-reveal` (dti `buildReveal`): deterministic from the seed and the ceremony. */
+export function buildReveal(seed: Uint8Array, keys: MemberKeys, config: CeremonyConfig, cid: string): Reveal {
+  const me = participantIndex(config, keys.authPub)
+  assert(me, 'you are not a participant in this ceremony')
+  const slots: Record<string, SlotReveal> = {}
+  for (const { slot } of config.keys) {
+    const coefficients = dkgCoefficients(seed, cid, slot, config.threshold)
+    const boxes: Record<string, string> = {}
+    for (const p of config.participants) {
+      if (p.index === me) continue
+      const ctx = boxContext({ cid, slot, from: me, to: p.index, fromTransport: keys.transportPub, toTransport: p.transportPub })
+      boxes[p.index] = encryptBox(keys.transportSecret, p.transportPub, ctx, scalarToHex(evalPoly(coefficients, p.index)))
+    }
+    slots[slot] = { commitments: coefficients.map((a) => g1Hex(g1(a))), pok: pokProve(seed, coefficients[0] as bigint, cid, slot, me), boxes }
+  }
+  return { cid, index: me, slots }
+}
+
+export interface CompleteBody {
+  readonly cid: string
+  readonly reveals: readonly string[]
+  readonly transcript: string
+  readonly keys: Readonly<Record<string, { readonly groupPublicKey: string; readonly publicSharesDigest: string }>>
+}
+
+/** The `dkg-complete` body (dti `buildCompletion`), once this member's shares check out against every reveal. */
+export function buildCompletion(config: CeremonyConfig, cid: string, reveals: Readonly<Record<number, Reveal>>, revealDigests: Readonly<Record<number, string>>, shares: Readonly<Record<string, bigint>>): CompleteBody {
+  const keysOut = groupKeys(config, reveals)
+  for (const { slot } of config.keys) {
+    const mine = g1Hex(g1(shares[slot] as bigint))
+    assert(Object.values(keysOut[slot]!.publicShares).includes(mine), `${slot}: my share does not match the public commitments`)
+  }
+  return {
+    cid,
+    reveals: config.participants.map((p) => revealDigests[p.index] as string),
+    transcript: transcriptDigest(cid, config, revealDigests),
+    keys: Object.fromEntries(Object.entries(keysOut).map(([slot, k]) => [slot, { groupPublicKey: k.groupPublicKey, publicSharesDigest: digest(k.publicShares) }])),
   }
 }
 

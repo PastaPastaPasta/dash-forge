@@ -63,7 +63,7 @@ import { forgetLastIdentity, readLastIdentity, rememberLastIdentity } from './la
 import { checkWalletKey, coversGroup, hasNoLimits, isSigningContract, keyScope, scopeCovers, type KeyScope, type WalletKey } from './wallet-key'
 import { PRIVATE_REPOS_FLOW, adoptEncryptionKey, encryptionMaterialFromFile, importEncryptionKey, wipeMaterial, type EncryptionMaterial } from './encryption-key'
 import { openHandoffReply, parseHandoffPayload, type HandoffRequest } from './key-handoff'
-import { acknowledgeKeys, checkKeys, forgetKeySnapshot, type WatchedKey } from './key-watch'
+import { acknowledgeKeys, checkKeys, clearCliKeyExpected, forgetKeySnapshot, isForgeSignInKey, markExpected, type WatchedKey } from './key-watch'
 import { DISABLEABLE, chunkKeyIds, keyRole, keyRows, otherKeysToDisable, type KeyRow } from './devices'
 import { hexToBytes } from '@noble/hashes/utils.js'
 import {
@@ -786,7 +786,10 @@ export class AuthController {
       if (generation !== vaultLockGeneration()) throw new VaultLockedError('this browser locked while signing in — unlock to continue')
       // The identity just read is compared with what this device saw last: no read of its own.
       const own = [match.keyId, ...(secret.extra ?? []).map((e) => e.keyId)]
-      const newKeys = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map(watched), own) : []
+      const added = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map(watched), own) : []
+      const group = NETWORKS[this.network].v2?.group
+      const shapes = new Map(identity.publicKeys.map((k) => [k.keyId, isForgeSignInKey(k, group)]))
+      const newKeys = markExpected(this.network, secret.identityId, added, shapes)
       this.setState({ session, scope: unlockScope(this.network, secret.identityId), newKeys })
       if (storage === 'vault') {
         clearKeyDisconnected(this.network, secret.identityId)
@@ -1744,6 +1747,7 @@ export class AuthController {
   logout(): void {
     lockVault()
     clearSignedWrites()
+    clearCliKeyExpected(this.network)
     this.setState({ session: null, error: null })
   }
 
@@ -2010,6 +2014,7 @@ export class AuthController {
       const sent = await this.wordedMasterError(identityId, 'mnemonic' in input ? input.mnemonic : null, 'signed-in', () =>
         this.charged(identityId, 'key:revoke', () => keyId, () => disableIdentityKeys(sdk, { network: this.network, identityId, masterWif, keyIds: [keyId], allowed: (k) => DISABLEABLE.has(keyRole(k, forge)) })),
       )
+      if (this.state.newKeys?.some((k) => k.keyId === keyId && k.expected === true)) clearCliKeyExpected(this.network)
       if (this.state.newKeys?.some((k) => k.keyId === keyId)) this.setState({ newKeys: this.state.newKeys.filter((k) => k.keyId !== keyId) })
       if (notRemoved !== null) this.setState({ notice: notRemoved })
       return sent
@@ -2055,6 +2060,7 @@ export class AuthController {
       } finally {
         if (disabled.length > 0 && this.state.newKeys?.length) {
           const gone = new Set(disabled)
+          if (this.state.newKeys.some((k) => gone.has(k.keyId) && k.expected === true)) clearCliKeyExpected(this.network)
           this.setState({ newKeys: this.state.newKeys.filter((k) => !gone.has(k.keyId)) })
         }
       }
@@ -2067,6 +2073,7 @@ export class AuthController {
     const session = this.state.session
     if (session === null || !this.state.newKeys?.length) return
     acknowledgeKeys(this.network, session.identityId, this.state.newKeys.map((k) => k.keyId))
+    if (this.state.newKeys.some((k) => k.expected === true)) clearCliKeyExpected(this.network)
     this.setState({ newKeys: [] })
   }
 
@@ -2087,6 +2094,7 @@ export class AuthController {
     await this.passkeyReseal
     if (this.state.session?.identityId === identityId) this.logout()
     forgetKeySnapshot(this.network, identityId)
+    clearCliKeyExpected(this.network)
     // The connection id stays (APP_CONNECT_PROFILE.md): a fresh one would leave the wallet's key
     // for this browser live. A renewal mark has nothing left to protect.
     clearWalletRenewal(this.networkKey, identityId)

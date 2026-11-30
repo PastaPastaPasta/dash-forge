@@ -1,0 +1,20 @@
+// forge.dashhq.org and testnet-forge.dashhq.org: the static export served by Cloudflare Workers
+// static assets, with no Worker code (docs/hosting.md, "Cloudflare Workers"). deploy.sh stages the
+// site into ./site and runs `wrangler deploy --env <mainnet|testnet>`. The custom domains are
+// attached once, outside this file, so a deploy never touches DNS.
+{
+  "$schema": "https://unpkg.com/wrangler@4.163.0/config-schema.json",
+  "name": "forge-web",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./site",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "single-page-application"
+  },
+  "env": {
+    "mainnet": { "name": "forge-web-mainnet", "workers_dev": false, "preview_urls": false },
+    "testnet": { "name": "forge-web-testnet", "workers_dev": false, "preview_urls": false }
+  }
+}

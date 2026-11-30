@@ -29,6 +29,8 @@ export interface OrgPort {
   membersByKey(orgId: string, authPub: string, enough?: (rows: readonly MemberRow[]) => boolean): Promise<MemberRow[]>
   /** `ownerId`'s own `orgMember` rows. */
   membershipsOf(ownerId: string): Promise<MemberRow[]>
+  /** The first `orgMember` rows naming `orgId`, by identity (`byOrg`, at most 64: §12.6). */
+  membersOfOrg(orgId: string): Promise<MemberRow[]>
   /** `ownerId`'s `orgMessage` rows for `orgId` created at or after `since`, oldest first; a long log comes over several reads. */
   messagesOf(orgId: string, ownerId: string, since: number): Promise<MessageRow[]>
   /** `ownerId`'s sealed share of ceremony `cid` (hex) for `orgId`. */
@@ -164,6 +166,10 @@ export function platformOrgPort(sdk: EvoSDK, contractId: string): OrgPort {
     async membershipsOf(ownerId) {
       const docs = await queryAllDocuments(sdk, { dataContractId: contractId, documentTypeName: DOC_ORG_MEMBER, where: [['$ownerId', '==', ownerId]], orderBy: [['$ownerId', 'asc'], ['org', 'asc']] }, { maxPages: 4 })
       return docs.flatMap((d) => memberRowOf(d) ?? []).filter((r) => r.ownerId === ownerId)
+    },
+    async membersOfOrg(orgId) {
+      const docs = await query(DOC_ORG_MEMBER, [['org', '==', orgId]], [['$ownerId', 'asc']], 64)
+      return docs.flatMap((d) => memberRowOf(d) ?? []).filter((r) => r.org === orgId)
     },
     async messagesOf(orgId, ownerId, since) {
       const rows: MessageRow[] = []

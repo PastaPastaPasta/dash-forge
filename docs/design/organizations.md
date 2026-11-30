@@ -279,12 +279,25 @@ Visitors read only the profile's declared link (`#org=1of1` is valid) and the `o
 - Nothing is deleted and no contract is registered again. Clients older than this section cannot sign for an organization after its first key change (they look for its ceremony on the relay); that is testnet only and loses no data.
 - The mainnet gate (§7) is unchanged.
 
+### 12.9 Decisions made while implementing (2026-11-30)
+
+Both clients follow these; the shared vectors are `forge-contracts/fixtures/org/grow-v1.json` (regenerate with `npm run grow` in `tools/org-vectors`; forge-web's `lib/org/grow-vectors.test.ts` rebuilds it byte for byte, and `dti`'s own reduce, `buildTransition` and `combine` accept its 2-of-2 and 2-of-3 ceremonies and key changes).
+
+1. **Room.** An organization created in Forge uses its identity id (base58) as its room. Organizations made in multisig.dashhq.org keep their dti group id.
+2. **Creation order.** The creator writes its `orgMember` before posting the change (§12.3 needs it bound before `hello`); the `orgShare`, profile and pointer follow once the identity exists (§12.5 step 5). The `orgMember` names the organization id the asset lock gives, before that identity exists.
+3. **Author in the new set.** A change counts only when its author's identity is one of its `members` (the config's organizer must be a participant, as in `dti`), and, once the organization has a key set, when the author's key is a participant of the current set. Removing yourself is a change another member makes.
+4. **Hellos and config.** Per change, the earliest `hello` from each member identity counts (by `$createdAt`, then envelope id); a hello reusing another member's auth or transport key is ignored. The earliest `config` from the author that matches the change and those hellos counts; its `createdAt` is the author's clock and is part of `cid`. Participant names are the hellos' `name`s.
+5. **Steps.** `accept` and `dkg-commit` are posted together; nobody waits for every accept. A member posts each step once (a repeated step is a no-op for readers).
+6. **Key-change bodies.** Part 1's `intent` is `dti`'s `identity-update` intent with `disableKeyIds` sorted ascending and `addKeys` in slot order (master, critical, high, transfer), each `{cid, slot, keyId, purpose, securityLevel, publicKey}`; its `derived` is `{}`. Parts 2 and 3 are ordinary document proposals (§9) signed by the new `high` key (`requirements: [{cid: new, slot: "high"}]`); a Forge-made organization's roster omits `relay`. The note's `of` counts the parts actually present (3, or 2 when the roster is skipped).
+7. **Creation profile.** `{ displayName: <label>, links: [<#org=1of1 link>] }`, created with the new `high` key at the organization's first forge-meta nonce.
+8. **Phrases in the vectors.** alice, bob and carol are the three mnemonics of `dti-2of3.json` used with an empty passphrase, as §12.2 uses member phrases (they are 12 words; real member phrases are 24).
+
 ### 12.10 dg's readings (2026-11-30)
 
 dg follows §12.9 (forge-web's decisions) and rebuilds `grow-v1.json` byte for byte (forge-core `org::grow_vector_tests`). Where §12 left more open:
 
 1. **A key change posted part way.** Readers wait while its parts are missing; only its author posts the missing `seq`s, so nobody signs a request that is not whole.
-2. **Later parts' nonces.** Parts 2 and 3 take the next nonce of their contract when posted. An open document request holding that nonce then expires when the key change lands (§11.6: no data is lost; it is made again).
+2. **Later parts' nonces.** dg's parts 2 and 3 take the next nonce of their contract when posted; forge-web's take the lowest nonce above the current one that no open request holds. Reviewers in both clients accept either (above the current nonce). An open document request holding that nonce then expires when the key change lands (§11.6: no data is lost; it is made again).
 3. **Declared links.** `#org=NofM` parses for 1 ≤ N ≤ M ≤ 64, so `#org=1of1` reads as an organization.
 4. **Registration key index.** dg funds a new organization from the phrase's registration key `i` = 0 (journaled); a second organization from the same phrase reuses that key's address with a new asset lock, which gives another identity id.
 5. **Typed phrases.** A member who joins with `--phrase-file` keeps typing it; dg does not copy a typed phrase into the slot.

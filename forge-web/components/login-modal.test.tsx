@@ -625,6 +625,9 @@ describe('App Connect v2 in the sheet', () => {
     expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/its testnet build/)
     expect(q('[data-testid="tile-wallet"]')!.textContent).not.toMatch(/#591/)
     expect(q('[data-testid="tile-create-cost"]')!.textContent).toMatch(/Testnet · free test credits/)
+    // One short line: an issue and a small push. The full push price list shows before each push.
+    expect(q('[data-testid="tile-create-cost"]')!.textContent).toMatch(/DASH per issue.*, a small push /)
+    expect(q('[data-testid="tile-create-cost"]')!.textContent).not.toMatch(/per MiB|own storage/)
     expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
   })
 

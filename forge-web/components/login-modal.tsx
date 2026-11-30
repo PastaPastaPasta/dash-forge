@@ -29,7 +29,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import Link from 'next/link'
 import { AlertTriangle, ArrowLeft, ChevronDown, Compass, CopyPlus, Fingerprint, HelpCircle, KeyRound, Lock, Plus, RotateCw, Smartphone, SquareTerminal, Upload, Wallet } from 'lucide-react'
 import { creditsToDash } from '@/lib/sdk/cost'
-import { PushCostText } from '@/components/ui/push-cost-text'
+import { PushCostShort } from '@/components/ui/push-cost-text'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore, type LoginView } from '@/hooks/use-ui-store'
@@ -370,7 +370,7 @@ function ChooseView({ onPick, onDone }: { onPick: (v: View) => void; onDone: () 
             <p data-testid="tile-create-cost" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-anvil-500 dark:text-anvil-400">
               <TestCreditsBadge />
               <span>
-                About {creditsAsDash(typicalIssueCredits())} DASH per issue<FiatNote dash={creditsToDash(typicalIssueCredits())} />, <PushCostText />.
+                About {creditsAsDash(typicalIssueCredits())} DASH per issue<FiatNote dash={creditsToDash(typicalIssueCredits())} />, <PushCostShort network={network} />.
               </span>
             </p>
           </Fragment>

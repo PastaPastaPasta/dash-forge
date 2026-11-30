@@ -62,7 +62,7 @@ import { STATE_FILL, STATE_TEXT } from '@/lib/design/state'
 
 import type { PullThread, RepoHome, TimelineItem } from '@/lib/view'
 import type { HomeReloadOptions } from '@/hooks/use-repo'
-import { ACL_NAME, ARCHIVED_REASON, forkSourcePrefix, invalidateBrowseContext, isLive, isMembersOnlyTarget, isPublicRef, loadPullOrMembersOnly, loadPullThread, plural, policyOf, pullActions, readTargetUntil, repliesNotShown, type CommentView, type MembersOnlyTarget } from '@/lib/view'
+import { ACL_NAME, ARCHIVED_REASON, forkSourcePrefix, invalidateBrowseContext, isLive, isMembersOnlyTarget, isPublicRef, loadPullOrMembersOnly, loadPullThread, nobodyElseReviews, plural, policyOf, pullActions, readTargetUntil, repliesNotShown, type CommentView, type MembersOnlyTarget } from '@/lib/view'
 import { NO_LETTER_ASK, QUOTE_CONFIRM, forwardText, notPublic, publicLineQuestion, publicTextOf, quotesMembersText, type ComposerAudience, type LetterAsk } from '@/lib/view/audience'
 import { AudienceChip, AudienceMark, AudienceWarnings, MEMBERS_CARD, MEMBERS_CARD_HEADER, closeWithComment, letterThreadOf, useAudienceWarnings, useComposerAudience, useMembersTexts, useQuoteGate, warningName } from '@/components/repo/audience'
 import { commentDraftKey, commentEditDraftKey, discardedEdits, editDraftKey, useDraftText, useEditDraft } from '@/lib/view/draft-text'
@@ -2096,7 +2096,9 @@ function PullPage({
                   {open ? (
                     <>
                       {thread.approvals !== null ? (
-                        <Approvals approvals={thread.approvals} proved={thread.verdicts} headOid={pull.headOid} />
+                        nobodyElseReviews({ reviews: thread.approvals.summary.rows.length + (thread.verdicts?.approvals ?? 0) + (thread.verdicts?.changesRequested ?? 0), policy: thread.approvals.policy, members: thread.members, author: pull.author }) ? null : (
+                          <Approvals approvals={thread.approvals} proved={thread.verdicts} headOid={pull.headOid} />
+                        )
                       ) : thread.verdicts !== null ? (
                         // The members could not be read (no fold): the proved count alone, said to be an upper bound.
                         <section aria-label="Approvals" className="rounded-lg border border-anvil-200 px-4 py-3 text-dense dark:border-anvil-800">

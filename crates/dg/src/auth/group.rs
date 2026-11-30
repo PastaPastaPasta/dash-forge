@@ -103,9 +103,10 @@ impl GroupCheck {
             )
         };
         Some(format!(
-            "{what} present in the forge group, added by the Forge deployer: {}; update dg for \
-             full support{unchecked}",
-            self.unknown.join(", ")
+            "{what} present in the forge group, added by the Forge deployer: {}; this dg doesn't \
+             use {} yet{unchecked}",
+            self.unknown.join(", "),
+            if many { "them" } else { "it" }
         ))
     }
 
@@ -481,7 +482,9 @@ mod tests {
             "{notice}"
         );
         assert!(notice.contains("NEWCOLLAB"), "{notice}");
-        assert!(notice.contains("update dg for full support"), "{notice}");
+        assert!(notice.contains("this dg doesn't use it yet"), "{notice}");
+        // No instruction to update: the newest release may not know it either.
+        assert!(!notice.contains("update dg"), "{notice}");
         assert!(!notice.contains('\n'), "one line: {notice}");
         assert!(!notice.contains("could not read"), "{notice}");
         assert_eq!(chain.reads(), vec!["NEWCOLLAB".to_string()]);
@@ -505,6 +508,7 @@ mod tests {
         assert!(one.contains("a newer Forge contract revision "), "{one}");
         let two = notice(&["X", "Y"]);
         assert!(two.contains("newer Forge contract revisions"), "{two}");
+        assert!(two.contains("this dg doesn't use them yet"), "{two}");
     }
 
     #[tokio::test]
