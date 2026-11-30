@@ -288,6 +288,16 @@ describe('recentFeed: the pages after the first are read side by side', () => {
     feedByStart = null
   })
 
+  it('reads no documents when the first page fills the feed', async () => {
+    const { recentRepoRows } = await import('./discovery')
+    vi.mocked(recentRepoRows).mockClear()
+    feedReads.length = 0
+    feedPages = [{ repos: Array.from({ length: 14 }, (_, i) => row(`r${i}`, `o${i}`)), next: { at: 1, seen: [] } }]
+    await recentFeed({} as EvoSDK, { network: 'devnet' })
+    expect(feedReads).toHaveLength(1)
+    expect(recentRepoRows).not.toHaveBeenCalled()
+  })
+
   it('reads on page by page when the documents cannot be read', async () => {
     feedReads.length = 0
     feedRows = null

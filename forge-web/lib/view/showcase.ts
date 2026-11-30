@@ -145,9 +145,9 @@ export async function recentFeed(
   opts: { network: Network; limit?: number; onPage?: (soFar: RecentFeed) => void },
 ): Promise<RecentFeed> {
   const limit = opts.limit ?? REPO_PAGE
-  // Beside the first page, the newest repos' documents alone: when the first page leaves the feed
-  // short, every later page they reach is read at once ({@link planRecentPages}), not one by one.
-  const rows = recentRepoRows(sdk, { network: opts.network }).catch(() => null)
+  // When the first page leaves the feed short: the newest repos' documents alone, beside the
+  // second page, so every later page they reach is read at once ({@link planRecentPages}), not one
+  // by one. A feed the first page fills (most loads off testnet) reads nothing more.
   const reads = new Map<string, Promise<RepoPage<number>>>()
   const read = (after: Keyset<number> | null): Promise<RepoPage<number>> => {
     const key = after === null ? '' : keysetKey(after)
@@ -161,7 +161,7 @@ export async function recentFeed(
   }
   // The second page is read at once; the ones after it as soon as the documents are in.
   const readAhead = async (from: Keyset<number>): Promise<void> => {
-    const held = await rows
+    const held = await recentRepoRows(sdk, { network: opts.network }).catch(() => null)
     if (held === null || stopped) return
     for (const start of planRecentPages(held, from, limit, LANDING_MAX_PAGES - 1)) void read(start)
   }
