@@ -23,6 +23,8 @@ const MAX_MESSAGE_BYTES = PART_BYTES * MAX_PARTS
 export const MAX_PAYLOAD = 266_240
 
 export const MESSAGE_TYPES: ReadonlySet<string> = new Set(['proposal', 'approve', 'reject', 'broadcast'])
+/** Every type a Forge organization's log carries (§12.3): its key ceremonies as well as its requests. */
+export const FORGE_MESSAGE_TYPES: ReadonlySet<string> = new Set([...MESSAGE_TYPES, 'change', 'hello', 'config', 'accept', 'dkg-commit', 'dkg-reveal', 'dkg-complete', 'dkg-complaint'])
 
 export interface MessagePart {
   readonly digest: Uint8Array
@@ -103,10 +105,11 @@ const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.leng
 /**
  * The envelopes one owner's `orgMessage` documents carry: a message counts when every part from
  * that owner is present, they agree on `parts` and `fmt`, and the joined bodies hash to `digest`.
- * Each envelope must be canonical JSON, verify, be one of the four request types, name `room`,
- * and, given `from`, be sent by the member key the owner is bound to.
+ * Each envelope must be canonical JSON, verify, be one of `types` (the four request types by
+ * default), name `room`, and, given `from`, be sent by a member key the owner is bound to.
  */
-export function reassemble(rows: readonly MessageRow[], room: string, from?: string): CarriedEnvelope[] {
+export function reassemble(rows: readonly MessageRow[], room: string, from?: string | ReadonlySet<string>, types: ReadonlySet<string> = MESSAGE_TYPES): CarriedEnvelope[] {
+  const sentBy = (key: string): boolean => from === undefined || (typeof from === 'string' ? key === from : from.has(key))
   const groups = new Map<string, MessageRow[]>()
   for (const r of rows) {
     const key = `${r.ownerId}|${hex(r.digest)}`
@@ -130,7 +133,7 @@ export function reassemble(rows: readonly MessageRow[], room: string, from?: str
     } catch {
       continue
     }
-    if (!verifyEnvelope(value) || value.room !== room || !MESSAGE_TYPES.has(value.type) || (from !== undefined && value.from !== from)) continue
+    if (!verifyEnvelope(value) || value.room !== room || !types.has(value.type) || !sentBy(value.from)) continue
     out.push({ envelope: value, createdAt: Math.max(...ordered.map((r) => (r as MessageRow).createdAt)) })
   }
   return out
