@@ -470,7 +470,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
   }
 
   const faucets = faucetUrls()
-  const quickFaucet = address ? faucets.find(fillsAddress) : undefined
+  const quickFaucet = faucets.find(fillsAddress)
   const otherWays = (
     <>
       <p className="text-dense">
@@ -493,15 +493,16 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
   return (
     <div className="space-y-3" data-testid="fund-step">
       <TestCreditsBadge />
-      {address ? <span data-testid="deposit-address" className="sr-only">{address}</span> : null}
-      {address && quickFaucet ? (
+      {quickFaucet ? (
         <>
           <p className="text-dense">Fund your identity with free test DASH. Once it arrives, Forge creates the identity.</p>
-          <FaucetButton url={quickFaucet} address={address} amountDash={SUGGESTED_DEPOSIT_DASH} />
+          {/* Once a deposit is seen, a second one would only stay on the address (fund-once). */}
+          {address && seen === 0 ? <FaucetButton url={quickFaucet} address={address} amountDash={SUGGESTED_DEPOSIT_DASH} /> : null}
         </>
       ) : (
         otherWays
       )}
+      {address ? <span data-testid="deposit-address" className="sr-only">{address}</span> : null}
       <div className="flex items-center gap-2 text-dense text-anvil-600 dark:text-anvil-300" aria-live="polite">
         {running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
         <span data-testid="create-stage">{stage ?? STAGE_TEXT['waiting-deposit']}</span>
@@ -515,7 +516,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         Waiting for your deposit. It usually takes a few minutes. This page watches for it through the Dash network&apos;s own nodes and
         checks the amounts itself.
       </p>
-      {address && quickFaucet ? (
+      {quickFaucet ? (
         <details className="text-dense" data-testid="fund-other-ways">
           <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
             Send from a wallet or another faucet

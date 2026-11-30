@@ -142,7 +142,7 @@ describe('FaucetLinks', () => {
     expect(a.href).toBe('https://faucet.thepasta.org/?address=yYE5jRbZwfgLGJCL8AdWjDrRwJTEsFBcxa&amount=0.05')
     expect(a.target).toBe('_blank')
     expect(a.rel).toBe('noreferrer noopener')
-    expect(q('[data-testid="faucet-button"]')!.textContent).toBe('Get free test DASH Opens faucet.thepasta.org with this address filled in.')
+    expect(q('[data-testid="faucet-button"]')!.textContent).toBe('Get free test DASH  (opens faucet.thepasta.org in a new tab)Opens faucet.thepasta.org with your deposit address filled in.')
   })
 })
 

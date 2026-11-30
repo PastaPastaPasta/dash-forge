@@ -43,8 +43,9 @@ export function FaucetButton({ url, address, amountDash }: { url: string; addres
         className={`${buttonClass({ variant: 'primary' })} w-full gap-1.5`}
       >
         Get free test DASH <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+        <span className="sr-only"> (opens {faucetHost(url)} in a new tab)</span>
       </a>
-      <p className="text-center text-[12px] text-anvil-500 dark:text-anvil-400">Opens {faucetHost(url)} with this address filled in.</p>
+      <p className="text-center text-[12px] text-anvil-500 dark:text-anvil-400">Opens {faucetHost(url)} with your deposit address filled in.</p>
     </div>
   )
 }
