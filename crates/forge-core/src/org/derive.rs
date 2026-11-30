@@ -176,3 +176,8 @@ pub fn dkg_coefficients(seed: &Seed, cid: &str, slot: &str, threshold: usize) ->
         })
         .collect()
 }
+
+/// `kdfScalar(seed, "nonce/<label>", parts)` (`deterministicNonce`).
+pub fn deterministic_nonce(seed: &Seed, label: &str, parts: &[Part<'_>]) -> Scalar {
+    kdf_scalar(seed, &format!("nonce/{label}"), parts)
+}

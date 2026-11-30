@@ -973,6 +973,7 @@ impl Org {
                 id,
                 envelope,
                 at: now_iso(),
+                carriers: BTreeSet::from([engine.owner_id()]),
             });
         }
         self.rebuild();

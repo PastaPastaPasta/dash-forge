@@ -35,8 +35,22 @@ pub const MAX_PAYLOAD: usize = 266_240;
 /// The most Forge identities one member key binds (earliest first).
 pub const MAX_IDENTITIES_PER_KEY: usize = 4;
 
-/// The envelope types an `orgMessage` carries; others are ignored.
-pub const MESSAGE_TYPES: [&str; 4] = ["proposal", "approve", "reject", "broadcast"];
+/// The envelope types an `orgMessage` carries; others are ignored. Requests (§10.1), and the
+/// ceremonies Forge runs on Platform (§12.3).
+pub const MESSAGE_TYPES: [&str; 12] = [
+    "proposal",
+    "approve",
+    "reject",
+    "broadcast",
+    "change",
+    "hello",
+    "config",
+    "accept",
+    "dkg-commit",
+    "dkg-reveal",
+    "dkg-complete",
+    "dkg-complaint",
+];
 
 /// The name a member has before its own is known.
 pub fn numbered_name(index: u32) -> String {
@@ -314,13 +328,15 @@ pub struct Timed {
     pub id: String,
     pub envelope: Value,
     pub at: String,
+    /// The Forge identities whose logs carried it (each bound to its author's key).
+    pub carriers: BTreeSet<String>,
 }
 
 /// The organization's log: envelopes carried by an identity bound to their author, of the
 /// types a log holds, deduplicated by envelope id at their earliest time, ordered by (time,
 /// id).
 pub fn merge(carried: &[Carried], owner_keys: &BTreeMap<String, BTreeSet<String>>) -> Vec<Timed> {
-    let mut best: BTreeMap<String, (u64, &Value)> = BTreeMap::new();
+    let mut best: BTreeMap<String, (u64, &Value, BTreeSet<String>)> = BTreeMap::new();
     for c in carried {
         let from = c.envelope["from"].as_str();
         let kind = c.envelope["type"].as_str().unwrap_or_default();
@@ -331,17 +347,21 @@ pub fn merge(carried: &[Carried], owner_keys: &BTreeMap<String, BTreeSet<String>
         let Ok(id) = envelope::id(&c.envelope) else {
             continue;
         };
-        let slot = best.entry(id).or_insert((c.created_at, &c.envelope));
+        let slot = best
+            .entry(id)
+            .or_insert((c.created_at, &c.envelope, BTreeSet::new()));
         if c.created_at < slot.0 {
-            *slot = (c.created_at, &c.envelope);
+            (slot.0, slot.1) = (c.created_at, &c.envelope);
         }
+        slot.2.insert(c.owner.clone());
     }
     let mut out: Vec<Timed> = best
         .into_iter()
-        .map(|(id, (t, e))| Timed {
+        .map(|(id, (t, e, carriers))| Timed {
             id,
             envelope: e.clone(),
             at: iso_ms(t),
+            carriers,
         })
         .collect();
     out.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));

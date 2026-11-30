@@ -155,13 +155,13 @@ pub fn box_context<'a>(
     ]
 }
 
-/// Decrypt a share box addressed to `keys` from the member with transport key `their_pub`.
-pub fn open_box(
+/// The one-message key (bytes 0..32) and nonce (32..44) of the share box between `keys` and
+/// the member with transport key `their_pub` (`boxKeys`). `None` for a low-order key.
+pub fn box_keys(
     keys: &MemberKeys,
     their_pub: &str,
     context: &[Part<'_>],
-    ciphertext_hex: &str,
-) -> Option<Zeroizing<String>> {
+) -> Option<Zeroizing<[u8; 44]>> {
     let their: [u8; 32] = hex::decode(their_pub).ok()?.try_into().ok()?;
     let shared = keys.transport().diffie_hellman(&XPublic::from(their));
     if shared.as_bytes().iter().all(|b| *b == 0) {
@@ -174,19 +174,68 @@ pub fn open_box(
     )
     .expand(&length_prefixed(context), okm.as_mut())
     .ok()?;
+    Some(okm)
+}
+
+fn box_aad(context: &[Part<'_>]) -> Vec<u8> {
     let mut aad_parts = vec![Part::Text("aad")];
     aad_parts.extend_from_slice(context);
+    length_prefixed(&aad_parts)
+}
+
+/// Encrypt `plaintext` to the member with transport key `their_pub` (`encryptBox`), as hex.
+pub fn seal_box(
+    keys: &MemberKeys,
+    their_pub: &str,
+    context: &[Part<'_>],
+    plaintext: &str,
+) -> Option<String> {
+    let okm = box_keys(keys, their_pub, context)?;
     let cipher = ChaCha20Poly1305::new_from_slice(&okm[..32]).ok()?;
-    let plain = cipher
-        .decrypt(
+    let sealed = cipher
+        .encrypt(
             okm[32..44].into(),
             Payload {
+                msg: plaintext.as_bytes(),
+                aad: &box_aad(context),
+            },
+        )
+        .ok()?;
+    Some(hex::encode(sealed))
+}
+
+/// Decrypt a box with its revealed one-message key and nonce (`decryptWithKey`).
+pub fn open_box_with(
+    key: &[u8],
+    nonce: &[u8],
+    context: &[Part<'_>],
+    ciphertext_hex: &str,
+) -> Option<Zeroizing<String>> {
+    if nonce.len() != 12 {
+        return None;
+    }
+    let cipher = ChaCha20Poly1305::new_from_slice(key).ok()?;
+    let plain = cipher
+        .decrypt(
+            nonce.into(),
+            Payload {
                 msg: &hex::decode(ciphertext_hex).ok()?,
-                aad: &length_prefixed(&aad_parts),
+                aad: &box_aad(context),
             },
         )
         .ok()?;
     String::from_utf8(plain).ok().map(Zeroizing::new)
+}
+
+/// Decrypt a share box addressed to `keys` from the member with transport key `their_pub`.
+pub fn open_box(
+    keys: &MemberKeys,
+    their_pub: &str,
+    context: &[Part<'_>],
+    ciphertext_hex: &str,
+) -> Option<Zeroizing<String>> {
+    let okm = box_keys(keys, their_pub, context)?;
+    open_box_with(&okm[..32], &okm[32..44], context, ciphertext_hex)
 }
 
 /// The current time as `dti` stamps it (`Date.prototype.toISOString`).
