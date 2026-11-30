@@ -30,7 +30,7 @@
 
 import { isOidHex, isPlainBranchRef, matchesProtected, type Holdings } from '../rules'
 import { capabilitiesOf, roleLimit } from '../rules/roles'
-import { linkedIssues, type Approvals, type ChecksState, type CodeOwnerStatus, type Policy, type PolicyStatus } from '../rules/v2'
+import { isApprover, linkedIssues, type Approvals, type ChecksState, type CodeOwnerStatus, type Membership, type Policy, type PolicyStatus } from '../rules/v2'
 import type { MergeContent } from '../rules/merge-content'
 import type { PullView } from '../repo'
 import type { ProvedVerdicts } from '../repo/verdicts'
@@ -693,4 +693,20 @@ export function unrecordedMerge(i: UnrecordedMergeInputs, content: MergeContent 
 export function unverifiedMerge(i: UnrecordedMergeInputs, content: MergeContent | null): string | null {
   if (!unrecordedMergeCandidate(i) || content === null) return null
   return (content.verdict === 'squash' || content.verdict === 'rebase') && content.combined.length > 0 ? i.pull.baseTipOid.toLowerCase() : null
+}
+
+/**
+ * Whether a PR's approvals card has nothing for anyone to act on: no review yet, no approvals
+ * required (a policy that could not be read counts as requiring them), and no maintainer or
+ * writer but the author, who can't review their own PR. A solo owner's PR, typically.
+ */
+export function nobodyElseReviews(input: {
+  readonly reviews: number
+  readonly policy: Policy | null | 'unknown'
+  readonly members: readonly Membership[]
+  readonly author: string
+}): boolean {
+  if (input.reviews > 0) return false
+  if (input.policy === 'unknown' || (input.policy !== null && input.policy.requiredApprovals > 0)) return false
+  return !input.members.some((m) => isApprover(m.role) && m.identity !== input.author)
 }
