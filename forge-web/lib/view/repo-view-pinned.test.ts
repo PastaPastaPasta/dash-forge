@@ -13,7 +13,7 @@ const FORGE = { core: 'core', collab: 'collab', community: 'community', group: '
 const docOf = (repoId: string) => ({ repoId, ownerId: OWNER, name: 'thing', displayName: '', description: '', visibility: 'private', defaultBranch: 'trunk', topics: [], forkOf: null, createdAt: 1 })
 const repoOf = (repoId: string) => ({ forge: FORGE, repoId, ownerId: OWNER, name: 'thing', visibility: 'private' })
 
-const state = vi.hoisted(() => ({ chromeId: '' as string | null, chrome: 0, byId: 0 }))
+const state = vi.hoisted(() => ({ chromeId: '' as string | null, chrome: 0, byId: 0, chromeFails: false }))
 vi.mock('../constants', async (orig) => {
   const real = await orig<typeof import('../constants')>()
   return { ...real, NETWORKS: { ...real.NETWORKS, testnet: { ...real.NETWORKS.testnet, v2: FORGE } } }
@@ -25,6 +25,7 @@ vi.mock('../repo', async (orig) => {
     resolveOwner: async () => OWNER,
     readRepoChrome: async () => {
       state.chrome++
+      if (state.chromeFails) throw new Error('count refused')
       return state.chromeId === null ? null : { repo: repoOf(state.chromeId), doc: docOf(state.chromeId), read: null, starCount: 3, ownerDomains: [] }
     },
     resolveAnyRepo: async (_sdk: unknown, params: { repoId?: string }) => {
@@ -43,6 +44,7 @@ const pinned = { network: 'testnet', owner: OWNER, name: 'thing', repoId: REPO_I
 
 beforeEach(() => {
   state.chrome = state.byId = 0
+  state.chromeFails = false
 })
 
 describe('loadRepoHome with a ?repo= pin', () => {
@@ -65,6 +67,13 @@ describe('loadRepoHome with a ?repo= pin', () => {
     state.chromeId = null
     expect((await loadRepoHome(sdk, pinned))?.repo.repoId).toBe(REPO_ID)
     expect(state.byId).toBe(1)
+  })
+
+  it('resolves by id when the chrome read fails; without a pin the failure is the result', async () => {
+    state.chromeFails = true
+    expect((await loadRepoHome(sdk, pinned))?.repo.repoId).toBe(REPO_ID)
+    expect(state.byId).toBe(1)
+    await expect(loadRepoHome(sdk, { network: 'testnet', owner: OWNER, name: 'thing' })).rejects.toThrow('count refused')
   })
 
   it('never answers a pin with another repo', async () => {

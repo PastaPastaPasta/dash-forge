@@ -235,7 +235,11 @@ export async function loadRepoHome(
     const ownerId = await resolveOwner(sdk, params.owner)
     if (ownerId === null) return null
     onStage?.('repo')
-    const chrome = await readRepoChrome(sdk, forge, ownerId, name, params.network)
+    // A pinned repo is still read by id when the chrome read fails (a refused composite whose
+    // plain fallback could not read the stars, say), as it was before it took this read.
+    const chrome = params.repoId
+      ? await readRepoChrome(sdk, forge, ownerId, name, params.network).catch(() => null)
+      : await readRepoChrome(sdk, forge, ownerId, name, params.network)
     if (chrome !== null && (!params.repoId || chrome.repo.repoId === params.repoId)) {
       if (isHiddenRepo(chrome.repo.repoId, chrome.repo.ownerId)) return hiddenHome(chrome.repo, chrome.doc)
       seedFromDomains(params.network, [ownerId], chrome.ownerDomains)

@@ -6,7 +6,7 @@
  * public on Platform anyway), and the banner of a hidden issue or PR.
  */
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Eye, EyeOff } from 'lucide-react'
 
 import { Author } from '@/components/author'
@@ -369,6 +369,18 @@ export function useHiddenThreads(sdk: EvoSDK | null, ready: boolean, repo: RepoR
   // The repo's bans (UPDATE-1): one read per repo, shared with its other pages for a while, read
   // beside the list's own reads rather than after them.
   const bans = useAsync(() => readStandingBans(sdk!, repo, network), [ready, repoKey(repo), network], { enabled: ready && sdk !== null })
+  // A read that failed before the rows landed is tried again, once, when they have.
+  const rowsLanded = rows !== undefined
+  const failedEarly = bans.error !== null && !rowsLanded
+  const retried = useRef(false)
+  const failedBeforeRows = useRef(false)
+  if (failedEarly) failedBeforeRows.current = true
+  const { reload: rereadBans } = bans
+  useEffect(() => {
+    if (!rowsLanded || !failedBeforeRows.current || retried.current) return
+    retried.current = true
+    rereadBans()
+  }, [rowsLanded, rereadBans])
   // Until the read lands: every hide counts (the registration's default), so no hidden row flashes in.
   const hides = key === '' ? NO_IDS : (read.data ?? hiddenRowIds(withHides, repo.ownerId, [], true))
   const banned = bans.data
