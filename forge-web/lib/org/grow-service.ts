@@ -420,7 +420,7 @@ export async function broadcastIdentity(sdk: EvoSDK, st: import('@dashevo/evo-sd
     if (await landed().catch(() => false)) return
     await new Promise((r) => setTimeout(r, 2000))
   }
-  throw new Error(failure ? `Platform refused it: ${errorMessage(failure)}` : 'Platform did not show it in time; try again (you will not pay twice)')
+  throw new Error(failure ? `It didn't go through: ${errorMessage(failure)}` : 'Platform did not show it in time; try again (you will not pay twice)')
 }
 
 // --- 1-of-1 actions --------------------------------------------------------------------------------
@@ -437,7 +437,7 @@ export async function soloWrites(
   cid: string,
   unlocked: Unlocked,
   specs: readonly (WriteSpec | ((ids: readonly string[]) => WriteSpec))[],
-  opts: { readonly skipIfProfile?: boolean; readonly between?: (index: number, ids: readonly string[]) => Promise<void> } = {},
+  opts: { readonly skipIfProfile?: boolean; readonly before?: (spec: WriteSpec, ids: readonly string[]) => Promise<void> } = {},
 ): Promise<string[]> {
   const c = state.ceremonies[cid]
   assert(c?.status === 'complete' && c.config.threshold === 1, 'only a 1-of-1 organization signs at once')
@@ -445,9 +445,9 @@ export async function soloWrites(
   const share = recoverShares(unlocked.seed, unlocked.keys, state, cid).shares['high'] as bigint
   const ids: string[] = []
   const nonces = new Map<string, bigint>()
-  for (const [i, raw] of specs.entries()) {
-    await opts.between?.(i, ids)
+  for (const raw of specs) {
     const spec = typeof raw === 'function' ? raw(ids) : raw
+    await opts.before?.(spec, ids)
     if (opts.skipIfProfile && spec.documentType === 'profile' && spec.action === 'create' && (await hasProfile(ctx, orgId))) {
       ids.push('')
       continue

@@ -49,7 +49,7 @@ import { cacheCeremony, cachedCeremony, saveOrg, type OrgMember, type OrgRecord,
 import { buildUnsigned, decodeUnsigned, derivedFor, intentFor, nonceProblem, protectedProfileProblem, reviewDecoded, signedTransition, type DecodedTransition, type ReviewContext, type WriteSpec } from './transition'
 import { OrgUnavailableError, orgContractOf, platformOrgPort, type OrgPort } from './transport'
 import { assert, hex, unhex } from './util'
-import { memberChangeProblem } from './actions'
+import { consentBeforeGrant, memberChangeProblem } from './actions'
 
 interface Facades {
   identities: { contractNonce(identityId: string, contractId: string): Promise<bigint | undefined> }
@@ -877,6 +877,7 @@ export async function finishRequest(sdk: EvoSDK, view: OrgView, request: Request
     if (p.status !== 'ready' && p.status !== 'executed') break
     const signature = combine(state, p.id)[key]
     assert(signature, 'the shares do not combine')
+    if (d.action === 'create') await consentBeforeGrant(sdk, opts.forge, opts.auth, record.orgId, d.documentType, d.data)
     try {
       const st = await signedTransition(p.body.unsigned, signature.signature)
       await broadcastPresigned(sdk, st, {

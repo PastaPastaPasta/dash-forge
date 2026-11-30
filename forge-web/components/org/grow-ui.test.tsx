@@ -1,0 +1,109 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ForgeChange } from '@/lib/org/grow'
+import type { ForgeOrgRead, KeyChangeView } from '@/lib/org/grow-service'
+
+const ALICE = 'A'.repeat(43)
+const BOB = 'B'.repeat(43)
+const auth = vi.hoisted(() => ({ value: { identity: null, signer: null } as Record<string, unknown> }))
+const key = vi.hoisted(() => ({ state: 'ready' as string }))
+const sync = vi.hoisted(() => ({ status: { kind: 'local', syncedAt: null } as Record<string, unknown> }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth.value }))
+vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null, ready: false }) }))
+vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => sync.status }))
+vi.mock('@/components/storage/sync-key-sheet', () => ({ ADD_SYNC_KEY: 'Add the sync key', SyncKeySheet: () => null }))
+vi.mock('@/hooks/use-org-key', () => ({
+  useOrgKey: () => ({ state: key.state, phrase: async () => 'words', existing: async () => 'words', unlocked: async () => ({}), pointer: async () => undefined }),
+}))
+vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
+
+const { NewOrganization, KeyChangeCard, JoinCard, changeSteps, createSteps } = await import('./grow')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let host: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  key.state = 'ready'
+  sync.status = { kind: 'local', syncedAt: null }
+  auth.value = { identity: ALICE, signer: { identityId: ALICE } }
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const change = (hellos: (string | null)[]): ForgeChange => ({
+  id: '00000000000000b2',
+  envelope: 'e',
+  author: 'a'.repeat(64),
+  authorIdentity: ALICE,
+  createdAt: 1,
+  body: { forge: 1, change: '00000000000000b2', network: 'testnet', label: 'Acme', threshold: 2, members: [ALICE, BOB], keys: [] },
+  hellos: hellos.map((h, i) => (h === null ? null : { identity: [ALICE, BOB][i]!, authPub: h, name: h, transportPub: h, envelope: h })),
+  config: null,
+  cid: null,
+})
+const viewOf = (c: ForgeChange, stage: KeyChangeView['stage']): KeyChangeView => ({ change: c, ceremony: null, parts: [], stage, joined: c.hellos.filter((h) => h !== null).length, size: 2, threshold: 2, ready: false, landed: false, problems: [] })
+const readOf = (c: ForgeChange): ForgeOrgRead => ({ orgId: 'Org1', room: 'Org1', identity: null, changes: [c], state: { hellos: {}, ceremonies: {}, proposals: {}, messageCount: 0 }, current: null, bindings: new Map(), log: [] })
+
+describe('New organization', () => {
+  it('asks for a name, then Create; without sync, the one next step is turning sync on', async () => {
+    await act(async () => root.render(<NewOrganization />))
+    expect(host.querySelector('[data-testid="org-name"]')).not.toBeNull()
+    expect((host.querySelector('[data-testid="org-create"]') as HTMLButtonElement).disabled).toBe(true)
+    expect(host.textContent).toContain('You start as its only signer')
+    key.state = 'no-sync'
+    await act(async () => root.render(<NewOrganization key="b" />))
+    expect(host.querySelector('[data-testid="org-name"]')).toBeNull()
+    expect(host.querySelector('[data-testid="org-sync-first"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="org-sync-link"]')!.textContent).toBe('Turn on sync')
+    sync.status = { kind: 'local', syncedAt: null, addKey: true }
+    await act(async () => root.render(<NewOrganization key="c" />))
+    expect(host.querySelector('[data-testid="org-sync-add"]')!.textContent).toBe('Add the sync key')
+  })
+
+  it('shows the creation as a list of steps, one in progress', () => {
+    const steps = createSteps('identity', 'Waiting')
+    expect(steps.map((s) => s.state)).toEqual(['done', 'done', 'done', 'now', 'later'])
+    expect(steps[3]!.detail).toBe('Waiting')
+    expect(createSteps('done').every((s) => s.state === 'done')).toBe(true)
+  })
+})
+
+describe('a change of signers', () => {
+  it('the author sees the steps and the invite link while members join', async () => {
+    const c = change(['a'.repeat(64), null])
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'joining')} read={readOf(c)} />))
+    expect(host.textContent).toContain('Change signers to 2 of 2')
+    expect(host.textContent).toContain('Joined (1 of 2)')
+    expect(host.querySelector('[data-testid="org-join-link"]')!.textContent).toContain('/org/?id=Org1&join=00000000000000b2&from=')
+    expect(host.querySelector('[data-testid="org-change-approve"]')).toBeNull()
+  })
+
+  it('a current member named in it sees Approve; steps follow the stage', async () => {
+    auth.value = { identity: BOB, signer: { identityId: BOB } }
+    const c = change(['a'.repeat(64), null])
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'joining')} read={readOf(c)} />))
+    expect(host.querySelector('[data-testid="org-change-approve"]')!.textContent).toBe('Approve')
+    expect(changeSteps(viewOf(c, 'signing')).map((s) => s.state)).toEqual(['done', 'done', 'now', 'later'])
+    expect(changeSteps(viewOf(c, 'done')).every((s) => s.state === 'done')).toBe(true)
+  })
+
+  it('the invitee page says what joining is, with one button', async () => {
+    auth.value = { identity: BOB, signer: { identityId: BOB } }
+    const c = change(['a'.repeat(64), null])
+    await act(async () => root.render(<JoinCard read={readOf(c)} change={c.id} label="Acme" />))
+    expect(host.querySelector('h2')!.textContent).toBe('Join Acme as one of 2 signers')
+    expect(host.querySelector('[data-testid="org-join-button"]')!.textContent).toBe('Join')
+    auth.value = { identity: 'C'.repeat(43), signer: { identityId: 'C'.repeat(43) } }
+    await act(async () => root.render(<JoinCard key="x" read={readOf(c)} change={c.id} label="Acme" />))
+    expect(host.querySelector('[data-testid="org-join-not-you"]')).not.toBeNull()
+  })
+})

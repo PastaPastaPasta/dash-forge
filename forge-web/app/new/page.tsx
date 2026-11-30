@@ -258,7 +258,7 @@ export default function NewRepoPage(): JSX.Element {
 
   const create = async (i: CreateRepoInput, intent?: string): Promise<void> => {
     if (orgRecord !== null && forge) {
-      await org.submit((s) => newRepoRequest(s, forge, orgRecord.orgId, orgRecord.label, i), intent)
+      await org.submit((s) => newRepoRequest(s, forge, orgRecord.orgId, orgRecord.label, i, signer?.identityId), intent)
       return
     }
     if (!signer || !forge) throw new Error('sign in first')
@@ -559,7 +559,9 @@ export default function NewRepoPage(): JSX.Element {
 
           {orgRecord ? (
             <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="new-org-note">
-              This creates a request. The repository is created once {orgRecord.threshold} of {orgRecord.members.length} members of {orgRecord.label} sign; the organization pays the fee.
+              {org.solo
+                ? `${orgRecord.label} creates it now and pays the fee. You also get Maintain access, so you push with your own identity.`
+                : `This creates a request. The repository is created once ${orgRecord.threshold} of ${orgRecord.members.length} members of ${orgRecord.label} sign; the organization pays the fee. You also get Maintain access, so you push with your own identity.`}
             </p>
           ) : (
           <div className="space-y-1.5">
@@ -636,15 +638,17 @@ export default function NewRepoPage(): JSX.Element {
         title={confirm ? `Create ${confirm.name}?` : 'Create repository?'}
         description={
           orgRecord
-            ? `${orgRecord.label} will own it and be its maintainer. ${confirm ? protectionNote(confirm) : ''}You sign first; it is created once ${orgRecord.threshold} of ${orgRecord.members.length} members sign. The name is permanent.`
+            ? org.solo
+              ? `${orgRecord.label} will own it and be its maintainer, and you get Maintain access (your consent comes first). ${confirm ? protectionNote(confirm) : ''}The name is permanent.`
+              : `${orgRecord.label} will own it and be its maintainer, and you get Maintain access (your consent comes first). ${confirm ? protectionNote(confirm) : ''}You sign first; it is created once ${orgRecord.threshold} of ${orgRecord.members.length} members sign. The name is permanent.`
             : confirm?.visibility === 'private'
             ? `You'll be its maintainer. ${protectionNote(confirm)}${PRIVATE_FACTS.map((f) => f.charAt(0).toUpperCase() + f.slice(1)).join('. ')}. The name is permanent. It can be made public later, but never private again. Repos can be archived but not deleted.`
             : `You'll be its maintainer. ${confirm ? protectionNote(confirm) : ''}${confirm?.membersOnly === true ? 'Members-only content will be on: members can post things only members can read. ' : ''}The name is permanent, and repos can be archived but not deleted.`
         }
-        cost={forOrg ? org.cost(3) : confirm ? costOf(confirm) : cost}
-        confirmLabel={forOrg ? 'Sign & ask co-signers' : 'Sign & create'}
+        cost={forOrg ? org.cost(4) : confirm ? costOf(confirm) : cost}
+        confirmLabel={forOrg ? (org.solo ? 'Sign & create' : 'Sign & ask co-signers') : 'Sign & create'}
         {...(forOrg ? {} : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
-        request={forOrg}
+        request={forOrg && !org.solo}
         onConfirm={(intent) => (confirm ? create(confirm, intent) : Promise.resolve())}
       />
       {org.dialog}

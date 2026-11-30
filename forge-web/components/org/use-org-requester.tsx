@@ -10,7 +10,12 @@ import { newRequestCost } from '@/lib/org/cost'
 import { useOrgWriteGuard } from './use-org-guard'
 import type { CostPreview } from '@/lib/sdk'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
-import { createRequest, requestLink, type CreateRequestInput } from '@/lib/org/service'
+import { ceremonyStateOf, createRequest, isForgeRoom, orgPortFor, requestLink, type CreateRequestInput, type LaterSpec } from '@/lib/org/service'
+import { consentBeforeGrant } from '@/lib/org/actions'
+import { soloWrites } from '@/lib/org/grow-service'
+import { orgNetworkName } from '@/lib/org/gate'
+import type { WriteSpec } from '@/lib/org/transition'
+import { useOrgKey } from '@/hooks/use-org-key'
 import { unlockedFor, type OrgRecord, type Unlocked } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
 import { UnlockDialog } from './unlock-dialog'
@@ -28,6 +33,8 @@ export interface OrgRequester {
   /** What posting a request of `parts` writes costs the signed-in member. */
   cost(parts: number): CostPreview
   submit(build: (sdk: EvoSDK) => Promise<CreateRequestInput | null>, intent?: string): Promise<boolean>
+  /** A 1-of-1 organization made in Forge: owner actions are signed and sent at once (§12.5). */
+  readonly solo: boolean
 }
 
 export function useOrgRequester(ownerId: string | null): OrgRequester {
@@ -38,12 +45,15 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
   const guard = useOrgWriteGuard()
   const { view } = useOrgView(ownerId ?? '')
   const needsMember = signer !== null && view !== null && !view.members.some((m) => m.ownerId === signer.identityId)
+  const orgKey = useOrgKey()
   const [asking, setAsking] = useState(false)
   const waiter = useRef<{ resolve: (u: Unlocked) => void; reject: (e: Error) => void } | null>(null)
 
-  const unlock = (r: OrgRecord): Promise<Unlocked> => {
+  const unlock = async (r: OrgRecord): Promise<Unlocked> => {
     const known = unlockedFor(r.authPub)
-    if (known) return Promise.resolve(known)
+    if (known) return known
+    // An organization made in Forge: the member phrase is in the synced `org` slot, never typed (§12.2).
+    if (isForgeRoom(r) && orgKey.state === 'ready') return orgKey.unlocked()
     return new Promise<Unlocked>((resolve, reject) => {
       waiter.current = { resolve, reject }
       setAsking(true)
@@ -60,6 +70,24 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
       throw new Error('Sign in to Forge first: requests are posted with your own identity.')
     }
     const u = await unlock(record)
+    const state = ceremonyStateOf(record.orgId)
+    if (isForgeRoom(record) && view !== null && view.roster.threshold === 1 && state !== null) {
+      // 1 of 1: signed with the member's key and sent at once, no co-signers (§12.5).
+      const auth = signer
+      const specs = input.specs.map((x) => ('after' in x ? (ids: readonly string[]) => (x as LaterSpec).after(ids) : (x as WriteSpec)))
+      await soloWrites({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth }, record.orgId, state, view.roster.cid, u, specs, {
+        before: async (spec) => {
+          if (spec.action === 'create') await consentBeforeGrant(sdk, forge, auth, record.orgId, spec.documentType, spec.data)
+        },
+      })
+      refreshOrgs()
+      const first = input.specs[0]
+      const repoName = first && !('after' in first) && first.documentType === 'repo' && first.action === 'create' ? String(first.data['name'] ?? '') : ''
+      const href = repoName ? `/repo/?owner=${encodeURIComponent(record.orgId)}&name=${encodeURIComponent(repoName)}&created=1` : `/org/?id=${encodeURIComponent(record.orgId)}`
+      if (router) router.push(href)
+      else window.location.assign(`${process.env.NEXT_PUBLIC_BASE_PATH || ''}${href}`)
+      return true
+    }
     const id = await createRequest(sdk, record, u, input, { network: DEFAULT_NETWORK, forge, auth: signer, ...(intent ? { intent } : {}) })
     refreshOrgs()
     const href = `${requestLink(record.orgId, id)}&sent=1`
@@ -85,5 +113,5 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
         }}
       />
     )
-  return { record, dialog, submit, cost: (parts) => newRequestCost(parts, needsMember) }
+  return { record, dialog, submit, solo: isForgeRoom(record ?? { orgId: '', room: '-' }) && view?.roster.threshold === 1, cost: (parts) => newRequestCost(parts, needsMember) }
 }
