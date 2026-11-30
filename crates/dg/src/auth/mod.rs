@@ -14,7 +14,7 @@
 
 pub mod group;
 mod keys;
-mod new;
+pub(crate) mod new;
 pub(crate) mod origin;
 mod rekey;
 pub mod store;

@@ -83,7 +83,7 @@ test.describe('shell resilience (L-10, L-56)', () => {
     await page.goto(repoUrl('pulls'), { waitUntil: 'domcontentloaded' })
     await waitForRepoResolved(page)
     await expect(page.getByRole('link', { name: 'New pull request' })).toBeVisible({ timeout: 60_000 })
-    // Issues' code loads now (the tab link prefetches it); only its data read will fail.
+    // Issues' code loads now (this visit fetches it); only its data read will fail.
     await page.goto(repoUrl('issues'), { waitUntil: 'domcontentloaded' })
     await waitForRepoResolved(page)
     await page.goto(repoUrl('pulls'), { waitUntil: 'domcontentloaded' })

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/org-create.schema.json",
+  "title": "dg org create --json",
+  "description": "A new organization with you as its only signer (1 of 1).",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "created"
+      ]
+    },
+    "orgId": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "threshold": {
+      "type": "integer"
+    },
+    "members": {
+      "type": "integer"
+    },
+    "network": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "status",
+    "orgId",
+    "label",
+    "threshold",
+    "members"
+  ],
+  "additionalProperties": true
+}

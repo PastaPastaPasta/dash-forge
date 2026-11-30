@@ -242,8 +242,8 @@ pub enum Command {
     Collab(CollabCommand),
     /// Organizations: repository owners that several people sign for together (N of M).
     ///
-    /// Create the organization in multisig.dashhq.org, then connect it here. Owner actions on
-    /// its repositories become requests its members sign with `dg org sign`.
+    /// `dg org create <name>` makes one with you as its only signer; `dg org add` grows it. Owner
+    /// actions are signed at once while you sign alone, else become requests the members sign.
     #[command(subcommand)]
     Org(org::OrgCommand),
     /// Make members-only posts public: issues, comments and reviews.

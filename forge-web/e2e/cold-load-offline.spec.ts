@@ -33,6 +33,9 @@ test.describe('cold load on a bad link', () => {
     })
     await page.route(WASM, async (route) => {
       if (!offline) return route.continue()
+      // The page preloads the download with its own code (scripts/preload-sdk.mjs): the connection
+      // goes once the app runs, as the app's own fetch takes that download over.
+      await page.waitForFunction(() => 'next' in window, undefined, { timeout: 60_000 }).catch(() => undefined)
       await context.setOffline(true)
       return route.abort('internetdisconnected')
     })

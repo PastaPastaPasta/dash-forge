@@ -30,12 +30,17 @@
     "signCommand": {
       "type": "string"
     },
+    "maintainer": {
+      "type": "boolean",
+      "description": "A 1-of-1 organization's new repository: its creator was given Maintain access too (`status` `done`)."
+    },
     "status": {
       "type": "string",
       "enum": [
         "revoked",
         "not_a_runner",
-        "requested"
+        "requested",
+        "done"
       ]
     },
     "runner": {

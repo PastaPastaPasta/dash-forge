@@ -61,9 +61,14 @@ pub fn new_group_id() -> String {
 
 /// Truncate a title to what a note carries.
 pub fn fit_title(title: &str) -> String {
+    fit(title, MAX_TITLE)
+}
+
+/// `text` cut to at most `max` UTF-16 code units (how `dti` and the clients measure text).
+pub fn fit(text: &str, max: usize) -> String {
     let mut out = String::new();
-    for c in title.chars() {
-        if js_len(&out) + c.len_utf16() > MAX_TITLE {
+    for c in text.chars() {
+        if js_len(&out) + c.len_utf16() > max {
             break;
         }
         out.push(c);

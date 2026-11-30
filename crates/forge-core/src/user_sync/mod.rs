@@ -10,6 +10,7 @@ pub mod crypto;
 pub mod doc;
 pub mod key;
 pub mod local;
+pub mod org;
 pub mod platform;
 pub mod repo;
 pub mod rotate;
@@ -176,11 +177,13 @@ impl<'a> UserSync<'a> {
                 missing = "the slot".into();
                 continue;
             };
-            match written
-                .entries
-                .iter()
-                .find(|(k, e)| back.doc.entries.get(*k).is_none_or(|b| b.at < e.at))
-            {
+            // The member phrase merges first writer wins: any phrase read back is the one to use.
+            let held = |k: &str, e: &Entry| match back.doc.entries.get(k) {
+                Some(b) if slot == org::SLOT_ORG && k == org::PHRASE => b.v.is_some(),
+                Some(b) => b.at >= e.at,
+                None => false,
+            };
+            match written.entries.iter().find(|(k, e)| !held(k, e)) {
                 Some((k, _)) => missing.clone_from(k),
                 None => return Ok(back.doc),
             }

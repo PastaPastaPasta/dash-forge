@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/org-threshold.schema.json",
+  "title": "dg org threshold --json",
+  "description": "A change of how many signatures the organization needs.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "done",
+        "waiting",
+        "sign"
+      ],
+      "description": "`done`: the organization uses the new signers; `waiting`: paused until the others act (`dg org continue`); `sign`: the key change waits for your signature (`dg org sign`)."
+    },
+    "orgId": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "change": {
+      "type": "string"
+    },
+    "threshold": {
+      "type": "integer",
+      "description": "Signatures needed now."
+    },
+    "members": {
+      "type": "integer",
+      "description": "Signers now."
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "status",
+    "orgId",
+    "change",
+    "threshold",
+    "members"
+  ],
+  "additionalProperties": true
+}
