@@ -18,6 +18,22 @@ export function faucetUrls(config: Pick<NetworkConfig, 'network' | 'devnetName'>
   return []
 }
 
+/** The faucets whose page opens its form with `?address=` (and `?amount=`) filled in. */
+const FILLS_ADDRESS: ReadonlySet<string> = new Set(['https://faucet.thepasta.org'])
+
+/** Whether `url`'s faucet takes the address in its link. */
+export function fillsAddress(url: string): boolean {
+  return FILLS_ADDRESS.has(url)
+}
+
+/** `url` with `address` and `amountDash` in the query, for a faucet that {@link fillsAddress}. */
+export function faucetFillUrl(url: string, address: string, amountDash: number): string {
+  const u = new URL(url)
+  u.searchParams.set('address', address)
+  u.searchParams.set('amount', String(amountDash))
+  return u.href
+}
+
 /** What a link reads as: the host (`faucet.thepasta.org`). */
 export function faucetHost(url: string): string {
   return url.replace(/^https?:\/\//, '').replace(/\/+$/, '')

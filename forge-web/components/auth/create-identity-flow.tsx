@@ -27,8 +27,8 @@ import { Field, Input, Textarea } from '@/components/ui/input'
 import { PaymentAddress } from '@/components/ui/payment-address'
 import { ErrorBox, GroupNotice, useProtection } from '@/components/auth/protection-fields'
 import { StepFailed, Waiting } from '@/components/auth/step-status'
-import { FaucetLinks } from '@/components/faucet-links'
-import { faucetUrls } from '@/lib/faucets'
+import { FaucetButton, FaucetLinks } from '@/components/faucet-links'
+import { faucetUrls, fillsAddress } from '@/lib/faucets'
 import { coreEndpoints } from '@/lib/auth/asset-lock'
 import { ACTIVE_NETWORK, NotDeployedError } from '@/lib/constants'
 import { typicalIssueCredits } from '@/lib/sdk'
@@ -469,9 +469,10 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
     )
   }
 
-  return (
-    <div className="space-y-3" data-testid="fund-step">
-      <TestCreditsBadge />
+  const faucets = faucetUrls()
+  const quickFaucet = faucets.find(fillsAddress)
+  const otherWays = (
+    <>
       <p className="text-dense">
         Send at least <span className="font-mono">{MIN_DEPOSIT_DUFFS / 1e8} DASH</span><FiatNote dash={MIN_DEPOSIT_DUFFS / 1e8} /> to this address from any Dash wallet;{' '}
         <span className="font-mono">{SUGGESTED_DEPOSIT_DASH} DASH</span><FiatNote dash={SUGGESTED_DEPOSIT_DASH} /> is suggested. It becomes your
@@ -486,8 +487,22 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
       </p>
       {/* Copy, and a wallet link for paying from this same phone (QW3-008). */}
       {address ? <PaymentAddress address={address} amountDash={SUGGESTED_DEPOSIT_DASH} label="Deposit address" /> : null}
+      <FaucetLinks urls={quickFaucet ? faucets.filter((url) => url !== quickFaucet) : faucets} suffix={quickFaucet ? ' (paste the address above)' : ''} />
+    </>
+  )
+  return (
+    <div className="space-y-3" data-testid="fund-step">
+      <TestCreditsBadge />
+      {quickFaucet ? (
+        <>
+          <p className="text-dense">Fund your identity with free test DASH. Once it arrives, Forge creates the identity.</p>
+          {/* Once a deposit is seen, a second one would only stay on the address (fund-once). */}
+          {address && seen === 0 ? <FaucetButton url={quickFaucet} address={address} amountDash={SUGGESTED_DEPOSIT_DASH} /> : null}
+        </>
+      ) : (
+        otherWays
+      )}
       {address ? <span data-testid="deposit-address" className="sr-only">{address}</span> : null}
-      <FaucetLinks urls={faucetUrls()} />
       <div className="flex items-center gap-2 text-dense text-anvil-600 dark:text-anvil-300" aria-live="polite">
         {running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null}
         <span data-testid="create-stage">{stage ?? STAGE_TEXT['waiting-deposit']}</span>
@@ -501,6 +516,14 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         Waiting for your deposit. It usually takes a few minutes. This page watches for it through the Dash network&apos;s own nodes and
         checks the amounts itself.
       </p>
+      {quickFaucet ? (
+        <details className="text-dense" data-testid="fund-other-ways">
+          <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
+            Send from a wallet or another faucet
+          </summary>
+          <div className="mt-2 space-y-3">{otherWays}</div>
+        </details>
+      ) : null}
       {error && !running && notCreated === 'final' ? (
         // Nothing left to retry with: this deposit cannot create the identity.
         <div className="space-y-3" data-testid="signin-failed">
