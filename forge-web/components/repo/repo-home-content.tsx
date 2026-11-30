@@ -15,7 +15,7 @@ import { FileText, GitBranch, GitCommit, Rocket } from 'lucide-react'
 import { CopyRow } from '@/components/ui/copy-row'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { dashRange, PUSH_COST_DASH } from '@/lib/sdk/cost'
-import { repoCommands, shellWord } from '@/lib/view/repo-commands'
+import { INSTALL_COMMAND, repoCommands, shellWord } from '@/lib/view/repo-commands'
 import type { BrowseReader } from '@/lib/browse'
 import { loadRepoFacts } from '@/lib/view/repo-facts'
 import { repoKey } from '@/lib/repo'
@@ -348,6 +348,7 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         <h3 className="text-dense font-medium">Push an existing repository</h3>
         <CopyRow text={cmd.remoteAdd} label="Copy the remote add command" />
         <CopyRow text={cmd.setNetwork} label="Copy the network setting" />
+        <CopyRow text={`git branch -m ${branchName}`} label="Copy the branch rename command" />
         <CopyRow text={`git push -u origin ${branchName}`} label="Copy the push command" />
       </div>
 
@@ -370,10 +371,11 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
             First time? Install tools &amp; sign in
           </summary>
           <div className="mt-2 space-y-2">
+            <CopyRow text={INSTALL_COMMAND} label="Copy the install command" />
             <p className={note}>
-              Needs <span className="font-mono">git-remote-dash</span> and <span className="font-mono">dg</span>.{' '}
+              Installs <span className="font-mono">dg</span> and <span className="font-mono">git-remote-dash</span> on Linux and macOS.{' '}
               <Link href={DOCS.install} className="hit-area text-forge-700 underline dark:text-forge-400">
-                Install →
+                Other systems →
               </Link>
             </p>
             {ACTIVE_NETWORK.network === 'testnet' ? (
