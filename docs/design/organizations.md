@@ -1,6 +1,6 @@
 # Organizations: a repository owner that is an N-of-M multisig
 
-Status: design, 2026-11-24; revised 2026-11-28 (requests and roster on Platform, §10; follow-up decisions, §11). Testnet only until the owner says go.
+Status: design, 2026-11-24; revised 2026-11-28 (requests and roster on Platform, §10; follow-up decisions, §11); revised 2026-11-30 (organizations made and grown inside Forge, §12). Testnet only until the owner says go.
 
 ## 1. What an organization is
 
@@ -203,3 +203,78 @@ Requests made before this change live in the relay room. `dg org migrate <org>` 
 4. **Member changes mid-request.** Signing and finishing re-run the creation checks for member changes (a repository that now has members-only content or environments is refused: "<repo> now has members-only content or environments, so an organization can't change its members; decline this request").
 5. **Backdated ids.** Every request id is `<group>-<first 16 hex of the proposer's key>`, so no member can claim another's id, by time or otherwise. A bare group id still resolves when exactly one proposer used it.
 6. **Executed once its nonce is spent.** Narrowed: a member's `broadcast` claim no longer makes a part done by itself. A replace or a delete is done only when its write is visible: a replace's document at its revision with the same fields; a later revision counts only when this part's nonce is spent and a member's `broadcast` claim for it exists, and is `expired` otherwise (§9); a delete only when its document is gone, its nonce is spent and a member's `broadcast` claim for it exists, and is `expired` otherwise (§9). A create is done when its document is at revision 1 with the part's fields; a later revision (edited since) counts only when this part's nonce is spent and a member's claim exists, like a replace's; a create whose document holds other fields is `expired`. When it is absent but the claim exists and the nonce is spent, it reads "Done (no longer on Platform)", since a create later deleted cannot be told apart. A part whose nonce another request's part is known to have landed with is `expired`, and this rule wins over the others, so a false claim cannot make it done; an identical write by another request (same action, document, revision and fields) does not count as taking it. A part a member claimed keeps holding its nonce.
+
+## 12. Organizations made and grown in Forge (2026-11-30)
+
+Goal (owner, via Forge PM): someone creates an organization alone, as 1 of 1, in a few clicks, without leaving Forge or learning about key ceremonies, then grows it: invites members, raises the threshold. The organization identity, its repositories and their history never change. This section supersedes §2's "changing members or threshold stays in multisig.dashhq.org" and §3's "creating the organization is done in multisig.dashhq.org". No contract changes: forge-org stays as registered on testnet (§10.1).
+
+### 12.1 Model
+
+An organization is one Platform identity. At any time its enabled keys are one **key set**: the four slots of one completed `dti/1` ceremony (§9), `master` (AUTHENTICATION/MASTER), `critical` (AUTHENTICATION/CRITICAL), `high` (AUTHENTICATION/HIGH), `transfer` (TRANSFER/CRITICAL), all BLS12-381. Growing the organization (members in or out, threshold up or down) runs a new ceremony among the new members and one **key change**: an identity update, signed by the current `master` (N of M of the old set), that adds the new set's four keys, each with its proof of possession (N' of M' of the new set), and disables every key that was enabled. The identity id, its repositories, their maintainers and writers and every document stay as they are.
+
+Forge relaxes `dti`'s ceremony bounds for ceremonies it runs: 1 ≤ n ≤ 16 participants and 1 ≤ t ≤ n (dti requires 2 ≤ t). A 1-of-1 ceremony is the degenerate joint-Feldman case: one constant polynomial per slot, the member's share is that constant, the group key is its commitment, and no boxes are exchanged. Ceremonies made by multisig.dashhq.org keep `dti`'s bounds and read exactly as before.
+
+### 12.2 The member key
+
+Every Forge identity that takes part in an organization has one **member phrase**: a 24-word English BIP-39 mnemonic, no passphrase, used exactly as a `dti` seed phrase (§9, `dti` PROTOCOL "Keys from the seed phrase"). The same phrase serves every organization of that identity on that network. Forge creates it silently the first time it is needed and keeps it in the identity's encrypted forge-user `state` slot `org` (identity-synced-state.md §3–§4), so every device and both clients that hold the identity's sync key `E` have it. Nobody types it.
+
+- **Slot `org`**, plaintext `{"format": "forge-user/org", "version": 1, "entries": {…}}` with the usual last-writer-wins entries, except that the entry `phrase` merges **first writer wins** (the entry with the lowest `at` is kept; ties: the lexicographically lower value). Entries:
+  - `phrase`: the mnemonic (string). Never tombstoned and never replaced by a client.
+  - `org:<org base58>`: `{ "room": <room>, "cid": <current ceremony id hex>, "organizer": <identity base58 that posted the current set's change>, "label": <name> }`, the pointer a device uses to find the organization's current key set on Platform (§12.6). Tombstoned when the member leaves.
+- **Getting the phrase**: read the slot; if `phrase` is live, use it. Otherwise generate one, write the slot, read it back and use whatever `phrase` the read returns (a concurrent writer may have won). A phrase is used for a ceremony only after that read-back.
+- **No sync key**: creating or joining an organization first offers the existing "Turn on sync" step (Settings → Storage; `dg storage sync`), because a phrase kept on one device alone could lose the organization. Members who joined with a typed phrase (§4) keep typing it; Forge offers to keep it in the slot when no `phrase` is there yet.
+- **Backup**: the organization page and `dg org key backup` show the phrase behind a collapsed "Back up your organization key". With it, multisig.dashhq.org and `dti` recover the member's shares.
+
+### 12.3 Ceremonies on Platform
+
+The ceremony messages are `orgMessage` documents (§10.1), like requests, written by each participant's own Forge identity with `org` = the organization identity. Readers accept these additional envelope types: `change` (Forge's, below), `hello`, `config`, `accept`, `dkg-commit`, `dkg-reveal`, `dkg-complete`, `dkg-complaint` (bodies as in `dti` PROTOCOL, with the changes below). Clients older than this section ignore them.
+
+- **`change`** (posted by a member of the current key set from its bound identity, or by the creator at creation): `{ "forge": 1, "change": <16 lowercase hex, random>, "network": <network>, "label": <organization name, 1–120>, "threshold": <t>, "members": [<identity base58>, …], "keys": [<4 slots>] }`. `members` is the new key set's members in participant order (1–16, unique). `keys` is `[{slot:"master",keyId:K,purpose:"AUTHENTICATION",securityLevel:"MASTER"},{slot:"critical",keyId:K+1,purpose:"AUTHENTICATION",securityLevel:"CRITICAL"},{slot:"high",keyId:K+2,purpose:"AUTHENTICATION",securityLevel:"HIGH"},{slot:"transfer",keyId:K+3,purpose:"TRANSFER",securityLevel:"CRITICAL"}]` where K = 0 at creation, else 1 + the highest key id on the identity when the change is made.
+- **`hello`** body `{ "name": <≤64>, "transportPub": <hex 32>, "change": <change id> }`, posted by each member named in `change.members` from that identity, after writing its `orgMember` for its `authPub` (§10.1) if it has none. Posting a `hello` is that member's consent: "Join" for an invitee, "Approve" for a current member.
+- **`config`** (`dti` format, `protocol: "dti/1"`) is valid for a change only when it is posted by the change's author (same `from`), its `room` is the organization's room, its `label`, `threshold` and `keys` equal the change's, and `participants[i]` = `{ index: i+1, name, authPub, transportPub }` from the `hello` of `members[i]` (the `hello` carries `change` = this change and its `from` is an `authPub` that identity bound with a valid `orgMember`). The author posts it once every member's `hello` is visible. `cid` as in `dti`.
+- **`accept`, `dkg-commit`, `dkg-reveal`, `dkg-complete`, `dkg-complaint`**: exactly `dti`'s (commit before reveal, reveal only once all n commits are visible, complete once all n reveals check out; complaints carry evidence). With n = 1 the reveal has no boxes.
+- **Which logs**: for a change, the logs (`orgMessage` by `log`: `org`, `$ownerId`) of its author and of every identity in `members`. Envelopes merge by id and go through the same `reduce` (§10.2 step 4).
+- **Client duties** (web while an organization page or the inbox is open; dg while `dg org create|add|threshold|join|continue` runs, which poll until done and can be resumed): a member who posted `hello` for a change posts `accept` + `dkg-commit` when its valid `config` appears, `dkg-reveal` when all commits are there, `dkg-complete` (or a complaint) when all reveals are there; then writes its `orgShare` for the new `cid` (§10.5 checks) and updates its `org:<id>` pointer. The change's author posts `config` when all hellos are there and, once the ceremony is complete, the key-change request (§12.4).
+
+### 12.4 The key-change request
+
+One Forge request (§9) by the change's author, `note.group` = the change id, title "Change signers to <t> of <n>". Parts, in `seq` order:
+
+1. **Identity update** (`dti` `identity-update` intent): `identityId` = the organization, `revision` = its revision + 1, `nonce` = its identity nonce + 1, `addKeys` = the new set's four slots (`keyId`, `purpose`, `securityLevel` from the change, `publicKey` = the group key, `cid` = the new ceremony, `slot`), `disableKeyIds` = every key enabled on the identity when the request is made, `signer` = `{ keyId: <current master key id>, cid: <current set's ceremony>, slot: "master" }`, `userFeeIncrease` 0. `requirements` = `[{cid: old, slot: "master"}, {cid: new, slot: "master"}, {cid: new, slot: "critical"}, {cid: new, slot: "high"}, {cid: new, slot: "transfer"}]`. Every added key's signature is the combined new-set signature of its slot over the transition's signable bytes (the same bytes the master signs). Keys are BLS12_381, not read-only, with no contract bounds.
+2. **Roster** (`org` create, or replace when one exists), only when t ≥ 2 and n ≥ 2 (the contract's minimums): the new set's room, `cid`, `keyId` (new `high`), `groupKey`, `threshold`, `members`, `pubShares` (§10.5). Signed by the new `high` key.
+3. **Profile** (`profile` create or replace): the declared link (§3) set to `#org=<t>of<n>` (any other declared link removed), other fields kept; at creation `displayName` = the label. Signed by the new `high` key.
+
+**Review** (§9) gains: an `identity-update` part passes when its owner is the organization, it is signed by the enabled key of the current set's `master` slot, revision and nonce are current + 1, `addKeys` are exactly the four keys of a complete ceremony made for a valid change by a member of the current set, and `disableKeyIds` are exactly the identity's enabled keys. A later part may be signed by a key that part 1 of the same request adds (its key id and group key), and is then checked against the new set. **Done** for part 1: the identity's revision is at least the part's and the four keys are present, enabled and equal to the group keys; **expired**: the revision moved past without them.
+
+**Signing**: posting `hello` was consent, so a member's client signs the key-change request without another click when it is the change's author's request for that change and review passes. A current member not in the new set (being removed) signs it by hand (Sign on the request card, `dg org sign`). Each signer posts one `approve` per part with every share it holds (old `master` and new slots). The client whose share completes the request finishes it: part 1 first (master signature on the transition, the four proofs of possession on the keys), then parts 2 and 3.
+
+### 12.5 Creating an organization (1 of 1)
+
+1. Get the member phrase (§12.2).
+2. Fund: an asset lock whose credit key is the phrase's `dti` registration key `m/44'/coin'/17492'/1'/i'` (the first `i` with no identity), funded from any wallet or, on testnet, the faucet (one click). The organization id follows from the lock's outpoint.
+3. Post the change (`members` = the creator, `threshold` 1, key ids 0–3), `hello`, `config`, `accept`, `dkg-commit`, `dkg-reveal`, `dkg-complete` as `orgMessage`s with `org` = that id. The keys are computed locally.
+4. `IdentityCreate` with the four keys (each signed by its own key, since t = 1) and the asset lock proof.
+5. The creator's `orgMember` and `orgShare`; the profile (`displayName`, declared link `#org=1of1`), signed by `high`; the `org:<id>` pointer.
+
+A run that stops midway resumes from the journal (web: IndexedDB, as identity creation does; dg: beside `orgs.json`). Nothing is lost: an asset lock not yet used is used by the resumed run.
+
+**1 of 1 actions.** When the current set has t = 1, an owner action is signed and broadcast at once by the member's client: no proposal, approve or broadcast records. Creating a repository under an organization also writes the creator's `consent` and adds a `maintainer` grant for the creator in the same action (or request, when t ≥ 2), so the creator pushes with their own identity, as on any repository.
+
+### 12.6 Reading the current key set
+
+In order: (1) the `org` roster when current (§10.1); (2) the member's `org:<id>` pointer: the change at that `cid`, read from its author's and members' logs (§12.3), when its ceremony is complete and its keys are the identity's enabled keys; (3) otherwise, the identities bound by `orgMember` for the organization (`byOrg`, at most 64 documents), their logs, and the newest complete Forge ceremony whose keys are the identity's enabled keys; (4) the relay transcript, for organizations made in multisig.dashhq.org. The previous set's ceremony, which the key change's `master` requirement needs, comes from the same places (relay for multisig.dashhq.org organizations).
+
+Visitors read only the profile's declared link (`#org=1of1` is valid) and the `org` roster, as before.
+
+### 12.7 Experience
+
+- **Web `/org`** with no organizations: **New organization** (name → Create; funding is one click on testnet; progress is a list of steps). Connecting a group made in multisig.dashhq.org is under a collapsed "Already have a multisig group?".
+- **Organization page**: one primary action: **New repository** while there is none, else **Add a member**. Signers, threshold and keys are collapsed details. Add a member: a Forge name or identity id and "Signatures needed: N of M" (default: keep N), then **Invite**; the page shows a link to send and the steps (joined, making keys, signing, done).
+- **Invitee**: opens the link: "Join <org> as one of M signers" → **Join**. The page runs the ceremony and signs by itself, showing steps; closing it pauses, reopening continues.
+- **dg**: `dg org create <name>`, `dg repo create <name> --owner <org>`, `dg org add <org> <member> [--threshold N]`, `dg org threshold <org> <N>`, `dg org join <org> [<change>]`, `dg org continue <org>`, `dg org key backup`.
+
+### 12.8 Compatibility
+
+- Organizations made in multisig.dashhq.org read and sign as before. Their members can grow them with §12.3–§12.4; the new ceremony is posted on Platform in the organization's room, and the old ceremony (for the `master` requirement) is read from the relay.
+- Nothing is deleted and no contract is registered again. Clients older than this section cannot sign for an organization after its first key change (they look for its ceremony on the relay); that is testnet only and loses no data.
+- The mainnet gate (§7) is unchanged.
