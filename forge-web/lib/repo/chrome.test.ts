@@ -20,7 +20,7 @@ import { base64ToHex, bytesToBase64, hexToBase64, type DocumentQuery } from '../
 import { CHROME_KEYSET_SPLITS } from './refs'
 import { loadRepoHome } from '../view/repo-view'
 import { cachedDpnsName, clearDpnsCache } from '../view/dpns'
-import { chromeFallbacks, readRepoChrome, repoTimelines, resetRepoTimelines, staleRepoTimelines } from './chrome'
+import { chromeFallbacks, readRepoChrome, readTimelineSlices, repoTimelines, resetRepoTimelines, staleRepoTimelines, timelineSlices, TIMELINE_SLICES } from './chrome'
 import { baseRefReaders } from './issues'
 import { invalidateMembers, readMembershipsCached } from './members'
 import { noteTargetCreated } from './social'
@@ -91,6 +91,7 @@ function filter(rows: Doc[], where: readonly (readonly unknown[])[] = []): Doc[]
       if (op === 'in') return (v as unknown[]).includes(x)
       if (op === '>=') return x >= y
       if (op === '>') return x > y
+      if (op === '<') return x < y
       throw new Error(`fake: ${String(op)}`)
     }),
   )
@@ -674,5 +675,63 @@ describe('the store stays bounded, and refusals are counted', () => {
     expect(chrome?.repo.repoId).toBe(REPO)
     expect((await chrome!.read!.all()).refUpdate).toHaveLength(4)
     expect(chromeFallbacks()).toBe(1)
+  })
+})
+
+describe('a long pack list is read on as time slices side by side, not page after page', () => {
+  /** `n` packs pushed `gap` ms apart from t = 1000, oldest first. */
+  const packs = (n: number, at: (i: number) => number): Doc[] =>
+    Array.from({ length: n }, (_, i) => ({ ...newPack((i % 250).toString(16).padStart(2, '0')), $id: `pk${String(i).padStart(5, '0')}`, $createdAt: at(i) }))
+
+  it('sizes the slices from the first page’s pace', () => {
+    const page = packs(100, (i) => 1000 + i * 1000)
+    // 99 rows took 99 s; the 300 s up to a minute ago hold about 300 rows: five slices of about 60.
+    expect(timelineSlices(page, 100_000 + 360_000)).toEqual([160_000, 220_000, 280_000, 340_000])
+    // Under 200 rows to go: read serially.
+    expect(timelineSlices(page, 100_000 + 60_000 + 150_000)).toBeNull()
+    // Never more than the cap, however long the rest.
+    expect(timelineSlices(page, 1e12)).toHaveLength(TIMELINE_SLICES - 1)
+    // One slice would do, a short page, or a page whose rows came in one block: read serially.
+    expect(timelineSlices(page, 100_000 + 50_000)).toBeNull()
+    expect(timelineSlices(page.slice(0, 99), 1e12)).toBeNull()
+    expect(timelineSlices(packs(100, () => 5000), 1e12)).toBeNull()
+  })
+
+  it('reads every pack, once and in order, in one round of slices', async () => {
+    const store = fixture(0)
+    const all = packs(400, (i) => 1000 + i * 1000)
+    store.CORE!.packManifest = all
+    const fake = fakeSdk(store)
+    const rows = await readTimelineSlices(fake.sdk, REF, 'packManifest', all.slice(0, 100), 460_000)
+    expect(rows?.map((d) => d['$id'])).toEqual(all.map((d) => d['$id']))
+    expect(fake.calls).toEqual(Array(5).fill('query:packManifest'))
+  })
+
+  it('a slice that fills a page reads on, so a burst of pushes is not cut short', async () => {
+    const store = fixture(0)
+    // The first page's pace, then 250 pushes in one minute, then a quiet day.
+    const all = [...packs(100, (i) => 1000 + i * 1000), ...packs(250, (i) => 200_000 + i * 200)].map((d, i) => ({ ...d, $id: `pk${String(i).padStart(5, '0')}` }))
+    store.CORE!.packManifest = all
+    const fake = fakeSdk(store)
+    const rows = await readTimelineSlices(fake.sdk, REF, 'packManifest', all.slice(0, 100), 86_400_000)
+    expect(rows?.map((d) => d['$id'])).toEqual(all.map((d) => d['$id']))
+  })
+
+  it("the home's first read takes the whole pack list in one more round", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const store = fixture(3)
+      vi.setSystemTime(1_000_000)
+      store.CORE!.packManifest = packs(300, (i) => 1000 + i * 3000)
+      const fake = fakeSdk(store)
+      const chrome = await readRepoChrome(fake.sdk, FORGE, OWNER, 'demo', 'devnet')
+      const t = await chrome!.read!.all()
+      expect(t.packManifest).toHaveLength(300)
+      const slices = fake.calls.filter((c) => c === 'query:packManifest').length
+      expect(slices).toBeGreaterThan(1)
+      expect(slices).toBeLessThanOrEqual(TIMELINE_SLICES)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
