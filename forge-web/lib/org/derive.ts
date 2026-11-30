@@ -50,3 +50,7 @@ export function fingerprint(authPub: string, transportPub: string): string {
 export function dkgCoefficients(seed: Uint8Array, cid: string, slot: string, threshold: number): bigint[] {
   return Array.from({ length: threshold }, (_, k) => kdfScalar(seed, 'dkg/coefficient', [cid, slot, k]))
 }
+
+export function deterministicNonce(seed: Uint8Array, label: string, parts: readonly (string | number)[]): bigint {
+  return kdfScalar(seed, `nonce/${label}`, parts)
+}
