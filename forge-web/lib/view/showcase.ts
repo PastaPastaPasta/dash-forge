@@ -11,7 +11,7 @@
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import type { Network } from '../constants'
-import { discoverReposById, lastActivity, recentReposPage, REPO_PAGE, type DiscoveredRepo } from './discovery'
+import { discoverReposById, lastActivity, planRecentPages, recentRepoRows, recentReposPage, REPO_PAGE, type DiscoveredRepo, type Keyset, type RepoPage } from './discovery'
 
 export interface ShowcaseEntry {
   readonly owner: string
@@ -123,6 +123,9 @@ const LANDING_PAGES = 3
  */
 const LANDING_MAX_PAGES = 10
 
+/** A page start as a map key: its boundary value and the ids already shown at it. */
+const keysetKey = (k: Keyset<number>): string => `${k.at}|${k.seen.join(',')}`
+
 /** A read of the landing feed: its repos, and whether their pushes are known and older ones follow. */
 export interface RecentFeed {
   readonly repos: DiscoveredRepo[]
@@ -141,21 +144,45 @@ export async function recentFeed(
   sdk: EvoSDK,
   opts: { network: Network; limit?: number; onPage?: (soFar: RecentFeed) => void },
 ): Promise<RecentFeed> {
+  const limit = opts.limit ?? REPO_PAGE
+  // When the first page leaves the feed short: the newest repos' documents alone, beside the
+  // second page, so every later page they reach is read at once ({@link planRecentPages}), not one
+  // by one. A feed the first page fills (most loads off testnet) reads nothing more.
+  const reads = new Map<string, Promise<RepoPage<number>>>()
+  const read = (after: Keyset<number> | null): Promise<RepoPage<number>> => {
+    const key = after === null ? '' : keysetKey(after)
+    const held = reads.get(key)
+    if (held !== undefined) return held
+    const page = recentReposPage(sdk, { network: opts.network, limit, after })
+    // A page read ahead that the feed stops before is never awaited: its failure is not one.
+    page.catch(() => undefined)
+    reads.set(key, page)
+    return page
+  }
+  // The second page is read at once; the ones after it as soon as the documents are in.
+  const readAhead = async (from: Keyset<number>): Promise<void> => {
+    const held = await recentRepoRows(sdk, { network: opts.network }).catch(() => null)
+    if (held === null || stopped) return
+    for (const start of planRecentPages(held, from, limit, LANDING_MAX_PAGES - 1)) void read(start)
+  }
+  let stopped = false
   const repos: DiscoveredRepo[] = []
   let pushesComplete = true
   let fallback = false
-  let after = null as Awaited<ReturnType<typeof recentReposPage>>['next']
+  let after = null as Keyset<number> | null
   for (let i = 0, counted = 0; i < LANDING_MAX_PAGES && counted < LANDING_PAGES; i++) {
-    const page = await recentReposPage(sdk, { network: opts.network, limit: opts.limit ?? REPO_PAGE, after })
+    const page = await read(after)
     if (page.repos.length === 0 || dropTestFixtures(page.repos).length > 0) counted++
     repos.push(...page.repos)
     pushesComplete &&= page.pushesComplete
     fallback ||= page.fallback
     after = page.next
     if (page.next === null || landingRecent(repos, { pushesKnown: pushesComplete && !fallback, showAll: false }).shown.length >= LANDING_TARGET) break
+    if (i === 0) void readAhead(page.next)
     // What is read so far, while another page is read (the last one is the result).
     if (i + 1 < LANDING_MAX_PAGES && counted < LANDING_PAGES) opts.onPage?.({ repos: [...repos], pushesComplete, fallback, more: true })
   }
+  stopped = true
   // `more`: older repos follow, so an empty result (every row read was hidden on this site) is not
   // an empty network.
   return { repos, pushesComplete, fallback, more: after !== null }
