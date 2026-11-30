@@ -6,7 +6,7 @@ import { firstConfigData, membershipData, repoCreateData } from '../repo/writes'
 import type { RepoRef } from '../repo/contract'
 import { contractOf } from '../repo/source'
 import { describeTransition, type DescribeNames } from './describe'
-import { buildUnsigned, decodeUnsigned, intentFor, reviewDecoded, signedTransition, type WriteSpec } from './transition'
+import { buildUnsigned, decodeUnsigned, intentFor, nonceProblem, reviewDecoded, signedTransition, type WriteSpec } from './transition'
 import { hex } from './util'
 
 const forge = forgeV2Ids(DEPLOYMENTS['testnet']) as ForgeIds
@@ -79,27 +79,46 @@ describe('organization transitions', () => {
     const grant = specs[3]![1]
     const built = await buildUnsigned(grant, ctx(5n))
     const d = await decodeUnsigned(built.unsigned)
-    expect(reviewDecoded(d, built, { ...review, orgId: ALICE }).join()).toMatch(/not written by this organization/)
+    expect(reviewDecoded(d, built, { ...review, orgId: ALICE }).join()).toMatch(/writes as another identity, not the organization/)
     expect(reviewDecoded(d, built, { ...review, keyId: 1 }).join()).toMatch(/group key/)
-    expect(reviewDecoded(d, built, { ...review, currentNonce: () => 5n }).join()).toMatch(/nonce was already used/)
-    expect(reviewDecoded(d, built, { ...review, currentNonce: () => 6n | (1n << 40n) })).toEqual([])
-    expect(reviewDecoded(d, built, { ...review, currentNonce: () => 6n }).join()).toMatch(/nonce was already used/)
-    expect(reviewDecoded(d, built, { ...review, currentNonce: () => 0n }).join()).not.toMatch(/nonce/)
+    expect(reviewDecoded(d, built, { ...review, currentNonce: () => 5n })).toEqual([])
+    expect(nonceProblem(d, 5n)).toMatch(/overtaken: its nonce is already used/)
+    expect(nonceProblem(d, 6n | (1n << 40n))).toBeNull()
+    expect(nonceProblem(d, 6n)).toMatch(/overtaken: its nonce is already used/)
+    expect(nonceProblem(d, 0n)).toBeNull()
     const far = await decodeUnsigned((await buildUnsigned(grant, ctx(26n))).unsigned)
-    expect(reviewDecoded(far, { signable: far.signable }, { ...review, currentNonce: () => 2n })).toEqual([])
-    expect(reviewDecoded(far, { signable: far.signable }, { ...review, currentNonce: () => 1n }).join()).toMatch(/further ahead than Platform accepts/)
+    expect(nonceProblem(far, 2n)).toBeNull()
+    expect(nonceProblem(far, 1n)).toMatch(/further ahead than Platform accepts/)
     expect(reviewDecoded(d, { signable: '00' }, review).join()).toMatch(/bytes to sign/)
 
     const foreign = await buildUnsigned({ ...grant, contractId: base58Encode(new Uint8Array(32).fill(8)) } as WriteSpec, ctx(5n))
-    expect(reviewDecoded(await decodeUnsigned(foreign.unsigned), foreign, review).join()).toMatch(/not one of this network's Forge contracts/)
+    expect(reviewDecoded(await decodeUnsigned(foreign.unsigned), foreign, review).join()).toMatch(/not this network's Forge/)
 
     const issue = await buildUnsigned({ action: 'create', contractId: forge.collab, documentType: 'issue', data: { repoId: decodeIdentifier(REPO_ID), title: 'x' } }, ctx(5n))
     const di = await decodeUnsigned(issue.unsigned)
-    expect(reviewDecoded(di, issue, review).join()).toMatch(/does not recognise this action/)
+    expect(reviewDecoded(di, issue, review).join()).toMatch(/does not sign this kind of write/)
     expect(describeTransition(di, names)).toMatch(/Unrecognised action/)
 
     const del = await buildUnsigned({ action: 'delete', contractId: forge.core, documentType: 'repo', documentId: REPO_ID }, ctx(5n))
-    expect(reviewDecoded(await decodeUnsigned(del.unsigned), del, review).join()).toMatch(/does not recognise/)
+    expect(reviewDecoded(await decodeUnsigned(del.unsigned), del, review).join()).toMatch(/does not sign this kind of write/)
+  })
+
+  it('a write no longer open is described by the values it wrote, with no diff against today', async () => {
+    const profile = await decodeUnsigned((await buildUnsigned({ action: 'replace', contractId: contractOf(forge, 'profile'), documentType: 'profile', documentId: ORG, revision: 1n, data: { location: 'Lisbon', bio: 'We build tools' } }, ctx(5n))).unsigned)
+    const today = { location: 'Porto', bio: 'We build tools', company: 'Acme Inc' }
+    expect(describeTransition(profile, { ...names, stored: today })).toBe("Update the organization's profile: set the location to “Lisbon”, remove the company")
+    expect(describeTransition(profile, { ...names, stored: today, written: true })).toBe("Set the organization's profile: bio “We build tools”, location “Lisbon”")
+    const listing = await decodeUnsigned((await buildUnsigned(specs[5]![1], ctx(5n))).unsigned)
+    expect(describeTransition(listing, { ...names, stored: null, written: true })).toBe('Set the listing of acme/widgets: description “new words”, name “widgets”, visibility “public”')
+    const revoke = await decodeUnsigned((await buildUnsigned(specs[4]![1], ctx(5n))).unsigned)
+    const gone = base58Encode(new Uint8Array(32).fill(1))
+    expect(describeTransition(revoke, { ...names, stored: null, written: true })).toBe(`Remove Maintain access (no longer on Platform, id ${gone.slice(0, 6)}…${gone.slice(-6)})`)
+    expect(describeTransition(revoke, { ...names, stored: { repoId: decodeIdentifier(REPO_ID), memberId: decodeIdentifier(ALICE) }, written: true })).toBe("Remove alice.dash's Maintain access to acme/widgets")
+    const links = ['https://a.dev', 'https://b.dev', 'https://c.dev', 'https://d.dev']
+    const created = await decodeUnsigned((await buildUnsigned({ action: 'create', contractId: contractOf(forge, 'profile'), documentType: 'profile', data: { displayName: 'Acme', links } }, ctx(5n))).unsigned)
+    expect(describeTransition(created, { ...names, written: true })).toBe("Create the organization's profile: display name “Acme”, links “https://a.dev”, “https://b.dev”, “https://c.dev”, “https://d.dev”")
+    const nested = { ...profile, data: { bot: { operator: new Uint8Array(32).fill(4) }, pubkeys: ['k1', 'k2', 'k3', 'k4', 'k5', 'k6'] } }
+    expect(describeTransition(nested, { ...names, written: true })).toBe("Set the organization's profile: bot (a nested value), pubkeys “k1”, “k2”, “k3”, “k4” and 2 more")
   })
 
   it('review refuses a fee increase, a padded transition and a non-document transition', async () => {
@@ -116,6 +135,6 @@ describe('organization transitions', () => {
 
     const transfer = m.IdentityCreditTransfer.fromObject({ $formatVersion: '0', identityId: ORG, recipientId: ALICE, amount: 5n, nonce: 1n, userFeeIncrease: 0, signaturePublicKeyId: 2, signature: new Uint8Array() } as never).toStateTransition()
     const t = await decodeUnsigned(hex(transfer.toBytes()))
-    expect(reviewDecoded(t, { signable: '' }, review)).toEqual(['this is not a write Forge makes'])
+    expect(reviewDecoded(t, { signable: '' }, review)).toEqual(['it is not exactly one document write'])
   })
 })

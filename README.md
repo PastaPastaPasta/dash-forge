@@ -8,7 +8,7 @@
 |---|---|
 | **Mainnet** | Live since 2026-11-24 at **[forge.dashhq.org](https://forge.dashhq.org)**. Real DASH. |
 | **Testnet** | Live at **[testnet-forge.dashhq.org](https://testnet-forge.dashhq.org)**. Free test DASH; the network can be reset. |
-| **Binaries** | The latest release, [v0.3.1](https://github.com/PastaPastaPasta/dash-forge/releases/tag/v0.3.1) (2026-11-26), works on **mainnet** and **testnet**. Testnet stays its default network ([release notes](docs/releases/v0.3.1.md)). |
+| **Binaries** | The latest release, [v0.3.2](https://github.com/PastaPastaPasta/dash-forge/releases/tag/v0.3.2) (2026-11-27), works on **mainnet** and **testnet**. Testnet stays its default network ([release notes](docs/releases/v0.3.2.md)). |
 
 [Networks](docs/networks.md) has contract ids and history.
 
@@ -22,7 +22,7 @@ Then **New → Repository**, and **Settings → Storage** to choose where code i
 
 ## Use it from the terminal
 
-`dg` is a `gh`-style CLI, and `git-remote-dash` lets plain git use `dash://` URLs. Install both from the latest release ([v0.3.1](docs/releases/v0.3.1.md); the script checks the release archive's SHA-256 and installs into `~/.local/bin`):
+`dg` is a `gh`-style CLI, and `git-remote-dash` lets plain git use `dash://` URLs. Install both from the latest release ([v0.3.2](docs/releases/v0.3.2.md); the script checks the release archive's SHA-256 and installs into `~/.local/bin`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh
@@ -38,7 +38,9 @@ dg init                                    # creates the repository, adds `origi
 
 Clone and push with plain git: `git clone dash://<owner>/<repo>`, `git push` (to clone from mainnet before you sign in there: `git clone -c dash.network=mainnet dash://<owner>/<repo>`). Every push prints its cost first ([costs](docs/guides/costs.md)).
 
-- **Network:** `--network mainnet` on the first sign-in makes mainnet your default for `dg` and `git`. Without it the tools use testnet (free test DASH; DashPay's testnet build).
+Without git-remote-dash, public repositories clone over plain HTTPS: `git clone https://git-forge.dashhq.org/<owner>/<repo>.git` (testnet: `testnet-git-forge.dashhq.org`). **This mirror is centralized:** one read-only server run by dashhq, an optional convenience. `dash://` with git-remote-dash is the decentralized path, and `dg verify-mirror <url>` checks the mirror against Dash Platform ([forge-gateway](docs/hosting/forge-gateway.md)).
+
+- **Network:** `--network mainnet` on the first sign-in makes mainnet your default for `dg` and `git`. Without it the tools use testnet (free test DASH; sign in there with an identity file or recovery phrase, as no released DashPay build signs in on testnet since protocol 15).
 - **Other installs:** Windows, manual downloads, attestations and building from source (Rust, `protoc` 25+ and, on Linux, a C compiler, `pkg-config` and the OpenSSL headers) are in [INSTALL.md](docs/INSTALL.md#build-from-source).
 
 <details>

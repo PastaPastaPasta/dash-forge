@@ -49,7 +49,7 @@ This one line installs the latest release's checksum-verified binaries into `~/.
 curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh
 ```
 
-The latest release, v0.3.1, works on mainnet and testnet, with testnet as its default network.
+The latest release, v0.3.2, works on mainnet and testnet, with testnet as its default network.
 
 [INSTALL.md](../INSTALL.md) covers what the script checks (the SHA-256, and the build attestation when `gh` is installed), manual downloads, Windows (WSL), `cargo binstall`, and pinning a version.
 
@@ -91,10 +91,10 @@ dg auth new
 
 **Other ways in.** All of these derive the same keys from the same 12 words, so an identity made in one opens in the others:
 
-- **In the web app**: on [testnet-forge.dashhq.org](https://testnet-forge.dashhq.org), **Sign in → Other ways to sign in → Create a new identity**. It shows 12 words, checks three of them, protects this browser's key with a passkey or a passphrase, and shows a deposit QR code. One registration creates the identity and a limited key for this browser. (On [forge.dashhq.org](https://forge.dashhq.org), mainnet, **Other ways to sign in** leads newcomers to DashPay instead, to create the identity in the wallet and sign in with it; creating in the page is under its **Advanced**.)
+- **In the web app**: on [testnet-forge.dashhq.org](https://testnet-forge.dashhq.org), **Sign in → Other ways to sign in → Create a new identity**. It shows 12 words, checks three of them, protects this browser's key with a passkey or a passphrase, and shows a deposit QR code. One registration creates the identity and a limited key for this browser. (On [forge.dashhq.org](https://forge.dashhq.org), mainnet, **No DashPay yet? Get it first** under the wallet tile leads newcomers to DashPay instead, to create the identity in the wallet and sign in with it; creating in the page is under **Other ways to sign in → Advanced**.)
 - **With the Dash bridge**: <https://bridge.thepasta.org>, on testnet, then **Download Key Backup**.
 
-To sign the *browser* in with an identity you already have, the web app also offers **Use my Dash wallet** (scan a QR code with DashPay and approve once for all of Forge). On testnet that needs DashPay Wallet for Android's testnet build, 11.9.2 or later; [Identity and keys](identity-and-keys.md#signing-in-with-the-dash-wallet-app-what-works-today) says which wallets and networks work, and the caveats.
+To sign the *browser* in with an identity you already have, the web app also offers **Use my Dash wallet** (scan a QR code with DashPay and approve once for all of Forge). That works on mainnet; on testnet no released DashPay build signs in since protocol 15. [Identity and keys](identity-and-keys.md#signing-in-with-the-dash-wallet-app-what-works-today) says which wallets and networks work, and the caveats.
 
 ---
 
@@ -106,7 +106,7 @@ To sign the *browser* in with an identity you already have, the web app also off
 dg auth login
 ```
 
-It prints a QR code (and the same request as a `dashpay://connect` link). Scan it in DashPay (**More → Tools → Connections → Scan QR**; on testnet, DashPay's testnet build) and approve: the wallet adds a limited key to your identity, and `dg` shows the identity and asks you to confirm it before storing the key. The recovery phrase and the master key stay on the phone. [Signing in from the terminal with DashPay](identity-and-keys.md#signing-in-from-the-terminal-with-dashpay) has the details.
+It prints a QR code (and the same request as a `dashpay://connect` link). Scan it in DashPay (**More → Tools → Connections → Scan QR**; mainnet only for now: no released DashPay build signs in on testnet since protocol 15, so use the file or words below there) and approve: the wallet adds a limited key to your identity, and `dg` shows the identity and asks you to confirm it before storing the key. The recovery phrase and the master key stay on the phone. [Signing in from the terminal with DashPay](identity-and-keys.md#signing-in-from-the-terminal-with-dashpay) has the details.
 
 No wallet? Sign in with a bridge `dash-identity-<id>.json` or the 12 words instead:
 
@@ -172,7 +172,7 @@ dg storage test r2-main   # re-run the checks at any time
 
 **In the browser**, open **Settings → Storage** (`/settings/storage`) in the web app. The wizard has the same providers, tests them from the page (so it checks what the browser will actually do), and keeps the credentials encrypted in this browser's vault. Browser storage settings are used for everything the web app uploads: a merge's pack, a commit the browser makes to a pull request's branch (applying suggestions, "Update branch"), and release assets. `git push` uses `dg`'s profiles.
 
-After a sign-in with your Dash wallet (web or `dg auth login --wallet`; `dg` on mainnet from the first release after v0.3.1), storage profiles also [follow your identity](identity-and-keys.md#settings-that-follow-your-identity) to every browser and `dg` where you sign in with the wallet.
+After a sign-in with your Dash wallet (web or `dg auth login --wallet`; `dg` on mainnet from v0.3.2), storage profiles also [follow your identity](identity-and-keys.md#settings-that-follow-your-identity) to every browser and `dg` where you sign in with the wallet.
 
 [Bring your own storage](bring-your-own-storage.md) has the provider-by-provider setup and the flags for scripts.
 
@@ -219,7 +219,7 @@ A repository is three small documents in Forge's shared contracts: the `repo` it
 
 What it does, in order:
 
-- **Picks the storage before spending anything**: `--storage <profiles>` (comma-separated; `platform` is built in), else `dash.storage` from git config (this repository's, then your global one), else your only storage profile. With none, a terminal offers a picker; otherwise it stops with [E508](../errors.md#e508), prices what Platform storage would cost for this repository, and tells you to run `dg storage add` first or pass `--storage platform` to accept that price. Nothing is written.
+- **Picks the storage before spending anything**: `--storage <profiles>` (comma-separated; `platform` is built in), else `dash.storage` from git config (this repository's, then your global one), else your only storage profile (a Dash Platform profile `dg storage add` saved counts when you have no other). With none, a terminal offers a picker; otherwise it stops with [E508](../errors.md#e508), prices what Platform storage would cost for this repository, and tells you to run `dg storage add` first or pass `--storage platform` to accept that price. Nothing is written.
 - **Checks everything else that could refuse**: the identity loads, this is a git repository ([E206](../errors.md#e206) otherwise), the remote name is free, HEAD is on a branch, and every storage secret resolves. Nothing is created when any of these fails.
 - **Creates the repository**, named after the directory unless you pass `--name` (`dg repo create <name>`). Its first config records where the packs live, so readers and the web app know where to look. It also protects the default branch and every tag: only maintainers can push to the default branch or create and move tags, and writers propose changes with pull requests. Pass `--no-protect` to leave both open, or change it later with `dg repo protect`.
 - **Turns on members-only content**, so members can post comments, reviews and issues only members can read, while everyone can still see that something was posted, by whom and when. It sets up your key for the repository (about 0.0011 DASH). Pass `--no-members-only` to skip it; a maintainer can turn it on later with `dg repo members enable` ([Members-only content](../security/audiences.md#turn-on-members-only-content)). If your identity file has no encryption key, the plan says it stays off and how to add one. If setting it up fails, the repository is still created, and `dg` warns and prints the fix: `dg repo members enable <owner>/<repo>`. Imports, mirrors and forks don't turn it on.
@@ -260,6 +260,8 @@ Anyone can clone a public repository without an identity: `git clone dash://<own
 ```sh
 git clone -c dash.network=testnet dash://<owner>/<repo>
 ```
+
+Without git-remote-dash, a public repository also clones with plain git from dashhq's read-only mirror: `git clone https://git-forge.dashhq.org/<owner>/<repo>.git` (testnet: `testnet-git-forge.dashhq.org`). That mirror is one server run by dashhq, so it is centralized; `dash://` needs no server. [Plain git clones](../FAQ.md#can-i-clone-with-plain-git) has the details.
 
 The repository page's **Clone** box shows this command, with the network filled in.
 

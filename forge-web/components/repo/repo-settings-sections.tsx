@@ -11,8 +11,8 @@
  *   maintainer-gated `protectedRefUpdate`, and a writer's plain `refUpdate` there is inert.
  * - The branch policy and the archived flag are client rules: every Forge client applies them,
  *   a maintainer can override the policy, and consensus enforces neither.
- * - A private repo's config is sealed; the browser cannot seal it yet, so its config controls
- *   say so and point at the CLI (`SealedConfigError`). The policy has no text and is written
+ * - A private repo's config is sealed under its current key, as `dg` writes it; a member whose
+ *   tab can't open the repo yet is told to unlock first. The policy has no text and is written
  *   as is; the description and topics are public by design (`private-repos.md` §7).
  */
 
@@ -24,8 +24,6 @@ import { Archive, Globe, Info, Lock, Plus, ShieldCheck, Trash2 } from 'lucide-re
 import { RowMenu } from '@/components/ui/row-menu'
 import type { RepoHome } from '@/lib/view'
 import { isLive, plural } from '@/lib/view'
-import { dgNetworkFlags } from '@/lib/view/repo-commands'
-import { ACTIVE_NETWORK } from '@/lib/constants'
 import {
   CONFIG_LAG_MS,
   DEFAULT_CONFIG,
@@ -59,7 +57,8 @@ import {
   type ConfigChange,
   type RepoDocEdit,
 } from '@/lib/repo'
-import { MAX_TOPICS } from '@/lib/repo/settings'
+import { MAX_TOPICS, topicChanges } from '@/lib/repo/settings'
+import { readPrivateConfigFresh, writeBlockReason } from '@/lib/repo/private-writes'
 import { writeContractKind } from '@/lib/layout'
 import { missingDefaultProtection } from '@/lib/rules'
 import { mirrorSourceOfRepo } from '@/lib/view/mirror-source'
@@ -204,18 +203,23 @@ function OwnerOnlyNote(): JSX.Element {
   return <Note>Only the owner can change this.</Note>
 }
 
-/** A private repo's config cannot be written from here: say so, and name the CLI command. */
-function SealedNote({ command }: { command: string }): JSX.Element {
+/** Why a maintainer can't change a private repo's config from this tab (`note` of {@link useConfigWrite}). */
+function PrivateNote({ text }: { text: string }): JSX.Element {
   return (
-    <div role="note" className="mt-3 flex gap-2 rounded-md border border-anvil-200 bg-anvil-50 px-3 py-2 text-dense dark:border-anvil-800 dark:bg-anvil-900">
-      <Lock className="mt-0.5 h-4 w-4 shrink-0 text-anvil-400" aria-hidden />
-      <span className="min-w-0">
-        This repo is private, so its config is encrypted, and this browser can&apos;t encrypt it yet. Use the CLI, which does:{' '}
-        <code className="font-mono text-[12px] [overflow-wrap:anywhere]">{command}</code>
-        {/* TODO(private-web): write sealed configs once the web holds epoch keys (PR #51's private session) (tracked: #532). */}
-      </span>
-    </div>
+    <p role="note" className="mt-3 flex items-center gap-2 text-dense text-anvil-500 dark:text-anvil-400">
+      <Lock className="h-4 w-4 shrink-0 text-anvil-400" aria-hidden />
+      {text}
+    </p>
   )
+}
+
+/** Why this tab can't write `home`'s sealed config, or null (a public repo, or a member who can). */
+function privateConfigNote(home: RepoHome): string | null {
+  if (home.repo.visibility !== 'private') return null
+  const p = home.private
+  if (p?.access === 'member') return writeBlockReason(p.session.resolution)
+  if (p?.access === 'no-key') return 'Add your encryption key to this browser (Settings → Members-only and private content) to change it.'
+  return 'Unlock this tab to change it.'
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -248,7 +252,11 @@ function useConfigWrite(home: RepoHome, onSaved: () => void) {
     ...(home.config !== null ? { repo: false } : {}),
     ...(identity !== null && identity === home.repo.ownerId ? { contract: false } : {}),
   }
-  const cost = (change: ConfigChange): Cost => previewConfig(applyConfigChange(current, change), first)
+  // A private repo's member writes under the epoch their session writes to.
+  const session = home.private?.access === 'member' ? home.private.session : null
+  const sealedEpoch = home.repo.visibility === 'private' ? (session?.resolution.writeEpoch ?? 0) : null
+  const cost = (change: ConfigChange): Cost => previewConfig(applyConfigChange(current, change), first, sealedEpoch)
+  const note = privateConfigNote(home)
   const ask = (p: PendingConfig): void => {
     if (guard.check(cost(p.change))) setPending(p)
   }
@@ -257,10 +265,14 @@ function useConfigWrite(home: RepoHome, onSaved: () => void) {
     const change = pending.change
     await updateConfig(sdk, signer, home.repo, home.config, change, intent)
     // The write was applied to a fresh read, so confirm by the edited field alone.
-    await retryWhileMissing(async () => {
-      const read = await readConfig(sdk, home.repo)
+    const seen = await retryWhileMissing(async () => {
+      // A failed read (a node, a vault locked meanwhile) is "not seen yet": the write may have landed.
+      const read =
+        home.repo.visibility === 'private' ? await readPrivateConfigFresh(sdk, signer, home.repo).catch(() => null) : await readConfig(sdk, home.repo)
       return read !== null && changeHolds(read, change) ? true : null
     }, 8)
+    // Unconfirmed: keep the draft. Saving again is safe: a config that already holds the change signs nothing.
+    if (seen === null) throw new Error("Sent, but Dash Platform doesn't show it yet. Reload in a minute to check.")
     pending.onDone?.()
     onSaved()
   }
@@ -275,7 +287,15 @@ function useConfigWrite(home: RepoHome, onSaved: () => void) {
       onConfirm={run}
     />
   )
-  return { ask, cost, dialog, disabledReason: guard.disabledReason, current, sealed: home.repo.visibility === 'private' }
+  return {
+    ask,
+    cost,
+    dialog,
+    disabledReason: guard.disabledReason ?? note,
+    current,
+    locked: home.repo.visibility === 'private' && session === null,
+    note,
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -303,7 +323,7 @@ export function GeneralSettings({
   const shownBranch = options.includes(branch) ? branch : home.defaultBranch
   const branchErr = branchProblem(shownBranch)
   const branchChanged = shownBranch !== home.defaultBranch
-  const canEdit = maintainer && !cfg.sealed && live.length > 0
+  const canEdit = maintainer && !cfg.locked && live.length > 0
 
   return (
     <Section id="general" title="General">
@@ -328,7 +348,7 @@ export function GeneralSettings({
           </select>
         </div>
         {live.length === 0 ? <Note>Push a branch first: the default is picked from the repo&apos;s branches.</Note> : null}
-        {cfg.sealed ? <SealedNote command={`dg repo edit ${home.repo.ownerId}/${home.repo.name} --default-branch <branch> ${dgNetworkFlags(ACTIVE_NETWORK)}`} /> : null}
+        {maintainer && cfg.note !== null ? <PrivateNote text={cfg.note} /> : null}
         {canEdit && branchChanged ? (
           <div className="mt-3">
             <SaveBar
@@ -417,10 +437,15 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
   const changed = Object.keys(edit).length > 0
   const problem = descriptionProblem(description) ?? topicsProblem(topics)
   const cost = previewRepoEdit(edit, held.data, home.repo.visibility, home.repo.forge)
-  const run = async (): Promise<void> => {
+  const orgParts = (e: RepoDocEdit): number => {
+    if (e.topics === undefined || home.repo.visibility !== 'public') return 1
+    const { added, removed } = topicChanges(held.data ?? home.v2.topics, e.topics)
+    return 1 + added.length + removed.length
+  }
+  const run = async (intent?: string): Promise<void> => {
     if (orgOwned && pending !== null) {
       const edit = pending
-      await org.submit((s) => listingRequest(s, home.repo, edit))
+      await org.submit((s) => listingRequest(s, home.repo, edit), intent)
       return
     }
     if (!sdk || !signer || pending === null) throw new Error('sign in to continue')
@@ -460,7 +485,7 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
         {owner && changed ? (
           <SaveBar
             disabled={problem !== null || (!orgOwned && guard.disabledReason !== null)}
-            cost={orgOwned ? null : cost}
+            cost={orgOwned ? org.cost(orgParts(edit)) : cost}
             onCancel={reset}
             onSave={() => {
               if (orgOwned) {
@@ -486,7 +511,7 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
             ? "Replaces the description and topics. The repo's name can't change."
             : "Replaces the description and topics. Each topic added or removed costs a little extra so Explore can count it. The repo's name and visibility can't change."
         }
-        cost={pending && !orgOwned ? previewRepoEdit(pending, held.data, home.repo.visibility, home.repo.forge) : null}
+        cost={pending === null ? null : orgOwned ? org.cost(orgParts(pending)) : previewRepoEdit(pending, held.data, home.repo.visibility, home.repo.forge)}
         confirmLabel={orgOwned ? 'Sign & ask co-signers' : 'Sign & save'}
         {...(orgOwned ? {} : { toast: { running: 'Saving the repo details…', done: 'Repository details saved' } })}
         request={orgOwned}
@@ -510,7 +535,7 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
   const nextPatterns = candidate === '' ? patterns : [...patterns, candidate]
   const problem = candidate === '' ? null : patternsProblem(nextPatterns)
   const preview = candidate === '' ? [] : patternMatches(candidate, refNames)
-  const canEdit = maintainer && !cfg.sealed
+  const canEdit = maintainer && !cfg.locked
 
   return (
     <Section id="branches" title="Branches" description="Only maintainers can push to a protected branch or tag.">
@@ -613,9 +638,8 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
           </form>
         ) : canEdit ? (
           <Note>{MAX_PROTECTED_PATTERNS} patterns is the most a repo holds: unprotect one to add another.</Note>
-        ) : cfg.sealed ? (
-          <SealedNote command={`dg repo protect add ${home.repo.ownerId}/${home.repo.name} <pattern> ${dgNetworkFlags(ACTIVE_NETWORK)}`} />
         ) : null}
+        {maintainer && cfg.note !== null ? <PrivateNote text={cfg.note} /> : null}
       </Card>
       <PolicyEditor home={home} maintainer={maintainer} />
       {cfg.dialog}
@@ -699,11 +723,7 @@ function DefaultProtectionSuggestion({ home, cfg }: { home: RepoHome; cfg: Retur
         {note !== '' ? ` ${note}` : null}
       </p>
       <div className="flex shrink-0 items-center gap-1.5">
-        {cfg.sealed ? (
-          <p className="text-[12px] text-anvil-600 dark:text-anvil-300">
-            Run <span className="break-all font-mono">dg repo protect defaults {home.repo.ownerId}/{home.repo.name} {dgNetworkFlags(ACTIVE_NETWORK)}</span>
-          </p>
-        ) : offer.length > 0 && full === null ? (
+        {offer.length > 0 && full === null ? (
           <Button
             size="sm"
             variant="primary"
@@ -1072,7 +1092,7 @@ export function DangerZone({ home, maintainer, owner = false, onSaved }: { home:
           </p>
           <EnforcedBy by="apps" className="mt-1" />
         </div>
-        {maintainer && !cfg.sealed ? (
+        {maintainer && !cfg.locked ? (
           <Button
             variant="outline"
             disabled={cfg.disabledReason !== null}
@@ -1092,9 +1112,7 @@ export function DangerZone({ home, maintainer, owner = false, onSaved }: { home:
           </Button>
         ) : null}
       </div>
-      {cfg.sealed ? (
-        <SealedNote command={`dg repo ${archived ? 'unarchive' : 'archive'} ${home.repo.ownerId}/${home.repo.name} ${dgNetworkFlags(ACTIVE_NETWORK)}`} />
-      ) : null}
+      {maintainer && cfg.note !== null ? <PrivateNote text={cfg.note} /> : null}
       {cfg.dialog}
     </Section>
   )

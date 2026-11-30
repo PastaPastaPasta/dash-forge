@@ -3,8 +3,9 @@
 /**
  * "Use my Dash wallet" with App Connect v2 (`lib/auth/app-connect-v2.ts`; docs/design/wallet-login.md).
  *
- * 1. Request: an App Connect v2 QR, "Copy link" and "Open in wallet" (on a phone the link leads and
- *    the QR sits in a disclosure; the link carries a callback to `/connect/`), with a countdown. ONE
+ * 1. Request: an App Connect v2 QR, "Open in wallet" and "Copy link" on every device (a phone's
+ *    wallet may be on another phone, a computer's may be DashPay Desktop; on a phone the link leads
+ *    and the QR follows; the link carries a callback to `/connect/`), with a countdown. ONE
  *    request, one approval, one key bound to the whole Forge contract group with a budget and an
  *    expiry; those terms, the anti-phishing detail ({@link ScanSafety}) and the wallet versions are
  *    under Details, with one line ({@link ScanOnlyHere}) saying where to scan (SECU-08). The poll
@@ -28,7 +29,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Copy, Fingerprint, RefreshCw, Smartphone } from 'lucide-react'
+import { Copy, Fingerprint, RefreshCw, Wallet } from 'lucide-react'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
@@ -43,12 +44,12 @@ import { ScanOnlyHere, ScanSafety } from '@/components/auth/scan-warning'
 import { enrollPasskey, passkeysAvailable, type Protection } from '@/lib/auth'
 import type { UnlockKind } from '@/lib/auth/vault'
 import { shortId } from '@/lib/utils'
-import { ACTIVE_NETWORK } from '@/lib/constants'
+import { ACTIVE_NETWORK, networkName } from '@/lib/constants'
 import { creditsToDash } from '@/lib/sdk/cost'
 import {
   PollTrigger,
   RequestExpired,
-  appConnectV2Available,
+  appConnectSupport,
   awaitV2Grant,
   disposeV2Request,
   newV2LoginRequest,
@@ -143,10 +144,7 @@ function awaitGrantWithWake(
   return awaitV2Grant(sdk, req, { ...rest, trigger }).finally(stop)
 }
 
-/**
- * A phone or tablet browser: the wallet is on this device, so a link beats a QR. Dash Wallet
- * exists for Android and iOS only, so a desktop browser gets the QR alone.
- */
+/** A phone or tablet browser: "Open in wallet" leads and the QR follows. Both always show. */
 function onMobile(): boolean {
   if (typeof navigator === 'undefined') return false
   const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData
@@ -157,11 +155,14 @@ export function WalletConnectFlow({
   onDone,
   mode = 'login',
   onUnlock,
+  onGetDashPay,
 }: {
   onDone: () => void
   mode?: 'login' | 'renew'
   /** Open the sheet's Unlock view (a v2 sign-in that must wait for a locked wallet key to be opened). */
   onUnlock?: () => void
+  /** Open the sheet's install step, for someone without DashPay (mainnet). */
+  onGetDashPay?: () => void
 }): JSX.Element {
   const { adoptWalletKeys, isLoading, vaults, unlockScope, controller, origin, identity } = useAuth()
   // Read when the request starts (a scope change must not restart a running request).
@@ -191,6 +192,8 @@ export function WalletConnectFlow({
   }, [])
   // What the request is waiting for before its QR can show.
   const [preparing, setPreparing] = useState(PHASE_TEXT.connecting)
+  /** Whether a released wallet reads this chain's protocol; null until checked. */
+  const [releasedWallet, setReleasedWallet] = useState<boolean | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [confirmed, setConfirmed] = useState(false)
   /** The protection picked on the protect step (after "That's me"). */
@@ -346,9 +349,10 @@ export function WalletConnectFlow({
 
     /** The group check's notice for the confirm step; throws {@link NOT_OFFERED} where v2 can't be offered. */
     async function groupNotice(sdk: Sdk): Promise<string | null> {
-      const available = await appConnectV2Available(sdk, ACTIVE_NETWORK.network)
-      if (available === null) throw new Error(UNREAD)
-      if (!available) throw new Error(NOT_OFFERED)
+      const support = await appConnectSupport(sdk, ACTIVE_NETWORK.network)
+      if (support === null) throw new Error(UNREAD)
+      if (!support.v2) throw new Error(NOT_OFFERED)
+      if (!signal.aborted) setReleasedWallet(support.releasedWallet)
       try {
         // Forge's own group check, before any code shows.
         return (await latest.current.controller.checkGroup()).notice
@@ -633,42 +637,40 @@ export function WalletConnectFlow({
       data-testid="wallet-deep-link"
       className={mobile ? MOBILE_LINK : DESKTOP_LINK}
     >
-      <Smartphone className="h-4 w-4" aria-hidden /> Open in wallet
+      <Wallet className="h-4 w-4" aria-hidden /> Open in wallet
     </a>
   ) : null
   return (
     <div className="space-y-3" data-testid="wallet-request">
       {request ? (
-        <p className="text-center text-[15px] font-medium">{mode === 'renew' ? 'Approve in your wallet' : 'Scan with your Dash wallet'}</p>
+        <p className="text-center text-[15px] font-medium">{mode === 'renew' ? 'Approve in your wallet' : mobile ? 'Open your Dash wallet' : 'Scan with your Dash wallet'}</p>
       ) : null}
       {request ? (
-        mobile ? (
-          <>
-            {openLink}
-            <details className="text-[12px] text-anvil-500 dark:text-anvil-400">
-              <summary className="cursor-pointer coarse:py-3">Wallet on another device? Show the QR code</summary>
-              <div className="pt-2">
-                <Qr value={request.uri} label="Wallet login request" size={180} caption={null} />
-              </div>
-            </details>
-          </>
-        ) : (
-          <>
-            <Qr value={request.uri} label="Wallet login request" size={220} caption={null} />
-            <p className="text-center text-dense text-anvil-600 dark:text-anvil-300">Open DashPay → Connections and scan.</p>
-          </>
-        )
+        <>
+          {mobile ? openLink : null}
+          <Qr value={request.uri} label="Wallet login request" size={mobile ? 180 : 220} caption={null} />
+          <p className="text-center text-dense text-anvil-600 dark:text-anvil-300">
+            {mobile ? 'Wallet on another device? Open DashPay → Connections and scan.' : 'Open DashPay → Connections and scan.'}
+          </p>
+        </>
       ) : error ? null : (
         <Waiting label={preparing} />
       )}
       {request ? <Countdown until={request.expiresAt} /> : null}
-      {request && !mobile ? (
+      {request ? (
         <div className="flex justify-center gap-2">
           <CopyLink uri={request.uri} />
-          {openLink}
+          {mobile ? null : openLink}
         </div>
       ) : null}
       {request ? <ScanOnlyHere /> : null}
+      {request && mode === 'login' && onGetDashPay && releasedWallet === true ? (
+        <p className="text-center text-dense">
+          <button type="button" data-testid="wallet-get-dashpay" onClick={onGetDashPay} className="hit-area text-forge-700 underline dark:text-forge-400">
+            No DashPay yet? Get it first
+          </button>
+        </p>
+      ) : null}
       {status === 'incomplete-read' && request ? (
         <p className="text-center text-[12px] text-caution-700 dark:text-caution-400" data-testid="incomplete-read">
           Still checking for your wallet&apos;s answer…
@@ -688,7 +690,7 @@ export function WalletConnectFlow({
               <ApprovalTerms budget={request.terms.budget} expiresAt={request.terms.expiresAt} />
             </p>
             <ScanSafety syncs={syncBinding.current && ACTIVE_NETWORK.v2?.user !== undefined} />
-            {mode === 'login' ? <WalletSupportNote /> : null}
+            {mode === 'login' ? <WalletSupportNote releasedWallet={releasedWallet} /> : null}
           </div>
         </details>
       ) : null}
@@ -727,7 +729,7 @@ function CopyId({ id }: { id: string }): JSX.Element {
 const MOBILE_LINK = 'flex w-full items-center justify-center gap-2 rounded-md bg-forge-700 px-4 py-3 text-dense font-medium text-white hover:bg-forge-800'
 const DESKTOP_LINK = 'inline-flex items-center gap-1.5 rounded-md border border-anvil-300 px-3 py-1.5 text-[13px] hover:bg-anvil-50 dark:border-anvil-700 dark:hover:bg-anvil-850'
 
-/** Copies the request link (for a wallet on this device that did not open from the button). */
+/** Copies the request link without its callback, to paste into a wallet on any device (DashPay Desktop, another phone). */
 function CopyLink({ uri }: { uri: string }): JSX.Element {
   const [copied, copy] = useCopy(uri)
   return (
@@ -818,25 +820,28 @@ const UNREAD = "Couldn't read Platform to check what your wallet can answer. Try
 export const DASHPAY_ANDROID_RELEASES = 'https://github.com/dashpay/dash-wallet/releases/latest'
 
 /**
- * Which wallets can answer here (docs/design/wallet-primary.md, checked 2026-11-22): App Connect
- * v2 in DashPay for Android 11.9.2 and Dash Wallet for iOS 9.1.4. On testnet only Android's
- * testnet build (an APK on the GitHub release) is verified, so only it is named there.
+ * Which wallets can answer here (docs/design/wallet-primary.md): App Connect v2 in DashPay for
+ * Android 11.9.2 and Dash Wallet for iOS 9.1.4, while the chain runs a protocol they read
+ * (`releasedWalletReads`); on testnet only Android's testnet build was ever verified.
  */
-function WalletSupportNote(): JSX.Element {
+function WalletSupportNote({ releasedWallet }: { releasedWallet: boolean | null }): JSX.Element | null {
+  if (releasedWallet === null) return null
   return (
     <p data-testid="wallet-support" className="text-[12px] text-anvil-500 dark:text-anvil-400">
-      {ACTIVE_NETWORK.network === 'testnet' ? (
-        <>
-          Works with DashPay for Android 11.9.2 or later, which reads App Connect v2 dashpay://connect codes. On testnet, use its testnet build (More → Tools → Connections): the{' '}
-          <code>-testnet.apk</code> on the{' '}
-          <a href={DASHPAY_ANDROID_RELEASES} target="_blank" rel="noreferrer" className="text-forge-700 underline dark:text-forge-400">
-            DashPay Wallet releases (opens in a new tab)
-          </a>
-          .
-        </>
-      ) : (
-        'Works with DashPay for Android 11.9.2 or later and Dash Wallet for iOS 9.1.4 or later (More → Tools → Connections), which read App Connect v2 dashpay://connect codes.'
-      )}
+      {!releasedWallet && ACTIVE_NETWORK.network !== 'devnet'
+        ? `Released DashPay builds (11.9.2, and the 12.0.2 pre-release) can't sign in on ${networkName()} since its latest Platform upgrade.`
+        : ACTIVE_NETWORK.network === 'testnet' ? (
+          <>
+            Works with DashPay for Android 11.9.2 or later, which reads App Connect v2 dashpay://connect codes. On testnet, use its testnet build (More → Tools → Connections): the{' '}
+            <code>-testnet.apk</code> on the{' '}
+            <a href={DASHPAY_ANDROID_RELEASES} target="_blank" rel="noreferrer" className="text-forge-700 underline dark:text-forge-400">
+              DashPay Wallet releases (opens in a new tab)
+            </a>
+            .
+          </>
+        ) : (
+          'Works with DashPay for Android 11.9.2 or later and Dash Wallet for iOS 9.1.4 or later (More → Tools → Connections), which read App Connect v2 dashpay://connect codes.'
+        )}
     </p>
   )
 }

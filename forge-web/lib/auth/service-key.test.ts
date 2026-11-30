@@ -101,6 +101,14 @@ describe('serviceKey', () => {
     expect(controller.serviceKey()).toEqual({ identityId: ID, keyId: 6, wif: wifOf(6) })
   }, 90_000)
 
+  it('a pasted key knows whether it covers the whole Forge group', async () => {
+    keys = [key(0, wifOf(1), 0), key(7, wifOf(7), 0)]
+    expect((await controller.loginWithRawKey(ID, wifOf(7))).groupKey).toBe(true)
+    controller.logout()
+    keys = [key(0, wifOf(1), 0), { ...key(7, wifOf(7), 0), contractBounds: { toJSON: () => ({ $type: 'singleContract', id: FORGE.core }) } }]
+    expect((await controller.loginWithRawKey(ID, wifOf(7))).groupKey).toBe(false)
+  }, 90_000)
+
   it('names a pasted key by the id found on chain, with its HASH160 type', async () => {
     keys = [key(0, wifOf(1), 0), key(7, wifOf(7), 2)]
     await controller.loginWithRawKey(ID, wifOf(7))

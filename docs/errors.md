@@ -296,6 +296,8 @@ Nothing was signed in either case.
 
 **This key's budget is used up.** The limited key signing for you has spent its whole budget (the identity's balance is untouched). Budgets bound what a leaked key could spend.
 
+**This key's budget is too low for this write.** The key still has some budget, but less than this write costs: the cause says both amounts in DASH ("this key (#23) has 0.001 DASH of budget left; this write needs about 0.0012 DASH"). Smaller writes may still fit; the fix is the same.
+
 **What to do:** get a fresh limited key: `dg auth login` (your DashPay wallet approves it), or `dg auth login <identity file>` / `dg auth login --mnemonic` (uses the master key once), with a larger `--budget` if you need one. `dg auth keys add --budget <DASH>` adds one to a signed-in identity.
 
 **Before a push uploads.** When the signing key has a budget, `git push` reads what is left and compares it with the estimate (an upper bound) before it stores anything, so a push the key cannot afford stops here before it stores anything. The estimate is an upper bound, so a budget only just above the real cost can still be refused: register a key with a bigger budget (`dg auth keys add --budget <DASH>`).
@@ -504,6 +506,12 @@ Two common ones:
 **An environment hasn't been shared with you.** Each version of an environment is encrypted for the people its audience covered when it was saved. You are not one of them: either the environment isn't for you, or you joined its group (or got a new encryption key) after its last save. From outside the two look the same, so the message doesn't say which.
 
 **What to do:** if you should have access, ask a maintainer to save it again (`dg env resave --env <name>`, or `dg env resave --all`). Maintainers see exactly who is missing in `dg env ls`.
+
+## E613
+
+**Forge won't sign this request.** A request of an organization you belong to can't be signed or put on Platform as it is: its parts don't form a whole request, or the review of what it writes found a problem (it writes as another identity, to a contract that isn't Forge's, raises the fee, was overtaken, or changes the members of a repository that now has members-only content or environments). The message lists the reasons.
+
+**What to do:** nothing on your side is misconfigured. A request that can never be valid can be dismissed on this computer for free: `dg org dismiss <request>`. Decline (`dg org decline <request>`) is for a valid request you disagree with.
 
 ## E701
 

@@ -2,9 +2,13 @@
 //! multisig.dashhq.org (docs/design/organizations.md). A member connects one, reviews and signs
 //! the requests its members make, and the last signature puts a request on Platform.
 //!
+//! Requests, signatures, declines and broadcast records are `forge-org` documents on Platform
+//! (§10), written by the member's own signed-in identity. The relay is read only for the key
+//! ceremony when connecting.
+//!
 //! The recovery phrase comes from `--phrase-file`, `DG_ORG_PHRASE` or a hidden prompt, and is
 //! never stored. Connected organizations are kept in `orgs.json` beside `config.toml`, public
-//! values only.
+//! values only, and each one's key ceremony in `org-ceremonies/`.
 
 use std::path::{Path, PathBuf};
 
@@ -14,9 +18,10 @@ use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use forge_core::org::owner::OwnerKind;
-use forge_core::org::request::{self, Request, RequestStatus};
+use forge_core::org::request::{self, Request, RequestStatus, Summary};
+use forge_core::org::session::Discovered;
 use forge_core::org::{self as core_org, MemberKeys, Org, OrgRecord, Seed};
-use forge_core::platform::PlatformClient;
+use forge_core::platform::{LoadedIdentity, PlatformClient, WriteEngine};
 use forge_core::rules::v2::Role;
 use forge_core::user_error::{codes, UserError};
 
@@ -50,7 +55,12 @@ pub enum OrgCommand {
         phrase: PhraseArgs,
     },
     /// List the organizations connected on this computer.
-    List,
+    List {
+        /// Look up again the organizations your memberships name that gave no record lately
+        /// (connect again, not readable, group on another relay).
+        #[arg(long)]
+        refresh: bool,
+    },
     /// Open requests in your organizations, and which wait for your signature.
     Requests {
         /// Only this organization (its identity id or name).
@@ -87,6 +97,29 @@ pub enum OrgCommand {
         #[command(flatten)]
         phrase: PhraseArgs,
     },
+    /// Publish the organization on Platform: its roster (so members sign from Platform alone)
+    /// and the "N of M" link in its profile (other profile fields kept). A request the members
+    /// sign.
+    Publish {
+        /// The organization (its identity id or name).
+        org: String,
+        #[command(flatten)]
+        phrase: PhraseArgs,
+    },
+    /// Hide a request on this computer (free; nothing is written). For a request Forge won't
+    /// sign; decline a valid request you disagree with instead.
+    Dismiss {
+        /// The request id.
+        request: String,
+    },
+    /// Copy your own messages in the relay's open requests to Platform (once per member, after
+    /// upgrading dg). Requests nobody copies can still be finished in multisig.dashhq.org.
+    Migrate {
+        /// The organization (its identity id or name).
+        org: String,
+        #[command(flatten)]
+        phrase: PhraseArgs,
+    },
 }
 
 pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
@@ -97,8 +130,20 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             relay,
             phrase,
         } => connect(ctx, group, relay.as_deref(), phrase).await,
-        OrgCommand::List => {
-            list(ctx);
+        OrgCommand::List { refresh } => {
+            let found = match ctx.connect().await {
+                Ok(c) => known_all(ctx, &c, *refresh).await,
+                Err(e) => Known {
+                    orgs: connected(ctx),
+                    problems: vec![format!(
+                        "Couldn't check Platform for your organizations: {}",
+                        line(&e.to_string())
+                    )],
+                    ..Known::default()
+                },
+            };
+            found.note(ctx);
+            list(ctx, &found.orgs, &found.stale, &found.problems);
             Ok(())
         }
         OrgCommand::Requests { org } => requests(ctx, org.as_deref()).await,
@@ -110,6 +155,9 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             phrase,
         } => decline(ctx, request, reason.as_deref().unwrap_or(""), phrase).await,
         OrgCommand::Finish { request, phrase } => finish(ctx, request, phrase).await,
+        OrgCommand::Publish { org, phrase } => publish(ctx, org, phrase).await,
+        OrgCommand::Dismiss { request } => dismiss(ctx, request).await,
+        OrgCommand::Migrate { org, phrase } => migrate(ctx, org, phrase).await,
     }
 }
 
@@ -138,39 +186,418 @@ fn load_all_from(path: &Path) -> Result<Vec<OrgRecord>> {
     }
 }
 
-fn save_all_to(path: &Path, list: &[OrgRecord]) -> Result<()> {
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(list)?)
-        .with_context(|| format!("writing {}", tmp.display()))?;
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+}
+
+fn save_all_to(path: &Path, list: &[OrgRecord]) -> Result<()> {
+    write_atomic(path, &serde_json::to_vec_pretty(list)?)
 }
 
 /// The organizations connected on this computer for `ctx`'s network.
 pub fn connected(ctx: &Ctx) -> Vec<OrgRecord> {
-    let network = ctx.network_label();
-    store_path()
+    let all = store_path()
         .and_then(|p| load_all_from(&p))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    visible(all, &ctx.network_label(), ctx.identity_id().as_deref())
+}
+
+/// The records `me` sees on `network`: those connected here, and those found through `me`; one
+/// per organization, a connected one first.
+fn visible(all: Vec<OrgRecord>, network: &str, me: Option<&str>) -> Vec<OrgRecord> {
+    let mut out: Vec<OrgRecord> = all
         .into_iter()
-        .filter(|r| r.network == network)
-        .collect()
+        .filter(|r| r.network == network && (r.via.is_none() || r.via.as_deref() == me))
+        .collect();
+    out.sort_by_key(|r| r.via.is_some());
+    let mut seen = std::collections::BTreeSet::new();
+    out.retain(|r| seen.insert(r.org_id.clone()));
+    out
 }
 
 fn remember(record: &OrgRecord) -> Result<()> {
     let path = store_path()?;
     let mut all = load_all_from(&path)?;
-    all.retain(|r| !(r.network == record.network && r.org_id == record.org_id));
-    all.push(record.clone());
+    let same = |r: &OrgRecord| {
+        r.network == record.network && r.org_id == record.org_id && r.via == record.via
+    };
+    match all.iter().position(same) {
+        Some(i) => record.clone_into(&mut all[i]),
+        None => all.push(record.clone()),
+    }
     save_all_to(&path, &all)
 }
 
+/// Where an organization's key ceremony is kept: `org-ceremonies/<network>-<org id>.json`
+/// beside `orgs.json` (public messages only).
+fn ceremony_path_in(dir: &Path, record: &OrgRecord) -> PathBuf {
+    dir.join("org-ceremonies")
+        .join(format!("{}-{}.json", record.network, record.org_id))
+}
+
+fn save_ceremony_in(dir: &Path, record: &OrgRecord, messages: &[Value]) -> Result<()> {
+    write_atomic(
+        &ceremony_path_in(dir, record),
+        &serde_json::to_vec(messages)?,
+    )
+}
+
+fn load_ceremony_in(dir: &Path, record: &OrgRecord) -> Vec<Value> {
+    std::fs::read(ceremony_path_in(dir, record))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// forge-org's id on this network, or why organizations can't be used here yet.
+fn org_contract(ctx: &Ctx) -> Result<String> {
+    ctx.target.require_v2()?.org.clone().ok_or_else(|| {
+        UserError::new(
+            codes::NOT_DEPLOYED,
+            format!(
+                "organizations need the forge-org contract, which is not registered on {} yet",
+                ctx.network_label()
+            ),
+        )
+        .into()
+    })
+}
+
+/// The organizations connected here, and those the signed-in identity is bound to on Platform
+/// (its `orgMember` documents), which a fresh computer then remembers (§10.5 "Inbox by
+/// identity"). Signing still needs the phrase.
+async fn known(ctx: &Ctx, client: &PlatformClient) -> Vec<OrgRecord> {
+    let found = known_all(ctx, client, false).await;
+    found.note(ctx);
+    found.orgs
+}
+
+/// What looking for the organizations found: the records, the organizations whose current key
+/// no longer includes the identity's member key (connect again), and what could not be read.
+#[derive(Debug, Default, PartialEq)]
+struct Known {
+    orgs: Vec<OrgRecord>,
+    stale: Vec<String>,
+    problems: Vec<String>,
+    /// The identity's id can't be told without opening its key, which a read doesn't do.
+    locked: bool,
+}
+
+impl Known {
+    /// Say what could not be read, one line each (on stderr, so JSON output stays whole).
+    fn note(&self, ctx: &Ctx) {
+        if !ctx.json {
+            for p in &self.problems {
+                eprintln!("{}", line(p));
+            }
+            if self.locked {
+                eprintln!("{LOCKED}");
+            }
+        }
+    }
+}
+
+/// Why the organizations found through a sealed identity don't show in a read.
+const LOCKED: &str = "Organizations found through your identity show in commands that open its key (dg org sign, decline, finish); a read doesn't open it.";
+
+/// What one membership gave.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+enum Found {
+    Record(OrgRecord),
+    NotInKey,
+    NoCeremony { room: String, relay: String },
+    Failed { reason: String },
+}
+
+/// How long a membership that gave no record is not looked up again, in seconds: a failed
+/// read, and the others (`dg org list --refresh` looks again sooner).
+const FAILED_TTL: u64 = 300;
+const MISS_TTL: u64 = 3600;
+
+/// A membership of `identity` that gave no record at `at` (unix seconds).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Miss {
+    network: String,
+    identity: String,
+    org_id: String,
+    auth_pub: String,
+    room: String,
+    at: u64,
+    found: Found,
+}
+
+impl Miss {
+    /// Still to be believed at `now` (a time ahead of `now` is not).
+    fn is_fresh(&self, now: u64) -> bool {
+        let ttl = if matches!(self.found, Found::Failed { .. }) {
+            FAILED_TTL
+        } else {
+            MISS_TTL
+        };
+        self.at <= now && now - self.at < ttl
+    }
+
+    fn is(&self, network: &str, me: &str, m: &core_org::session::Membership) -> bool {
+        self.network == network
+            && self.identity == me
+            && self.org_id == m.org_id
+            && self.auth_pub == m.auth_pub
+            && self.room == m.room
+    }
+}
+
+fn misses_path(dir: &Path) -> PathBuf {
+    dir.join("org-misses.json")
+}
+
+fn load_misses(dir: &Path) -> Vec<Miss> {
+    std::fs::read(misses_path(dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_misses(dir: &Path, misses: &[Miss]) -> Result<()> {
+    write_atomic(
+        &misses_path(dir),
+        &serde_json::to_vec_pretty(misses).unwrap_or_default(),
+    )
+}
+
+/// What membership `m` of `me` gave when it was looked up lately, if it gave no record.
+fn fresh_miss(
+    misses: &[Miss],
+    network: &str,
+    me: &str,
+    m: &core_org::session::Membership,
+    now: u64,
+) -> Option<Found> {
+    let miss = misses
+        .iter()
+        .find(|x| x.is(network, me, m) && x.is_fresh(now))?;
+    let age = now - miss.at;
+    Some(match &miss.found {
+        Found::Failed { reason } => Found::Failed {
+            reason: format!(
+                "{reason} (checked {} min ago; `dg org list --refresh` checks again)",
+                age / 60
+            ),
+        },
+        f => f.clone(),
+    })
+}
+
+/// Remember what membership `m` of `me` gave (a record is not kept here: it is in `orgs.json`).
+fn note_miss(
+    misses: &mut Vec<Miss>,
+    network: &str,
+    me: &str,
+    m: &core_org::session::Membership,
+    found: &Found,
+    now: u64,
+) {
+    misses.retain(|x| !x.is(network, me, m) && x.is_fresh(now));
+    if !matches!(found, Found::Record(_)) {
+        misses.push(Miss {
+            network: network.to_string(),
+            identity: me.to_string(),
+            org_id: m.org_id.clone(),
+            auth_pub: m.auth_pub.clone(),
+            room: m.room.clone(),
+            at: now,
+            found: found.clone(),
+        });
+    }
+}
+
+/// The relay a record on this computer names for `org_id` (any identity's), else the default.
+fn relay_for(all: &[OrgRecord], network: &str, org_id: &str) -> String {
+    all.iter()
+        .find(|r| r.network == network && r.org_id == org_id)
+        .map_or_else(|| core_org::DEFAULT_RELAY.to_string(), |r| r.relay.clone())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Add what the identity `me`'s memberships gave to the `local` records: a connected record wins,
+/// a found one is `me`'s.
+fn merge_found(local: Vec<OrgRecord>, me: &str, found: Vec<(String, Found)>) -> Known {
+    let mut out = Known {
+        orgs: local,
+        ..Known::default()
+    };
+    for (org_id, f) in found {
+        if out.orgs.iter().any(|r| r.org_id == org_id) {
+            continue;
+        }
+        match f {
+            Found::Record(mut r) => {
+                r.via = Some(me.to_string());
+                out.stale.retain(|o| *o != org_id);
+                out.orgs.push(r);
+            }
+            Found::NotInKey => {
+                if !out.stale.contains(&org_id) {
+                    out.stale.push(org_id);
+                }
+            }
+            Found::NoCeremony { room, relay } => out.problems.push(format!(
+                "The organization {org_id} has no roster on Platform yet, and {relay} has no finished key ceremony for its group: finish the ceremony there, or, if the group is on another relay, connect it once with `dg org connect {room} --relay <url>` (`dg org list --refresh` looks again)"
+            )),
+            Found::Failed { reason } => out.problems.push(format!(
+                "Couldn't read the organization {org_id} on Platform: {reason}"
+            )),
+        }
+    }
+    out
+}
+
+async fn known_all(ctx: &Ctx, client: &PlatformClient, refresh: bool) -> Known {
+    let local = connected(ctx);
+    let Ok(contract) = org_contract(ctx) else {
+        return Known {
+            orgs: local,
+            ..Known::default()
+        };
+    };
+    let Some(me) = ctx.identity_id() else {
+        return Known {
+            orgs: local,
+            locked: ctx.identity_path.is_some(),
+            ..Known::default()
+        };
+    };
+    let memberships = match core_org::session::memberships(client, &contract, &me).await {
+        Ok(m) => m,
+        Err(e) => {
+            return Known {
+                orgs: local,
+                problems: vec![format!(
+                    "Couldn't check Platform for your organizations: {e}"
+                )],
+                ..Known::default()
+            }
+        }
+    };
+    let dir = crate::config::config_dir().ok();
+    let network = ctx.network_label();
+    let all = store_path()
+        .and_then(|p| load_all_from(&p))
+        .unwrap_or_default();
+    let mut misses = dir.as_deref().map(load_misses).unwrap_or_default();
+    let mut before = misses.clone();
+    let now = unix_now();
+    let mut found = Vec::new();
+    for m in memberships {
+        if local.iter().any(|r| r.org_id == m.org_id) {
+            continue;
+        }
+        if let Some(f) = fresh_miss(&misses, &network, &me, &m, now).filter(|_| !refresh) {
+            found.push((m.org_id, f));
+            continue;
+        }
+        let relay = relay_for(&all, &network, &m.org_id);
+        let outcome = match core_org::session::discover(client, &contract, &m, &relay).await {
+            Ok(Discovered::Found(record, ceremony)) => {
+                if let (false, Some(d)) = (ceremony.is_empty(), dir.as_deref()) {
+                    let _ = save_ceremony_in(d, &record, &ceremony);
+                }
+                Found::Record(*record)
+            }
+            Ok(Discovered::NotInKey) => Found::NotInKey,
+            Ok(Discovered::NoCeremony { relay }) => Found::NoCeremony {
+                room: m.room.clone(),
+                relay,
+            },
+            Err(e) => Found::Failed {
+                reason: e.to_string(),
+            },
+        };
+        note_miss(&mut misses, &network, &me, &m, &outcome, now);
+        if let (true, Some(d)) = (misses != before, dir.as_deref()) {
+            let _ = save_misses(d, &misses);
+            before.clone_from(&misses);
+        }
+        found.push((m.org_id, outcome));
+    }
+    let had: Vec<String> = local.iter().map(|r| r.org_id.clone()).collect();
+    let known = merge_found(local, &me, found);
+    for r in known.orgs.iter().filter(|r| !had.contains(&r.org_id)) {
+        let _ = remember(r);
+    }
+    known
+}
+
+/// Read `record`'s organization from Platform, and name the members its record only numbers
+/// (the network part of that runs until the relay has answered once: what it found is kept
+/// beside the record).
+async fn load(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Result<Org> {
+    let mut org = load_unnamed(ctx, client, record).await?;
+    let dir = crate::config::config_dir().ok();
+    let ask = dir
+        .as_deref()
+        .is_some_and(|d| !ceremony_path_in(d, &org.record).exists());
+    let before = org.record.members.clone();
+    if let (Some(kept), Some(d)) = (org.name_members(client, ask).await, dir.as_deref()) {
+        let _ = save_ceremony_in(d, &org.record, &kept);
+    }
+    if org.record.members != before {
+        let _ = remember(&org.record);
+    }
+    Ok(org)
+}
+
+/// Read `record`'s organization from Platform, as this computer knows it.
+async fn load_unnamed(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Result<Org> {
+    let contract = org_contract(ctx)?;
+    let dir = crate::config::config_dir().ok();
+    let ceremony = dir
+        .as_deref()
+        .map(|d| load_ceremony_in(d, &record))
+        .unwrap_or_default();
+    Ok(Org::load(client, &contract, record, ceremony).await?)
+}
+
+/// The signed-in identity, which writes this member's messages.
+struct Member {
+    bridge: forge_core::keystore::BridgeIdentity,
+    identity: LoadedIdentity,
+}
+
+impl Member {
+    async fn of(ctx: &Ctx, client: &PlatformClient) -> Result<Self> {
+        let (bridge, identity) = ctx.signer_on(client).await?;
+        Ok(Self { bridge, identity })
+    }
+
+    fn engine<'a>(&'a self, client: &'a PlatformClient) -> Result<WriteEngine<'a>> {
+        Ok(WriteEngine::new(
+            client,
+            &self.identity,
+            self.bridge.doc_op_key()?,
+        )?)
+    }
+}
+
+/// The organization `which` names: its id, or a label only one organization has.
 fn pick<'a>(orgs: &'a [OrgRecord], which: &str) -> Option<&'a OrgRecord> {
-    orgs.iter()
-        .find(|r| r.org_id == which)
-        .or_else(|| orgs.iter().find(|r| r.label.eq_ignore_ascii_case(which)))
+    if let Some(r) = orgs.iter().find(|r| r.org_id == which) {
+        return Some(r);
+    }
+    let mut named = orgs.iter().filter(|r| r.label.eq_ignore_ascii_case(which));
+    let first = named.next()?;
+    named.next().is_none().then_some(first)
 }
 
 // --- the phrase ------------------------------------------------------------------------------
@@ -252,9 +679,20 @@ async fn connect(ctx: &Ctx, group: &str, relay: Option<&str>, phrase: &PhraseArg
         ))
     })?;
     let relay = relay.unwrap_or(core_org::DEFAULT_RELAY);
-    let (_, keys) = unlock(ctx, phrase)?;
+    let contract = org_contract(ctx)?;
+    let (seed, keys) = unlock(ctx, phrase)?;
     let client = ctx.connect().await?;
-    let (record, _) = core_org::connect(&client, relay, &room, &keys).await?;
+    let member = Member::of(ctx, &client).await?;
+    let engine = member.engine(&client)?;
+    let (mut record, ceremony) =
+        core_org::connect(&client, &contract, relay, &room, &seed, &keys, &engine).await?;
+    if let Some(old) = connected(ctx)
+        .into_iter()
+        .find(|r| r.org_id == record.org_id)
+    {
+        record.dismissed = old.dismissed;
+    }
+    save_ceremony_in(&crate::config::config_dir()?, &record, &ceremony)?;
     remember(&record)?;
     let members: Vec<Value> = record
         .members
@@ -298,15 +736,17 @@ async fn connect(ctx: &Ctx, group: &str, relay: Option<&str>, phrase: &PhraseArg
     Ok(())
 }
 
-fn list(ctx: &Ctx) {
-    let orgs = connected(ctx);
+fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
     ctx.emit(
-        json!({ "network": ctx.network_label(), "orgs": orgs }),
+        json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems }),
         || {
-            if orgs.is_empty() {
+            for o in stale {
+                println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>` (`dg org list --refresh` looks again)");
+            }
+            if orgs.is_empty() && stale.is_empty() && problems.is_empty() {
                 println!("No organizations connected. `dg org connect <group id>` connects one.");
             }
-            for r in &orgs {
+            for r in orgs {
                 println!(
                     "{}  {} of {}  {}",
                     line(&r.label),
@@ -319,36 +759,54 @@ fn list(ctx: &Ctx) {
     );
 }
 
-/// One request's row: who signed, its status (with Platform's view when `client` is given).
+/// One request's row: who signed, its status (with Platform's view and the review when
+/// `client` is given).
 struct Row {
     org: OrgRecord,
     request: Request,
-    status: RequestStatus,
+    summary: Summary,
     collected: usize,
     threshold: usize,
     signed: bool,
     declined: bool,
+    dismissed: bool,
 }
 
 impl Row {
-    async fn of(org: &Org, client: Option<&PlatformClient>, req: Request) -> Self {
-        let mut status = org.status(&req, None);
-        if let (Some(client), true) = (client, status.is_open() || status == RequestStatus::Done) {
-            if let Ok(view) = org.chain_view(client, &req).await {
-                status = org.status(&req, Some(&view));
-            }
+    async fn of(
+        org: &Org,
+        client: Option<(&PlatformClient, &forge_core::network::ForgeIds)>,
+        req: Request,
+    ) -> Self {
+        let mut summary = org.summary(&req, None, &[]);
+        if let (Some((client, forge)), true) = (
+            client,
+            summary.status.is_open() || summary.status == RequestStatus::Done,
+        ) {
+            let problems = org
+                .review(client, forge, &req)
+                .await
+                .map(|r| Org::review_problems(&r))
+                .unwrap_or_default();
+            let view = org.chain_view(client, &req).await.ok();
+            summary = org.summary(&req, view.as_ref(), &problems);
         }
         let (collected, threshold) = org.progress(&req);
         let me = &org.record.auth_pub;
         Self {
             signed: request::approved_by(&org.state, &req, me),
             declined: request::declined_by(&org.state, &req, me),
+            dismissed: org.record.dismissed.contains(&req.id),
             org: org.record.clone(),
-            status,
+            summary,
             collected,
             threshold,
             request: req,
         }
+    }
+
+    fn status(&self) -> RequestStatus {
+        self.summary.status
     }
 
     fn title(&self) -> &str {
@@ -366,52 +824,59 @@ impl Row {
             "id": self.request.id,
             "title": self.title(),
             "forge": self.request.forge,
-            "status": self.status,
+            "status": self.status(),
+            "text": self.summary.text(),
+            "problems": self.summary.problems,
+            "parts": self.summary.parts,
             "collected": self.collected,
             "threshold": self.threshold,
             "signedByYou": self.signed,
             "declinedByYou": self.declined,
+            "dismissed": self.dismissed,
         })
     }
 
     fn open(&self) -> bool {
-        self.status.is_open()
+        !self.dismissed && (self.status().is_open() || self.status() == RequestStatus::Invalid)
     }
 
     fn waits_for_you(&self) -> bool {
-        self.status == RequestStatus::Collecting && !self.signed && !self.declined
+        self.status() == RequestStatus::Collecting && !self.signed && !self.declined
     }
 
     fn state_text(&self) -> String {
-        match self.status {
+        if let Some(text) = self.summary.text() {
+            return text;
+        }
+        match self.status() {
             RequestStatus::Collecting if self.waits_for_you() => format!(
                 "{} of {} signed · waiting for you",
                 self.collected, self.threshold
             ),
             RequestStatus::Collecting => format!("{} of {} signed", self.collected, self.threshold),
             RequestStatus::Ready => "signed, not on Platform yet".into(),
-            RequestStatus::Declined => "declined by too many members".into(),
             other => other.label().into(),
         }
     }
 }
 
 async fn requests(ctx: &Ctx, which: Option<&str>) -> Result<()> {
-    let all = connected(ctx);
+    let client = ctx.connect().await?;
+    let all = known(ctx, &client).await;
     let orgs: Vec<OrgRecord> = match which {
         Some(w) => vec![pick(&all, w).cloned().ok_or_else(|| not_connected(w))?],
         None => all,
     };
     if orgs.is_empty() {
-        list(ctx);
+        list(ctx, &orgs, &[], &[]);
         return Ok(());
     }
-    let client = ctx.connect().await.ok();
+    let forge = ctx.target.require_v2()?.clone();
     let mut rows = Vec::new();
     for record in orgs {
-        let org = load_bound(record, client.as_ref()).await?;
+        let org = load(ctx, &client, record).await?;
         for req in org.requests() {
-            rows.push(Row::of(&org, client.as_ref(), req).await);
+            rows.push(Row::of(&org, Some((&client, &forge)), req).await);
         }
     }
     let open: Vec<&Row> = rows.iter().filter(|r| r.open()).collect();
@@ -437,20 +902,36 @@ async fn requests(ctx: &Ctx, which: Option<&str>) -> Result<()> {
                     "  {}  {}  {}",
                     r.request.id,
                     line(r.title()),
-                    r.state_text()
+                    line(&r.state_text())
                 );
             }
-            if let Some(r) = open.iter().find(|r| r.waits_for_you()) {
-                println!(
-                    "Review and sign: dg org show {0}, then dg org sign {0}",
-                    r.request.id
-                );
-            } else if let Some(r) = open.iter().find(|r| r.status == RequestStatus::Ready) {
-                println!("Put it on Platform: dg org finish {}", r.request.id);
+            let listed: Vec<(&str, RequestStatus, bool)> = open
+                .iter()
+                .map(|r| (r.request.id.as_str(), r.status(), r.waits_for_you()))
+                .collect();
+            for step in next_steps(&listed) {
+                println!("{step}");
             }
         },
     );
     Ok(())
+}
+
+/// What to run next for the open requests listed (id, status, waits for you): sign the first
+/// that waits for you, else finish the first that is ready; and hide each one Forge refuses.
+fn next_steps(open: &[(&str, RequestStatus, bool)]) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some((id, ..)) = open.iter().find(|(_, _, waits)| *waits) {
+        out.push(format!(
+            "Review and sign: dg org show {id}, then dg org sign {id}"
+        ));
+    } else if let Some((id, ..)) = open.iter().find(|(_, s, _)| *s == RequestStatus::Ready) {
+        out.push(format!("Put it on Platform: dg org finish {id}"));
+    }
+    for (id, ..) in open.iter().filter(|(_, s, _)| *s == RequestStatus::Invalid) {
+        out.push(format!("Hide it on this computer: dg org dismiss {id}"));
+    }
+    out
 }
 
 fn not_connected(which: &str) -> anyhow::Error {
@@ -462,19 +943,14 @@ fn not_connected(which: &str) -> anyhow::Error {
     .into()
 }
 
-/// An organization's room, bound to the ceremony whose key the identity holds when Platform can
-/// be read (requests are that ceremony's; after a re-run, the newest ceremony may not be it yet).
-async fn load_bound(record: OrgRecord, client: Option<&PlatformClient>) -> Result<Org> {
-    let mut org = Org::load(record).await?;
-    if let Some(client) = client {
-        let _ = org.bind(client).await;
-    }
-    Ok(org)
-}
-
 /// The connected organization holding request `id` on this network.
-async fn find_request(ctx: &Ctx, id: &str) -> Result<(Org, Request)> {
-    let orgs = connected(ctx);
+async fn find_request(ctx: &Ctx, client: &PlatformClient, id: &str) -> Result<(Org, Request)> {
+    let found = known_all(ctx, client, false).await;
+    found.note(ctx);
+    let orgs = found.orgs;
+    if orgs.is_empty() && !found.problems.is_empty() {
+        anyhow::bail!("{}", line(&found.problems.join("; ")));
+    }
     if orgs.is_empty() {
         return Err(
             UserError::new(codes::NOT_FOUND, "no organization is connected")
@@ -482,11 +958,10 @@ async fn find_request(ctx: &Ctx, id: &str) -> Result<(Org, Request)> {
                 .into(),
         );
     }
-    let client = ctx.connect().await.ok();
     let mut unread = Vec::new();
     for record in orgs {
         let label = record.label.clone();
-        match load_bound(record, client.as_ref()).await {
+        match load(ctx, client, record).await {
             Ok(org) => {
                 if let Ok(req) = org.find(id) {
                     return Ok((org, req));
@@ -508,14 +983,12 @@ async fn find_request(ctx: &Ctx, id: &str) -> Result<(Org, Request)> {
 }
 
 async fn show(ctx: &Ctx, id: &str) -> Result<()> {
-    let (mut org, req) = find_request(ctx, id).await?;
     let client = ctx.connect().await?;
+    let (mut org, req) = find_request(ctx, &client, id).await?;
     org.bind(&client).await?;
     let forge = ctx.target.require_v2()?.clone();
-    let row = Row::of(&org, Some(&client), req.clone()).await;
-    let described = org.describe(&client, &req).await;
-    let reviews = org.review(&client, &forge, &req).await?;
-    let problems: Vec<String> = reviews.iter().flat_map(|r| r.problems.clone()).collect();
+    let row = Row::of(&org, Some((&client, &forge)), req.clone()).await;
+    let described = org.describe(&client, &req, row.status().is_open()).await;
     let name = |auth: &String| org.record.member_name(auth);
     let mut signers: Vec<String> = Vec::new();
     let mut declined: Vec<(String, String)> = Vec::new();
@@ -538,11 +1011,10 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
             }
         }
     }
-    let next = match row.status {
-        RequestStatus::Collecting if row.waits_for_you() && problems.is_empty() => {
-            Some(format!("dg org sign {}", req.id))
-        }
+    let next = match row.status() {
+        RequestStatus::Collecting if row.waits_for_you() => Some(format!("dg org sign {}", req.id)),
         RequestStatus::Ready => Some(format!("dg org finish {}", req.id)),
+        RequestStatus::Invalid if !row.dismissed => Some(format!("dg org dismiss {}", req.id)),
         _ => None,
     };
     let mut value = row.json();
@@ -552,7 +1024,6 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
         .iter()
         .map(|(by, reason)| json!({ "by": by, "reason": reason }))
         .collect::<Vec<_>>());
-    value["problems"] = json!(problems);
     value["next"] = json!(next);
     ctx.emit(value, || {
         println!("{}", line(row.title()));
@@ -560,7 +1031,7 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
             "{} · request {} · {}",
             line(&org.record.label),
             req.id,
-            row.state_text()
+            line(&row.state_text())
         );
         for (i, d) in described.iter().enumerate() {
             println!("  {}. {}", i + 1, line(d));
@@ -568,15 +1039,8 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
         if !signers.is_empty() {
             println!("Signed by: {}", line(&signers.join(", ")));
         }
-        for (by, reason) in &declined {
-            if reason.is_empty() {
-                println!("Declined by: {}", line(by));
-            } else {
-                println!("Declined by: {} ({})", line(by), line(reason));
-            }
-        }
-        if !problems.is_empty() && row.open() {
-            println!("Forge won't sign it: {}", line(&problems.join("; ")));
+        if let Some(l) = declined_line(&declined) {
+            println!("{}", line(&l));
         }
         if let Some(n) = &next {
             println!("Next: {n}");
@@ -586,17 +1050,26 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
 }
 
 async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
-    let (mut org, req) = find_request(ctx, id).await?;
-    let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
     let client = ctx.connect().await?;
+    ctx.know_identity()?;
+    let (mut org, req) = find_request(ctx, &client, id).await?;
+    let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let member = Member::of(ctx, &client).await?;
+    let engine = member.engine(&client)?;
     let forge = ctx.target.require_v2()?.clone();
-    if !ctx.json {
+    let open = Row::of(&org, Some((&client, &forge)), req.clone())
+        .await
+        .status()
+        .is_open();
+    if !ctx.json && open {
         println!("Signing for {}:", line(&org.record.label));
-        for (i, d) in org.describe(&client, &req).await.iter().enumerate() {
+        for (i, d) in org.describe(&client, &req, true).await.iter().enumerate() {
             println!("  {}. {}", i + 1, line(d));
         }
     }
-    let signed = org.sign(&client, &forge, &seed, &keys, &req).await?;
+    let signed = org
+        .sign(&client, &forge, &engine, &seed, &keys, &req)
+        .await?;
     let req = org.find(&req.id)?;
     let (collected, threshold) = org.progress(&req);
     let done = signed.finished.is_some_and(|f| f.done);
@@ -633,9 +1106,15 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
 }
 
 async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Result<()> {
-    let (mut org, req) = find_request(ctx, id).await?;
-    let (_, keys) = unlock_for(ctx, phrase, &org.record)?;
-    let posted = org.decline(&keys, &req, reason).await?;
+    let client = ctx.connect().await?;
+    ctx.know_identity()?;
+    let (mut org, req) = find_request(ctx, &client, id).await?;
+    let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let member = Member::of(ctx, &client).await?;
+    let engine = member.engine(&client)?;
+    let posted = org
+        .decline(&client, &engine, &seed, &keys, &req, reason)
+        .await?;
     ctx.emit(
         json!({ "status": "declined", "org": org.record.label, "id": req.id, "posted": posted }),
         || println!("Declined: {}.", title_of(&req)),
@@ -644,42 +1123,31 @@ async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Resu
 }
 
 async fn finish(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
-    let (mut org, req) = find_request(ctx, id).await?;
-    if org.status(&req, None) == RequestStatus::Declined {
-        return Err(UserError::new(
-            codes::USAGE,
-            "this request can't be finished: it is declined",
-        )
-        .into());
-    }
-    let (_, keys) = unlock_for(ctx, phrase, &org.record)?;
     let client = ctx.connect().await?;
+    ctx.know_identity()?;
+    let (mut org, req) = find_request(ctx, &client, id).await?;
+    let (_, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let member = Member::of(ctx, &client).await?;
+    let engine = member.engine(&client)?;
     let forge = ctx.target.require_v2()?.clone();
-    let finished = org.finish(&client, &forge, &keys, &req).await?;
+    let finished = org.finish(&client, &forge, &engine, &keys, &req).await?;
     let req = org.find(&req.id)?;
     let (collected, threshold) = org.progress(&req);
     if !finished.done {
-        let view = org.chain_view(&client, &req).await.ok();
-        let err = match org.status(&req, view.as_ref()) {
-            RequestStatus::Collecting => UserError::new(
-                codes::USAGE,
-                format!("not ready: {collected} of {threshold} signatures collected"),
-            )
-            .fix(
-                if request::approved_by(&org.state, &req, &org.record.auth_pub) {
-                    format!(
-                        "ask another member to run `dg org sign {}`, or to sign it on the web",
-                        req.id
-                    )
-                } else {
-                    format!("sign it first: `dg org sign {}`", req.id)
-                },
-            ),
-            status => UserError::new(
-                codes::USAGE,
-                format!("this request can't be finished: it is {}", status.label()),
-            ),
-        };
+        let err = UserError::new(
+            codes::USAGE,
+            format!("not ready: {collected} of {threshold} signatures collected"),
+        )
+        .fix(
+            if request::approved_by(&org.state, &req, &org.record.auth_pub) {
+                format!(
+                    "ask another member to run `dg org sign {}`, or to sign it on the web",
+                    req.id
+                )
+            } else {
+                format!("sign it first: `dg org sign {}`", req.id)
+            },
+        );
         return Err(err.into());
     }
     ctx.emit(
@@ -696,6 +1164,61 @@ async fn finish(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     Ok(())
 }
 
+async fn dismiss(ctx: &Ctx, id: &str) -> Result<()> {
+    let client = ctx.connect().await?;
+    let (org, req) = find_request(ctx, &client, id).await?;
+    let mut record = org.record.clone();
+    if !record.dismissed.contains(&req.id) {
+        record.dismissed.push(req.id.clone());
+        remember(&record)?;
+    }
+    ctx.emit(
+        json!({ "status": "dismissed", "org": record.label, "id": req.id }),
+        || println!("Dismissed on this computer: {}.", title_of(&req)),
+    );
+    Ok(())
+}
+
+async fn migrate(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
+    let client = ctx.connect().await?;
+    ctx.know_identity()?;
+    let record = connected_named(ctx, &client, which).await?;
+    let (seed, keys) = unlock_for(ctx, phrase, &record)?;
+    let mut org = load(ctx, &client, record).await?;
+    let relay = core_org::Relay::new(&org.record.relay)?;
+    let room = relay.messages(&org.record.room).await?;
+    let mine = Org::migratable(&room, &org.record.room, &org.cid, &keys.auth_pub);
+    if mine.is_empty() {
+        ctx.emit(
+            json!({ "status": "nothing", "org": org.record.label, "posted": 0 }),
+            || {
+                println!(
+                    "Nothing to copy: you have no messages in {}'s open requests on the relay.",
+                    line(&org.record.label)
+                );
+            },
+        );
+        return Ok(());
+    }
+    ctx.confirm_or_cancel(&format!(
+        "Copy your {} message(s) in {}'s open requests from the relay to Platform? Your identity pays a small fee for each.",
+        mine.len(),
+        line(&org.record.label)
+    ))?;
+    let member = Member::of(ctx, &client).await?;
+    let engine = member.engine(&client)?;
+    let posted = org.migrate(&client, &engine, &seed, &keys, mine).await?;
+    ctx.emit(
+        json!({ "status": "migrated", "org": org.record.label, "posted": posted }),
+        || {
+            println!(
+                "Copied {posted} message(s) to Platform. `dg org requests` lists the requests."
+            );
+        },
+    );
+    Ok(())
+}
+
 fn title_of(req: &Request) -> String {
     if req.title.is_empty() {
         format!("request {}", req.id)
@@ -708,13 +1231,33 @@ fn line(text: &str) -> String {
     core_org::one_line(text)
 }
 
+/// One `Declined by:` line for everyone who declined, each with their reason when they gave one.
+fn declined_line(declined: &[(String, String)]) -> Option<String> {
+    if declined.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = declined
+        .iter()
+        .map(|(by, reason)| {
+            if reason.is_empty() {
+                by.clone()
+            } else {
+                format!("{by} ({reason})")
+            }
+        })
+        .collect();
+    Some(format!("Declined by: {}", names.join(", ")))
+}
+
 // --- owner actions on an organization's repository -------------------------------------------
 
 /// Post `planned` as a new request signed with this member's share, and say what to send the
 /// co-signers. `extra` is merged into the JSON result.
+#[allow(clippy::too_many_arguments)]
 async fn post_request(
     ctx: &Ctx,
     client: &PlatformClient,
+    engine: &WriteEngine<'_>,
     org: &mut Org,
     seed: &Seed,
     keys: &MemberKeys,
@@ -733,14 +1276,14 @@ async fn post_request(
         }
     }
     ctx.confirm_or_cancel(&format!(
-        "Ask {} ({} of {}) to: {}? It posts a request with your signature; the organization pays once enough members sign.",
+        "Ask {} ({} of {}) to: {}? It posts a request with your signature from your identity; the organization pays once enough members sign.",
         line(&org.record.label),
         org.quorum().0,
         org.quorum().1,
         line(&planned.title)
     ))?;
     let req = org
-        .propose(client, seed, keys, &planned.title, planned.writes)
+        .propose(client, engine, seed, keys, &planned.title, planned.writes)
         .await?;
     let (collected, threshold) = org.progress(&req);
     let sign_line = format!("dg org sign {}", req.id);
@@ -765,21 +1308,168 @@ async fn post_request(
     Ok(())
 }
 
-/// The connected organization `which` names (id or name), loaded with its identity, and this
-/// member's keys.
-async fn open_owner(
+enum Kind {
+    RunnerAdd,
+    RunnerRemove,
+    Other,
+}
+
+/// An owner action an organization's members sign.
+pub enum Action<'a> {
+    RepoCreate(&'a forge_core::create::CreateRepoOpts),
+    Grant(&'a forge_core::scope::RepoRef, &'a str, &'a str, Role),
+    Revoke(&'a forge_core::scope::RepoRef, &'a str, &'a str, Role),
+    RunnerAdd(&'a forge_core::scope::RepoRef, &'a str, &'a str),
+    RunnerRemove(&'a forge_core::scope::RepoRef, &'a str, &'a str),
+    Profile(&'a forge_core::rules::profile::ProfileFields),
+    Publish,
+}
+
+/// Build `action` as the organization `record`'s writes and post them as a request signed with
+/// this member's share. `label` names what it acts on; `extra` is merged into the JSON result.
+pub async fn request_action(
     ctx: &Ctx,
     client: &PlatformClient,
     record: OrgRecord,
     phrase: &PhraseArgs,
-) -> Result<(Org, forge_core::platform::LoadedIdentity, Seed, MemberKeys)> {
+    label: &str,
+    action: Action<'_>,
+    mut extra: Value,
+) -> Result<()> {
+    use core_org::actions;
     let (seed, keys) = unlock_for(ctx, phrase, &record)?;
-    let mut org = Org::load(record).await?;
+    let mut org = load(ctx, client, record).await?;
     let identity = org.bind(client).await?;
-    Ok((org, identity, seed, keys))
+    let member = Member::of(ctx, client).await?;
+    let writer = forge_core::platform::org::OrgWriter::new(client, &identity, org.key_id)?;
+    let mut nonces = actions::Nonces::new(&writer, org.held_nonces(client).await?);
+    let owner = actions::Owner {
+        client,
+        org: &identity,
+        writer: &writer,
+        label,
+    };
+    let action_kind = match action {
+        Action::RunnerAdd(..) => Kind::RunnerAdd,
+        Action::RunnerRemove(..) => Kind::RunnerRemove,
+        _ => Kind::Other,
+    };
+    let planned = match action {
+        Action::RepoCreate(opts) => {
+            let p = actions::repo_create(&owner, &mut nonces, opts).await?;
+            extra["repoId"] = json!(p.writes[0].document_id);
+            p
+        }
+        Action::Grant(repo, who, name, role) => {
+            actions::grant(&owner, &mut nonces, repo, who, name, role).await?
+        }
+        Action::Revoke(repo, who, name, role) => {
+            actions::revoke(&owner, &mut nonces, repo, who, name, role).await?
+        }
+        Action::RunnerAdd(repo, who, name) => {
+            actions::runner_add(&owner, &mut nonces, repo, who, name).await?
+        }
+        Action::RunnerRemove(repo, who, name) => {
+            actions::runner_remove(&owner, &mut nonces, repo, who, name).await?
+        }
+        Action::Profile(fields) => actions::profile_set(&owner, &mut nonces, fields).await?,
+        Action::Publish => {
+            let roster = org
+                .ceremony()
+                .and_then(|c| core_org::transport::Roster::of_ceremony(c, Some(&org.record.relay)))
+                .ok_or_else(|| anyhow::anyhow!("{} has no key ceremony to publish", line(label)))?;
+            actions::publish(&owner, &mut nonces, &org_contract(ctx)?, &roster).await?
+        }
+    };
+    if planned.writes.is_empty() {
+        let status = match action_kind {
+            Kind::RunnerAdd => "exists",
+            Kind::RunnerRemove => "not_a_runner",
+            Kind::Other => "unchanged",
+        };
+        extra["status"] = json!(status);
+        extra["org"] = json!(org.record.label);
+        ctx.emit(extra, || {
+            println!(
+                "Nothing to ask {}: {}.",
+                line(label),
+                match status {
+                    "exists" => "that runner is already enrolled",
+                    "not_a_runner" => "that identity is not a runner",
+                    _ => "it is already that way",
+                }
+            );
+        });
+        return Ok(());
+    }
+    let forge = ctx.target.require_v2()?.clone();
+    let problems = org.review_writes(client, &forge, &planned.writes).await?;
+    if !problems.is_empty() {
+        return Err(
+            UserError::new(codes::ORG_REFUSED, request::refused_text(&problems))
+                .note("checked before posting: nothing was written")
+                .into(),
+        );
+    }
+    let engine = member.engine(client)?;
+    post_request(ctx, client, &engine, &mut org, &seed, &keys, planned, extra).await
 }
 
-/// Why `owner` cannot be used as an organization owner: it is not connected here.
+/// The organization `which` (its identity id or name), connected here or found through the
+/// signed-in identity.
+pub async fn connected_named(ctx: &Ctx, client: &PlatformClient, which: &str) -> Result<OrgRecord> {
+    pick(&known(ctx, client).await, which)
+        .cloned()
+        .ok_or_else(|| not_connected(which))
+}
+
+async fn publish(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
+    let client = ctx.connect().await?;
+    ctx.know_identity()?;
+    let record = connected_named(ctx, &client, which).await?;
+    let label = record.label.clone();
+    request_action(
+        ctx,
+        &client,
+        record,
+        phrase,
+        &label,
+        Action::Publish,
+        json!({}),
+    )
+    .await
+}
+
+/// The organization that owns `handle`, connected here or found through the signed-in identity,
+/// or `None` when a person owns it. An organization's repository this computer can't sign for is
+/// refused (the members must `what`), so no personal write is offered for it.
+pub async fn owning_org(
+    ctx: &Ctx,
+    client: &PlatformClient,
+    handle: &forge_core::scope::RepoRef,
+    what: &str,
+) -> Result<Option<OrgRecord>> {
+    if !core_org::enabled(ctx.network()) || ctx.identity_id().as_deref() == Some(handle.owner_id())
+    {
+        return Ok(None);
+    }
+    let owns = |r: &OrgRecord| r.org_id == handle.owner_id();
+    if let Some(record) = connected(ctx).into_iter().find(owns) {
+        return Ok(Some(record));
+    }
+    let Some(refusal) = org_owner_refusal(client, handle, what).await else {
+        return Ok(None);
+    };
+    ctx.know_identity()?;
+    known(ctx, client)
+        .await
+        .into_iter()
+        .find(owns)
+        .map(Some)
+        .ok_or(refusal)
+}
+
+/// Why `owner` cannot be used as an organization owner: this computer can't sign for it.
 async fn owner_refusal(client: &PlatformClient, owner: &str) -> anyhow::Error {
     let multisig = client
         .fetch_identity(owner)
@@ -788,9 +1478,9 @@ async fn owner_refusal(client: &PlatformClient, owner: &str) -> anyhow::Error {
     if multisig {
         UserError::new(
             codes::NOT_FOUND,
-            format!("{owner} is an organization that is not connected on this computer"),
+            format!("{owner} is an organization this identity can't sign for here"),
         )
-        .fix("if you are one of its members, run `dg org connect <group id>` first")
+        .fix(MEMBER_FIX)
         .into()
     } else {
         UserError::new(
@@ -829,7 +1519,8 @@ pub async fn request_repo_create(
         .into());
     }
     let client = ctx.connect().await?;
-    let orgs = connected(ctx);
+    ctx.know_identity()?;
+    let orgs = known(ctx, &client).await;
     let Some(record) = pick(&orgs, owner).cloned() else {
         return Err(owner_refusal(&client, owner).await);
     };
@@ -849,24 +1540,23 @@ pub async fn request_repo_create(
         protect: !o.no_protect,
         ..forge_core::create::CreateRepoOpts::public(name)
     };
-    let (mut org, identity, seed, keys) = open_owner(ctx, &client, record, &args.phrase).await?;
-    let writer = forge_core::platform::org::OrgWriter::new(&client, &identity, org.key_id)?;
-    let mut nonces = core_org::actions::Nonces::new(&writer, org.open_nonces());
-    let owner = core_org::actions::Owner {
-        client: &client,
-        org: &identity,
-        writer: &writer,
-        label: &org.record.label,
-    };
-    let planned = core_org::actions::repo_create(&owner, &mut nonces, &opts).await?;
-    let repo_id = planned.writes[0].document_id.clone();
-    let extra = json!({ "repoId": repo_id, "ownerId": identity.id(), "name": forge_core::resolve::repo_slug(&opts.name)? });
-    post_request(ctx, &client, &mut org, &seed, &keys, planned, extra).await
+    let label = record.label.clone();
+    let extra =
+        json!({ "ownerId": record.org_id, "name": forge_core::resolve::repo_slug(&opts.name)? });
+    request_action(
+        ctx,
+        &client,
+        record,
+        &args.phrase,
+        &label,
+        Action::RepoCreate(&opts),
+        extra,
+    )
+    .await
 }
 
-/// `dg collab add|remove` on a repository a connected organization owns: a request instead of a
-/// write. `None` when the repository is not an organization's this computer is connected to
-/// (no network read when no organization is connected).
+/// `dg collab add|remove` on a repository an organization owns: a request instead of a write.
+/// `None` when a person owns the repository.
 pub async fn route_member_change(
     ctx: &Ctx,
     repo: &str,
@@ -875,8 +1565,7 @@ pub async fn route_member_change(
     add: bool,
     phrase: &PhraseArgs,
 ) -> Result<Option<()>> {
-    let orgs = connected(ctx);
-    if orgs.is_empty() || !core_org::enabled(ctx.network()) {
+    if !core_org::enabled(ctx.network()) {
         return Ok(None);
     }
     let client = ctx.connect().await?;
@@ -884,33 +1573,31 @@ pub async fn route_member_change(
     let Ok(handle) = crate::common::resolve_for(&client, None, &repo_ref).await else {
         return Ok(None);
     };
-    let Some(record) = orgs.iter().find(|r| r.org_id == handle.owner_id()).cloned() else {
+    let Some(record) = owning_org(ctx, &client, &handle, ACCESS_REQUEST).await? else {
         return Ok(None);
     };
     let member = crate::common::resolve_identity(&client, member, "member").await?;
     let member_name = forge_core::org::session::first_name(&client, &member).await;
     let label = format!("{}/{}", record.label, handle.name());
-    let (mut org, identity, seed, keys) = open_owner(ctx, &client, record, phrase).await?;
-    let writer = forge_core::platform::org::OrgWriter::new(&client, &identity, org.key_id)?;
-    let mut nonces = core_org::actions::Nonces::new(&writer, org.open_nonces());
-    let owner = core_org::actions::Owner {
-        client: &client,
-        org: &identity,
-        writer: &writer,
-        label: &label,
-    };
-    let planned = if add {
-        core_org::actions::grant(&owner, &mut nonces, &handle, &member, &member_name, role).await?
-    } else {
-        core_org::actions::revoke(&owner, &mut nonces, &handle, &member, &member_name, role).await?
-    };
     let extra = json!({ "member": member, "role": role.as_str(), "repo": label });
-    post_request(ctx, &client, &mut org, &seed, &keys, planned, extra).await?;
+    let action = if add {
+        Action::Grant(&handle, &member, &member_name, role)
+    } else {
+        Action::Revoke(&handle, &member, &member_name, role)
+    };
+    request_action(ctx, &client, record, phrase, &label, action, extra).await?;
     Ok(Some(()))
 }
 
+/// What an organization's members must do to change who has access to its repository.
+pub const ACCESS_REQUEST: &str = "sign a request to change who has access";
+
+/// How a member gets to sign for an organization this computer can't sign for yet.
+const MEMBER_FIX: &str = "if you are one of its members, sign in with the identity you joined it with, or run `dg org connect <group id>`; then run this command again";
+
 /// The refusal a maintainer gets for an owner action on an organization's repository they
-/// cannot sign for, or `None` when the owner is not an organization.
+/// cannot sign for, or `None` when the owner is not an organization (an owner that can't be read
+/// is refused too).
 pub async fn org_owner_refusal(
     client: &PlatformClient,
     handle: &forge_core::scope::RepoRef,
@@ -920,9 +1607,15 @@ pub async fn org_owner_refusal(
         return None;
     }
     let forge = client.target().require_v2().ok()?;
-    let kind = core_org::owner::owner_kind(client, forge, handle.owner_id())
-        .await
-        .ok()?;
+    let kind = match core_org::owner::owner_kind(client, forge, handle.owner_id()).await {
+        Ok(kind) => kind,
+        Err(e) => {
+            return Some(
+                anyhow::Error::from(e)
+                    .context(format!("couldn't check who owns {}", handle.display())),
+            )
+        }
+    };
     let owner = match kind {
         OwnerKind::Person => return None,
         OwnerKind::Org { threshold, size } => format!("an organization ({threshold} of {size})"),
@@ -931,9 +1624,12 @@ pub async fn org_owner_refusal(
     Some(
         UserError::new(
             codes::NOT_A_WRITER,
-            format!("{} is owned by {owner}: its members must {what}", handle.display()),
+            format!(
+                "{} is owned by {owner}: its members must {what}",
+                handle.display()
+            ),
         )
-        .fix("a member connects it with `dg org connect <group id>`, then runs this command; the others sign with `dg org sign`")
+        .fix(MEMBER_FIX)
         .into(),
     )
 }
@@ -941,22 +1637,35 @@ pub async fn org_owner_refusal(
 /// The `dg auth status` line: how many requests wait for this member's signature, or `None`
 /// when no organization is connected (nothing is read then).
 pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
-    let orgs = connected(ctx);
-    if orgs.is_empty() || !core_org::enabled(ctx.network()) {
+    if !core_org::enabled(ctx.network()) {
+        return None;
+    }
+    let forge = ctx.target.require_v2().ok()?.clone();
+    let local = connected(ctx);
+    if local.is_empty() && (ctx.identity_id().is_none() || org_contract(ctx).is_err()) {
         return None;
     }
     let client = tokio::time::timeout(std::time::Duration::from_secs(8), ctx.connect())
         .await
         .ok()
-        .and_then(Result::ok);
+        .and_then(Result::ok)?;
+    let orgs = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        known_all(ctx, &client, false),
+    )
+    .await
+    .map_or(local, |k| k.orgs);
+    if orgs.is_empty() {
+        return None;
+    }
     let mut n = 0;
     for record in orgs {
-        let load = tokio::time::timeout(
+        let read = tokio::time::timeout(
             std::time::Duration::from_secs(8),
-            load_bound(record, client.as_ref()),
+            load_unnamed(ctx, &client, record),
         );
-        if let Ok(Ok(org)) = load.await {
-            n += org.waiting().len();
+        if let Ok(Ok(org)) = read.await {
+            n += org.waiting(&forge).len();
         }
     }
     Some(n)
@@ -976,7 +1685,67 @@ mod tests {
             label: label.into(),
             threshold: 2,
             members: Vec::new(),
+            dismissed: Vec::new(),
+            via: None,
         }
+    }
+
+    #[test]
+    fn everyone_who_declined_is_on_one_line() {
+        assert_eq!(declined_line(&[]), None);
+        let declined = [
+            ("alice".to_string(), String::new()),
+            ("bob".to_string(), "not yet".to_string()),
+        ];
+        assert_eq!(
+            declined_line(&declined).as_deref(),
+            Some("Declined by: alice, bob (not yet)")
+        );
+    }
+
+    #[test]
+    fn every_refused_request_gets_its_own_dismiss_line() {
+        use RequestStatus::{Collecting, Invalid, Ready};
+        assert_eq!(
+            next_steps(&[("a", Invalid, false), ("b", Invalid, false)]),
+            vec![
+                "Hide it on this computer: dg org dismiss a",
+                "Hide it on this computer: dg org dismiss b"
+            ]
+        );
+        assert_eq!(
+            next_steps(&[
+                ("a", Invalid, false),
+                ("c", Collecting, true),
+                ("d", Ready, false)
+            ]),
+            vec![
+                "Review and sign: dg org show c, then dg org sign c",
+                "Hide it on this computer: dg org dismiss a"
+            ]
+        );
+        assert_eq!(
+            next_steps(&[("c", Collecting, false), ("d", Ready, false)]),
+            vec!["Put it on Platform: dg org finish d"]
+        );
+        assert!(next_steps(&[("c", Collecting, false)]).is_empty());
+    }
+
+    #[test]
+    fn an_older_record_reads_and_the_ceremony_is_kept_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("orgs.json");
+        std::fs::write(&path, r#"[{"network":"testnet","orgId":"A","room":"t_000102030405060708090a0b0c0d0e0f","relay":"https://multisig.dashhq.org","authPub":"e4","label":"acme","threshold":2,"members":[]}]"#).unwrap();
+        let back = load_all_from(&path).unwrap();
+        assert!(back[0].dismissed.is_empty());
+        let r = record("testnet", "A", "acme");
+        assert!(load_ceremony_in(dir.path(), &r).is_empty());
+        save_ceremony_in(dir.path(), &r, &[json!({ "type": "hello" })]).unwrap();
+        assert_eq!(
+            load_ceremony_in(dir.path(), &r),
+            vec![json!({ "type": "hello" })]
+        );
+        assert!(ceremony_path_in(dir.path(), &r).ends_with("org-ceremonies/testnet-A.json"));
     }
 
     #[test]
@@ -991,8 +1760,223 @@ mod tests {
         assert!(!text.to_lowercase().contains("phrase"));
         let back = load_all_from(&path).unwrap();
         assert_eq!(back.len(), 2);
-        assert_eq!(pick(&back, "ACME"), Some(&a));
-        assert_eq!(pick(&back, "A"), Some(&a));
-        assert_eq!(pick(&back, "nope"), None);
+        let testnet = visible(back, "testnet", None);
+        assert_eq!(pick(&testnet, "ACME"), Some(&a));
+        assert_eq!(pick(&testnet, "A"), Some(&a));
+        assert_eq!(pick(&testnet, "nope"), None);
+    }
+
+    #[test]
+    fn found_organizations_stay_with_their_identity_and_labels_must_be_unique() {
+        let mine = OrgRecord {
+            via: Some("ME".into()),
+            ..record("testnet", "A", "acme")
+        };
+        let theirs = OrgRecord {
+            via: Some("OTHER".into()),
+            ..record("testnet", "B", "beta")
+        };
+        let connected = record("testnet", "A", "acme");
+        let all = vec![mine.clone(), theirs, connected.clone()];
+        assert_eq!(visible(all.clone(), "testnet", Some("ME")), vec![connected]);
+        assert_eq!(
+            visible(vec![mine.clone()], "testnet", Some("ME")),
+            vec![mine.clone()]
+        );
+        assert!(visible(all, "testnet", None)
+            .iter()
+            .all(|r| r.org_id == "A"));
+        let twins = vec![
+            record("testnet", "A", "acme"),
+            record("testnet", "B", "ACME"),
+        ];
+        assert_eq!(pick(&twins, "acme"), None);
+        assert_eq!(pick(&twins, "B").map(|r| r.org_id.as_str()), Some("B"));
+    }
+
+    #[test]
+    fn found_organizations_join_the_connected_ones() {
+        let local = vec![record("testnet", "A", "acme")];
+        let found = vec![
+            (
+                "A".to_string(),
+                Found::Record(record("testnet", "A", "other name")),
+            ),
+            (
+                "B".to_string(),
+                Found::Record(record("testnet", "B", "beta")),
+            ),
+            ("C".to_string(), Found::NotInKey),
+            ("C".to_string(), Found::NotInKey),
+            ("D".to_string(), Found::NotInKey),
+            (
+                "D".to_string(),
+                Found::Record(record("testnet", "D", "delta")),
+            ),
+            (
+                "E".to_string(),
+                Found::Failed {
+                    reason: "timed out".into(),
+                },
+            ),
+        ];
+        let k = merge_found(local.clone(), "ME", found);
+        let ids: Vec<(&str, Option<&str>)> = k
+            .orgs
+            .iter()
+            .map(|r| (r.org_id.as_str(), r.via.as_deref()))
+            .collect();
+        assert_eq!(ids, vec![("A", None), ("B", Some("ME")), ("D", Some("ME"))]);
+        assert_eq!(
+            k.orgs[0], local[0],
+            "a connected record wins over a found one"
+        );
+        assert_eq!(k.stale, vec!["C".to_string()]);
+        assert_eq!(
+            k.problems,
+            vec!["Couldn't read the organization E on Platform: timed out".to_string()]
+        );
+
+        let saved = k.orgs.clone();
+        assert_eq!(visible(saved.clone(), "testnet", Some("ME")).len(), 3);
+        let other: Vec<String> = visible(saved, "testnet", Some("OTHER"))
+            .into_iter()
+            .map(|r| r.org_id)
+            .collect();
+        assert_eq!(
+            other,
+            vec!["A".to_string()],
+            "another identity sees only the connected one"
+        );
+    }
+
+    fn membership(org: &str, auth: &str) -> core_org::session::Membership {
+        core_org::session::Membership {
+            org_id: org.into(),
+            room: "t_000102030405060708090a0b0c0d0e0f".into(),
+            auth_pub: auth.into(),
+        }
+    }
+
+    #[test]
+    fn a_membership_that_gave_no_record_is_not_looked_up_again_for_a_while() {
+        let (a, b) = (membership("A", "k1"), membership("B", "k1"));
+        let mut misses = Vec::new();
+        note_miss(&mut misses, "testnet", "ME", &a, &Found::NotInKey, 1000);
+        let failed = Found::Failed {
+            reason: "timed out".into(),
+        };
+        note_miss(&mut misses, "testnet", "ME", &b, &failed, 1000);
+        assert_eq!(misses.len(), 2);
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &a, 1000 + MISS_TTL - 1),
+            Some(Found::NotInKey)
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &a, 1000 + MISS_TTL),
+            None
+        );
+        let Some(Found::Failed { reason }) = fresh_miss(&misses, "testnet", "ME", &b, 1120) else {
+            panic!("a recent failure is remembered");
+        };
+        assert!(
+            reason.starts_with("timed out (checked 2 min ago;") && reason.contains("--refresh")
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &b, 1000 + FAILED_TTL),
+            None
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "OTHER", &a, 1001),
+            None,
+            "per identity"
+        );
+        assert_eq!(
+            fresh_miss(&misses, "devnet-x", "ME", &a, 1001),
+            None,
+            "per network"
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &membership("A", "k2"), 1001),
+            None,
+            "a new member key is looked up"
+        );
+        let mut moved = a.clone();
+        moved.room = "t_ffffffffffffffffffffffffffffffff".into();
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &moved, 1001),
+            None,
+            "another room is looked up"
+        );
+        assert_eq!(
+            fresh_miss(&misses, "testnet", "ME", &a, 999),
+            None,
+            "a time ahead of now is not believed"
+        );
+        let elsewhere = Found::NoCeremony {
+            room: a.room.clone(),
+            relay: core_org::DEFAULT_RELAY.into(),
+        };
+        note_miss(&mut misses, "testnet", "ME", &moved, &elsewhere, 1200);
+        assert_eq!(misses.len(), 3);
+        let back: Vec<Miss> =
+            serde_json::from_slice(&serde_json::to_vec(&misses).unwrap()).unwrap();
+        assert_eq!(back, misses);
+        note_miss(
+            &mut misses,
+            "testnet",
+            "ME",
+            &a,
+            &Found::Record(record("testnet", "A", "acme")),
+            1500,
+        );
+        assert_eq!(
+            misses.iter().map(|x| x.room.as_str()).collect::<Vec<_>>(),
+            vec!["t_ffffffffffffffffffffffffffffffff"],
+            "a found record and the expired failure leave the misses"
+        );
+    }
+
+    #[test]
+    fn a_group_on_another_relay_says_how_to_connect_it() {
+        let mut other = record("testnet", "A", "acme");
+        other.relay = "https://relay.example".into();
+        other.via = Some("OTHER".into());
+        assert_eq!(
+            relay_for(&[other.clone()], "testnet", "A"),
+            "https://relay.example"
+        );
+        assert_eq!(relay_for(&[other], "testnet", "B"), core_org::DEFAULT_RELAY);
+        let k = merge_found(
+            Vec::new(),
+            "ME",
+            vec![(
+                "A".into(),
+                Found::NoCeremony {
+                    room: "t_000102030405060708090a0b0c0d0e0f".into(),
+                    relay: core_org::DEFAULT_RELAY.into(),
+                },
+            )],
+        );
+        assert!(k.orgs.is_empty() && k.stale.is_empty());
+        assert!(k.problems[0].contains(
+            "connect it once with `dg org connect t_000102030405060708090a0b0c0d0e0f --relay <url>`"
+        ));
+    }
+
+    #[test]
+    fn a_failed_check_is_said_not_hidden() {
+        let k = merge_found(
+            Vec::new(),
+            "ME",
+            vec![(
+                "A".into(),
+                Found::Failed {
+                    reason: "no route".into(),
+                },
+            )],
+        );
+        assert!(k.orgs.is_empty() && k.stale.is_empty());
+        assert!(k.problems[0].starts_with("Couldn't read the organization A on Platform"));
     }
 }

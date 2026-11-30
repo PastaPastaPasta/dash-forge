@@ -275,12 +275,15 @@ pub fn context_for(cmd: &Command) -> (Option<&'static str>, Option<&str>) {
         Command::Org(o) => (
             match o {
                 crate::org::OrgCommand::Connect { .. } => "organization not connected",
-                crate::org::OrgCommand::List => "could not list organizations",
+                crate::org::OrgCommand::List { .. } => "could not list organizations",
                 crate::org::OrgCommand::Requests { .. } => "could not read the requests",
                 crate::org::OrgCommand::Show { .. } => "could not show the request",
                 crate::org::OrgCommand::Sign { .. } => "request not signed",
                 crate::org::OrgCommand::Decline { .. } => "request not declined",
                 crate::org::OrgCommand::Finish { .. } => "request not finished",
+                crate::org::OrgCommand::Publish { .. } => "organization not published",
+                crate::org::OrgCommand::Dismiss { .. } => "request not dismissed",
+                crate::org::OrgCommand::Migrate { .. } => "nothing copied to Platform",
             },
             None,
         ),

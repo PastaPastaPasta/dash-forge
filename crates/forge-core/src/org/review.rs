@@ -1,17 +1,21 @@
 //! Review before signing (organizations design §9): every check a signer makes on a proposal's
 //! decoded transition, and the plain description of what it writes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::network::ForgeIds;
 use crate::platform::org::{decode_unsigned, DecodedWrite, NonceState};
 use crate::platform::{FieldValue, PlatformClient};
 use crate::rules::v2::Role;
 
+use super::owner::parse_declared_org;
 use super::state::Proposal;
+use super::transport::Roster;
 
-/// The (document type, action) pairs an organization signs (§9 review step 5).
-pub const ALLOWED: [(&str, &str); 13] = [
+/// The (document type, action) pairs an organization signs (§9 review step 5, §10.5).
+pub const ALLOWED: [(&str, &str); 15] = [
+    ("org", "create"),
+    ("org", "replace"),
     ("repo", "create"),
     ("repo", "replace"),
     ("maintainer", "create"),
@@ -36,12 +40,17 @@ pub struct Expect<'a> {
     pub cid: &'a str,
     pub slot: &'a str,
     pub forge: &'a ForgeIds,
+    /// The roster of the ceremony the organization signs with: what an `org` write must
+    /// publish, and the N of M a declared profile link must name.
+    pub roster: Option<Roster>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Reviewed {
     pub decoded: Option<DecodedWrite>,
     pub problems: Vec<String>,
+    /// Review step 4: the nonce is used or too far ahead (status reads it as `expired`).
+    pub nonce: Option<String>,
 }
 
 impl Reviewed {
@@ -75,6 +84,7 @@ pub fn review_offline(expect: &Expect<'_>, proposal: &Proposal) -> Reviewed {
             return Reviewed {
                 decoded: None,
                 problems,
+                nonce: None,
             };
         }
     };
@@ -82,7 +92,23 @@ pub fn review_offline(expect: &Expect<'_>, proposal: &Proposal) -> Reviewed {
     Reviewed {
         decoded: Some(decoded),
         problems,
+        nonce: None,
     }
+}
+
+/// Whether Forge refuses a request from its parts' offline reviews alone: a part with problems,
+/// two parts on one nonce, or a protected profile field in a write. An organization's requests
+/// never set those fields, so the stored profile holds none and a replace carrying one changes
+/// it (signing compares with the stored profile).
+pub fn refused_offline(parts: &[Reviewed]) -> bool {
+    let mut used = BTreeSet::new();
+    parts.iter().any(|r| {
+        !r.ok()
+            || r.decoded.as_ref().is_some_and(|d| {
+                !used.insert((d.contract_id.clone(), d.nonce))
+                    || protected_profile_problem(d, None).is_some()
+            })
+    })
 }
 
 /// Steps 1, 2, 3 and 5 on a decoded transition and the bytes the proposal asks to sign.
@@ -110,16 +136,55 @@ pub fn decoded_problems(expect: &Expect<'_>, d: &DecodedWrite, signable: &[u8]) 
     if d.signable != signable {
         problems.push("the bytes to sign are not the transition's".into());
     }
+    let home = if d.document_type == "org" {
+        expect.forge.org.as_deref()
+    } else {
+        expect.forge.contract_id_of(&d.document_type)
+    };
     if !ALLOWED.contains(&(d.document_type.as_str(), d.action.as_str())) {
         problems.push(format!(
             "Forge does not sign this kind of write ({} {})",
             super::one_line(&d.action),
             super::one_line(&d.document_type)
         ));
-    } else if expect.forge.contract_id_of(&d.document_type) != Some(d.contract_id.as_str()) {
+    } else if home != Some(d.contract_id.as_str()) {
         problems.push("it writes to a contract that is not this network's Forge".into());
     }
+    problems.extend(roster_problem(expect, d));
     problems
+}
+
+/// §10.5: an `org` write must publish exactly the bound ceremony's roster, and a profile's
+/// declared link must name its N of M.
+fn roster_problem(expect: &Expect<'_>, d: &DecodedWrite) -> Option<String> {
+    let want = expect.roster.as_ref();
+    match d.document_type.as_str() {
+        "org" if d.action != "delete" => {
+            let ok = Roster::from_props(&d.properties)
+                .zip(want)
+                .is_some_and(|(got, want)| got.same_key(want));
+            (!ok).then(|| "the roster it publishes is not the organization's key ceremony".into())
+        }
+        "profile" => {
+            let links = d
+                .properties
+                .get("links")
+                .and_then(FieldValue::as_text_list)
+                .unwrap_or_default();
+            let quorum = want.map(|r| (r.threshold, r.members.len()));
+            links
+                .iter()
+                .filter_map(|l| parse_declared_org(l, expect.network))
+                .find(|(n, m)| quorum != Some((*n as usize, *m as usize)))
+                .map(|(n, m)| match quorum {
+                    Some((qn, qm)) => format!(
+                        "its profile link declares the organization as {n} of {m}, but it is {qn} of {qm}"
+                    ),
+                    None => "its profile link declares an organization Forge can't check".into(),
+                })
+        }
+        _ => None,
+    }
 }
 
 /// Step 4: the nonce must still be usable, and not further ahead than Platform accepts.
@@ -186,7 +251,14 @@ pub fn describe(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: &Names) 
     let src = stored.unwrap_or(d);
     let repo = names.repo(ident(src, "repoId"));
     let who = names.who(ident(src, "memberId"));
+    let quorum = || {
+        Roster::from_props(&d.properties).map_or_else(String::new, |r| {
+            format!(" ({} of {})", r.threshold, r.members.len())
+        })
+    };
     match (d.document_type.as_str(), d.action.as_str()) {
+        ("org", "create") => format!("Publish the organization's roster on Platform{}", quorum()),
+        ("org", "replace") => format!("Publish the organization's roster again{}", quorum()),
         ("repo", "create") => format!(
             "Create the repository {}",
             names.repo(Some(d.document_id.clone()))
@@ -213,7 +285,16 @@ pub fn describe(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: &Names) 
                 _ => ", not protected",
             }
         ),
-        ("profile", "create") => "Create the organization's profile".into(),
+        ("profile", "create") => {
+            let blank = DecodedWrite {
+                properties: BTreeMap::new(),
+                ..d.clone()
+            };
+            format!(
+                "Create the organization's profile{}",
+                changes(d, Some(&blank), names)
+            )
+        }
         ("profile", "replace") => format!(
             "Update the organization's profile{}",
             changes(d, stored, names)
@@ -229,6 +310,47 @@ pub fn describe(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: &Names) 
         ("runner", "create") => format!("Add {who} as a CI runner of {repo}"),
         ("runner", "delete") => format!("Remove the CI runner {who} from {repo}"),
         (t, a) => format!("Unrecognized write ({a} {t})"),
+    }
+}
+
+/// What the write did, in words, from the write alone: for a request no longer open, whose
+/// documents may have changed since, so nothing is compared with them. A delete still names
+/// what it deletes from `stored`.
+pub fn describe_written(d: &DecodedWrite, stored: Option<&DecodedWrite>, names: &Names) -> String {
+    match (d.document_type.as_str(), d.action.as_str()) {
+        ("profile", "create" | "replace") => {
+            format!("Set the organization's profile{}", written(d, names))
+        }
+        ("repo", "replace") => format!(
+            "Set the listing of {}{}",
+            names.repo(Some(d.document_id.clone())),
+            written(d, names)
+        ),
+        (kind, "delete") if stored.is_none() => format!(
+            "Remove {} (its document is gone now)",
+            match kind {
+                "maintainer" | "writer" => "an access",
+                "runner" => "a CI runner",
+                "topic" => "a topic",
+                _ => "a document",
+            }
+        ),
+        _ => describe(d, stored, names),
+    }
+}
+
+/// `: bio “…”, location “X”` — the values a write puts in its document.
+fn written(d: &DecodedWrite, names: &Names) -> String {
+    let values: Vec<String> = d
+        .properties
+        .iter()
+        .filter(|(k, _)| !k.starts_with('$'))
+        .map(|(k, v)| format!("{k} {}", shown(k, v, names)))
+        .collect();
+    if values.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", values.join(", "))
     }
 }
 
@@ -266,6 +388,9 @@ fn same(a: &FieldValue, b: &FieldValue) -> bool {
         (FieldValue::List(x), FieldValue::List(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
         }
+        (FieldValue::Object(x), FieldValue::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
         _ => match (a.as_bytes(), b.as_bytes()) {
             (Some(x), Some(y)) => x == y,
             _ => match (a.as_i64(), b.as_i64()) {
@@ -274,6 +399,32 @@ fn same(a: &FieldValue, b: &FieldValue) -> bool {
             },
         },
     }
+}
+
+/// Profile properties an organization's request never sets or changes: signing keys and bot
+/// claims stay what the organization's members put there by other means (none today).
+pub const PROTECTED_PROFILE_FIELDS: [&str; 3] = ["pubkeys", "bot", "keyProofs"];
+
+/// An organization `profile` write that sets or changes a protected property against `stored`
+/// (none for a create).
+pub fn protected_profile_problem(
+    d: &DecodedWrite,
+    stored: Option<&DecodedWrite>,
+) -> Option<String> {
+    if d.document_type != "profile" {
+        return None;
+    }
+    let before = |k: &str| stored.and_then(|s| s.properties.get(k));
+    PROTECTED_PROFILE_FIELDS
+        .iter()
+        .find(|k| match (d.properties.get(**k), before(k)) {
+            (None, None) => false,
+            (Some(a), Some(b)) => !same(a, b),
+            _ => true,
+        })
+        .map(|k| {
+            format!("it changes the profile's {k}, which an organization's request never does")
+        })
 }
 
 /// Whether two documents carry the same fields, system (`$`) fields aside.
@@ -409,5 +560,231 @@ mod tests {
         );
         assert!(describe(&after, None, &names)
             .contains("could not be read; it would set description to “new”"));
+    }
+
+    fn roster() -> Roster {
+        Roster {
+            room: "t_000102030405060708090a0b0c0d0e0f".into(),
+            relay: Some("https://multisig.dashhq.org".into()),
+            cid: "11".repeat(32),
+            key_id: 2,
+            group_key: "22".repeat(48),
+            threshold: 2,
+            members: vec!["a1".repeat(32), "b2".repeat(32), "c3".repeat(32)],
+            pub_shares: vec!["d4".repeat(48), "e5".repeat(48), "f6".repeat(48)],
+        }
+    }
+
+    fn checked(d: &DecodedWrite, want: Option<Roster>) -> Option<String> {
+        let forge = ForgeIds::test_forge();
+        let expect = Expect {
+            network: "testnet",
+            org_id: "",
+            key_id: 2,
+            cid: "",
+            slot: "high",
+            forge: &forge,
+            roster: want,
+        };
+        roster_problem(&expect, d)
+    }
+
+    #[test]
+    fn an_org_write_must_publish_the_bound_ceremony_exactly() {
+        let r = roster();
+        let mut d = write("create", &[]);
+        d.document_type = "org".into();
+        d.properties = r.props();
+        assert_eq!(checked(&d, Some(r.clone())), None);
+        let mut other_relay = r.clone();
+        other_relay.relay = Some("https://relay.example".into());
+        d.properties = other_relay.props();
+        assert_eq!(
+            checked(&d, Some(r.clone())),
+            None,
+            "the relay is not the key"
+        );
+        let mut swapped = r.clone();
+        swapped.members.swap(0, 1);
+        d.properties = swapped.props();
+        assert!(
+            checked(&d, Some(r.clone())).is_some(),
+            "members out of order"
+        );
+        let mut lower = r.clone();
+        lower.threshold = 3;
+        d.properties = lower.props();
+        assert!(checked(&d, Some(r.clone())).is_some());
+        d.properties = r.props();
+        assert!(checked(&d, None).is_some(), "no ceremony to check against");
+        assert!(describe(&d, None, &Names::default()).ends_with("(2 of 3)"));
+    }
+
+    #[test]
+    fn a_declared_profile_link_must_name_the_organizations_n_of_m() {
+        let link = |n, m| {
+            FieldValue::text_list(vec![
+                "https://acme.example".to_string(),
+                super::super::owner::declared_org_link("testnet", n, m),
+            ])
+        };
+        let mut d = write("replace", &[("links", link(2, 3))]);
+        d.document_type = "profile".into();
+        assert_eq!(checked(&d, Some(roster())), None);
+        d.properties.insert("links".into(), link(2, 4));
+        assert!(checked(&d, Some(roster()))
+            .unwrap()
+            .contains("2 of 4, but it is 2 of 3"));
+        d.properties.insert(
+            "links".into(),
+            FieldValue::text_list(vec![super::super::owner::declared_org_link(
+                "devnet-x", 9, 9,
+            )]),
+        );
+        assert_eq!(
+            checked(&d, Some(roster())),
+            None,
+            "another network's link is not checked"
+        );
+    }
+
+    #[test]
+    fn a_closed_request_is_described_from_its_own_writes() {
+        let names = Names {
+            repos: BTreeMap::from([("R".to_string(), "acme/widgets".to_string())]),
+            ..Names::default()
+        };
+        let mut profile = write(
+            "replace",
+            &[
+                ("location", FieldValue::text("X")),
+                ("bio", FieldValue::text("hello")),
+            ],
+        );
+        profile.document_type = "profile".into();
+        let today = write("replace", &[("company", FieldValue::text("Acme"))]);
+        assert_eq!(
+            describe_written(&profile, Some(&today), &names),
+            "Set the organization's profile: bio “hello”, location “X”"
+        );
+        profile.action = "create".into();
+        assert_eq!(
+            describe_written(&profile, None, &names),
+            "Set the organization's profile: bio “hello”, location “X”"
+        );
+        let listing = write("replace", &[("description", FieldValue::text("new"))]);
+        assert_eq!(
+            describe_written(&listing, Some(&today), &names),
+            "Set the listing of acme/widgets: description “new”"
+        );
+        let mut runner = write("delete", &[]);
+        runner.document_type = "runner".into();
+        assert_eq!(
+            describe_written(&runner, None, &names),
+            "Remove a CI runner (its document is gone now)"
+        );
+        let mut held = write("create", &[("memberId", FieldValue::Identifier([2; 32]))]);
+        held.document_type = "runner".into();
+        assert_eq!(
+            describe_written(&runner, Some(&held), &names),
+            describe(&runner, Some(&held), &names)
+        );
+        let mut bare = write("replace", &[("$updatedAt", FieldValue::Integer(1))]);
+        bare.document_type = "profile".into();
+        assert_eq!(
+            describe_written(&bare, None, &names),
+            "Set the organization's profile"
+        );
+        bare.properties.insert(
+            "links".into(),
+            FieldValue::text_list(vec!["https://a".to_string(), "https://b".to_string()]),
+        );
+        assert_eq!(
+            describe_written(&bare, None, &names),
+            "Set the organization's profile: links “https://a”, “https://b”"
+        );
+    }
+
+    #[test]
+    fn a_request_forge_refuses_offline_waits_for_no_one() {
+        let part = |d: DecodedWrite| Reviewed {
+            decoded: Some(d),
+            problems: Vec::new(),
+            nonce: None,
+        };
+        let listing = write("replace", &[("description", FieldValue::text("new"))]);
+        assert!(!refused_offline(&[part(listing.clone())]));
+        let mut keys = write(
+            "replace",
+            &[(
+                "pubkeys",
+                FieldValue::text_list(vec!["ssh-ed25519 AAAA".to_string()]),
+            )],
+        );
+        keys.document_type = "profile".into();
+        assert!(refused_offline(&[part(keys)]));
+        let mut next = listing.clone();
+        next.document_id = "S".into();
+        assert!(
+            refused_offline(&[part(listing.clone()), part(next.clone())]),
+            "one nonce twice"
+        );
+        next.nonce = 2;
+        assert!(!refused_offline(&[part(listing.clone()), part(next)]));
+        let mut bad = part(listing);
+        bad.problems
+            .push("it writes as another identity, not the organization".into());
+        assert!(refused_offline(&[bad]));
+        assert!(refused_offline(&[Reviewed {
+            decoded: None,
+            problems: vec!["its transition cannot be read".into()],
+            nonce: None,
+        }]));
+    }
+
+    #[test]
+    fn an_org_profile_write_never_touches_signing_keys_or_bot_claims() {
+        let mut create = write("create", &[("displayName", FieldValue::text("Acme"))]);
+        create.document_type = "profile".into();
+        assert_eq!(protected_profile_problem(&create, None), None);
+        assert!(describe(&create, None, &Names::default()).contains("set displayName to “Acme”"));
+        create.properties.insert(
+            "pubkeys".into(),
+            FieldValue::text_list(vec!["ssh-ed25519 AAAA".to_string()]),
+        );
+        assert!(protected_profile_problem(&create, None)
+            .unwrap()
+            .contains("pubkeys"));
+
+        let bot = |b: u8| {
+            FieldValue::Object(BTreeMap::from([(
+                "operator".to_string(),
+                FieldValue::Bytes(vec![b; 32]),
+            )]))
+        };
+        let mut stored = write(
+            "replace",
+            &[(
+                "bot",
+                FieldValue::Object(BTreeMap::from([(
+                    "operator".to_string(),
+                    FieldValue::Identifier([4; 32]),
+                )])),
+            )],
+        );
+        stored.document_type = "profile".into();
+        let mut kept = stored.clone();
+        kept.properties.insert("bot".into(), bot(4));
+        assert_eq!(
+            protected_profile_problem(&kept, Some(&stored)),
+            None,
+            "same value, other encoding"
+        );
+        let mut moved = stored.clone();
+        moved.properties.insert("bot".into(), bot(5));
+        assert!(protected_profile_problem(&moved, Some(&stored)).is_some());
+        let mut dropped = stored.clone();
+        dropped.properties.remove("bot");
+        assert!(protected_profile_problem(&dropped, Some(&stored)).is_some());
     }
 }
