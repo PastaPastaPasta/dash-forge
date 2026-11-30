@@ -16,14 +16,14 @@ import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { openPhrase } from '@/lib/org/grow-service'
 import type { Unlocked } from '@/lib/org/store'
 import { forgeUserPort } from '@/lib/user-sync/platform'
-import { SyncKeyMovedError } from '@/lib/user-sync/service'
+import { SyncKeyMovedError, assertCurrentSyncKey } from '@/lib/user-sync/service'
 import { getOrCreatePhrase, orgSlotView, readOrgSlot, setOrgPointer, type OrgPointer, type OrgSlotContext } from '@/lib/user-sync/org-slot'
 
 export type OrgKeyState = 'off' | 'checking' | 'no-sync' | 'ready'
 
 export interface OrgKey {
   readonly state: OrgKeyState
-  /** The member phrase, created and read back when there is none yet. */
+  /** The member phrase, created and read back when there is none yet; refused when this browser's sync key moved (before anything is spent). */
   phrase(): Promise<string>
   /** The phrase when the slot already holds one (never creates it). */
   existing(): Promise<string | null>
@@ -32,7 +32,7 @@ export interface OrgKey {
 }
 
 const NO_SYNC = 'Turn on settings sync first: Forge keeps your organization key with your synced settings.'
-export const ORG_KEY_MOVED = 'Your synced settings moved to a new key, so nothing was saved. Add the new key in Settings → Storage, then try again.'
+export const ORG_KEY_MOVED = 'Your synced settings moved to a new key. Add the new key in Settings → Storage, then try again.'
 
 export function useOrgKey(): OrgKey {
   const { identity, signer } = useAuth()
@@ -68,7 +68,11 @@ export function useOrgKey(): OrgKey {
   const phrase = (): Promise<string> => slot((ctx) => getOrCreatePhrase(ctx, newMnemonic24))
   return {
     state,
-    phrase,
+    phrase: () =>
+      slot(async (ctx) => {
+        await assertCurrentSyncKey(ctx.port, ctx.identityId, ctx.keyId, ctx.E)
+        return getOrCreatePhrase(ctx, newMnemonic24)
+      }),
     existing: () => slot(async (ctx) => orgSlotView((await readOrgSlot(ctx)).doc).phrase),
     unlocked: async () => openPhrase(await phrase()),
     pointer: (orgId, p) => slot((ctx) => setOrgPointer(ctx, orgId, p)),
