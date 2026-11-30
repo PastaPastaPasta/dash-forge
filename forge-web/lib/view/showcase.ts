@@ -123,6 +123,14 @@ const LANDING_PAGES = 3
  */
 const LANDING_MAX_PAGES = 10
 
+/** A read of the landing feed: its repos, and whether their pushes are known and older ones follow. */
+export interface RecentFeed {
+  readonly repos: DiscoveredRepo[]
+  readonly pushesComplete: boolean
+  readonly fallback: boolean
+  readonly more: boolean
+}
+
 /**
  * The newest public repos for the landing page, read on while one owner's (or the hidden ones')
  * flood leaves the visible feed short, at most {@link LANDING_PAGES} pages, not counting pages of
@@ -131,8 +139,8 @@ const LANDING_MAX_PAGES = 10
  */
 export async function recentFeed(
   sdk: EvoSDK,
-  opts: { network: Network; limit?: number },
-): Promise<{ repos: DiscoveredRepo[]; pushesComplete: boolean; fallback: boolean; more: boolean }> {
+  opts: { network: Network; limit?: number; onPage?: (soFar: RecentFeed) => void },
+): Promise<RecentFeed> {
   const repos: DiscoveredRepo[] = []
   let pushesComplete = true
   let fallback = false
@@ -145,6 +153,8 @@ export async function recentFeed(
     fallback ||= page.fallback
     after = page.next
     if (page.next === null || landingRecent(repos, { pushesKnown: pushesComplete && !fallback, showAll: false }).shown.length >= LANDING_TARGET) break
+    // What is read so far, while another page is read (the last one is the result).
+    if (i + 1 < LANDING_MAX_PAGES && counted < LANDING_PAGES) opts.onPage?.({ repos: [...repos], pushesComplete, fallback, more: true })
   }
   // `more`: older repos follow, so an empty result (every row read was hidden on this site) is not
   // an empty network.
