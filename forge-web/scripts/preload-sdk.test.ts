@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { addPreload, preloadLinks, preloadSdk, quorumUrls } from './preload-sdk.mjs'
+import { addPreload, buildNetwork, preloadLinks, preloadSdk, quorumUrls } from './preload-sdk.mjs'
 import { cspHashes } from './csp-hashes.mjs'
 
 const CSP = '<meta http-equiv="Content-Security-Policy" content="default-src &#x27;self&#x27;; script-src &#x27;self&#x27; &#x27;wasm-unsafe-eval&#x27; &#x27;unsafe-inline&#x27;"/>'
@@ -33,8 +33,9 @@ function exportDir(files: Record<string, string> = {}): string {
 describe('the SDK preload', () => {
   it('links the wasm as a CORS fetch (as lib/sdk/wasm-fetch.ts fetches it) and the SDK chunk as a script', () => {
     const links = preloadLinks(exportDir(), 'testnet')
-    expect(links).toContain('<link rel="preload" href="/_next/static/wasm/wasm_sdk_bg.3d79473b993cbf83.wasm" as="fetch" crossorigin="anonymous"')
-    expect(links).toContain('<link rel="preload" href="/_next/static/chunks/evo-sdk.13a958cf5adfd25f.js" as="script"')
+    // At low priority: the page's own chunks come first.
+    expect(links).toContain('<link rel="preload" href="/_next/static/wasm/wasm_sdk_bg.3d79473b993cbf83.wasm" as="fetch" crossorigin="anonymous" fetchpriority="low"')
+    expect(links).toContain('<link rel="preload" href="/_next/static/chunks/evo-sdk.13a958cf5adfd25f.js" as="script" fetchpriority="low"')
   })
 
   it("links the SDK's first quorum service fetches as CORS fetches, per network", () => {
@@ -45,6 +46,13 @@ describe('the SDK preload', () => {
     // Mainnet gives the SDK no read addresses, so it discovers them too.
     expect(quorumUrls('mainnet')).toEqual(['quorums', 'previous', 'masternodes'].map((p) => `https://quorums.mainnet.networks.dash.org/${p}`))
     expect(preloadLinks(exportDir(), 'devnet')).not.toContain('quorums')
+  })
+
+  it('reads the network as lib/constants.ts does', () => {
+    expect(buildNetwork({})).toBe('testnet')
+    expect(buildNetwork({ NEXT_PUBLIC_NETWORK: ' Mainnet ' })).toBe('mainnet')
+    expect(buildNetwork({ NEXT_PUBLIC_DEVNET_NAME: 'sakura' })).toBe('devnet')
+    expect(buildNetwork({ NEXT_PUBLIC_NETWORK: '', NEXT_PUBLIC_DEVNET_NAME: ' ' })).toBe('testnet')
   })
 
   it('prefixes a base path', () => {

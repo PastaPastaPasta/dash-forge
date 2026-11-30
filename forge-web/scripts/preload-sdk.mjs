@@ -5,7 +5,8 @@
  * page's own chunks had loaded and run; the SDK then fetched the network's quorum keys only once
  * its wasm was running. This adds, right after the layout's CSP <meta> (so the policy covers
  * them), a `<link rel="preload">` for each to every exported page, so the browser fetches them all
- * alongside the page's chunks. The wasm link is `as="fetch" crossorigin="anonymous"`, the mode and
+ * alongside the page's chunks (the wasm and the chunk at low priority, behind the page's own
+ * code). The wasm link is `as="fetch" crossorigin="anonymous"`, the mode and
  * credentials lib/sdk/wasm-fetch.ts fetches it with, so that fetch takes the preloaded response;
  * the quorum links are the same, the way the SDK's trusted context fetches its network's default
  * quorum service (mainnet also its masternode list, as no read addresses are given there,
@@ -46,15 +47,21 @@ export function quorumUrls(network) {
   return []
 }
 
-const fetchLink = (href) => `<link rel="preload" href="${href}" as="fetch" crossorigin="anonymous" ${MARK}=""/>`
+/** The network a build targets, read as lib/constants.ts `resolveNetworks` reads it. */
+export function buildNetwork(env) {
+  const set = (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
+  return (set(env.NEXT_PUBLIC_NETWORK) ?? (set(env.NEXT_PUBLIC_DEVNET_NAME) ? 'devnet' : 'testnet')).toLowerCase()
+}
+
+const fetchLink = (href, low = false) => `<link rel="preload" href="${href}" as="fetch" crossorigin="anonymous"${low ? ' fetchpriority="low"' : ''} ${MARK}=""/>`
 
 /** The preload links for an export in `dir` of `network`, served under `basePath` ('' at a site's root). */
 export function preloadLinks(dir, network, basePath = '') {
   const wasm = only(join(dir, '_next', 'static', 'wasm'), /^wasm_sdk_bg\.[0-9a-f]+\.wasm$/)
   const chunk = only(join(dir, '_next', 'static', 'chunks'), /^evo-sdk\.[0-9a-f]+\.js$/)
   return (
-    fetchLink(`${basePath}/_next/static/wasm/${wasm}`) +
-    `<link rel="preload" href="${basePath}/_next/static/chunks/${chunk}" as="script" ${MARK}=""/>` +
+    fetchLink(`${basePath}/_next/static/wasm/${wasm}`, true) +
+    `<link rel="preload" href="${basePath}/_next/static/chunks/${chunk}" as="script" fetchpriority="low" ${MARK}=""/>` +
     quorumUrls(network).map(fetchLink).join('')
   )
 }
@@ -92,7 +99,6 @@ export function preloadSdk(dir, network, basePath = '') {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.env.FORGE_IPFS_BUILD === '1') throw new Error('preload-sdk: not for the IPFS variant (its base path is only known at run time)')
   const dir = process.argv[2] ?? 'out'
-  // The network the build targets, as lib/constants.ts reads it (testnet unless set).
-  const n = preloadSdk(dir, process.env.NEXT_PUBLIC_NETWORK || 'testnet', process.env.NEXT_PUBLIC_BASE_PATH || '')
+  const n = preloadSdk(dir, buildNetwork(process.env), process.env.NEXT_PUBLIC_BASE_PATH || '')
   console.log(`preload-sdk: ${n} pages`)
 }
