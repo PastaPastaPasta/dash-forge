@@ -96,6 +96,9 @@ paths = [
     # The Platform vectors built on that ceremony (organizations design §10, §11): the same members'
     # public keys and the test share keys derived from those published mnemonics.
     '''forge-contracts/fixtures/org/platform-v1\.json''',
+    # The grow vectors (organizations design §12): those mnemonics with no passphrase, their keys,
+    # ceremonies, sealed shares and signed transitions.
+    '''forge-contracts/fixtures/org/grow-v1\.json''',
 ]
 
 [[allowlists]]
