@@ -48,6 +48,7 @@ import { isOffline } from '../online'
 import { userQuorumUrl } from '../quorum-url'
 import { installQuorumFetch } from './quorum-fetch'
 import { dapiBudget, installDapiFetchGate } from './budget'
+import { forgetNode, preconnectNodes, readNodeSet } from './node-set'
 import { ContractReadRefusedError, isContractMissingError } from './contract-missing'
 import { isQuorumMiss, isStaleConnectionError } from './unreachable'
 import { loadContractSnapshots, type ContractSnapshots } from './contract-seed'
@@ -1367,10 +1368,32 @@ export function withTimeout<T>(work: Promise<T>, ms: number, what: string, contr
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer))
 }
 
+/**
+ * The addresses the SDK of `network` reads from on this page: in a browser a few kept nodes
+ * (`node-set.ts`), which the request gate learns of and the browser connects to at once; a node
+ * the gate finds down leaves the kept set. Elsewhere (the live tests) the whole recorded list.
+ */
+function pageNodes(network: Network): Promise<readonly string[]> {
+  const config = NETWORKS[network]
+  if (typeof window === 'undefined') return Promise.resolve(dapiReadAddresses(config))
+  if (!forgettingDownNodes) {
+    forgettingDownNodes = true
+    dapiBudget.onDown((node) => forgetNode(node))
+  }
+  return readNodeSet(config).then((nodes) => {
+    installDapiFetchGate(nodes)
+    preconnectNodes(nodes)
+    return nodes
+  })
+}
+let forgettingDownNodes = false
+
 /** Build, connect and warm a trusted connection for `config`. */
 async function connectTrusted(config: EvoSdkConfig, carry: Carry, signal: AbortSignal): Promise<Connection> {
   // Every DAPI request this page makes goes through the shared request budget (`budget.ts`).
   installDapiFetchGate(dapiReadAddresses(NETWORKS[config.network]))
+  // The few nodes this browser reads from (`node-set.ts`), picked while the wasm downloads.
+  const nodes = pageNodes(config.network)
   // Quorum key requests get a longer deadline than wasm-sdk's ~5 s, and kept keys when they fail.
   installQuorumFetch(() => quorumEndpoint(NETWORKS[config.network]))
   // In a browser, start the wasm download (a separate asset with its own stall timer,
@@ -1387,7 +1410,7 @@ async function connectTrusted(config: EvoSdkConfig, carry: Carry, signal: AbortS
   const controller = new AbortController()
   if (signal.aborted) controller.abort()
   else signal.addEventListener('abort', () => controller.abort(), { once: true })
-  const work = connectAndWarm(evo.EvoSDK, config, carry, controller.signal)
+  const work = connectAndWarm(evo.EvoSDK, config, carry, controller.signal, nodes)
   // A connect that finishes after its deadline fired (or after a cleanup) has no taker.
   void work.then((c) => controller.signal.aborted && dispose(c), () => undefined)
   return withTimeout(work, CONNECT_TIMEOUT_MS, 'Connecting to Platform', controller)
@@ -1405,6 +1428,7 @@ async function connectAndWarm(
   config: EvoSdkConfig,
   carry: Carry,
   signal: AbortSignal,
+  nodes: Promise<readonly string[]> = Promise.resolve(dapiReadAddresses(NETWORKS[config.network])),
 ): Promise<Connection> {
   const snapshots: ContractSnapshots = await loadContractSnapshots(NETWORKS[config.network].key).catch(() => ({}))
   const floor = Math.max(0, ...Object.values(snapshots).map((s) => s.platformVersion))
@@ -1424,8 +1448,10 @@ async function connectAndWarm(
   // rc.4's trusted factory signatures accept only ConnectionOptions. The constructor's
   // EvoSDKOptions supports addresses AND trusted: true: connect() uses withAddresses then
   // withTrustedContext, retaining quorum verification while replacing the bootstrap list.
-  // Mainnet's recorded endpoints are a quorum-key second source, not read endpoints.
-  const addresses = dapiReadAddresses(NETWORKS[config.network])
+  // Mainnet's recorded endpoints are a quorum-key second source, not read endpoints. In a
+  // browser the SDK reads from a few kept nodes (`node-set.ts`); empty: its own discovery.
+  const addresses = await nodes
+  step(signal, null)
   const options = {
     settings: { timeoutMs: config.timeoutMs ?? 8000, banFailedAddress: false },
     ...(addresses.length > 0 ? { addresses: [...addresses] } : {}),

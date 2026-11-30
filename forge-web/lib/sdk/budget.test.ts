@@ -95,6 +95,16 @@ afterEach(() => {
 })
 
 describe('RequestBudget', () => {
+  it('tells its down listeners of each node found down, until they unsubscribe', () => {
+    const budget = new RequestBudget()
+    const seen: string[] = []
+    const off = budget.onDown((node) => seen.push(node))
+    budget.markDown(NODE, Date.now() + DOWN_MS)
+    off()
+    budget.markDown(OTHER, Date.now() + DOWN_MS)
+    expect(seen).toEqual([NODE])
+  })
+
   it('lets a burst through, then paces one request per interval', () => {
     const budget = new RequestBudget()
     for (let i = 0; i < BURST; i++) {

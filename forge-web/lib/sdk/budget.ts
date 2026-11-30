@@ -137,6 +137,8 @@ export interface DapiBudget {
    * "no available addresses": wait this long first).
    */
   retryAfterMs(): number
+  /** Call `listener` with each node (a URL origin) found down. Returns the unsubscribe function. */
+  onDown(listener: (node: string) => void): () => void
 }
 
 /** One node's state: GCRA theoretical arrival time, rate-limit hold, and down-until. */
@@ -202,6 +204,7 @@ export class RequestBudget implements DapiBudget {
   private readonly known = new Set<string>()
   private readonly waits = new Map<symbol, { until: number; cause: 'rate-limit' | 'pacing' }>()
   private readonly listeners = new Set<() => void>()
+  private readonly downListeners = new Set<(node: string) => void>()
   /** When this tab handed out fail-overs (refusals the caller retries elsewhere). */
   private failovers: number[] = []
   private current: BudgetStatus = IDLE
@@ -238,6 +241,13 @@ export class RequestBudget implements DapiBudget {
     }
   }
 
+  readonly onDown = (listener: (node: string) => void): (() => void) => {
+    this.downListeners.add(listener)
+    return () => {
+      this.downListeners.delete(listener)
+    }
+  }
+
   // ---- internal: used by the gate and the tests, not by app code -------------------------
 
   /** @internal The DAPI nodes of the network, so a node without traffic yet counts as free. */
@@ -262,6 +272,7 @@ export class RequestBudget implements DapiBudget {
   markDown(node: string, untilMs: number): void {
     const state = this.state(node)
     state.downUntil = Math.max(state.downUntil, Math.min(untilMs, Date.now() + DOWN_MS))
+    for (const listener of this.downListeners) listener(node)
   }
 
   /**
