@@ -99,7 +99,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
         )
         // The key this browser just registered is not the new-key alert's business.
         if (out.created) controller.noteOwnKey(identity, out.keyId)
-        if (finish) setDone('moved')
+        if (finish) setDone(mode === 'first' ? 'on' : 'moved')
         else if (mode === 'first') setDone(out.created || out.written > 0 ? 'on' : 'added')
         else setDone(!out.created && out.written === 0 ? 'unchanged' : 'moved')
       }

@@ -196,6 +196,7 @@ describe('the sync line', () => {
     await submit('words')
     expect(calls.first).toHaveBeenCalledTimes(1)
     expect(calls.move).not.toHaveBeenCalled()
+    expect(byTestId('sync-key-done')?.textContent).toBe(TURNED_ON)
   })
 
   it('a refused add never asks for a check: nothing moved', async () => {
