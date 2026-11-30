@@ -198,7 +198,7 @@ function deriveChain(
   }
   const proven = `Refs, issues and members were proven against Dash ${label}.`
   const refetch =
-    "This app fetched the key list again to compare; it cannot inspect the copy the SDK holds."
+    "This app compared the key list the SDK fetched on this page (fetched again when that was over a minute old); it cannot inspect the copy the SDK holds."
   if (quorum === undefined) {
     return {
       state: 'pending',

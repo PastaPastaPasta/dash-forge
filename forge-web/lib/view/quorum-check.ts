@@ -5,8 +5,10 @@
  * HTTPS endpoint (`quorumEndpoint(config)`, `quorums.<net>.networks.dash.org`). Whoever runs
  * that endpoint could vouch for false data. This module fetches the list again from that
  * endpoint and from DAPI itself (`Platform/getCurrentQuorumsInfo`, grpc-web), and compares the
- * threshold keys quorum by quorum. The SDK's own copy is internal, so the check compares a
- * fresh fetch of the same list, and the UI says so.
+ * threshold keys quorum by quorum. The SDK's own copy is internal; the check takes the answer the
+ * SDK's request got from the service on this page when it is a minute old or less (the SDK has
+ * just connected when the check first runs: `lib/sdk/quorum-fetch.ts` `recentQuorumAnswer`), and
+ * otherwise fetches the same list again, and the UI says so.
  *
  * Rules: every quorum present in both lists must carry the identical key (a mismatch is
  * `mismatch`, loud); the sets may differ at a rotation boundary, which can take the quorum
@@ -19,6 +21,7 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import { z } from 'zod'
 
 import { quorumEndpoint, type NetworkConfig } from '../constants'
+import { recentQuorumAnswer } from '../sdk/quorum-fetch'
 import { urlHost } from './format'
 
 /** One quorum's threshold public key, both as lowercase hex. */
@@ -274,7 +277,12 @@ export interface CrossCheckDeps {
   readonly rotationRetriesMs?: readonly number[]
   /** The clock a DAPI answer's block time is held against (tests pin it). */
   readonly now?: () => number
+  /** The service's answer to `url` this page already holds, if recent (see the module doc). */
+  readonly recent?: (url: string) => string | null
 }
+
+/** How old the SDK's own answer from the quorum service may be for the cross-check to take it. */
+export const REUSE_SERVICE_ANSWER_MS = 60_000
 
 /**
  * The pauses before re-reading both lists while they disagree on which quorums exist (QW4-016):
@@ -286,8 +294,17 @@ export const ROTATION_RETRIES_MS: readonly number[] = [2_000, 10_000, 20_000, 25
 /** How many DAPI nodes are asked, one after another, before giving up on a second source. */
 const DAPI_TRIES = 3
 
-async function fetchServiceKeys(endpoint: string, deps: Required<Pick<CrossCheckDeps, 'fetch' | 'timeoutMs'>>): Promise<QuorumKey[]> {
-  const resp = await deps.fetch(`${endpoint.replace(/\/+$/, '')}/quorums`, { signal: AbortSignal.timeout(deps.timeoutMs) })
+async function fetchServiceKeys(endpoint: string, deps: Required<Pick<CrossCheckDeps, 'fetch' | 'timeoutMs'>>, recent?: (url: string) => string | null): Promise<QuorumKey[]> {
+  const url = `${endpoint.replace(/\/+$/, '')}/quorums`
+  const held = recent?.(url) ?? null
+  if (held !== null) {
+    try {
+      return parseQuorumService(JSON.parse(held))
+    } catch {
+      // Not an answer this parses: fetch it.
+    }
+  }
+  const resp = await deps.fetch(url, { signal: AbortSignal.timeout(deps.timeoutMs) })
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
   return parseQuorumService(await resp.json())
 }
@@ -366,6 +383,7 @@ export async function probeQuorumService(
     timeoutMs: deps.timeoutMs ?? 8000,
     rotationRetriesMs: [],
     now: deps.now ?? Date.now,
+    recent: () => null,
   }
   let keys: QuorumKey[]
   try {
@@ -389,6 +407,7 @@ export async function crossCheckQuorumKeys(config: NetworkConfig, deps: CrossChe
     timeoutMs: deps.timeoutMs ?? 6000,
     rotationRetriesMs: deps.rotationRetriesMs ?? ROTATION_RETRIES_MS,
     now: deps.now ?? Date.now,
+    recent: deps.recent ?? ((url) => recentQuorumAnswer(url, REUSE_SERVICE_ANSWER_MS)),
   }
   const endpoint = quorumEndpoint(config)
   if (endpoint === '') return { state: 'unavailable', reason: 'no quorum key endpoint is configured' }
@@ -398,7 +417,8 @@ export async function crossCheckQuorumKeys(config: NetworkConfig, deps: CrossChe
   for (let attempt = 0; ; attempt++) {
     let first: QuorumKey[]
     try {
-      first = await fetchServiceKeys(endpoint, full)
+      // The first look takes the SDK's own recent answer; a re-read after a rotation fetches.
+      first = await fetchServiceKeys(endpoint, full, attempt === 0 ? full.recent : undefined)
     } catch (e) {
       return { state: 'unavailable', reason: `${primary} did not answer (${e instanceof Error ? e.message : String(e)})` }
     }

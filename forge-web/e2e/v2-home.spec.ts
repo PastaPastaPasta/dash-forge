@@ -107,7 +107,7 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     await expect(card.getByText(`Refs, issues and members were proven against Dash ${NETWORK_KEY}.`)).toBeVisible()
     // The network records a DAPI list, so a second key source is asked and must agree.
     await expect(card.getByText(new RegExp(`quorums\\.${QUORUM_LABEL}\\.networks\\.dash\\.org and .*\\(a DAPI node\\); both agreed on every one of the \\d+ quorums used`))).toBeVisible()
-    await expect(card.getByText(/fetched the key list again to compare/)).toBeVisible()
+    await expect(card.getByText(/compared the key list the SDK fetched on this page/)).toBeVisible()
     await expect(card.getByText(/^`?main`? =|main =/).first()).toBeVisible()
     await expect(card.getByText(/checked against Platform proofs/)).toBeVisible()
     await expect(card.getByText(/of [\d,]+ objects? read this session matched their git hash/)).toBeVisible({ timeout: 45_000 })
