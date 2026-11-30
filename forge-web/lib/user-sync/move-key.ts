@@ -18,7 +18,8 @@
  * 5. The new key becomes this device's sync key.
  *
  * Any step that fails leaves a state the same move carries on from. {@link addSyncKey} gives
- * another device the current key from the phrase.
+ * another device the current key from the phrase; {@link turnOnSync} registers an identity's
+ * first one (it has no live forge-user key) the same way, disabling nothing.
  */
 
 import { decodeIdentifier } from '../auth/base58'
@@ -98,8 +99,8 @@ export interface MoveOutcome {
   readonly written: number
 }
 
-/** Slots a move starts (empty) when the identity has none: storage and display preferences. */
-export const GUARDED_SLOTS = ['storage', 'prefs'] as const
+/** Slots a move starts (empty) when the identity has none: storage, display preferences and the organization member phrase. */
+export const GUARDED_SLOTS = ['storage', 'prefs', 'org'] as const
 
 const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 
@@ -109,11 +110,8 @@ async function identityKeys(port: UserSyncPort, identityId: string): Promise<Ide
   return read
 }
 
-function currentOf(keys: readonly IdentitySyncKey[]): IdentitySyncKey {
-  const live = keys.filter((k) => !k.disabled)
-  const current = live.reduce<IdentitySyncKey | null>((a, k) => (a === null || k.keyId > a.keyId ? k : a), null)
-  if (current === null) throw new SyncNotSetUpError()
-  return current
+function currentOf(keys: readonly IdentitySyncKey[]): IdentitySyncKey | null {
+  return keys.filter((k) => !k.disabled).reduce<IdentitySyncKey | null>((a, k) => (a === null || k.keyId > a.keyId ? k : a), null)
 }
 
 /**
@@ -138,8 +136,22 @@ function wipe(held: Map<number, Held>): void {
   held.clear()
 }
 
-/** The key the identity's current forge-user key is, from the phrase ({@link WrongSyncPhraseError} when it is none of them). */
-async function phraseKeys(ctx: KeyPhraseContext): Promise<{ readonly read: IdentitySyncKeys; readonly current: IdentitySyncKey; readonly held: Map<number, Held> }> {
+interface PhraseKeys<C extends IdentitySyncKey | null> {
+  readonly read: IdentitySyncKeys
+  /** The identity's current forge-user key; null when it has no live one (it doesn't sync yet). */
+  readonly current: C
+  readonly held: Map<number, Held>
+}
+
+/** The key the identity's current forge-user key is, from the phrase ({@link WrongSyncPhraseError} when it is none of them; {@link SyncNotSetUpError} when it has none). */
+async function phraseKeys(ctx: KeyPhraseContext): Promise<PhraseKeys<IdentitySyncKey>> {
+  const keys = await phraseKeysOrNone(ctx)
+  if (keys.current === null) throw new SyncNotSetUpError()
+  return keys as PhraseKeys<IdentitySyncKey>
+}
+
+/** {@link phraseKeys}, where an identity with no live forge-user key gives `current` null (and the disabled keys the phrase makes). */
+async function phraseKeysOrNone(ctx: KeyPhraseContext): Promise<PhraseKeys<IdentitySyncKey | null>> {
   const read = await identityKeys(ctx.port, ctx.identityId)
   const current = currentOf(read.keys)
   const held = new Map<number, Held>()
@@ -149,7 +161,7 @@ async function phraseKeys(ctx: KeyPhraseContext): Promise<{ readonly read: Ident
     wipe(held)
     throw e
   }
-  if (!held.has(current.keyId)) {
+  if (current !== null && !held.has(current.keyId)) {
     wipe(held)
     throw new WrongSyncPhraseError()
   }
@@ -184,110 +196,150 @@ async function awaitKey(ctx: MoveContext, keyId: number, pub: Uint8Array): Promi
 
 /** Move sync to a new key (see the module comment). */
 export async function moveSyncKey(ctx: MoveContext): Promise<MoveOutcome> {
-  const { read, current, held } = await phraseKeys(ctx)
+  const keys = await phraseKeys(ctx)
   try {
-    const identity = decodeIdentifier(ctx.identityId)
-    const network = ctx.networkKey
-    const states = await ctx.port.statesOf(ctx.identityId)
-    const shares = await ctx.port.sharesOf(ctx.identityId)
-    const grants = new Map<string, Stored<GrantFields>[]>()
-    for (const { repoId } of shares) grants.set(repoId, (await ctx.port.grantsOf(ctx.identityId, repoId)).filter((g) => g.ownerId === ctx.identityId))
-    // Everything sealed must open with a key the phrase makes, before anything is written.
-    for (const keyId of [...states.map((s) => s.fields.keyId), ...shares.map((s) => s.share.fields.keyId)]) {
-      if (!held.has(keyId)) throw new Error(`Some of your synced settings are sealed with key ${keyId}, which this recovery phrase doesn't make. Nothing was changed.`)
+    return await carry(ctx, keys, 'move')
+  } finally {
+    wipe(keys.held)
+  }
+}
+
+/**
+ * Turn sync on with the recovery phrase (forge-core `rotate::turn_on`). An identity with no live
+ * forge-user key gets its first: one master-key IdentityUpdate adds the phrase's key (rotation 0
+ * when it has no forge-user key at all, else the rotation past every one the phrase makes of its
+ * disabled keys, so a disabled key is never added back) and disables nothing. Then, as a move,
+ * every slot and share sealed under a disabled key the phrase makes is sealed again under it, the
+ * guarded slots are started, and the key becomes this device's sync key.
+ *
+ * An identity that syncs: a turn-on (or move) this device registered and did not finish
+ * (`pending`) is finished under that key; otherwise this is {@link addSyncKey}, writing nothing.
+ */
+export async function turnOnSync(ctx: MoveContext): Promise<MoveOutcome> {
+  const keys = await phraseKeysOrNone(ctx)
+  try {
+    const { current, held } = keys
+    const pending = ctx.pending?.get() ?? null
+    if (current !== null && (pending === null || !same(pending.pub, current.pub))) {
+      await ctx.store(current.keyId, held.get(current.keyId)!.secret.slice())
+      ctx.pending?.set(null)
+      return { keyId: current.keyId, created: false, slots: 0, shares: 0, startedSlots: [], written: 0 }
     }
+    return await carry(ctx, keys, 'first')
+  } finally {
+    wipe(keys.held)
+  }
+}
+
+/**
+ * The writes of a move (`mode` move) or a turn-on (`first`): register the next key unless an
+ * earlier run did, seal everything under it, start the guarded slots, keep the key.
+ */
+async function carry(ctx: MoveContext, { read, current, held }: PhraseKeys<IdentitySyncKey | null>, mode: 'move' | 'first'): Promise<MoveOutcome> {
+  const identity = decodeIdentifier(ctx.identityId)
+  const network = ctx.networkKey
+  const states = await ctx.port.statesOf(ctx.identityId)
+  const shares = await ctx.port.sharesOf(ctx.identityId)
+  const grants = new Map<string, Stored<GrantFields>[]>()
+  for (const { repoId } of shares) grants.set(repoId, (await ctx.port.grantsOf(ctx.identityId, repoId)).filter((g) => g.ownerId === ctx.identityId))
+  // Everything sealed must open with a key the phrase makes, before anything is written.
+  for (const keyId of [...states.map((s) => s.fields.keyId), ...shares.map((s) => s.share.fields.keyId)]) {
+    if (!held.has(keyId)) throw new Error(`Some of your synced settings are sealed with key ${keyId}, which this recovery phrase doesn't make. Nothing was changed.`)
+  }
+  const highest = Math.max(...[...held.values()].map((h) => h.rotation))
+  const pending = ctx.pending?.get() ?? null
+  let interrupted = false
+  if (current !== null && mode === 'first') interrupted = true
+  else if (current !== null) {
     const behind =
       states.some((s) => s.fields.keyId !== current.keyId) || shares.some((s) => s.share.fields.keyId !== current.keyId) || [...grants.values()].flat().some((g) => g.fields.senderKeyId !== current.keyId)
     // A resume only when the current key is the newest rotation the phrase makes: a key added back
     // later under an older rotation (one a site may have kept) is never what sync moves to.
     // Never onto rotation 0 (what wallets hand out at sign-in) or a legacy key: a move never registers those.
-    const highest = Math.max(...[...held.values()].map((h) => h.rotation))
     const currentRotation = held.get(current.keyId)!.rotation
     const newest = currentRotation >= 1 && currentRotation === highest
     const heldOther = ctx.held !== undefined && ctx.held !== null && ctx.held !== current.keyId
-    const pending = ctx.pending?.get() ?? null
     const registeredHere = pending !== null && same(pending.pub, current.pub)
-    const interrupted = newest && (behind || heldOther || registeredHere)
-    // Everything that moves must open, and every share's epoch must be able to advance, before the
-    // old keys are disabled: a run that would stop on them never starts.
-    const moving = (keyId: number): boolean => !interrupted || keyId !== current.keyId
-    const plains = new Map<string, Uint8Array>()
-    for (const s of states) {
-      if (!moving(s.fields.keyId)) continue
-      plains.set(`state/${s.fields.slot}`, await openStateBytes({ E: held.get(s.fields.keyId)!.secret, keyId: s.fields.keyId, identityId: identity, network }, s.fields))
-    }
-    for (const { repoId, share } of shares) {
-      if (!moving(share.fields.keyId)) continue
-      const rsk = await repoStorageKey(held.get(share.fields.keyId)!.secret, decodeIdentifier(repoId), network, share.fields.epoch)
-      try {
-        plains.set(`share/${repoId}`, await openShareBytes(rsk, { network, repoId: decodeIdentifier(repoId) }, share.fields))
-      } finally {
-        rsk.fill(0)
-      }
-      if (Math.max(share.fields.epoch, ...(grants.get(repoId) ?? []).map((g) => g.fields.epoch)) >= 0xffffffff) throw new Error('this repository changed its storage maintainers too often to share again')
-    }
-    const maintainers = new Map<string, ReadonlySet<string>>()
-    for (const { repoId } of shares) maintainers.set(repoId, new Set(await ctx.maintainers(repoId)))
-    let target: { readonly keyId: number; readonly secret: Uint8Array } = { keyId: current.keyId, secret: held.get(current.keyId)!.secret }
-    if (!interrupted) {
-      const rotation = Math.max(highest, 0) + 1
-      const next = await ctx.derive(rotation)
-      if (read.keys.some((k) => same(k.pub, next.pub))) {
-        next.secret.fill(0)
-        throw new Error(`This identity already has the sync key a move would add (rotation ${rotation}). Nothing was changed.`)
-      }
-      const keyId = read.maxKeyId + 1
-      held.set(keyId, { rotation, secret: next.secret })
-      const disable = read.keys.filter((k) => !k.disabled && held.has(k.keyId)).map((k) => k.keyId)
-      ctx.pending?.set({ keyId, pub: next.pub })
-      await ctx.replace({ keyId, secret: next.secret, pub: next.pub }, disable)
-      await awaitKey(ctx, keyId, next.pub)
-      target = { keyId, secret: next.secret }
-    }
-    let written = 0
-    for (const s of states) {
-      if (s.fields.keyId === target.keyId) continue
-      const from = { E: held.get(s.fields.keyId)!.secret, keyId: s.fields.keyId, identityId: identity, network }
-      const to = { E: target.secret, keyId: target.keyId, identityId: identity, network }
-      const plain = plains.get(`state/${s.fields.slot}`) ?? (await openStateBytes(from, s.fields))
-      await ctx.port.writeState(await sealStateBytes(to, s.fields.slot, plain), s)
-      const back = await ctx.port.readState(ctx.identityId, s.fields.slot)
-      if (back === null || back.fields.keyId !== target.keyId || !same(await openStateBytes(to, back.fields), plain)) throw new SyncReadBackError(s.fields.slot)
-      written++
-    }
-    // A slot the identity lacks is started empty under the new key: a client holding the old key
-    // finds it sealed under another key and never starts it under the old one (forge-core `GUARDED_SLOTS`).
-    const created: string[] = []
-    for (const slot of GUARDED_SLOTS) {
-      if (states.some((s) => s.fields.slot === slot)) continue
-      const to = { E: target.secret, keyId: target.keyId, identityId: identity, network }
-      // One an old-key client started after the listing, before the update disabled its key: sealed again.
-      const late = await ctx.port.readState(ctx.identityId, slot)
-      if (late !== null) {
-        if (late.fields.keyId === target.keyId) continue
-        const from = held.get(late.fields.keyId)
-        if (from === undefined) throw new Error(`Some of your synced settings are sealed with key ${late.fields.keyId}, which this recovery phrase doesn't make.`)
-        const plain = await openStateBytes({ E: from.secret, keyId: late.fields.keyId, identityId: identity, network }, late.fields)
-        await ctx.port.writeState(await sealStateBytes(to, slot, plain), late)
-        const back = await ctx.port.readState(ctx.identityId, slot)
-        if (back === null || back.fields.keyId !== target.keyId || !same(await openStateBytes(to, back.fields), plain)) throw new SyncReadBackError(slot)
-        written++
-        continue
-      }
-      const empty = emptyDoc(slot)
-      await ctx.port.writeState(await sealState(to, slot, empty), null)
-      const back = await ctx.port.readState(ctx.identityId, slot)
-      if (back === null || back.fields.keyId !== target.keyId || canonicalJson(await openState(to, back.fields)) !== canonicalJson(empty)) throw new SyncReadBackError(slot)
-      created.push(slot)
-      written++
-    }
-    for (const { repoId, share } of shares) written += await moveShare(ctx, repoId, share, grants.get(repoId) ?? [], target, held, maintainers.get(repoId)!, plains.get(`share/${repoId}`))
-    await ctx.store(target.keyId, target.secret.slice())
-    ctx.pending?.set(null)
-    return { keyId: target.keyId, created: !interrupted, slots: states.length, shares: shares.length, startedSlots: created, written }
-  } finally {
-    wipe(held)
+    interrupted = newest && (behind || heldOther || registeredHere)
   }
+  // Everything that moves must open, and every share's epoch must be able to advance, before the
+  // old keys are disabled: a run that would stop on them never starts.
+  const moving = (keyId: number): boolean => !interrupted || keyId !== current?.keyId
+  const plains = new Map<string, Uint8Array>()
+  for (const s of states) {
+    if (!moving(s.fields.keyId)) continue
+    plains.set(`state/${s.fields.slot}`, await openStateBytes({ E: held.get(s.fields.keyId)!.secret, keyId: s.fields.keyId, identityId: identity, network }, s.fields))
+  }
+  for (const { repoId, share } of shares) {
+    if (!moving(share.fields.keyId)) continue
+    const rsk = await repoStorageKey(held.get(share.fields.keyId)!.secret, decodeIdentifier(repoId), network, share.fields.epoch)
+    try {
+      plains.set(`share/${repoId}`, await openShareBytes(rsk, { network, repoId: decodeIdentifier(repoId) }, share.fields))
+    } finally {
+      rsk.fill(0)
+    }
+    if (Math.max(share.fields.epoch, ...(grants.get(repoId) ?? []).map((g) => g.fields.epoch)) >= 0xffffffff) throw new Error('this repository changed its storage maintainers too often to share again')
+  }
+  const maintainers = new Map<string, ReadonlySet<string>>()
+  for (const { repoId } of shares) maintainers.set(repoId, new Set(await ctx.maintainers(repoId)))
+  let target: { readonly keyId: number; readonly secret: Uint8Array } | null = interrupted && current !== null ? { keyId: current.keyId, secret: held.get(current.keyId)!.secret } : null
+  if (target === null) {
+    // A first key on an identity with no forge-user key at all is rotation 0, as a wallet's.
+    const rotation = read.keys.length === 0 ? 0 : Math.max(highest, 0) + 1
+    const next = await ctx.derive(rotation)
+    if (read.keys.some((k) => same(k.pub, next.pub))) {
+      next.secret.fill(0)
+      throw new Error(`This identity already has the sync key a move would add (rotation ${rotation}). Nothing was changed.`)
+    }
+    const keyId = read.maxKeyId + 1
+    held.set(keyId, { rotation, secret: next.secret })
+    const disable = read.keys.filter((k) => !k.disabled && held.has(k.keyId)).map((k) => k.keyId)
+    ctx.pending?.set({ keyId, pub: next.pub })
+    await ctx.replace({ keyId, secret: next.secret, pub: next.pub }, disable)
+    await awaitKey(ctx, keyId, next.pub)
+    target = { keyId, secret: next.secret }
+  }
+  let written = 0
+  for (const s of states) {
+    if (s.fields.keyId === target.keyId) continue
+    const from = { E: held.get(s.fields.keyId)!.secret, keyId: s.fields.keyId, identityId: identity, network }
+    const to = { E: target.secret, keyId: target.keyId, identityId: identity, network }
+    const plain = plains.get(`state/${s.fields.slot}`) ?? (await openStateBytes(from, s.fields))
+    await ctx.port.writeState(await sealStateBytes(to, s.fields.slot, plain), s)
+    const back = await ctx.port.readState(ctx.identityId, s.fields.slot)
+    if (back === null || back.fields.keyId !== target.keyId || !same(await openStateBytes(to, back.fields), plain)) throw new SyncReadBackError(s.fields.slot)
+    written++
+  }
+  // A slot the identity lacks is started empty under the new key: a client holding the old key
+  // finds it sealed under another key and never starts it under the old one (forge-core `GUARDED_SLOTS`).
+  const created: string[] = []
+  for (const slot of GUARDED_SLOTS) {
+    if (states.some((s) => s.fields.slot === slot)) continue
+    const to = { E: target.secret, keyId: target.keyId, identityId: identity, network }
+    // One an old-key client started after the listing, before the update disabled its key: sealed again.
+    const late = await ctx.port.readState(ctx.identityId, slot)
+    if (late !== null) {
+      if (late.fields.keyId === target.keyId) continue
+      const from = held.get(late.fields.keyId)
+      if (from === undefined) throw new Error(`Some of your synced settings are sealed with key ${late.fields.keyId}, which this recovery phrase doesn't make.`)
+      const plain = await openStateBytes({ E: from.secret, keyId: late.fields.keyId, identityId: identity, network }, late.fields)
+      await ctx.port.writeState(await sealStateBytes(to, slot, plain), late)
+      const back = await ctx.port.readState(ctx.identityId, slot)
+      if (back === null || back.fields.keyId !== target.keyId || !same(await openStateBytes(to, back.fields), plain)) throw new SyncReadBackError(slot)
+      written++
+      continue
+    }
+    const empty = emptyDoc(slot)
+    await ctx.port.writeState(await sealState(to, slot, empty), null)
+    const back = await ctx.port.readState(ctx.identityId, slot)
+    if (back === null || back.fields.keyId !== target.keyId || canonicalJson(await openState(to, back.fields)) !== canonicalJson(empty)) throw new SyncReadBackError(slot)
+    created.push(slot)
+    written++
+  }
+  for (const { repoId, share } of shares) written += await moveShare(ctx, repoId, share, grants.get(repoId) ?? [], target, held, maintainers.get(repoId)!, plains.get(`share/${repoId}`))
+  await ctx.store(target.keyId, target.secret.slice())
+  ctx.pending?.set(null)
+  return { keyId: target.keyId, created: !interrupted, slots: states.length, shares: shares.length, startedSlots: created, written }
 }
 
 /**

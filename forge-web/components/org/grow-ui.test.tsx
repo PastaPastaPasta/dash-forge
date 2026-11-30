@@ -14,7 +14,15 @@ const sync = vi.hoisted(() => ({ status: { kind: 'local', syncedAt: null } as Re
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth.value }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null, ready: false }) }))
 vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => sync.status }))
-vi.mock('@/components/storage/sync-key-sheet', () => ({ ADD_SYNC_KEY: 'Add the sync key', SyncKeySheet: () => null }))
+const sheet = vi.hoisted(() => ({ modes: [] as string[] }))
+vi.mock('@/components/storage/sync-key-sheet', () => ({
+  ADD_SYNC_KEY: 'Add the sync key',
+  TURN_ON_ACTION: 'Turn on sync',
+  SyncKeySheet: ({ mode }: { mode: string }) => {
+    sheet.modes.push(mode)
+    return null
+  },
+}))
 vi.mock('@/hooks/use-org-key', () => ({
   useOrgKey: () => ({ state: key.state, phrase: async () => 'words', existing: async () => 'words', unlocked: async () => ({}), pointer: async () => undefined }),
 }))
@@ -68,6 +76,17 @@ describe('New organization', () => {
     sync.status = { kind: 'local', syncedAt: null, addKey: true }
     await act(async () => root.render(<NewOrganization key="c" />))
     expect(host.querySelector('[data-testid="org-sync-add"]')!.textContent).toBe('Add the sync key')
+    expect(sheet.modes.at(-1)).toBe('add')
+  })
+
+  it('an identity with no sync key yet (made in the browser): the one next step turns sync on with its phrase', async () => {
+    key.state = 'no-sync'
+    sync.status = { kind: 'local', syncedAt: null, firstKey: true }
+    await act(async () => root.render(<NewOrganization />))
+    expect(host.querySelector('[data-testid="org-sync-link"]')).toBeNull()
+    expect(host.querySelector('[data-testid="org-sync-add"]')).toBeNull()
+    expect(host.querySelector('[data-testid="org-sync-turn-on"]')!.textContent).toBe('Turn on sync')
+    expect(sheet.modes.at(-1)).toBe('first')
   })
 
   it('shows the creation as a list of steps, one in progress', () => {
