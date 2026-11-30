@@ -4,7 +4,9 @@
  */
 
 import { ACTIVE_NETWORK } from '@/lib/constants'
-import { faucetHost } from '@/lib/faucets'
+import { ExternalLink } from 'lucide-react'
+import { buttonClass } from '@/components/ui/button'
+import { faucetFillUrl, faucetHost } from '@/lib/faucets'
 
 const LINK = 'text-forge-700 underline dark:text-forge-400'
 
@@ -27,5 +29,22 @@ export function FaucetLinks({ urls, suffix = '' }: { urls: readonly string[]; su
         </span>
       ))}
     </p>
+  )
+}
+
+/** The one-tap funding button: `url`'s faucet opened with `address` and `amountDash` filled in. */
+export function FaucetButton({ url, address, amountDash }: { url: string; address: string; amountDash: number }): JSX.Element {
+  return (
+    <div className="space-y-1" data-testid="faucet-button">
+      <a
+        href={faucetFillUrl(url, address, amountDash)}
+        target="_blank"
+        rel="noreferrer noopener"
+        className={`${buttonClass({ variant: 'primary' })} w-full gap-1.5`}
+      >
+        Get free test DASH <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+      </a>
+      <p className="text-center text-[12px] text-anvil-500 dark:text-anvil-400">Opens {faucetHost(url)} with this address filled in.</p>
+    </div>
   )
 }

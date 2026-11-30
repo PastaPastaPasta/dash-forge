@@ -40,7 +40,7 @@ vi.mock('@/components/identity-top-up-flow', () => ({
 }))
 
 const { TopUpSheet, faucetUrl } = await import('./top-up-sheet')
-const { FaucetLinks } = await import('./faucet-links')
+const { FaucetButton, FaucetLinks } = await import('./faucet-links')
 const { FundsPill } = await import('./funds-pill')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -134,6 +134,15 @@ describe('FaucetLinks', () => {
   it('renders nothing when the network has no faucet (mainnet)', () => {
     act(() => root.render(<FaucetLinks urls={[]} />))
     expect(q('[data-testid="faucet-links"]')).toBeNull()
+  })
+
+  it('FaucetButton opens the faucet with the address and amount filled in, in a new tab', () => {
+    act(() => root.render(<FaucetButton url="https://faucet.thepasta.org" address="yYE5jRbZwfgLGJCL8AdWjDrRwJTEsFBcxa" amountDash={0.05} />))
+    const a = document.querySelector<HTMLAnchorElement>('[data-testid="faucet-button"] a')!
+    expect(a.href).toBe('https://faucet.thepasta.org/?address=yYE5jRbZwfgLGJCL8AdWjDrRwJTEsFBcxa&amount=0.05')
+    expect(a.target).toBe('_blank')
+    expect(a.rel).toBe('noreferrer noopener')
+    expect(q('[data-testid="faucet-button"]')!.textContent).toBe('Get free test DASH Opens faucet.thepasta.org with this address filled in.')
   })
 })
 
