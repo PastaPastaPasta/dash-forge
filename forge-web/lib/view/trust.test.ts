@@ -72,7 +72,7 @@ describe('chain data row (quorum-key cross-check)', () => {
     expect(r.chain.state).toBe('verified')
     expect(r.chain.detail).toBe('Refs, issues and members were proven against Dash testnet.')
     expect(r.chain.note).toMatch(/quorums\.testnet\.networks\.dash\.org and 1\.2\.3\.4:1443 .*both agreed/)
-    expect(r.chain.note).toMatch(/fetched the key list again/)
+    expect(r.chain.note).toMatch(/compared the key list the SDK fetched on this page/)
   })
 
   it('is Partly verified with one key source', () => {
