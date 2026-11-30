@@ -748,7 +748,18 @@ fn unlock(ctx: &Ctx, args: &PhraseArgs) -> Result<(Seed, MemberKeys)> {
 }
 
 /// The member keys `record` was connected with, or why this phrase is someone else's.
-fn unlock_for(ctx: &Ctx, args: &PhraseArgs, record: &OrgRecord) -> Result<(Seed, MemberKeys)> {
+/// The synced member phrase (§12.2) is used when it is `record`'s and no phrase was typed.
+async fn unlock_for(
+    ctx: &Ctx,
+    client: &PlatformClient,
+    args: &PhraseArgs,
+    record: &OrgRecord,
+) -> Result<(Seed, MemberKeys)> {
+    if let Some((seed, keys)) = grow::synced_keys(ctx, client, args).await {
+        if keys.auth_pub == record.auth_pub {
+            return Ok((seed, keys));
+        }
+    }
     let (seed, keys) = unlock(ctx, args)?;
     if keys.auth_pub != record.auth_pub {
         return Err(UserError::new(
@@ -1244,7 +1255,7 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
             return Err(e);
         }
     };
-    let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let (seed, keys) = unlock_for(ctx, &client, phrase, &org.record).await?;
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
     let forge = ctx.target.require_v2()?.clone();
@@ -1300,7 +1311,7 @@ async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Resu
     let client = ctx.connect().await?;
     ctx.know_identity()?;
     let (mut org, req) = find_request(ctx, &client, id).await?;
-    let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let (seed, keys) = unlock_for(ctx, &client, phrase, &org.record).await?;
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
     let posted = org
@@ -1317,7 +1328,7 @@ async fn finish(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
     ctx.know_identity()?;
     let (mut org, req) = find_request(ctx, &client, id).await?;
-    let (_, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let (_, keys) = unlock_for(ctx, &client, phrase, &org.record).await?;
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
     let forge = ctx.target.require_v2()?.clone();
@@ -1374,7 +1385,7 @@ async fn migrate(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
     ctx.know_identity()?;
     let record = connected_named(ctx, &client, which).await?;
-    let (seed, keys) = unlock_for(ctx, phrase, &record)?;
+    let (seed, keys) = unlock_for(ctx, &client, phrase, &record).await?;
     let mut org = load(ctx, &client, record).await?;
     let relay = core_org::Relay::new(&org.record.relay)?;
     let room = relay.messages(&org.record.room).await?;
@@ -1528,7 +1539,7 @@ pub async fn request_action(
     mut extra: Value,
 ) -> Result<()> {
     use core_org::actions;
-    let (seed, keys) = unlock_for(ctx, phrase, &record)?;
+    let (seed, keys) = unlock_for(ctx, client, phrase, &record).await?;
     let mut org = load(ctx, client, record).await?;
     let identity = org.bind(client).await?;
     let member = Member::of(ctx, client).await?;

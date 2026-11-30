@@ -353,7 +353,10 @@ impl OrgLog {
     /// the current set, or, before the organization exists, anyone.
     pub fn eligible(&self, change: &Change) -> bool {
         match self.current() {
-            Some(c) => c.config.index_of(&change.author).is_some() && change.at >= c.config_at,
+            Some(c) => {
+                change.cid.as_deref() == Some(c.cid.as_str())
+                    || (c.config.index_of(&change.author).is_some() && change.at >= c.config_at)
+            }
             None => self.identity.is_none(),
         }
     }
@@ -775,8 +778,23 @@ async fn key_change(
         post_key_change(log, a, ch, &current, next).await?;
         req = log.key_change_request(ch);
     }
-    let req =
+    let mut req =
         req.ok_or_else(|| Error::Config("the key change request did not read back".into()))?;
+    if req.problem.is_some() {
+        // Parts still being posted, or a post that stopped part way: the author posts the
+        // rest; everyone else waits for them.
+        if ch.author != a.keys.auth_pub {
+            return Ok(Status::Signing {
+                have: 0,
+                need: current.config.threshold,
+                request: req.id.clone(),
+            });
+        }
+        post_key_change(log, a, ch, &current, next).await?;
+        req = log
+            .key_change_request(ch)
+            .ok_or_else(|| Error::Config("the key change request did not read back".into()))?;
+    }
     let problems = review_key_change(log, a, ch, &current, next, &req).await?;
     if !problems.is_empty() {
         return Ok(Status::Failed(request::refused_text(&problems)));
@@ -998,7 +1016,21 @@ async fn post_key_change(
             &note,
         ));
     }
-    for b in bodies {
+    // A post that stopped part way: only the parts not on Platform yet.
+    let present: BTreeSet<usize> = log
+        .key_change_request(ch)
+        .map(|r| {
+            r.proposals
+                .iter()
+                .filter_map(|id| log.state.proposals[id].note().and_then(Note::parse))
+                .map(|n| n.seq)
+                .collect()
+        })
+        .unwrap_or_default();
+    for (seq, b) in bodies.into_iter().enumerate() {
+        if present.contains(&seq) {
+            continue;
+        }
         let e = seal(a.keys, &log.room, "proposal", b, &now_iso())?;
         log.post(a.engine, e).await?;
     }

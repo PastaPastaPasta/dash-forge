@@ -278,3 +278,13 @@ Visitors read only the profile's declared link (`#org=1of1` is valid) and the `o
 - Organizations made in multisig.dashhq.org read and sign as before. Their members can grow them with §12.3–§12.4; the new ceremony is posted on Platform in the organization's room, and the old ceremony (for the `master` requirement) is read from the relay.
 - Nothing is deleted and no contract is registered again. Clients older than this section cannot sign for an organization after its first key change (they look for its ceremony on the relay); that is testnet only and loses no data.
 - The mainnet gate (§7) is unchanged.
+
+### 12.10 dg's readings (2026-11-30)
+
+dg follows §12.9 (forge-web's decisions) and rebuilds `grow-v1.json` byte for byte (forge-core `org::grow_vector_tests`). Where §12 left more open:
+
+1. **A key change posted part way.** Readers wait while its parts are missing; only its author posts the missing `seq`s, so nobody signs a request that is not whole.
+2. **Later parts' nonces.** Parts 2 and 3 take the next nonce of their contract when posted. An open document request holding that nonce then expires when the key change lands (§11.6: no data is lost; it is made again).
+3. **Declared links.** `#org=NofM` parses for 1 ≤ N ≤ M ≤ 64, so `#org=1of1` reads as an organization.
+4. **Registration key index.** dg funds a new organization from the phrase's registration key `i` = 0 (journaled); a second organization from the same phrase reuses that key's address with a new asset lock, which gives another identity id.
+5. **Typed phrases.** A member who joins with `--phrase-file` keeps typing it; dg does not copy a typed phrase into the slot.

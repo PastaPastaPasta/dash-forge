@@ -80,6 +80,29 @@ async fn member_phrase(
     .into())
 }
 
+/// The synced member phrase's keys, when sync is on, the slot holds one and no phrase was typed.
+pub(super) async fn synced_keys(
+    ctx: &Ctx,
+    client: &PlatformClient,
+    args: &PhraseArgs,
+) -> Option<(Seed, MemberKeys)> {
+    let typed =
+        args.phrase_file.is_some() || std::env::var("DG_ORG_PHRASE").is_ok_and(|v| !v.is_empty());
+    let crate::sync::SyncState::On { key, contract } = crate::sync::state(ctx) else {
+        return None;
+    };
+    if typed {
+        return None;
+    }
+    let store = PlatformUserStore::open(client, &contract, None)
+        .await
+        .ok()?;
+    let p = UserSync::new(&key, &store).org_phrase().await.ok()??;
+    let seed = Seed::from_phrase(p.expose(), "").ok()?;
+    let keys = MemberKeys::derive(&seed);
+    Some((seed, keys))
+}
+
 /// The name a member's `hello` carries: its DPNS name, else its identity id.
 async fn hello_name(client: &PlatformClient, me: &str) -> String {
     core_org::session::first_name(client, me).await
@@ -717,6 +740,10 @@ pub async fn resume(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
         );
         return Ok(());
     };
+    let mut s = s;
+    if s.record.is_none() {
+        s.label.clone_from(&ch.body.label);
+    }
     let status = drive(ctx, &s, &mut log, &ch.body.change, false).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await
 }
