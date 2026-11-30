@@ -862,6 +862,14 @@ async fn connect(ctx: &Ctx, group: &str, relay: Option<&str>, phrase: &PhraseArg
     Ok(())
 }
 
+const NO_ORGS: [&str; 2] = [
+    "No organizations yet. `dg org create <name>` makes one.",
+    "Already have a multisig group? `dg org connect <group id>` connects it.",
+];
+
+/// `dg org show`'s pointer, printed only while a request is open as `dg org requests` counts them.
+const OPEN_REQUESTS_HINT: &str = "`dg org requests` shows its open requests.";
+
 fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
     ctx.emit(
         json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems }),
@@ -870,7 +878,9 @@ fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
                 println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>` (`dg org list --refresh` looks again)");
             }
             if orgs.is_empty() && stale.is_empty() && problems.is_empty() {
-                println!("No organizations connected. `dg org connect <group id>` connects one.");
+                for l in NO_ORGS {
+                    println!("{l}");
+                }
             }
             for r in orgs {
                 println!(
@@ -1158,7 +1168,19 @@ async fn show_org(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Resu
     let change = org.open_changes().first().map(|ch| {
         json!({ "change": ch.body.change, "threshold": ch.body.threshold, "members": ch.body.members })
     });
-    let open = org.requests().len();
+    let mut any_open = false;
+    if !ctx.json && org.open_changes().is_empty() {
+        let forge = ctx.target.require_v2().ok().cloned();
+        for req in org.requests() {
+            if Row::of(&org, forge.as_ref().map(|f| (client, f)), req)
+                .await
+                .open()
+            {
+                any_open = true;
+                break;
+            }
+        }
+    }
     ctx.emit(
         json!({
             "orgId": org.record.org_id,
@@ -1183,8 +1205,8 @@ async fn show_org(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Resu
                     ch.body.members.len(),
                     line(&org.record.label)
                 );
-            } else if open > 0 {
-                println!("`dg org requests` shows its open requests.");
+            } else if any_open {
+                println!("{OPEN_REQUESTS_HINT}");
             }
         },
     );
@@ -2011,6 +2033,12 @@ mod tests {
             dismissed: Vec::new(),
             via: None,
         }
+    }
+
+    #[test]
+    fn no_organizations_points_to_create_first_then_connect() {
+        assert!(NO_ORGS[0].contains("`dg org create <name>`"));
+        assert!(NO_ORGS[1].contains("`dg org connect <group id>`"));
     }
 
     #[test]

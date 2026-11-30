@@ -6,6 +6,7 @@ import { readProfile } from '../repo/profile'
 import { authSdk, type WasmIdentity, type WasmKey } from '../sdk/facade'
 import { parseDeclaredOrg } from './gate'
 import type { Ceremony, CeremonyResult, RoomState } from './state'
+import { orgContractOf, platformOrgPort } from './transport'
 
 export const KEY_TYPE_BLS = 1
 const PURPOSE_AUTHENTICATION = 0
@@ -61,18 +62,35 @@ export function allBlsAuthKeys(keys: readonly Pick<WasmKey, 'purposeNumber' | 'd
   return live.length > 0 && live.every((k) => k.keyTypeNumber === KEY_TYPE_BLS)
 }
 
+/**
+ * Who owns a repository. An organization's `name` is its profile's display name; `forgeMade` says
+ * Forge made it (its roster's room is its own id, or it has no roster yet), so its members never
+ * connect it with a multisig.dashhq.org invite (null when its roster could not be read).
+ */
 export type OwnerKind =
   | { readonly kind: 'person' }
-  | { readonly kind: 'org'; readonly threshold: number; readonly size: number }
-  | { readonly kind: 'multisig' }
+  | { readonly kind: 'org'; readonly threshold: number; readonly size: number; readonly name: string | null; readonly forgeMade: boolean | null }
+  | { readonly kind: 'multisig'; readonly name: string | null }
 
 export async function detectOwnerKind(sdk: EvoSDK, forge: ForgeIds, identityId: string, network: string): Promise<OwnerKind> {
   const identity = await authSdk(sdk).identities.fetch(identityId)
   if (identity === undefined || !allBlsAuthKeys(identity.publicKeys)) return { kind: 'person' }
-  const profile = await readProfile(sdk, forge, identityId).catch(() => null)
+  const [profile, forgeMade] = await Promise.all([readProfile(sdk, forge, identityId).catch(() => null), forgeMadeOrg(sdk, forge, identityId)])
+  const name = profile?.fields.displayName?.trim() || null
   for (const link of profile?.fields.links ?? []) {
     const declared = parseDeclaredOrg(link, network)
-    if (declared) return { kind: 'org', ...declared }
+    if (declared) return { kind: 'org', ...declared, name, forgeMade }
   }
-  return { kind: 'multisig' }
+  return { kind: 'multisig', name }
+}
+
+async function forgeMadeOrg(sdk: EvoSDK, forge: ForgeIds, orgId: string): Promise<boolean | null> {
+  const contract = orgContractOf(forge)
+  if (contract === null) return false
+  try {
+    const roster = await platformOrgPort(sdk, contract).orgDoc(orgId)
+    return roster === null || roster.fields.room === orgId
+  } catch {
+    return null
+  }
 }

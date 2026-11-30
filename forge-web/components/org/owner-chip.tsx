@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { Users } from 'lucide-react'
 
+import { useAuth } from '@/contexts/auth-context'
 import { useAsync } from '@/hooks/use-async'
 import { ORGS_ON, useOrgRecords } from '@/hooks/use-orgs'
 import { useSdk } from '@/hooks/use-sdk'
@@ -31,14 +32,34 @@ export function ownerChipText(kind: OwnerKind | null, connected: { threshold: nu
   return null
 }
 
-export function useOwnerKind(ownerId: string): { text: string | null; connected: boolean; isOrg: boolean } {
+export interface OwnerKindView {
+  readonly text: string | null
+  readonly connected: boolean
+  readonly isOrg: boolean
+  /** The organization's name: its connected label, else its profile's display name. */
+  readonly name: string | null
+  /** Made in Forge, so its members never connect it with a multisig invite (null while unknown). */
+  readonly forgeMade: boolean | null
+}
+
+const NOT_ORG: OwnerKindView = { text: null, connected: false, isOrg: false, name: null, forgeMade: null }
+
+export function useOwnerKind(ownerId: string): OwnerKindView {
   const records = useOrgRecords()
   const record = records.find((r) => r.orgId === ownerId) ?? null
   const { sdk, ready } = useSdk()
   const kind = useAsync(() => ownerKind(sdk!, ownerId), [ownerId, ready], { enabled: ORGS_ON && ready && sdk !== null && record === null })
-  if (!ORGS_ON) return { text: null, connected: false, isOrg: false }
+  if (!ORGS_ON) return NOT_ORG
   const text = ownerChipText(kind.data, record ? { threshold: record.threshold, size: record.members.length } : null)
-  return { text, connected: record !== null, isOrg: text !== null }
+  if (record !== null) return { text, connected: true, isOrg: true, name: record.label || null, forgeMade: record.room === record.orgId }
+  const k = kind.data
+  return {
+    text,
+    connected: false,
+    isOrg: text !== null,
+    name: k?.kind === 'org' || k?.kind === 'multisig' ? k.name : null,
+    forgeMade: k === null ? null : k.kind === 'org' ? k.forgeMade : false,
+  }
 }
 
 export function OwnerChip({ ownerId }: { ownerId: string }): JSX.Element | null {
@@ -55,9 +76,14 @@ export function OwnerChip({ ownerId }: { ownerId: string }): JSX.Element | null 
   )
 }
 
+/**
+ * The repo page's hint for a signed-in member of a multisig-made organization not connected here.
+ * Members of a Forge-made one find it by themselves, and a visitor has nothing to connect.
+ */
 export function OrgConnectNote({ ownerId }: { ownerId: string }): JSX.Element | null {
-  const { isOrg, connected } = useOwnerKind(ownerId)
-  if (!isOrg || connected) return null
+  const { identity } = useAuth()
+  const { isOrg, connected, forgeMade } = useOwnerKind(ownerId)
+  if (!isOrg || connected || forgeMade !== false || identity === null) return null
   return (
     <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="org-connect-note">
       An organization owns this repository.{' '}

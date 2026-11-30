@@ -6,7 +6,10 @@ import { useSyncExternalStore } from 'react'
 import { ConnectFlow } from '@/components/org/connect-flow'
 import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, memberIdentity } from '@/components/org/grow'
 import { CopyRequestLink, RequestCard } from '@/components/org/request-card'
-import { OwnerChip } from '@/components/org/owner-chip'
+import { OwnerChip, useOwnerKind } from '@/components/org/owner-chip'
+import { SignInButton } from '@/components/sign-in-button'
+import { useAuth } from '@/contexts/auth-context'
+import { useDpnsName } from '@/hooks/use-dpns-name'
 import { OrgProfileEditor } from '@/components/org/org-profile-editor'
 import { PublishOrg } from '@/components/org/publish-org'
 import { RepoCard } from '@/components/repo-card'
@@ -25,6 +28,7 @@ import { useState } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { orgNetworkName } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
+import { shortIdentity } from '@/lib/view/format'
 
 export const NOT_ON_MAINNET = 'Organizations are not available on mainnet yet.'
 
@@ -43,19 +47,39 @@ function OrgRoute(): JSX.Element {
 }
 
 function OrgHub({ invite }: { invite: string }): JSX.Element {
+  const { identity, locked, resuming } = useAuth()
   const records = useOrgRecords()
   const router = useRouter()
+  const list =
+    records.length > 0 ? (
+      <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="org-list">
+        {records.map((r) => (
+          <OrgRow key={r.orgId} record={r} />
+        ))}
+      </ul>
+    ) : null
+  if (identity === null) {
+    const what = invite !== '' ? 'connect the organization you were invited to' : locked ? 'make an organization' : 'make an organization or open yours'
+    return (
+      <div className="mx-auto max-w-3xl space-y-4">
+        <h1 className="text-xl">Organizations</h1>
+        {locked ? list : null}
+        {resuming ? null : (
+          <div className="space-y-3" data-testid="org-signed-out">
+            <p className="text-dense">
+              {locked ? 'Unlock' : 'Sign in'} to {what}.
+            </p>
+            <SignInButton />
+          </div>
+        )}
+      </div>
+    )
+  }
   const create = <NewOrganization onDone={(orgId) => router.push(`/org/?id=${encodeURIComponent(orgId)}`)} />
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-xl">Organizations</h1>
-      {records.length > 0 ? (
-        <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="org-list">
-          {records.map((r) => (
-            <OrgRow key={r.orgId} record={r} />
-          ))}
-        </ul>
-      ) : null}
+      {list}
       {records.length === 0 || invite !== '' ? (
         create
       ) : (
@@ -134,18 +158,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   const { view, error, reload } = useOrgView(orgId)
   const dismissed = useDismissed(orgId)
 
-  if (record === null) {
-    return (
-      <div className="mx-auto max-w-3xl space-y-4">
-        <h1 className="flex flex-wrap items-center gap-2 text-xl">
-          Organization <OwnerChip ownerId={orgId} />
-        </h1>
-        <p className="text-dense text-anvil-600 dark:text-anvil-300">If you are one of its members, connect it here to see and sign its requests.</p>
-        <ConnectFlow />
-        <OrgRepos orgId={orgId} />
-      </div>
-    )
-  }
+  if (record === null) return <VisitorOrgPage orgId={orgId} />
 
   if (isForgeRoom(record)) return <ForgeOrgPage orgId={orgId} record={record} />
   const shownRecord = view?.record ?? record
@@ -228,6 +241,34 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   )
 }
 
+/**
+ * An organization this browser is not a member of: its name, "Organization · N of M" and its
+ * repositories. Only a signed-in member of a multisig-made one has a next step here, collapsed:
+ * connecting it with its group invite.
+ */
+function VisitorOrgPage({ orgId }: { orgId: string }): JSX.Element {
+  const { identity } = useAuth()
+  const owner = useOwnerKind(orgId)
+  const dpns = useDpnsName(orgId)
+  const name = owner.name ?? dpns ?? shortIdentity(orgId)
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <h1 className="flex flex-wrap items-center gap-2 text-xl" data-testid="org-title">
+        {name} <OwnerChip ownerId={orgId} />
+      </h1>
+      {identity !== null && owner.isOrg && owner.forgeMade === false ? (
+        <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-connect-more">
+          <summary className="cursor-pointer text-prose">One of its members? Connect it</summary>
+          <div className="mt-3">
+            <ConnectFlow />
+          </div>
+        </details>
+      ) : null}
+      <OrgRepos orgId={orgId} />
+    </div>
+  )
+}
+
 function useOrgRepos(orgId: string) {
   const { sdk, ready } = useSdk()
   return useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
@@ -260,7 +301,7 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
       {read !== null ? active.map((c) => <KeyChangeCard key={c.change.id} view={c} read={read} />) : null}
       {read !== null && current !== null && active.length === 0 ? (
         noRepos ? (
-          <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} data-testid="org-primary-new-repo">
+          <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className="inline-block" data-testid="org-primary-new-repo">
             <Button variant="primary">New repository</Button>
           </Link>
         ) : repos.data !== null ? (
