@@ -16,6 +16,12 @@ export interface WatchedKey {
   readonly purpose: number
   readonly level: number
   readonly disabled: boolean
+  /**
+   * A Forge key with a spending limit: bound to the Forge contract group, with a total budget
+   * (`keyKindOf` 'forge-limited'). It is the kind `dg auth login` and a browser sign-in add, and
+   * it can only spend its budget on Forge documents.
+   */
+  readonly limited?: boolean
 }
 
 /** The ids the device knew when it last looked. */

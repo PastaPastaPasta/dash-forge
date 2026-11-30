@@ -64,7 +64,7 @@ import { checkWalletKey, coversGroup, hasNoLimits, isSigningContract, keyScope, 
 import { PRIVATE_REPOS_FLOW, adoptEncryptionKey, encryptionMaterialFromFile, importEncryptionKey, wipeMaterial, type EncryptionMaterial } from './encryption-key'
 import { openHandoffReply, parseHandoffPayload, type HandoffRequest } from './key-handoff'
 import { acknowledgeKeys, checkKeys, forgetKeySnapshot, type WatchedKey } from './key-watch'
-import { DISABLEABLE, chunkKeyIds, keyRole, keyRows, otherKeysToDisable, type KeyRow } from './devices'
+import { DISABLEABLE, chunkKeyIds, keyKindOf, keyRole, keyRows, otherKeysToDisable, type KeyRow } from './devices'
 import { hexToBytes } from '@noble/hashes/utils.js'
 import {
   KeyPurpose,
@@ -174,8 +174,8 @@ import {
 } from './vault'
 
 /** A chain key as the new-key alert reads it. */
-function watched(k: WasmKey): WatchedKey {
-  return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined }
+function watched(k: WasmKey, forge: ForgeIds | undefined): WatchedKey {
+  return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined, limited: k.purposeNumber === 0 && k.securityLevelNumber !== 0 && keyKindOf(k, forge) === 'forge-limited' }
 }
 
 /**
@@ -786,7 +786,7 @@ export class AuthController {
       if (generation !== vaultLockGeneration()) throw new VaultLockedError('this browser locked while signing in — unlock to continue')
       // The identity just read is compared with what this device saw last: no read of its own.
       const own = [match.keyId, ...(secret.extra ?? []).map((e) => e.keyId)]
-      const newKeys = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map(watched), own) : []
+      const newKeys = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map((k) => watched(k, NETWORKS[this.network].v2 ?? undefined)), own) : []
       this.setState({ session, scope: unlockScope(this.network, secret.identityId), newKeys })
       if (storage === 'vault') {
         clearKeyDisconnected(this.network, secret.identityId)
