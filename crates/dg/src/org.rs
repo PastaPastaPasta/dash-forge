@@ -79,6 +79,9 @@ pub enum OrgCommand {
         /// Signatures needed afterwards (default: as now).
         #[arg(long, value_name = "N")]
         threshold: Option<usize>,
+        /// Start over when a change is under way (one a member never joined, say); it is set aside.
+        #[arg(long)]
+        replace: bool,
         #[command(flatten)]
         phrase: PhraseArgs,
     },
@@ -88,6 +91,9 @@ pub enum OrgCommand {
         org: String,
         /// Signatures needed.
         n: usize,
+        /// Start over when a change is under way; it is set aside.
+        #[arg(long)]
+        replace: bool,
         #[command(flatten)]
         phrase: PhraseArgs,
     },
@@ -205,11 +211,25 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             org,
             member,
             threshold,
+            replace,
             phrase,
-        } => Box::pin(grow::change(ctx, org, Some(member), *threshold, phrase)).await,
-        OrgCommand::Threshold { org, n, phrase } => {
-            Box::pin(grow::change(ctx, org, None, Some(*n), phrase)).await
+        } => {
+            Box::pin(grow::change(
+                ctx,
+                org,
+                Some(member),
+                *threshold,
+                *replace,
+                phrase,
+            ))
+            .await
         }
+        OrgCommand::Threshold {
+            org,
+            n,
+            replace,
+            phrase,
+        } => Box::pin(grow::change(ctx, org, None, Some(*n), *replace, phrase)).await,
         OrgCommand::Join {
             org,
             change,

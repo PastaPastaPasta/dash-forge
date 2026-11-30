@@ -117,7 +117,7 @@ impl ChangeBody {
         let keys = b["keys"].as_array()?;
         let first = u32::try_from(int_of(&keys.first()?["keyId"])?)
             .ok()
-            .filter(|k| *k + 3 < 1000)?;
+            .filter(|k| *k <= 996)?;
         let layout = key_layout(first);
         if keys_json(&layout) != b["keys"] {
             return None;

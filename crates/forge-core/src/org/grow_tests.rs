@@ -313,6 +313,24 @@ fn a_config_without_its_change_or_hellos_is_ignored() {
     assert!(reduce_with(&[], &all(&alice_id()), Some(room), Vec::new())
         .ceremonies
         .is_empty());
+    // an outsider who posts a hello with bob's keys first takes nothing from bob
+    let (_, carol) = member(&v, 2);
+    let outsider = crate::platform::encode_identifier([0xee; 32]);
+    let squat = seal(
+        &carol,
+        room,
+        "hello",
+        json!({ "name": "bob", "transportPub": bob.transport_pub, "change": change.change }),
+        "2026-11-30T09:00:00.000Z",
+    )
+    .unwrap();
+    let mut log = all(bob_id);
+    log.insert(1, timed(squat, &outsider, 0));
+    let state = reduce_with(&[], &log, Some(room), Vec::new());
+    assert_eq!(state.ceremonies.len(), 1);
+    assert!(!state
+        .forge_hellos
+        .contains_key(&(change.change.clone(), outsider)));
     // no change
     let mut log = all(bob_id);
     log.remove(0);
@@ -357,4 +375,10 @@ fn a_change_body_is_exactly_what_the_design_says() {
     let mut b = good.clone();
     b["keys"][1]["keyId"] = json!(9);
     assert!(ChangeBody::parse(&b).is_none());
+    // key ids at the very top neither overflow nor pass
+    for first in [997u64, u64::from(u32::MAX) - 2, u64::from(u32::MAX)] {
+        let mut b = good.clone();
+        b["keys"][0]["keyId"] = json!(first);
+        assert!(ChangeBody::parse(&b).is_none(), "{first}");
+    }
 }

@@ -23,7 +23,9 @@ Repository: `dash://8a7V97nUUSxJkCupMBGgVjSzdX24p6DfATD2Kt1YeUic/grow-qa-1130`.
 7. `dg org add "Grow QA 1130" EXHftJ1D…` (threshold kept at 2) while the third ran `dg org join 8a7V97… 36820a525169b2f1` and the second ran `dg org continue`: `IdentityUpdate` `292FC7A4…7931` (revision 2, keys 8–11 added, 4–7 disabled), roster replace, profile replace. All three: `… is now 2 of 3`. `dg org show` (third member): `Grow QA 1130 (2 of 3)`, three signers.
 8. Push as the creator: `main → 6dee0cd` (≈ 0.0067 DASH).
 
-The organization identity on Platform afterwards: revision 2, keys 0–7 disabled, 8 (MASTER), 9 (CRITICAL), 10 (HIGH), 11 (TRANSFER) enabled, all BLS12-381. The identity id, the repository and its history never changed.
+9. After the review fixes (strict key-change review, consent before a hello, a newer change replaces an older one): `dg org threshold "Grow QA 1130" 3` (creator) while the second and third ran `dg org continue`. Each was shown "… asks to change Grow QA 1130's signers to 3 of 3: …" and confirmed (`--yes`); all three: `… is now 3 of 3`. Identity revision 3, keys 12–15 enabled, 0–11 disabled.
+
+After step 8, the organization identity on Platform: revision 2, keys 0–7 disabled, 8 (MASTER), 9 (CRITICAL), 10 (HIGH), 11 (TRANSFER) enabled, all BLS12-381. The identity id, the repository and its history never changed.
 
 ## Fees (proved reads from Platform Explorer, `gasUsed`)
 

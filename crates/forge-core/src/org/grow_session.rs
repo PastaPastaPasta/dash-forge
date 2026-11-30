@@ -378,6 +378,8 @@ impl OrgLog {
             })
             .collect();
         list.sort_by(|a, b| b.at.cmp(&a.at));
+        // A newer change replaces an older one still under way.
+        list.truncate(1);
         list
     }
 
@@ -570,6 +572,8 @@ pub enum Status {
         need: usize,
         request: String,
     },
+    /// The member is named in the change but has not said yes (its `hello` is its consent).
+    NeedsConsent,
     /// A current member who is not in the new set signs the key change by hand.
     SignByHand(String),
     /// The organization's identity does not exist yet (a creation: the caller registers it).
@@ -586,7 +590,7 @@ impl Status {
 
 /// The hello a member posts for `change` (§12.3).
 pub fn hello(keys: &MemberKeys, room: &str, name: &str, change: &str) -> Result<Value> {
-    let name: String = name.chars().take(64).collect();
+    let name = super::request::fit(name, 64);
     Ok(seal(
         keys,
         room,
@@ -614,7 +618,7 @@ pub async fn start_change(
     let body = ChangeBody {
         change: grow::new_change_id(),
         network: log.network.clone(),
-        label: label.chars().take(120).collect(),
+        label: super::request::fit(label, 120),
         threshold,
         members,
         keys: grow::key_layout(first_key_id),
@@ -650,6 +654,17 @@ pub async fn advance(
             "this change was not made by a member of the organization's current signers".into(),
         ));
     }
+    let done = ch
+        .cid
+        .as_ref()
+        .and_then(|cid| log.state.ceremonies.get(cid))
+        .is_some_and(|c| log.holds(c));
+    let newest = log.open_changes().first().map(|c| c.body.change.clone());
+    if !done && newest.as_deref() != Some(change_id) {
+        return Ok(Status::Failed(
+            "a newer change of signers replaced this one".into(),
+        ));
+    }
     let me = a.me();
     let in_new = ch.body.members.contains(&me);
     if in_new
@@ -658,6 +673,10 @@ pub async fn advance(
             .forge_hellos
             .contains_key(&(change_id.to_string(), me.clone()))
     {
+        // Posting `hello` is this member's consent (§12.3): only when it said yes.
+        if !consent {
+            return Ok(Status::NeedsConsent);
+        }
         log.ensure_bound(a).await?;
         let h = hello(a.keys, &log.room, &a.name, change_id)?;
         log.post(a.engine, h).await?;
@@ -721,7 +740,14 @@ pub async fn advance(
         .get(&cid)
         .is_some_and(|c| c.config.index_of(&a.keys.auth_pub).is_some())
     {
-        loop {
+        // At most accept, commit, reveal and complete in one call: a step that did not apply
+        // locally is never posted again and again.
+        for round in 0.. {
+            if round == 6 {
+                return Ok(Status::MakingKeys(
+                    log.state.ceremonies[&cid].stage().to_string(),
+                ));
+            }
             let (step, out) = grow::next_step(a.seed, a.keys, &log.state, &cid, &now_iso())?;
             match step {
                 Step::Done => break,
@@ -800,18 +826,28 @@ async fn key_change(
     if !problems.is_empty() {
         return Ok(Status::Failed(request::refused_text(&problems)));
     }
-    let member_of_any = req.proposals.iter().any(|id| {
-        log.state.proposals[id]
-            .posted_requirements()
-            .iter()
-            .any(|(cid, _)| {
-                log.state
-                    .ceremonies
-                    .get(cid)
-                    .is_some_and(|c| c.config.index_of(&a.keys.auth_pub).is_some())
-            })
+    // The parts this member holds a share for, and whether it approved each of them.
+    let mine: Vec<&String> = req
+        .proposals
+        .iter()
+        .filter(|id| {
+            log.state.proposals[*id]
+                .posted_requirements()
+                .iter()
+                .any(|(cid, _)| {
+                    log.state
+                        .ceremonies
+                        .get(cid)
+                        .is_some_and(|c| c.config.index_of(&a.keys.auth_pub).is_some())
+                })
+        })
+        .collect();
+    let unsigned = mine.iter().any(|id| {
+        !log.state.proposals[*id]
+            .approvals
+            .contains_key(&a.keys.auth_pub)
     });
-    if member_of_any && !request::approved_by(&log.state, &req, &a.keys.auth_pub) {
+    if unsigned {
         if !sign {
             return Ok(Status::SignByHand(req.id.clone()));
         }
@@ -853,10 +889,12 @@ pub async fn approve_parts(log: &mut OrgLog, a: &Actor<'_>, req: &Request) -> Re
     let refs: Vec<&Shares> = held.iter().collect();
     let mut posted = 0;
     for id in &req.proposals {
-        if log.state.proposals[id]
-            .approvals
-            .contains_key(&a.keys.auth_pub)
-        {
+        let p = &log.state.proposals[id];
+        let holds_any = p
+            .posted_requirements()
+            .iter()
+            .any(|(cid, _)| held.iter().any(|s| s.cid == *cid));
+        if p.approvals.contains_key(&a.keys.auth_pub) || !holds_any {
             continue;
         }
         let e = member::approve_with(&refs, a.keys, &log.state, &log.room, id, &now_iso())?;
@@ -931,26 +969,7 @@ async fn later_parts(log: &OrgLog, a: &Actor<'_>, next: &Ceremony) -> Result<Vec
         });
     }
     let doc = crate::profile::read_profile_doc(client, a.forge, &log.org_id).await?;
-    let mut fields = doc
-        .as_ref()
-        .map(|d| crate::profile::profile_from_doc(d).fields)
-        .unwrap_or_default();
-    let mut links: Vec<String> = fields
-        .links
-        .clone()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|l| super::owner::parse_declared_org(l, &log.network).is_none())
-        .collect();
-    links.push(super::owner::declared_org_link(
-        &log.network,
-        u32::try_from(next.config.threshold).unwrap_or(u32::MAX),
-        u32::try_from(next.config.n()).unwrap_or(u32::MAX),
-    ));
-    fields.links = Some(links);
-    if fields.display_name.is_none() {
-        fields.display_name = Some(next.config.label.clone());
-    }
+    let props = expected_profile(doc.as_ref(), &log.network, next);
     let home = a.forge.home(crate::profile::DOC_PROFILE).to_string();
     let meta = client.fetch_contract(&home).await?;
     let nonce = nonce_for(&home).await?;
@@ -962,23 +981,51 @@ async fn later_parts(log: &OrgLog, a: &Actor<'_>, next: &Ceremony) -> Result<Vec
                     crate::profile::DOC_PROFILE,
                     &d.id,
                     d.revision.unwrap_or(1),
-                    crate::profile::replaced_props(&d.fields, &fields),
+                    props,
                     nonce,
                 )
                 .await?
         }
         None => {
             writer
-                .create(
-                    &meta,
-                    crate::profile::DOC_PROFILE,
-                    crate::profile::created_props(&fields),
-                    nonce,
-                )
+                .create(&meta, crate::profile::DOC_PROFILE, props, nonce)
                 .await?
         }
     });
     Ok(parts)
+}
+
+/// The profile a key change writes (§12.4 part 3): the stored one with its declared link set to
+/// the new set's N of M (any other declared link removed) and every other field kept; a name
+/// from the label when it has none.
+fn expected_profile(
+    stored: Option<&FetchedDocument>,
+    network: &str,
+    next: &Ceremony,
+) -> BTreeMap<String, FieldValue> {
+    let mut fields = stored
+        .map(|d| crate::profile::profile_from_doc(d).fields)
+        .unwrap_or_default();
+    let mut links: Vec<String> = fields
+        .links
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|l| super::owner::parse_declared_org(l, network).is_none())
+        .collect();
+    links.push(super::owner::declared_org_link(
+        network,
+        u32::try_from(next.config.threshold).unwrap_or(u32::MAX),
+        u32::try_from(next.config.n()).unwrap_or(u32::MAX),
+    ));
+    fields.links = Some(links);
+    if fields.display_name.is_none() {
+        fields.display_name = Some(next.config.label.clone());
+    }
+    match stored {
+        Some(d) => crate::profile::replaced_props(&d.fields, &fields),
+        None => crate::profile::created_props(&fields),
+    }
 }
 
 /// Post the key-change request (the change's author, §12.4) and sign it with every share held.
@@ -1092,9 +1139,38 @@ async fn review_key_change(
         forge: a.forge,
         roster: Roster::of_ceremony(next, None),
     };
-    for id in req.proposals.iter().skip(1) {
-        let r = review::review_offline(&expect, &log.state.proposals[id]);
-        problems.extend(r.problems);
+    // Exactly the parts a key change has (§12.4): the roster when the new set may publish one,
+    // then the profile with only its declared link changed. Nothing else rides along.
+    let want: &[&str] = if grow::roster_allowed(next) {
+        &["org", "profile"]
+    } else {
+        &["profile"]
+    };
+    let later: Vec<&String> = req.proposals.iter().skip(1).collect();
+    if later.len() != want.len() {
+        problems.push("it has other parts than a change of signers".into());
+    }
+    let stored = crate::profile::read_profile_doc(a.client, a.forge, &log.org_id).await?;
+    let mut reviews = Vec::new();
+    for (id, doc_type) in later.iter().zip(want) {
+        let r = review::review_offline(&expect, &log.state.proposals[*id]);
+        problems.extend(r.problems.iter().cloned());
+        if let Some(d) = &r.decoded {
+            if d.document_type != *doc_type {
+                problems.push("it has other parts than a change of signers".into());
+            } else if d.document_type == crate::profile::DOC_PROFILE
+                && !review::same_fields(
+                    &d.properties,
+                    &expected_profile(stored.as_ref(), &log.network, next),
+                )
+            {
+                problems.push("its profile part changes more than the N-of-M link".into());
+            }
+        }
+        reviews.push(r);
+    }
+    if reviews.iter().all(review::Reviewed::ok) && review::refused_offline(&reviews) {
+        problems.push("two of its parts share a nonce, or it sets protected profile fields".into());
     }
     let mut out: Vec<String> = Vec::new();
     for p in problems {
@@ -1221,19 +1297,34 @@ async fn finish_documents(
             .ok_or(OrgError::NotReady)?
             .signature;
         let signed = attach_signature(&hex::decode(p.unsigned_hex()).unwrap_or_default(), &sig)?;
-        match a.client.broadcast_signed(&d.document_type, &signed).await {
-            Ok(
-                BroadcastOutcome::Applied
-                | BroadcastOutcome::AlreadyExists
-                | BroadcastOutcome::NonceConsumed,
-            ) => {}
-            Err(e) => {
-                report(log, a, id, json!({ "ok": false, "error": e.to_string() })).await?;
-                return Err(e);
+        let sent = match a.client.broadcast_signed(&d.document_type, &signed).await {
+            Ok(BroadcastOutcome::Applied | BroadcastOutcome::AlreadyExists) => Ok(()),
+            // this part landed earlier, or another write took its nonce: only Platform can say
+            Ok(BroadcastOutcome::NonceConsumed) => {
+                if request::landed(&d.action, &super::session::facts(a.client, &d).await?, true) {
+                    Ok(())
+                } else {
+                    Err(Error::Config(format!(
+                        "another write by the organization used the nonce of its {} part",
+                        d.document_type
+                    )))
+                }
             }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = sent {
+            report(log, a, id, json!({ "ok": false, "error": e.to_string() })).await?;
+            return Err(e);
         }
         let confirmed = super::session::confirm(a.client, &d).await;
         report(log, a, id, json!({ "ok": true, "confirmed": confirmed })).await?;
+        if !confirmed {
+            return Ok(Status::Signing {
+                have: next.config.threshold,
+                need: next.config.threshold,
+                request: req.id.clone(),
+            });
+        }
     }
     Ok(Status::Done)
 }
@@ -1252,8 +1343,14 @@ pub async fn sign_and_broadcast(
 ) -> Result<bool> {
     let sig = bls::sign_share(share, &w.signable);
     let signed = attach_signature(&w.unsigned, &sig)?;
-    client.broadcast_signed(&w.document_type, &signed).await?;
     let d = decode_unsigned(&w.unsigned)?;
+    if client.broadcast_signed(&w.document_type, &signed).await? == BroadcastOutcome::NonceConsumed
+        && !request::landed(&d.action, &super::session::facts(client, &d).await?, true)
+    {
+        return Err(Error::Config(
+            "another write by the organization used this write's nonce: nothing changed; run the same command again".into(),
+        ));
+    }
     Ok(super::session::confirm(client, &d).await)
 }
 

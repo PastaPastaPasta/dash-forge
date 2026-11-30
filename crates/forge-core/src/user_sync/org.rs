@@ -95,9 +95,18 @@ impl UserSync<'_> {
     /// Keep `phrase` as the member phrase unless one is there already (a phrase typed before sync
     /// held one). Returns the phrase the slot holds afterwards and whether it is `phrase`.
     pub async fn keep_org_phrase(&self, phrase: &Secret) -> Result<(Secret, bool)> {
-        let mut changes = SlotDoc::new(SLOT_ORG);
-        changes.set(PHRASE, now_ms(), Value::String(phrase.expose().to_string()));
-        let back = self.merge_into(SLOT_ORG, &changes).await?;
+        // Planned against the very slot each attempt writes over: a phrase already there (maybe in
+        // use) is never replaced; first writer wins only settles writes that truly raced.
+        let at = now_ms();
+        let back = self
+            .merge_with(SLOT_ORG, |current| {
+                let mut changes = SlotDoc::new(SLOT_ORG);
+                if current.and_then(phrase_of).is_none() {
+                    changes.set(PHRASE, at, Value::String(phrase.expose().to_string()));
+                }
+                changes
+            })
+            .await?;
         let kept = phrase_of(&back).ok_or_else(|| {
             Error::Platform("the member phrase did not read back from your synced settings".into())
         })?;
@@ -176,6 +185,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A phrase already in the slot is kept: a later device's phrase never replaces it, even one
+    /// stamped earlier (it may be in use), and a pointer is written beside it.
+    #[tokio::test]
+    async fn a_phrase_in_the_slot_is_never_replaced() {
+        use crate::app_connect::SecretBytes;
+        use crate::user_sync::{MemoryStore, SyncKey};
+        let me = crate::app_connect::encode_base58(&[7u8; 32]);
+        let store = MemoryStore::new();
+        store.as_signer(&me);
+        let key = SyncKey::new("testnet", &me, 3, SecretBytes::new([9u8; 32])).unwrap();
+        let sync = UserSync::new(&key, &store);
+        let (first, created) = sync.org_phrase_or_create().await.unwrap();
+        assert!(created);
+        let (again, created) = sync.org_phrase_or_create().await.unwrap();
+        assert!(!created);
+        assert_eq!(again.expose(), first.expose());
+        let (kept, ours) = sync.keep_org_phrase(&new_phrase().unwrap()).await.unwrap();
+        assert!(!ours);
+        assert_eq!(kept.expose(), first.expose());
+        let p = Pointer {
+            room: "r".into(),
+            cid: "c".into(),
+            organizer: me.clone(),
+            label: "Acme".into(),
+        };
+        sync.set_org_pointer("org1", Some(&p)).await.unwrap();
+        assert_eq!(sync.org_pointers().await.unwrap()["org1"], p);
+        assert_eq!(
+            sync.org_phrase().await.unwrap().unwrap().expose(),
+            first.expose()
+        );
     }
 
     #[test]

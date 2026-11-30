@@ -698,7 +698,12 @@ fn add_forge_hello(
     transport: &str,
     at: &str,
 ) {
-    for identity in carriers {
+    // Only the identities the change names (§12.3); an outsider's hello counts for nothing, so
+    // it can't take a member's key first.
+    let Some(members) = state.changes.get(change).map(|c| c.body.members.clone()) else {
+        return;
+    };
+    for identity in carriers.iter().filter(|i| members.contains(i)) {
         let reused = state.forge_hellos.iter().any(|((c, i), h)| {
             c == change && i != identity && (h.auth_pub == from || h.transport_pub == transport)
         });

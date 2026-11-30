@@ -128,6 +128,9 @@ struct Journal {
     /// A chain-locked height that proves the lock, once known.
     lock_height: Option<u32>,
     org_id: Option<String>,
+    /// The member key it was started with: a resume with another phrase is refused.
+    #[serde(default)]
+    auth_pub: Option<String>,
 }
 
 fn journal_path(network: &str) -> Result<PathBuf> {
@@ -213,6 +216,21 @@ pub async fn create(ctx: &Ctx, name: &str, amount: f64, phrase: &PhraseArgs) -> 
         name: hello_name(&client, &me).await,
         forge: &forge,
     };
+    match &j.auth_pub {
+        Some(k) if *k != keys.auth_pub => {
+            return Err(UserError::new(
+                codes::KEY_MISMATCH,
+                format!(
+                    "creating {} was started with another organization key",
+                    line(label)
+                ),
+            )
+            .fix("run it again with the same phrase (or the same synced identity) as before")
+            .into())
+        }
+        Some(_) => {}
+        None => j.auth_pub = Some(keys.auth_pub.clone()),
+    }
     if matches!(source, Source::Typed) {
         say(
             ctx,
@@ -368,7 +386,7 @@ fn record_of(
             })
             .collect(),
         dismissed: old.map(|r| r.dismissed.clone()).unwrap_or_default(),
-        via: None,
+        via: old.and_then(|r| r.via.clone()),
     })
 }
 
@@ -479,6 +497,71 @@ impl Session {
 
 /// Wait on change `change` until it is done or [`WAIT`] passes, doing what is due each round
 /// with one step line. `consent`: sign the key change by hand.
+/// Whether this member agrees to change `ch`: asked (with what it does) when its answer is still
+/// due, which is when it is named but has not said hello (its hello is its consent, §12.3) or is
+/// a current signer the change removes (it signs by hand). `false`: nothing is due from it, or
+/// it said yes already.
+async fn consent(
+    ctx: &Ctx,
+    s: &Session,
+    log: &OrgLog,
+    ch: &core_org::grow::Change,
+) -> Result<bool> {
+    let me = s.member.identity.id();
+    let named = ch.body.members.contains(&me);
+    let hello_said = log
+        .state
+        .forge_hellos
+        .contains_key(&(ch.body.change.clone(), me.clone()));
+    let current = log
+        .current()
+        .is_some_and(|c| c.config.index_of(&s.keys.auth_pub).is_some());
+    let due = (named && !hello_said) || (!named && current && ch.author != s.keys.auth_pub);
+    if !due {
+        return Ok(false);
+    }
+    let mut signers = Vec::new();
+    for m in &ch.body.members {
+        let n = core_org::session::first_name(&s.client, m).await;
+        signers.push(if *m == me { format!("{n} (you)") } else { n });
+    }
+    let (t, n) = (ch.body.threshold, ch.body.members.len());
+    let author = log
+        .identity_of(&ch.author)
+        .cloned()
+        .unwrap_or_else(|| ch.author.clone());
+    let author = core_org::session::first_name(&s.client, &author).await;
+    say(
+        ctx,
+        &format!(
+            "{} asks to change {}'s signers to {t} of {n}: {}",
+            line(&author),
+            line(&ch.body.label),
+            line(&signers.join(", "))
+        ),
+    );
+    if !named {
+        say(
+            ctx,
+            "You are not among the new signers: once this lands you no longer sign for it.",
+        );
+    }
+    let question = if named
+        && log
+            .current()
+            .is_none_or(|c| c.config.index_of(&s.keys.auth_pub).is_none())
+    {
+        format!(
+            "Join {} as one of {n} signers ({t} needed)?",
+            line(&ch.body.label)
+        )
+    } else {
+        format!("Approve this change to {t} of {n}?")
+    };
+    ctx.confirm_or_cancel(&question)?;
+    Ok(true)
+}
+
 async fn drive(
     ctx: &Ctx,
     s: &Session,
@@ -506,7 +589,10 @@ async fn drive(
             say(ctx, &format!("  {text}"));
             last = text;
         }
-        if status.finished() || matches!(status, Status::SignByHand(_)) || start.elapsed() > WAIT {
+        if status.finished()
+            || matches!(status, Status::SignByHand(_) | Status::NeedsConsent)
+            || start.elapsed() > WAIT
+        {
             return Ok(status);
         }
         tokio::time::sleep(POLL).await;
@@ -529,6 +615,7 @@ async fn step_line(client: &PlatformClient, status: &Status) -> String {
             format!("the key change waits for your signature: `dg org sign {id}`")
         }
         Status::NeedsIdentity => "registering the organization".into(),
+        Status::NeedsConsent => "waiting for your answer".into(),
         Status::Done => "done".into(),
         Status::Failed(why) => format!("stopped: {}", line(why)),
     }
@@ -583,6 +670,7 @@ pub async fn change(
     which: &str,
     add: Option<&str>,
     threshold: Option<usize>,
+    replace: bool,
     phrase: &PhraseArgs,
 ) -> Result<()> {
     let s = open(ctx, which, phrase, false).await?;
@@ -598,13 +686,13 @@ pub async fn change(
         )
         .into());
     }
-    if let Some(open) = log.open_changes().first() {
+    if let Some(open) = log.open_changes().first().filter(|_| !replace) {
         return Err(UserError::new(
             codes::USAGE,
             format!("{} has a change of signers under way", line(&s.label)),
         )
         .fix(format!(
-            "finish it first: `dg org continue \"{}\"`",
+            "finish it first (`dg org continue \"{}\"`), or start over with --replace",
             line(&s.label)
         ))
         .note(format!("change {}", open.body.change))
@@ -696,17 +784,10 @@ pub async fn join(ctx: &Ctx, which: &str, change: Option<&str>, phrase: &PhraseA
     if !ch.body.members.contains(&me) {
         return Err(crate::errors::usage("that change does not name you"));
     }
-    say(
-        ctx,
-        &format!(
-            "Joining {} as one of {} signers",
-            line(&ch.body.label),
-            ch.body.members.len()
-        ),
-    );
     let mut s = s;
     s.label.clone_from(&ch.body.label);
-    let status = drive(ctx, &s, &mut log, &ch.body.change, false).await?;
+    let yes = consent(ctx, &s, &log, &ch).await?;
+    let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await
 }
 
@@ -743,7 +824,8 @@ pub async fn resume(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     if s.record.is_none() {
         s.label.clone_from(&ch.body.label);
     }
-    let status = drive(ctx, &s, &mut log, &ch.body.change, false).await?;
+    let yes = consent(ctx, &s, &log, &ch).await?;
+    let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await
 }
 
@@ -787,7 +869,8 @@ pub async fn sign_key_change(
     else {
         return Ok(false);
     };
-    let status = drive(ctx, &s, &mut log, &ch.body.change, true).await?;
+    let yes = consent(ctx, &s, &log, &ch).await?;
+    let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await?;
     Ok(true)
 }

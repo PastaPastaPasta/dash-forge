@@ -1032,8 +1032,12 @@ impl Org {
         request::requests(&self.state, &self.cid)
             .into_iter()
             .filter(|r| {
+                // only a current member's change hides its own key change, by its exact id
                 let group = r.id.split('-').next().unwrap_or_default();
-                !(r.forge && self.state.changes.contains_key(group))
+                let key_change = self.state.changes.get(group).is_some_and(|ch| {
+                    request::request_id(group, &ch.author) == r.id && self.is_member(&ch.author)
+                });
+                !(r.forge && key_change)
             })
             .collect()
     }
@@ -1060,6 +1064,7 @@ impl Org {
             })
             .collect();
         list.sort_by(|a, b| b.at.cmp(&a.at));
+        list.truncate(1);
         list
     }
 
