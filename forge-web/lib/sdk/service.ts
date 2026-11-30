@@ -47,9 +47,10 @@ import { forgeContractIds } from '../deployments'
 import { isOffline } from '../online'
 import { userQuorumUrl } from '../quorum-url'
 import { installQuorumFetch } from './quorum-fetch'
-import { dapiBudget, installDapiFetchGate } from './budget'
+import { dapiBudget, installDapiFetchGate, setDapiNodes } from './budget'
+import { dropNodeSet, noteNodeFault, originOf, preconnectNodes, readNodeSet } from './node-set'
 import { ContractReadRefusedError, isContractMissingError } from './contract-missing'
-import { isQuorumMiss, isStaleConnectionError } from './unreachable'
+import { isQuorumMiss, isQuorumServiceError, isStaleConnectionError } from './unreachable'
 import { loadContractSnapshots, type ContractSnapshots } from './contract-seed'
 import { followSdkVersion, setStaleContractHandler, shareInFlight, type StaleContractCause } from './query'
 import { compileWasm, onWasmProgress, type DownloadProgress } from './wasm-fetch'
@@ -478,6 +479,7 @@ export class EvoSdkService {
   async initialize(config: EvoSdkConfig): Promise<void> {
     if (this.network !== null && this.network !== config.network) this.cleanup()
     this.network = config.network
+    liveServices.add(this)
     if (this.timeoutMs === undefined) this.timeoutMs = config.timeoutMs
     const missing = config.contractIds.filter((id) => !this.contractIds.includes(id))
     this.contractIds.push(...missing)
@@ -914,6 +916,7 @@ export class EvoSdkService {
 
   /** Drop the connection and reset state; attempts still running are aborted and dropped. */
   cleanup(): void {
+    liveServices.delete(this)
     this.epoch++
     this.aborts.forEach((a) => a.abort())
     this.aborts.clear()
@@ -1367,12 +1370,45 @@ export function withTimeout<T>(work: Promise<T>, ms: number, what: string, contr
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer))
 }
 
+let watchingNodeFaults = false
+/** The nodes the page's SDK was last given, by URL origin. */
+let pageNodeSet = new Set<string>()
+/** The live services, refreshed when a node of theirs leaves the kept set. */
+const liveServices = new Set<{ refresh(): Promise<boolean> }>()
+
+/**
+ * The addresses the SDK of `network` reads from on this page: in a browser a few kept nodes
+ * (`node-set.ts`), the only ones the request gate then fails over to, connected to at once.
+ * A node that keeps failing leaves the kept set, and a connection reading from it is replaced
+ * (`refresh`), so hung nodes hold a reader no longer than the faults take. Elsewhere (the live
+ * tests) the whole recorded list.
+ */
+function pageNodes(network: Network): Promise<readonly string[]> {
+  const config = NETWORKS[network]
+  if (typeof window === 'undefined') return Promise.resolve(dapiReadAddresses(config))
+  if (!watchingNodeFaults) {
+    watchingNodeFaults = true
+    dapiBudget.onNodeFault((node) => {
+      if (!noteNodeFault(node) || !pageNodeSet.has(originOf(node) ?? node)) return
+      for (const service of liveServices) void service.refresh()
+    })
+  }
+  return readNodeSet(config).then((nodes) => {
+    pageNodeSet = new Set(nodes.map((n) => originOf(n) ?? n))
+    setDapiNodes(nodes)
+    preconnectNodes(nodes)
+    return nodes
+  })
+}
+
 /** Build, connect and warm a trusted connection for `config`. */
 async function connectTrusted(config: EvoSdkConfig, carry: Carry, signal: AbortSignal): Promise<Connection> {
   // Every DAPI request this page makes goes through the shared request budget (`budget.ts`).
   installDapiFetchGate(dapiReadAddresses(NETWORKS[config.network]))
   // Quorum key requests get a longer deadline than wasm-sdk's ~5 s, and kept keys when they fail.
   installQuorumFetch(() => quorumEndpoint(NETWORKS[config.network]))
+  // The few nodes this browser reads from (`node-set.ts`), picked while the wasm downloads.
+  const nodes = pageNodes(config.network)
   // In a browser, start the wasm download (a separate asset with its own stall timer,
   // wasm-fetch.ts) next to the SDK's JS chunk rather than after it. Both load on first data
   // need, never in the first-paint bundle. Elsewhere (Node, the live tests) the SDK's own
@@ -1387,10 +1423,16 @@ async function connectTrusted(config: EvoSdkConfig, carry: Carry, signal: AbortS
   const controller = new AbortController()
   if (signal.aborted) controller.abort()
   else signal.addEventListener('abort', () => controller.abort(), { once: true })
-  const work = connectAndWarm(evo.EvoSDK, config, carry, controller.signal)
+  const work = connectAndWarm(evo.EvoSDK, config, carry, controller.signal, nodes)
   // A connect that finishes after its deadline fired (or after a cleanup) has no taker.
   void work.then((c) => controller.signal.aborted && dispose(c), () => undefined)
-  return withTimeout(work, CONNECT_TIMEOUT_MS, 'Connecting to Platform', controller)
+  return withTimeout(work, CONNECT_TIMEOUT_MS, 'Connecting to Platform', controller).catch((e: unknown) => {
+    // A connect that failed (not one a cleanup abandoned) drops the kept nodes: whatever retries
+    // reads from others, so no set of hung nodes can hold a reader for the day it is kept.
+    // Not when the quorum service failed: the nodes were never asked.
+    if (!signal.aborted && typeof window !== 'undefined' && !isQuorumServiceError(e)) dropNodeSet(NETWORKS[config.network])
+    throw e
+  })
 }
 
 /** Throw if the connect was abandoned during the last step, freeing the SDK it built. */
@@ -1405,6 +1447,7 @@ async function connectAndWarm(
   config: EvoSdkConfig,
   carry: Carry,
   signal: AbortSignal,
+  nodes: Promise<readonly string[]> = Promise.resolve(dapiReadAddresses(NETWORKS[config.network])),
 ): Promise<Connection> {
   const snapshots: ContractSnapshots = await loadContractSnapshots(NETWORKS[config.network].key).catch(() => ({}))
   const floor = Math.max(0, ...Object.values(snapshots).map((s) => s.platformVersion))
@@ -1424,8 +1467,10 @@ async function connectAndWarm(
   // rc.4's trusted factory signatures accept only ConnectionOptions. The constructor's
   // EvoSDKOptions supports addresses AND trusted: true: connect() uses withAddresses then
   // withTrustedContext, retaining quorum verification while replacing the bootstrap list.
-  // Mainnet's recorded endpoints are a quorum-key second source, not read endpoints.
-  const addresses = dapiReadAddresses(NETWORKS[config.network])
+  // Mainnet's recorded endpoints are a quorum-key second source, not read endpoints. In a
+  // browser the SDK reads from a few kept nodes (`node-set.ts`); empty: its own discovery.
+  const addresses = await nodes
+  step(signal, null)
   const options = {
     settings: { timeoutMs: config.timeoutMs ?? 8000, banFailedAddress: false },
     ...(addresses.length > 0 ? { addresses: [...addresses] } : {}),
