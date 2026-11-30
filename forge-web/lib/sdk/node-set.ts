@@ -28,8 +28,8 @@ import { defaultQuorumEndpoint, quorumEndpoint, type NetworkConfig } from '../co
 export const NODE_SET_SIZE = 3
 /** How long a kept set is used before a fresh one is picked (masternodes come and go). */
 export const NODE_SET_MAX_AGE_MS = 24 * 60 * 60_000
-/** How long the masternode list may take before the SDK is left to discover its own nodes. */
-export const MASTERNODES_TIMEOUT_MS = 5_000
+/** Faults (down, or a request held until the SDK gave up) before a node leaves the kept set. */
+export const STRIKES_TO_FORGET = 2
 
 const KEY_PREFIX = 'forge.dapiNodes.'
 
@@ -98,29 +98,61 @@ function keep(storage: NodeStorage | null, networkKey: string, kept: Kept): void
 }
 
 /**
- * Drop `node` (a URL origin) from every kept set it is in, so the next load picks another (not
- * it, while the set lasts); the set's age is unchanged.
+ * Move `nodes` (URL origins) out of every kept set into its avoid list, so the next pick takes
+ * others (not them, while the set lasts); the set's age is unchanged.
  */
-export function forgetNode(node: string, storage: NodeStorage | null = browserStorage()): void {
+function avoidNodes(nodes: readonly string[], storage: NodeStorage | null): void {
+  if (storage === null || nodes.length === 0) return
+  const local = storage as NodeStorage & { length?: number; key?: (i: number) => string | null }
+  const keys: string[] = []
   try {
-    if (storage === null) return
-    const local = storage as NodeStorage & { length?: number; key?: (i: number) => string | null }
-    const keys: string[] = []
     for (let i = 0; i < (local.length ?? 0); i++) {
       const key = local.key?.(i)
       if (key?.startsWith(KEY_PREFIX)) keys.push(key)
     }
-    for (const key of keys) {
-      const raw = storage.getItem(key)
-      if (!raw) continue
-      const kept = JSON.parse(raw) as Partial<Kept>
-      if (typeof kept.at !== 'number' || !Array.isArray(kept.nodes) || !kept.nodes.includes(node)) continue
-      const avoid = [...(Array.isArray(kept.avoid) ? kept.avoid : []).filter((n) => n !== node), node].slice(-AVOID_MAX)
-      storage.setItem(key, JSON.stringify({ at: kept.at, nodes: kept.nodes.filter((n) => n !== node), avoid }))
-    }
   } catch {
-    // Unreadable storage: nothing kept to drop.
+    return
   }
+  for (const key of keys) {
+    try {
+      const raw = storage.getItem(key)
+      const kept = raw ? (JSON.parse(raw) as Partial<Kept>) : null
+      if (kept === null || typeof kept.at !== 'number' || !Array.isArray(kept.nodes) || !kept.nodes.some((n) => nodes.includes(n))) continue
+      const avoid = [...(Array.isArray(kept.avoid) ? kept.avoid : []).filter((n) => !nodes.includes(n)), ...nodes].slice(-AVOID_MAX)
+      storage.setItem(key, JSON.stringify({ at: kept.at, nodes: kept.nodes.filter((n) => !nodes.includes(n)), avoid }))
+    } catch {
+      // A corrupt or unwritable entry: the others are still updated.
+    }
+  }
+}
+
+function online(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false
+}
+
+const strikes = new Map<string, number>()
+
+/**
+ * `node` (a URL origin) failed a request: down, or holding it until the SDK gave up
+ * (`budget.ts` `onNodeFault`). Its {@link STRIKES_TO_FORGET}th fault on this page moves it out of
+ * the kept set. Nothing counts while the browser is offline: a dropped link fails every node.
+ */
+export function noteNodeFault(node: string, storage: NodeStorage | null = browserStorage(), isOnline = online()): void {
+  if (!isOnline) return
+  const n = (strikes.get(node) ?? 0) + 1
+  strikes.set(node, n)
+  if (n >= STRIKES_TO_FORGET) avoidNodes([node], storage)
+}
+
+/**
+ * A connect to `config`'s network failed: its kept nodes all leave the set, so the retry (the
+ * service's own, a reconnect, or the reader's "Try again") reads from others. Not while the
+ * browser is offline.
+ */
+export function dropNodeSet(config: NetworkConfig, storage: NodeStorage | null = browserStorage(), now = Date.now(), isOnline = online()): void {
+  if (!isOnline || config.network === 'devnet') return
+  const kept = readKept(storage, setKey(config), now)
+  if (kept !== null) avoidNodes(kept.nodes, storage)
 }
 
 /**
@@ -141,7 +173,10 @@ export function stickyNodes(eligible: readonly string[], kept: readonly string[]
 /**
  * The DAPI addresses in a quorum service `/masternodes` answer that wasm-sdk would read from:
  * `ENABLED`, with a passed version check, at `https://<host>:<platformHTTPPort>` (`defaultPort`
- * when the entry names none). Parity: rs-sdk-trusted-context-provider `fetch_masternode_addresses`.
+ * when the entry names none), the host taken from `address` (the core P2P address). Parity:
+ * rs-sdk-trusted-context-provider `fetch_masternode_addresses`; newer answers also list
+ * `addresses.platform_https`, the same today, which wasm-sdk does not read either. A private,
+ * loopback or link-local host is skipped (a quorum service chosen in Settings could name one).
  */
 export function eligibleMasternodes(body: unknown, defaultPort: number): string[] {
   const data = (body as { success?: unknown; data?: unknown } | null)?.data
@@ -151,17 +186,29 @@ export function eligibleMasternodes(body: unknown, defaultPort: number): string[
     if (entry?.status !== 'ENABLED' || entry.versionCheck !== 'success' || typeof entry.address !== 'string') continue
     const host = entry.address.includes(':') ? entry.address.slice(0, entry.address.lastIndexOf(':')) : entry.address
     const port = typeof entry.platformHTTPPort === 'number' && Number.isInteger(entry.platformHTTPPort) ? entry.platformHTTPPort : defaultPort
-    if (!/^[A-Za-z0-9.-]+$|^\[[0-9A-Fa-f:]+\]$/.test(host) || port <= 0 || port > 65535) continue
+    if (!publicHost(host) || port <= 0 || port > 65535) continue
     out.push(`https://${host}:${port}`)
   }
   return out
+}
+
+/** A host name, or a public IPv4 address; no IPv6 literal, private range, loopback or `localhost`. */
+export function publicHost(host: string): boolean {
+  if (!/^[A-Za-z0-9.-]+$/.test(host) || /(^|\.)localhost$/i.test(host)) return false
+  const ip = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host)
+  if (ip === null) return /[A-Za-z]/.test(host)
+  const [a, b] = [Number(ip[1]), Number(ip[2])]
+  if ([ip[1], ip[2], ip[3], ip[4]].some((o) => Number(o) > 255)) return false
+  return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168))
 }
 
 async function readMasternodes(config: NetworkConfig, deps: NodeSetDeps): Promise<string[]> {
   const base = quorumEndpoint(config)
   if (base === '') return []
   try {
-    const response = await deps.fetch(`${base.replace(/\/+$/, '')}/masternodes`, { signal: AbortSignal.timeout(MASTERNODES_TIMEOUT_MS) })
+    // In a page this goes through `quorum-fetch.ts` (installed first): its deadline, and the
+    // list kept from an earlier answer when the service does not answer.
+    const response = await deps.fetch(`${base.replace(/\/+$/, '')}/masternodes`)
     if (!response.ok) return []
     return eligibleMasternodes(await response.json(), 443)
   } catch {
@@ -191,7 +238,8 @@ export async function readNodeSet(config: NetworkConfig, deps: NodeSetDeps = bro
   const avoid = new Set(kept?.avoid ?? [])
   const usable = listed.filter((n) => !avoid.has(n))
   const eligible = usable.length >= NODE_SET_SIZE ? usable : listed
-  if (eligible.length === 0) return []
+  // No list: the nodes still kept, else the SDK's own discovery.
+  if (eligible.length === 0) return [...held]
   const nodes = stickyNodes(eligible, held, NODE_SET_SIZE, deps.random)
   if (kept === null || held.length !== nodes.length || nodes.some((n, i) => held[i] !== n)) {
     keep(storage, key, kept === null ? { at: deps.now(), nodes } : { at: kept.at, nodes, avoid: kept.avoid ?? [] })

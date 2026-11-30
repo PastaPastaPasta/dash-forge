@@ -47,8 +47,8 @@ import { forgeContractIds } from '../deployments'
 import { isOffline } from '../online'
 import { userQuorumUrl } from '../quorum-url'
 import { installQuorumFetch } from './quorum-fetch'
-import { dapiBudget, installDapiFetchGate } from './budget'
-import { forgetNode, preconnectNodes, readNodeSet } from './node-set'
+import { dapiBudget, installDapiFetchGate, setDapiNodes } from './budget'
+import { dropNodeSet, noteNodeFault, preconnectNodes, readNodeSet } from './node-set'
 import { ContractReadRefusedError, isContractMissingError } from './contract-missing'
 import { isQuorumMiss, isStaleConnectionError } from './unreachable'
 import { loadContractSnapshots, type ContractSnapshots } from './contract-seed'
@@ -1368,34 +1368,36 @@ export function withTimeout<T>(work: Promise<T>, ms: number, what: string, contr
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer))
 }
 
+let watchingNodeFaults = false
+
 /**
  * The addresses the SDK of `network` reads from on this page: in a browser a few kept nodes
- * (`node-set.ts`), which the request gate learns of and the browser connects to at once; a node
- * the gate finds down leaves the kept set. Elsewhere (the live tests) the whole recorded list.
+ * (`node-set.ts`), the only ones the request gate then fails over or hedges to, connected to at
+ * once; a node that keeps failing leaves the kept set. Elsewhere (the live tests) the whole
+ * recorded list.
  */
 function pageNodes(network: Network): Promise<readonly string[]> {
   const config = NETWORKS[network]
   if (typeof window === 'undefined') return Promise.resolve(dapiReadAddresses(config))
-  if (!forgettingDownNodes) {
-    forgettingDownNodes = true
-    dapiBudget.onDown((node) => forgetNode(node))
+  if (!watchingNodeFaults) {
+    watchingNodeFaults = true
+    dapiBudget.onNodeFault((node) => noteNodeFault(node))
   }
   return readNodeSet(config).then((nodes) => {
-    installDapiFetchGate(nodes)
+    if (nodes.length > 0) setDapiNodes(nodes)
     preconnectNodes(nodes)
     return nodes
   })
 }
-let forgettingDownNodes = false
 
 /** Build, connect and warm a trusted connection for `config`. */
 async function connectTrusted(config: EvoSdkConfig, carry: Carry, signal: AbortSignal): Promise<Connection> {
   // Every DAPI request this page makes goes through the shared request budget (`budget.ts`).
   installDapiFetchGate(dapiReadAddresses(NETWORKS[config.network]))
-  // The few nodes this browser reads from (`node-set.ts`), picked while the wasm downloads.
-  const nodes = pageNodes(config.network)
   // Quorum key requests get a longer deadline than wasm-sdk's ~5 s, and kept keys when they fail.
   installQuorumFetch(() => quorumEndpoint(NETWORKS[config.network]))
+  // The few nodes this browser reads from (`node-set.ts`), picked while the wasm downloads.
+  const nodes = pageNodes(config.network)
   // In a browser, start the wasm download (a separate asset with its own stall timer,
   // wasm-fetch.ts) next to the SDK's JS chunk rather than after it. Both load on first data
   // need, never in the first-paint bundle. Elsewhere (Node, the live tests) the SDK's own
@@ -1413,7 +1415,12 @@ async function connectTrusted(config: EvoSdkConfig, carry: Carry, signal: AbortS
   const work = connectAndWarm(evo.EvoSDK, config, carry, controller.signal, nodes)
   // A connect that finishes after its deadline fired (or after a cleanup) has no taker.
   void work.then((c) => controller.signal.aborted && dispose(c), () => undefined)
-  return withTimeout(work, CONNECT_TIMEOUT_MS, 'Connecting to Platform', controller)
+  return withTimeout(work, CONNECT_TIMEOUT_MS, 'Connecting to Platform', controller).catch((e: unknown) => {
+    // A connect that failed (not one a cleanup abandoned) drops the kept nodes: whatever retries
+    // reads from others, so no set of hung nodes can hold a reader for the day it is kept.
+    if (!signal.aborted && typeof window !== 'undefined') dropNodeSet(NETWORKS[config.network])
+    throw e
+  })
 }
 
 /** Throw if the connect was abandoned during the last step, freeing the SDK it built. */

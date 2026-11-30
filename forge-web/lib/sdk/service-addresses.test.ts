@@ -15,8 +15,16 @@ const recorded = vi.hoisted(() => ({
   version: 14,
   latest: vi.fn(async (_q: { contractIds: string[] }) => new Map()),
   storeAtBuild: [] as (string | null)[],
+  pinned: vi.fn(),
+  connectError: null as Error | null,
+  onFault: null as ((node: string) => void) | null,
 }))
-vi.mock('./budget', () => ({ installDapiFetchGate: recorded.gate, dapiBudget: { retryAfterMs: () => 0 } }))
+vi.mock('./budget', () => ({
+  installDapiFetchGate: recorded.gate,
+  setDapiNodes: recorded.pinned,
+  dapiBudget: { retryAfterMs: () => 0, onNodeFault: (fn: (node: string) => void) => ((recorded.onFault = fn), () => undefined) },
+}))
+vi.mock('./quorum-fetch', () => ({ installQuorumFetch: () => undefined }))
 vi.mock('./wasm-fetch', () => ({ compileWasm: () => Promise.resolve({}), onWasmProgress: () => () => undefined }))
 vi.mock('./contract-seed', () => ({ loadContractSnapshots: recorded.snapshots }))
 vi.mock('../constants', async (importOriginal) => {
@@ -40,7 +48,9 @@ vi.mock('@dashevo/evo-sdk', () => ({
       const storage = (globalThis as { localStorage?: Storage }).localStorage
       recorded.storeAtBuild.push(storage?.getItem(`dash-sdk.protocol-version.${options.network}`) ?? null)
     }
-    connect = async () => undefined
+    connect = async () => {
+      if (recorded.connectError !== null) throw recorded.connectError
+    }
     contracts = { fetch: recorded.fetch, getLatestVersions: recorded.latest, addKnown: async () => true }
     wasm = { free: recorded.free }
     version = () => recorded.version
@@ -63,6 +73,7 @@ beforeEach(() => {
   recorded.gate.mockClear()
   recorded.version = 14
   recorded.latest.mockReset().mockResolvedValue(new Map())
+  recorded.connectError = null
 })
 afterEach(() => {
   services.splice(0).forEach((service) => service.cleanup())
@@ -103,6 +114,54 @@ describe('trusted SDK endpoint selection', () => {
     expect(options.quorumUrl).toBe(custom ? 'https://quorums.example.test' : undefined)
     expect(options.proofs).not.toBe(false)
     expect(recorded.gate).toHaveBeenCalledWith([])
+  })
+
+  describe('in a browser', () => {
+    const KEPT = ['https://68.67.122.1:1443', 'https://68.67.122.2:1443', 'https://68.67.122.3:1443']
+    function browser(items: Record<string, string>): Map<string, string> {
+      const map = new Map(Object.entries(items))
+      vi.stubGlobal('window', { addEventListener: () => undefined, removeEventListener: () => undefined })
+      vi.stubGlobal('localStorage', {
+        get length() {
+          return map.size
+        },
+        key: (i: number) => [...map.keys()][i] ?? null,
+        getItem: (k: string) => map.get(k) ?? null,
+        setItem: (k: string, v: string) => void map.set(k, v),
+      })
+      return map
+    }
+
+    it('reads from the kept node set, which the gate pins, and a node that keeps failing leaves it', async () => {
+      const map = browser({ 'forge.dapiNodes.testnet': JSON.stringify({ at: Date.now(), nodes: KEPT }) })
+      recorded.pinned.mockClear()
+      await connect('testnet')
+      expect(recorded.options[0]!.addresses).toEqual(KEPT)
+      expect(recorded.pinned).toHaveBeenCalledWith(KEPT)
+      recorded.onFault!(KEPT[1]!)
+      recorded.onFault!(KEPT[1]!)
+      expect(JSON.parse(map.get('forge.dapiNodes.testnet')!).nodes).toEqual([KEPT[0], KEPT[2]])
+    })
+
+    it('a failed connect drops the kept set, so the next connect reads from other nodes', async () => {
+      const map = browser({ 'forge.dapiNodes.testnet': JSON.stringify({ at: Date.now(), nodes: KEPT }) })
+      recorded.connectError = new Error('every node hung')
+      const service = new EvoSdkService()
+      services.push(service)
+      void service.initialize({ network: 'testnet', contractIds: [] }).catch(() => undefined)
+      for (let i = 0; i < 50 && recorded.options.length === 0; i++) await vi.advanceTimersByTimeAsync(1)
+      expect(recorded.options[0]!.addresses).toEqual(KEPT)
+      await vi.advanceTimersByTimeAsync(1)
+      const kept = JSON.parse(map.get('forge.dapiNodes.testnet')!) as { nodes: string[]; avoid: string[] }
+      expect(kept.nodes).toEqual([])
+      expect(kept.avoid).toEqual(KEPT)
+      // The reader's "Try again" (or a reconnect) connects anew.
+      recorded.connectError = null
+      await connect('testnet')
+      const retry = recorded.options.at(-1)!.addresses!
+      expect(retry).toHaveLength(3)
+      for (const n of retry) expect(KEPT).not.toContain(n)
+    })
   })
 
   it('retains the SDK fallback for an empty testnet deployment list', async () => {

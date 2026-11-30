@@ -12,6 +12,7 @@ import {
   LOW_WATER,
   RequestBudget,
   SHORT_WAIT_MS,
+  STALL_MS,
   anyOf,
   dapiNodeOf,
   gatedFetch,
@@ -95,14 +96,25 @@ afterEach(() => {
 })
 
 describe('RequestBudget', () => {
-  it('tells its down listeners of each node found down, until they unsubscribe', () => {
+  it('tells its fault listeners of each node found down, until they unsubscribe; a throwing listener is its own', () => {
     const budget = new RequestBudget()
     const seen: string[] = []
-    const off = budget.onDown((node) => seen.push(node))
+    budget.onNodeFault(() => {
+      throw new Error('listener bug')
+    })
+    const off = budget.onNodeFault((node) => seen.push(node))
     budget.markDown(NODE, Date.now() + DOWN_MS)
     off()
     budget.markDown(OTHER, Date.now() + DOWN_MS)
     expect(seen).toEqual([NODE])
+  })
+
+  it('fails over and hedges only to the nodes set for the page once they are set', () => {
+    const budget = new RequestBudget()
+    budget.addNodes([NODE, OTHER, THIRD])
+    budget.take(FOURTH)
+    budget.setNodes([NODE, OTHER])
+    for (let i = 0; i < 20; i++) expect(budget.freeNode(NODE)).toBe(OTHER)
   })
 
   it('lets a burst through, then paces one request per interval', () => {
@@ -454,6 +466,25 @@ describe('gatedFetch', () => {
       expect(budget.waitFor(hedgeNode).ms).toBeGreaterThanOrEqual(29_000)
       await vi.advanceTimersByTimeAsync(5000)
       expect((await pending).headers.get('grpc-status')).toBe('0')
+    })
+
+    it('counts a request the node held until the caller gave up against that node, not a quick cancel', async () => {
+      const budget = withNodes()
+      const faults: string[] = []
+      budget.onNodeFault((node) => faults.push(node))
+      const hang = vi.fn((req: Request) => new Promise<Response>((_, reject) => req.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))))
+      const quick = new AbortController()
+      const first = gatedFetch(hang as unknown as typeof fetch, budget)(METHOD, { method: 'POST', signal: quick.signal })
+      await vi.advanceTimersByTimeAsync(100)
+      quick.abort()
+      await expect(first).rejects.toThrow()
+      expect(faults).toEqual([])
+      const late = new AbortController()
+      const second = gatedFetch(hang as unknown as typeof fetch, budget)(METHOD, { method: 'POST', signal: late.signal })
+      await vi.advanceTimersByTimeAsync(STALL_MS)
+      late.abort()
+      await expect(second).rejects.toThrow()
+      expect(faults).toEqual([NODE])
     })
 
     // A streamed reply (DapiCore.watch) is cancelled by aborting the caller's signal after the
