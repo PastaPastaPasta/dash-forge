@@ -16,7 +16,7 @@ import { fakePlatform, fakeReplaceKey, memoryStorage, type FakePlatform } from '
 import { readGrantedStorage, reconcileRepoShare } from './maintainers'
 import { GUARDED_SLOTS, SyncNotSetUpError, WrongSyncPhraseError, addSyncKey, moveSyncKey, turnOnSync, type DeriveSyncKey, type MoveContext } from './move-key'
 import type { UserSyncPort } from './platform'
-import { SyncKeyBehindError, SyncKeyChangedError, SyncKeyMovedError, syncUserSettings } from './service'
+import { SyncKeyBehindError, SyncKeyChangedError, SyncKeyMovedError, SyncReadBackError, syncUserSettings } from './service'
 import { storageEntries } from './storage-slot'
 
 const OWNER = '9oaYDFZ9n1zsuzMRdGLyUatghRj1zhTGJNi7uNQZzDjX'
@@ -734,6 +734,27 @@ describe('turn sync on (an identity with no live sync key)', () => {
     expect(ctx.stored.map((s) => s.keyId)).toEqual([OLD_ID])
     expect(ctx.stored[0]!.secret).toEqual(await E('owner', 0))
     await expect(turnOnSync(moveCtx(w.platform, { derive: phrase('someone else') }))).rejects.toBeInstanceOf(WrongSyncPhraseError)
+  })
+
+  it('waits for a node a block behind to show each slot it wrote', async () => {
+    const platform = fresh()
+    const port = platform.port(OWNER)
+    let behind = 0
+    const lagging: UserSyncPort = {
+      ...port,
+      writeState: async (f, existing) => {
+        await port.writeState(f, existing)
+        behind = 2
+      },
+      readState: async (owner, slot) => (behind-- > 0 ? null : port.readState(owner, slot)),
+    }
+    const sleep = vi.fn(async () => {})
+    expect(await turnOnSync(moveCtx(platform, { port: lagging, sleep }))).toMatchObject({ created: true, startedSlots: [...GUARDED_SLOTS] })
+    expect(sleep).toHaveBeenCalled()
+    // A node that never shows it: the run stops, and says so.
+    const other = fresh()
+    const never: UserSyncPort = { ...other.port(OWNER), readState: async () => null }
+    await expect(turnOnSync(moveCtx(other, { port: never }))).rejects.toBeInstanceOf(SyncReadBackError)
   })
 
   it('an update whose answer was lost is finished under the key it registered, with no second one', async () => {

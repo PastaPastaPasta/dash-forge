@@ -72,9 +72,11 @@ export function UserSyncDriver(): null {
         // The identity syncs with a key this browser lacks (another sign-in, or a wallet that did not send it): the phrase adds it.
         // One with no sync key at all (made in the browser, or with `dg auth new`): the phrase registers its first.
         if (keyId === null && sdk !== null && unlockScope === 'full') {
-          const current = await forgeUserPort(sdk, user, null).syncKey(identity).catch(() => undefined)
-          if (stale || current === undefined) return
-          setSyncSubject(identity, current !== null ? { kind: 'local', syncedAt: at, addKey: true } : { kind: 'local', syncedAt: at, firstKey: true })
+          // A read that fails, or a node that doesn't show the identity yet, offers neither.
+          const keys = await forgeUserPort(sdk, user, null).identitySyncKeys(identity).catch(() => null)
+          if (stale || keys === null) return
+          const live = keys.keys.some((k) => !k.disabled)
+          setSyncSubject(identity, live ? { kind: 'local', syncedAt: at, addKey: true } : { kind: 'local', syncedAt: at, firstKey: true })
         }
         return
       }

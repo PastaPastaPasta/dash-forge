@@ -95,7 +95,9 @@ export function SyncKeySheet({ mode, open, onClose, title, why }: { readonly mod
             },
           }),
         )
-        if (mode === 'first') setDone(out.created ? 'on' : 'added')
+        // The key this browser just registered is not the new-key alert's business.
+        if (out.created) controller.noteOwnKey(identity, out.keyId)
+        if (mode === 'first') setDone(out.created || out.written > 0 ? 'on' : 'added')
         else setDone(!out.created && out.written === 0 ? 'unchanged' : 'moved')
       }
     } catch (e) {

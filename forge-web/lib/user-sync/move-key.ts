@@ -182,6 +182,20 @@ export async function addSyncKey(ctx: KeyPhraseContext): Promise<{ readonly keyI
   }
 }
 
+/**
+ * Read a document just written until it is what was written ({@link SyncReadBackError} after the
+ * last try): a node a block behind still returns the old one, or none (forge-core `write_plain` waits the same).
+ */
+async function readBack<T>(ctx: MoveContext, what: string, read: () => Promise<T | null>, ok: (back: T) => Promise<boolean>): Promise<void> {
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) await sleep(1500 * attempt)
+    const back = await read()
+    if (back !== null && (await ok(back))) return
+  }
+  throw new SyncReadBackError(what)
+}
+
 /** Re-read the identity until it shows `keyId` live with `pub` (a node a block behind does not yet). */
 async function awaitKey(ctx: MoveContext, keyId: number, pub: Uint8Array): Promise<void> {
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
@@ -306,8 +320,7 @@ async function carry(ctx: MoveContext, { read, current, held }: PhraseKeys<Ident
     const to = { E: target.secret, keyId: target.keyId, identityId: identity, network }
     const plain = plains.get(`state/${s.fields.slot}`) ?? (await openStateBytes(from, s.fields))
     await ctx.port.writeState(await sealStateBytes(to, s.fields.slot, plain), s)
-    const back = await ctx.port.readState(ctx.identityId, s.fields.slot)
-    if (back === null || back.fields.keyId !== target.keyId || !same(await openStateBytes(to, back.fields), plain)) throw new SyncReadBackError(s.fields.slot)
+    await readBack(ctx, s.fields.slot, () => ctx.port.readState(ctx.identityId, s.fields.slot), async (back) => back.fields.keyId === target.keyId && same(await openStateBytes(to, back.fields), plain))
     written++
   }
   // A slot the identity lacks is started empty under the new key: a client holding the old key
@@ -324,15 +337,13 @@ async function carry(ctx: MoveContext, { read, current, held }: PhraseKeys<Ident
       if (from === undefined) throw new Error(`Some of your synced settings are sealed with key ${late.fields.keyId}, which this recovery phrase doesn't make.`)
       const plain = await openStateBytes({ E: from.secret, keyId: late.fields.keyId, identityId: identity, network }, late.fields)
       await ctx.port.writeState(await sealStateBytes(to, slot, plain), late)
-      const back = await ctx.port.readState(ctx.identityId, slot)
-      if (back === null || back.fields.keyId !== target.keyId || !same(await openStateBytes(to, back.fields), plain)) throw new SyncReadBackError(slot)
+      await readBack(ctx, slot, () => ctx.port.readState(ctx.identityId, slot), async (back) => back.fields.keyId === target.keyId && same(await openStateBytes(to, back.fields), plain))
       written++
       continue
     }
     const empty = emptyDoc(slot)
     await ctx.port.writeState(await sealState(to, slot, empty), null)
-    const back = await ctx.port.readState(ctx.identityId, slot)
-    if (back === null || back.fields.keyId !== target.keyId || canonicalJson(await openState(to, back.fields)) !== canonicalJson(empty)) throw new SyncReadBackError(slot)
+    await readBack(ctx, slot, () => ctx.port.readState(ctx.identityId, slot), async (back) => back.fields.keyId === target.keyId && canonicalJson(await openState(to, back.fields)) === canonicalJson(empty))
     created.push(slot)
     written++
   }
@@ -387,10 +398,12 @@ async function moveShare(
     const rsk = await repoStorageKey(target.secret, repo, network, epoch)
     try {
       await ctx.port.writeShare(repoId, await sealShareBytes(rsk, { network, repoId: repo, epoch, keyId: target.keyId }, plain), share)
-      const back = await ctx.port.readShare(ctx.identityId, repoId)
-      if (back === null || back.fields.keyId !== target.keyId || back.fields.epoch !== epoch || !same(await openShareBytes(rsk, { network, repoId: repo }, back.fields), plain)) {
-        throw new SyncReadBackError('shared storage')
-      }
+      await readBack(
+        ctx,
+        'shared storage',
+        () => ctx.port.readShare(ctx.identityId, repoId),
+        async (back) => back.fields.keyId === target.keyId && back.fields.epoch === epoch && same(await openShareBytes(rsk, { network, repoId: repo }, back.fields), plain),
+      )
       written++
     } finally {
       rsk.fill(0)

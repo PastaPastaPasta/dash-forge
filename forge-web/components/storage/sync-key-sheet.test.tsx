@@ -11,10 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UserSyncStatus } from '@/lib/user-sync/session'
 
 const state = vi.hoisted(() => ({ status: { kind: 'off' } as UserSyncStatus }))
-const calls = vi.hoisted(() => ({ move: vi.fn(), add: vi.fn(), first: vi.fn(), charged: vi.fn() }))
+const calls = vi.hoisted(() => ({ move: vi.fn(), add: vi.fn(), first: vi.fn(), charged: vi.fn(), own: vi.fn() }))
 vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => state.status }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'Owner11111111111111111111111111111111111111', signer: {}, controller: { chargedUpdate: calls.charged } }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'Owner11111111111111111111111111111111111111', signer: {}, controller: { chargedUpdate: calls.charged, noteOwnKey: calls.own } }) }))
 vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: calls.move, addSyncKeyWithPhrase: calls.add, turnOnSyncWithPhrase: calls.first }))
 vi.mock('@/lib/spend-toast', () => ({ namedAction: (t: string) => ({ title: t, done: t }), spendAction: (_l: unknown, run: (tag: <A>(a: A) => A) => Promise<unknown>) => run((a) => a) }))
 vi.mock('@/lib/constants', async (orig) => {
@@ -37,6 +37,7 @@ beforeEach(() => {
   calls.add.mockReset().mockResolvedValue(6)
   calls.first.mockReset().mockResolvedValue({ keyId: 5, created: true, slots: 0, shares: 0, startedSlots: ['storage', 'prefs', 'org'], written: 3 })
   calls.charged.mockReset()
+  calls.own.mockReset()
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -116,6 +117,7 @@ describe('the sync line', () => {
     expect(calls.add).not.toHaveBeenCalled()
     expect(calls.move).not.toHaveBeenCalled()
     expect(byTestId('sync-key-done')?.textContent).toBe(TURNED_ON)
+    expect(calls.own).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 5)
   })
 
   it('turn on where the identity got a key meanwhile: it is added, as Add the sync key', async () => {
@@ -124,6 +126,7 @@ describe('the sync line', () => {
     click(byTestId('sync-turn-on'))
     await submit('words')
     expect(byTestId('sync-key-done')?.textContent).toBe(ADDED)
+    expect(calls.own).not.toHaveBeenCalled()
   })
 
   it('offers "Move sync to a new key" only when synced', () => {
