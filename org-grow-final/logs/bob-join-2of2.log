@@ -1,0 +1,17 @@
+11:42:30 [bob] unlocked fully
+11:42:34 [bob] join screen: Grow Final 1130 | Organization · 1 of 1 | Join Grow Final 1130 as one of 2 signers |  | Joining makes your share of the organization's keys and signs the change. Keep this page open until it says done; closing it pauses. |  | Join | Change signers to 2 of 2 |  | Adds 42EGER…mmgEF9 as a signer; 2 of 2 will sign. |  | Joined (1 of 2) | Making keys | Signing | Done
+11:42:34 [bob] shot 6-2of2-join
+11:42:34 [bob] join stage joining Joined (1 of 2) | Making keys | Signing | Done | title 
+11:42:34 [bob] shot 6-2of2-bob-join-step0
+11:42:46 [bob] join stage joining Joined (2 of 2) | Making keys | Signing | Done | title 
+11:42:46 [bob] shot 6-2of2-bob-join-step1
+11:42:58 [bob] join stage keys Joined (2 of 2) | Making keys | Signing | Done | title 
+11:42:58 [bob] shot 6-2of2-bob-join-step2
+11:43:22 [bob] join stage signing Joined (2 of 2) | Making keys | Signing | Done | title 
+11:43:22 [bob] shot 6-2of2-bob-join-step3
+11:43:42 [bob] join stage finishing Joined (2 of 2) | Making keys | Signing | Done | title 
+11:43:42 [bob] shot 6-2of2-bob-join-step4
+11:44:34 [bob] join stage done Joined (2 of 2) | Making keys | Signing | Done | title 
+11:44:34 [bob] shot 6-2of2-bob-join-step5
+11:44:34 [bob] join done
+11:44:39 [bob] shot 6-2of2-bob-join-end

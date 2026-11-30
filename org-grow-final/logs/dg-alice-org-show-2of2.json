@@ -1,0 +1,19 @@
+{
+  "orgId": "ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk",
+  "label": "ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk",
+  "threshold": 2,
+  "size": 2,
+  "members": [
+    "member 1 (you)",
+    "member 2"
+  ],
+  "keyId": 6,
+  "openChange": {
+    "change": "fb4064154546cec1",
+    "threshold": 1,
+    "members": [
+      "95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv"
+    ]
+  },
+  "schemaVersion": 1
+}

@@ -1,0 +1,21 @@
+11:45:43 [topup 95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv] one-time testnet deposit address: yYf37grHxC4if3J5jtpFTsngDxq9rEeEqn
+11:45:43 [topup] --funding manual: send >= 0.05 DASH to yYf37grHxC4if3J5jtpFTsngDxq9rEeEqn, then this run will continue.
+11:45:44   yYf37grHxC4if3J5jtpFTsngDxq9rEeEqn: 0.00000000 tDASH detected
+11:45:56   yYf37grHxC4if3J5jtpFTsngDxq9rEeEqn: 0.05000000 tDASH detected
+11:45:56 Building asset-lock (type 8) tx from f9ab01722f9e5883cb751b9eee24cea2bf0d681df08967c9228fe2bd77b6cd30:0 (0.05000000 DASH)
+11:45:56 Broadcasting asset-lock tx a488b74cac116597d7dd10f81dbe3378685e1e767bd4a54c10729a78d29d4fbc...
+11:45:57 Broadcast accepted: a488b74cac116597d7dd10f81dbe3378685e1e767bd4a54c10729a78d29d4fbc
+11:45:57 InstantSend lock source https://trpc.digitalcash.dev unusable (its node is at block 1577999, 23315 behind the tip 1601314); proving asset locks by chain lock
+11:45:57 Waiting for a488b74cac116597d7dd10f81dbe3378685e1e767bd4a54c10729a78d29d4fbc to be mined and chain-locked on Platform (a few minutes)...
+11:48:23 Connecting to Dash Platform (testnet)...
+11:48:23 Connected to Platform (testnet, protocol 13).
+11:48:24   Platform chain-locked core height 1601314, waiting for 1601315
+11:51:25 a488b74cac116597d7dd10f81dbe3378685e1e767bd4a54c10729a78d29d4fbc mined at 1601315; Platform chain-locked height 1601317
+11:51:25 Topping up identity 95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv (chain asset-lock proof)...
+11:51:27 Top-up complete. New balance: 6691403080 credits (topUp returned 6691403080)
+{
+  "network": "testnet",
+  "identityId": "95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv",
+  "topUpTxid": "a488b74cac116597d7dd10f81dbe3378685e1e767bd4a54c10729a78d29d4fbc",
+  "balance": 6691403080
+}

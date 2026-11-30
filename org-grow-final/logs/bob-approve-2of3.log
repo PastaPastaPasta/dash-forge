@@ -1,0 +1,17 @@
+11:53:51 [bob] console.error Failed to load resource: the server responded with a status of 403 ()
+11:53:54 [bob] unlocked fully
+11:53:55 [bob] shot 8-2of3-bob-approve-screen
+11:53:55 [bob] approved
+11:53:55 [bob] approve stage joining Joined (1 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:53:55 [bob] shot 8-2of3-bob-approve-step0
+11:54:03 [bob] approve stage joining Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:03 [bob] shot 8-2of3-bob-approve-step1
+11:54:15 [bob] approve stage keys Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:15 [bob] shot 8-2of3-bob-approve-step2
+11:54:35 [bob] approve stage signing Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:35 [bob] shot 8-2of3-bob-approve-step3
+11:54:59 [bob] approve stage finishing Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:59 [bob] shot 8-2of3-bob-approve-step4
+11:55:15 [bob] approve stage none (no change card) | title Grow Final 1130 · Organization · 2 of 3
+11:55:15 [bob] shot 8-2of3-bob-approve-step5
+11:55:20 [bob] shot 8-2of3-bob-approve-end

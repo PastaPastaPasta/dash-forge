@@ -1,0 +1,7 @@
+11:19:40 [alice] shot alice-0-signin-sheet
+11:19:40 [alice] phrase saved (12 words)
+11:19:41 [alice] identity deposit address yVkcdqdnUDrPnT9Ux9fNiqvdCuAW5eUfsU
+11:19:41 [alice] shot alice-1-create-funding
+11:19:48 [alice] faucet yVkcdqdnUDrPnT9Ux9fNiqvdCuAW5eUfsU 71dc2af00cec9340b24da6043fd635714479893ef014897dcba5a3cff4ebecaf
+11:19:58 [alice] identity created
+11:19:58 [alice] shot alice-2-created

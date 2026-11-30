@@ -1,0 +1,5 @@
+11:45:03 [alice] console.error Failed to load resource: the server responded with a status of 403 ()
+11:45:07 [alice] unlocked fully
+11:45:08 [alice] label confirm: Create label "by-a-2of2" |  | One label definition for the whole repo (maintainers, writers and triage members define them). The newest definition of a name is the one shown. |  | Cost | ~0.000599 DASH | free test DASH | ≈ $0.02 on mainnet | Cancel | Sign & create
+11:45:16 [alice] created label by-a-2of2 in ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk / grow-final
+11:45:18 [alice] shot 7-2of2-web-label

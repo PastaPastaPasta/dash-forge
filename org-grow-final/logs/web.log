@@ -1,0 +1,235 @@
+11:19:40 [bob] shot bob-0-signin-sheet
+11:19:40 [alice] shot alice-0-signin-sheet
+11:19:40 [bob] phrase saved (12 words)
+11:19:40 [alice] phrase saved (12 words)
+11:19:40 [bob] identity deposit address yLNnpNiQGLJXSsjM612bM3uHHYRiLQvTs5
+11:19:41 [alice] identity deposit address yVkcdqdnUDrPnT9Ux9fNiqvdCuAW5eUfsU
+11:19:41 [bob] shot bob-1-create-funding
+11:19:41 [alice] shot alice-1-create-funding
+11:19:45 [bob] faucet yLNnpNiQGLJXSsjM612bM3uHHYRiLQvTs5 08c8a5535e2363c5ba7285ec440bc2170a75bb80910b97614dee8e5bc24502e0
+11:19:48 [alice] faucet yVkcdqdnUDrPnT9Ux9fNiqvdCuAW5eUfsU 71dc2af00cec9340b24da6043fd635714479893ef014897dcba5a3cff4ebecaf
+11:19:58 [alice] identity created
+11:19:58 [alice] shot alice-2-created
+11:20:00 [bob] identity created
+11:20:00 [bob] shot bob-2-created
+11:20:25 [alice] unlocked fully
+11:20:37 [alice] /org: Organizations | New organization |  | Turn on settings sync to create an organization. Forge keeps your organization key with your synced settings, so every device you sign in on has it. |  | Turn on sync | Already have a multisig group?
+11:20:37 [alice] shot after-org-connect-nosync
+11:20:43 [alice] unlocked fully
+11:20:43 [bob] unlocked fully
+11:20:46 [alice] org screen offers: Turn on settings sync to create an organization. Forge keeps your organization key with your synced settings, so every device you sign in on has it. |  | Turn on sync
+11:20:46 [alice] shot alice-3-org-turn-on-sync
+11:20:46 [bob] org screen offers: Turn on settings sync to create an organization. Forge keeps your organization key with your synced settings, so every device you sign in on has it. |  | Turn on sync
+11:20:46 [alice] sheet: Turn on settings sync |  | Turn on settings sync: adds a sync key made from your recovery phrase to your identity (one small fee). |  | Your recovery phrase controls your identity. Forge asks for it only after you start a key action yourself, never because a message, an email or a pop-up says so. If you didn't start this, stop here. |  | Recovery phrase (12 or 24 words) | Turn on sync
+11:20:46 [bob] shot bob-3-org-turn-on-sync
+11:20:46 [alice] shot alice-4-turn-on-sheet
+11:20:46 [bob] sheet: Turn on settings sync |  | Turn on settings sync: adds a sync key made from your recovery phrase to your identity (one small fee). |  | Your recovery phrase controls your identity. Forge asks for it only after you start a key action yourself, never because a message, an email or a pop-up says so. If you didn't start this, stop here. |  | Recovery phrase (12 or 24 words) | Turn on sync
+11:20:46 [bob] shot bob-4-turn-on-sheet
+11:21:38 [alice] sheet result: 
+11:21:38 [alice] shot alice-5-turn-on-result
+11:21:39 [bob] sheet result: 
+11:21:39 [bob] shot bob-5-turn-on-result
+11:21:41 [alice] /org after sync: Organizations | New organization |  | An organization owns repositories. You start as its only signer and add members later. |  | Name | Create | Already have a multisig group?
+11:21:41 [alice] shot alice-6-org-ready
+11:21:42 [bob] /org after sync: Organizations | New organization |  | An organization owns repositories. You start as its only signer and add members later. |  | Name | Create | Already have a multisig group?
+11:21:42 [bob] shot bob-6-org-ready
+11:30:52 [alice] unlocked fully
+11:30:55 [alice] shot 1-org-new-form
+11:30:55 [alice] shot 2-org-create-progress
+11:31:05 [alice] org deposit address yLRMwQUrGSeDkCPPjScSYDyJD5P7i5D2QD
+11:31:06 [alice] shot 3-org-funding
+11:31:09 [alice] faucet yLRMwQUrGSeDkCPPjScSYDyJD5P7i5D2QD d7f5438bc50c237089afcabe297b76846cbdfcfb091e5f153b1f61b11b5dd4d5
+11:31:09 [alice] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+11:31:10 [alice] shot 3b-org-create-step-000
+11:31:25 [alice] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+11:31:25 [alice] shot 3b-org-create-step-005
+11:31:40 [alice] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+11:31:40 [alice] shot 3b-org-create-step-010
+11:31:55 [alice] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+11:31:55 [alice] shot 3b-org-create-step-015
+11:32:10 [alice] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+11:32:10 [alice] shot 3b-org-create-step-020
+11:32:19 [alice] org url https://testnet-forge.dashhq.org/org/?id=ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk
+11:32:29 [alice] org page: Grow Final 1130 · Organization · 1 of 1 | New repository | Repositories |  | No repositories yet. |  | Signers (1) · 1 of 1 sign | Back up your organization key
+11:32:29 [alice] shot after-org-1of1
+11:34:03 [alice] unlocked fully
+11:34:04 [alice] shot 4a-org-new-repo-primary
+11:34:04 [alice] note: Grow Final 1130 creates it now and pays the fee. You also get Maintain access, so you push with your own identity.
+11:34:06 [alice] shot 4b-repo-form
+11:34:06 [alice] confirm: Create grow-final? |  | Grow Final 1130 will own it and be its maintainer, and you get Maintain access (your consent comes first). Only maintainers will be able to push to main or move tags. The name is permanent. |  | Cost | ~0.004876 DASH | free test DASH | ≈ $0.17 on mainnet | Cancel | Sign & create
+11:34:06 [alice] shot 4c-repo-confirm
+11:34:20 [alice] repo url https://testnet-forge.dashhq.org/repo/?owner=ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk&name=grow-final&created=1
+11:34:30 [alice] shot 4d-repo-created
+11:34:42 [alice] unlocked fully
+11:34:42 [alice] label confirm: Create label "by-a-1of1" |  | One label definition for the whole repo (maintainers, writers and triage members define them). The newest definition of a name is the one shown. |  | Cost | ~0.000599 DASH | free test DASH | ≈ $0.02 on mainnet | Cancel | Sign & create
+11:34:46 [alice] created label by-a-1of1 in ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk / grow-final
+11:34:48 [alice] shot 2a-1of1-web-label
+11:41:36 [alice] unlocked fully
+11:41:56 [alice] commits: ENQ4Jpp…Zj2gk | / | grow-final | Organization · 1 of 1 | Search code | / | Copy link | Fork | Pin | Watch | Star | 0 | ≤0.000852 DASH (≤ $0.03 on mainnet) | Code | Issues | 0 | Pull requests | 0 | Boards | Releases | Settings | main | All commits | First-parent only | Commits on Nov 30, 2026 | A: first commit at 1 of 1 | pasta | · 2m ago | Signed | signature: details | 05c83c3 | Copy full identifier | The whole history: 1 commit | Verified | Clone |  | DASH REMOTE |  | git clone -c dash.network=testnet dash://ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final | Copy | git clone command |  | Verified from Dash Platform, no server. Needs git-remote-dash · Install |  | PLAIN GIT |  | git clone https://testnet-git-forge.dashhq.org/ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final.git | Copy | HTTPS clone command |  | Read-only copy on dashhq gateway (centralized) · Verify · About |  | Download .zip |  | More options | ABOUT | Default branch | main | Branches | 1 | Tags | 0 | Releases | 0 | Stars | 0 | Size | 545 B | (Git packs stored for this repo: 545 B on Platform. Every pack pushed counts, including ones a later push superseded.) | Storage | platform | MEMBERS | 95LdMtN…6H2dv | MAINTAINER | ENQ4Jpp…Zj2gk | MAINTAINER | LATEST RELEASE | Reading the latest release
+11:41:56 [alice] shot 2b-1of1-web-commits
+11:42:15 [alice] unlocked fully
+11:42:16 [alice] threshold options: 1 of 2 | 2 of 2 selected 1
+11:42:17 [alice] shot 6-2of2-add-member
+11:42:22 [alice] join link https://testnet-forge.dashhq.org/org/?id=ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk&join=db29ba7fae8ea524&from=95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv
+11:42:24 [alice] shot 6-2of2-invited
+11:42:24 [alice] invite stage joining Joined (1 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:42:24 [alice] shot 6-2of2-alice-invite-step0
+11:42:30 [bob] unlocked fully
+11:42:34 [bob] join screen: Grow Final 1130 | Organization · 1 of 1 | Join Grow Final 1130 as one of 2 signers |  | Joining makes your share of the organization's keys and signs the change. Keep this page open until it says done; closing it pauses. |  | Join | Change signers to 2 of 2 |  | Adds 42EGER…mmgEF9 as a signer; 2 of 2 will sign. |  | Joined (1 of 2) | Making keys | Signing | Done
+11:42:34 [bob] shot 6-2of2-join
+11:42:34 [bob] join stage joining Joined (1 of 2) | Making keys | Signing | Done | title 
+11:42:34 [bob] shot 6-2of2-bob-join-step0
+11:42:46 [bob] join stage joining Joined (2 of 2) | Making keys | Signing | Done | title 
+11:42:46 [bob] shot 6-2of2-bob-join-step1
+11:42:48 [alice] invite stage joining Joined (2 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:42:48 [alice] shot 6-2of2-alice-invite-step1
+11:42:56 [alice] invite stage keys Joined (2 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:42:56 [alice] shot 6-2of2-alice-invite-step2
+11:42:58 [bob] join stage keys Joined (2 of 2) | Making keys | Signing | Done | title 
+11:42:58 [bob] shot 6-2of2-bob-join-step2
+11:43:16 [alice] invite stage signing Joined (2 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:43:16 [alice] shot 6-2of2-alice-invite-step3
+11:43:22 [bob] join stage signing Joined (2 of 2) | Making keys | Signing | Done | title 
+11:43:22 [bob] shot 6-2of2-bob-join-step3
+11:43:40 [alice] invite stage finishing Joined (2 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:43:40 [alice] shot 6-2of2-alice-invite-step4
+11:43:42 [bob] join stage finishing Joined (2 of 2) | Making keys | Signing | Done | title 
+11:43:42 [bob] shot 6-2of2-bob-join-step4
+11:44:32 [alice] invite stage none (no change card) | title Grow Final 1130 · Organization · 2 of 2
+11:44:32 [alice] shot 6-2of2-alice-invite-step5
+11:44:34 [bob] join stage done Joined (2 of 2) | Making keys | Signing | Done | title 
+11:44:34 [bob] shot 6-2of2-bob-join-step5
+11:44:34 [bob] join done
+11:44:39 [bob] shot 6-2of2-bob-join-end
+11:44:43 [alice] shot 6-2of2-alice-after
+11:45:03 [alice] console.error Failed to load resource: the server responded with a status of 403 ()
+11:45:07 [alice] unlocked fully
+11:45:08 [alice] label confirm: Create label "by-a-2of2" |  | One label definition for the whole repo (maintainers, writers and triage members define them). The newest definition of a name is the one shown. |  | Cost | ~0.000599 DASH | free test DASH | ≈ $0.02 on mainnet | Cancel | Sign & create
+11:45:16 [alice] created label by-a-2of2 in ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk / grow-final
+11:45:18 [alice] shot 7-2of2-web-label
+11:53:37 [alice] console.error Failed to load resource: the server responded with a status of 403 ()
+11:53:40 [alice] unlocked fully
+11:53:41 [alice] threshold options: 1 of 3 | 2 of 3 | 3 of 3 selected 2
+11:53:42 [alice] shot 8-2of3-add-member
+11:53:47 [alice] join link https://testnet-forge.dashhq.org/org/?id=ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk&join=baba73b4cbc6312f&from=95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv
+11:53:49 [alice] shot 8-2of3-invited
+11:53:49 [alice] invite stage joining Joined (1 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:53:49 [alice] shot 8-2of3-alice-invite-step0
+11:53:51 [bob] console.error Failed to load resource: the server responded with a status of 403 ()
+11:53:54 [bob] unlocked fully
+11:53:55 [bob] shot 8-2of3-bob-approve-screen
+11:53:55 [bob] approved
+11:53:55 [bob] approve stage joining Joined (1 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:53:55 [bob] shot 8-2of3-bob-approve-step0
+11:54:01 [alice] invite stage joining Joined (2 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:01 [alice] shot 8-2of3-alice-invite-step1
+11:54:03 [bob] approve stage joining Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:03 [bob] shot 8-2of3-bob-approve-step1
+11:54:09 [alice] invite stage joining Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:09 [alice] shot 8-2of3-alice-invite-step2
+11:54:13 [alice] invite stage keys Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:13 [alice] shot 8-2of3-alice-invite-step3
+11:54:15 [bob] approve stage keys Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:15 [bob] shot 8-2of3-bob-approve-step2
+11:54:35 [bob] approve stage signing Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:35 [bob] shot 8-2of3-bob-approve-step3
+11:54:41 [alice] invite stage signing Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:41 [alice] shot 8-2of3-alice-invite-step4
+11:54:57 [alice] invite stage finishing Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:57 [alice] shot 8-2of3-alice-invite-step5
+11:54:59 [bob] approve stage finishing Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:59 [bob] shot 8-2of3-bob-approve-step4
+11:55:15 [bob] approve stage none (no change card) | title Grow Final 1130 · Organization · 2 of 3
+11:55:15 [bob] shot 8-2of3-bob-approve-step5
+11:55:20 [bob] shot 8-2of3-bob-approve-end
+11:55:43 [alice] shot fail-invite-alice
+11:55:43 [alice] FAILED invite locator.innerText: Timeout 30000ms exceeded.
+Call log:
+  - waiting for getByTestId('org-change-steps').first()
+
+    at watchChange (/work/scratch/org-grow/final/harness/final-e2e.mjs:160:66)
+    at async main (/work/scratch/org-grow/final/harness/final-e2e.mjs:388:7)
+11:56:14 [alice] console.error Failed to load resource: the server responded with a status of 403 ()
+11:56:17 [alice] unlocked fully
+11:56:32 [alice] title: Grow Final 1130 · Organization · 2 of 3
+11:56:32 [alice] org page: Grow Final 1130 · Organization · 2 of 3 | Add a member | Repositories | New repository | grow-final |  | No description |  | pushed 11m ago | 0 | stars | 0 issues total | Signers (3) · 2 of 3 sign | Back up your organization key
+11:56:32 [alice] shot after-org-2of3
+11:57:50 [alice] FAILED label browserType.launch: Executable doesn't exist at /work/scratch/org-grow/final/dg/alice/cache/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     npx playwright install                                 ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+    at open (/work/scratch/org-grow/final/harness/final-e2e.mjs:36:34)
+    at main (/work/scratch/org-grow/fi
+11:57:57 [alice] console.error Failed to load resource: the server responded with a status of 403 ()
+11:58:00 [alice] unlocked fully
+11:58:00 [alice] label confirm: Create label "by-a-2of3" |  | One label definition for the whole repo (maintainers, writers and triage members define them). The newest definition of a name is the one shown. |  | Cost | ~0.000599 DASH | free test DASH | ≈ $0.02 on mainnet | Cancel | Sign & create
+11:58:04 [alice] created label by-a-2of3 in ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk / grow-final
+11:58:06 [alice] shot 9-2of3-web-label
+11:58:09 [alice] console.error Failed to load resource: the server responded with a status of 403 ()
+11:58:12 [alice] unlocked fully
+11:58:32 [alice] commits: ENQ4Jpp…Zj2gk | / | grow-final | Organization · 2 of 3 | Search code | / | Copy link | Fork | Pin | Watch | Star | 0 | ≤0.000852 DASH (≤ $0.03 on mainnet) | Code | Issues | 0 | Pull requests | 0 | Boards | Releases | Settings | main | All commits | First-parent only | Commits on Nov 30, 2026 | A: commit at 2 of 3 | pasta | · 1m ago | Signed | signature: details | 7f79564 | Copy full identifier | A: commit at 2 of 2 | pasta | · 13m ago | Signed | signature: details | fed4d81 | Copy full identifier | A: first commit at 1 of 1 | pasta | · 19m ago | Signed | signature: details | 05c83c3 | Copy full identifier | The whole history: 3 commits | Verified | Clone |  | DASH REMOTE |  | git clone -c dash.network=testnet dash://ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final | Copy | git clone command |  | Verified from Dash Platform, no server. Needs git-remote-dash · Install |  | PLAIN GIT |  | git clone https://testnet-git-forge.dashhq.org/ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final.git | Copy | HTTPS clone command |  | Read-only copy on dashhq gateway (centralized) · Verify · About |  | Download .zip |  | More options | ABOUT | Default branch | main | Branches | 1 | Tags | 0 | Releases | 0 | Stars | 0 | Size | 1.7 KB | (Git packs stored for this repo: 1.7 KB on Platform. Every pack pushed counts, including ones a later push superseded.) | Storage | platform | MEMBERS | 95LdMtN…6H2dv | MAINTAINER | ENQ4Jpp…Zj2gk | MAINTAINER | LATEST RELEASE | Reading the latest re
+11:58:32 [alice] shot 9-2of3-web-commits
+11:58:39 [alice] console.error Failed to load resource: the server responded with a status of 403 ()
+11:58:41 [alice] unlocked fully
+11:58:51 [alice] shot desc-1-edit
+11:58:51 [alice] desc confirm: Edit the repo details |  | Replaces the description and topics once 2 of 3 members of Grow Final 1130 sign. You sign first; the organization pays the fee. |  | Cost | ~0.001219 DASH | free test DASH | ≈ $0.04 on mainnet |  | The organization pays for its own writes when the last co-signer finishes it. |  | Cancel | Sign & ask co-signers
+11:58:51 [alice] shot desc-2-confirm
+11:59:03 [alice] after request: Grow Final 1130 · Organization · 2 of 3 | Add a member | Open requests |  | Edit the listing of Grow Final 1130/grow-final: set the description to “Grown from 1 of 1 to 2 of 3 in Forge (final QA 1158)” |  | Asked by 95LdMt…z6H2dv · just now |  | You signed · waiting for 1 more | Copy link | Details | Repositories | New repository | grow-final |  | No description |  | pushed 1m ago | 0 | stars | 0 issues total | Signers (3) · 2 of 3 sign | Back up your organization key
+11:59:03 [alice] shot desc-3-requested
+11:59:18 [alice] org page: Grow Final 1130 · Organization · 2 of 3 | Add a member | Open requests |  | Edit the listing of Grow Final 1130/grow-final: set the description to “Grown from 1 of 1 to 2 of 3 in Forge (final QA 1158)” |  | Asked by 95LdMt…z6H2dv · just now |  | You signed · waiting for 1 more | Copy link | Details | Repositories | New repository | grow-final |  | No description |  | pushed 1m ago | 0 | stars | 0 issues total | Signers (3) · 2 of 3 sign | Back up your organization key
+11:59:18 [alice] shot desc-4-org-request
+11:59:50 [visitor] visitor /org: Organizations | New organization |  | An organization owns repositories. You start as its only signer and add members later. |  | Name | Create | Already have a multisig group?
+11:59:50 [visitor] shot after-org-visitor
+12:00:01 [visitor] visitor org page: Organization | Organization · 2 of 3 |  | If you are one of its members, connect it here to see and sign its requests. |  | Connect organization | Group invite link or group id | Continue | Repositories | grow-final |  | Grown from 1 of 1 to 2 of 3 in Forge (final QA 1158) |  | pushed 2m ago | 0 | stars | 0 issues total
+12:00:01 [visitor] shot visitor-org-page
+12:00:18 [visitor] visitor repo page: ENQ4Jpp…Zj2gk | / | grow-final | Organization · 2 of 3 | Search code | / | Copy link | Fork | Star | 0 |  | An organization owns this repository. Member? Connect it to sign its requests. |  | Grown from 1 of 1 to 2 of 3 in Forge (final QA 1158) |  | Code | Issues | 0 | Pull requests | 0 | Boards | Releases | main | 3 commits | Go to file | t | pasta | A: commit at 2 of 3 | 7f79564 | 3m ago | NOTES.md | A: commit at 2 of 3 | 3m ago | README.md | A: first commit at 1 of 1 | 20m ago | README.md | Grow Final | Verified | Clone |  | DASH REMOTE |  | git clone -c dash.network=testnet dash://ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final | Copy | git clone command |  | Verified from Dash Platform, no server. Needs git-remote-dash · Install |  | PLAIN GIT |  | git clone https://testnet-git-forge.dashhq.org/ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final.git | Copy | HTTPS clone command |  | Read-only copy on dashhq gateway (centralized) · Verify · About |  | Download .zip |  | More options | ABOUT | Default branch | main | Branches | 1 | Tags | 0 | Releases | 0 | Stars | 0 | Size | 1.7 KB | (Git packs stored for this repo: 1.7 KB on Platform. Every pack pushed counts, incl
+12:00:18 [visitor] shot visitor-repo-page
+12:00:35 [visitor] visitor commits: ENQ4Jpp…Zj2gk | / | grow-final | Organization · 2 of 3 | Search code | / | Copy link | Fork | Star | 0 |  | An organization owns this repository. Member? Connect it to sign its requests. |  | Grown from 1 of 1 to 2 of 3 in Forge (final QA 1158) |  | Code | Issues | 0 | Pull requests | 0 | Boards | Releases | main | All commits | First-parent only | Commits on Nov 30, 2026 | A: commit at 2 of 3 | pasta | · 4m ago | Signed | signature: details | 7f79564 | Copy full identifier | A: commit at 2 of 2 | pasta | · 15m ago | Signed | signature: details | fed4d81 | Copy full identifier | A: first commit at 1 of 1 | pasta | · 21m ago | Signed | signature: details | 05c83c3 | Copy full identifier | The whole history: 3 commits | Verified | Clone |  | DASH REMOTE |  | git clone -c dash.network=testnet dash://ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final | Copy | git clone command |  | Verified from Dash Platform, no server. Needs git-remote-dash · Install |  | PLAIN GIT |  | git clone https://testnet-git-forge.dashhq.org/ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final.git | Copy | HTTPS clone command |  | Read-only copy on dashhq gateway (centralized) · Verify · About |  | Download .zip |  | More options | ABOUT | Default branch | main | Branches | 1 | Tags | 0 | Releases | 0 | Stars | 0 | Size | 1.7 KB | (Git packs stored for this repo: 1.7 KB on Platform. Every pack pushed counts, including ones a later push superseded.) | Storage | platform | MEMBERS | 95LdMtN…6H2dv 
+12:00:35 [visitor] shot visitor-repo-history
+12:05:50 [qaowner] shot fail-orglist-qaowner
+12:05:50 [qaowner] dialog: Sign in to Dash Forge |  | This browser gets its own Forge key: it can spend at most 0.05 DASH (≤ $1.78 on mainnet), only on Forge, for 90 days by default (up to a year). |  | All options | Identity file | Recovery phrase | OWNER.identity.json | AyvEsSQfK5qBotCsi2gZpePa7DcniqWzZ281TaNsJGv7 | This device already holds a key for this identity. Unlock it instead or replace it: forgot its passphrase? Replacing registers a new key for this browser, and the old one is disabled in the same update. |  | Lock this browser's key (optional) |  | Add a passkey | Touch ID, Windows Hello or a security key |
+12:05:50 [qaowner] FAILED orglist locator.waitFor: Timeout 300000ms exceeded.
+Call log:
+  - waiting for getByTestId('funds-pill')
+
+    at signIn (/work/scratch/org-grow/final/harness/final-e2e.mjs:123:40)
+    at async main (/work/scratch/org-grow/final/harness/final-e2e.mjs:208:5)
+12:06:23 [qaowner] console.error Failed to load resource: the server responded with a status of 403 ()
+12:06:25 [qaowner] unlocked fully
+12:06:46 [qaowner] /org: Organizations | Forge QA org | 2 of 3 | New organization | Already have a multisig group?
+12:06:46 [qaowner] shot compat-qa-org
+12:07:06 [qaowner] org page: Forge QA org · Organization · 2 of 3 | Edit profile | Open requests |  | Set the organization's profile: bio “Forge QA organization (2 of 3), testnet. Edited on the web (overnight QA).”, company “Forge QA”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab (final QA 2)”, pubkeys “ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd8d5Qd2bQq6cUe1o3vXo5f0QaProbeOnlyNotAKey…” |  | Asked by carol · 1d ago |  | Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does. | Dismiss | Details |  | Set the organization's profile: bio “Forge QA organization (2 of 3), testnet.”, company “Forge QA”, links “https://multisig.dashhq.org/?network=testnet#org=2of3”, location “Testnet QA lab”, pubkeys “ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd8d5Qd2bQq6cUe1o3vXo5f0QaProbeOnlyNotAKey…” |  | Asked by carol · 1d ago |  | Forge won't sign this: it changes the profile's pubkeys, which an organization's request never does. | Dismiss | Details |  | Give EXHftJ…9ktGNu Write access to a repository |  | Asked by carol · 1d ago |  | Forge won't sign this: it writes as another identity, not the organization; its nonce is further ahead than Platform
+12:07:06 [qaowner] shot compat-qa-org-page
+12:08:02 [bob] console.error Failed to load resource: the server responded with a status of 403 ()
+12:08:05 [bob] unlocked fully
+12:10:05 [bob] shot fail-orgcreate-bob
+12:10:05 [bob] FAILED orgcreate locator.waitFor: Timeout 120000ms exceeded.
+Call log:
+  - waiting for getByTestId('org-name') to be visible
+    243 × locator resolved to hidden <input value="" id="org-name" maxlength="120" autocomplete="off" data-testid="org-name" class="w-full rounded-md border bg-white px-3 py-2 text-dense text-anvil-900 placeholder:text-anvil-500 border-anvil-300 transition-colors focus-visible:border-forge-400 dark:border-anvil-700 dark:bg-anvil-950 dark:text-anvil-100 dark:placeholder:text-anvil-400 disabled:cursor-not-allowed disabled:border-anvil-200 disabled:bg-anvil-100 disabled:text-anvil-600 dark:disabled:border-anvil-800 dark:disabled:bg-anvil-9…/>
+
+    at main (/work/scratch/org-grow/final/harness/final-e2e.mjs:258:42)
+12:10:22 [bob] unlocked fully
+12:10:25 [bob] shot 1-org-new-form
+12:10:25 [bob] shot 2-org-create-progress
+12:10:25 [bob] org deposit address yb2XDvtBzhZGUfsdCMJDi35CcvrFY7y62T
+12:10:25 [bob] shot 3-org-funding
+12:10:30 [bob] faucet yb2XDvtBzhZGUfsdCMJDi35CcvrFY7y62T 6bbd9c6a928b370f270d3f89485548273fd3225148817c274f33a9b51d4eb796
+12:10:30 [bob] steps: Your organization key | Funding | Waiting for InstantSend… | Making its keys | Creating the organization | Publishing its profile
+12:10:30 [bob] shot 3b-org-create-step-000
+12:10:45 [bob] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+12:10:45 [bob] shot 3b-org-create-step-005
+12:11:00 [bob] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+12:11:00 [bob] shot 3b-org-create-step-010
+12:11:15 [bob] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+12:11:15 [bob] shot 3b-org-create-step-015
+12:11:30 [bob] steps: Your organization key | Funding | Making its keys | Creating the organization | Publishing its profile
+12:11:30 [bob] shot 3b-org-create-step-020
+12:11:33 [bob] org url https://testnet-forge.dashhq.org/org/?id=FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa
+12:11:43 [bob] org page: Fix Check 1210 · Organization · 1 of 1 | New repository | Repositories |  | No repositories yet. |  | Signers (1) · 1 of 1 sign | Back up your organization key
+12:11:43 [bob] shot after-org-1of1

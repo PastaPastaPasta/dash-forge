@@ -1,0 +1,10 @@
+Registering a limited key for this computer on DktsSLn5Q8z1Ev6o5bUUDQBKmcvSQ6jnygzbHP2oVjMa (testnet):
+  it can spend at most 0.25 DASH (≈ $8.93 on mainnet), only on Dash Forge, until it expires in 180 days
+  one identity update, ~0.0005 DASH (≈ $0.02 on mainnet); the master key signs once and is not stored
+✓ signed in as DktsSLn5Q8z1Ev6o5bUUDQBKmcvSQ6jnygzbHP2oVjMa on testnet
+  key #7: limited, 0.25 DASH (≈ $8.93 on mainnet) budget, expires in 180 days
+  with encryption key #4: private repositories you are a member of open with it
+  stored in /work/scratch/org-grow/final/dg/carol/config/dash-forge/identities/testnet-DktsSLn5Q8z1Ev6o5bUUDQBKmcvSQ6jnygzbHP2oVjMa.key (passphrase-encrypted)
+  cost ~0.000276 DASH (< $0.01 on mainnet)
+  balance 0.04670414 DASH
+  the identity file is no longer needed here; keep it (or the words) offline

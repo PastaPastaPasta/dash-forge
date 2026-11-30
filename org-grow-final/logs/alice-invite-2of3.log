@@ -1,0 +1,25 @@
+11:53:37 [alice] console.error Failed to load resource: the server responded with a status of 403 ()
+11:53:40 [alice] unlocked fully
+11:53:41 [alice] threshold options: 1 of 3 | 2 of 3 | 3 of 3 selected 2
+11:53:42 [alice] shot 8-2of3-add-member
+11:53:47 [alice] join link https://testnet-forge.dashhq.org/org/?id=ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk&join=baba73b4cbc6312f&from=95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv
+11:53:49 [alice] shot 8-2of3-invited
+11:53:49 [alice] invite stage joining Joined (1 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:53:49 [alice] shot 8-2of3-alice-invite-step0
+11:54:01 [alice] invite stage joining Joined (2 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:01 [alice] shot 8-2of3-alice-invite-step1
+11:54:09 [alice] invite stage joining Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:09 [alice] shot 8-2of3-alice-invite-step2
+11:54:13 [alice] invite stage keys Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:13 [alice] shot 8-2of3-alice-invite-step3
+11:54:41 [alice] invite stage signing Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:41 [alice] shot 8-2of3-alice-invite-step4
+11:54:57 [alice] invite stage finishing Joined (3 of 3) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 2 of 2
+11:54:57 [alice] shot 8-2of3-alice-invite-step5
+11:55:43 [alice] shot fail-invite-alice
+11:55:43 [alice] FAILED invite locator.innerText: Timeout 30000ms exceeded.
+Call log:
+  - waiting for getByTestId('org-change-steps').first()
+
+    at watchChange (/work/scratch/org-grow/final/harness/final-e2e.mjs:160:66)
+    at async main (/work/scratch/org-grow/final/harness/final-e2e.mjs:388:7)

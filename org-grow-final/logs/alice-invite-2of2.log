@@ -1,0 +1,18 @@
+11:42:15 [alice] unlocked fully
+11:42:16 [alice] threshold options: 1 of 2 | 2 of 2 selected 1
+11:42:17 [alice] shot 6-2of2-add-member
+11:42:22 [alice] join link https://testnet-forge.dashhq.org/org/?id=ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk&join=db29ba7fae8ea524&from=95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv
+11:42:24 [alice] shot 6-2of2-invited
+11:42:24 [alice] invite stage joining Joined (1 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:42:24 [alice] shot 6-2of2-alice-invite-step0
+11:42:48 [alice] invite stage joining Joined (2 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:42:48 [alice] shot 6-2of2-alice-invite-step1
+11:42:56 [alice] invite stage keys Joined (2 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:42:56 [alice] shot 6-2of2-alice-invite-step2
+11:43:16 [alice] invite stage signing Joined (2 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:43:16 [alice] shot 6-2of2-alice-invite-step3
+11:43:40 [alice] invite stage finishing Joined (2 of 2) | Making keys | Signing | Done | title Grow Final 1130 · Organization · 1 of 1
+11:43:40 [alice] shot 6-2of2-alice-invite-step4
+11:44:32 [alice] invite stage none (no change card) | title Grow Final 1130 · Organization · 2 of 2
+11:44:32 [alice] shot 6-2of2-alice-invite-step5
+11:44:43 [alice] shot 6-2of2-alice-after

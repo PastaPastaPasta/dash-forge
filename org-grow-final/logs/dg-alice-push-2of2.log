@@ -1,0 +1,11 @@
+dash: ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final ← main (fed4d81, 3 objects, 570 B)
+dash: storage      → Platform chunks · Platform stores pack + manifest + refs, est 0.0128 DASH (≈ $0.46 on mainnet)
+dash: platform     ████████████████ 570 B  verified   1.7 s
+dash: platform     chunk 1 · manifest 4 · refUpdate 1 est 0.0128 DASH (≈ $0.46 on mainnet)
+dash: stored pack 183687ffd3e9 (570 B, 3 objects)
+dash: pack 183687ffd3e9 (570 B) stored on platform (1 verified)
+dash: updated main → fed4d81
+dash: history index published (full, 2 paths, 2 commits)
+dash: done · Platform charged ≈0.0073 DASH (≈ $0.26 on mainnet) · remaining 0.0170 DASH · https://testnet-forge.dashhq.org/ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final
+To dash://ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final
+   05c83c3..fed4d81  main -> main

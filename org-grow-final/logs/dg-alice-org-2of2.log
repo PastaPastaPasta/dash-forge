@@ -1,0 +1,7 @@
+The organization ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk has no roster on Platform yet, and https://multisig.dashhq.org has no finished key ceremony for its group: finish the ceremony there, or, if the group is on another relay, connect it once with `dg org connect ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk --relay <url>` (`dg org list --refresh` looks again)
+=== refresh
+ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk  2 of 2  ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk
+=== show
+ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk (2 of 2): ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk
+Signers: member 1 (you), member 2
+A change to 1 of 1 is under way: `dg org continue "ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk"` picks it up.

@@ -1,0 +1,12 @@
+Your recovery phrase controls your identity. Forge asks for it only after you start a key action yourself, never because a message, an email or a pop-up says so. If you didn't start this, stop here.
+Recovery words (12, hidden as you type): 
+Registering a limited key for this computer on 95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv (testnet):
+  it can spend at most 0.25 DASH (≈ $8.93 on mainnet), only on Dash Forge, until it expires in 180 days
+  one identity update, ~0.0005 DASH (≈ $0.02 on mainnet); the master key signs once and is not stored
+✓ signed in as 95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv on testnet
+  key #7: limited, 0.25 DASH (≈ $8.93 on mainnet) budget, expires in 180 days
+  with encryption key #4: private repositories you are a member of open with it
+  stored in /work/scratch/org-grow/final/dg/alice/config/dash-forge/identities/testnet-95LdMtNS9UhfCxiSyVyYjhYkxYcK5rujegYbUdz6H2dv.key (passphrase-encrypted)
+  cost ~0.000277 DASH (< $0.01 on mainnet)
+  balance 0.04065989 DASH
+  the master key is not stored here; keep your recovery words offline

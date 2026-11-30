@@ -1,0 +1,7 @@
+11:19:40 [bob] shot bob-0-signin-sheet
+11:19:40 [bob] phrase saved (12 words)
+11:19:40 [bob] identity deposit address yLNnpNiQGLJXSsjM612bM3uHHYRiLQvTs5
+11:19:41 [bob] shot bob-1-create-funding
+11:19:45 [bob] faucet yLNnpNiQGLJXSsjM612bM3uHHYRiLQvTs5 08c8a5535e2363c5ba7285ec440bc2170a75bb80910b97614dee8e5bc24502e0
+11:20:00 [bob] identity created
+11:20:00 [bob] shot bob-2-created

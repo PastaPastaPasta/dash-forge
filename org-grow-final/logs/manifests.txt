@@ -1,0 +1,7 @@
+testnet=43bcfc6ed180e443ad75dd4c704d7713947d330b
+mainnet=43bcfc6ed180e443ad75dd4c704d7713947d330b
+Mon Nov 30 11:19:29 AM UTC 2026
+
+[exited with code 0]
+https://testnet-forge.dashhq.org: {"commit":"43bcfc6ed180e443ad75dd4c704d7713947d330b","network":"testnet"}
+https://forge.dashhq.org: {"commit":"43bcfc6ed180e443ad75dd4c704d7713947d330b","network":"mainnet"}

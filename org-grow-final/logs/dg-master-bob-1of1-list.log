@@ -1,0 +1,7 @@
+The organization FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa has no roster on Platform yet, and https://multisig.dashhq.org has no finished key ceremony for its group: finish the ceremony there, or, if the group is on another relay, connect it once with `dg org connect FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa --relay <url>` (`dg org list --refresh` looks again)
+ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk  2 of 3  ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk
+The organization FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa has no roster on Platform yet, and https://multisig.dashhq.org has no finished key ceremony for its group: finish the ceremony there, or, if the group is on another relay, connect it once with `dg org connect FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa --relay <url>` (`dg org list --refresh` looks again)
+The organization FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa has no roster on Platform yet, and https://multisig.dashhq.org has no finished key ceremony for its group: finish the ceremony there, or, if the group is on another relay, connect it once with `dg org connect FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa --relay <url>` (`dg org list --refresh` looks again)
+error: no connected organization has a request FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa [E102]
+  fix:   `dg org requests` lists them
+  more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e102

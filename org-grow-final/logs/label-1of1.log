@@ -1,0 +1,4 @@
+11:34:42 [alice] unlocked fully
+11:34:42 [alice] label confirm: Create label "by-a-1of1" |  | One label definition for the whole repo (maintainers, writers and triage members define them). The newest definition of a name is the one shown. |  | Cost | ~0.000599 DASH | free test DASH | ≈ $0.02 on mainnet | Cancel | Sign & create
+11:34:46 [alice] created label by-a-1of1 in ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk / grow-final
+11:34:48 [alice] shot 2a-1of1-web-label

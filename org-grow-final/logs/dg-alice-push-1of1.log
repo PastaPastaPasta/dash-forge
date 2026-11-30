@@ -1,0 +1,14 @@
+dash: ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk hasn't shared storage for this repo with you yet; ask them to run `dg storage share ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final <profile>`. Your own storage is used.
+dash: ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final ← main (05c83c3, 4 objects, 545 B)
+dash: storage      → Platform chunks · Platform stores pack + manifest + refs, est 0.0136 DASH (≈ $0.49 on mainnet)
+dash: platform     ████████████████ 545 B  verified   7.1 s
+dash: platform     chunk 1 · manifest 4 · refUpdate 1 est 0.0136 DASH (≈ $0.49 on mainnet)
+dash: stored pack 5316b5444c18 (545 B, 4 objects)
+dash: pack 5316b5444c18 (545 B) stored on platform (1 verified)
+dash: updated main → 05c83c3
+dash: warning: the pack was stored but its browse index was not published (A document of type "packManifest" breaks its propertyConstraints rule "platformChunks": it does not hold; 1 of the 1 chunk(s) of pack [redacted] are visible to the network (a re-run of the push reuses the stored ones)); the web cannot browse its commits until `dg repo reindex ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final` publishes it
+dash: history index published (full, 2 paths, 1 commits)
+dash: done · Platform charged ≈0.0081 DASH (≈ $0.29 on mainnet) · remaining 0.0325 DASH · https://testnet-forge.dashhq.org/ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final
+To dash://ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk/grow-final
+ * [new branch]      main -> main
+branch 'main' set up to track 'origin/main'.

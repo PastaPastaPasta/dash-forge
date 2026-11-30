@@ -1,0 +1,9 @@
+11:20:43 [bob] unlocked fully
+11:20:46 [bob] org screen offers: Turn on settings sync to create an organization. Forge keeps your organization key with your synced settings, so every device you sign in on has it. |  | Turn on sync
+11:20:46 [bob] shot bob-3-org-turn-on-sync
+11:20:46 [bob] sheet: Turn on settings sync |  | Turn on settings sync: adds a sync key made from your recovery phrase to your identity (one small fee). |  | Your recovery phrase controls your identity. Forge asks for it only after you start a key action yourself, never because a message, an email or a pop-up says so. If you didn't start this, stop here. |  | Recovery phrase (12 or 24 words) | Turn on sync
+11:20:46 [bob] shot bob-4-turn-on-sheet
+11:21:39 [bob] sheet result: 
+11:21:39 [bob] shot bob-5-turn-on-result
+11:21:42 [bob] /org after sync: Organizations | New organization |  | An organization owns repositories. You start as its only signer and add members later. |  | Name | Create | Already have a multisig group?
+11:21:42 [bob] shot bob-6-org-ready
