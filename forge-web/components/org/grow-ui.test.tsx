@@ -26,9 +26,11 @@ vi.mock('@/components/storage/sync-key-sheet', () => ({
 vi.mock('@/hooks/use-org-key', () => ({
   useOrgKey: () => ({ state: key.state, phrase: async () => 'words', existing: async () => 'words', unlocked: async () => ({}), pointer: async () => undefined }),
 }))
+vi.mock('@/components/ui/fiat-note', () => ({ FiatNote: ({ dash }: { dash: number }) => <span data-testid="fiat-note">{` (~${dash})`}</span> }))
 vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
 
 const { NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeSteps, createSteps } = await import('./grow')
+const { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS } = await import('@/lib/org/funding')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -98,13 +100,24 @@ describe('New organization', () => {
 })
 
 describe('funding a new organization', () => {
-  it('says how much to send and why beside the faucet, with the address collapsed', async () => {
+  it('says why it needs its own deposit, then the minimum and suggested amounts with fiat, beside the faucet', async () => {
     await act(async () => root.render(<OrgFunding address="yAddr" faucet="https://faucet.example/" />))
     expect(host.querySelector('[data-testid="faucet-button"]')).not.toBeNull()
-    const amount = host.querySelector('[data-testid="org-funding-amount"]')!.textContent!
-    expect(amount).toContain('Send at least 0.05 DASH')
-    expect(amount).toContain("your identity's credits don't pay for it")
+    const line = host.querySelector('[data-testid="org-funding-amount"]')!
+    const text = line.textContent!
+    expect(text.indexOf("can't create another identity")).toBeLessThan(text.indexOf('Send at least'))
+    expect(text).toContain(`Send at least ${ORG_DEPOSIT_DUFFS / 1e8} DASH`)
+    expect(text).toContain(`${ORG_DEPOSIT_DASH} DASH (~${ORG_DEPOSIT_DASH}) is suggested`)
+    expect([...line.querySelectorAll('[data-testid="fiat-note"]')].map((n) => n.textContent)).toEqual([` (~${ORG_DEPOSIT_DUFFS / 1e8})`, ` (~${ORG_DEPOSIT_DASH})`])
+    expect(host.querySelector('[data-testid="org-funding-received"]')).toBeNull()
     expect((host.querySelector('[data-testid="org-funding"] details') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('after a deposit below the minimum, says how much arrived and keeps the address', async () => {
+    const part = ORG_DEPOSIT_DUFFS / 2
+    await act(async () => root.render(<OrgFunding address="yAddr" faucet="https://faucet.example/" received={part} />))
+    expect(host.querySelector('[data-testid="org-funding-received"]')!.textContent).toBe(`${part / 1e8} DASH has arrived. Send the rest to the same address.`)
+    expect(host.querySelector('[data-testid="org-deposit-address"]')!.textContent).toBe('yAddr')
   })
 
   it('without a faucet, the address to send to is open', async () => {

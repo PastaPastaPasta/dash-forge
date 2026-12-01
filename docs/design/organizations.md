@@ -269,7 +269,7 @@ Visitors read only the profile's declared link (`#org=1of1` is valid) and the `o
 ### 12.7 Experience
 
 - **Web `/org`** with no organizations: **New organization** (name → Create; funding is one click on testnet; progress is a list of steps). Connecting a group made in multisig.dashhq.org is under a collapsed "Already have a multisig group?".
-- **Organization page**: one primary action: **New repository** while there is none, else **Add a member**. Signers, threshold and keys are collapsed details. Add a member: a Forge name or identity id and "Signatures needed: N of M" (default: keep N), then **Invite**; the page shows a link to send and the steps (joined, making keys, signing, done).
+- **Organization page**: one primary action: **New repository** while there is none, with **Add a member** beside it as a secondary (outline) action so a new 1-of-1 organization shows how to add a co-signer; else **Add a member**. While the Add a member form is open, its **Invite** is the one primary button (New repository turns outline) and **Cancel** closes the form. Signers, threshold and keys are collapsed details. Add a member: a Forge name or identity id and "Signatures needed: N of M" (default: keep N), then **Invite**; the page shows a link to send and the steps (joined, making keys, signing, done).
 - **Invitee**: opens the link: "Join <org> as one of M signers" → **Join**. The page runs the ceremony and signs by itself, showing steps; closing it pauses, reopening continues.
 - **dg**: `dg org create <name>`, `dg repo create <name> --owner <org>`, `dg org add <org> <member> [--threshold N]`, `dg org threshold <org> <N>`, `dg org join <org> [<change>]`, `dg org continue <org>`, `dg org key backup`.
 

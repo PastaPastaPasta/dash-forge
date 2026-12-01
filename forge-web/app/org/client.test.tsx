@@ -94,10 +94,17 @@ it('an organization with no repositories: New repository is the primary action a
   const add = host.querySelector('[data-testid="org-add-member-open"]') as HTMLButtonElement
   expect(add.textContent).toBe('Add a member')
   expect(host.querySelector('[data-testid="add-form"]')).toBeNull()
+  const newRepo = () => host.querySelector('[data-testid="org-primary-new-repo"] button')!
+  expect(newRepo().className).toContain('bg-forge-700')
   act(() => add.click())
   expect(host.querySelector('[data-testid="add-form"]')).not.toBeNull()
-  expect(host.querySelector('[data-testid="org-primary-new-repo"]')).not.toBeNull()
   expect(host.querySelector('[data-testid="org-add-member-open"]')).toBeNull()
+  // the form's Invite is now the one primary button: New repository steps down to outline
+  expect(newRepo().className).not.toContain('bg-forge-700')
+  act(() => (host.querySelector('[data-testid="org-add-member-cancel"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="add-form"]')).toBeNull()
+  expect(newRepo().className).toContain('bg-forge-700')
+  expect(host.querySelector('[data-testid="org-add-member-open"]')).not.toBeNull()
 })
 
 it('an organization with repositories: Add a member is the one primary action, and closes after inviting', () => {

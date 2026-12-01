@@ -345,6 +345,7 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
 /**
  * The organization's next step (§12.7): New repository while it has none, with Add a member beside
  * it as a secondary action, so a 1-of-1 organization shows how to add a co-signer; else Add a member.
+ * While the form is open, its Invite is the one primary button.
  */
 export function OrgNextStep({ orgId, noRepos, children }: { orgId: string; noRepos: boolean; children: (close: () => void) => ReactNode }): JSX.Element {
   const [adding, setAdding] = useState(false)
@@ -354,7 +355,7 @@ export function OrgNextStep({ orgId, noRepos, children }: { orgId: string; noRep
         <div className="flex flex-wrap items-center gap-3">
           {noRepos ? (
             <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className="inline-block" data-testid="org-primary-new-repo">
-              <Button variant="primary">New repository</Button>
+              <Button variant={adding ? 'outline' : 'primary'}>New repository</Button>
             </Link>
           ) : null}
           {adding ? null : (
@@ -366,7 +367,12 @@ export function OrgNextStep({ orgId, noRepos, children }: { orgId: string; noRep
       ) : null}
       {adding ? (
         <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-add-member-section">
-          <h2 className="text-prose">Add a member</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-prose">Add a member</h2>
+            <Button variant="ghost" size="sm" onClick={() => setAdding(false)} data-testid="org-add-member-cancel">
+              Cancel
+            </Button>
+          </div>
           <div className="mt-3">{children(() => setAdding(false))}</div>
         </section>
       ) : null}
