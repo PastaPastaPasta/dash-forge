@@ -72,7 +72,7 @@ export function RepoScaffold({
    */
   refs?: RepoHomeRefs
 }): JSX.Element {
-  const repoHome = useRepoHome(addr, { browse, refs })
+  const repoHome = useRepoHome(addr, { browse, totals: rail, refs })
   // A page that reads code dials the IPFS peers at once, so the connection is up by the time its
   // first pack is read (the dial costs about two round trips more than a gateway request); not when
   // the repo is already known to store its packs elsewhere.

@@ -35,19 +35,22 @@ const NO_SYNC = 'Turn on settings sync first: Forge keeps your organization key 
 export const ORG_KEY_MOVED = 'Your synced settings moved to a new key. Open Settings → Storage to add it or finish the move, then try again.'
 
 export function useOrgKey(): OrgKey {
-  const { identity, signer } = useAuth()
+  const { identity, signer, unlockScope } = useAuth()
   const { sdk } = useSdk()
   const user = ACTIVE_NETWORK.v2?.user
   const [state, setState] = useState<OrgKeyState>('checking')
   const [bump, setBump] = useState(0)
 
   useEffect(() => onSyncKeyChange(() => setBump((b) => b + 1)), [])
+  // An unlock opens the sync key without a sync-key change event (`unlockScope` turns `full`): look again then.
   useEffect(() => {
     if (identity === null || user === undefined) {
       setState('off')
       return
     }
     let stale = false
+    // A re-check of a missing key (just unlocked) is "checking", not a flash of "turn on sync".
+    setState((s) => (s === 'no-sync' ? 'checking' : s))
     void heldSyncKeyId(DEFAULT_NETWORK, identity).then(
       (k) => !stale && setState(k === null ? 'no-sync' : 'ready'),
       () => !stale && setState('no-sync'),
@@ -55,7 +58,7 @@ export function useOrgKey(): OrgKey {
     return () => {
       stale = true
     }
-  }, [identity, user, bump])
+  }, [identity, user, bump, unlockScope])
 
   const slot = async <T,>(use: (ctx: OrgSlotContext) => Promise<T>): Promise<T> => {
     if (identity === null || user === undefined || sdk === null) throw new Error('Sign in to Forge first.')

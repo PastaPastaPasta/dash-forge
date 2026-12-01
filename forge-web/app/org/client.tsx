@@ -24,7 +24,7 @@ import { DEFAULT_NETWORK } from '@/lib/constants'
 import { findRequest } from '@/lib/org/requests'
 import { isForgeRoom, type RequestView } from '@/lib/org/service'
 import { useRouter } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { orgNetworkName } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
@@ -295,13 +295,13 @@ function useOrgRepos(orgId: string) {
 
 /**
  * An organization made or grown in Forge (§12.7): one primary action (New repository while it has
- * none, else Add a member), the change in progress, open requests, and the rest collapsed.
+ * none, with Add a member as a secondary one; else Add a member), the change in progress, open
+ * requests, and the rest collapsed.
  */
 function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): JSX.Element {
   const { view, error, reload } = useOrgView(orgId)
   const forge = useForgeOrg(orgId, record.room, { seeds: record.identityId ? [record.identityId] : [] })
   const repos = useOrgRepos(orgId)
-  const [adding, setAdding] = useState(false)
   const read = forge.read
   const current = read?.current ?? null
   const label = view?.record.label || record.label
@@ -319,28 +319,15 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
       {read === null && forge.error === null ? <LoadingBlock label="Reading the organization" /> : null}
       {forge.error !== null && read === null ? <ErrorState message={forge.error} onRetry={forge.reload} /> : null}
       {read !== null ? active.map((c) => <KeyChangeCard key={c.change.id} view={c} read={read} />) : null}
-      {read !== null && current !== null && active.length === 0 ? (
-        noRepos ? (
-          <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className="inline-block" data-testid="org-primary-new-repo">
-            <Button variant="primary">New repository</Button>
-          </Link>
-        ) : repos.data !== null ? (
-          adding ? (
-            <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
-              <h2 className="text-prose">Add a member</h2>
-              <div className="mt-3">
-                <AddMember read={read} label={label} onInvited={() => {
-                  setAdding(false)
-                  forge.reload()
-                }} />
-              </div>
-            </section>
-          ) : (
-            <Button variant="primary" onClick={() => setAdding(true)} data-testid="org-primary-add-member">
-              Add a member
-            </Button>
-          )
-        ) : null
+      {read !== null && current !== null && active.length === 0 && repos.data !== null ? (
+        <OrgNextStep orgId={orgId} noRepos={noRepos}>
+          {(close) => (
+            <AddMember read={read} label={label} onInvited={() => {
+              close()
+              forge.reload()
+            }} />
+          )}
+        </OrgNextStep>
       ) : null}
       <FinishedNotes orgId={orgId} />
       {open.length > 0 && view !== null ? (
@@ -372,6 +359,44 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
         ) : null}
       </details>
       <OrgKeyBackup />
+    </div>
+  )
+}
+
+/**
+ * The organization's next step (§12.7): New repository while it has none, with Add a member beside
+ * it as a secondary action, so a 1-of-1 organization shows how to add a co-signer; else Add a member.
+ * While the form is open, its Invite is the one primary button.
+ */
+export function OrgNextStep({ orgId, noRepos, children }: { orgId: string; noRepos: boolean; children: (close: () => void) => ReactNode }): JSX.Element {
+  const [adding, setAdding] = useState(false)
+  return (
+    <div className="space-y-3">
+      {noRepos || !adding ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {noRepos ? (
+            <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className="inline-block" data-testid="org-primary-new-repo">
+              <Button variant={adding ? 'outline' : 'primary'}>New repository</Button>
+            </Link>
+          ) : null}
+          {adding ? null : (
+            <Button variant={noRepos ? 'outline' : 'primary'} onClick={() => setAdding(true)} data-testid={noRepos ? 'org-add-member-open' : 'org-primary-add-member'}>
+              Add a member
+            </Button>
+          )}
+        </div>
+      ) : null}
+      {adding ? (
+        <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-add-member-section">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-prose">Add a member</h2>
+            <Button variant="ghost" size="sm" onClick={() => setAdding(false)} data-testid="org-add-member-cancel">
+              Cancel
+            </Button>
+          </div>
+          <div className="mt-3">{children(() => setAdding(false))}</div>
+        </section>
+      ) : null}
     </div>
   )
 }

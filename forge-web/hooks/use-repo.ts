@@ -115,19 +115,31 @@ onRepoContentWritten((repo) => {
 const OWN_MOVE_ATTEMPTS = 8
 
 /**
- * Start a public repo's browse context the moment its document is read, alongside the refs
- * (L-15): a code page needs both, and one after the other was the cold home's longest chain.
- * The session browse cache keeps it for the page's reader. A private repo's needs its session.
+ * What a home load starts the moment the repo's document is read, alongside the refs, so none of
+ * it waits for the home:
+ *  - `browse`: a public repo's browse context (L-15): a code page needs both, and one after the
+ *    other was the cold home's longest chain. The session browse cache keeps it for the page's
+ *    reader. A private repo's needs its session.
+ *  - `totals`: a public repo's rail release count and repo size (`readAboutTotals`, two proved
+ *    sums, session-cached), which the rail used to start only once the home had rendered it and
+ *    its rows scrolled into view: now on every page with a rail, scrolled to or not.
  */
-function prefetchBrowse(sdk: EvoSDK): (repo: RepoRef) => void {
+export function onFound(sdk: EvoSDK, network: Network, browse: boolean, totals: boolean): ((repo: RepoRef) => void) | undefined {
+  if (!browse && !totals) return undefined
   return (repo) => {
-    if (repo.visibility !== 'private') loadBrowseContextCached(sdk, repo).catch(() => undefined)
+    if (browse && repo.visibility !== 'private') loadBrowseContextCached(sdk, repo).catch(() => undefined)
+    // A public repo's only: a member's are read under their session (other cache keys), and a
+    // private repo's card shows only to members. Not while this tab waits to see its own push:
+    // the home re-reads until it does, and an early size would be the one before the push.
+    if (totals && repo.visibility === 'public' && !awaitingOwnRefMoves()) {
+      import('@/lib/view/repo-facts').then((m) => m.readAboutTotals(sdk, repo, network)).catch(() => undefined)
+    }
   }
 }
 
-function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress, browse: boolean, refs: RepoHomeRefs): HomeCacheEntry {
+function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs): HomeCacheEntry {
   const onStage = startHomeStages(key)
-  const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, browse ? prefetchBrowse(sdk) : undefined, { refs, onStage })
+  const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, onFound(sdk, network, browse, totals), { refs, onStage })
   // Zero extra reads unless this tab is waiting for its own ref move to show. A home of the
   // default branch alone judges only that branch's moves, and leaves the others to a full home.
   const scope = (home: RepoHome): ReadonlySet<string> | undefined => (home.refsPartial ? new Set(home.branches.map((b) => b.refName)) : undefined)
@@ -165,7 +177,7 @@ function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress
   return entry
 }
 
-function loadRepoHomeCached(sdk: EvoSDK, network: Network, addr: RepoAddress, browse: boolean, refs: RepoHomeRefs): Promise<RepoHome | null> {
+function loadRepoHomeCached(sdk: EvoSDK, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs): Promise<RepoHome | null> {
   for (const key of homeCacheKeys(homeCacheKey(network, addr, refs))) {
     const hit = homeCache.get(key)
     if (hit !== undefined && Date.now() - hit.at < HOME_CACHE_TTL_MS) {
@@ -175,7 +187,7 @@ function loadRepoHomeCached(sdk: EvoSDK, network: Network, addr: RepoAddress, br
       if (fresh || hit.settled === undefined) return hit.promise
     }
   }
-  return startLoad(sdk, homeCacheKey(network, addr, refs), network, addr, browse, refs).promise
+  return startLoad(sdk, homeCacheKey(network, addr, refs), network, addr, browse, totals, refs).promise
 }
 
 /** The cached settled home for an address, if any — wrapper disambiguates a cached
@@ -198,12 +210,13 @@ function lastGoodOf(keys: readonly string[]): { value: RepoHome | null } | undef
 }
 
 /**
- * `browse`: the page reads code, so the repo's browse index starts loading with the refs. `refs`:
- * which refs the home resolves ({@link RepoHomeRefs}).
+ * `browse`: the page reads code, so the repo's browse index starts loading with the refs.
+ * `totals`: the page shows the rail, so its release count and repo size start with them too.
+ * `refs`: which refs the home resolves ({@link RepoHomeRefs}).
  */
 export function useRepoHome(
   addr: RepoAddress,
-  { browse = false, refs = 'all' }: { readonly browse?: boolean; readonly refs?: RepoHomeRefs } = {},
+  { browse = false, totals = false, refs = 'all' }: { readonly browse?: boolean; readonly totals?: boolean; readonly refs?: RepoHomeRefs } = {},
 ): UseRepoResult {
   const { sdk, ready, network, status: sdkStatus, recoveries } = useSdk()
   const enabled = ready && sdk !== null && addr.owner !== '' && (addr.name !== '' || !!addr.repoId)
@@ -216,7 +229,7 @@ export function useRepoHome(
   const state = useAsync<RepoHome | null>(
     () =>
       retryWhileMissing(async () => {
-        const home = await loadRepoHomeCached(sdk!, network, addr, browse, refs)
+        const home = await loadRepoHomeCached(sdk!, network, addr, browse, totals, refs)
         if (home === null && justCreated) for (const k of homeCacheKeys(key)) homeCache.delete(k)
         return home
       }, justCreated ? 8 : 0).catch((e: unknown) => {

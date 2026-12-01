@@ -14,6 +14,8 @@ const sync = vi.hoisted(() => ({ status: { kind: 'local', syncedAt: null } as Re
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth.value }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null, ready: false }) }))
 vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => sync.status }))
+vi.mock('@/hooks/use-route', () => ({ usePathname: () => '/org/', useSearchParams: () => new URLSearchParams('id=Org1&join=00000000000000b2') }))
+vi.mock('@/components/auth/unlock-more', () => ({ UnlockMore: ({ title, testId }: { title: string; testId: string }) => <div data-testid={testId}>{title}</div> }))
 const sheet = vi.hoisted(() => ({ modes: [] as string[] }))
 vi.mock('@/components/storage/sync-key-sheet', () => ({
   ADD_SYNC_KEY: 'Add the sync key',
@@ -26,9 +28,11 @@ vi.mock('@/components/storage/sync-key-sheet', () => ({
 vi.mock('@/hooks/use-org-key', () => ({
   useOrgKey: () => ({ state: key.state, phrase: async () => 'words', existing: async () => 'words', unlocked: async () => ({}), pointer: async () => undefined }),
 }))
+vi.mock('@/components/ui/fiat-note', () => ({ FiatNote: ({ dash }: { dash: number }) => <span data-testid="fiat-note">{` (~${dash})`}</span> }))
 vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
 
-const { NewOrganization, KeyChangeCard, JoinCard, changeSteps, createSteps } = await import('./grow')
+const { NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeSteps, createSteps } = await import('./grow')
+const { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS } = await import('@/lib/org/funding')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -72,11 +76,24 @@ describe('New organization', () => {
     await act(async () => root.render(<NewOrganization key="b" />))
     expect(host.querySelector('[data-testid="org-name"]')).toBeNull()
     expect(host.querySelector('[data-testid="org-sync-first"]')).not.toBeNull()
-    expect(host.querySelector('[data-testid="org-sync-link"]')!.textContent).toBe('Turn on sync')
+    const link = host.querySelector('[data-testid="org-sync-link"]')!
+    expect(link.textContent).toBe('Turn on sync')
+    // Lands on the sync control, open, with a way back to this page.
+    // (next/link drops the trailing slash the app's `trailingSlash` config keeps.)
+    expect(link.getAttribute('href')).toMatch(/^\/settings\/storage\/?\?next=%2Forg%2F%3Fid%3DOrg1%26join%3D00000000000000b2#sync$/)
     sync.status = { kind: 'local', syncedAt: null, addKey: true }
     await act(async () => root.render(<NewOrganization key="c" />))
     expect(host.querySelector('[data-testid="org-sync-add"]')!.textContent).toBe('Add the sync key')
     expect(sheet.modes.at(-1)).toBe('add')
+  })
+
+  it('a reloaded tab (signing key only) is asked to unlock in place, not sent to turn sync on', async () => {
+    key.state = 'no-sync'
+    auth.value = { identity: ALICE, signer: { identityId: ALICE }, unlockScope: 'signing' }
+    await act(async () => root.render(<NewOrganization />))
+    expect(host.querySelector('[data-testid="org-sync-unlock-create-an-organization"]')!.textContent).toBe('Unlock this tab to create an organization')
+    expect(host.querySelector('[data-testid="org-sync-link"]')).toBeNull()
+    expect(host.textContent).not.toContain('Turn on')
   })
 
   it('an identity with no sync key yet (made in the browser): the one next step turns sync on with its phrase', async () => {
@@ -94,6 +111,35 @@ describe('New organization', () => {
     expect(steps.map((s) => s.state)).toEqual(['done', 'done', 'done', 'now', 'later'])
     expect(steps[3]!.detail).toBe('Waiting')
     expect(createSteps('done').every((s) => s.state === 'done')).toBe(true)
+  })
+})
+
+describe('funding a new organization', () => {
+  it('says why it needs its own deposit, then the minimum and suggested amounts with fiat, beside the faucet', async () => {
+    await act(async () => root.render(<OrgFunding address="yAddr" faucet="https://faucet.example/" />))
+    expect(host.querySelector('[data-testid="faucet-button"]')).not.toBeNull()
+    const line = host.querySelector('[data-testid="org-funding-amount"]')!
+    const text = line.textContent!
+    expect(text.indexOf("can't create another identity")).toBeLessThan(text.indexOf('Send at least'))
+    expect(text).toContain(`Send at least ${ORG_DEPOSIT_DUFFS / 1e8} DASH`)
+    expect(text).toContain(`${ORG_DEPOSIT_DASH} DASH (~${ORG_DEPOSIT_DASH}) is suggested`)
+    expect([...line.querySelectorAll('[data-testid="fiat-note"]')].map((n) => n.textContent)).toEqual([` (~${ORG_DEPOSIT_DUFFS / 1e8})`, ` (~${ORG_DEPOSIT_DASH})`])
+    expect(host.querySelector('[data-testid="org-funding-received"]')).toBeNull()
+    expect((host.querySelector('[data-testid="org-funding"] details') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('after a deposit below the minimum, says how much arrived and keeps the address', async () => {
+    const part = ORG_DEPOSIT_DUFFS / 2
+    await act(async () => root.render(<OrgFunding address="yAddr" faucet="https://faucet.example/" received={part} />))
+    expect(host.querySelector('[data-testid="org-funding-received"]')!.textContent).toBe(`${part / 1e8} DASH has arrived. Send the rest to the same address.`)
+    expect(host.querySelector('[data-testid="org-deposit-address"]')!.textContent).toBe('yAddr')
+  })
+
+  it('without a faucet, the address to send to is open', async () => {
+    await act(async () => root.render(<OrgFunding address="yAddr" faucet={undefined} />))
+    expect(host.querySelector('[data-testid="faucet-button"]')).toBeNull()
+    expect((host.querySelector('[data-testid="org-funding"] details') as HTMLDetailsElement).open).toBe(true)
+    expect(host.querySelector('[data-testid="org-deposit-address"]')!.textContent).toBe('yAddr')
   })
 })
 
