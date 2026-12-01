@@ -18,6 +18,7 @@ import {
   readConfigBundle,
   readRefs,
   readRepoChrome,
+  readRepoChromeById,
   readStarCount,
   refsFromRows,
   resolveAnyRepo,
@@ -224,10 +225,9 @@ export async function loadRepoHome(
     onStage?.('refs')
     found?.(repo)
   }
-  // A repo addressed by `(owner, name)`: one composite resolves it and reads its chrome. A
-  // `?repo=` pin (every in-app link carries one) takes the same read and keeps it only when it
-  // found the pinned repo; otherwise (renamed, or a name the pin does not carry) it is resolved
-  // by id below.
+  // One composite resolves the repo and reads its chrome: by `(owner, name)`, or, for a `?repo=`
+  // pin (every in-app link carries one), by the pinned id, so a link to a repo since renamed (or
+  // whose name now names another repo) costs that one request too.
   const forge = NETWORKS[params.network].v2
   const name = normalizeRepoName(params.name)
   if (forge !== null && name !== null) {
@@ -235,12 +235,13 @@ export async function loadRepoHome(
     const ownerId = await resolveOwner(sdk, params.owner)
     if (ownerId === null) return null
     onStage?.('repo')
-    // A pinned repo is still read by id when the chrome read fails (a refused composite whose
-    // plain fallback could not read the stars, say), as it was before it took this read.
+    // A pinned repo is still read the plain way when the chrome read fails (a refused composite
+    // whose plain fallback could not read the stars, say): `undefined` below.
     const chrome = params.repoId
-      ? await readRepoChrome(sdk, forge, ownerId, name, params.network).catch(() => null)
+      ? await readRepoChromeById(sdk, forge, ownerId, params.repoId, name, params.network).catch(() => undefined)
       : await readRepoChrome(sdk, forge, ownerId, name, params.network)
-    if (chrome !== null && (!params.repoId || chrome.repo.repoId === params.repoId)) {
+    if (chrome === null) return null
+    if (chrome !== undefined) {
       if (isHiddenRepo(chrome.repo.repoId, chrome.repo.ownerId)) return hiddenHome(chrome.repo, chrome.doc)
       seedFromDomains(params.network, [ownerId], chrome.ownerDomains)
       if (chrome.read !== null) {
@@ -250,7 +251,6 @@ export async function loadRepoHome(
       }
       return composeHome(sdk, chrome.repo, chrome.doc, onResolved, chrome.starCount)
     }
-    if (!params.repoId) return null
   }
   onStage?.('repo')
   const resolved = await resolveAnyRepo(sdk, params)
