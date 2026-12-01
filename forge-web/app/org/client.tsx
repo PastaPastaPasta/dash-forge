@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react'
 
 import { ConnectFlow } from '@/components/org/connect-flow'
 import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, memberIdentity } from '@/components/org/grow'
-import { CopyRequestLink, RequestCard } from '@/components/org/request-card'
+import { CopyRequestLink, FinishedNotes, RequestCard } from '@/components/org/request-card'
 import { OwnerChip, useOwnerKind } from '@/components/org/owner-chip'
 import { SignInButton } from '@/components/sign-in-button'
 import { useAuth } from '@/contexts/auth-context'
@@ -15,16 +15,16 @@ import { PublishOrg } from '@/components/org/publish-org'
 import { RepoCard } from '@/components/repo-card'
 import { ErrorState, LoadingBlock } from '@/components/ui/states'
 import { useAsync } from '@/hooks/use-async'
-import { ORGS_ON, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
+import { ORGS_ON, needsViewer, useFinished, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
 import { useParam } from '@/hooks/use-query-param'
 import { useForgeOrg } from '@/hooks/use-forge-org'
 import { Button } from '@/components/ui/button'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK } from '@/lib/constants'
-import { findRequest, waitingForViewer } from '@/lib/org/requests'
+import { findRequest } from '@/lib/org/requests'
 import { isForgeRoom, type RequestView } from '@/lib/org/service'
 import { useRouter } from 'next/navigation'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { orgNetworkName } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
@@ -136,7 +136,7 @@ function useDismissed(orgId: string): ReadonlySet<string> {
 function OrgRow({ record: stored }: { record: OrgRecord }): JSX.Element {
   const { view } = useOrgView(stored.orgId)
   const record = view?.record ?? stored
-  const waiting = view && !view.reconnect ? view.requests.filter((r) => waitingForViewer(r.status, r.viewerSigned, r.viewerDeclined)).length : 0
+  const waiting = view && !view.reconnect ? view.requests.filter(needsViewer).length : 0
   return (
     <li className="flex items-center justify-between gap-3 px-4 py-3">
       <Link href={`/org/?id=${encodeURIComponent(record.orgId)}`} className="font-medium hover:underline">
@@ -157,6 +157,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   const sent = useParam('sent') === '1'
   const { view, error, reload } = useOrgView(orgId)
   const dismissed = useDismissed(orgId)
+  const finished = useFinishedIds(orgId)
 
   if (record === null) return <VisitorOrgPage orgId={orgId} />
 
@@ -164,7 +165,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   const shownRecord = view?.record ?? record
   const visible = view?.requests.filter((r) => !dismissed.has(r.request.id)) ?? []
   const isOpen = (r: RequestView): boolean => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid'
-  const open = visible.filter(isOpen)
+  const open = visible.filter((r) => isOpen(r) && !finished.has(r.request.id))
   const earlier = visible.filter((r) => !isOpen(r))
   const linked = view && requestId !== '' ? findRequest(view.requests, requestId) : null
   const focused = linked && !dismissed.has(linked.request.id) ? linked : null
@@ -193,6 +194,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
 
       <section className="space-y-3" aria-label="Open requests">
         <h2 className="text-prose">Open requests</h2>
+        <FinishedNotes orgId={orgId} />
         {view === null && error === null ? <LoadingBlock label="Reading the organization's requests" /> : null}
         {error !== null && view === null ? <ErrorState message={error} onRetry={reload} /> : null}
         {view !== null && view.unreadLogs > 0 ? (
@@ -269,9 +271,26 @@ function VisitorOrgPage({ orgId }: { orgId: string }): JSX.Element {
   )
 }
 
+function useFinishedIds(orgId: string): ReadonlySet<string> {
+  const notes = useFinished(orgId)
+  return useMemo(() => new Set(notes.map((n) => n.id)), [notes])
+}
+
+/** Read again when this tab finishes one of the organization's requests, and once more after the reads catch up. */
+const REPOS_AGAIN_MS = 6_000
+
 function useOrgRepos(orgId: string) {
   const { sdk, ready } = useSdk()
-  return useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
+  const finished = useFinished(orgId).length
+  const repos = useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
+  const { reload } = repos
+  useEffect(() => {
+    if (finished === 0) return
+    reload()
+    const again = setTimeout(reload, REPOS_AGAIN_MS)
+    return () => clearTimeout(again)
+  }, [finished, reload])
+  return repos
 }
 
 /**
@@ -290,7 +309,8 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
   const size = current?.config.participants.length ?? view?.roster.members.length ?? record.members.length
   const active = forge.changes.filter((c) => c.stage !== 'done' && c.stage !== 'stale')
   const noRepos = repos.data !== null && repos.data.owned.length === 0
-  const open = (view?.requests ?? []).filter((r) => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid')
+  const finished = useFinishedIds(orgId)
+  const open = (view?.requests ?? []).filter((r) => (r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid') && !finished.has(r.request.id))
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
@@ -309,6 +329,7 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
           )}
         </OrgNextStep>
       ) : null}
+      <FinishedNotes orgId={orgId} />
       {open.length > 0 && view !== null ? (
         <section className="space-y-3" aria-label="Open requests">
           <h2 className="text-prose">Open requests</h2>

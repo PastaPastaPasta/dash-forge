@@ -6,13 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useOrgsStore } from '@/hooks/use-orgs'
 import { cardState } from '@/lib/org/requests'
 import type { OrgView, RequestView } from '@/lib/org/service'
-import { dismissedRequests, forgetOrg, saveOrg, type OrgRecord } from '@/lib/org/store'
+import { dismissedRequests, forgetOrg, lockAll, saveOrg, type OrgRecord } from '@/lib/org/store'
+import { participantKeys, seedFromMnemonic } from '@/lib/org/derive'
 import { useState } from 'react'
 
 const auth = vi.hoisted(() => ({ value: { identity: null } as Record<string, unknown> }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth.value }))
+const orgKey = vi.hoisted(() => ({ state: 'off' as string, existing: vi.fn(), phrase: vi.fn() }))
+vi.mock('@/hooks/use-org-key', () => ({ useOrgKey: () => orgKey }))
+const svc = vi.hoisted(() => ({ sign: vi.fn(), load: vi.fn() }))
+vi.mock('@/lib/org/service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/service')>()), signRequest: svc.sign, loadOrg: svc.load }))
+vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk')>()), ensureSdk: async () => ({}) }))
 
-const { RequestCard } = await import('./request-card')
+const { FinishedNotes, RequestCard, finishedNote } = await import('./request-card')
 const { NeedsSignature } = await import('./needs-signature')
 const { EMPTY_PHRASE, PhraseField } = await import('./phrase-field')
 
@@ -50,7 +56,7 @@ function request(status: RequestView['status'], viewerSigned: boolean, collected
   }
 }
 
-const view = (requests: RequestView[]): OrgView => ({ record, roster: {} as OrgView['roster'], state: {} as OrgView['state'], members: [], requests, unreadLogs: 0, reconnect: false })
+const view = (requests: RequestView[], rec: OrgRecord = record): OrgView => ({ record: rec, roster: {} as OrgView['roster'], state: {} as OrgView['state'], members: [], requests, unreadLogs: 0, reconnect: false })
 
 let host: HTMLDivElement
 let root: Root
@@ -62,7 +68,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
-  useOrgsStore.setState({ views: {} })
+  useOrgsStore.setState({ views: {}, finished: {} })
   forgetOrg('testnet', record.orgId)
 })
 
@@ -128,6 +134,120 @@ describe('request card', () => {
   })
 })
 
+const SIGNED_IN = { identity: 'Me1111111111111111111111111111111111111111', signer: { identityId: 'Me1111111111111111111111111111111111111111' }, balance: '100000000000', grants: { core: true, collab: true, community: true, meta: true }, groupKey: true, keyLimits: null, funds: null, unlockScope: 'full' }
+const forgeMade: OrgRecord = { ...record, room: record.orgId }
+const dialogButton = (label: string): HTMLButtonElement => [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === label) as HTMLButtonElement
+
+describe('request card states', () => {
+  it("this device's own request still landing reads as recording, with no refusal and no Dismiss", () => {
+    const r = { ...request('invalid', false), card: { kind: 'recording' as const } }
+    const v = view([r])
+    render(<RequestCard view={v} request={r} />)
+    expect(host.querySelector('[data-testid="org-recording"]')?.textContent).toBe('Recording your request…')
+    expect(host.textContent).not.toContain("Forge won't sign this")
+    expect(host.querySelector('[data-testid="org-dismiss"]')).toBeNull()
+    expect(host.querySelector('[data-testid="org-sign"]')).toBeNull()
+  })
+})
+
+describe('signing with the synced organization key', () => {
+  const PHRASE = `${'abandon '.repeat(11)}about`
+  const synced: OrgRecord = { ...forgeMade, authPub: participantKeys(seedFromMnemonic(PHRASE)).authPub }
+  const repoDone = (status: RequestView['status']): RequestView => {
+    const r = request(status, true, 2)
+    return { ...r, proposals: [{ ...r.proposals[0]!, decoded: { documentType: 'repo', action: 'create', data: { name: 'widgets' } } as unknown as RequestView['proposals'][number]['decoded'] }] }
+  }
+  beforeEach(() => {
+    auth.value = SIGNED_IN
+    svc.load.mockRejectedValue(new Error('offline'))
+  })
+  afterEach(() => {
+    auth.value = { identity: null }
+    orgKey.state = 'off'
+    orgKey.existing.mockReset()
+    orgKey.phrase.mockReset()
+    svc.sign.mockReset()
+    svc.load.mockReset()
+    lockAll()
+  })
+
+  const openSign = (rec: OrgRecord): void => {
+    const v = view([request('collecting', false)], rec)
+    render(<RequestCard view={v} request={v.requests[0]!} />)
+    act(() => (host.querySelector('[data-testid="org-sign"]') as HTMLButtonElement).click())
+  }
+
+  it('a Forge-made organization signs with the key its synced settings hold, asking for no phrase', async () => {
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    svc.sign.mockResolvedValue(repoDone('done'))
+    openSign(synced)
+    expect(document.querySelector('[data-testid="org-phrase"]')).toBeNull()
+    await act(async () => dialogButton('Sign').click())
+    expect(orgKey.phrase).not.toHaveBeenCalled()
+    expect((svc.sign.mock.calls[0]![3] as { keys: { authPub: string } }).keys.authPub).toBe(synced.authPub)
+    expect(useOrgsStore.getState().finished[record.orgId]).toEqual([{ id: '0123456789abcdef', text: 'Done: Acme/widgets was created.', href: `/repo/?owner=${record.orgId}&name=widgets&created=1` }])
+  })
+
+  it('never creates a key: with none synced, or another one, it asks for the phrase', async () => {
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(null)
+    openSign(synced)
+    expect(document.querySelector('[data-testid="org-phrase"]')).toBeNull()
+    await act(async () => dialogButton('Sign').click())
+    expect(svc.sign).not.toHaveBeenCalled()
+    expect(orgKey.phrase).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain("Your synced settings don't hold your key for Acme. Enter its seed phrase.")
+    expect(document.querySelector('[data-testid="org-phrase"]')).not.toBeNull()
+
+    act(() => root.render(<></>))
+    orgKey.existing.mockResolvedValue(PHRASE)
+    openSign(forgeMade)
+    await act(async () => dialogButton('Sign').click())
+    expect(svc.sign).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-testid="org-phrase"]')).not.toBeNull()
+  })
+
+  it('asks for the phrase without synced settings, and always for an organization made elsewhere', () => {
+    orgKey.state = 'no-sync'
+    openSign(forgeMade)
+    expect(document.querySelector('[data-testid="org-phrase"]')).not.toBeNull()
+    act(() => root.render(<></>))
+    orgKey.state = 'ready'
+    openSign(record)
+    expect(document.querySelector('[data-testid="org-phrase"]')).not.toBeNull()
+  })
+
+  it('says it is done once the last signature is sent, even before the reads catch up; not while signatures are missing', async () => {
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    svc.sign.mockResolvedValue(request('collecting', true, 1))
+    openSign(synced)
+    await act(async () => dialogButton('Sign').click())
+    expect(useOrgsStore.getState().finished[record.orgId]).toBeUndefined()
+
+    act(() => root.render(<></>))
+    svc.sign.mockResolvedValue(repoDone('ready'))
+    openSign(synced)
+    await act(async () => dialogButton('Sign').click())
+    expect(useOrgsStore.getState().finished[record.orgId]?.map((n) => n.text)).toEqual(['Done: Acme/widgets was created.'])
+  })
+})
+
+describe('finished requests', () => {
+  it('says what was done, links a new repository, and clears once the page is left', () => {
+    const plain = request('done', true, 2)
+    expect(finishedNote(plain, record.orgId, 'Acme')).toEqual({ id: plain.request.id, text: 'Done: "x" was applied.', href: null })
+    useOrgsStore.setState({ finished: { [record.orgId]: [{ id: 'r1', text: 'Done: Acme/widgets was created.', href: '/repo/?owner=o&name=widgets' }] } })
+    render(<FinishedNotes orgId={record.orgId} />)
+    const line = host.querySelector('[data-testid="org-finished"]')!
+    expect(line.textContent).toContain('Done: Acme/widgets was created.')
+    expect(line.querySelector('a')?.getAttribute('href')).toMatch(/owner=o&name=widgets$/)
+    act(() => root.render(<></>))
+    expect(useOrgsStore.getState().finished[record.orgId]).toBeUndefined()
+  })
+})
+
 describe('org write guard', () => {
   it('a session whose keys each cover one Forge contract is asked to replace its key before signing', async () => {
     const { useUiStore } = await import('@/hooks/use-ui-store')
@@ -179,5 +299,14 @@ describe('needs your signature', () => {
     act(() => useOrgsStore.setState({ views: { [record.orgId]: view([request('collecting', false), request('collecting', true), request('done', true, 2)]) } }))
     render(<NeedsSignature />)
     expect(host.querySelectorAll('[data-testid="org-request"]')).toHaveLength(1)
+  })
+
+  it("leaves this device's own request out while it is still being recorded, and says when one it signed is done", () => {
+    act(() => saveOrg(record))
+    const recording = { ...request('collecting', false), card: { kind: 'recording' as const } }
+    act(() => useOrgsStore.setState({ views: { [record.orgId]: view([recording]) }, finished: { [record.orgId]: [{ id: 'r1', text: 'Done: "x" was applied.', href: null }] } }))
+    render(<NeedsSignature />)
+    expect(host.querySelector('[data-testid="needs-signature"]')).toBeNull()
+    expect(host.querySelector('[data-testid="org-finished"]')?.textContent).toContain('Done: "x" was applied.')
   })
 })
