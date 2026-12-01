@@ -771,6 +771,21 @@ describe('a pinned repo read by id', () => {
     expect(fake.calls).toEqual(['composite:repo'])
   })
 
+  it('a pinned read under an old name that a write overtakes is not kept under the current name', async () => {
+    const fake = fakeSdk(fixture(3))
+    let release!: () => void
+    fake.hold = new Promise((r) => (release = r))
+    const held = readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'old-name', 'devnet')
+    await Promise.resolve()
+    // This tab writes to the repo (under the name it has now) while the read is out.
+    staleRepoTimelines(REF)
+    release()
+    await (await held)!.read!.all()
+    fake.calls.length = 0
+    expect(await repoTimelines(fake.sdk, REF, { network: 'devnet' })).toBeNull()
+    expect(fake.calls).toEqual([])
+  })
+
   it("another owner's repo id, or an unknown one, is no repo", async () => {
     const fake = fakeSdk(fixture(3))
     expect(await readRepoChromeById(fake.sdk, FORGE, 'SomeoneElse1111111111111111111111111111111', REPO, 'demo', 'devnet')).toBeNull()

@@ -522,7 +522,8 @@ async function readChrome(
     // A read issued before this tab's write to the repo still answers its own caller, but is not
     // kept: the next reader must not take it for a read made after the write.
     // Kept under the repo's name: a pinned repo read under a name it no longer has goes under the
-    // one it has now (the store is keyed by name), where a code page after the home looks for it.
+    // one it has now (the store is keyed by name), where a code page after the home looks for it,
+    // checked against that name's write generation as of this read's start.
     const keepKey = repoId === undefined || doc.name === name ? key : keyOf(forge, ownerId, doc.name)
     const keepGeneration = keepKey === key ? generation : (generationsAtStart?.get(keepKey) ?? 0)
     if (keepGeneration === generationOf(keepKey)) remember(keepKey, { repoId: repo.repoId, at: started, generation: keepGeneration }, read)
@@ -545,6 +546,9 @@ export function chromeFallbacks(): number {
 /** Put a read in the store; one whose read-on fails is dropped (the next reader reads again). */
 function remember(key: string, meta: Pick<StoreEntry, 'repoId' | 'at' | 'generation'>, read: StoredTimelines): void {
   const prev = store.get(key)
+  // A read of the same repo issued later, and already kept, is not replaced by an older one (a
+  // pinned read under an old name answering after a read of the current name).
+  if (prev !== undefined && prev.repoId === meta.repoId && prev.generation === meta.generation && prev.at > meta.at) return
   const entry: StoreEntry = { ...meta, read, pending: false, settled: prev?.repoId === meta.repoId ? prev.settled : undefined }
   store.delete(key)
   store.set(key, entry)
