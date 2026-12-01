@@ -365,7 +365,7 @@ What the vault does **not** protect against:
 
 ## Settings that follow your identity
 
-A wallet sign-in can carry your settings to every device where you sign in with a wallet restored from the same recovery phrase. On a device that has never had a wallet sign-in, settings stay on the device that made them, as before.
+A wallet sign-in, or your recovery phrase (**Turn on sync**, `dg storage sync add-key`), can carry your settings to every device where you sign in with the same identity and add its sync key. On a device that has no sync key, settings stay on the device that made them, as before.
 
 On mainnet the web app syncs since its deploy of [#750](https://github.com/PastaPastaPasta/dash-forge/pull/750). `dg` syncs on mainnet from v0.3.2: v0.3.1 and earlier don't know mainnet's forge-user and keep mainnet settings on each computer. On testnet, `dg` syncs from v0.3.0 (use v0.3.1 or later; v0.3.0 fails on testnet's protocol 15).
 

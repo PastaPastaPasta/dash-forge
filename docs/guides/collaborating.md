@@ -116,7 +116,7 @@ Every member pushes to their own storage: `dash.storage` in `dg` and git, **Sett
 
 ### Organizations
 
-On testnet and devnets, an [organization](organizations.md) is an owner held by several people: any *N* of its *M* members sign each owner action together. Organizations are not on mainnet yet. Without one, membership is never delegated: only a repository's owner can add or remove its members, and a team that wants one shared owner uses an **organization identity**:
+On testnet, where Forge's organization contract is registered, an [organization](organizations.md) is an owner held by several people: any *N* of its *M* members sign each owner action together. Organizations are not on mainnet yet. Without one, membership is never delegated: only a repository's owner can add or remove its members, and a team that wants one shared owner uses an **organization identity**:
 
 1. Create an identity for the organization (`dg auth new`, or the web app's sign-up) and keep its identity file or recovery phrase offline. It owns the organization's repositories (`dg repo create`), so their URLs are `<org>/<repo>`; register a DPNS name for it.
 2. Add each admin's **personal** identity as a maintainer of each repository (`dg collab add <org>/<repo> <admin> --role maintainer`). Pushes, merges, reviews and releases stay signed by the person who made them.
