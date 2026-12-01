@@ -788,7 +788,7 @@ async fn unlock_for(
         return Err(UserError::new(
             codes::KEY_MISMATCH,
             format!(
-                "this recovery phrase is not the one you connected {} with",
+                "this organization key is not the one you connected {} with",
                 record.label
             ),
         )

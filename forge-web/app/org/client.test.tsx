@@ -100,6 +100,13 @@ it("a request's link highlights it on an organization made in Forge", () => {
   const cards = [...host.querySelectorAll('[data-testid="org-request"]')]
   expect(cards).toHaveLength(2)
   expect(cards.map((c) => c.className.includes('border-forge-500'))).toEqual([true, false])
+
+  page.view = { ...(page.view as OrgView), requests: [{ ...asked, status: 'done' as const }, other] }
+  act(() => root.render(<OrgClient />))
+  const after = [...host.querySelectorAll('[data-testid="org-request"]')]
+  expect(after).toHaveLength(2)
+  expect(after[0]!.className).toContain('border-forge-500')
+  expect(after[0]!.textContent).toContain('0123456789abcdef'.slice(0, 8))
 })
 
 it('an organization with no repositories: New repository is the primary action and Add a member is visible beside it', () => {

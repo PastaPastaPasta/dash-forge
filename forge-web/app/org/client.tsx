@@ -311,7 +311,8 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
   const noRepos = repos.data !== null && repos.data.owned.length === 0
   const finished = useFinishedIds(orgId)
   const open = (view?.requests ?? []).filter((r) => (r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid') && !finished.has(r.request.id))
-  const linked = requestId !== '' ? findRequest(open, requestId) : null
+  const linked = view !== null && requestId !== '' ? findRequest(view.requests, requestId) : null
+  const shownLinked = linked !== null && !open.includes(linked) ? linked : null
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
@@ -331,9 +332,10 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
         </OrgNextStep>
       ) : null}
       <FinishedNotes orgId={orgId} />
-      {open.length > 0 && view !== null ? (
+      {(open.length > 0 || shownLinked !== null) && view !== null ? (
         <section className="space-y-3" aria-label="Open requests">
           <h2 className="text-prose">Open requests</h2>
+          {shownLinked !== null ? <RequestCard view={view} request={shownLinked} highlight /> : null}
           {open.map((r) => (
             <RequestCard key={r.request.id} view={view} request={r} highlight={r === linked} />
           ))}
