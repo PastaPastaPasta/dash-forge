@@ -760,11 +760,15 @@ describe('a pinned repo read by id', () => {
     expect(fake.calls).toEqual(['composite:repo', 'composite:repo'])
   })
 
-  it('a link under an old name finds the repo as it is called now, and is not kept under the old name', async () => {
+  it('a link under an old name finds the repo as it is called now, kept under that name, not the old one', async () => {
     const fake = fakeSdk(fixture(3))
     const chrome = await readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'old-name', 'devnet')
     expect(chrome?.repo.name).toBe('demo')
+    await chrome!.read!.all()
     expect(await repoTimelines(fake.sdk, { ...REF, name: 'old-name' }, { network: 'devnet' })).toBeNull()
+    // A code page after the home (under the repo's own name) reads nothing more.
+    expect(await repoTimelines(fake.sdk, REF, { network: 'devnet' })).not.toBeNull()
+    expect(fake.calls).toEqual(['composite:repo'])
   })
 
   it("another owner's repo id, or an unknown one, is no repo", async () => {
