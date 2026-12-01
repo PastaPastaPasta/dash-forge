@@ -11,10 +11,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../repo/pack-mirrors', async (orig) => ({ ...(await orig<typeof import('../repo/pack-mirrors')>()), mirrorUrisOf: async () => [] }))
 
-const peer = vi.hoisted(() => ({ connected: true, fails: false, reads: [] as string[], bytes: new Uint8Array() as Uint8Array<ArrayBufferLike> }))
+const peer = vi.hoisted(() => ({ ready: 0, connected: true, fails: false, reads: [] as string[], bytes: new Uint8Array() as Uint8Array<ArrayBufferLike> }))
 vi.mock('../storage/p2p', async (orig) => ({
   ...(await orig<typeof import('../storage/p2p')>()),
   peerConnected: () => peer.connected,
+  peerReady: async () => {
+    peer.ready++
+    return peer.connected
+  },
   verifiedPeerRange: async (_cid: string, start: number, end: number) => {
     peer.reads.push(`${start}-${end}`)
     if (peer.fails) throw new Error('no IPFS peer served the block')
@@ -57,6 +61,7 @@ const gateway: string[] = []
 beforeEach(() => {
   peer.connected = true
   peer.fails = false
+  peer.ready = 0
   peer.reads.length = 0
   peer.bytes = FRAGMENT
   gateway.length = 0
@@ -124,5 +129,13 @@ describe('a large IPFS index fragment', () => {
     expect(asked).toBeGreaterThan(0)
     expect((await loadBrowseContext(sdk, { ...REPO, repoId: 'B3' })).kind).toBe('ready')
     expect(peer.reads.length).toBe(asked)
+  })
+
+  it('a fragment already opened this session does not wait for the peer again', async () => {
+    const repo = { ...REPO, repoId: 'HELD' }
+    await loadBrowseContext(sdk, repo)
+    expect(peer.ready).toBe(1)
+    await loadBrowseContext(sdk, repo)
+    expect(peer.ready).toBe(1)
   })
 })
