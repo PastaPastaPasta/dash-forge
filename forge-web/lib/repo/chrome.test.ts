@@ -748,6 +748,18 @@ describe('a pinned repo read by id', () => {
     expect(fake.calls).toEqual(['composite:repo'])
   })
 
+  it('a pinned read and a read of the same name at once share one composite, either way round', async () => {
+    const fake = fakeSdk(fixture(3))
+    const [a, b] = await Promise.all([readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'demo', 'devnet'), readRepoChrome(fake.sdk, FORGE, OWNER, 'demo', 'devnet')])
+    expect(a?.repo.repoId).toBe(REPO)
+    expect(b?.repo.repoId).toBe(REPO)
+    resetRepoTimelines()
+    const [c, d] = await Promise.all([readRepoChrome(fake.sdk, FORGE, OWNER, 'demo', 'devnet'), readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'demo', 'devnet')])
+    expect(c?.repo.repoId).toBe(REPO)
+    expect(d?.repo.repoId).toBe(REPO)
+    expect(fake.calls).toEqual(['composite:repo', 'composite:repo'])
+  })
+
   it('a link under an old name finds the repo as it is called now, and is not kept under the old name', async () => {
     const fake = fakeSdk(fixture(3))
     const chrome = await readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'old-name', 'devnet')

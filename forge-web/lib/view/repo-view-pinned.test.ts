@@ -13,7 +13,7 @@ const docOf = (repoId: string, name = 'thing') => ({ repoId, ownerId: OWNER, nam
 const repoOf = (repoId: string, name = 'thing') => ({ forge: FORGE, repoId, ownerId: OWNER, name, visibility: 'private' })
 const chromeOf = (repoId: string, name = 'thing') => ({ repo: repoOf(repoId, name), doc: docOf(repoId, name), read: null, starCount: 3, ownerDomains: [] })
 
-const state = vi.hoisted(() => ({ byName: 0, byIdChrome: 0, byId: 0, idFails: false, currentName: 'thing' as string | null }))
+const state = vi.hoisted(() => ({ byName: 0, byIdChrome: 0, byId: 0, idFails: false, nameFails: false, currentName: 'thing' as string | null }))
 vi.mock('../constants', async (orig) => {
   const real = await orig<typeof import('../constants')>()
   return { ...real, NETWORKS: { ...real.NETWORKS, testnet: { ...real.NETWORKS.testnet, v2: FORGE } } }
@@ -25,6 +25,7 @@ vi.mock('../repo', async (orig) => {
     resolveOwner: async () => OWNER,
     readRepoChrome: async (_sdk: unknown, _forge: unknown, _owner: string, name: string) => {
       state.byName++
+      if (state.nameFails) throw new Error('count refused')
       return state.currentName === name ? chromeOf(REPO_ID, name) : null
     },
     readRepoChromeById: async (_sdk: unknown, _forge: unknown, owner: string, repoId: string) => {
@@ -48,7 +49,7 @@ const pinned = { network: 'testnet', owner: OWNER, name: 'thing', repoId: REPO_I
 
 beforeEach(() => {
   state.byName = state.byIdChrome = state.byId = 0
-  state.idFails = false
+  state.idFails = state.nameFails = false
   state.currentName = 'thing'
 })
 
@@ -72,8 +73,8 @@ describe('loadRepoHome with a ?repo= pin', () => {
     state.idFails = true
     expect((await loadRepoHome(sdk, pinned))?.repo.repoId).toBe(REPO_ID)
     expect(state.byId).toBe(1)
-    state.currentName = null
-    await expect(loadRepoHome(sdk, { network: 'testnet', owner: OWNER, name: 'thing' })).resolves.toBeNull()
+    state.nameFails = true
+    await expect(loadRepoHome(sdk, { network: 'testnet', owner: OWNER, name: 'thing' })).rejects.toThrow('count refused')
   })
 
   it('a pin no repo has (or another owner’s) resolves to nothing, never to the repo the name names', async () => {

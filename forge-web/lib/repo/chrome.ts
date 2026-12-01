@@ -427,7 +427,19 @@ export function readRepoChrome(
   // stale reader) share one request, but never across this tab's write to the repo: a read issued
   // after it must not be answered by one issued before.
   const key = keyOf(forge, ownerId, name)
-  return shareInFlight(chromeInFlight, `${key}@${generationOf(key)}`, () => readChrome(sdk, key, forge, ownerId, name, network))
+  const generation = generationOf(key)
+  // A pinned read of the repo under this name already out (a home's) answers this one too.
+  const byId = [...chromeInFlight].find(([k]) => k.startsWith(`${key}#`) && k.endsWith(`@${generation}`))?.[1]
+  const read = (): Promise<RepoChrome | null> => readChrome(sdk, key, forge, ownerId, name, network)
+  if (byId !== undefined) {
+    return shareInFlight(chromeInFlight, `${key}@${generation}`, () =>
+      byId.then(
+        (chrome) => (chrome !== null && chrome.doc.name === name ? chrome : read()),
+        () => read(),
+      ),
+    )
+  }
+  return shareInFlight(chromeInFlight, `${key}@${generation}`, read)
 }
 
 /**
@@ -446,7 +458,20 @@ export function readRepoChromeById(
   network: Network = DEFAULT_NETWORK,
 ): Promise<RepoChrome | null> {
   const key = keyOf(forge, ownerId, name)
-  return shareInFlight(chromeInFlight, `${key}#${repoId}@${generationOf(key)}`, () => readChrome(sdk, key, forge, ownerId, name, network, repoId))
+  const generation = generationOf(key)
+  const read = (): Promise<RepoChrome | null> => readChrome(sdk, key, forge, ownerId, name, network, repoId)
+  // A read of the name already out (a browse context re-resolving) answers this one when it found
+  // the pinned repo: one composite for the two, as before pins were read by id.
+  const byName = chromeInFlight.get(`${key}@${generation}`)
+  if (byName !== undefined) {
+    return shareInFlight(chromeInFlight, `${key}#${repoId}@${generation}`, () =>
+      byName.then(
+        (chrome) => (chrome !== null && chrome.repo.repoId === repoId ? chrome : read()),
+        () => read(),
+      ),
+    )
+  }
+  return shareInFlight(chromeInFlight, `${key}#${repoId}@${generation}`, read)
 }
 
 async function readChrome(
