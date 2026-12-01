@@ -604,6 +604,7 @@ export function forgetDeadMirrors(): void {
 
 /** Test hook: forget the dead-URL list, the gateway probes and the per-origin queues. */
 export function resetExternalFetchState(): void {
+  peerRangeFailures = 0
   forgetCoalescedSpans()
   deadUrls.clear()
   timedOutUrls.clear()
@@ -2157,17 +2158,46 @@ export const RANGED_INDEX_MIN_BYTES = 256 * 1024
 
 /** A peer range read of an index fragment that has not finished in this long goes to the whole read. */
 const PEER_RANGE_TIMEOUT_MS = 4_000
-/** How much of an IPFS-stored fragment a ranged lookup reads at once. */
+/**
+ * How much of an IPFS-stored fragment a ranged lookup reads at once. A peer fetches the whole
+ * 256 KiB leaf a granule lies in (dg and the web app upload with 256 KiB raw leaves: forge-core
+ * `backends/cid.rs`, `lib/storage/ipfs.ts`) and keeps it, so the next granule in that leaf costs
+ * no transfer; a small granule keeps a few lookups far from `RangedLocator`'s read-whole point,
+ * which counts granule bytes, not leaves.
+ */
 const PEER_INDEX_GRANULE = 16 * 1024
+/**
+ * The smallest IPFS-stored fragment read ranged. A lookup reads the fanout's leaf and one leaf of
+ * rows (256 KiB each): below a few leaves, the whole read in one request is as cheap.
+ */
+const PEER_RANGED_MIN_BYTES = 1024 * 1024
+/** Peer range reads that failed this session before IPFS fragments are read whole again. */
+const PEER_RANGE_FAILURES_MAX = 2
+let peerRangeFailures = 0
+
+/** {@link verifiedPeerRange} counted against the session's ranged IPFS reads (see {@link rangeable}). */
+async function peerIndexRange(cid: string, start: number, end: number): Promise<Uint8Array> {
+  try {
+    return await verifiedPeerRange(cid, start, end, PEER_RANGE_TIMEOUT_MS)
+  } catch (e) {
+    // A peer that is connected but does not hold this repo's fragments (a repo on another IPFS
+    // node) would cost every fragment the deadline: after a couple, read them whole again.
+    peerRangeFailures += 1
+    throw e
+  }
+}
 
 /**
  * Whether `m`, a fragment of {@link RANGED_INDEX_MIN_BYTES} or more, may be read a range at a
- * time: stored on Platform (its uploader's proved chunks), or on IPFS while a peer is connected
- * (blocks checked against the CID its uploader recorded). Anywhere else it is read whole and
- * checked against its sha256.
+ * time: stored on Platform (its uploader's proved chunks), or, from {@link PEER_RANGED_MIN_BYTES},
+ * on IPFS while a peer is connected and peer range reads have not kept failing this session (blocks
+ * checked against the CID its uploader recorded; the uploader vouches that the file at the CID is
+ * the fragment, as it does for its chunks). Anywhere else it is read whole and checked against its
+ * sha256.
  */
 function rangeable(m: PackManifest): boolean {
-  return m.storage === 0 || (ipfsCidOf(m.uris) !== null && peerConnected())
+  if (m.storage === 0) return true
+  return m.sizeBytes >= PEER_RANGED_MIN_BYTES && ipfsCidOf(m.uris) !== null && peerRangeFailures < PEER_RANGE_FAILURES_MAX && peerConnected()
 }
 
 /**
@@ -2296,11 +2326,11 @@ function openFragment(sdk: EvoSDK, repo: RepoRef, m: PackManifest): Promise<Obje
     const copy = cid === null ? copyScope(repo, m) : `${ACTIVE_NETWORK.key}:ipfs:${cid}`
     const readRange = gatherRanges(
       (ranges) => storedIndexRanges(copy, m.packHash, ranges),
-      (start, end) => (cid === null ? fetchPlatformRange(sdk, repo, m, start, end) : verifiedPeerRange(cid, start, end, PEER_RANGE_TIMEOUT_MS)),
+      (start, end) => (cid === null ? fetchPlatformRange(sdk, repo, m, start, end) : peerIndexRange(cid, start, end)),
       (start, end, bytes) => keepIndexRange(copy, m.packHash, start, end, bytes),
     )
     // A Platform copy is read a chunk at a time whatever the range: read the index in chunks too.
-    // A peer serves whole blocks: a granule a few rows wide wastes none of a block it fetched.
+    // A peer serves whole leaves and keeps them ({@link PEER_INDEX_GRANULE}).
     const granule = cid === null ? CHUNK_PAYLOAD_MAX : PEER_INDEX_GRANULE
     const loadWhole = async (): Promise<Uint8Array> => (await wholeFragment(sdk, repo, m, progressKey)).asBytes()
     // A fanout the peer will not serve: the whole read, as for a fragment too small to range.

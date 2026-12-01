@@ -26,14 +26,14 @@ import type { RepoRef } from '../repo'
 import { base58Encode } from '../auth/base58'
 import { DOC } from '../repo'
 import { serializeLocator, type IndexedObject } from '../browse/indexer'
-import { loadBrowseContext, RANGED_INDEX_MIN_BYTES, resetExternalFetchState } from './browse-source'
+import { loadBrowseContext, resetExternalFetchState } from './browse-source'
 import { overrideDefaultGateways } from './storage-status'
 
 const REPO: RepoRef = { forge: { core: 'CORE', collab: 'COLLAB', community: 'COLLAB', group: 'GROUP' }, repoId: 'RANGED', ownerId: 'owner', name: 'proj', visibility: 'public' }
 const CID = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
 
-// One pack of 8,000 objects and its index fragment (36 bytes a row: over the ranged threshold).
-const OBJECTS = 8_000
+// One pack of 40,000 objects and its index fragment (36 bytes a row: 1.4 MB, over the IPFS ranged threshold).
+const OBJECTS = 40_000
 const oidHex = (n: number): string => bytesToHex(sha256(new TextEncoder().encode(`object ${n}`))).slice(0, 40)
 const rows: IndexedObject[] = Array.from({ length: OBJECTS }, (_, n) => ({ oidHex: oidHex(n), packRef: 0, offset: 100 + n, length: 10, deltaDepth: 0 }))
 const FRAGMENT = serializeLocator(rows)
@@ -73,8 +73,8 @@ afterEach(() => {
 })
 
 describe('a large IPFS index fragment', () => {
-  it('is over the ranged threshold', () => {
-    expect(FRAGMENT.length).toBeGreaterThanOrEqual(RANGED_INDEX_MIN_BYTES)
+  it('is over the IPFS ranged threshold (1 MiB)', () => {
+    expect(FRAGMENT.length).toBeGreaterThanOrEqual(1024 * 1024)
   })
 
   it('while a peer is connected: read from peers a range at a time, never whole, never from a gateway', async () => {
@@ -84,8 +84,9 @@ describe('a large IPFS index fragment', () => {
     const hit = await state.context.locator.lookup(hexToBytes(oidHex(4321)))
     expect(hit).toMatchObject({ packRef: 0, offset: 100 + 4321 })
     expect(await state.context.locator.lookup(hexToBytes('ff'.repeat(20)))).toBeNull()
-    const read = peer.reads.reduce((n, r) => n + Number(r.split('-')[1]) - Number(r.split('-')[0]), 0)
-    expect(read).toBeLessThan(FRAGMENT.length / 4)
+    // The fanout and the granules around each key: a few leaves at most, not the whole fragment.
+    const leaves = new Set(peer.reads.map((r) => Math.floor(Number(r.split('-')[0]) / (256 * 1024))))
+    expect(leaves.size).toBeLessThanOrEqual(3)
     expect(gateway.filter((u) => u.includes(CID))).toEqual([])
   })
 
@@ -106,11 +107,22 @@ describe('a large IPFS index fragment', () => {
     expect(gateway.some((u) => u.includes(CID))).toBe(true)
   })
 
-  it('a peer that serves other bytes: the rows do not check out, never a wrong answer', async () => {
+  it('a peer that serves other bytes: the rows do not check out, and the whole read answers right', async () => {
     peer.bytes = FRAGMENT.map((b, i) => (i >= 1024 ? b ^ 0x5a : b))
     const state = await loadBrowseContext(sdk, { ...REPO, repoId: 'RANGED3' })
+    expect(state.kind).toBe('ready')
     if (state.kind !== 'ready') return
-    const hit = await Promise.resolve(state.context.locator.lookup(hexToBytes(oidHex(4321)))).catch(() => null)
-    expect(hit === null || (hit as { offset: number }).offset === 100 + 4321).toBe(true)
+    expect(await Promise.resolve(state.context.locator.lookup(hexToBytes(oidHex(4321))))).toMatchObject({ packRef: 0, offset: 100 + 4321 })
+    expect(gateway.some((u) => u.includes(CID))).toBe(true)
+  })
+
+  it('after peer range reads keep failing this session, fragments are read whole without asking the peer', async () => {
+    peer.fails = true
+    await loadBrowseContext(sdk, { ...REPO, repoId: 'B1' })
+    await loadBrowseContext(sdk, { ...REPO, repoId: 'B2' })
+    const asked = peer.reads.length
+    expect(asked).toBeGreaterThan(0)
+    expect((await loadBrowseContext(sdk, { ...REPO, repoId: 'B3' })).kind).toBe('ready')
+    expect(peer.reads.length).toBe(asked)
   })
 })
