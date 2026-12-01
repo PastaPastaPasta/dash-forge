@@ -200,6 +200,18 @@ export function onWasmProgress(listener: (p: DownloadProgress) => void): () => v
 }
 
 let compiled: Promise<WebAssembly.Module> | null = null
+/** A counter bumped for each download {@link compileWasm} starts. */
+let runs = 0
+
+/**
+ * Which download a call to {@link compileWasm} now would join: the one in flight (its number), or
+ * 0 when none is and the call starts a new one. A caller that joined a download started before the
+ * reader asked (the page's own, retrying with backoff while the network was down) can tell its
+ * failure from one of its own and start a fresh download ({@link loadSdkLibrary}).
+ */
+export function wasmDownloadInFlight(): number {
+  return compiled === null ? 0 : runs
+}
 
 /**
  * The compiled SDK wasm, downloaded once per page. A failed attempt is forgotten, so the next
@@ -217,6 +229,7 @@ export function compileWasm(): Promise<WebAssembly.Module> {
       throw new Error(`the Platform SDK download failed: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
     })
     compiled = run
+    runs += 1
     run.catch(() => {
       if (compiled === run) compiled = null
     })

@@ -16,6 +16,7 @@
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import type { Network } from '../constants'
 import { QUORUM_BUDGET_MS, ensureSdk, evoSdkService } from '../sdk/service'
+import { wasmDownloadInFlight } from '../sdk/wasm-fetch'
 import { StepTimeoutError, withTimeout } from '../timeout'
 import { errorMessage } from '../utils'
 
@@ -64,16 +65,29 @@ export const PHASE_TEXT: Readonly<Record<ConnectPhase, string>> = {
 
 let loaded = false
 
-/** Load the evo-sdk chunk and init its WASM, within {@link LIBRARY_LOAD_MS}. */
+/**
+ * Load the evo-sdk chunk and init its WASM, within {@link LIBRARY_LOAD_MS}.
+ *
+ * A call that finds the page's own download already running joins it. That download may have been
+ * retrying (with backoff) while the network was down; if its last attempt fails just as the network
+ * comes back, the reader's "Try again" would get that old failure and nothing would download again.
+ * So a failure of a download that started before this call is retried once, with a fresh one.
+ */
 export async function loadSdkLibrary(onPhase?: (p: ConnectPhase) => void): Promise<void> {
   if (loaded) return
   onPhase?.('downloading')
-  try {
-    await withTimeout(
+  const attempt = (): Promise<unknown> =>
+    withTimeout(
       import('@dashevo/evo-sdk').then((evo) => evo.EvoSDK.getLatestVersionNumber()),
       LIBRARY_LOAD_MS,
       PHASE_TEXT.downloading,
     )
+  const joined = wasmDownloadInFlight()
+  try {
+    await attempt().catch((e: unknown) => {
+      if (joined === 0 || e instanceof StepTimeoutError) throw e
+      return attempt()
+    })
     loaded = true
   } catch (e) {
     // A chunk-load error reads "Loading chunk 7138 failed. (error: …/evo-sdk.….js)".
