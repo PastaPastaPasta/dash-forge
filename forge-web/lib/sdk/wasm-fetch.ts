@@ -202,6 +202,8 @@ export function onWasmProgress(listener: (p: DownloadProgress) => void): () => v
 let compiled: Promise<WebAssembly.Module> | null = null
 /** A counter bumped for each download {@link compileWasm} starts. */
 let runs = 0
+/** The download {@link compileWasm} last started is still running. */
+let running = false
 
 /**
  * Which download a call to {@link compileWasm} now would join: the one in flight (its number), or
@@ -210,7 +212,7 @@ let runs = 0
  * failure from one of its own and start a fresh download ({@link loadSdkLibrary}).
  */
 export function wasmDownloadInFlight(): number {
-  return compiled === null ? 0 : runs
+  return running ? runs : 0
 }
 
 /**
@@ -230,6 +232,11 @@ export function compileWasm(): Promise<WebAssembly.Module> {
     })
     compiled = run
     runs += 1
+    running = true
+    const settled = (): void => {
+      if (compiled === run) running = false
+    }
+    run.then(settled, settled)
     run.catch(() => {
       if (compiled === run) compiled = null
     })

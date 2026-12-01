@@ -78,11 +78,12 @@ export async function loadSdkLibrary(onPhase?: (p: ConnectPhase) => void): Promi
   onPhase?.('downloading')
   const attempt = (): Promise<unknown> => import('@dashevo/evo-sdk').then((evo) => evo.EvoSDK.getLatestVersionNumber())
   const joined = wasmDownloadInFlight()
+  const deadline = Date.now() + LIBRARY_LOAD_MS
   try {
-    // Both tries share the one deadline.
+    // Both tries share the one deadline; none starts after it.
     await withTimeout(
       attempt().catch((e: unknown) => {
-        if (joined === 0) throw e
+        if (joined === 0 || Date.now() >= deadline) throw e
         return attempt()
       }),
       LIBRARY_LOAD_MS,
