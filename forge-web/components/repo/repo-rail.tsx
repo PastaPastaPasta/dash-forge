@@ -149,8 +149,10 @@ function About({ home, addr, selected }: { home: RepoHome; addr: RepoAddress; se
 }
 
 /**
- * The About card's release count and repo size ({@link readAboutTotals}: two proved sums), read
- * once the card's rows are in view (S-1) and each kept for a minute, as the releases list is. Null
+ * The About card's release count and repo size ({@link readAboutTotals}: two proved sums), each
+ * kept for a minute, as the releases list is. A public repo's were started as it resolved
+ * (`useRepoHome`'s `totals`): this joins them; otherwise they are read once the card's rows are
+ * in view. Null
  * while reading; a failed read shows as a failed row, never as a zero, and is not kept.
  */
 function useAboutTotals(repo: RepoRef, wanted: boolean): AboutTotals | null {

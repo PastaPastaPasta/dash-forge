@@ -120,14 +120,20 @@ const OWN_MOVE_ATTEMPTS = 8
  *  - `browse`: a public repo's browse context (L-15): a code page needs both, and one after the
  *    other was the cold home's longest chain. The session browse cache keeps it for the page's
  *    reader. A private repo's needs its session.
- *  - `totals`: the rail's release count and repo size (`readAboutTotals`, two proved sums,
- *    session-cached), which the rail used to start only once the home had rendered it.
+ *  - `totals`: a public repo's rail release count and repo size (`readAboutTotals`, two proved
+ *    sums, session-cached), which the rail used to start only once the home had rendered it and
+ *    its rows scrolled into view: now on every page with a rail, scrolled to or not.
  */
 export function onFound(sdk: EvoSDK, network: Network, browse: boolean, totals: boolean): ((repo: RepoRef) => void) | undefined {
   if (!browse && !totals) return undefined
   return (repo) => {
     if (browse && repo.visibility !== 'private') loadBrowseContextCached(sdk, repo).catch(() => undefined)
-    if (totals) import('@/lib/view/repo-facts').then((m) => m.readAboutTotals(sdk, repo, network)).catch(() => undefined)
+    // A public repo's only: a member's are read under their session (other cache keys), and a
+    // private repo's card shows only to members. Not while this tab waits to see its own push:
+    // the home re-reads until it does, and an early size would be the one before the push.
+    if (totals && repo.visibility === 'public' && !awaitingOwnRefMoves()) {
+      import('@/lib/view/repo-facts').then((m) => m.readAboutTotals(sdk, repo, network)).catch(() => undefined)
+    }
   }
 }
 

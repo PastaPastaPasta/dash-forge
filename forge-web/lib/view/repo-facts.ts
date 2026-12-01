@@ -304,8 +304,9 @@ const TOTALS_TTL_MS = 60_000
 const GIT_PACK_BYTES = 'gitPackBytes:'
 
 /**
- * The About card's release count and repo size: two proved sums, sent together once the card is
- * in view (S-1), whatever the repo's size. Unlike the facts above they are Platform reads of the
+ * The About card's release count and repo size: two proved sums, sent together as a public repo
+ * resolves on a page with a rail (`hooks/use-repo.ts`), else once the card is in view, whatever
+ * the repo's size. Unlike the facts above they are Platform reads of the
  * repo, not of a tip, so the rail reads them itself. Neither fits the chrome's composite, which
  * already carries the protocol's 10 sub-queries and takes documents and counts only.
  *
