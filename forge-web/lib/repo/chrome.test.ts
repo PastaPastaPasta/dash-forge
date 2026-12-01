@@ -20,7 +20,7 @@ import { base64ToHex, bytesToBase64, hexToBase64, type DocumentQuery } from '../
 import { CHROME_KEYSET_SPLITS } from './refs'
 import { loadRepoHome } from '../view/repo-view'
 import { cachedDpnsName, clearDpnsCache } from '../view/dpns'
-import { chromeFallbacks, readRepoChrome, readTimelineSlices, repoTimelines, resetRepoTimelines, staleRepoTimelines, timelineSlices, TIMELINE_SLICES } from './chrome'
+import { chromeFallbacks, readRepoChrome, readRepoChromeById, readTimelineSlices, repoTimelines, resetRepoTimelines, staleRepoTimelines, timelineSlices, TIMELINE_SLICES } from './chrome'
 import { baseRefReaders } from './issues'
 import { invalidateMembers, readMembershipsCached } from './members'
 import { noteTargetCreated } from './social'
@@ -733,5 +733,43 @@ describe('a long pack list is read on as time slices side by side, not page afte
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('a pinned repo read by id', () => {
+  it('one composite by $id; kept in the store under the link\'s name, so a code page reads nothing', async () => {
+    const fake = fakeSdk(fixture(3))
+    const chrome = await readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'demo', 'devnet')
+    expect(chrome?.repo.repoId).toBe(REPO)
+    expect(chrome?.starCount).toBe(2)
+    await chrome!.read!.all()
+    expect(fake.calls).toEqual(['composite:repo'])
+    expect(await repoTimelines(fake.sdk, REF, { network: 'devnet' })).not.toBeNull()
+    expect(fake.calls).toEqual(['composite:repo'])
+  })
+
+  it('a pinned read and a read of the same name at once share one composite, either way round', async () => {
+    const fake = fakeSdk(fixture(3))
+    const [a, b] = await Promise.all([readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'demo', 'devnet'), readRepoChrome(fake.sdk, FORGE, OWNER, 'demo', 'devnet')])
+    expect(a?.repo.repoId).toBe(REPO)
+    expect(b?.repo.repoId).toBe(REPO)
+    resetRepoTimelines()
+    const [c, d] = await Promise.all([readRepoChrome(fake.sdk, FORGE, OWNER, 'demo', 'devnet'), readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'demo', 'devnet')])
+    expect(c?.repo.repoId).toBe(REPO)
+    expect(d?.repo.repoId).toBe(REPO)
+    expect(fake.calls).toEqual(['composite:repo', 'composite:repo'])
+  })
+
+  it('a link under an old name finds the repo as it is called now, and is not kept under the old name', async () => {
+    const fake = fakeSdk(fixture(3))
+    const chrome = await readRepoChromeById(fake.sdk, FORGE, OWNER, REPO, 'old-name', 'devnet')
+    expect(chrome?.repo.name).toBe('demo')
+    expect(await repoTimelines(fake.sdk, { ...REF, name: 'old-name' }, { network: 'devnet' })).toBeNull()
+  })
+
+  it("another owner's repo id, or an unknown one, is no repo", async () => {
+    const fake = fakeSdk(fixture(3))
+    expect(await readRepoChromeById(fake.sdk, FORGE, 'SomeoneElse1111111111111111111111111111111', REPO, 'demo', 'devnet')).toBeNull()
+    expect(await readRepoChromeById(fake.sdk, FORGE, OWNER, 'Unknown111111111111111111111111111111111111', 'demo', 'devnet')).toBeNull()
   })
 })
