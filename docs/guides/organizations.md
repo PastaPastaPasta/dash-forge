@@ -52,7 +52,7 @@ dg org connect t_0123456789abcdef
 
 dg reads the key ceremony from the group's relay (`--relay`, default `https://multisig.dashhq.org`), checks it, and finds the organization's identity on the network. It then links your Forge identity to your member key on Platform and stores your share of the signing key there, sealed so that only your recovery phrase opens it. From then on dg needs only the phrase and Platform. It remembers the organization in `orgs.json` next to dg's `config.toml` (the identity id, the group id, the relay, your public key, the name, the threshold and the members) and keeps the ceremony's public messages in `org-ceremonies/`. Organizations your memberships name that gave no record (connect again, not readable, group elsewhere) are noted in `org-misses.json` so routine commands don't look them up each time. Nothing secret is stored on this computer. After upgrading from a dg that kept requests on the relay, connect each organization once more.
 
-Your recovery phrase is read from `--phrase-file <file>`, else `DG_ORG_PHRASE`, else a hidden prompt. A passphrase comes from `--passphrase-file`, `DG_ORG_PASSPHRASE`, or the prompt. dg never writes either to disk.
+Your organization key (the words Forge shows under **Back up your organization key**, or your multisig.dashhq.org recovery phrase) is read from `--phrase-file <file>`, else `DG_ORG_PHRASE`, else a hidden prompt. A passphrase comes from `--passphrase-file`, `DG_ORG_PASSPHRASE`, or the prompt. dg never writes either to disk.
 
 `dg org list` shows the organizations connected on this computer. On another computer, signing in with the same Forge identity is enough: `dg org list`, `dg org requests` and `dg auth status` find your organizations on Platform (signing still asks for the phrase). An organization whose current key no longer includes yours is listed with "connect again"; an organization that gave no record is looked up again after an hour (a failed read after five minutes), or now with `dg org list --refresh`. Before an organization publishes its roster, a fresh computer finds it through the default relay only: for a group on another relay, run `dg org connect <group id> --relay <url>` once. With a passphrase-protected `--identity` file, reads can't tell whose it is, so they show only organizations connected on this computer; commands that sign (`dg org sign`, `dg ci runner add`, `dg collab add`, …) open the key and find them.
 
@@ -68,6 +68,7 @@ This makes a request, signs it with your share, and prints what to send the othe
 Request 3f2a9c1e0b7d4a55-e40009bfc871bc5c: Create acme/widgets
 1 of 2 collected. Send this to your co-signers:
   dg org sign 3f2a9c1e0b7d4a55-e40009bfc871bc5c
+  or on the web: https://testnet-forge.dashhq.org/org/?id=<organization id>&request=3f2a9c1e0b7d4a55-e40009bfc871bc5c
 ```
 
 A request id names the member who made it. The first part alone also works while no one else used it. Each message is a small Platform write by your identity (about 0.001 DASH for a request, 0.0003 DASH for a signature); the organization pays only for its own writes when a request finishes.
