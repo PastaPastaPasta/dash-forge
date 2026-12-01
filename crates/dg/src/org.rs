@@ -39,8 +39,85 @@ pub struct PhraseArgs {
     pub passphrase_file: Option<PathBuf>,
 }
 
+mod grow;
+
+/// `dg org key …`.
+#[derive(Debug, Subcommand)]
+pub enum KeyCommand {
+    /// Show your organization key (the member phrase every organization of yours uses), to back
+    /// it up. With it, multisig.dashhq.org recovers your shares.
+    Backup {
+        /// Print it even when stdout is not a terminal.
+        #[arg(long)]
+        reveal: bool,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 pub enum OrgCommand {
+    /// Create an organization with you as its only signer (1 of 1). Grow it later with
+    /// `dg org add`.
+    ///
+    /// Funding is one deposit (on testnet, from the faucet). The organization's keys come from
+    /// your organization key, kept in your synced settings.
+    Create {
+        /// The organization's name.
+        name: String,
+        /// How much to deposit, in DASH (becomes the organization's credits).
+        #[arg(long, default_value_t = 0.05, value_name = "DASH")]
+        amount: f64,
+        #[command(flatten)]
+        phrase: PhraseArgs,
+    },
+    /// Add a signer to an organization. It joins with `dg org join`; then the members' keys
+    /// change and the organization stays the same.
+    Add {
+        /// The organization (its identity id or name).
+        org: String,
+        /// The new signer: a Forge name or identity id.
+        member: String,
+        /// Signatures needed afterwards (default: as now).
+        #[arg(long, value_name = "N")]
+        threshold: Option<usize>,
+        /// Start over when a change is under way (one a member never joined, say); it is set aside.
+        #[arg(long)]
+        replace: bool,
+        #[command(flatten)]
+        phrase: PhraseArgs,
+    },
+    /// Change how many signatures an organization needs.
+    Threshold {
+        /// The organization (its identity id or name).
+        org: String,
+        /// Signatures needed.
+        n: usize,
+        /// Start over when a change is under way; it is set aside.
+        #[arg(long)]
+        replace: bool,
+        #[command(flatten)]
+        phrase: PhraseArgs,
+    },
+    /// Join an organization a member added you to.
+    Join {
+        /// The organization's identity id (or name, once known here).
+        org: String,
+        /// The change that adds you (default: the one under way that names you).
+        change: Option<String>,
+        #[command(flatten)]
+        phrase: PhraseArgs,
+    },
+    /// Pick up an organization's creation or change of signers where it stopped.
+    Continue {
+        /// The organization (its identity id or name).
+        org: String,
+        #[command(flatten)]
+        phrase: PhraseArgs,
+    },
+    /// Your organization key.
+    Key {
+        #[command(subcommand)]
+        cmd: KeyCommand,
+    },
     /// Connect an organization you are a member of, from its group invite.
     ///
     /// The group id (or invite link) comes from multisig.dashhq.org. dg reads the group's
@@ -125,6 +202,43 @@ pub enum OrgCommand {
 pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
     require_enabled(ctx)?;
     match cmd {
+        OrgCommand::Create {
+            name,
+            amount,
+            phrase,
+        } => Box::pin(grow::create(ctx, name, *amount, phrase)).await,
+        OrgCommand::Add {
+            org,
+            member,
+            threshold,
+            replace,
+            phrase,
+        } => {
+            Box::pin(grow::change(
+                ctx,
+                org,
+                Some(member),
+                *threshold,
+                *replace,
+                phrase,
+            ))
+            .await
+        }
+        OrgCommand::Threshold {
+            org,
+            n,
+            replace,
+            phrase,
+        } => Box::pin(grow::change(ctx, org, None, Some(*n), *replace, phrase)).await,
+        OrgCommand::Join {
+            org,
+            change,
+            phrase,
+        } => Box::pin(grow::join(ctx, org, change.as_deref(), phrase)).await,
+        OrgCommand::Continue { org, phrase } => Box::pin(grow::resume(ctx, org, phrase)).await,
+        OrgCommand::Key {
+            cmd: KeyCommand::Backup { reveal },
+        } => grow::key_backup(ctx, *reveal).await,
         OrgCommand::Connect {
             group,
             relay,
@@ -148,7 +262,7 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
         }
         OrgCommand::Requests { org } => requests(ctx, org.as_deref()).await,
         OrgCommand::Show { request } => show(ctx, request).await,
-        OrgCommand::Sign { request, phrase } => sign(ctx, request, phrase).await,
+        OrgCommand::Sign { request, phrase } => Box::pin(sign(ctx, request, phrase)).await,
         OrgCommand::Decline {
             request,
             reason,
@@ -418,9 +532,10 @@ fn note_miss(
 }
 
 /// The relay a record on this computer names for `org_id` (any identity's), else the default.
+/// A record made in Forge names none.
 fn relay_for(all: &[OrgRecord], network: &str, org_id: &str) -> String {
     all.iter()
-        .find(|r| r.network == network && r.org_id == org_id)
+        .find(|r| r.network == network && r.org_id == org_id && !r.relay.is_empty())
         .map_or_else(|| core_org::DEFAULT_RELAY.to_string(), |r| r.relay.clone())
 }
 
@@ -654,7 +769,18 @@ fn unlock(ctx: &Ctx, args: &PhraseArgs) -> Result<(Seed, MemberKeys)> {
 }
 
 /// The member keys `record` was connected with, or why this phrase is someone else's.
-fn unlock_for(ctx: &Ctx, args: &PhraseArgs, record: &OrgRecord) -> Result<(Seed, MemberKeys)> {
+/// The synced member phrase (§12.2) is used when it is `record`'s and no phrase was typed.
+async fn unlock_for(
+    ctx: &Ctx,
+    client: &PlatformClient,
+    args: &PhraseArgs,
+    record: &OrgRecord,
+) -> Result<(Seed, MemberKeys)> {
+    if let Some((seed, keys)) = grow::synced_keys(ctx, client, args).await {
+        if keys.auth_pub == record.auth_pub {
+            return Ok((seed, keys));
+        }
+    }
     let (seed, keys) = unlock(ctx, args)?;
     if keys.auth_pub != record.auth_pub {
         return Err(UserError::new(
@@ -736,6 +862,14 @@ async fn connect(ctx: &Ctx, group: &str, relay: Option<&str>, phrase: &PhraseArg
     Ok(())
 }
 
+const NO_ORGS: [&str; 2] = [
+    "No organizations yet. `dg org create <name>` makes one.",
+    "Already have a multisig group? `dg org connect <group id>` connects it.",
+];
+
+/// `dg org show`'s pointer, printed only while a request is open as `dg org requests` counts them.
+const OPEN_REQUESTS_HINT: &str = "`dg org requests` shows its open requests.";
+
 fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
     ctx.emit(
         json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems }),
@@ -744,7 +878,9 @@ fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
                 println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>` (`dg org list --refresh` looks again)");
             }
             if orgs.is_empty() && stale.is_empty() && problems.is_empty() {
-                println!("No organizations connected. `dg org connect <group id>` connects one.");
+                for l in NO_ORGS {
+                    println!("{l}");
+                }
             }
             for r in orgs {
                 println!(
@@ -873,18 +1009,40 @@ async fn requests(ctx: &Ctx, which: Option<&str>) -> Result<()> {
     }
     let forge = ctx.target.require_v2()?.clone();
     let mut rows = Vec::new();
+    let mut changes: Vec<(String, String, Value)> = Vec::new();
     for record in orgs {
-        let org = load(ctx, &client, record).await?;
+        let mut org = load(ctx, &client, record).await?;
+        let (t, n) = org.quorum();
+        org.record.threshold = t;
+        if let Some(ch) = org.open_changes().first() {
+            let text = format!(
+                "{} ({t} of {n}): change to {} of {} under way; `dg org continue \"{}\"` picks it up",
+                line(&org.record.label),
+                ch.body.threshold,
+                ch.body.members.len(),
+                line(&org.record.label)
+            );
+            let value = json!({ "orgId": org.record.org_id, "change": ch.body.change, "threshold": ch.body.threshold, "members": ch.body.members });
+            changes.push((org.record.org_id.clone(), text, value));
+        }
         for req in org.requests() {
             rows.push(Row::of(&org, Some((&client, &forge)), req).await);
         }
     }
     let open: Vec<&Row> = rows.iter().filter(|r| r.open()).collect();
     ctx.emit(
-        json!({ "requests": rows.iter().map(Row::json).collect::<Vec<_>>() }),
+        json!({
+            "requests": rows.iter().map(Row::json).collect::<Vec<_>>(),
+            "changes": changes.iter().map(|(_, _, v)| v.clone()).collect::<Vec<_>>(),
+        }),
         || {
+            for (_, text, _) in &changes {
+                println!("{text}");
+            }
             if open.is_empty() {
-                println!("No open requests.");
+                if changes.is_empty() {
+                    println!("No open requests.");
+                }
                 return;
             }
             let mut last_org = String::new();
@@ -982,8 +1140,84 @@ async fn find_request(ctx: &Ctx, client: &PlatformClient, id: &str) -> Result<(O
     ))
 }
 
+/// `dg org show <org>`: the organization's signers (N of M, who) and any change under way.
+async fn show_org(ctx: &Ctx, client: &PlatformClient, record: OrgRecord) -> Result<()> {
+    let org = load(ctx, client, record).await?;
+    let (t, n) = org.quorum();
+    let members: Vec<String> = org
+        .ceremony()
+        .map(|c| {
+            c.config
+                .participants
+                .iter()
+                .map(|p| {
+                    let name = if p.name.starts_with("member ") {
+                        org.record.member_name(&p.auth_pub)
+                    } else {
+                        p.name.clone()
+                    };
+                    if p.auth_pub == org.record.auth_pub {
+                        format!("{name} (you)")
+                    } else {
+                        name
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let change = org.open_changes().first().map(|ch| {
+        json!({ "change": ch.body.change, "threshold": ch.body.threshold, "members": ch.body.members })
+    });
+    let mut any_open = false;
+    if !ctx.json && org.open_changes().is_empty() {
+        let forge = ctx.target.require_v2().ok().cloned();
+        for req in org.requests() {
+            if Row::of(&org, forge.as_ref().map(|f| (client, f)), req)
+                .await
+                .open()
+            {
+                any_open = true;
+                break;
+            }
+        }
+    }
+    ctx.emit(
+        json!({
+            "orgId": org.record.org_id,
+            "label": org.record.label,
+            "threshold": t,
+            "size": n,
+            "members": members,
+            "keyId": org.key_id,
+            "openChange": change,
+        }),
+        || {
+            println!(
+                "{} ({t} of {n}): {}",
+                line(&org.record.label),
+                org.record.org_id
+            );
+            println!("Signers: {}", line(&members.join(", ")));
+            if let Some(ch) = org.open_changes().first() {
+                println!(
+                    "A change to {} of {} is under way: `dg org continue \"{}\"` picks it up.",
+                    ch.body.threshold,
+                    ch.body.members.len(),
+                    line(&org.record.label)
+                );
+            } else if any_open {
+                println!("{OPEN_REQUESTS_HINT}");
+            }
+        },
+    );
+    Ok(())
+}
+
 async fn show(ctx: &Ctx, id: &str) -> Result<()> {
     let client = ctx.connect().await?;
+    if let Some(record) = pick(&known(ctx, &client).await, id).cloned() {
+        return show_org(ctx, &client, record).await;
+    }
     let (mut org, req) = find_request(ctx, &client, id).await?;
     org.bind(&client).await?;
     let forge = ctx.target.require_v2()?.clone();
@@ -1052,8 +1286,19 @@ async fn show(ctx: &Ctx, id: &str) -> Result<()> {
 async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
     ctx.know_identity()?;
-    let (mut org, req) = find_request(ctx, &client, id).await?;
-    let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let (mut org, req) = match find_request(ctx, &client, id).await {
+        Ok(found) => found,
+        Err(e) => {
+            // a key change is a change's request (§12.4): signed through its change
+            for record in known(ctx, &client).await {
+                if Box::pin(grow::sign_key_change(ctx, &record.org_id, id, phrase)).await? {
+                    return Ok(());
+                }
+            }
+            return Err(e);
+        }
+    };
+    let (seed, keys) = unlock_for(ctx, &client, phrase, &org.record).await?;
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
     let forge = ctx.target.require_v2()?.clone();
@@ -1109,7 +1354,7 @@ async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Resu
     let client = ctx.connect().await?;
     ctx.know_identity()?;
     let (mut org, req) = find_request(ctx, &client, id).await?;
-    let (seed, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let (seed, keys) = unlock_for(ctx, &client, phrase, &org.record).await?;
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
     let posted = org
@@ -1126,7 +1371,7 @@ async fn finish(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
     ctx.know_identity()?;
     let (mut org, req) = find_request(ctx, &client, id).await?;
-    let (_, keys) = unlock_for(ctx, phrase, &org.record)?;
+    let (_, keys) = unlock_for(ctx, &client, phrase, &org.record).await?;
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
     let forge = ctx.target.require_v2()?.clone();
@@ -1183,7 +1428,7 @@ async fn migrate(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     let client = ctx.connect().await?;
     ctx.know_identity()?;
     let record = connected_named(ctx, &client, which).await?;
-    let (seed, keys) = unlock_for(ctx, phrase, &record)?;
+    let (seed, keys) = unlock_for(ctx, &client, phrase, &record).await?;
     let mut org = load(ctx, &client, record).await?;
     let relay = core_org::Relay::new(&org.record.relay)?;
     let room = relay.messages(&org.record.room).await?;
@@ -1327,6 +1572,7 @@ pub enum Action<'a> {
 
 /// Build `action` as the organization `record`'s writes and post them as a request signed with
 /// this member's share. `label` names what it acts on; `extra` is merged into the JSON result.
+#[allow(clippy::too_many_lines)] // one arm per owner action
 pub async fn request_action(
     ctx: &Ctx,
     client: &PlatformClient,
@@ -1337,7 +1583,7 @@ pub async fn request_action(
     mut extra: Value,
 ) -> Result<()> {
     use core_org::actions;
-    let (seed, keys) = unlock_for(ctx, phrase, &record)?;
+    let (seed, keys) = unlock_for(ctx, client, phrase, &record).await?;
     let mut org = load(ctx, client, record).await?;
     let identity = org.bind(client).await?;
     let member = Member::of(ctx, client).await?;
@@ -1411,8 +1657,107 @@ pub async fn request_action(
                 .into(),
         );
     }
+    if org.quorum().0 == 1 {
+        let creator = matches!(action_kind, Kind::Other)
+            .then(|| {
+                extra
+                    .get("repoId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .flatten();
+        return act_alone(
+            ctx,
+            client,
+            &mut org,
+            &member,
+            (&seed, &keys),
+            (&owner, &mut nonces),
+            planned,
+            creator,
+            extra,
+        )
+        .await;
+    }
     let engine = member.engine(client)?;
     post_request(ctx, client, &engine, &mut org, &seed, &keys, planned, extra).await
+}
+
+/// A 1-of-1 organization's owner action (§12.5 "1 of 1 actions"): signed and broadcast at once,
+/// no request. A new repository (`new_repo`) also gives its creator Maintain access: their
+/// `consent`, then the organization's `maintainer` grant, so they push with their own identity.
+#[allow(clippy::too_many_arguments)]
+async fn act_alone(
+    ctx: &Ctx,
+    client: &PlatformClient,
+    org: &mut Org,
+    member: &Member,
+    (seed, keys): (&Seed, &MemberKeys),
+    (owner, nonces): (
+        &core_org::actions::Owner<'_>,
+        &mut core_org::actions::Nonces<'_>,
+    ),
+    planned: core_org::actions::Planned,
+    new_repo: Option<String>,
+    mut extra: Value,
+) -> Result<()> {
+    use forge_core::org::grow_session::sign_and_broadcast;
+    if !ctx.json {
+        eprintln!("This makes {} (1 of 1):", line(&org.record.label));
+        for (i, d) in org
+            .describe_writes(client, &planned.writes)
+            .await
+            .iter()
+            .enumerate()
+        {
+            eprintln!("  {}. {}", i + 1, line(d));
+        }
+    }
+    ctx.confirm_or_cancel(&format!(
+        "{}? You are its only signer, so it happens now; the organization pays.",
+        line(&planned.title)
+    ))?;
+    let shares = org.my_share(seed, keys)?;
+    let share = *shares.get(&org.slot).ok_or_else(|| {
+        anyhow::anyhow!("your share of {}'s key is missing", line(&org.record.label))
+    })?;
+    for w in &planned.writes {
+        sign_and_broadcast(client, w, &share).await?;
+    }
+    let mut maintainer = false;
+    if let Some(repo_id) = new_repo {
+        let mut handle = None;
+        for _ in 0..10 {
+            if let Ok(h) = forge_core::resolve::resolve_id(client, &repo_id).await {
+                handle = Some(h);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        let handle =
+            handle.ok_or_else(|| anyhow::anyhow!("the new repository is not readable yet"))?;
+        let me = member.identity.id();
+        forge_core::members::ConsentService::new(client, &member.identity, &member.bridge)
+            .accept(&handle)
+            .await?;
+        let name = core_org::session::first_name(client, &me).await;
+        let grant =
+            core_org::actions::grant(owner, nonces, &handle, &me, &name, Role::Maintainer).await?;
+        for w in &grant.writes {
+            sign_and_broadcast(client, w, &share).await?;
+        }
+        maintainer = true;
+    }
+    extra["status"] = json!("done");
+    extra["org"] = json!(org.record.label);
+    extra["maintainer"] = json!(maintainer);
+    ctx.emit(extra, || {
+        println!("Done: {}.", line(&planned.title));
+        if maintainer {
+            println!("You maintain it, so you push with your own identity.");
+        }
+    });
+    Ok(())
 }
 
 /// The organization `which` (its identity id or name), connected here or found through the
@@ -1691,6 +2036,12 @@ mod tests {
     }
 
     #[test]
+    fn no_organizations_points_to_create_first_then_connect() {
+        assert!(NO_ORGS[0].contains("`dg org create <name>`"));
+        assert!(NO_ORGS[1].contains("`dg org connect <group id>`"));
+    }
+
+    #[test]
     fn everyone_who_declined_is_on_one_line() {
         assert_eq!(declined_line(&[]), None);
         let declined = [
@@ -1935,6 +2286,13 @@ mod tests {
             vec!["t_ffffffffffffffffffffffffffffffff"],
             "a found record and the expired failure leave the misses"
         );
+    }
+
+    #[test]
+    fn an_organization_made_in_forge_names_no_relay_to_look_in() {
+        let mut forge = record("testnet", "A", "acme");
+        forge.relay = String::new();
+        assert_eq!(relay_for(&[forge], "testnet", "A"), core_org::DEFAULT_RELAY);
     }
 
     #[test]

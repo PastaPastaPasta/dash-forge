@@ -274,6 +274,12 @@ pub fn context_for(cmd: &Command) -> (Option<&'static str>, Option<&str>) {
         Command::Collab(C::Accept { repo, .. }) => ("membership not accepted", Some(repo)),
         Command::Org(o) => (
             match o {
+                crate::org::OrgCommand::Create { .. } => "organization not created yet",
+                crate::org::OrgCommand::Add { .. }
+                | crate::org::OrgCommand::Threshold { .. }
+                | crate::org::OrgCommand::Continue { .. } => "signers not changed yet",
+                crate::org::OrgCommand::Join { .. } => "not joined yet",
+                crate::org::OrgCommand::Key { .. } => "organization key not shown",
                 crate::org::OrgCommand::Connect { .. } => "organization not connected",
                 crate::org::OrgCommand::List { .. } => "could not list organizations",
                 crate::org::OrgCommand::Requests { .. } => "could not read the requests",

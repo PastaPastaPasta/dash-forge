@@ -107,7 +107,7 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     await expect(card.getByText(`Refs, issues and members were proven against Dash ${NETWORK_KEY}.`)).toBeVisible()
     // The network records a DAPI list, so a second key source is asked and must agree.
     await expect(card.getByText(new RegExp(`quorums\\.${QUORUM_LABEL}\\.networks\\.dash\\.org and .*\\(a DAPI node\\); both agreed on every one of the \\d+ quorums used`))).toBeVisible()
-    await expect(card.getByText(/fetched the key list again to compare/)).toBeVisible()
+    await expect(card.getByText(/compared the key list the SDK fetched on this page/)).toBeVisible()
     await expect(card.getByText(/^`?main`? =|main =/).first()).toBeVisible()
     await expect(card.getByText(/checked against Platform proofs/)).toBeVisible()
     await expect(card.getByText(/of [\d,]+ objects? read this session matched their git hash/)).toBeVisible({ timeout: 45_000 })
@@ -213,9 +213,11 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     expect(lines).toEqual([
       `git remote add origin dash://${MAINTAINER}/forge-v2-empty`,
       SET_NETWORK,
+      'git branch -m main',
       'git push -u origin main',
       `dg repo clone ${MAINTAINER}/forge-v2-empty ${DG_NETWORK} && cd forge-v2-empty`,
       "echo '# forge-v2-empty' > README.md && git add README.md && git commit -m 'First commit' && git push -u origin HEAD:main",
+      'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',
       // Released DashPay can't sign in on testnet, so its sign-in command takes the 12 words.
       `dg auth login ${ON_TESTNET ? '--mnemonic ' : ''}${DG_NETWORK}`,
     ])
@@ -225,7 +227,7 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     // from the cost module (re-measured on bonsia, QW-080), never a literal.
     await expect(empty.getByText(/0\.0003 DASH/)).toHaveCount(0)
     await expect(empty.getByText(`a small push ≈ ${dashRange(PUSH_COST_DASH.platform)} DASH`)).toBeVisible()
-    await expect(empty.getByRole('link', { name: 'Install →' })).toBeVisible()
+    await expect(empty.getByRole('link', { name: 'Other systems →' })).toBeVisible()
     // The "No storage configured" note (and its per-MiB rate) is for whoever pushes here, not a signed-out visitor.
     await expect(empty.getByText(`~${PUSH_COST_DASH.perMib} DASH/MiB`)).toHaveCount(0)
     await expect(empty.getByRole('link', { name: 'Configure storage →' })).toHaveCount(0)

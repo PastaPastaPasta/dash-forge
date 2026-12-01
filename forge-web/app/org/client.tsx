@@ -3,9 +3,13 @@
 import Link from 'next/link'
 import { useSyncExternalStore } from 'react'
 
-import { ConnectFlow, NewOrganizationSteps } from '@/components/org/connect-flow'
+import { ConnectFlow } from '@/components/org/connect-flow'
+import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, memberIdentity } from '@/components/org/grow'
 import { CopyRequestLink, RequestCard } from '@/components/org/request-card'
-import { OwnerChip } from '@/components/org/owner-chip'
+import { OwnerChip, useOwnerKind } from '@/components/org/owner-chip'
+import { SignInButton } from '@/components/sign-in-button'
+import { useAuth } from '@/contexts/auth-context'
+import { useDpnsName } from '@/hooks/use-dpns-name'
 import { OrgProfileEditor } from '@/components/org/org-profile-editor'
 import { PublishOrg } from '@/components/org/publish-org'
 import { RepoCard } from '@/components/repo-card'
@@ -13,13 +17,18 @@ import { ErrorState, LoadingBlock } from '@/components/ui/states'
 import { useAsync } from '@/hooks/use-async'
 import { ORGS_ON, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
 import { useParam } from '@/hooks/use-query-param'
+import { useForgeOrg } from '@/hooks/use-forge-org'
+import { Button } from '@/components/ui/button'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK } from '@/lib/constants'
 import { findRequest, waitingForViewer } from '@/lib/org/requests'
-import type { RequestView } from '@/lib/org/service'
+import { isForgeRoom, type RequestView } from '@/lib/org/service'
+import { useRouter } from 'next/navigation'
+import { useState } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { orgNetworkName } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
+import { shortIdentity } from '@/lib/view/format'
 
 export const NOT_ON_MAINNET = 'Organizations are not available on mainnet yet.'
 
@@ -31,23 +40,85 @@ export function OrgClient(): JSX.Element {
 function OrgRoute(): JSX.Element {
   const id = useParam('id')
   const invite = useParam('invite')
+  const join = useParam('join')
+  const from = useParam('from')
+  if (id !== '' && join !== '') return <JoinPage orgId={id} change={join} from={from} />
   return id === '' ? <OrgHub invite={invite} /> : <OrgPage orgId={id} />
 }
 
 function OrgHub({ invite }: { invite: string }): JSX.Element {
+  const { identity, locked, resuming } = useAuth()
   const records = useOrgRecords()
+  const router = useRouter()
+  const list =
+    records.length > 0 ? (
+      <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="org-list">
+        {records.map((r) => (
+          <OrgRow key={r.orgId} record={r} />
+        ))}
+      </ul>
+    ) : null
+  if (identity === null) {
+    const what = invite !== '' ? 'connect the organization you were invited to' : locked ? 'make an organization' : 'make an organization or open yours'
+    return (
+      <div className="mx-auto max-w-3xl space-y-4">
+        <h1 className="text-xl">Organizations</h1>
+        {locked ? list : null}
+        {resuming ? null : (
+          <div className="space-y-3" data-testid="org-signed-out">
+            <p className="text-dense">
+              {locked ? 'Unlock' : 'Sign in'} to {what}.
+            </p>
+            <SignInButton />
+          </div>
+        )}
+      </div>
+    )
+  }
+  const create = <NewOrganization onDone={(orgId) => router.push(`/org/?id=${encodeURIComponent(orgId)}`)} />
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-xl">Organizations</h1>
-      {records.length > 0 ? (
-        <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="org-list">
-          {records.map((r) => (
-            <OrgRow key={r.orgId} record={r} />
-          ))}
-        </ul>
+      {list}
+      {records.length === 0 || invite !== '' ? (
+        create
+      ) : (
+        <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-new-more">
+          <summary className="cursor-pointer text-prose">New organization</summary>
+          <div className="mt-3">{create}</div>
+        </details>
+      )}
+      <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" open={invite !== ''} data-testid="org-connect-more">
+        <summary className="cursor-pointer text-prose">Already have a multisig group?</summary>
+        <div className="mt-3">
+          <ConnectFlow initial={invite} />
+        </div>
+      </details>
+    </div>
+  )
+}
+
+/** The invitee's page (§12.7): Join, then the ceremony and signing run by themselves while it is open. */
+function JoinPage({ orgId, change, from }: { orgId: string; change: string; from: string }): JSX.Element {
+  const forge = useForgeOrg(orgId, orgId, { seeds: from ? [from] : [] })
+  const read = forge.read
+  const view = forge.changes.find((c) => c.change.id === change) ?? null
+  const label = view?.change.body.label ?? 'the organization'
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <h1 className="flex flex-wrap items-center gap-2 text-xl">
+        {label} <OwnerChip ownerId={orgId} />
+      </h1>
+      {read === null && forge.error === null ? <LoadingBlock label="Reading the invitation" /> : null}
+      {forge.error !== null && read === null ? <ErrorState message={forge.error} onRetry={forge.reload} /> : null}
+      {read !== null && view === null ? <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="org-join-missing">This invitation isn&apos;t there, or it is no longer valid. Ask for a new link.</p> : null}
+      {read !== null && view !== null ? <JoinCard read={read} change={change} label={label} /> : null}
+      {read !== null && view !== null ? <KeyChangeCard view={view} read={read} /> : null}
+      {view?.stage === 'done' ? (
+        <Link href={`/org/?id=${encodeURIComponent(orgId)}`} className="text-dense font-medium text-forge-700 underline dark:text-forge-400" data-testid="org-join-done">
+          Open {label}
+        </Link>
       ) : null}
-      <ConnectFlow initial={invite} />
-      <NewOrganizationSteps />
     </div>
   )
 }
@@ -87,19 +158,9 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   const { view, error, reload } = useOrgView(orgId)
   const dismissed = useDismissed(orgId)
 
-  if (record === null) {
-    return (
-      <div className="mx-auto max-w-3xl space-y-4">
-        <h1 className="flex flex-wrap items-center gap-2 text-xl">
-          Organization <OwnerChip ownerId={orgId} />
-        </h1>
-        <p className="text-dense text-anvil-600 dark:text-anvil-300">If you are one of its members, connect it here to see and sign its requests.</p>
-        <ConnectFlow />
-        <OrgRepos orgId={orgId} />
-      </div>
-    )
-  }
+  if (record === null) return <VisitorOrgPage orgId={orgId} />
 
+  if (isForgeRoom(record)) return <ForgeOrgPage orgId={orgId} record={record} />
   const shownRecord = view?.record ?? record
   const visible = view?.requests.filter((r) => !dismissed.has(r.request.id)) ?? []
   const isOpen = (r: RequestView): boolean => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid'
@@ -180,9 +241,122 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   )
 }
 
-function OrgRepos({ orgId, canCreate = false }: { orgId: string; canCreate?: boolean }): JSX.Element {
+/**
+ * An organization this browser is not a member of: its name, "Organization · N of M" and its
+ * repositories. Only a signed-in member of a multisig-made one has a next step here, collapsed:
+ * connecting it with its group invite.
+ */
+function VisitorOrgPage({ orgId }: { orgId: string }): JSX.Element {
+  const { identity } = useAuth()
+  const owner = useOwnerKind(orgId)
+  const dpns = useDpnsName(orgId)
+  const name = owner.name ?? dpns ?? shortIdentity(orgId)
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <h1 className="flex flex-wrap items-center gap-2 text-xl" data-testid="org-title">
+        {name} <OwnerChip ownerId={orgId} />
+      </h1>
+      {identity !== null && owner.isOrg && owner.forgeMade === false ? (
+        <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-connect-more">
+          <summary className="cursor-pointer text-prose">One of its members? Connect it</summary>
+          <div className="mt-3">
+            <ConnectFlow />
+          </div>
+        </details>
+      ) : null}
+      <OrgRepos orgId={orgId} />
+    </div>
+  )
+}
+
+function useOrgRepos(orgId: string) {
   const { sdk, ready } = useSdk()
-  const repos = useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
+  return useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
+}
+
+/**
+ * An organization made or grown in Forge (§12.7): one primary action (New repository while it has
+ * none, else Add a member), the change in progress, open requests, and the rest collapsed.
+ */
+function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): JSX.Element {
+  const { view, error, reload } = useOrgView(orgId)
+  const forge = useForgeOrg(orgId, record.room, { seeds: record.identityId ? [record.identityId] : [] })
+  const repos = useOrgRepos(orgId)
+  const [adding, setAdding] = useState(false)
+  const read = forge.read
+  const current = read?.current ?? null
+  const label = view?.record.label || record.label
+  const threshold = current?.config.threshold ?? view?.roster.threshold ?? record.threshold
+  const size = current?.config.participants.length ?? view?.roster.members.length ?? record.members.length
+  const active = forge.changes.filter((c) => c.stage !== 'done' && c.stage !== 'stale')
+  const noRepos = repos.data !== null && repos.data.owned.length === 0
+  const open = (view?.requests ?? []).filter((r) => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid')
+  return (
+    <div className="mx-auto max-w-3xl space-y-5">
+      <h1 className="text-xl" data-testid="org-title">
+        {label} · Organization · {threshold} of {size}
+      </h1>
+      {read === null && forge.error === null ? <LoadingBlock label="Reading the organization" /> : null}
+      {forge.error !== null && read === null ? <ErrorState message={forge.error} onRetry={forge.reload} /> : null}
+      {read !== null ? active.map((c) => <KeyChangeCard key={c.change.id} view={c} read={read} />) : null}
+      {read !== null && current !== null && active.length === 0 ? (
+        noRepos ? (
+          <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className="inline-block" data-testid="org-primary-new-repo">
+            <Button variant="primary">New repository</Button>
+          </Link>
+        ) : repos.data !== null ? (
+          adding ? (
+            <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
+              <h2 className="text-prose">Add a member</h2>
+              <div className="mt-3">
+                <AddMember read={read} label={label} onInvited={() => {
+                  setAdding(false)
+                  forge.reload()
+                }} />
+              </div>
+            </section>
+          ) : (
+            <Button variant="primary" onClick={() => setAdding(true)} data-testid="org-primary-add-member">
+              Add a member
+            </Button>
+          )
+        ) : null
+      ) : null}
+      {open.length > 0 && view !== null ? (
+        <section className="space-y-3" aria-label="Open requests">
+          <h2 className="text-prose">Open requests</h2>
+          {open.map((r) => (
+            <RequestCard key={r.request.id} view={view} request={r} />
+          ))}
+        </section>
+      ) : null}
+      {error !== null && view === null && read === null ? <ErrorState message={error} onRetry={reload} /> : null}
+      <OrgRepos orgId={orgId} canCreate={!noRepos} />
+      <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-signers">
+        <summary className="cursor-pointer text-prose">
+          Signers ({size}) · {threshold} of {size} sign
+        </summary>
+        <ul className="mt-2 space-y-1 text-dense">
+          {(current?.config.participants ?? []).map((p) => (
+            <li key={p.authPub}>
+              {p.name || `Signer ${p.index}`}
+              {read && memberIdentity(read, p.authPub) === record.identityId ? <span className="text-anvil-500 dark:text-anvil-400"> (you)</span> : null}
+            </li>
+          ))}
+        </ul>
+        {current ? (
+          <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">
+            Keys {current.config.keys.map((k) => k.keyId).join(', ')} · key set {current.cid.slice(0, 12)}
+          </p>
+        ) : null}
+      </details>
+      <OrgKeyBackup />
+    </div>
+  )
+}
+
+function OrgRepos({ orgId, canCreate = false }: { orgId: string; canCreate?: boolean }): JSX.Element {
+  const repos = useOrgRepos(orgId)
   return (
     <section className="space-y-3" aria-label="Repositories">
       <div className="flex items-center justify-between gap-3">

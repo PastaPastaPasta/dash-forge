@@ -224,24 +224,33 @@ export async function loadRepoHome(
     onStage?.('refs')
     found?.(repo)
   }
-  // A repo addressed by `(owner, name)`: one composite resolves it and reads its chrome.
+  // A repo addressed by `(owner, name)`: one composite resolves it and reads its chrome. A
+  // `?repo=` pin (every in-app link carries one) takes the same read and keeps it only when it
+  // found the pinned repo; otherwise (renamed, or a name the pin does not carry) it is resolved
+  // by id below.
   const forge = NETWORKS[params.network].v2
-  const name = params.repoId ? null : normalizeRepoName(params.name)
+  const name = normalizeRepoName(params.name)
   if (forge !== null && name !== null) {
     onStage?.('owner')
     const ownerId = await resolveOwner(sdk, params.owner)
     if (ownerId === null) return null
     onStage?.('repo')
-    const chrome = await readRepoChrome(sdk, forge, ownerId, name, params.network)
-    if (chrome === null) return null
-    if (isHiddenRepo(chrome.repo.repoId, chrome.repo.ownerId)) return hiddenHome(chrome.repo, chrome.doc)
-    seedFromDomains(params.network, [ownerId], chrome.ownerDomains)
-    if (chrome.read !== null) {
-      onResolved(chrome.repo)
-      const listed = refs === 'default' && !chrome.read.whole ? await listHome(chrome, chrome.read) : null
-      return listed ?? homeFromTimelines(chrome, await chrome.read.all())
+    // A pinned repo is still read by id when the chrome read fails (a refused composite whose
+    // plain fallback could not read the stars, say), as it was before it took this read.
+    const chrome = params.repoId
+      ? await readRepoChrome(sdk, forge, ownerId, name, params.network).catch(() => null)
+      : await readRepoChrome(sdk, forge, ownerId, name, params.network)
+    if (chrome !== null && (!params.repoId || chrome.repo.repoId === params.repoId)) {
+      if (isHiddenRepo(chrome.repo.repoId, chrome.repo.ownerId)) return hiddenHome(chrome.repo, chrome.doc)
+      seedFromDomains(params.network, [ownerId], chrome.ownerDomains)
+      if (chrome.read !== null) {
+        onResolved(chrome.repo)
+        const listed = refs === 'default' && !chrome.read.whole ? await listHome(chrome, chrome.read) : null
+        return listed ?? homeFromTimelines(chrome, await chrome.read.all())
+      }
+      return composeHome(sdk, chrome.repo, chrome.doc, onResolved, chrome.starCount)
     }
-    return composeHome(sdk, chrome.repo, chrome.doc, onResolved, chrome.starCount)
+    if (!params.repoId) return null
   }
   onStage?.('repo')
   const resolved = await resolveAnyRepo(sdk, params)

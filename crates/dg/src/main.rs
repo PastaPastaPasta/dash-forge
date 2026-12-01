@@ -242,8 +242,8 @@ pub enum Command {
     Collab(CollabCommand),
     /// Organizations: repository owners that several people sign for together (N of M).
     ///
-    /// Create the organization in multisig.dashhq.org, then connect it here. Owner actions on
-    /// its repositories become requests its members sign with `dg org sign`.
+    /// `dg org create <name>` makes one with you as its only signer; `dg org add` grows it. Owner
+    /// actions are signed at once while you sign alone, else become requests the members sign.
     #[command(subcommand)]
     Org(org::OrgCommand),
     /// Make members-only posts public: issues, comments and reviews.
@@ -2403,7 +2403,12 @@ pub enum StorageSyncCommand {
         #[arg(long, value_name = "FILE")]
         master: Option<PathBuf>,
     },
-    /// Add your identity's current sync key to this computer, after a move on another device.
+    /// Add your identity's sync key to this computer, after a move on another device; or turn
+    /// sync on.
+    ///
+    /// When your identity has no sync key yet, this turns settings sync on: it adds a sync key
+    /// made from your recovery phrase to your identity (one small fee, signed with your
+    /// recovery phrase) and keeps it on this computer.
     AddKey {
         /// Read the recovery phrase from this identity file instead of asking for it.
         #[arg(long, value_name = "FILE")]

@@ -10,6 +10,9 @@
 //!
 //! A run that stops part-way is finished by the next one: documents still sealed under an older
 //! key the phrase makes are re-sealed under the current key, with no second `IdentityUpdate`.
+//!
+//! An identity with no live forge-user key turns sync on the same way ([`turn_on`]): the update
+//! adds the phrase's key and disables nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,9 +27,13 @@ pub use crate::platform::identity_keys::SyncSeed;
 /// The display-preferences slot the web app writes.
 pub const SLOT_PREFS: &str = "prefs";
 
+/// The organization slot: the member phrase (organizations design §12.2).
+pub const SLOT_ORG: &str = "org";
+
 /// Slots a move creates (empty) when the identity has none, so a client holding the old key
-/// finds them sealed under the new one and never starts them under the old key.
-pub const GUARDED_SLOTS: [&str; 2] = [SLOT_STORAGE, SLOT_PREFS];
+/// finds them sealed under the new one and never starts them under the old key. One such a
+/// client started late is sealed again instead.
+pub const GUARDED_SLOTS: [&str; 3] = [SLOT_STORAGE, SLOT_PREFS, SLOT_ORG];
 
 /// One of an identity's forge-user `ENCRYPTION` keys (`ECDSA_SECP256K1`, bound to forge-user
 /// alone), live or disabled.
@@ -76,7 +83,7 @@ pub enum Rotation {
 pub struct PhraseKeys {
     network: String,
     identity_id: String,
-    current: u32,
+    current: Option<u32>,
     keys: BTreeMap<u32, SyncKey>,
     rotations: BTreeMap<u32, Rotation>,
     live: Vec<u32>,
@@ -96,9 +103,10 @@ impl std::fmt::Debug for PhraseKeys {
 }
 
 impl PhraseKeys {
-    /// The identity's current (highest-id live) forge-user key.
-    pub fn current(&self) -> &SyncKey {
-        &self.keys[&self.current]
+    /// The identity's current (highest-id live) forge-user key; none when it doesn't sync yet
+    /// ([`PhraseCheck::NotSyncing`]).
+    pub fn current(&self) -> Option<&SyncKey> {
+        self.current.map(|id| &self.keys[&id])
     }
 
     /// The key a move would register (public values only): its expected id (one above the
@@ -108,13 +116,22 @@ impl PhraseKeys {
         Ok((self.next_id, crypto::public_key(&self.next)?))
     }
 
+    /// Whether the current key is `pending`, the public key this device recorded before an
+    /// identity update: that update landed, and [`turn_on`] finishes the run under it.
+    pub fn current_registered_by(&self, pending: Option<&[u8]>) -> bool {
+        self.current().is_some_and(|k| registered_here(k, pending))
+    }
+
     /// Whether an earlier move can be finished under the current key: it is at rotation 1 or
     /// above (a move never registers rotation 0, which wallets hand out at sign-in, nor the
     /// legacy key) and at the highest rotation the phrase made of any of the identity's
     /// forge-user keys, live or disabled. A current key at a lower rotation (one an attacker
     /// could hold, registered again under a newer id) is always moved away from.
     pub fn current_is_newest(&self) -> bool {
-        let current = self.rotations.get(&self.current);
+        let Some(id) = self.current else {
+            return false;
+        };
+        let current = self.rotations.get(&id);
         current >= Some(&Rotation::At(1)) && self.rotations.values().max() == current
     }
 }
@@ -123,7 +140,8 @@ impl PhraseKeys {
 #[derive(Debug)]
 pub enum PhraseCheck {
     /// The identity has no live forge-user key: it doesn't sync yet. Nothing was written.
-    NotSyncing,
+    /// [`turn_on`] registers its first key with these keys (the disabled ones the phrase makes).
+    NotSyncing(PhraseKeys),
     /// The phrase does not make the identity's current forge-user key. Nothing was written.
     NotThisPhrase,
     /// The keys.
@@ -139,7 +157,8 @@ pub const NOT_THIS_PHRASE: &str = "This recovery phrase doesn't make this identi
 /// least 4) and match them to `identity_id`'s forge-user keys. `network` is Forge's network key
 /// (coin type 5 only on `mainnet`); `contract_id` is forge-user's. Reads the identity once and
 /// writes nothing. The next key is one rotation past the highest the phrase made (at least
-/// rotation 1: rotation 0 is what wallets hand out at sign-in).
+/// rotation 1: rotation 0 is what wallets hand out at sign-in), or rotation 0 when the identity
+/// has no forge-user key at all.
 pub async fn phrase_keys(
     ledger: &dyn KeyLedger,
     seed: &SyncSeed,
@@ -150,9 +169,7 @@ pub async fn phrase_keys(
     let identity = crate::platform::decode_identifier(identity_id)?;
     let contract = crate::platform::decode_identifier(contract_id)?;
     let all = ledger.forge_user_keys(identity_id).await?;
-    let Some(current) = all.iter().filter(|k| !k.disabled).map(|k| k.id).max() else {
-        return Ok(PhraseCheck::NotSyncing);
-    };
+    let current = all.iter().filter(|k| !k.disabled).map(|k| k.id).max();
     let n = u32::try_from(all.len() + 2).unwrap_or(u32::MAX).max(4);
     let mainnet = network == "mainnet";
     let mut keys = BTreeMap::new();
@@ -172,7 +189,7 @@ pub async fn phrase_keys(
             rotations.insert(k.id, rotation);
         }
     }
-    if !keys.contains_key(&current) {
+    if current.is_some_and(|c| !keys.contains_key(&c)) {
         return Ok(PhraseCheck::NotThisPhrase);
     }
     let highest = rotations
@@ -183,23 +200,23 @@ pub async fn phrase_keys(
         })
         .max()
         .unwrap_or(0);
-    let next = seed.sync_secret(
-        mainnet,
-        &identity,
-        &contract,
-        highest.checked_add(1).ok_or(Error::Integrity)?,
-    )?;
+    let next_rotation = if all.is_empty() {
+        0
+    } else {
+        highest.checked_add(1).ok_or(Error::Integrity)?
+    };
+    let next = seed.sync_secret(mainnet, &identity, &contract, next_rotation)?;
     let next_public = crypto::public_key(&next)?;
     let next_taken = all
         .iter()
         .any(|k| k.public_key == next_public)
-        .then_some(highest + 1);
+        .then_some(next_rotation);
     let live = all
         .iter()
         .filter(|k| !k.disabled && keys.contains_key(&k.id))
         .map(|k| k.id)
         .collect();
-    Ok(PhraseCheck::Keys(PhraseKeys {
+    let keys = PhraseKeys {
         network: network.to_string(),
         identity_id: identity_id.to_string(),
         current,
@@ -209,7 +226,12 @@ pub async fn phrase_keys(
         next,
         next_taken,
         next_id: all.iter().map(|k| k.id + 1).max().unwrap_or(0),
-    }))
+    };
+    Ok(if current.is_some() {
+        PhraseCheck::Keys(keys)
+    } else {
+        PhraseCheck::NotSyncing(keys)
+    })
 }
 
 /// The refusal of a move whose next key is already on the identity.
@@ -224,6 +246,8 @@ pub fn next_taken_line(rotation: u32) -> String {
 pub struct Moved {
     /// The key sync is under now.
     pub key_id: u32,
+    /// Whether this run's update registered it.
+    pub registered: bool,
     /// The keys this run disabled (none: an earlier run, or another device, already moved).
     pub disabled: Vec<u32>,
     /// Slots re-sealed under the new key.
@@ -242,7 +266,8 @@ impl Moved {
     /// Whether the run changed nothing: no update, nothing written (sync was already under the
     /// newest key).
     pub fn nothing_done(&self) -> bool {
-        self.disabled.is_empty()
+        !self.registered
+            && self.disabled.is_empty()
             && self.states.is_empty()
             && self.created.is_empty()
             && self.shares.is_empty()
@@ -419,25 +444,44 @@ pub async fn move_key_with(
         started: false,
         error,
     };
+    let Some(current) = keys.current() else {
+        return Err(before(Error::InvalidInput(NOT_SYNCING.into())));
+    };
     if let Some(rotation) = keys.next_taken {
         return Err(before(Error::InvalidInput(next_taken_line(rotation))));
     }
     let plan = Plan::read(store, ledger, keys).await.map_err(before)?;
-    let current = keys.current();
-    let landed_unanswered = pending
-        .is_some_and(|p| crypto::public_key(current.secret()).is_ok_and(|c| c.as_slice() == p));
     let resume = keys.current_is_newest()
         && (plan.behind(current.key_id)
             || held.is_some_and(|h| h != current.key_id)
-            || landed_unanswered);
+            || registered_here(current, pending));
+    let target = if resume { Some(current.clone()) } else { None };
+    register_and_reseal(store, ledger, keys, &plan, target).await
+}
+
+/// Whether `pending` (the public key this device recorded before an identity update) is `key`.
+fn registered_here(key: &SyncKey, pending: Option<&[u8]>) -> bool {
+    pending.is_some_and(|p| crypto::public_key(key.secret()).is_ok_and(|c| c.as_slice() == p))
+}
+
+/// Seal everything under `target`; with none, first add the next key and disable the live ones
+/// the phrase makes, in one update.
+async fn register_and_reseal(
+    store: &dyn UserStore,
+    ledger: &dyn KeyLedger,
+    keys: &PhraseKeys,
+    plan: &Plan,
+    target: Option<SyncKey>,
+) -> std::result::Result<(SyncKey, Moved), MoveError> {
     let mut out = Moved::default();
-    let target = if resume {
-        current.clone()
+    let target = if let Some(t) = target {
+        t
     } else {
         let id = ledger
             .add_and_disable(&keys.identity_id, &keys.next, &keys.live)
             .await?;
         out.disabled.clone_from(&keys.live);
+        out.registered = true;
         SyncKey::new(&keys.network, &keys.identity_id, id, keys.next.clone()).map_err(|error| {
             MoveError {
                 started: true,
@@ -446,13 +490,50 @@ pub async fn move_key_with(
         })?
     };
     out.key_id = target.key_id;
-    reseal(store, keys, &plan, &target, &mut out)
+    reseal(store, keys, plan, &target, &mut out)
         .await
         .map_err(|error| MoveError {
             started: true,
             error,
         })?;
     Ok((target, out))
+}
+
+/// Turn sync on with the recovery phrase (spec §12, "Turn on").
+///
+/// For an identity with no live forge-user key ([`PhraseCheck::NotSyncing`]): one master-key
+/// `IdentityUpdate` adds the phrase's key at the next rotation (rotation 0 when the identity has
+/// no forge-user key at all, else one past every rotation the phrase makes of its disabled keys,
+/// so a disabled key is never added back) and disables nothing. Then, as a move: every `state`
+/// slot and share sealed under a disabled key the phrase makes is sealed again under it, and the
+/// missing [`GUARDED_SLOTS`] are started empty. A document under a key the phrase doesn't make
+/// refuses it before the update.
+///
+/// For an identity that syncs ([`PhraseCheck::Keys`]): when the current key is the one this
+/// device recorded before an earlier run's update (`pending`, [`PhraseKeys::next_key`]), that run
+/// is finished under it, with no second update; otherwise nothing is written ([`add_key`]).
+pub async fn turn_on(
+    store: &dyn UserStore,
+    ledger: &dyn KeyLedger,
+    keys: &PhraseKeys,
+    pending: Option<&[u8]>,
+) -> std::result::Result<(SyncKey, Moved), MoveError> {
+    let before = |error| MoveError {
+        started: false,
+        error,
+    };
+    let target = match keys.current() {
+        Some(current) if registered_here(current, pending) => Some(current.clone()),
+        Some(current) => return Ok((current.clone(), Moved::default())),
+        None => None,
+    };
+    if target.is_none() {
+        if let Some(rotation) = keys.next_taken {
+            return Err(before(Error::InvalidInput(next_taken_line(rotation))));
+        }
+    }
+    let plan = Plan::read(store, ledger, keys).await.map_err(before)?;
+    register_and_reseal(store, ledger, keys, &plan, target).await
 }
 
 async fn reseal(
@@ -510,9 +591,10 @@ async fn reseal(
     Ok(())
 }
 
-/// The identity's current sync key, for a device that does not hold it (spec §B').
-pub fn add_key(keys: &PhraseKeys) -> SyncKey {
-    keys.current().clone()
+/// The identity's current sync key, for a device that does not hold it (spec §B'); none when it
+/// doesn't sync yet ([`turn_on`]).
+pub fn add_key(keys: &PhraseKeys) -> Option<SyncKey> {
+    keys.current().cloned()
 }
 
 fn open_state_doc(old: &SyncKey, s: &StateDoc) -> Result<zeroize::Zeroizing<Vec<u8>>> {
@@ -691,7 +773,8 @@ mod tests {
         fail: AtomicBool,
         lose_answer: AtomicBool,
         updates: AtomicU32,
-        late_prefs: std::sync::Mutex<Option<SyncKey>>,
+        /// Slots a client holding an old key writes as the update lands: key, slot, plaintext.
+        late: std::sync::Mutex<Vec<(SyncKey, &'static str, Vec<u8>)>>,
         maintainers_of: std::sync::Mutex<Option<BTreeSet<String>>>,
     }
 
@@ -729,13 +812,11 @@ mod tests {
                 .map(|(k, _)| k.id + 1)
                 .max()
                 .unwrap_or(0);
-            let late = self.late_prefs.lock().unwrap().take();
-            if let Some(old) = late {
-                futures::executor::block_on(UserSync::new(&old, self.store).write_plain(
-                    SLOT_PREFS,
-                    br#"{"entries":{},"format":"forge-user/prefs","version":1}"#,
-                    None,
-                ))
+            let late = std::mem::take(&mut *self.late.lock().unwrap());
+            for (old, slot, plain) in late {
+                futures::executor::block_on(
+                    UserSync::new(&old, self.store).write_plain(slot, &plain, None),
+                )
                 .unwrap();
             }
             let public = crypto::public_key(secret).map_err(|error| MoveError {
@@ -787,7 +868,7 @@ mod tests {
                 fail: AtomicBool::new(false),
                 lose_answer: AtomicBool::new(false),
                 updates: AtomicU32::new(0),
-                late_prefs: std::sync::Mutex::new(None),
+                late: std::sync::Mutex::new(Vec::new()),
                 maintainers_of: std::sync::Mutex::new(None),
             }
         }
@@ -962,12 +1043,12 @@ mod tests {
         let old_share = w.store.share(&w.me, &w.repo).await.unwrap().unwrap();
         let ledger = w.ledger();
         let keys = ready(&w, &ledger).await;
-        assert_eq!(add_key(&keys).key_id, 3);
+        assert_eq!(add_key(&keys).unwrap().key_id, 3);
         let (key, moved) = move_key(&w.store, &ledger, &keys, Some(3)).await.unwrap();
         assert_eq!(key.key_id, 4);
         assert_eq!(moved.disabled, [3]);
         assert_eq!(moved.states, ["storage", "zeta"]);
-        assert_eq!(moved.created, ["prefs"]);
+        assert_eq!(moved.created, ["prefs", "org"]);
         assert_eq!(moved.shares, std::slice::from_ref(&w.repo));
         assert_eq!((moved.grants, moved.dropped), (1, 0));
         assert_moved(&w, &before, 4).await;
@@ -976,7 +1057,7 @@ mod tests {
 
         // Another device: the phrase makes the current key; adding it opens the slots.
         let keys = ready(&w, &ledger).await;
-        let added = add_key(&keys);
+        let added = add_key(&keys).unwrap();
         assert_eq!(added.key_id, 4);
         assert_eq!(added.secret().expose(), key.secret().expose());
         let read = UserSync::new(&added, &w.store)
@@ -1051,11 +1132,11 @@ mod tests {
         let nobody = phrase_keys(&ledger, &seed(ABANDON), "testnet", &id("nobody"), CONTRACT)
             .await
             .unwrap();
-        assert!(matches!(nobody, PhraseCheck::NotSyncing));
+        assert!(matches!(nobody, PhraseCheck::NotSyncing(_)));
         w.store.disable_key(&w.me, 3);
         assert!(matches!(
             keys_of(&w, &ledger, ABANDON).await,
-            PhraseCheck::NotSyncing
+            PhraseCheck::NotSyncing(_)
         ));
         assert_eq!(w.store.writes(), writes);
         assert_eq!(ledger.updates.load(Ordering::SeqCst), 0);
@@ -1088,7 +1169,7 @@ mod tests {
             move_key(&w.store, &ledger, &keys, Some(3)).await.unwrap();
             w.store.writes() - start
         };
-        assert_eq!(full, 5, "two slots, one created, one share, one grant");
+        assert_eq!(full, 6, "two slots, two created, one share, one grant");
         for cut in 0..full {
             let w = world().await;
             let before = w.plaintexts(&w.e0);
@@ -1162,7 +1243,7 @@ mod tests {
         // Rotation 0 (the leaked key) is registered again under a newer id, and is now current.
         w.store.add_key(&w.me, 5, w.e0.public_key().to_vec());
         let keys = ready(&w, &ledger).await;
-        assert_eq!(keys.current().key_id, 5);
+        assert_eq!(keys.current().unwrap().key_id, 5);
         assert!(!keys.current_is_newest());
         let held = Some(5);
         let (key, moved) = move_key(&w.store, &ledger, &keys, held).await.unwrap();
@@ -1214,7 +1295,7 @@ mod tests {
             fail: AtomicBool::new(false),
             lose_answer: AtomicBool::new(false),
             updates: AtomicU32::new(0),
-            late_prefs: std::sync::Mutex::new(None),
+            late: std::sync::Mutex::new(Vec::new()),
             maintainers_of: std::sync::Mutex::new(None),
         };
         let PhraseCheck::Keys(keys) =
@@ -1224,7 +1305,10 @@ mod tests {
         else {
             panic!("the legacy key is not recognised");
         };
-        assert_eq!(add_key(&keys).secret().expose(), old.secret().expose());
+        assert_eq!(
+            add_key(&keys).unwrap().secret().expose(),
+            old.secret().expose()
+        );
         let (key, moved) = move_key(&store, &legacy_ledger, &keys, None).await.unwrap();
         assert_eq!((key.key_id, moved.disabled), (4, vec![3]));
         let rot1 = seed(ABANDON)
@@ -1322,7 +1406,7 @@ mod tests {
             fail: AtomicBool::new(false),
             lose_answer: AtomicBool::new(false),
             updates: AtomicU32::new(0),
-            late_prefs: std::sync::Mutex::new(None),
+            late: std::sync::Mutex::new(Vec::new()),
             maintainers_of: std::sync::Mutex::new(None),
         };
         let PhraseCheck::Keys(keys) =
@@ -1333,7 +1417,7 @@ mod tests {
             panic!("expected keys");
         };
         // Adding the current key is still fine.
-        assert_eq!(add_key(&keys).key_id, 2);
+        assert_eq!(add_key(&keys).unwrap().key_id, 2);
         let e = move_key(&store, &ledger, &keys, Some(2)).await.unwrap_err();
         assert!(!e.started);
         assert_eq!(e.error.to_string(), next_taken_line(5));
@@ -1539,7 +1623,7 @@ mod tests {
             fail: AtomicBool::new(false),
             lose_answer: AtomicBool::new(false),
             updates: AtomicU32::new(0),
-            late_prefs: std::sync::Mutex::new(None),
+            late: std::sync::Mutex::new(Vec::new()),
             maintainers_of: std::sync::Mutex::new(None),
         };
         let PhraseCheck::Keys(keys) =
@@ -1549,7 +1633,7 @@ mod tests {
         else {
             panic!("expected keys");
         };
-        assert_eq!(keys.current().key_id, 2);
+        assert_eq!(keys.current().unwrap().key_id, 2);
         assert!(
             !keys.current_is_newest(),
             "rotation 0 never finishes a move"
@@ -1573,11 +1657,15 @@ mod tests {
     async fn a_guarded_slot_an_old_client_wrote_during_the_move_is_resealed() {
         let w = world().await;
         let ledger = w.ledger();
-        *ledger.late_prefs.lock().unwrap() = Some(w.e0.clone());
+        ledger.late.lock().unwrap().push((
+            w.e0.clone(),
+            SLOT_PREFS,
+            br#"{"entries":{},"format":"forge-user/prefs","version":1}"#.to_vec(),
+        ));
         let keys = ready(&w, &ledger).await;
         let (key, moved) = move_key(&w.store, &ledger, &keys, Some(3)).await.unwrap();
         assert!(moved.states.contains(&SLOT_PREFS.to_string()));
-        assert!(moved.created.is_empty());
+        assert_eq!(moved.created, [SLOT_ORG]);
         let prefs = w.store.state(&w.me, SLOT_PREFS).await.unwrap().unwrap();
         assert_eq!(prefs.key_id, key.key_id);
         assert!(UserSync::new(&key, &w.store)
@@ -1614,11 +1702,11 @@ mod tests {
             "Bob's revoked grant is still there"
         );
 
-        // The move stops just after deleting Bob's grant (three slots, then the delete).
+        // The move stops just after deleting Bob's grant (four slots, then the delete).
         let ledger = w.ledger();
         *ledger.maintainers_of.lock().unwrap() = Some(alice.clone());
         let keys = ready(&w, &ledger).await;
-        w.store.fail_writes_after(Some(w.store.writes() + 4));
+        w.store.fail_writes_after(Some(w.store.writes() + 5));
         let e = move_key(&w.store, &ledger, &keys, Some(3))
             .await
             .unwrap_err();
@@ -1679,7 +1767,7 @@ mod tests {
             fail: AtomicBool::new(false),
             lose_answer: AtomicBool::new(true),
             updates: AtomicU32::new(0),
-            late_prefs: std::sync::Mutex::new(None),
+            late: std::sync::Mutex::new(Vec::new()),
             maintainers_of: std::sync::Mutex::new(None),
         };
         let keys_now = || async {
@@ -1708,7 +1796,7 @@ mod tests {
             .unwrap();
         assert_eq!(key.key_id, 4);
         assert!(moved.disabled.is_empty());
-        assert_eq!(moved.created, ["storage", "prefs"]);
+        assert_eq!(moved.created, ["storage", "prefs", "org"]);
         assert_eq!(ledger.updates.load(Ordering::SeqCst), 1);
         // A later move goes on to the next rotation.
         let keys = keys_now().await;
@@ -1718,5 +1806,201 @@ mod tests {
             .sync_secret(false, &identity, &contract, 2)
             .unwrap();
         assert_eq!(next.secret().expose(), rot2.expose());
+    }
+
+    const ORG: &[u8] = br#"{"entries":{"org:x":{"at":2,"v":{"room":"r"}},"phrase":{"at":1,"v":"member words"}},"format":"forge-user/org","version":1}"#;
+
+    fn rotation_secret(me: &str, rotation: u32) -> SecretBytes {
+        seed(ABANDON)
+            .sync_secret(
+                false,
+                &crate::platform::decode_identifier(me).unwrap(),
+                &crate::platform::decode_identifier(CONTRACT).unwrap(),
+                rotation,
+            )
+            .unwrap()
+    }
+
+    fn bare_ledger(store: &MemoryStore) -> Ledger<'_> {
+        Ledger {
+            store,
+            fail: AtomicBool::new(false),
+            lose_answer: AtomicBool::new(false),
+            updates: AtomicU32::new(0),
+            late: std::sync::Mutex::new(Vec::new()),
+            maintainers_of: std::sync::Mutex::new(None),
+        }
+    }
+
+    async fn not_syncing(ledger: &Ledger<'_>, phrase: &str, me: &str) -> PhraseKeys {
+        match phrase_keys(ledger, &seed(phrase), "testnet", me, CONTRACT)
+            .await
+            .unwrap()
+        {
+            PhraseCheck::NotSyncing(k) => k,
+            other => panic!("expected no live key, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn turning_on_with_no_forge_user_key_registers_rotation_0_and_starts_the_slots() {
+        let me = id("fresh");
+        let store = MemoryStore::new();
+        store.as_signer(&me);
+        let ledger = bare_ledger(&store);
+        let keys = not_syncing(&ledger, ABANDON, &me).await;
+        assert!(add_key(&keys).is_none());
+        let refused = move_key(&store, &ledger, &keys, None).await.unwrap_err();
+        assert!(!refused.started);
+        assert!(refused.to_string().contains(NOT_SYNCING));
+        assert_eq!(store.writes(), 0);
+
+        let (key, done) = turn_on(&store, &ledger, &keys, None).await.unwrap();
+        assert_eq!(key.key_id, 0);
+        assert_eq!(key.secret().expose(), rotation_secret(&me, 0).expose());
+        assert!(done.registered && done.disabled.is_empty() && done.states.is_empty());
+        assert_eq!(done.created, GUARDED_SLOTS);
+        let live = store.encryption_keys(&me).await.unwrap();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].public_key, key.public_key().to_vec());
+        for slot in GUARDED_SLOTS {
+            let read = UserSync::new(&key, &store).read_slot(slot).await.unwrap();
+            assert_eq!(read.unwrap().doc, SlotDoc::new(slot), "{slot}");
+        }
+
+        // Once it syncs, the same step adds the current key and writes nothing.
+        let writes = store.writes();
+        let PhraseCheck::Keys(keys) =
+            phrase_keys(&ledger, &seed(ABANDON), "testnet", &me, CONTRACT)
+                .await
+                .unwrap()
+        else {
+            panic!("sync is on");
+        };
+        assert!(!keys.current_registered_by(None));
+        let (again, done) = turn_on(&store, &ledger, &keys, None).await.unwrap();
+        assert_eq!(again.key_id, 0);
+        assert!(done.nothing_done());
+        assert_eq!(store.writes(), writes);
+        assert_eq!(ledger.updates.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn turning_on_beside_disabled_keys_takes_the_next_rotation_and_reseals_their_slots() {
+        let w = world().await;
+        let before = w.plaintexts(&w.e0);
+        w.store.disable_key(&w.me, 3);
+        let ledger = w.ledger();
+        let keys = not_syncing(&ledger, ABANDON, &w.me).await;
+        let (key, done) = turn_on(&w.store, &ledger, &keys, None).await.unwrap();
+        assert_eq!(key.key_id, 4);
+        assert!(done.registered && done.disabled.is_empty());
+        assert_eq!(done.states, ["storage", "zeta"]);
+        assert_eq!(done.created, ["prefs", "org"]);
+        assert_moved_to(&w, &before, 4, 1).await;
+
+        // Rotations 0 and 1 both disabled: the next one is 2, never one of them again.
+        w.store.disable_key(&w.me, 4);
+        let before = w.plaintexts(&key);
+        let keys = not_syncing(&ledger, ABANDON, &w.me).await;
+        let (key, _) = turn_on(&w.store, &ledger, &keys, None).await.unwrap();
+        assert_eq!(key.key_id, 5);
+        assert_moved_to(&w, &before, 5, 2).await;
+    }
+
+    #[tokio::test]
+    async fn turning_on_with_a_wrong_phrase_writes_nothing() {
+        // Disabled keys the phrase doesn't make: their slots refuse it before the update.
+        let w = world().await;
+        w.store.disable_key(&w.me, 3);
+        let ledger = w.ledger();
+        let writes = w.store.writes();
+        let keys = not_syncing(&ledger, OTHER, &w.me).await;
+        let e = turn_on(&w.store, &ledger, &keys, None).await.unwrap_err();
+        assert!(!e.started);
+        assert_eq!(w.store.writes(), writes);
+        assert_eq!(ledger.updates.load(Ordering::SeqCst), 0);
+
+        // No key at all: the update itself is refused (the phrase doesn't make the master key).
+        let me = id("fresh, wrong phrase");
+        let store = MemoryStore::new();
+        store.as_signer(&me);
+        let ledger = bare_ledger(&store);
+        ledger.fail.store(true, Ordering::SeqCst);
+        let keys = not_syncing(&ledger, OTHER, &me).await;
+        let e = turn_on(&store, &ledger, &keys, None).await.unwrap_err();
+        assert!(!e.started);
+        assert_eq!(store.writes(), 0);
+        assert!(store.encryption_keys(&me).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_turn_on_whose_answer_was_lost_is_finished_under_the_recorded_key() {
+        let me = id("fresh, lost answer");
+        let store = MemoryStore::new();
+        store.as_signer(&me);
+        let ledger = bare_ledger(&store);
+        ledger.lose_answer.store(true, Ordering::SeqCst);
+        let keys = not_syncing(&ledger, ABANDON, &me).await;
+        let (_, pending) = keys.next_key().unwrap();
+        let e = turn_on(&store, &ledger, &keys, Some(&pending))
+            .await
+            .unwrap_err();
+        assert!(e.started);
+        assert_eq!(store.writes(), 0);
+        let PhraseCheck::Keys(keys) =
+            phrase_keys(&ledger, &seed(ABANDON), "testnet", &me, CONTRACT)
+                .await
+                .unwrap()
+        else {
+            panic!("the update landed");
+        };
+        assert!(keys.current_registered_by(Some(&pending)));
+        let (key, done) = turn_on(&store, &ledger, &keys, Some(&pending))
+            .await
+            .unwrap();
+        assert_eq!(key.key_id, 0);
+        assert!(!done.registered);
+        assert_eq!(done.created, GUARDED_SLOTS);
+        assert_eq!(ledger.updates.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_move_carries_the_org_slot_byte_for_byte() {
+        let w = world().await;
+        UserSync::new(&w.e0, &w.store)
+            .write_plain(SLOT_ORG, ORG, None)
+            .await
+            .unwrap();
+        let before = w.plaintexts(&w.e0);
+        let ledger = w.ledger();
+        let keys = ready(&w, &ledger).await;
+        let (key, moved) = move_key(&w.store, &ledger, &keys, Some(3)).await.unwrap();
+        assert!(moved.states.contains(&SLOT_ORG.to_string()));
+        assert_eq!(moved.created, ["prefs"]);
+        assert_eq!(w.plaintexts(&key)[SLOT_ORG], ORG);
+        assert_moved(&w, &before, 4).await;
+    }
+
+    #[tokio::test]
+    async fn an_org_slot_an_old_client_wrote_during_the_move_is_resealed_unchanged() {
+        let w = world().await;
+        let ledger = w.ledger();
+        ledger
+            .late
+            .lock()
+            .unwrap()
+            .push((w.e0.clone(), SLOT_ORG, ORG.to_vec()));
+        let keys = ready(&w, &ledger).await;
+        let (key, moved) = move_key(&w.store, &ledger, &keys, Some(3)).await.unwrap();
+        assert!(moved.states.contains(&SLOT_ORG.to_string()));
+        assert_eq!(moved.created, ["prefs"]);
+        let org = w.store.state(&w.me, SLOT_ORG).await.unwrap().unwrap();
+        assert_eq!(org.key_id, key.key_id);
+        assert_eq!(w.plaintexts(&key)[SLOT_ORG], ORG);
+        assert!(UserSync::new(&w.e0, &w.store)
+            .read_slot(SLOT_ORG)
+            .await
+            .is_err());
     }
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { isQuorumKeyRequest, QUORUM_CACHE_MAX_AGE_MS, QUORUM_FETCH_TIMEOUT_MS, quorumFetch, type QuorumStorage } from './quorum-fetch'
+import { isQuorumKeyRequest, QUORUM_CACHE_MAX_AGE_MS, QUORUM_FETCH_TIMEOUT_MS, quorumFetch, recentQuorumAnswer, type QuorumStorage } from './quorum-fetch'
 
 const BASE = 'https://quorums.testnet.networks.dash.org'
 const LIST = JSON.stringify({ success: true, data: [{ quorum_hash: '00ab', key: '88c1' }] })
@@ -93,6 +93,23 @@ describe('quorumFetch', () => {
     await vi.advanceTimersByTimeAsync(10)
     const r = await stale
     expect(r.status).toBe(503)
+  })
+
+  it("holds the service's own answer for a caller that would fetch it again, never a kept copy", async () => {
+    const storage = memory()
+    const url = `${BASE}/quorums?fresh`
+    let now = 1_000_000
+    const ok = quorumFetch(slowFetch(0), () => BASE, { storage: () => storage, now: () => now })
+    await ok(url)
+    expect(recentQuorumAnswer(url, 60_000, now + 60_000)).toBe(LIST)
+    expect(recentQuorumAnswer(url, 60_000, now + 60_001)).toBeNull()
+    // A failed request answered from the kept copy leaves the held answer as it was.
+    const other = `${BASE}/previous?fresh`
+    storage.setItem(`forge.quorumKeys.${other}`, JSON.stringify({ at: now, body: LIST }))
+    now += 1
+    const failing = quorumFetch(slowFetch(0, 'down', 503), () => BASE, { storage: () => storage, now: () => now })
+    expect(await (await failing(other)).text()).toBe(LIST)
+    expect(recentQuorumAnswer(other, 60_000, now)).toBeNull()
   })
 
   it('keeps /previous, whose data is an object ({height, quorums}), not a list', async () => {

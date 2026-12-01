@@ -26,7 +26,7 @@ const cachedGroupKeys = memo(
 )
 const cachedVerify = memo(verify, (sig, message, pk) => `${sig}|${pk}|${sha256hex(message)}`)
 
-const ORDER = ['hello', 'config', 'accept', 'dkg-commit', 'dkg-reveal', 'dkg-complete', 'dkg-complaint', 'proposal', 'approve', 'reject', 'broadcast']
+const ORDER = ['change', 'hello', 'config', 'accept', 'dkg-commit', 'dkg-reveal', 'dkg-complete', 'dkg-complaint', 'proposal', 'approve', 'reject', 'broadcast']
 
 export interface Requirement {
   readonly cid: string
@@ -102,7 +102,7 @@ export interface Ceremony {
   readonly config: CeremonyConfig
   readonly configMessage: string
   readonly configAt: string
-  readonly raw: { commits: Record<number, string[]>; reveals: Record<number, unknown[]>; completes: Record<number, CompleteBody[]> }
+  readonly raw: { commits: Record<number, string[]>; reveals: Record<number, unknown[]>; completes: Record<number, CompleteBody[]>; accepts?: Record<number, string>; complaints?: Record<number, unknown[]> }
   reveals: Record<number, Reveal>
   revealDigests: Record<number, string>
   status: 'complete' | 'incomplete'
@@ -151,9 +151,11 @@ export interface ReduceOptions {
   readonly ceremonies?: readonly Ceremony[]
   /** When Platform first carried each envelope (by id): the `at` it is ordered and shown by. */
   readonly carriedAt?: ReadonlyMap<string, string>
+  /** `config` envelopes (by id) of ceremonies Forge runs, checked against their change (§12.3): read with Forge's bounds. */
+  readonly forgeConfigs?: ReadonlySet<string>
 }
 
-export function reduce(messages: Iterable<unknown>, { room, ceremonies: known = [], carriedAt }: ReduceOptions = {}): RoomState {
+export function reduce(messages: Iterable<unknown>, { room, ceremonies: known = [], carriedAt, forgeConfigs }: ReduceOptions = {}): RoomState {
   const byId = new Map<string, Envelope & { id: string }>()
   for (const m of messages) {
     let id: string
@@ -186,15 +188,21 @@ export function reduce(messages: Iterable<unknown>, { room, ceremonies: known = 
           }
           break
         case 'config': {
-          const config = validateConfig(b['config'])
+          const config = validateConfig(b['config'], { forge: forgeConfigs?.has(m.id) === true })
           if (m.from !== config.organizer) throw new Error('config not sent by its organizer')
           if (config.room !== m.room) throw new Error('config is for another room')
           const cid = ceremonyId(config)
           if (!Object.hasOwn(ceremonies, cid)) {
-            ceremonies[cid] = { cid, config, configMessage: m.id, configAt: m.at, raw: { commits: {}, reveals: {}, completes: {} }, reveals: {}, revealDigests: {}, status: 'incomplete', result: null }
+            ceremonies[cid] = { cid, config, configMessage: m.id, configAt: m.at, raw: { commits: {}, reveals: {}, completes: {}, accepts: {}, complaints: {} }, reveals: {}, revealDigests: {}, status: 'incomplete', result: null }
           }
           break
         }
+        case 'accept':
+          if (c && idx && c.raw.accepts && !Object.hasOwn(c.raw.accepts, idx)) c.raw.accepts[idx] = m.id
+          break
+        case 'dkg-complaint':
+          if (c && idx && c.raw.complaints) push(c.raw.complaints, idx, b)
+          break
         case 'dkg-commit':
           if (c && idx && isHex(b['digest'], 32)) push(c.raw.commits, idx, b['digest'])
           break

@@ -595,29 +595,56 @@ pub fn holds_group_key(identity: &LoadedIdentity, key_id: u32, group_public_key:
     })
 }
 
+/// A BLS12-381 AUTHENTICATION/HIGH key `key_id` with `group_public_key` (48-byte hex): a group key
+/// an organization signs documents with, on the identity or about to be (a key change's new set).
+pub fn high_group_key(key_id: u32, group_public_key: &str) -> Result<IdentityPublicKey> {
+    use dash_sdk::dpp::identity::identity_public_key::v0::IdentityPublicKeyV0;
+    let data = hex::decode(group_public_key)
+        .ok()
+        .filter(|d| d.len() == 48)
+        .ok_or_else(|| Error::InvalidInput("a group key is not 48 bytes".into()))?;
+    Ok(IdentityPublicKey::V0(IdentityPublicKeyV0 {
+        id: key_id,
+        purpose: Purpose::AUTHENTICATION,
+        security_level: SecurityLevel::HIGH,
+        contract_bounds: None,
+        key_type: KeyType::BLS12_381,
+        read_only: false,
+        data: BinaryData::new(data),
+        disabled_at: None,
+    }))
+}
+
+impl<'a> OrgWriter<'a> {
+    /// A writer for `owner_id` signing with the HIGH group key `key_id` = `group_public_key`, which
+    /// need not be on the identity yet (a key change's later parts, §12.4).
+    pub fn with_group_key(
+        client: &'a PlatformClient,
+        owner_id: &str,
+        key_id: u32,
+        group_public_key: &str,
+    ) -> Result<Self> {
+        Ok(Self {
+            client,
+            owner: parse_id(owner_id, "organization id")?,
+            key: high_group_key(key_id, group_public_key)?,
+        })
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::layout::ForgeContract;
     use crate::network::ForgeIds;
     use crate::org::review::{decoded_problems, describe, Expect, Names};
     use crate::test_support::rc1;
-    use dash_sdk::dpp::identity::identity_public_key::v0::IdentityPublicKeyV0;
 
     const GROUP_KEY: &str = "b077a804ff5b955b52fa6f1f185b8dd933a38db59b7afa790d6d446972a2ade8e5a4406c381a83ec287337399c1b4904";
     const ORG: [u8; 32] = [9u8; 32];
 
     fn key() -> IdentityPublicKey {
-        IdentityPublicKey::V0(IdentityPublicKeyV0 {
-            id: 2,
-            purpose: Purpose::AUTHENTICATION,
-            security_level: SecurityLevel::HIGH,
-            contract_bounds: None,
-            key_type: KeyType::BLS12_381,
-            read_only: false,
-            data: BinaryData::new(hex::decode(GROUP_KEY).unwrap()),
-            disabled_at: None,
-        })
+        high_group_key(2, GROUP_KEY).unwrap()
     }
 
     fn forge() -> ForgeIds {
@@ -855,6 +882,15 @@ mod tests {
     /// Rebuild a proposal's write from its intent as dg builds it: a text property the document
     /// type does not declare a string is bytes (an intent carries bytes as hex text).
     async fn rebuild(intent: &Json, version: &'static PlatformVersion) -> UnsignedWrite {
+        rebuild_with(intent, version, &key()).await
+    }
+
+    /// [`rebuild`], signed by `key`.
+    pub(crate) async fn rebuild_with(
+        intent: &Json,
+        version: &'static PlatformVersion,
+        key: &IdentityPublicKey,
+    ) -> UnsignedWrite {
         use dash_sdk::dpp::data_contract::accessors::v0::DataContractV0Setters;
         use dash_sdk::dpp::data_contract::document_type::accessors::DocumentTypeV0Getters;
         use dash_sdk::dpp::data_contract::document_type::DocumentPropertyType;
@@ -886,11 +922,10 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        let key = key();
         let build = Build {
             dc: Arc::new(dc),
             owner: parse_id(intent["ownerId"].as_str().unwrap(), "owner").unwrap(),
-            key: &key,
+            key,
             version,
         };
         let id = || doc["id"].as_str().unwrap();

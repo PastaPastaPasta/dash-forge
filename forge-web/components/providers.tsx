@@ -8,6 +8,7 @@ import { OrgPoller } from '@/hooks/use-orgs'
 import { UserSyncDriver } from '@/hooks/use-user-sync'
 import { dapiReadAddresses, DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { installDapiFetchGate } from '@/lib/sdk/budget'
+import { keptNodeSet, preconnectNodes } from '@/lib/sdk/node-set'
 import { stopPrehydrationCatcher } from '@/lib/prehydration'
 import { installHashLinkHistory } from '@/lib/hash-links'
 import { installSamePageLinks } from '@/hooks/use-route'
@@ -15,6 +16,8 @@ import { installSamePageLinks } from '@/hooks/use-route'
 // Before any component runs: every DAPI request of this page, including the Core-over-DAPI
 // calls sign-in makes before the SDK connects, goes through the shared request budget.
 installDapiFetchGate(dapiReadAddresses(NETWORKS[DEFAULT_NETWORK]))
+// The nodes this browser read from last time (`node-set.ts`): connect now, while the SDK downloads.
+preconnectNodes(keptNodeSet(NETWORKS[DEFAULT_NETWORK]))
 
 /**
  * App-wide client providers. The theme follows the OS (`prefers-color-scheme`) until the user

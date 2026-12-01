@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 
-import { fetchAndCompile, fetchAndCompileWithRetry, type DownloadProgress } from './wasm-fetch'
+import { fetchAndCompile, fetchAndCompileWithRetry, wasmPartUrls, type DownloadProgress } from './wasm-fetch'
 
 function streamOf(chunks: Uint8Array[], gapMs = 0): ReadableStream<Uint8Array> {
   let i = 0
@@ -35,6 +35,59 @@ describe('fetchAndCompile (D-025)', () => {
     expect(mod).toEqual({ bytes: 12, type: 'application/wasm' })
     expect(seen.map((p) => p.loaded)).toEqual([0, 3, 7, 12])
     expect(seen.every((p) => p.total === 12)).toBe(true)
+  })
+
+  it('downloads a split wasm part by part, as one stream with one progress count', async () => {
+    const bodies: Record<string, Uint8Array[]> = { '/x.0.wasm': [new Uint8Array([1, 2]), new Uint8Array([3])], '/x.1.wasm': [new Uint8Array([4, 5])] }
+    const order: string[] = []
+    const fetchImpl = vi.fn(async (u: string | URL | Request) => {
+      order.push(String(u))
+      return new Response(streamOf(bodies[String(u)]!), { status: 200 })
+    })
+    const seen: number[] = []
+    const compile = async (r: Response): Promise<WebAssembly.Module> => [...new Uint8Array(await r.arrayBuffer())] as unknown as WebAssembly.Module
+    const mod = await fetchAndCompile(['/x.0.wasm', '/x.1.wasm'], 5, (p) => seen.push(p.loaded), { fetchImpl, compile })
+    expect(mod).toEqual([1, 2, 3, 4, 5])
+    expect(order).toEqual(['/x.0.wasm', '/x.1.wasm'])
+    expect(seen).toEqual([0, 2, 3, 5])
+  })
+
+  it('fails with the HTTP error of a later part', async () => {
+    const fetchImpl = vi.fn(async (u: string | URL | Request) =>
+      String(u).endsWith('.1.wasm') ? new Response('nope', { status: 404 }) : new Response(streamOf([new Uint8Array(3)]), { status: 200 }),
+    )
+    await expect(fetchAndCompile(['/x.0.wasm', '/x.1.wasm'], 0, undefined, { fetchImpl, compile: drain })).rejects.toThrow('HTTP 404')
+  })
+
+  it('keeps the relative path of webpack\'s asset URL, which is not an absolute URL', () => {
+    const relative = { href: '/_next/static/wasm/wasm_sdk_bg.0123abcd.wasm' } as URL
+    expect(wasmPartUrls(relative, 2)).toEqual(['/_next/static/wasm/wasm_sdk_bg.0123abcd.0.wasm', '/_next/static/wasm/wasm_sdk_bg.0123abcd.1.wasm'])
+  })
+
+  it('fetches no further part once the compiler cancels the stream', async () => {
+    const order: string[] = []
+    const fetchImpl = vi.fn(async (u: string | URL | Request) => {
+      order.push(String(u))
+      return new Response(streamOf([new Uint8Array(3), new Uint8Array(3)], 5), { status: 200 })
+    })
+    const compile = async (r: Response): Promise<WebAssembly.Module> => {
+      const reader = r.body!.getReader()
+      await reader.read()
+      await reader.cancel()
+      throw new WebAssembly.CompileError('not wasm')
+    }
+    await expect(fetchAndCompile(['/x.0.wasm', '/x.1.wasm'], 0, undefined, { fetchImpl, compile })).rejects.toBeInstanceOf(WebAssembly.CompileError)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(order).toEqual(['/x.0.wasm'])
+  })
+
+  it('names the parts of a split wasm after the whole file', () => {
+    const url = new URL('https://forge.example/_next/static/wasm/wasm_sdk_bg.0123abcd.wasm')
+    expect(wasmPartUrls(url, 1)).toEqual([url])
+    expect(wasmPartUrls(url, 2)).toEqual([
+      'https://forge.example/_next/static/wasm/wasm_sdk_bg.0123abcd.0.wasm',
+      'https://forge.example/_next/static/wasm/wasm_sdk_bg.0123abcd.1.wasm',
+    ])
   })
 
   it('fails on an HTTP error', async () => {

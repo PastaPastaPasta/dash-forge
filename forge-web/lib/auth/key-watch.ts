@@ -16,6 +16,106 @@ export interface WatchedKey {
   readonly purpose: number
   readonly level: number
   readonly disabled: boolean
+  /**
+   * This device was told to expect it: the user copied a `dg auth login` command here lately
+   * ({@link expectCliKey}), it is the only new key, and it has a sign-in key's shape
+   * ({@link isForgeSignInKey}). The alert then reads as "your dg sign-in?", not as an alarm.
+   */
+  readonly expected?: boolean
+}
+
+/** What {@link isForgeSignInKey} reads of a chain key. */
+export interface SignInKeyShape {
+  readonly purposeNumber: number
+  readonly securityLevelNumber: number
+  readonly totalBudget?: bigint
+  readonly expiresAt?: bigint
+  readonly contractBounds?: { toJSON(): { $type: string; id: string } }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+/** dg's largest sign-in budget (`WALLET_MAX_BUDGET_DASH`, 5 DASH), in credits. */
+const SIGN_IN_MAX_BUDGET = 5n * 100_000_000_000n
+/** A sign-in key lives at most a year (TS-06), plus a day for clock skew. */
+const SIGN_IN_MAX_LIFETIME_MS = 366 * DAY_MS
+
+/**
+ * Whether a chain key has the shape of the key `dg auth login` (or a browser or wallet sign-in)
+ * registers: AUTHENTICATION at HIGH, bound to the Forge contract group, with a budget of at most
+ * 5 DASH and an expiry within a year. Such a key still acts as the identity on Forge (it can add
+ * members, push and change settings) until it expires or is disabled.
+ */
+export function isForgeSignInKey(k: SignInKeyShape, forgeGroup: string | undefined, now = Date.now()): boolean {
+  if (forgeGroup === undefined || k.purposeNumber !== 0 || k.securityLevelNumber !== 2) return false
+  if (k.totalBudget === undefined || k.totalBudget <= 0n || k.totalBudget > SIGN_IN_MAX_BUDGET) return false
+  if (k.expiresAt === undefined || Number(k.expiresAt) <= now || Number(k.expiresAt) > now + SIGN_IN_MAX_LIFETIME_MS) return false
+  const b = k.contractBounds?.toJSON()
+  return b?.$type === 'contractGroup' && b.id === forgeGroup
+}
+
+/** How long a copied `dg auth login` command makes this device expect a new key. */
+const EXPECT_CLI_KEY_MS = 6 * 60 * 60 * 1000
+const expectKey = (network: Network): string => `forge:expect-cli-key:${network}`
+
+/**
+ * A copied `dg auth login`: when, the identity signed in here then (null: none), and once a key
+ * has been matched to it, that key's id. A matched mark calms that one key and no other.
+ */
+interface CliKeyMark {
+  readonly at: number
+  readonly identityId: string | null
+  readonly keyId?: number
+}
+
+function readMark(network: Network): CliKeyMark | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(expectKey(network))
+    if (!raw) return null
+    const m = JSON.parse(raw) as CliKeyMark
+    if (!Number.isFinite(m.at) || (m.identityId !== null && typeof m.identityId !== 'string')) return null
+    return m.keyId === undefined || Number.isInteger(m.keyId) ? m : null
+  } catch {
+    return null
+  }
+}
+
+function writeMark(network: Network, mark: CliKeyMark): void {
+  try {
+    globalThis.localStorage?.setItem(expectKey(network), JSON.stringify(mark))
+  } catch {
+    /* storage blocked: the alert stays an alarm */
+  }
+}
+
+/** The user copied a `dg auth login` command on this device (signed in as `identityId`, if anyone). */
+export function expectCliKey(network: Network, identityId: string | null, now = Date.now()): void {
+  writeMark(network, { at: now, identityId })
+}
+
+/** Forget the copied command: its key was seen or disabled, or the user signed out. */
+export function clearCliKeyExpected(network: Network): void {
+  try {
+    globalThis.localStorage?.removeItem(expectKey(network))
+  } catch {
+    /* nothing to clear */
+  }
+}
+
+/**
+ * Mark the one expected key (see {@link WatchedKey.expected}). It needs a `dg auth login` copied
+ * here in the last 6 hours, by this identity (or while no one was signed in), and exactly one new
+ * key, of a sign-in key's shape. The first key matched is bound to the mark: later, only that key
+ * can be the expected one. Two or more new keys are never marked.
+ */
+export function markExpected(network: Network, identityId: string, added: readonly WatchedKey[], shapes: ReadonlyMap<number, boolean>, now = Date.now()): WatchedKey[] {
+  const mark = readMark(network)
+  const one = added.length === 1 ? added[0]! : null
+  if (mark === null || one === null || shapes.get(one.keyId) !== true) return [...added]
+  if (mark.at > now || now - mark.at >= EXPECT_CLI_KEY_MS) return [...added]
+  if (mark.identityId !== null && mark.identityId !== identityId) return [...added]
+  if (mark.keyId !== undefined && mark.keyId !== one.keyId) return [...added]
+  if (mark.keyId === undefined) writeMark(network, { ...mark, identityId, keyId: one.keyId })
+  return [{ ...one, expected: true }]
 }
 
 /** The ids the device knew when it last looked. */

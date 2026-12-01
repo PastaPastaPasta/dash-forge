@@ -15,7 +15,7 @@ import { FileText, GitBranch, GitCommit, Rocket } from 'lucide-react'
 import { CopyRow } from '@/components/ui/copy-row'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { dashRange, PUSH_COST_DASH } from '@/lib/sdk/cost'
-import { repoCommands, shellWord } from '@/lib/view/repo-commands'
+import { INSTALL_COMMAND, repoCommands, shellWord } from '@/lib/view/repo-commands'
 import type { BrowseReader } from '@/lib/browse'
 import { loadRepoFacts } from '@/lib/view/repo-facts'
 import { repoKey } from '@/lib/repo'
@@ -63,6 +63,7 @@ import { BeingMadePublicState } from '@/components/repo/conversion-status'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { DOCS } from '@/lib/docs-links'
 import { PhoneCloneBox } from '@/components/repo/phone-clone'
+import { expectCliKey } from '@/lib/auth/key-watch'
 
 /** The ref bar counts at most this many commits (one read each), then shows `100+`. */
 const HOME_COMMIT_COUNT_CAP = 100
@@ -321,6 +322,9 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
   const cmd = repoCommands(addr.owner, addr.name)
   const configured = home.backend.kind !== 'platform' || home.backend.uris.length > 0
   const canConfigure = useCanConfigureStorage(home)
+  const { identity } = useAuth()
+  // Copying a `dg auth login` here tells the new-key alert that a dg key may follow (TS-07).
+  const expectDgKey = (): void => expectCliKey(ACTIVE_NETWORK.network, identity)
   const branchName = shellWord(branch.replace(/^refs\/heads\//, ''))
   const repoName = home.repo.name || addr.name
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'
@@ -348,6 +352,7 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         <h3 className="text-dense font-medium">Push an existing repository</h3>
         <CopyRow text={cmd.remoteAdd} label="Copy the remote add command" />
         <CopyRow text={cmd.setNetwork} label="Copy the network setting" />
+        <CopyRow text={`git branch -m ${branchName}`} label="Copy the branch rename command" />
         <CopyRow text={`git push -u origin ${branchName}`} label="Copy the push command" />
       </div>
 
@@ -370,22 +375,23 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
             First time? Install tools &amp; sign in
           </summary>
           <div className="mt-2 space-y-2">
+            <CopyRow text={INSTALL_COMMAND} label="Copy the install command" />
             <p className={note}>
-              Needs <span className="font-mono">git-remote-dash</span> and <span className="font-mono">dg</span>.{' '}
+              Installs <span className="font-mono">dg</span> and <span className="font-mono">git-remote-dash</span> on Linux and macOS.{' '}
               <Link href={DOCS.install} className="hit-area text-forge-700 underline dark:text-forge-400">
-                Install →
+                Other systems →
               </Link>
             </p>
             {ACTIVE_NETWORK.network === 'testnet' ? (
               <>
-                <CopyRow text={cmd.authLoginWords} label="Copy the sign-in command" />
+                <CopyRow text={cmd.authLoginWords} label="Copy the sign-in command" onCopied={expectDgKey} />
                 <p className={note} data-testid="empty-repo-sign-in">
                   Type your 12 words when it asks (released DashPay builds can&apos;t sign in on testnet since its latest Platform upgrade). New identity: <span className="font-mono">{cmd.authNew}</span>.
                 </p>
               </>
             ) : (
               <>
-                <CopyRow text={cmd.authLogin} label="Copy the sign-in command" />
+                <CopyRow text={cmd.authLogin} label="Copy the sign-in command" onCopied={expectDgKey} />
                 <p className={note} data-testid="empty-repo-sign-in">
                   Scan the QR code with DashPay for Android or Dash Wallet for iOS, or use your 12 words with{' '}
                   <span className="font-mono">{cmd.authLoginWords}</span>. New identity: <span className="font-mono">{cmd.authNew}</span>.

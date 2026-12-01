@@ -42,12 +42,14 @@ import {
   type RequestStatus,
 } from './requests'
 import { memberIndex, rosterCeremony, rosterFromDoc, rosterFromIdentity, shareMatches, type Roster } from './roster'
+import { rosterOfCeremony } from './grow'
+import { readForgeOrg } from './grow-service'
 import { reduce, requirementKey, type ProposalBody, type RoomState } from './state'
 import { cacheCeremony, cachedCeremony, saveOrg, type OrgMember, type OrgRecord, type Unlocked } from './store'
 import { buildUnsigned, decodeUnsigned, derivedFor, intentFor, nonceProblem, protectedProfileProblem, reviewDecoded, signedTransition, type DecodedTransition, type ReviewContext, type WriteSpec } from './transition'
 import { OrgUnavailableError, orgContractOf, platformOrgPort, type OrgPort } from './transport'
 import { assert, hex, unhex } from './util'
-import { memberChangeProblem } from './actions'
+import { consentBeforeGrant, memberChangeProblem } from './actions'
 
 interface Facades {
   identities: { contractNonce(identityId: string, contractId: string): Promise<bigint | undefined> }
@@ -245,7 +247,26 @@ async function rosterCeremonyFromRelay(record: OrgRecord, roster: Roster): Promi
  * The roster (§10.2): the organization's `org` document while its group key is the identity's
  * enabled key, else the ceremony kept in this browser, else the ceremony read from the relay.
  */
+/** Whether the organization was made in Forge: its room is its identity id (§12.9). */
+export const isForgeRoom = (record: Pick<OrgRecord, 'orgId' | 'room'>): boolean => record.room === record.orgId
+
+/** The current key set of an organization made or grown in Forge, from its members' logs (§12.6), with the full room state kept for signing. */
+async function forgeRoster(sdk: EvoSDK, port: OrgPort, record: OrgRecord): Promise<Roster | null> {
+  const read = await readForgeOrg({ sdk, port, network: record.network }, record.orgId, record.room, { seeds: record.identityId ? [record.identityId] : [] })
+  if (read.current === null) return null
+  ceremonyStates.set(record.orgId, read.state)
+  return rosterOfCeremony(record.orgId, read.current, null)
+}
+
+/** The full room state this tab read for an organization (its ceremonies with their transcripts), if any. */
+export const ceremonyStateOf = (orgId: string): RoomState | null => ceremonyStates.get(orgId) ?? null
+
 async function loadRoster(sdk: EvoSDK, port: OrgPort, record: OrgRecord): Promise<Roster> {
+  if (isForgeRoom(record)) {
+    const roster = await forgeRoster(sdk, port, record)
+    if (roster) return roster
+    throw new Error("This organization's keys could not be read from Platform yet; try again in a moment.")
+  }
   const doc = await port.orgDoc(record.orgId)
   let state = ceremonyStates.get(record.orgId) ?? null
   const fromDoc = doc ? rosterFromDoc(record.orgId, doc.fields) : null
@@ -274,7 +295,11 @@ async function loadRoster(sdk: EvoSDK, port: OrgPort, record: OrgRecord): Promis
     const messages = ceremonyOnly((await pullRoom(record.relay, record.room)).messages)
     const fresh = reduce(messages, { room: record.room })
     found = await resolves(fresh)
-    if (!found) throw new Error("This group's keys no longer control the organization's identity. Reconnect it from its invite.")
+    if (!found) {
+      const grown = await forgeRoster(sdk, port, record).catch(() => null)
+      if (grown) return grown
+      throw new Error("This group's keys no longer control the organization's identity. Reconnect it from its invite.")
+    }
     cacheCeremony(record.network, record.orgId, messages)
     ceremonyStates.set(record.orgId, fresh)
   }
@@ -338,6 +363,8 @@ export interface OrgView {
   readonly unreadLogs: number
   /** None of this member's bound keys is in the current roster: connect again from the new invite. */
   readonly reconnect: boolean
+  /** Nonces the organization's open key changes hold for their roster and profile parts. */
+  readonly keyChangeHeld?: readonly { readonly contractId: string; readonly nonce: bigint }[]
 }
 
 export interface LoadOptions {
@@ -426,9 +453,17 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
   const unreadLogs = new Set(members.filter((_, i) => read[i]?.status === 'rejected').map((m) => hex(m.authPub))).size
   const { envelopes, carriedAt } = mergeLogs(logs, envelopeId)
   const state = reduce(envelopes, { room: roster.room, ceremonies: [rosterCeremony(roster)], carriedAt })
-  const requests = groupRequests(state, roster.cid)
+  const grouped = groupRequests(state, roster.cid)
   const decoded = new Map<string, DecodedTransition | null>()
-  await Promise.all(requests.flatMap((r) => r.proposals.map(async (p) => decoded.set(p.id, await decodeCached(p.body.unsigned)))))
+  await Promise.all(grouped.flatMap((r) => r.proposals.map(async (p) => decoded.set(p.id, await decodeCached(p.body.unsigned)))))
+  // Key changes (§12.4) are shown and signed as changes of signers, not as requests.
+  const isKeyChange = (r: OrgRequest): boolean => r.proposals.some((p) => decoded.get(p.id)?.kind === 'IdentityUpdate')
+  const requests = grouped.filter((r) => !isKeyChange(r))
+  const keyChangeHeld = grouped
+    .filter(isKeyChange)
+    .flatMap((r) => r.proposals.map((p) => decoded.get(p.id)))
+    .filter((d): d is DecodedTransition => d !== null && d !== undefined && d.kind.startsWith('DocumentsBatch') && d.ownerId === record.orgId)
+    .map((d) => ({ contractId: d.contractId, nonce: d.nonce }))
   const currentNonce = await nonceReader(
     sdk,
     record.orgId,
@@ -530,7 +565,7 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
       viewerDeclined,
     })
   }
-  return { record: enriched, roster, state, members, requests: views, unreadLogs, reconnect: viewerKey === null }
+  return { record: enriched, roster, state, members, requests: views, unreadLogs, reconnect: viewerKey === null, keyChangeHeld }
 }
 
 /** A name for the organization, as dg picks one: the label it was connected with, else its DPNS name, else its key ceremony's label, else a short id. */
@@ -617,6 +652,7 @@ export function requestLink(orgId: string, id: string): string {
  */
 export function openNonces(view: OrgView): Map<string, Set<bigint>> {
   const held = new Map<string, Set<bigint>>()
+  for (const k of view.keyChangeHeld ?? []) held.set(k.contractId, (held.get(k.contractId) ?? new Set<bigint>()).add(k.nonce))
   const members = new Set(view.roster.members)
   for (const r of view.requests) {
     if (declinedOut(r.request, members, view.roster.threshold)) continue
@@ -841,6 +877,7 @@ export async function finishRequest(sdk: EvoSDK, view: OrgView, request: Request
     if (p.status !== 'ready' && p.status !== 'executed') break
     const signature = combine(state, p.id)[key]
     assert(signature, 'the shares do not combine')
+    if (d.action === 'create') await consentBeforeGrant(sdk, opts.forge, opts.auth, record.orgId, d.documentType, d.data)
     try {
       const st = await signedTransition(p.body.unsigned, signature.signature)
       await broadcastPresigned(sdk, st, {

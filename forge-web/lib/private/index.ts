@@ -49,6 +49,7 @@ export {
   MalformedError,
   PAD_BUCKET,
   RECIPIENT_TAG,
+  encodeTlv,
   letterKind,
   parseLetterTlv,
   parseMembersTlv,

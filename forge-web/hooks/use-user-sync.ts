@@ -21,6 +21,7 @@ import { loadStorageConfig, updateStorageConfig, type StorageConfig } from '@/li
 import { setActive } from '@/lib/user-sync/overlay'
 import { forgeUserPort } from '@/lib/user-sync/platform'
 import { syncedAt, syncUserSettings } from '@/lib/user-sync/service'
+import { assertMoveFinished, moveUnfinished, pendingMove } from '@/lib/user-sync/unfinished-move'
 import { dropSyncedStorage, onLocalSettingsChange, requestUserSync, syncSubject, setSyncSubject, subscribeUserSync, userSyncStatus, type UserSyncStatus } from '@/lib/user-sync/session'
 
 /** The least time between two syncs a tab switch starts. */
@@ -70,9 +71,19 @@ export function UserSyncDriver(): null {
       if (keyId === null || sdk === null || signer === null) {
         setSyncSubject(identity, { kind: 'local', syncedAt: at })
         // The identity syncs with a key this browser lacks (another sign-in, or a wallet that did not send it): the phrase adds it.
+        // One with no sync key at all (made in the browser, or with `dg auth new`): the phrase registers its first.
         if (keyId === null && sdk !== null && unlockScope === 'full') {
-          const current = await forgeUserPort(sdk, user, null).syncKey(identity).catch(() => null)
-          if (!stale && current !== null) setSyncSubject(identity, { kind: 'local', syncedAt: at, addKey: true })
+          // A read that fails, or a node that doesn't show the identity yet, offers neither.
+          const port = forgeUserPort(sdk, user, null)
+          // A turn-on (or move) from here that registered the current key and stopped: finish it, not just add the key.
+          if (await moveUnfinished(port, identity, null, pendingMove(ACTIVE_NETWORK.key, identity))) {
+            if (!stale) setSyncSubject(identity, { kind: 'behind', syncedAt: at, turnOn: true })
+            return
+          }
+          const keys = await port.identitySyncKeys(identity).catch(() => null)
+          if (stale || keys === null) return
+          const live = keys.keys.some((k) => !k.disabled)
+          setSyncSubject(identity, live ? { kind: 'local', syncedAt: at, addKey: true } : { kind: 'local', syncedAt: at, firstKey: true })
         }
         return
       }
@@ -88,11 +99,12 @@ export function UserSyncDriver(): null {
           : null
       const deviceId = deviceShortId()
       void requestUserSync(identity, () =>
-        withSyncKey(DEFAULT_NETWORK, identity, (kid, E) =>
-          spendAction(namedAction('Settings synced'), (tag) =>
+        withSyncKey(DEFAULT_NETWORK, identity, async (kid, E) => {
+          await assertMoveFinished(forgeUserPort(sdk, user, null), ACTIVE_NETWORK.key, identity, kid)
+          return spendAction(namedAction('Settings synced'), (tag) =>
             syncUserSettings({ port: forgeUserPort(sdk, user, tag(quietSigner(controller, signer))), networkKey: ACTIVE_NETWORK.key, network: DEFAULT_NETWORK, identityId: identity, keyId: kid, E, deviceId, storage: local, stillActive: () => syncSubject() === identity }),
-          ),
-        ),
+          )
+        }),
       )
     })()
     return () => {

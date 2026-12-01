@@ -47,7 +47,7 @@ Whoever controls that endpoint could hand out a key of their own and vouch for f
 
 ### The web app cross-checks the keys with a second source
 
-On every repository page the web app fetches the quorum list again from that endpoint, and also asks a random Platform node for its list (DAPI's `getCurrentQuorumsInfo`, trying up to three nodes until one answers). It compares the keys quorum by quorum:
+On every repository page the web app takes the quorum list the SDK fetched from that endpoint on that page (or fetches it again when that answer is more than a minute old), and also asks a random Platform node for its list (DAPI's `getCurrentQuorumsInfo`, trying up to three nodes until one answers). It compares the keys quorum by quorum:
 
 | Outcome | What the **Chain data** row shows |
 |---|---|
@@ -56,7 +56,7 @@ On every repository page the web app fetches the quorum list again from that end
 | No node answered, or none is configured for this network | **Partly verified**: "Only one key source answered" |
 | The node's list lacks a quorum the endpoint lists, even after one retry (usually a rotation between the two reads), or the endpoint did not answer | **Partly verified**: "The keys could not be compared with a second source", with the reason |
 
-The card says plainly that the app compared a fresh fetch of the key list: it cannot inspect the copy the SDK itself holds. The DAPI node lists come from `forge-contracts/deployments/<network>.json`.
+The card says plainly that the app compared the key list as the endpoint sent it to the SDK (or a fresh fetch of it): it cannot inspect the copy the SDK itself holds. The DAPI node lists come from `forge-contracts/deployments/<network>.json`.
 
 The CLI does not cross-check yet: `dg` and `git-remote-dash` trust the endpoint. **Coming soon:** quorum verification over SPV in the CLI, so that it needs no key endpoint at all.
 

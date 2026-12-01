@@ -67,6 +67,34 @@ impl Entry {
     }
 }
 
+/// The one entry that merges first writer wins: the organization slot's member phrase
+/// (organizations design §12.2), which no client ever replaces.
+const FIRST_WRITER_FORMAT: &str = "forge-user/org";
+const FIRST_WRITER_KEY: &str = "phrase";
+
+impl Entry {
+    /// Whether `self` wins over `other` when the first writer wins: a live entry over a
+    /// tombstone, else the lower `at`, and on a tie the lower value.
+    fn first_beats(&self, other: &Entry) -> bool {
+        match (&self.v, &other.v) {
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            _ => match self.at.cmp(&other.at) {
+                std::cmp::Ordering::Less => true,
+                std::cmp::Ordering::Greater => false,
+                std::cmp::Ordering::Equal => {
+                    let text = |e: &Entry| {
+                        e.v.as_ref()
+                            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+                            .unwrap_or_default()
+                    };
+                    text(self) < text(other)
+                }
+            },
+        }
+    }
+}
+
 /// A slot's plaintext.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SlotDoc {
@@ -139,8 +167,10 @@ impl SlotDoc {
     }
 
     fn put(&mut self, key: &str, entry: Entry) -> bool {
+        let first_writer = self.format == FIRST_WRITER_FORMAT && key == FIRST_WRITER_KEY;
         match self.entries.get(key) {
-            Some(old) if !entry.beats(old) => false,
+            Some(old) if first_writer && !entry.first_beats(old) => false,
+            Some(old) if !first_writer && !entry.beats(old) => false,
             _ => {
                 self.entries.insert(key.to_string(), entry);
                 true

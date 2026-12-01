@@ -5,7 +5,7 @@ import type { ForgeIds } from '../deployments'
 import { DOC, type RepoRef } from '../repo/contract'
 import { descriptionProblem, readTopicDocIds, repoEditChanges, topicChanges, topicDocData, topicsProblem, type RepoDocEdit } from '../repo/settings'
 import { contractOf } from '../repo/source'
-import { checkRepoInput, firstConfigData, membershipData, normalizeRepoName, planMemberGrant, planMemberRevoke, planRoleChange, refuseMemberChangeWithEnvironments, repoCreateData, type CreateRepoInput } from '../repo/writes'
+import { acceptInvite, checkRepoInput, firstConfigData, membershipData, normalizeRepoName, planMemberGrant, planMemberRevoke, planRoleChange, refuseMemberChangeWithEnvironments, repoCreateData, type CreateRepoInput } from '../repo/writes'
 import { hasMembersKey } from '../repo/members-writes'
 import { readNewestManifestOfKind } from '../repo/packs'
 import { PACK_KIND } from '../constants'
@@ -21,6 +21,7 @@ import { MAX_LINKS, PROFILE_FIELDS, type ProfileFields } from '../rules/profile'
 import { profileData, profileFromDoc, sameProfile } from '../repo/profile'
 import { sameValue } from './util'
 import type { DecodedTransition, WriteSpec } from './transition'
+import type { WriteAuth } from '../sdk/write'
 
 interface StoredDoc {
   readonly revision?: bigint
@@ -29,7 +30,12 @@ interface StoredDoc {
 
 const documentsOf = (sdk: EvoSDK) => (sdk as unknown as { documents: { get(c: string, t: string, id: string): Promise<StoredDoc | undefined | null> } }).documents
 
-export async function newRepoRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string, orgLabel: string, raw: CreateRepoInput): Promise<CreateRequestInput> {
+/**
+ * Create a repository under an organization: `repo`, the organization's own `maintainer`, the first
+ * `config`, and, with `creator`, a `maintainer` grant for the member who creates it (§12.5), whose
+ * `consent` they write once the repository exists, so they push with their own identity.
+ */
+export async function newRepoRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string, orgLabel: string, raw: CreateRepoInput, creator?: string): Promise<CreateRequestInput> {
   const name = normalizeRepoName(raw.name)
   const input: CreateRepoInput = { ...raw, name, visibility: 'public', membersOnly: false }
   checkRepoInput(input)
@@ -52,9 +58,13 @@ export async function newRepoRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string
     contractId: forge.core,
     after: ([repoId]) => ({ action: 'create', contractId: forge.core, documentType: DOC.config, data: firstConfigData(decodeIdentifier(repoId as string), 'public', input) }),
   }
+  const grant: LaterSpec[] =
+    creator === undefined || creator === orgId
+      ? []
+      : [{ contractId: forge.core, after: ([repoId]) => ({ action: 'create', contractId: forge.core, documentType: DOC.maintainer, data: membershipData(repoFor(repoId as string), creator) }) }]
   return {
     title: `Create ${orgLabel}/${name}`,
-    specs: [{ action: 'create', contractId: forge.core, documentType: DOC.repo, data: repoCreateData(name, input, 'public') }, maintainer, config],
+    specs: [{ action: 'create', contractId: forge.core, documentType: DOC.repo, data: repoCreateData(name, input, 'public') }, maintainer, config, ...grant],
   }
 }
 
@@ -239,4 +249,11 @@ export async function profileRequest(sdk: EvoSDK, forge: ForgeIds, orgId: string
   const keys = new Set([...Object.keys(props), ...Object.keys(data)])
   if ([...keys].every((k) => sameValue(props[k], data[k]))) return null
   return { title, specs: [{ action: 'replace', contractId, documentType: DOC.profile, documentId: profileId as string, revision: stored.revision ?? 1n, data }] }
+}
+
+/** Before the organization grants `memberId` access, the member's own `consent` (§12.5): written here when the signed-in member is that member. */
+export async function consentBeforeGrant(sdk: EvoSDK, forge: ForgeIds, auth: WriteAuth, orgId: string, documentType: string, data: Readonly<Record<string, unknown>>): Promise<void> {
+  if (!MEMBER_TYPES.has(documentType) || !(data['repoId'] instanceof Uint8Array) || !(data['memberId'] instanceof Uint8Array)) return
+  if (base58Encode(data['memberId']) !== auth.identityId || data['consentBy'] === undefined) return
+  await acceptInvite(sdk, auth, { forge, repoId: base58Encode(data['repoId']), ownerId: orgId, name: '', visibility: 'public' })
 }

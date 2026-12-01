@@ -126,6 +126,46 @@ pub fn approve(
     )
 }
 
+/// An `approve` envelope for `proposal_id` with a share signature for every requirement whose
+/// ceremony one of `held` belongs to (a key change needs the old master and the new slots, §12.4).
+pub fn approve_with(
+    held: &[&Shares],
+    keys: &MemberKeys,
+    state: &RoomState,
+    room: &str,
+    proposal_id: &str,
+    at: &str,
+) -> Result<Value, OrgError> {
+    let p = state
+        .proposals
+        .get(proposal_id)
+        .ok_or_else(|| OrgError::Malformed(format!("unknown proposal {proposal_id}")))?;
+    let message = p.signable();
+    let mut signed = Map::new();
+    for (cid, slot) in p.posted_requirements() {
+        let Some(shares) = held.iter().find(|s| s.cid == cid) else {
+            continue;
+        };
+        let share = shares
+            .get(&slot)
+            .ok_or_else(|| OrgError::Malformed(format!("slot {slot} is not in the ceremony")))?;
+        signed.insert(
+            super::state::requirement_key(&cid, &slot),
+            json!({ "index": shares.index, "share": hex::encode(bls::sign_share(share, &message)) }),
+        );
+    }
+    if signed.is_empty() {
+        return Err(OrgError::NotAMember);
+    }
+    seal(
+        keys,
+        room,
+        "approve",
+        json!({ "proposalId": proposal_id, "shares": signed }),
+        at,
+    )
+}
+
 pub fn reject(
     keys: &MemberKeys,
     room: &str,

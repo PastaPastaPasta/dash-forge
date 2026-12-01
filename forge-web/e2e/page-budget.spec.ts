@@ -224,7 +224,10 @@ test.describe('page request budget (S-1)', () => {
     const profileReads = all.filter((r) => r.method === 'getDocuments' && decodeDocumentsRequest(r.body)?.documentType === 'profile')
     expect(profileReads.length, 'the profile document is read once').toBe(1)
     expect(all.filter((r) => r.method === 'getIdentityBalance').length, 'the identity is read once').toBe(1)
-    expect(all.length, summary(all)).toBeLessThanOrEqual(PROFILE_COLD)
+    // Later pages of a read grow with the fixture's data, not with the page's code: the QA
+    // MAINTAINER is a member of 200+ testnet repos, so its membership list takes 3 pages.
+    const firstPages = all.filter((r) => !(r.method === 'getDocuments' && decodeDocumentsRequest(r.body)?.startAfter))
+    expect(firstPages.length, summary(all)).toBeLessThanOrEqual(PROFILE_COLD)
     expect(errors, errors.join('\n')).toEqual([])
     await shot(page, 'pb-07-profile-cold')
     await context.close()

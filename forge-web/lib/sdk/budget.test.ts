@@ -12,6 +12,7 @@ import {
   LOW_WATER,
   RequestBudget,
   SHORT_WAIT_MS,
+  STALL_MS,
   anyOf,
   dapiNodeOf,
   gatedFetch,
@@ -95,6 +96,40 @@ afterEach(() => {
 })
 
 describe('RequestBudget', () => {
+  it('tells its fault listeners of each node found down, until they unsubscribe; a throwing listener is its own', () => {
+    const budget = new RequestBudget()
+    const seen: string[] = []
+    budget.onNodeFault(() => {
+      throw new Error('listener bug')
+    })
+    const off = budget.onNodeFault((node) => seen.push(node))
+    budget.markDown(NODE, Date.now() + DOWN_MS)
+    off()
+    budget.markDown(OTHER, Date.now() + DOWN_MS)
+    expect(seen).toEqual([NODE])
+  })
+
+  it('fails over only to the nodes set for the page once they are set; a hedge may still go elsewhere', () => {
+    const budget = new RequestBudget()
+    budget.addNodes([NODE, OTHER, THIRD])
+    budget.setNodes([NODE, OTHER])
+    // OTHER is down: no pinned node is free, so NODE's wait is not handed off to THIRD.
+    budget.markDown(OTHER, Date.now() + DOWN_MS)
+    expect(budget.shouldFailOver(NODE)).toBe(false)
+    expect(budget.freeNode(NODE)).toBe(THIRD)
+    // Pinned, a held node fails over every time while another pinned node is free: the SDK takes
+    // its few nodes in turn, so the fail-over budget does not apply.
+    budget.setNodes([NODE, OTHER, THIRD])
+    budget.hold(NODE, Date.now() + 30_000)
+    for (let i = 0; i < 10; i++) {
+      expect(budget.shouldFailOver(NODE)).toBe(true)
+      budget.failedOver()
+    }
+    // Unpinned again (an empty set): the budget applies, and those ten spent it.
+    budget.setNodes([])
+    expect(budget.shouldFailOver(NODE)).toBe(false)
+  })
+
   it('lets a burst through, then paces one request per interval', () => {
     const budget = new RequestBudget()
     for (let i = 0; i < BURST; i++) {
@@ -444,6 +479,25 @@ describe('gatedFetch', () => {
       expect(budget.waitFor(hedgeNode).ms).toBeGreaterThanOrEqual(29_000)
       await vi.advanceTimersByTimeAsync(5000)
       expect((await pending).headers.get('grpc-status')).toBe('0')
+    })
+
+    it('counts a request the node held until the caller gave up against that node, not a quick cancel', async () => {
+      const budget = withNodes()
+      const faults: string[] = []
+      budget.onNodeFault((node) => faults.push(node))
+      const hang = vi.fn((req: Request) => new Promise<Response>((_, reject) => req.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))))
+      const quick = new AbortController()
+      const first = gatedFetch(hang as unknown as typeof fetch, budget)(METHOD, { method: 'POST', signal: quick.signal })
+      await vi.advanceTimersByTimeAsync(100)
+      quick.abort()
+      await expect(first).rejects.toThrow()
+      expect(faults).toEqual([])
+      const late = new AbortController()
+      const second = gatedFetch(hang as unknown as typeof fetch, budget)(METHOD, { method: 'POST', signal: late.signal })
+      await vi.advanceTimersByTimeAsync(STALL_MS)
+      late.abort()
+      await expect(second).rejects.toThrow()
+      expect(faults).toEqual([NODE])
     })
 
     // A streamed reply (DapiCore.watch) is cancelled by aborting the caller's signal after the

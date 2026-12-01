@@ -81,7 +81,10 @@ it('on mainnet, signed in: no forge-org contract, no organization reads or write
   await act(async () => Promise.resolve())
   expect(host.textContent).toBe('')
   expect(sdkCalls.count).toBe(0)
-  expect(fetchSpy.mock.calls.map(([url]) => String(url)).filter((u) => !u.endsWith('.wasm'))).toEqual([])
+  // The SDK's own connect (its wasm, and the quorum service's masternode list it picks nodes
+  // from, `lib/sdk/node-set.ts`) is not an organization read.
+  const connect = (u: string): boolean => u.endsWith('.wasm') || u.startsWith('https://quorums.mainnet.networks.dash.org/')
+  expect(fetchSpy.mock.calls.map(([url]) => String(url)).filter((u) => !connect(u))).toEqual([])
   expect(useOrgsStore.getState().views).toEqual({})
   act(() => root.unmount())
   vi.unstubAllGlobals()

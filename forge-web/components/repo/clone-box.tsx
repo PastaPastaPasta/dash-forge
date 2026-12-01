@@ -21,9 +21,9 @@ import { ACTIVE_NETWORK } from '@/lib/constants'
 import { cn, errorMessage } from '@/lib/utils'
 import { useCopy } from '@/hooks/use-copy'
 import { saveBytes } from '@/lib/view/release-download'
-import { GATEWAY, gatewayCloneUrl, verifyGateway, type GatewayCheck, type GatewayConfig, type ProvedRef } from '@/lib/gateway'
+import { GATEWAY, GatewayRefusal, gatewayCloneUrl, verifyGateway, type GatewayCheck, type GatewayConfig, type ProvedRef } from '@/lib/gateway'
 import { formatBytes, isPublicRef, plural, selectedTip, tipOidOf, type RepoHome, type SelectedRef } from '@/lib/view'
-import { dgNetworkFlags, repoCommands } from '@/lib/view/repo-commands'
+import { dgNetworkFlags, INSTALL_COMMAND, repoCommands } from '@/lib/view/repo-commands'
 import { resolveTip } from '@/lib/view/tip'
 import { repoKey } from '@/lib/repo'
 import { DOCS } from '@/lib/docs-links'
@@ -168,7 +168,7 @@ export function provedRefs(home: RepoHome): ProvedRef[] {
   })
 }
 
-type VerifyState = { kind: 'idle' } | { kind: 'checking' } | { kind: 'done'; check: GatewayCheck } | { kind: 'unreachable' } | { kind: 'error'; message: string }
+type VerifyState = { kind: 'idle' } | { kind: 'checking' } | { kind: 'done'; check: GatewayCheck } | { kind: 'unreachable' } | { kind: 'refused'; message: string } | { kind: 'error'; message: string }
 
 const short = (oid: string | null): string => (oid === null ? '-' : oid.slice(0, 10))
 
@@ -189,9 +189,15 @@ export function GatewayRow({ gateway, home, addr }: { gateway: GatewayConfig; ho
       const check = await verifyGateway(url, proved, { repoId: home.repo.repoId, network: ACTIVE_NETWORK.key }, { inScope })
       setState({ kind: 'done', check })
     } catch (e) {
-      // A fetch the browser blocked or that never connected (a reply without CORS headers, such as
-      // the gateway's first-copy 503) is a TypeError with no detail worth showing.
-      setState(e instanceof TypeError ? { kind: 'unreachable' } : { kind: 'error', message: errorMessage(e) })
+      // A fetch the browser blocked or that never connected (a gateway too old to send CORS headers
+      // on its errors, a proxy's error page, the network) is a TypeError with no detail worth showing.
+      setState(
+        e instanceof TypeError
+          ? { kind: 'unreachable' }
+          : e instanceof GatewayRefusal
+            ? { kind: 'refused', message: e.message }
+            : { kind: 'error', message: errorMessage(e) },
+      )
     }
   }
   return (
@@ -222,12 +228,14 @@ function GatewayVerdict({ state, url }: { state: VerifyState; url: string }): JS
       </p>
     )
   }
-  if (state.kind === 'unreachable' || state.kind === 'error') {
+  if (state.kind === 'unreachable' || state.kind === 'refused' || state.kind === 'error') {
     return (
       <p role="status" className={`${base} text-caution-700 dark:text-caution-400`} data-testid="gateway-verdict">
         {state.kind === 'unreachable'
           ? "Couldn't reach the gateway for this repo. One it hasn't copied before can take a minute: try again shortly. The Dash remote doesn't need it."
-          : `The gateway could not be checked (${state.message}). The Dash remote doesn't need it.`}
+          : state.kind === 'refused'
+            ? `The gateway says: “${state.message}”. The Dash remote doesn't need it.`
+            : `The gateway could not be checked (${state.message}). The Dash remote doesn't need it.`}
       </p>
     )
   }
@@ -385,7 +393,7 @@ function InstallSheet({ open, onClose }: { open: boolean; onClose: () => void })
         <div>
           <h3 className="mb-1 font-medium">Prebuilt binaries (Linux and macOS)</h3>
           <div className="mb-1.5 flex">
-            <CommandBox text="curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh" what="install command" />
+            <CommandBox text={INSTALL_COMMAND} what="install command" />
           </div>
           <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
             It downloads the latest release, checks its SHA-256 (and its GitHub attestation when <span className="font-mono">gh</span> is signed in),

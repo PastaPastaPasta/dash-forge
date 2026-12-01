@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/org-continue.schema.json",
+  "title": "dg org continue --json",
+  "description": "An organization's creation or change of signers picked up where it stopped.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "done",
+        "waiting",
+        "sign",
+        "nothing",
+        "created"
+      ]
+    },
+    "orgId": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "change": {
+      "type": "string"
+    },
+    "threshold": {
+      "type": "integer",
+      "description": "Signatures needed now."
+    },
+    "members": {
+      "type": "integer",
+      "description": "Signers now."
+    },
+    "network": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "status",
+    "orgId"
+  ],
+  "additionalProperties": true
+}

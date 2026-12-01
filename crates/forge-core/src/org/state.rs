@@ -9,12 +9,15 @@ use serde_json::Value;
 use super::bls;
 use super::canon::int_of;
 use super::ceremony::{
-    ceremony_id, group_keys, is_network, reveal_digest, reveal_shape_ok, slot_name_ok,
-    transcript_digest, validate_config, Config, KeySlot, SlotKeys,
+    ceremony_id, group_keys, is_network, judge_complaint, reveal_digest, reveal_shape_ok,
+    slot_name_ok, transcript_digest, validate_config, validate_config_with, Bounds, Config,
+    KeySlot, SlotKeys, Verdict,
 };
 use super::envelope::{self, is_hex, is_hex_value};
+use super::grow::{Change, ChangeBody, ForgeHello};
 
-const ORDER: [&str; 11] = [
+const ORDER: [&str; 12] = [
+    "change",
     "hello",
     "config",
     "accept",
@@ -47,29 +50,99 @@ pub struct Ceremony {
     pub config: Config,
     /// When the config envelope was posted; orders ceremonies (newest first) as web does.
     pub config_at: String,
+    /// The Forge change this ceremony runs (§12.3); `None` for a `dti` ceremony.
+    pub change: Option<String>,
     accepts: BTreeSet<u32>,
     raw_commits: BTreeMap<u32, Vec<String>>,
     raw_reveals: BTreeMap<u32, Vec<Value>>,
     raw_completes: BTreeMap<u32, Vec<Value>>,
+    raw_complaints: Vec<(u32, Value)>,
     /// The reveals the agreed completion names, by member index (empty until complete).
     pub reveals: BTreeMap<u32, Value>,
     pub result: Option<CeremonyResult>,
+    /// Why a ceremony that is not complete can no longer complete.
+    pub failure: Option<String>,
 }
 
 impl Ceremony {
-    /// A ceremony known complete without its transcript (an organization's published roster).
-    pub fn completed(cid: String, config: Config, result: CeremonyResult) -> Self {
+    fn new(cid: String, config: Config, config_at: String, change: Option<String>) -> Self {
         Self {
             cid,
             config,
-            config_at: String::new(),
+            config_at,
+            change,
             accepts: BTreeSet::new(),
             raw_commits: BTreeMap::new(),
             raw_reveals: BTreeMap::new(),
             raw_completes: BTreeMap::new(),
+            raw_complaints: Vec::new(),
             reveals: BTreeMap::new(),
-            result: Some(result),
+            result: None,
+            failure: None,
         }
+    }
+
+    /// A ceremony known complete without its transcript (an organization's published roster).
+    pub fn completed(cid: String, config: Config, result: CeremonyResult) -> Self {
+        let mut c = Self::new(cid, config, String::new(), None);
+        c.result = Some(result);
+        c
+    }
+
+    /// Whether member `index` accepted.
+    pub fn accepted(&self, index: u32) -> bool {
+        self.accepts.contains(&index)
+    }
+
+    /// Member `index`'s first commitment.
+    pub fn commit_of(&self, index: u32) -> Option<&str> {
+        self.raw_commits
+            .get(&index)
+            .and_then(|v| v.first())
+            .map(String::as_str)
+    }
+
+    /// Whether member `index` posted a reveal (valid or not).
+    pub fn revealed(&self, index: u32) -> bool {
+        self.raw_reveals.get(&index).is_some_and(|v| !v.is_empty())
+    }
+
+    /// Whether member `index` posted a completion.
+    pub fn completed_by(&self, index: u32) -> bool {
+        self.raw_completes
+            .get(&index)
+            .is_some_and(|v| !v.is_empty())
+    }
+
+    /// Whether member `index` posted a complaint.
+    pub fn complained_by(&self, index: u32) -> bool {
+        self.raw_complaints.iter().any(|(i, _)| *i == index)
+    }
+
+    /// How many members accepted, committed, revealed and completed.
+    pub fn counts(&self) -> (usize, usize, usize, usize) {
+        fn n<T>(m: &BTreeMap<u32, Vec<T>>) -> usize {
+            m.values().filter(|v| !v.is_empty()).count()
+        }
+        (
+            self.accepts.len(),
+            n(&self.raw_commits),
+            n(&self.raw_reveals),
+            n(&self.raw_completes),
+        )
+    }
+
+    /// Every member's first valid reveal and its digest, when each has one (what a member uses
+    /// to receive its shares and complete).
+    pub fn chosen_reveals(&self) -> Option<(BTreeMap<u32, Value>, BTreeMap<u32, String>)> {
+        let mut reveals = BTreeMap::new();
+        let mut digests = BTreeMap::new();
+        for p in &self.config.participants {
+            let r = valid_reveals(self, p.index).into_iter().next()?;
+            reveals.insert(p.index, r.reveal);
+            digests.insert(p.index, r.digest);
+        }
+        Some((reveals, digests))
     }
 
     /// Whether this member's shares can be recomputed from the transcript (a roster has none).
@@ -90,6 +163,8 @@ impl Ceremony {
         let n = self.config.n();
         if self.result.is_some() {
             "complete"
+        } else if self.failure.is_some() {
+            "failed"
         } else if self.accepts.len() < n {
             "accepting"
         } else if self.raw_commits.len() < n {
@@ -243,6 +318,10 @@ impl Proposal {
 #[derive(Debug, Clone, Default)]
 pub struct RoomState {
     pub hellos: BTreeMap<String, Hello>,
+    /// Forge changes by change id (§12.3), the first posted of each id.
+    pub changes: BTreeMap<String, Change>,
+    /// Forge hellos by (change id, member identity): the earliest each identity posted.
+    pub forge_hellos: BTreeMap<(String, String), ForgeHello>,
     pub ceremonies: BTreeMap<String, Ceremony>,
     pub proposals: BTreeMap<String, Proposal>,
     pub message_count: usize,
@@ -309,6 +388,8 @@ struct Message {
     kind: String,
     from: String,
     at: String,
+    /// The identities whose Platform logs carried it; `None` for a relay message.
+    carriers: Option<BTreeSet<String>>,
 }
 
 /// Reduce a room's envelopes to its state. Invalid, duplicate and other-room envelopes are
@@ -328,11 +409,12 @@ pub fn reduce_with(
 ) -> RoomState {
     let mut seen = HashSet::new();
     let mut list = Vec::new();
-    let all = messages
-        .iter()
-        .map(|m| (m, None))
-        .chain(timed.iter().map(|t| (&t.envelope, Some(t.at.as_str()))));
-    for (m, at) in all {
+    let all = messages.iter().map(|m| (m, None, None)).chain(
+        timed
+            .iter()
+            .map(|t| (&t.envelope, Some(t.at.as_str()), Some(&t.carriers))),
+    );
+    for (m, at, carriers) in all {
         let Ok(id) = envelope::id(m) else {
             continue;
         };
@@ -351,6 +433,7 @@ pub fn reduce_with(
                 .unwrap_or_default()
                 .to_string(),
             value: m.clone(),
+            carriers: carriers.cloned(),
         });
     }
     let rank = |k: &str| ORDER.iter().position(|o| *o == k).unwrap_or(usize::MAX);
@@ -390,42 +473,75 @@ fn apply(state: &mut RoomState, m: &Message) {
         .and_then(|c| state.ceremonies.get(c))
         .and_then(|c| c.config.index_of(&m.from));
     match m.kind.as_str() {
-        "hello" => {
-            if let (Some(name), Some(t)) = (b["name"].as_str(), b["transportPub"].as_str()) {
-                if is_hex(t, Some(32)) {
-                    state.hellos.insert(
-                        m.from.clone(),
-                        Hello {
-                            name: name.chars().take(64).collect(),
-                            transport_pub: t.to_string(),
-                        },
-                    );
-                }
-            }
-        }
-        "config" => {
-            let Ok(config) = validate_config(&b["config"]) else {
+        "change" => {
+            let (Some(carriers), Some(body)) = (&m.carriers, ChangeBody::parse(b)) else {
                 return;
             };
-            if m.from != config.organizer
-                || config.room != m.value["room"].as_str().unwrap_or_default()
-            {
+            let Some(author_identity) = body.members.iter().find(|i| carriers.contains(*i)) else {
+                return;
+            };
+            let author_identity = author_identity.clone();
+            state
+                .changes
+                .entry(body.change.clone())
+                .or_insert_with(|| Change {
+                    body,
+                    envelope: m.id.clone(),
+                    author: m.from.clone(),
+                    author_identity,
+                    at: m.at.clone(),
+                    cid: None,
+                });
+        }
+        "hello" => {
+            let (Some(name), Some(t)) = (b["name"].as_str(), b["transportPub"].as_str()) else {
+                return;
+            };
+            if !is_hex(t, Some(32)) {
+                return;
+            }
+            if let (Some(carriers), Some(change)) = (&m.carriers, b["change"].as_str()) {
+                if super::canon::js_len(name) <= 64 && is_hex(change, Some(8)) {
+                    add_forge_hello(state, change, carriers, &m.from, name, t, &m.at);
+                }
+                return;
+            }
+            state.hellos.insert(
+                m.from.clone(),
+                Hello {
+                    name: name.chars().take(64).collect(),
+                    transport_pub: t.to_string(),
+                },
+            );
+        }
+        "config" => {
+            let room = m.value["room"].as_str().unwrap_or_default();
+            let found = match &m.carriers {
+                None => validate_config(&b["config"]).ok().map(|c| (c, None)),
+                Some(_) => config_for_change(state, &b["config"], &m.from)
+                    .map(|(c, change)| (c, Some(change))),
+            };
+            let Some((config, change)) = found else {
+                return;
+            };
+            if m.from != config.organizer || config.room != room {
                 return;
             }
             let Ok(cid) = ceremony_id(&config) else {
                 return;
             };
-            state.ceremonies.entry(cid.clone()).or_insert(Ceremony {
-                cid,
-                config,
-                config_at: m.at.clone(),
-                accepts: BTreeSet::new(),
-                raw_commits: BTreeMap::new(),
-                raw_reveals: BTreeMap::new(),
-                raw_completes: BTreeMap::new(),
-                reveals: BTreeMap::new(),
-                result: None,
-            });
+            if let Some(c) = change.as_ref().and_then(|id| state.changes.get_mut(id)) {
+                c.cid = Some(cid.clone());
+            }
+            state
+                .ceremonies
+                .entry(cid.clone())
+                .or_insert_with(|| Ceremony::new(cid, config, m.at.clone(), change));
+        }
+        "dkg-complaint" => {
+            if let (Some(i), Some(c)) = (idx, ceremony_mut(state, cid)) {
+                c.raw_complaints.push((i, b.clone()));
+            }
         }
         "accept" => {
             if let (Some(i), Some(c)) = (idx, ceremony_mut(state, cid)) {
@@ -538,6 +654,74 @@ fn ceremony_mut<'a>(state: &'a mut RoomState, cid: Option<&str>) -> Option<&'a m
     state.ceremonies.get_mut(cid?)
 }
 
+/// A config posted on Platform counts only for a change (§12.3): posted by the change's author,
+/// with its label, threshold and keys, and each participant `i` exactly as the `hello` that
+/// `members[i]`'s identity posted for this change. Held to Forge's bounds. Returns the config
+/// and the change id.
+fn config_for_change(state: &RoomState, raw: &Value, from: &str) -> Option<(Config, String)> {
+    let config = validate_config_with(raw, Bounds::Forge).ok()?;
+    let change = state.changes.values().find(|c| {
+        let b = &c.body;
+        c.cid.is_none()
+            && c.author == from
+            && config.network == b.network
+            && config.label == b.label
+            && config.threshold == b.threshold
+            && config.keys == b.keys
+            && config.participants.len() == b.members.len()
+            && config
+                .participants
+                .iter()
+                .zip(&b.members)
+                .all(|(p, identity)| {
+                    state
+                        .forge_hellos
+                        .get(&(b.change.clone(), identity.clone()))
+                        .is_some_and(|h| {
+                            h.auth_pub == p.auth_pub
+                                && h.name == p.name
+                                && h.transport_pub == p.transport_pub
+                        })
+                })
+    })?;
+    Some((config, change.body.change.clone()))
+}
+
+/// Keep a Forge hello as each carrying identity's for `change`, unless that identity has an
+/// earlier one, or another identity's hello for it uses the same member or transport key.
+fn add_forge_hello(
+    state: &mut RoomState,
+    change: &str,
+    carriers: &BTreeSet<String>,
+    from: &str,
+    name: &str,
+    transport: &str,
+    at: &str,
+) {
+    // Only the identities the change names (§12.3); an outsider's hello counts for nothing, so
+    // it can't take a member's key first.
+    let Some(members) = state.changes.get(change).map(|c| c.body.members.clone()) else {
+        return;
+    };
+    for identity in carriers.iter().filter(|i| members.contains(i)) {
+        let reused = state.forge_hellos.iter().any(|((c, i), h)| {
+            c == change && i != identity && (h.auth_pub == from || h.transport_pub == transport)
+        });
+        if reused {
+            continue;
+        }
+        state
+            .forge_hellos
+            .entry((change.to_string(), identity.clone()))
+            .or_insert_with(|| ForgeHello {
+                auth_pub: from.to_string(),
+                name: name.to_string(),
+                transport_pub: transport.to_string(),
+                at: at.to_string(),
+            });
+    }
+}
+
 struct ValidReveal {
     reveal: Value,
     digest: String,
@@ -597,15 +781,89 @@ fn completion_matches(
 /// computed from exactly those reveals match each of them (`finishCeremony` / `agreedCompletion`).
 fn finish_ceremony(c: &mut Ceremony) {
     let participants: Vec<u32> = c.config.participants.iter().map(|p| p.index).collect();
-    let n = participants.len();
-    let completes = |i: u32| c.raw_completes.get(&i).map_or(&[][..], Vec::as_slice);
-    if !participants.iter().all(|i| !completes(*i).is_empty()) {
-        return;
-    }
     let per: BTreeMap<u32, Vec<ValidReveal>> = participants
         .iter()
         .map(|i| (*i, valid_reveals(c, *i)))
         .collect();
+    let all_completed = participants
+        .iter()
+        .all(|i| c.raw_completes.get(i).is_some_and(|v| !v.is_empty()));
+    if !all_completed || !agree(c, &participants, &per) {
+        c.failure = failure(c, &participants, &per, all_completed);
+    }
+}
+
+/// Why a ceremony that did not complete can no longer complete (`finishCeremony`): a member
+/// sent conflicting commitments or completions, a reveal that does not match its commitment, a
+/// complaint not shown false, or every member completed without agreeing.
+fn failure(
+    c: &Ceremony,
+    participants: &[u32],
+    per: &BTreeMap<u32, Vec<ValidReveal>>,
+    all_completed: bool,
+) -> Option<String> {
+    let distinct = |v: Option<&Vec<Value>>| {
+        v.into_iter()
+            .flatten()
+            .filter_map(|b| super::canon::digest(b).ok())
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    let equivocators: Vec<String> = participants
+        .iter()
+        .filter(|i| {
+            c.raw_commits
+                .get(i)
+                .is_some_and(|v| v.iter().collect::<BTreeSet<_>>().len() > 1)
+                || distinct(c.raw_completes.get(i)) > 1
+        })
+        .map(ToString::to_string)
+        .collect();
+    if !equivocators.is_empty() {
+        return Some(format!(
+            "member(s) {} sent conflicting commitments or completions",
+            equivocators.join(", ")
+        ));
+    }
+    if let Some(i) = participants
+        .iter()
+        .find(|i| c.revealed(**i) && per[*i].is_empty())
+    {
+        return Some(format!(
+            "member {i}'s reveal does not match its commitment or is malformed"
+        ));
+    }
+    for (from, b) in &c.raw_complaints {
+        let against = int_of(&b["against"]).and_then(|a| u32::try_from(a).ok());
+        let slot = b["slot"].as_str().unwrap_or_default();
+        let reveal = against
+            .and_then(|a| per.get(&a))
+            .and_then(|r| r.first())
+            .map(|r| &r.reveal);
+        let verdict = judge_complaint(
+            &c.config,
+            &c.cid,
+            *from,
+            against.unwrap_or(0),
+            slot,
+            &b["evidence"],
+            reveal,
+        );
+        if verdict != Verdict::False {
+            return Some(format!(
+                "member {from} complained about member {}: {}",
+                against.map_or_else(|| "?".to_string(), |a| a.to_string()),
+                super::one_line(b["reason"].as_str().unwrap_or_default())
+            ));
+        }
+    }
+    all_completed.then(|| "the members' completions do not agree on the keys".to_string())
+}
+
+/// [`finish_ceremony`]'s agreement check: sets the result when it agrees.
+fn agree(c: &mut Ceremony, participants: &[u32], per: &BTreeMap<u32, Vec<ValidReveal>>) -> bool {
+    let n = participants.len();
+    let completes = |i: u32| c.raw_completes.get(&i).map_or(&[][..], Vec::as_slice);
     let mut candidates: Vec<Vec<String>> = Vec::new();
     for body in completes(participants[0]) {
         if let Some(list) = reveal_list(body, n) {
@@ -659,9 +917,10 @@ fn finish_ceremony(c: &mut Ceremony) {
                 transcript,
                 keys: slots,
             });
-            return;
+            return true;
         }
     }
+    false
 }
 
 fn finish_proposal(p: &mut Proposal, ceremonies: &BTreeMap<String, Ceremony>) {

@@ -6,8 +6,6 @@
  */
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
-
 import { NETWORKS, type Network } from '../constants'
 import { readMaintainers } from '../repo/members'
 import { readRepoById } from '../repo/resolveRepo'
@@ -17,8 +15,9 @@ import { deriveAppEncryptionKey, deriveAt, identityKeyPath, invalidMnemonicMessa
 import { WrongMasterKeyError, assertMasterKeyOf, sendIdentityUpdate } from './limited-key'
 import { VaultLockedError, heldSyncKeyId, storeSyncKey, unlockedSecret } from './vault'
 import type { WriteAuth } from '../sdk/write'
-import { addSyncKey, moveSyncKey, type DeriveSyncKey, type MoveContext, type MoveOutcome, type ReplaceSyncKey } from '../user-sync/move-key'
+import { addSyncKey, moveSyncKey, turnOnSync, type DeriveSyncKey, type MoveContext, type MoveOutcome, type ReplaceSyncKey } from '../user-sync/move-key'
 import { forgeUserPort } from '../user-sync/platform'
+import { pendingMove } from '../user-sync/unfinished-move'
 
 /** Identity indexes whose master key a phrase is tried at (a wallet's first identities). */
 const IDENTITY_INDEXES = 5
@@ -101,29 +100,6 @@ export function phraseReplaceSyncKey(sdk: EvoSDK, network: Network, identityId: 
   }
 }
 
-/** The key a move from this browser registered and has not finished: an id and a public key (no secret), in localStorage. */
-function pendingMove(networkKey: string, identityId: string): NonNullable<MoveContext['pending']> {
-  const key = `forge.syncMovePending:${networkKey}:${identityId}`
-  return {
-    get() {
-      try {
-        const v = JSON.parse(localStorage.getItem(key) ?? 'null') as { keyId?: unknown; pub?: unknown } | null
-        return v !== null && typeof v.keyId === 'number' && typeof v.pub === 'string' ? { keyId: v.keyId, pub: hexToBytes(v.pub) } : null
-      } catch {
-        return null
-      }
-    },
-    set(v) {
-      try {
-        if (v === null) localStorage.removeItem(key)
-        else localStorage.setItem(key, JSON.stringify({ keyId: v.keyId, pub: bytesToHex(v.pub) }))
-      } catch {
-        /* storage refused: a retry from here reads the identity alone */
-      }
-    },
-  }
-}
-
 /** A repository's current maintainers; none when it no longer exists (or is not this identity's). */
 async function repoMaintainers(sdk: EvoSDK, network: Network, ownerId: string, repoId: string): Promise<readonly string[]> {
   const forge = NETWORKS[network].v2
@@ -158,14 +134,29 @@ export async function addSyncKeyWithPhrase(p: PhraseSyncInput): Promise<number> 
   return keyId
 }
 
+export type PhraseUpdateInput = PhraseSyncInput & { readonly auth: WriteAuth; readonly charged: (update: () => Promise<void>) => Promise<void> }
+
 /**
  * Move settings sync to a new key with the phrase (`lib/user-sync/move-key`). `auth` signs the
  * settings writes; `charged` runs the identity update through the spend ledger.
  */
-export async function moveSyncKeyWithPhrase(p: PhraseSyncInput & { readonly auth: WriteAuth; readonly charged: (update: () => Promise<void>) => Promise<void> }): Promise<MoveOutcome> {
+export async function moveSyncKeyWithPhrase(p: PhraseUpdateInput): Promise<MoveOutcome> {
+  return moveSyncKey(await phraseMoveContext(p))
+}
+
+/**
+ * Turn settings sync on with the phrase (`turnOnSync`): an identity with no live sync key gets
+ * one made from the phrase, in one master-key update charged like a move's; one that has a key
+ * gets it added to this browser, as {@link addSyncKeyWithPhrase}.
+ */
+export async function turnOnSyncWithPhrase(p: PhraseUpdateInput): Promise<MoveOutcome> {
+  return turnOnSync(await phraseMoveContext(p))
+}
+
+async function phraseMoveContext(p: PhraseUpdateInput): Promise<MoveContext> {
   const mnemonic = await checkPhraseAndVault(p.mnemonic, p.network, p.identityId)
   const replace = phraseReplaceSyncKey(p.sdk, p.network, p.identityId, p.contractId, mnemonic)
-  return moveSyncKey({
+  return {
     port: forgeUserPort(p.sdk, p.contractId, p.auth),
     networkKey: p.networkKey,
     identityId: p.identityId,
@@ -175,5 +166,5 @@ export async function moveSyncKeyWithPhrase(p: PhraseSyncInput & { readonly auth
     pending: pendingMove(p.networkKey, p.identityId),
     maintainers: (repoId) => repoMaintainers(p.sdk, p.network, p.identityId, repoId),
     store: (keyId, secret) => keepSyncKey(p.network, p.identityId, keyId, secret),
-  })
+  }
 }

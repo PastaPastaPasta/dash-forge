@@ -51,10 +51,25 @@ export function boxContext(c: { cid: string; slot: string; from: number; to: num
   return ['dkg-share', c.cid, c.slot, c.from, c.to, c.fromTransport, c.toTransport]
 }
 
-export function decryptBox(mySecret: Uint8Array, theirPub: string, context: BoxContext, ciphertextHex: string): string {
+function boxKeys(mySecret: Uint8Array, theirPub: string, context: BoxContext): { key: Uint8Array; nonce: Uint8Array; aad: Uint8Array } {
   const shared = x25519.getSharedSecret(mySecret, unhex(theirPub))
   assert(shared.some((b) => b !== 0), 'x25519 produced the all-zero shared secret (low-order public key)')
   const okm = hkdf(sha256, shared, utf8(`${PROTOCOL}/box`), lengthPrefixed(...context), 44)
-  const aad = lengthPrefixed('aad', ...context)
-  return new TextDecoder().decode(chacha20poly1305(okm.slice(0, 32), okm.slice(32, 44), aad).decrypt(unhex(ciphertextHex)))
+  return { key: okm.slice(0, 32), nonce: okm.slice(32, 44), aad: lengthPrefixed('aad', ...context) }
+}
+
+export function encryptBox(mySecret: Uint8Array, theirPub: string, context: BoxContext, plaintext: string): string {
+  const { key, nonce, aad } = boxKeys(mySecret, theirPub, context)
+  return hex(chacha20poly1305(key, nonce, aad).encrypt(utf8(plaintext)))
+}
+
+export function decryptBox(mySecret: Uint8Array, theirPub: string, context: BoxContext, ciphertextHex: string): string {
+  const { key, nonce, aad } = boxKeys(mySecret, theirPub, context)
+  return new TextDecoder().decode(chacha20poly1305(key, nonce, aad).decrypt(unhex(ciphertextHex)))
+}
+
+/** The key and nonce of one box: a complaint's evidence (dti `boxKeys`). */
+export function boxEvidence(mySecret: Uint8Array, theirPub: string, context: BoxContext): { key: string; nonce: string } {
+  const { key, nonce } = boxKeys(mySecret, theirPub, context)
+  return { key: hex(key), nonce: hex(nonce) }
 }

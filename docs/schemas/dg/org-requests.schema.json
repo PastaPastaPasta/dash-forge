@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/org-requests.schema.json",
   "title": "dg org requests --json",
-  "description": "Every request in the connected organizations.",
+  "description": "Every request in the connected organizations, and their changes of signers under way.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -96,6 +96,36 @@
           "threshold"
         ]
       }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "orgId": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "threshold": {
+            "type": "integer"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The new signers' identities, in order."
+          }
+        },
+        "required": [
+          "change",
+          "threshold",
+          "members"
+        ]
+      },
+      "description": "Changes of signers under way (`dg org continue` picks one up)."
     }
   },
   "required": [

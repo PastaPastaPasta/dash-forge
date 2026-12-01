@@ -10,8 +10,8 @@
  *   written by `setPolicy` (`review-writes.ts`). A client rule: consensus requires no approvals.
  *
  * A private repo's config is sealed (`docs/security/private-repos.md` §4): a plaintext config
- * there would publish the branch names and be malformed for members. The web has no private
- * key loader yet, so {@link updateConfig} refuses a private repo; the CLI writes it sealed.
+ * there would publish the branch names and be malformed for members. {@link updateConfig} seals
+ * it under the current write epoch, as `dg` does (`private-config.ts`).
  */
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
@@ -42,6 +42,10 @@ import {
   type WriteResult,
 } from '../sdk'
 import { readConfigBundle, type RepoConfig } from './config'
+import { chainLinkOf, sealPrivateConfig, sealedConfigBytes } from './private-config'
+import { invalidatePrivateSession } from './private-session'
+import { privateWriterWithSession, sealedIntent } from './private-writes'
+import { assertNoPlaintext } from './writes'
 import { repoContentWritten } from './push'
 import { DOC, asIdentifierString, num, str, stringArray, withVis, type RepoRef } from './contract'
 import { withoutUndeclaredVis } from './mainnet-fields'
@@ -237,8 +241,11 @@ export function configData(next: RepoConfig): Record<string, unknown> {
  * The pre-sign cost of appending `next` as a config. `first`: what is known of the subtrees it
  * builds (a repo that has a config already: none of its own).
  */
-export function previewConfig(next: RepoConfig, first: FirstWrite = {}): CostPreview {
-  return previewCreate(DOC.config, configData(next), first)
+export function previewConfig(next: RepoConfig, first: FirstWrite = {}, sealedEpoch: number | null = null): CostPreview {
+  if (sealedEpoch === null) return previewCreate(DOC.config, configData(next), first)
+  // A sealed config stores its `enc`, priced like that many bytes of text.
+  const { defaultBranch: _branch, protectedPatterns: _patterns, ...plain } = configData(next)
+  return previewCreate(DOC.config, { ...plain, epoch: sealedEpoch, enc: 'x'.repeat(sealedConfigBytes(next, sealedEpoch)) }, first)
 }
 
 /**
@@ -352,14 +359,6 @@ export async function readPolicy(sdk: EvoSDK, repo: RepoRef): Promise<Policy | n
   return newestPolicy(await readPolicyHistory(sdk, repo))
 }
 
-/** Thrown for a config write the web cannot make in a private repo (its config is sealed). */
-export class SealedConfigError extends Error {
-  constructor() {
-    super("This repo is private: its config is sealed, and this browser can't seal it yet. Use the CLI (`dg repo edit`, `dg repo protect`, `dg repo archive`), which writes it encrypted.")
-    this.name = 'SealedConfigError'
-  }
-}
-
 /** The config in force now, read fresh (the complete timeline, the rule's newest). */
 async function readFreshConfig(sdk: EvoSDK, repo: RepoRef): Promise<RepoConfig | null> {
   return (await readConfigBundle(sdk, repo)).config
@@ -370,8 +369,9 @@ async function readFreshConfig(sdk: EvoSDK, repo: RepoRef): Promise<RepoConfig |
  * fresh right before signing and the change applied to it, so everything else (patterns added
  * elsewhere, the storage backend) carries over; if the field being edited moved since `seen`
  * (what the page showed), it refuses with {@link STALE_SETTINGS}. Returns null, signing nothing,
- * when the config already holds the change. Refuses a private repo ({@link SealedConfigError}):
- * a plaintext config there would be public and malformed. `read` / `write` are injectable for tests.
+ * when the config already holds the change. A private repo's config is read from a fresh session
+ * of the signer and written sealed under its current write epoch ({@link sealPrivateConfig}).
+ * `read` / `write` / `writer` are injectable for tests.
  */
 export async function updateConfig(
   sdk: EvoSDK,
@@ -382,29 +382,48 @@ export async function updateConfig(
   intent?: string,
   read: (sdk: EvoSDK, repo: RepoRef) => Promise<RepoConfig | null> = readFreshConfig,
   write: typeof createDocumentIdempotent = createDocumentIdempotent,
+  writer: typeof privateWriterWithSession = privateWriterWithSession,
 ): Promise<WriteResult | null> {
-  if (repo.visibility === 'private') throw new SealedConfigError()
   if (change.defaultBranch !== undefined) {
     const problem = branchProblem(change.defaultBranch)
     if (problem) throw new Error(problem)
   }
-  const fresh = await read(sdk, repo)
-  const stale = staleProblem(seen ?? DEFAULT_CONFIG, fresh ?? DEFAULT_CONFIG, change)
-  if (stale) throw new Error(stale)
-  const now = fresh ?? DEFAULT_CONFIG
-  const next = applyConfigChange(now, change)
-  const problem = patternsProblem(next.protectedPatterns)
-  if (problem) throw new Error(problem)
-  if (fresh !== null && sameConfig(now, next)) return null
+  const sealed = repo.visibility === 'private' ? await writer(sdk, auth, repo) : null
+  let signing = false
   try {
+    const fresh = sealed !== null ? sealed.session.config : await read(sdk, repo)
+    const stale = staleProblem(seen ?? DEFAULT_CONFIG, fresh ?? DEFAULT_CONFIG, change)
+    if (stale) throw new Error(stale)
+    const now = fresh ?? DEFAULT_CONFIG
+    const next = applyConfigChange(now, change)
+    const problem = patternsProblem(next.protectedPatterns)
+    if (problem) throw new Error(problem)
+    if (fresh !== null && sameConfig(now, next)) return null
+    const repoId = decodeIdentifier(repo.repoId)
+    if (sealed !== null) {
+      const { keys } = sealed.writer
+      const data = { repoId, ...(await sealPrivateConfig(keys, auth.identityId, next, await chainLinkOf(sealed.session, keys.epoch))) }
+      assertNoPlaintext(repo, DOC.config, data)
+      const sealedFor = sealedIntent(intent, keys)
+      signing = true
+      return await write(sdk, auth, {
+        contractId: repo.forge.core,
+        documentType: DOC.config,
+        data: withVis(repo.visibility, DOC.config, data),
+        ...(sealedFor ? { intent: sealedFor } : {}),
+      })
+    }
     return await write(sdk, auth, {
       contractId: repo.forge.core,
       documentType: DOC.config,
-      // RC1 stamps the repo's visibility (always public here: a private repo was refused above).
-      data: withVis(repo.visibility, DOC.config, { repoId: decodeIdentifier(repo.repoId), ...configData(next) }),
+      data: withVis(repo.visibility, DOC.config, { repoId, ...configData(next) }),
       ...(intent ? { intent } : {}),
     })
   } finally {
+    if (sealed !== null) {
+      sealed.session.close()
+      if (signing) invalidatePrivateSession(repo)
+    }
     // Landed, refused or unknown: the repo's cached config (the chrome store, the home, the browse
     // context) is read again, never answered by a read issued before this write.
     repoContentWritten(repo)

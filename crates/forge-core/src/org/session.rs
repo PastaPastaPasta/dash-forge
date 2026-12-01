@@ -19,6 +19,7 @@ use crate::user_error::{codes, UserError};
 
 use super::derive::{MemberKeys, Seed};
 use super::envelope::{now_iso, seal};
+use super::grow_session::OrgLog;
 use super::member::{self, Shares};
 use super::request::{self, ChainView, DocState, Note, PartFacts, PartState, Request, Summary};
 use super::review::{self, Expect, Names, Reviewed};
@@ -199,14 +200,16 @@ pub enum Discovered {
     Found(Box<OrgRecord>, Vec<Value>),
     /// The member's key is not in the organization's current key: connect again.
     NotInKey,
-    /// No roster on Platform yet, and `relay` has no finished key ceremony in the membership's
-    /// room: the group may live on another relay.
+    /// No roster on Platform yet, no complete Forge ceremony on Platform that the identity holds,
+    /// and `relay` has no finished key ceremony in the membership's room: the group may live on
+    /// another relay.
     NoCeremony { relay: String },
 }
 
 /// What a fresh computer needs to know an organization a membership names: its local record,
-/// built from the published roster, else from the key ceremony on `relay` (the default relay
-/// unless a record of the organization on this computer names another).
+/// built from the published roster, else from the newest complete key ceremony on Platform that
+/// the identity holds (an organization made in Forge, §12.6), else from the key ceremony on
+/// `relay` (the default relay unless a record of the organization on this computer names another).
 pub async fn discover(
     client: &PlatformClient,
     org_contract: &str,
@@ -219,6 +222,16 @@ pub async fn discover(
     if let Some(r) = read_roster(client, &contract, &identity).await? {
         if !r.members.contains(&m.auth_pub) {
             return Ok(Discovered::NotInKey);
+        }
+        // A roster without a relay is a Forge-made organization's (§12.9 item 6): its ceremonies
+        // are on Platform.
+        if r.relay.is_none() {
+            let log =
+                OrgLog::read(client, org_contract, &m.org_id, &r.room, &[], Vec::new()).await?;
+            if let Some(c) = log.state.ceremonies.get(&r.cid).filter(|c| c.is_complete()) {
+                let record = forge_record(client, network, m, &r.room, c).await;
+                return Ok(Discovered::Found(Box::new(record), Vec::new()));
+            }
         }
         let named = first_name(client, &m.org_id).await;
         let relay = r
@@ -253,6 +266,14 @@ pub async fn discover(
         };
         return Ok(Discovered::Found(Box::new(record), ceremony));
     }
+    let log = OrgLog::read(client, org_contract, &m.org_id, &m.room, &[], Vec::new()).await?;
+    if let Some(c) = log.current() {
+        if c.config.index_of(&m.auth_pub).is_none() {
+            return Ok(Discovered::NotInKey);
+        }
+        let record = forge_record(client, network, m, &m.room, c).await;
+        return Ok(Discovered::Found(Box::new(record), Vec::new()));
+    }
     let messages = ceremony_from_relay(relay, &m.room).await?;
     let state = reduce(&messages, Some(&m.room));
     let ceremonies = signing_ceremonies(&state);
@@ -269,12 +290,26 @@ pub async fn discover(
     let Some(c) = found else {
         return Ok(Discovered::NotInKey);
     };
+    let mut record = forge_record(client, network, m, &m.room, c).await;
+    record.relay = relay.to_string();
+    Ok(Discovered::Found(Box::new(record), messages))
+}
+
+/// The local record of membership `m` in the organization whose current key set is ceremony `c`
+/// in `room`. Its relay is empty: the organization keeps its ceremonies on Platform (§12.6).
+async fn forge_record(
+    client: &PlatformClient,
+    network: String,
+    m: &Membership,
+    room: &str,
+    c: &Ceremony,
+) -> OrgRecord {
     let named = first_name(client, &m.org_id).await;
-    let record = OrgRecord {
+    OrgRecord {
         network,
         org_id: m.org_id.clone(),
-        room: m.room.clone(),
-        relay: relay.to_string(),
+        room: room.to_string(),
+        relay: String::new(),
         auth_pub: m.auth_pub.clone(),
         label: if named == m.org_id {
             c.config.label.clone()
@@ -294,8 +329,7 @@ pub async fn discover(
             .collect(),
         dismissed: Vec::new(),
         via: None,
-    };
-    Ok(Discovered::Found(Box::new(record), messages))
+    }
 }
 
 /// The roster's members, named from the key ceremony `found` when there is one.
@@ -421,6 +455,8 @@ pub struct Org {
     /// The published roster, when it is current.
     pub roster: Option<Roster>,
     ceremony: Vec<Value>,
+    /// Forge ceremonies read from Platform (§12.6).
+    forge: Vec<Timed>,
     stand_in: Option<Ceremony>,
     timed: Vec<Timed>,
     members: Vec<MemberDoc>,
@@ -452,6 +488,7 @@ impl Org {
             state: RoomState::default(),
             roster,
             ceremony,
+            forge: Vec::new(),
             stand_in: None,
             timed: Vec::new(),
             members: Vec::new(),
@@ -463,7 +500,23 @@ impl Org {
             slot: String::new(),
             key_id: 0,
         };
-        org.bind_key(&identity)?;
+        // An organization made or grown in Forge keeps its ceremonies on Platform (§12.6), and
+        // its roster names no relay (§12.9 item 6).
+        let forge_made =
+            org.record.relay.is_empty() || org.roster.as_ref().is_some_and(|r| r.relay.is_none());
+        if forge_made || org.bind_key(&identity).is_err() {
+            let log = OrgLog::read(
+                client,
+                org_contract,
+                &org.record.org_id,
+                &org.record.room,
+                &[],
+                Vec::new(),
+            )
+            .await?;
+            org.forge = log.ceremony_timed();
+            org.bind_key(&identity)?;
+        }
         org.refresh(client).await?;
         Ok(org)
     }
@@ -472,7 +525,12 @@ impl Org {
     /// when it is the same ceremony), else the newest cached ceremony whose key the identity
     /// holds.
     fn bind_key(&mut self, identity: &LoadedIdentity) -> Result<()> {
-        let cstate = reduce(&self.ceremony, Some(&self.record.room));
+        let cstate = reduce_with(
+            &self.ceremony,
+            &self.forge,
+            Some(&self.record.room),
+            Vec::new(),
+        );
         let auth = self.record.auth_pub.clone();
         if let Some(r) = &self.roster {
             if r.room != self.record.room {
@@ -626,9 +684,10 @@ impl Org {
     }
 
     fn rebuild(&mut self) {
+        let timed: Vec<Timed> = self.timed.iter().chain(&self.forge).cloned().collect();
         self.state = reduce_with(
             &self.ceremony,
-            &self.timed,
+            &timed,
             Some(&self.record.room),
             self.stand_in.iter().cloned().collect(),
         );
@@ -973,6 +1032,7 @@ impl Org {
                 id,
                 envelope,
                 at: now_iso(),
+                carriers: BTreeSet::from([engine.owner_id()]),
             });
         }
         self.rebuild();
@@ -1002,8 +1062,46 @@ impl Org {
         self.quorum().0
     }
 
+    /// The organization's document requests; key changes (a change's group, §12.4) are shown by
+    /// the change instead.
     pub fn requests(&self) -> Vec<Request> {
         request::requests(&self.state, &self.cid)
+            .into_iter()
+            .filter(|r| {
+                // only a current member's change hides its own key change, by its exact id
+                let group = r.id.split('-').next().unwrap_or_default();
+                let key_change = self.state.changes.get(group).is_some_and(|ch| {
+                    request::request_id(group, &ch.author) == r.id && self.is_member(&ch.author)
+                });
+                !(r.forge && key_change)
+            })
+            .collect()
+    }
+
+    /// Changes of signers whose author is a member of the current set and whose new set the
+    /// organization does not use yet (§12.3), newest first.
+    pub fn open_changes(&self) -> Vec<&super::grow::Change> {
+        let Some(current) = self.ceremony() else {
+            return Vec::new();
+        };
+        let mut list: Vec<&super::grow::Change> = self
+            .state
+            .changes
+            .values()
+            .filter(|ch| {
+                current.config.index_of(&ch.author).is_some()
+                    && ch.at >= current.config_at
+                    && ch.cid.as_deref() != Some(current.cid.as_str())
+                    && ch
+                        .cid
+                        .as_ref()
+                        .and_then(|c| self.state.ceremonies.get(c))
+                        .is_none_or(|c| c.failure.is_none())
+            })
+            .collect();
+        list.sort_by(|a, b| b.at.cmp(&a.at));
+        list.truncate(1);
+        list
     }
 
     pub fn find(&self, id: &str) -> Result<Request> {
@@ -1877,7 +1975,7 @@ fn same_write(a: &DecodedWrite, b: &DecodedWrite) -> bool {
 }
 
 /// What Platform shows of `d`'s document and nonce.
-async fn facts(client: &PlatformClient, d: &DecodedWrite) -> Result<PartFacts> {
+pub(super) async fn facts(client: &PlatformClient, d: &DecodedWrite) -> Result<PartFacts> {
     let contract = client.fetch_contract(&d.contract_id).await?;
     let doc = client
         .fetch_document(&contract, &d.document_type, &d.document_id)
@@ -1916,7 +2014,7 @@ async fn facts(client: &PlatformClient, d: &DecodedWrite) -> Result<PartFacts> {
     })
 }
 
-async fn confirm(client: &PlatformClient, d: &DecodedWrite) -> bool {
+pub(super) async fn confirm(client: &PlatformClient, d: &DecodedWrite) -> bool {
     for attempt in 1..=CONFIRM_ATTEMPTS {
         if facts(client, d)
             .await
