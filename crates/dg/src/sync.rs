@@ -613,6 +613,9 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
         );
         return Ok(());
     }
+    let wallet_here = crate::auth::origin::recorded(&run.network, &me, None)
+        == Some(crate::auth::origin::KeyOrigin::Wallet)
+        || crate::auth::wallet::has_wallet_key(&run.network, &me);
     let stored = keep(&key).map_err(|e| {
         UserError::new(
             codes::PARTIAL,
@@ -638,13 +641,30 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
             "storedAt": stored.describe(),
         }),
         || {
-            println!("✓ Your synced settings moved to a new key (key #{}).", key.key_id);
-            println!("  Rotate your storage credentials now: the old key could read them. The new ones sync under the new key ({ROTATE_GUIDE}).");
-            println!("  Your other devices need the new key once: run `dg storage sync add-key` there.");
-            println!("  Wallet sign-ins no longer carry the sync key.");
+            for line in moved_lines(key.key_id, &moved, wallet_here) {
+                println!("{line}");
+            }
         },
     );
     Ok(())
+}
+
+/// What a finished move prints: each line only where it applies (credentials the old key could
+/// read; a wallet key left, on a computer that signs in with a wallet).
+fn moved_lines(key_id: u32, moved: &user_sync::rotate::Moved, wallet_here: bool) -> Vec<String> {
+    let mut lines = vec![format!(
+        "✓ Your synced settings moved to a new key (key #{key_id})."
+    )];
+    if moved.credentials {
+        lines.push(format!("  Rotate your storage credentials now: the old key could read them. The new ones sync under the new key ({ROTATE_GUIDE})."));
+    }
+    lines.push(
+        "  Your other devices need the new key once: run `dg storage sync add-key` there.".into(),
+    );
+    if moved.wallet_key_left && wallet_here {
+        lines.push("  Wallet sign-ins no longer carry the sync key.".into());
+    }
+    lines
 }
 
 /// `dg storage sync add-key`: the identity's current sync key, or, when it has none, its first
@@ -768,7 +788,43 @@ async fn turn_on(ctx: &Ctx, run: &KeyRun) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use forge_core::user_sync::rotate::MoveError;
+    use forge_core::user_sync::rotate::{MoveError, Moved};
+
+    #[test]
+    fn a_move_prints_the_rotate_and_wallet_lines_only_where_they_apply() {
+        let rotate = |l: &[String]| {
+            l.iter()
+                .any(|l| l.contains("Rotate your storage credentials"))
+        };
+        let wallet = |l: &[String]| l.iter().any(|l| l.contains("Wallet sign-ins"));
+        let phrase_only = moved_lines(
+            4,
+            &Moved {
+                wallet_key_left: true,
+                ..Moved::default()
+            },
+            false,
+        );
+        assert!(!rotate(&phrase_only) && !wallet(&phrase_only));
+        assert_eq!(phrase_only.len(), 2);
+        let all = Moved {
+            credentials: true,
+            wallet_key_left: true,
+            ..Moved::default()
+        };
+        let lines = moved_lines(4, &all, true);
+        assert!(rotate(&lines) && wallet(&lines));
+        assert!(lines.iter().any(|l| l.contains("https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/guides/rotate-storage-credentials.md")));
+        // A wallet computer, but the key left was no wallet's (an earlier move's).
+        assert!(!wallet(&moved_lines(
+            4,
+            &Moved {
+                credentials: true,
+                ..Moved::default()
+            },
+            true
+        )));
+    }
 
     #[test]
     fn a_move_says_run_again_only_once_the_update_was_sent() {
