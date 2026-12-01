@@ -104,6 +104,6 @@ Requests made with an older dg or Forge live on the relay and are not shown. Eac
 dg org migrate acme
 ```
 
-It copies only your own messages in the relay's open requests (your requests, signatures, declines and broadcast records), so nobody can drop or re-time another member's. Requests nobody copies can still be finished or declined in multisig.dashhq.org.
+It copies only your own messages in the relay's open requests (your requests, signatures, declines and broadcast records), so nobody can drop or re-time another member's. Requests nobody copies stay in the relay. Any of them can be declined in multisig.dashhq.org, but it finishes only those whose every write creates a profile or removes access, a topic or a runner: it refuses repository creation, granting access, adding topics or runners, and the roster, and it can't finish listing or profile edits made before dg v0.4.0 (they lack `newRevision`, #787). Copy those with `dg org migrate` instead.
 
 `dg auth status` prints one line when requests wait for your signature (only when an organization is connected).

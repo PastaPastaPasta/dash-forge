@@ -193,7 +193,7 @@ Before the roster is published, share recovery needs the ceremony's messages fro
 
 ### 10.6 Migration from the relay
 
-Requests made before this change live in the relay room. `dg org migrate <org>` copies to Platform only the envelopes the running member made themselves (their proposals, approvals, declines and broadcast records in the room's open requests), so nobody can drop or re-time another member's messages; each member who took part runs it once. Requests nobody migrates can still be finished or declined in multisig.dashhq.org. Clients older than this change keep using the relay: their requests are invisible to new clients and may expire on a reused nonce, which loses no data (an organization write that loses its nonce simply never lands). Organizations are testnet-only, so there is no mainnet cutover.
+Requests made before this change live in the relay room. `dg org migrate <org>` copies to Platform only the envelopes the running member made themselves (their proposals, approvals, declines and broadcast records in the room's open requests), so nobody can drop or re-time another member's messages; each member who took part runs it once. Requests nobody migrates can still be declined in multisig.dashhq.org, which finishes only those whose every write passes `dti review` (§9: profile create; maintainer, writer, topic and runner delete); listing and profile edits made before #787 lack `newRevision` and are refused there. Clients older than this change keep using the relay: their requests are invisible to new clients and may expire on a reused nonce, which loses no data (an organization write that loses its nonce simply never lands). Organizations are testnet-only, so there is no mainnet cutover.
 
 ## 11. Follow-up decisions (2026-11-28)
 
