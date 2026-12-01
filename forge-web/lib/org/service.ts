@@ -35,6 +35,7 @@ import {
   requestStatus,
   sharesCollected,
   signedBy,
+  sentPending,
   stillRecording,
   RECORDING_MS,
   type CardState,
@@ -556,8 +557,9 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     const declinerKeys = new Set(r.proposals.flatMap((p) => Object.keys(p.rejections)))
     const reasons = status === 'invalid' ? refusalReasons(r, (id) => facts.get(id)) : []
     const sent = sentRequests.get(r.id)
-    const recording = stillRecording(r, sent, enriched.authPub, Date.now(), status, reasons)
-    if (!recording && sent?.authPub === enriched.authPub) sentRequests.delete(r.id)
+    const now = Date.now()
+    const recording = stillRecording(r, sent, enriched.authPub, now, status, reasons, (id) => facts.get(id))
+    if (sent?.authPub === enriched.authPub && !sentPending(r, sent, now)) sentRequests.delete(r.id)
     views.push({
       request: r,
       status,

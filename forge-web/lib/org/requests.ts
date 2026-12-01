@@ -215,20 +215,38 @@ export interface SentRequest {
 /** How long a request this device just posted may read as incomplete before review refuses it. */
 export const RECORDING_MS = 120_000
 
-/**
- * The viewer's own request, just posted from this device, while its parts are not all readable
- * yet: every part read is one it sent, one is still unread or unapproved, and review finds nothing else wrong.
- */
-export function stillRecording(req: OrgRequest, sent: SentRequest | undefined, viewer: string, now: number, status: RequestStatus, reasons: readonly string[]): boolean {
-  if (sent === undefined || sent.authPub !== viewer || now - sent.at > RECORDING_MS) return false
-  if (status !== 'collecting' && !(status === 'invalid' && reasons.length === 1 && reasons[0] === MALFORMED)) return false
-  const mine = new Set(sent.proposals)
-  if (req.proposals.some((p) => !mine.has(p.id) || p.from !== sent.authPub)) return false
+const cannotLand = (f: ProposalFacts | undefined): boolean => !proposalDone(f) && (f?.spent === true || f?.superseded === true)
+
+/** Within its window, a part this device posted is still unread or unapproved. */
+export function sentPending(req: OrgRequest, sent: SentRequest, now: number): boolean {
+  if (now - sent.at > RECORDING_MS) return false
   const read = new Map(req.proposals.map((p) => [p.id, p]))
   return sent.proposals.some((id) => {
     const p = read.get(id)
     return p === undefined || (p.status !== 'executed' && !Object.hasOwn(p.approvals, sent.authPub))
   })
+}
+
+/**
+ * The viewer's own request, just posted from this device, while its parts are not all readable
+ * yet: every part read is one it sent, none can no longer land, one is still unread or unapproved,
+ * and review finds nothing else wrong.
+ */
+export function stillRecording(
+  req: OrgRequest,
+  sent: SentRequest | undefined,
+  viewer: string,
+  now: number,
+  status: RequestStatus,
+  reasons: readonly string[],
+  facts: (proposalId: string) => ProposalFacts | undefined = () => undefined,
+): boolean {
+  if (sent === undefined || sent.authPub !== viewer) return false
+  if (status !== 'collecting' && !(status === 'invalid' && reasons.length === 1 && reasons[0] === MALFORMED)) return false
+  const mine = new Set(sent.proposals)
+  if (req.proposals.some((p) => !mine.has(p.id) || p.from !== sent.authPub)) return false
+  if (req.proposals.some((p) => cannotLand(facts(p.id)))) return false
+  return sentPending(req, sent, now)
 }
 
 export function sharesCollected(req: OrgRequest, cid: string, slot: string): number {

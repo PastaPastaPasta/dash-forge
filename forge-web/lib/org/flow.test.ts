@@ -206,6 +206,24 @@ describe('organization requests on Platform', () => {
     expect(await card2(r3)).toEqual({ kind: 'sign', collected: 1, needed: 2 })
   })
 
+  it('refuses, rather than recording, its own new request once another write spends the nonce of a part already read', async () => {
+    const r1 = await connected(0)
+    const before = port.messages.length
+    const start = nonce
+    const id = await createRequest(sdk, r1, people[0]!, { title: 'two', specs: [writer(21), writer(22)] }, opts(0))
+    const posted = port.messages.splice(before)
+    const envelopes = [...new Set(posted.map((m) => hex(m.digest)))]
+    port.messages.push(...posted.filter((m) => envelopes.indexOf(hex(m.digest)) < 2))
+    const card = async () => (await loadOrg(sdk, r1, readOpts())).requests.find((q) => q.request.id === id)!.card
+    expect(await card()).toEqual({ kind: 'recording' })
+    nonce = start + 1n
+    try {
+      expect(await card()).toEqual({ kind: 'invalid', reasons: [MALFORMED] })
+    } finally {
+      nonce = start
+    }
+  })
+
   it('a member signs on a fresh device from the published roster and their sealed share alone', async () => {
     const r1 = await connected(0)
     const r2 = await connected(1)

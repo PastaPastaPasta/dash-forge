@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { declaredOrgLink, orgsEnabled, parseDeclaredOrg } from './gate'
 import { parseInvite, roomOnNetwork } from './invite'
-import { MALFORMED, RECORDING_MS, cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, refusalReasons, refusedText, requestStatus, stillRecording, waitingForViewer, type ProposalFacts } from './requests'
+import { MALFORMED, RECORDING_MS, cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, refusalReasons, refusedText, requestStatus, sentPending, stillRecording, waitingForViewer, type ProposalFacts } from './requests'
 import type { Proposal, RoomState } from './state'
 
 const CID = 'c'.repeat(64)
@@ -171,6 +171,21 @@ describe('own request still recording', () => {
     expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED, 'the nonce was already used'])).toBe(false)
     expect(stillRecording(only([proposal('p0', note(0, 2), signed), proposal('px', note(1, 2), signed)]), sent, A, 2_000, 'invalid', [MALFORMED])).toBe(false)
     expect(stillRecording(only([proposal('p0', note(0, 2), signed)]), sent, A, 2_000, 'expired', [])).toBe(false)
+  })
+
+  it('a part another write overtook can never land, so the request is refused, not recording', () => {
+    const partial = only([proposal('p0', note(0, 2), signed)])
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED], () => facts(1n))).toBe(true)
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED], () => facts(1n, { spent: true }))).toBe(false)
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED], () => facts(1n, { superseded: true }))).toBe(false)
+  })
+
+  it('stays pending through a passing refusal until every part reads back or the window ends', () => {
+    const partial = only([proposal('p0', note(0, 2), signed)])
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED, 'its profile could not be read to check what it changes; try again'])).toBe(false)
+    expect(sentPending(partial, sent, 2_000)).toBe(true)
+    expect(sentPending(only([proposal('p0', note(0, 2), signed), proposal('p1', note(1, 2), signed)]), sent, 2_000)).toBe(false)
+    expect(sentPending(partial, sent, 1_000 + RECORDING_MS + 1)).toBe(false)
   })
 })
 
