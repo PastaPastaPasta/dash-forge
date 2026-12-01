@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../repo/pack-mirrors', async (orig) => ({ ...(await orig<typeof import('../repo/pack-mirrors')>()), mirrorUrisOf: async () => [] }))
 
-const peer = vi.hoisted(() => ({ connected: true, fails: false, reads: [] as string[], bytes: new Uint8Array() }))
+const peer = vi.hoisted(() => ({ connected: true, fails: false, reads: [] as string[], bytes: new Uint8Array() as Uint8Array<ArrayBufferLike> }))
 vi.mock('../storage/p2p', async (orig) => ({
   ...(await orig<typeof import('../storage/p2p')>()),
   peerConnected: () => peer.connected,
@@ -110,7 +110,7 @@ describe('a large IPFS index fragment', () => {
     peer.bytes = FRAGMENT.map((b, i) => (i >= 1024 ? b ^ 0x5a : b))
     const state = await loadBrowseContext(sdk, { ...REPO, repoId: 'RANGED3' })
     if (state.kind !== 'ready') return
-    const hit = await state.context.locator.lookup(hexToBytes(oidHex(4321))).catch(() => null)
+    const hit = await Promise.resolve(state.context.locator.lookup(hexToBytes(oidHex(4321)))).catch(() => null)
     expect(hit === null || (hit as { offset: number }).offset === 100 + 4321).toBe(true)
   })
 })
