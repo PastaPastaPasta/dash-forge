@@ -107,6 +107,8 @@ export interface OrgSlotContext {
   /** Forge's network key (`testnet`, `devnet-<name>`). */
   readonly networkKey: string
   readonly now?: () => number
+  /** Waits between read-backs while a node catches up with a write. */
+  readonly sleep?: (ms: number) => Promise<void>
 }
 
 const stateCtx = (ctx: OrgSlotContext): StateContext => ({ E: ctx.E, keyId: ctx.keyId, identityId: decodeIdentifier(ctx.identityId), network: ctx.networkKey })
@@ -119,8 +121,33 @@ export async function readOrgSlot(ctx: OrgSlotContext): Promise<{ stored: Awaite
   return { stored, doc: parseDoc(await openState(stateCtx(ctx), stored.fields), ORG_SLOT) }
 }
 
+/** Whether `back` holds every entry of `written`: a live phrase for a live one (first writer wins), else the entry or a newer one. */
+function holdsWrite(back: LwwDoc, written: LwwDoc): boolean {
+  return Object.entries(written.entries).every(([key, e]) => {
+    const b = back.entries[key]
+    if (b === undefined) return false
+    if (!readable(e)) return true
+    if (!readable(b)) return false
+    return key === PHRASE_KEY && e.v !== null ? b.v !== null : b.at >= e.at
+  })
+}
+
 /**
- * Change the slot and write it back, then read it back. Another device writing in between makes the
+ * The slot once it holds `written`, or null after the last try: a node a block behind still
+ * returns the copy the write replaced (forge-core `read_back` waits the same).
+ */
+async function readBack(ctx: OrgSlotContext, written: LwwDoc): Promise<LwwDoc | null> {
+  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) await sleep(1500 * attempt)
+    const { doc } = await readOrgSlot(ctx)
+    if (doc !== null && holdsWrite(doc, written)) return doc
+  }
+  return null
+}
+
+/**
+ * Change the slot and write it back, then read it back until it holds the change. Another device writing in between makes the
  * write fail (it names the revision it read): the change is made again on what that device wrote.
  * Refused ({@link assertCurrentSyncKey}) when this browser's key is no longer the identity's current one.
  */
@@ -139,8 +166,8 @@ export async function updateOrgSlot(ctx: OrgSlotContext, change: (doc: LwwDoc) =
       if (attempt < 2) continue
       throw e
     }
-    const back = await readOrgSlot(ctx)
-    if (back.doc !== null) return back.doc
+    const back = await readBack(ctx, next)
+    if (back !== null) return back
     if (attempt >= 2) throw new Error('your organization key did not read back from Platform')
   }
 }
