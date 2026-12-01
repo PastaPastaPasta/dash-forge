@@ -2205,6 +2205,12 @@ function peerRangedCandidate(m: PackManifest): boolean {
   return m.storage !== 0 && m.sizeBytes >= PEER_RANGED_MIN_BYTES && ipfsCidOf(m.uris) !== null && peerRangeFailures < PEER_RANGE_FAILURES_MAX
 }
 
+/** Whether `m` is held already: opened this session, or its whole artifact stored in this browser. */
+async function fragmentHeld(sdk: EvoSDK, repo: RepoRef, m: PackManifest): Promise<boolean> {
+  if (openedFragments.get(sdk)?.has(chunkCopyKey(repo, m)) === true) return true
+  return (await storedIndexArtifact(ACTIVE_NETWORK.key, m.packHash).catch(() => undefined)) !== undefined
+}
+
 /**
  * How long a resolve waits for the IPFS peer to come up before deciding how to read its large
  * IPFS fragments: a cold page starts the peer with this very resolve, and the dial takes a few
@@ -2417,12 +2423,20 @@ async function publishedLocator(
   // packs it indexed are sealed alike, and `coversReadable` lets the ones this reader skips go
   // unindexed; any other gap still sends the repo to the fallback clone.
   const inConvertedRepo = convertedReads(repo) !== null
-  const peerUp = ranged && fragments.some((f) => f.sizeBytes >= RANGED_INDEX_MIN_BYTES && peerRangedCandidate(f)) ? await peerReady(PEER_READY_MS) : false
+  // Only the IPFS fragments a peer would range wait for it, and only when one of them is not held
+  // already (opened this session, or stored whole): the rest start at once.
+  const candidates = ranged ? fragments.filter(peerRangedCandidate) : []
+  const peerUp: Promise<boolean> =
+    candidates.length === 0
+      ? Promise.resolve(false)
+      : Promise.all(candidates.map((f) => fragmentHeld(sdk, repo, f))).then((held) => (held.every(Boolean) ? false : peerReady(PEER_READY_MS)))
+  const load = async (m: PackManifest): Promise<ObjectLocator | RangedLocator> =>
+    ranged && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m, peerRangedCandidate(m) && (await peerUp)) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)
   let locator: ObjectLocator
   try {
     const loaded = await Promise.all(
       ordered.map((m) =>
-        (ranged && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m, peerUp) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)).catch((e: unknown) => {
+        load(m).catch((e: unknown) => {
           if (e instanceof PackSkippedError && inConvertedRepo) return null
           throw e
         }),

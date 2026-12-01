@@ -68,7 +68,8 @@ export async function peerReady(timeoutMs: number): Promise<boolean> {
     const p = await Promise.race([startedPeer(), timeout])
     if (p === null) return false
     await Promise.race([p.connect().catch(() => null), timeout])
-    return p.reachable()
+    // Peer reads may have been switched off meanwhile (the breaker, the setting).
+    return peerConnected()
   } finally {
     clearTimeout(timer)
   }
