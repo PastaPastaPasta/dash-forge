@@ -24,7 +24,7 @@ import { DEFAULT_NETWORK } from '@/lib/constants'
 import { findRequest } from '@/lib/org/requests'
 import { isForgeRoom, type RequestView } from '@/lib/org/service'
 import { useRouter } from 'next/navigation'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { orgNetworkName } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
@@ -279,9 +279,17 @@ function useFinishedIds(orgId: string): ReadonlySet<string> {
 /** Read again when this tab finishes one of the organization's requests, and once more after the reads catch up. */
 const REPOS_AGAIN_MS = 6_000
 
+/** A request read before as not done now reads as done, finished by another member's signature (this tab's own are `skip`). */
+export function turnedDone(before: ReadonlyMap<string, RequestView['status']>, requests: readonly RequestView[], skip: ReadonlySet<string>): boolean {
+  return requests.some((r) => r.status === 'done' && !skip.has(r.request.id) && before.has(r.request.id) && before.get(r.request.id) !== 'done')
+}
+
 function useOrgRepos(orgId: string) {
   const { sdk, ready } = useSdk()
   const finished = useFinished(orgId).length
+  const finishedIds = useFinishedIds(orgId)
+  const requests = useOrgView(orgId).view?.requests
+  const seen = useRef<ReadonlyMap<string, RequestView['status']> | null>(null)
   const repos = useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
   const { reload } = repos
   useEffect(() => {
@@ -290,6 +298,13 @@ function useOrgRepos(orgId: string) {
     const again = setTimeout(reload, REPOS_AGAIN_MS)
     return () => clearTimeout(again)
   }, [finished, reload])
+  // Done reads as done once its writes read back, so one read of the repositories then is enough.
+  useEffect(() => {
+    if (requests === undefined) return
+    const before = seen.current
+    seen.current = new Map(requests.map((r) => [r.request.id, r.status]))
+    if (before !== null && turnedDone(before, requests, finishedIds)) reload()
+  }, [requests, finishedIds, reload])
   return repos
 }
 
@@ -342,7 +357,7 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
         </section>
       ) : null}
       {error !== null && view === null && read === null ? <ErrorState message={error} onRetry={reload} /> : null}
-      <OrgRepos orgId={orgId} canCreate={!noRepos} />
+      <ReposSection orgId={orgId} canCreate={!noRepos} repos={repos} />
       <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-signers">
         <summary className="cursor-pointer text-prose">
           Signers ({size}) · {threshold} of {size} sign
@@ -405,7 +420,10 @@ export function OrgNextStep({ orgId, noRepos, children }: { orgId: string; noRep
 }
 
 function OrgRepos({ orgId, canCreate = false }: { orgId: string; canCreate?: boolean }): JSX.Element {
-  const repos = useOrgRepos(orgId)
+  return <ReposSection orgId={orgId} canCreate={canCreate} repos={useOrgRepos(orgId)} />
+}
+
+function ReposSection({ orgId, canCreate, repos }: { orgId: string; canCreate: boolean; repos: ReturnType<typeof useOrgRepos> }): JSX.Element {
   return (
     <section className="space-y-3" aria-label="Repositories">
       <div className="flex items-center justify-between gap-3">

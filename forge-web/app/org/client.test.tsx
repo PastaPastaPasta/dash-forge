@@ -38,10 +38,11 @@ function request(id: string): RequestView {
   }
 }
 
-const page = vi.hoisted(() => ({ params: new URLSearchParams(), view: null as unknown, records: [] as unknown[] }))
+const page = vi.hoisted(() => ({ params: new URLSearchParams(), view: null as unknown, records: [] as unknown[], sdkReady: false, listRepos: vi.fn(async () => ({ owned: [] as unknown[] })) }))
 vi.mock('next/navigation', async (orig) => ({ ...(await orig<typeof import('next/navigation')>()), useSearchParams: () => page.params, usePathname: () => '/org/', useRouter: () => ({ push: () => undefined, replace: () => undefined, prefetch: () => undefined }) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: null, signer: null }) }))
-vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null, ready: false }) }))
+vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => (page.sdkReady ? { sdk: {}, ready: true } : { sdk: null, ready: false }) }))
+vi.mock('@/lib/view', async (orig) => ({ ...(await orig<typeof import('@/lib/view')>()), listReposByOwner: page.listRepos }))
 vi.mock('@/components/org/publish-org', () => ({ PublishOrg: () => null }))
 vi.mock('@/hooks/use-forge-org', () => ({ useForgeOrg: () => ({ read: null, changes: [], error: null, working: false, reload: () => undefined }) }))
 vi.mock('@/hooks/use-orgs', async (orig) => ({
@@ -51,7 +52,7 @@ vi.mock('@/hooks/use-orgs', async (orig) => ({
   useOrgView: () => ({ view: page.view, error: null, polling: false, reload: () => undefined }),
 }))
 
-const { OrgClient, OrgNextStep } = await import('./client')
+const { OrgClient, OrgNextStep, turnedDone } = await import('./client')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -68,6 +69,8 @@ afterEach(() => {
   host.remove()
   forgetOrg('testnet', record.orgId)
   localStorage.clear()
+  page.sdkReady = false
+  page.listRepos.mockClear()
 })
 
 it("Dismiss on a request's own link hides it there too, with the way back to the organization", () => {
@@ -136,4 +139,46 @@ it('an organization with repositories: Add a member is the one primary action, a
   expect(host.querySelector('[data-testid="org-primary-add-member"]')).toBeNull()
   act(() => (host.querySelector('[data-testid="invited"]') as HTMLButtonElement).click())
   expect(host.querySelector('[data-testid="org-primary-add-member"]')).not.toBeNull()
+})
+
+it("reads the repositories again once when a shown request turns done through another member's signature", async () => {
+  page.sdkReady = true
+  const asked = { ...request('0123456789abcdef'), status: 'collecting' as const }
+  const base = { record, roster: {} as OrgView['roster'], state: {} as OrgView['state'], members: [], unreadLogs: 0, reconnect: false }
+  page.view = { ...base, requests: [asked] } satisfies OrgView
+  page.params = new URLSearchParams({ id: record.orgId })
+  await act(async () => root.render(<OrgClient />))
+  expect(page.listRepos).toHaveBeenCalledTimes(1)
+
+  page.view = { ...base, requests: [{ ...asked, status: 'done' as const }] } satisfies OrgView
+  await act(async () => root.render(<OrgClient />))
+  expect(page.listRepos).toHaveBeenCalledTimes(2)
+
+  page.view = { ...base, requests: [{ ...asked, status: 'done' as const }] } satisfies OrgView
+  await act(async () => root.render(<OrgClient />))
+  expect(page.listRepos).toHaveBeenCalledTimes(2)
+})
+
+it('reads the repositories once per change on an organization made in Forge too', async () => {
+  page.sdkReady = true
+  const forgeRecord = { ...record, room: record.orgId }
+  page.records = [forgeRecord]
+  const asked = { ...request('0123456789abcdef'), status: 'collecting' as const }
+  const base = { record: forgeRecord, roster: { threshold: 2, members: record.members } as unknown as OrgView['roster'], state: {} as OrgView['state'], members: [], unreadLogs: 0, reconnect: false }
+  page.view = { ...base, requests: [asked] } satisfies OrgView
+  page.params = new URLSearchParams({ id: record.orgId })
+  await act(async () => root.render(<OrgClient />))
+  expect(page.listRepos).toHaveBeenCalledTimes(1)
+  page.view = { ...base, requests: [{ ...asked, status: 'done' as const }] } satisfies OrgView
+  await act(async () => root.render(<OrgClient />))
+  expect(page.listRepos).toHaveBeenCalledTimes(2)
+})
+
+it('turnedDone: only a transition seen on this page, and not for requests this tab finished itself', () => {
+  const r = (id: string, status: RequestView['status']): RequestView => ({ ...request(id), status })
+  const before = new Map<string, RequestView['status']>([['a', 'collecting'], ['b', 'done']])
+  expect(turnedDone(before, [r('a', 'done')], new Set())).toBe(true)
+  expect(turnedDone(before, [r('a', 'done')], new Set(['a']))).toBe(false)
+  expect(turnedDone(before, [r('b', 'done'), r('c', 'done')], new Set())).toBe(false)
+  expect(turnedDone(before, [r('a', 'ready')], new Set())).toBe(false)
 })
