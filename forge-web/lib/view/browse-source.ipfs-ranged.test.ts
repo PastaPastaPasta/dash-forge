@@ -42,6 +42,9 @@ const oidHex = (n: number): string => bytesToHex(sha256(new TextEncoder().encode
 const rows: IndexedObject[] = Array.from({ length: OBJECTS }, (_, n) => ({ oidHex: oidHex(n), packRef: 0, offset: 100 + n, length: 10, deltaDepth: 0 }))
 const FRAGMENT = serializeLocator(rows)
 const hashId = (hex: string): string => base58Encode(hexToBytes(hex))
+// A second full index of the same pack (a mirror re-indexing its whole history on a later sync).
+const FRAGMENT2 = serializeLocator(rows.map((r) => ({ ...r, offset: r.offset + 1 })))
+const CID2 = 'bafybeie463hnppoy4qtuwjprvwxxmd3vef6abyok227xoud4h3symhd57q'
 
 const manifests = [
   { $id: 'p0', $createdAt: 100, $ownerId: 'owner', packHash: hashId('a0'.repeat(32)), kind: 0, sizeBytes: 1000, chunkCount: 1, objectCount: OBJECTS, storage: 0, uris: [], tips: '', supersedes: '' },
@@ -69,7 +72,7 @@ beforeEach(() => {
   overrideDefaultGateways(['https://gw.test/ipfs/'])
   vi.stubGlobal('fetch', async (url: string) => {
     gateway.push(String(url))
-    return new Response(FRAGMENT.slice())
+    return new Response((String(url).includes(CID2) ? FRAGMENT2 : FRAGMENT).slice())
   })
 })
 afterEach(() => {
@@ -137,5 +140,17 @@ describe('a large IPFS index fragment', () => {
     expect(peer.ready).toBe(1)
     await loadBrowseContext(sdk, repo)
     expect(peer.ready).toBe(1)
+  })
+
+  it('two full indexes of one history (more rows than objects): read whole at once, no peer wait, no fanout read', async () => {
+    const both = [
+      ...manifests,
+      { $id: 'f1', $createdAt: 120, $ownerId: 'owner', packHash: hashId(bytesToHex(sha256(FRAGMENT2))), kind: 1, sizeBytes: FRAGMENT2.length, chunkCount: 0, objectCount: 0, storage: 1, uris: [`ipfs://${CID2}`], tips: '', supersedes: '' },
+    ]
+    const sdk2 = { documents: { query: async (q: { documentTypeName: string }) => (q.documentTypeName !== DOC.packManifest ? new Map() : new Map([...both].reverse().map((d) => [d.$id, d]))) } } as unknown as EvoSDK
+    const state = await loadBrowseContext(sdk2, { ...REPO, repoId: 'TWICE' })
+    expect(state.kind).toBe('ready')
+    expect(peer.ready).toBe(0)
+    expect(peer.reads).toEqual([])
   })
 })

@@ -27,6 +27,7 @@ import {
   BrowseReader,
   FANOUT_LEN,
   FlatIndex,
+  LOCATOR_ROW_LEN,
   FragmentedIndex,
   MissingObjectError,
   ObjectLocator,
@@ -2425,13 +2426,23 @@ async function publishedLocator(
   const inConvertedRepo = convertedReads(repo) !== null
   // Only the IPFS fragments a peer would range wait for it, and only when one of them is not held
   // already (opened this session, or stored whole): the rest start at once.
-  const candidates = ranged ? fragments.filter(peerRangedCandidate) : []
+  // Ranged fragments answer only when their rows add up to the objects of the packs left to them
+  // ({@link rangedCoverage}); else every one is read whole after all. A fragment's row count is
+  // known from its size, so a set that already holds more rows than every object its reach could
+  // index (several full indexes of one history: a mirror re-indexing on each sync) is read whole at
+  // once, with no fanout reads and no wait for a peer.
+  const eligible = ranged ? fragments.filter((f) => f.sizeBytes >= RANGED_INDEX_MIN_BYTES && (f.storage === 0 || peerRangedCandidate(f))) : []
+  const rows = eligible.reduce((n, f) => n + Math.max(0, Math.floor((f.sizeBytes - FANOUT_LEN) / LOCATOR_ROW_LEN)), 0)
+  const reach = Math.max(0, ...eligible.map((f) => reachOf.get(f) ?? 0))
+  const objects = space.slice(0, reach).reduce((n, m) => n + m.objectCount, 0)
+  const ranges = ranged && !(eligible.length > 0 && rows > objects)
+  const candidates = ranges ? fragments.filter(peerRangedCandidate) : []
   const peerUp: Promise<boolean> =
     candidates.length === 0
       ? Promise.resolve(false)
       : Promise.all(candidates.map((f) => fragmentHeld(sdk, repo, f))).then((held) => (held.every(Boolean) ? false : peerReady(PEER_READY_MS)))
   const load = async (m: PackManifest): Promise<ObjectLocator | RangedLocator> =>
-    ranged && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m, peerRangedCandidate(m) && (await peerUp)) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)
+    ranges && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m, peerRangedCandidate(m) && (await peerUp)) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)
   let locator: ObjectLocator
   try {
     const loaded = await Promise.all(
