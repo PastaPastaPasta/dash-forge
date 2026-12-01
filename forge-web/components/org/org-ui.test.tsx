@@ -16,6 +16,8 @@ const orgKey = vi.hoisted(() => ({ state: 'off' as string, existing: vi.fn(), ph
 vi.mock('@/hooks/use-org-key', () => ({ useOrgKey: () => orgKey }))
 const svc = vi.hoisted(() => ({ sign: vi.fn(), load: vi.fn() }))
 vi.mock('@/lib/org/service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/service')>()), signRequest: svc.sign, loadOrg: svc.load }))
+// The wallet SDK behind mnemonic checks doesn't load in jsdom.
+vi.mock('@/lib/auth/hd', async (orig) => ({ ...(await orig<typeof import('@/lib/auth/hd')>()), isValidMnemonic: async () => true }))
 vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk')>()), ensureSdk: async () => ({}) }))
 
 const { FinishedNotes, RequestCard, finishedNote } = await import('./request-card')
@@ -229,7 +231,8 @@ describe('signing with the synced organization key', () => {
     svc.sign.mockResolvedValue(repoDone('done'))
     const v = view([request('collecting', false)], synced)
     openSign(synced)
-    expect(document.querySelector('[data-testid="org-phrase"]')).toBeNull()
+    expect((document.querySelector('[data-testid="org-sign-use-phrase"]') as HTMLDetailsElement).open).toBe(false)
+    expect(document.querySelector('[data-testid="org-phrase"]')!.closest('details')?.getAttribute('data-testid')).toBe('org-sign-use-phrase')
     expect(document.querySelector('[data-testid="org-sign-unlock"]')?.textContent).toContain('Unlock this tab to sign')
     expect(dialogButton('Sign').disabled).toBe(true)
 
@@ -253,6 +256,29 @@ describe('signing with the synced organization key', () => {
     openSign(forgeMade)
     expect(document.querySelector('[data-testid="org-phrase"]')).toBeNull()
     expect(dialogButton('Sign').disabled).toBe(true)
+  })
+
+  it('a locked tab keeps the phrase one step away, for sync that is really off: entering it signs without an unlock', async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'signing', vaults: [{ identityId: SIGNED_IN.identity, methods: ['passphrase'] }], controller: { unlockMore: vi.fn() }, isLoading: false, locked: false, logout: () => undefined }
+    orgKey.state = 'no-sync'
+    svc.sign.mockResolvedValue(repoDone('done'))
+    openSign(synced)
+    expect(document.querySelector('[data-testid="org-sign-unlock"]')).not.toBeNull()
+    const more = document.querySelector('[data-testid="org-sign-use-phrase"]') as HTMLDetailsElement
+    expect(more.open).toBe(false)
+    expect(more.querySelector('summary')!.textContent).toBe('Use the organization key instead')
+    expect(dialogButton('Sign').disabled).toBe(true)
+
+    const input = more.querySelector('[data-testid="org-phrase"]') as HTMLInputElement
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, PHRASE)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(dialogButton('Sign').disabled).toBe(false)
+    await act(async () => dialogButton('Sign').click())
+    await vi.waitFor(() => expect(svc.sign).toHaveBeenCalled())
+    expect(orgKey.existing).not.toHaveBeenCalled()
+    expect((svc.sign.mock.calls[0]![3] as { keys: { authPub: string } }).keys.authPub).toBe(synced.authPub)
   })
 
   it('a locked tab still asks for the phrase of an organization made outside Forge', () => {

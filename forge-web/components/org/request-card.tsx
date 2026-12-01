@@ -104,6 +104,7 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
   const unlocked = useUnlocked(record.authPub)
   const orgKey = useOrgKey()
   const [noSyncedKey, setNoSyncedKey] = useState(false)
+  const [phrase, setPhrase] = useState<PhraseState>(EMPTY_PHRASE)
   const forgeRoom = isForgeRoom(record) && !noSyncedKey
   const synced = forgeRoom && orgKey.state === 'ready'
   const { signer, unlockScope } = useAuth()
@@ -111,9 +112,10 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
   const lockedTab = unlocked === null && forgeRoom && orgKey.state === 'no-sync' && unlockScope === 'signing'
   const checking = unlocked === null && forgeRoom && orgKey.state === 'checking'
   const needsPhrase = unlocked === null && !synced && !lockedTab && !checking
+  // A locked tab can't tell sync that is off from sync that is locked: the phrase stays one step away.
+  const lockedWithoutPhrase = lockedTab && phrase.phrase.trim() === ''
   const guard = useOrgWriteGuard()
   const [asking, setAsking] = useState<Pending | null>(null)
-  const [phrase, setPhrase] = useState<PhraseState>(EMPTY_PHRASE)
   const forge = NETWORKS[DEFAULT_NETWORK].v2
   const card = request.card
   const firstWrite = signer !== null && !view.members.some((m) => m.ownerId === signer.identityId)
@@ -131,7 +133,7 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
 
   const act = async (what: Pending, intent: string): Promise<void> => {
     if (forge === null || signer === null) throw new Error('sign in to Forge first')
-    if (unlocked === null && !synced && !needsPhrase) throw new Error('Forge is still reading your organization key. Try again in a moment.')
+    if (unlocked === null && !synced && !needsPhrase && !lockedTab) throw new Error('Forge is still reading your organization key. Try again in a moment.')
     const u = unlocked ?? (synced ? await syncedKey() : await unlockFrom(phrase, [record.authPub], record.label))
     setPhrase(EMPTY_PHRASE)
     const sdk = await ensureSdk(DEFAULT_NETWORK)
@@ -272,10 +274,21 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
         confirmLabel={asking ? ACTION[asking].confirm : 'Confirm'}
         successNote={asking ? ACTION[asking].done : undefined}
         request
-        blocked={asking && lockedTab ? <UnlockMore title={`Unlock this tab to ${ACTION[asking].confirm.toLowerCase()}`} testId="org-sign-unlock" forgot={false} /> : checking || undefined}
+        blocked={lockedWithoutPhrase || checking || undefined}
         onConfirm={(intent) => (asking ? act(asking, intent) : Promise.resolve())}
       >
         {needsPhrase ? <PhraseField value={phrase} onChange={setPhrase} autoFocus /> : null}
+        {asking && lockedTab ? (
+          <div className="space-y-2">
+            <UnlockMore title={`Unlock this tab to ${ACTION[asking].confirm.toLowerCase()}`} testId="org-sign-unlock" forgot={false} />
+            <details className="text-dense" data-testid="org-sign-use-phrase">
+              <summary className="cursor-pointer text-anvil-600 dark:text-anvil-300">Use the organization key instead</summary>
+              <div className="mt-2">
+                <PhraseField value={phrase} onChange={setPhrase} />
+              </div>
+            </details>
+          </div>
+        ) : null}
       </ConfirmDialog>
     </article>
   )
