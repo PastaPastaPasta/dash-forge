@@ -23,9 +23,10 @@
  */
 
 import { decodeIdentifier } from '../auth/base58'
-import { WRAPPED_BYTES, canonicalJson, openShareBytes, openState, sealState, openStateBytes, repoStorageKey, sealShareBytes, sealStateBytes, wrapGrant, type GrantParams, type ShareFields } from './crypto'
+import { WRAPPED_BYTES, canonicalJson, decodePlain, openShareBytes, openState, sealState, openStateBytes, repoStorageKey, sealShareBytes, sealStateBytes, wrapGrant, type GrantParams, type ShareFields, type StateFields } from './crypto'
 import type { GrantFields, IdentitySyncKey, IdentitySyncKeys, Stored, UserSyncPort } from './platform'
 import { emptyDoc } from './lww'
+import { holdsCredentials } from './storage-slot'
 import { SyncReadBackError } from './service'
 import type { PendingMove } from './unfinished-move'
 
@@ -98,6 +99,10 @@ export interface MoveOutcome {
   readonly startedSlots: readonly string[]
   /** Settings, shares and grants this run wrote (0 with `created` false: sync already used the newest key). */
   readonly written: number
+  /** The synced storage holds a credential, or a repository's storage is shared: the old key could read them. */
+  readonly credentials: boolean
+  /** A key sync left is one wallets hand out at sign-in (rotation 0 or legacy): wallet sign-ins no longer carry the sync key. */
+  readonly walletKeyLeft: boolean
 }
 
 /** Slots a move starts (empty) when the identity has none: storage, display preferences and the organization member phrase. */
@@ -238,7 +243,7 @@ export async function turnOnSync(ctx: MoveContext): Promise<MoveOutcome> {
     if (current !== null && (pending === null || !same(pending.pub, current.pub))) {
       await ctx.store(current.keyId, held.get(current.keyId)!.secret.slice())
       ctx.pending?.set(null)
-      return { keyId: current.keyId, created: false, slots: 0, shares: 0, startedSlots: [], written: 0 }
+      return { keyId: current.keyId, created: false, slots: 0, shares: 0, startedSlots: [], written: 0, credentials: false, walletKeyLeft: false }
     }
     return await carry(ctx, keys, 'first')
   } finally {
@@ -297,7 +302,9 @@ async function carry(ctx: MoveContext, { read, current, held }: PhraseKeys<Ident
   }
   const maintainers = new Map<string, ReadonlySet<string>>()
   for (const { repoId } of shares) maintainers.set(repoId, new Set(await ctx.maintainers(repoId)))
+  const credentials = mode === 'move' && (shares.length > 0 || (await storageHoldsCredentials(states, held, identity, network, plains.get('state/storage'))))
   let target: { readonly keyId: number; readonly secret: Uint8Array } | null = interrupted && current !== null ? { keyId: current.keyId, secret: held.get(current.keyId)!.secret } : null
+  let left: readonly number[] = []
   if (target === null) {
     // A first key on an identity with no forge-user key at all is rotation 0, as a wallet's.
     const rotation = read.keys.length === 0 ? 0 : Math.max(highest, 0) + 1
@@ -309,6 +316,7 @@ async function carry(ctx: MoveContext, { read, current, held }: PhraseKeys<Ident
     const keyId = read.maxKeyId + 1
     held.set(keyId, { rotation, secret: next.secret })
     const disable = read.keys.filter((k) => !k.disabled && held.has(k.keyId)).map((k) => k.keyId)
+    left = disable
     ctx.pending?.set({ keyId, pub: next.pub })
     await ctx.replace({ keyId, secret: next.secret, pub: next.pub }, disable)
     await awaitKey(ctx, keyId, next.pub)
@@ -351,7 +359,20 @@ async function carry(ctx: MoveContext, { read, current, held }: PhraseKeys<Ident
   for (const { repoId, share } of shares) written += await moveShare(ctx, repoId, share, grants.get(repoId) ?? [], target, held, maintainers.get(repoId)!, plains.get(`share/${repoId}`))
   await ctx.store(target.keyId, target.secret.slice())
   ctx.pending?.set(null)
-  return { keyId: target.keyId, created: !interrupted, slots: states.length, shares: shares.length, startedSlots: created, written }
+  // A fresh move: one of the keys it disabled is a wallet's (rotation 0 or legacy). A resume onto rotation 1 left one too.
+  const walletKeyLeft = mode === 'move' && (interrupted ? held.get(target.keyId)!.rotation === 1 : left.some((id) => held.get(id)!.rotation <= 0))
+  return { keyId: target.keyId, created: !interrupted, slots: states.length, shares: shares.length, startedSlots: created, written, credentials, walletKeyLeft }
+}
+
+/** Whether the synced storage slot holds a credential; false when it doesn't open or parse (it never stops a move). */
+async function storageHoldsCredentials(states: readonly Stored<StateFields>[], held: ReadonlyMap<number, Held>, identity: Uint8Array, network: string, opened?: Uint8Array): Promise<boolean> {
+  const storage = states.find((s) => s.fields.slot === 'storage')
+  if (storage === undefined) return false
+  try {
+    return holdsCredentials(decodePlain(opened ?? (await openStateBytes({ E: held.get(storage.fields.keyId)!.secret, keyId: storage.fields.keyId, identityId: identity, network }, storage.fields))))
+  } catch {
+    return false
+  }
 }
 
 /**

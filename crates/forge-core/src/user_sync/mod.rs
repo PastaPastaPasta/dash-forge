@@ -48,7 +48,8 @@ pub const SHARE_FORMAT: &str = "forge-user/share";
 /// [`ShareRule`]; a version 1 share may hold what an older build shared from the default storage.
 pub const SHARE_VERSION: u64 = 2;
 /// Where an owner learns to rotate what a former maintainer saw.
-pub const ROTATE_GUIDE: &str = "docs/guides/rotate-storage-credentials.md";
+pub const ROTATE_GUIDE: &str =
+    "https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/guides/rotate-storage-credentials.md";
 
 /// The time now, in ms.
 pub fn now_ms() -> u64 {

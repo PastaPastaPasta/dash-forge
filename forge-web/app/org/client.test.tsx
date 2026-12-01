@@ -51,7 +51,7 @@ vi.mock('@/hooks/use-orgs', async (orig) => ({
   useOrgView: () => ({ view: page.view, error: null, polling: false, reload: () => undefined }),
 }))
 
-const { OrgClient } = await import('./client')
+const { OrgClient, OrgNextStep } = await import('./client')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -100,4 +100,33 @@ it("a request's link highlights it on an organization made in Forge", () => {
   const cards = [...host.querySelectorAll('[data-testid="org-request"]')]
   expect(cards).toHaveLength(2)
   expect(cards.map((c) => c.className.includes('border-forge-500'))).toEqual([true, false])
+})
+
+it('an organization with no repositories: New repository is the primary action and Add a member is visible beside it', () => {
+  act(() => root.render(<OrgNextStep orgId="Org1" noRepos>{() => <p data-testid="add-form">form</p>}</OrgNextStep>))
+  expect(host.querySelector('[data-testid="org-primary-new-repo"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="org-primary-add-member"]')).toBeNull()
+  const add = host.querySelector('[data-testid="org-add-member-open"]') as HTMLButtonElement
+  expect(add.textContent).toBe('Add a member')
+  expect(host.querySelector('[data-testid="add-form"]')).toBeNull()
+  const newRepo = () => host.querySelector('[data-testid="org-primary-new-repo"] button')!
+  expect(newRepo().className).toContain('bg-forge-700')
+  act(() => add.click())
+  expect(host.querySelector('[data-testid="add-form"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="org-add-member-open"]')).toBeNull()
+  // the form's Invite is now the one primary button: New repository steps down to outline
+  expect(newRepo().className).not.toContain('bg-forge-700')
+  act(() => (host.querySelector('[data-testid="org-add-member-cancel"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="add-form"]')).toBeNull()
+  expect(newRepo().className).toContain('bg-forge-700')
+  expect(host.querySelector('[data-testid="org-add-member-open"]')).not.toBeNull()
+})
+
+it('an organization with repositories: Add a member is the one primary action, and closes after inviting', () => {
+  act(() => root.render(<OrgNextStep orgId="Org1" noRepos={false}>{(close) => <button data-testid="invited" onClick={close}>x</button>}</OrgNextStep>))
+  expect(host.querySelector('[data-testid="org-primary-new-repo"]')).toBeNull()
+  act(() => (host.querySelector('[data-testid="org-primary-add-member"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="org-primary-add-member"]')).toBeNull()
+  act(() => (host.querySelector('[data-testid="invited"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="org-primary-add-member"]')).not.toBeNull()
 })

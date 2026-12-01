@@ -192,6 +192,11 @@ fn unreadable(path: &Path, why: &str) -> anyhow::Error {
         .into()
 }
 
+/// Whether a wallet granted this computer a key of `identity_id` on `network`.
+pub(crate) fn has_wallet_key(network: &str, identity_id: &str) -> bool {
+    state_path().is_ok_and(|p| State::wallet_key(&p, network, identity_id).is_some())
+}
+
 /// Whether key `key_id` of `identity_id` on `network` is the one a wallet granted this computer.
 pub(crate) fn is_wallet_key(network: &str, identity_id: &str, key_id: u32) -> bool {
     state_path().is_ok_and(|p| State::wallet_key(&p, network, identity_id) == Some(key_id))

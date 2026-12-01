@@ -10,11 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { UserSyncStatus } from '@/lib/user-sync/session'
 
-const state = vi.hoisted(() => ({ status: { kind: 'off' } as UserSyncStatus }))
+const state = vi.hoisted(() => ({ status: { kind: 'off' } as UserSyncStatus, origin: null as string | null }))
 const calls = vi.hoisted(() => ({ move: vi.fn(), add: vi.fn(), first: vi.fn(), charged: vi.fn(), own: vi.fn() }))
 vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => state.status }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'Owner11111111111111111111111111111111111111', signer: {}, controller: { chargedUpdate: calls.charged, noteOwnKey: calls.own } }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'Owner11111111111111111111111111111111111111', signer: {}, origin: state.origin, controller: { chargedUpdate: calls.charged, noteOwnKey: calls.own } }) }))
 vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: calls.move, addSyncKeyWithPhrase: calls.add, turnOnSyncWithPhrase: calls.first }))
 vi.mock('@/lib/spend-toast', () => ({ namedAction: (t: string) => ({ title: t, done: t }), spendAction: (_l: unknown, run: (tag: <A>(a: A) => A) => Promise<unknown>) => run((a) => a) }))
 vi.mock('@/lib/constants', async (orig) => {
@@ -33,7 +33,8 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  calls.move.mockReset().mockResolvedValue({ keyId: 6, created: true, slots: 2, shares: 0, startedSlots: [], written: 2 })
+  state.origin = null
+  calls.move.mockReset().mockResolvedValue({ keyId: 6, created: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: true, walletKeyLeft: true })
   calls.add.mockReset().mockResolvedValue(6)
   calls.first.mockReset().mockResolvedValue({ keyId: 5, created: true, slots: 0, shares: 0, startedSlots: ['storage', 'prefs', 'org'], written: 3 })
   calls.charged.mockReset()
@@ -234,6 +235,7 @@ describe('the sheet', () => {
   })
 
   it('move: one line of why, then the four lines of what follows, the phrase field cleared', async () => {
+    state.origin = 'app-connect'
     show({ kind: 'synced', syncedAt: 1 })
     click(byTestId('sync-move-key'))
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain(MOVE_WHY)
@@ -245,6 +247,37 @@ describe('the sheet', () => {
     expect(done.querySelector('a')?.getAttribute('href')).toContain('rotate-storage-credentials')
     expect(document.getElementById('sync-key-phrase')).toBeNull()
     expect(WALLET_NOTE).toBe('Wallet sign-ins no longer carry the sync key.')
+  })
+
+  it('move by a phrase-only identity with no synced credentials: no wallet or rotate lines', async () => {
+    calls.move.mockResolvedValue({ keyId: 6, created: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: false, walletKeyLeft: true })
+    show({ kind: 'synced', syncedAt: 1 })
+    click(byTestId('sync-move-key'))
+    const why = document.querySelector('[role="dialog"]')!.textContent!
+    expect(why).toContain(MOVE_WHY)
+    expect(why).not.toMatch(/wallet/i)
+    await submit('words')
+    const done = byTestId('sync-key-done')!
+    expect(done.textContent).toBe(MOVED_DONE + OTHER_DEVICES)
+    expect(byTestId('sync-key-rotate')).toBeNull()
+    expect(byTestId('sync-key-wallet')).toBeNull()
+  })
+
+  it('move: the rotate line with synced credentials; the wallet line only for a wallet sign-in that left the wallet key', async () => {
+    state.origin = 'app-connect'
+    calls.move.mockResolvedValue({ keyId: 7, created: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: true, walletKeyLeft: false })
+    show({ kind: 'synced', syncedAt: 1 })
+    click(byTestId('sync-move-key'))
+    await submit('words')
+    expect(byTestId('sync-key-rotate')?.textContent).toContain(ROTATE_NOW)
+    expect(byTestId('sync-key-wallet')).toBeNull()
+  })
+
+  it('the synced note is true for wallet and phrase sign-ins alike', () => {
+    show({ kind: 'synced', syncedAt: 1 })
+    expect(byTestId('sync-note')!.textContent).not.toMatch(/wallet/i)
+    show({ kind: 'local', syncedAt: null })
+    expect(byTestId('sync-note')!.textContent).not.toMatch(/wallet/i)
   })
 
   it('move that changed nothing: says so, not the rotate-credentials screen', async () => {
@@ -277,5 +310,39 @@ describe('the sheet', () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("This recovery phrase doesn't make this identity's sync key.")
     expect(byTestId('sync-key-done')).toBeNull()
     expect((document.getElementById('sync-key-phrase') as HTMLTextAreaElement).value).toBe('')
+  })
+})
+
+describe('arriving from an organization page (#sync, ?next=)', () => {
+  const invite = '/settings/storage/?next=%2Forg%2F%3Fid%3DOrg1%26join%3Dc1#sync'
+  afterEach(() => window.history.replaceState(null, '', '/'))
+  const arrive = (url: string, status: UserSyncStatus): void => {
+    window.history.replaceState(null, '', url)
+    show(status)
+  }
+
+  it('#sync opens the note on its turn-on step and brings it into view', () => {
+    const seen = vi.fn()
+    Element.prototype.scrollIntoView = seen
+    arrive(invite, { kind: 'local', syncedAt: null, firstKey: true })
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(true)
+    expect(byTestId('sync-turn-on')?.textContent).toBe(TURN_ON_ACTION)
+    expect(document.getElementById('sync')).not.toBeNull()
+    expect(seen).toHaveBeenCalled()
+    expect(byTestId('sync-back')).toBeNull()
+  })
+
+  it('once sync is on, the one next step goes back to the invitation', () => {
+    arrive(invite, { kind: 'synced', syncedAt: 1 })
+    const back = byTestId('sync-back-link') as HTMLAnchorElement
+    expect(back.textContent).toBe('Back to the invitation')
+    // (next/link drops the trailing slash the app's `trailingSlash` config keeps.)
+    expect(back.getAttribute('href')).toMatch(/^\/org\/?\?id=Org1&join=c1$/)
+  })
+
+  it('a next that leaves the site is ignored, and nothing opens without #sync', () => {
+    arrive('/settings/storage/?next=%2F%2Fevil.example%2Forg%2F', { kind: 'synced', syncedAt: 1 })
+    expect(byTestId('sync-back')).toBeNull()
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(false)
   })
 })

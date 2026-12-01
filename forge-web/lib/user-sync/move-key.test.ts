@@ -148,7 +148,7 @@ describe('move sync to a new key', () => {
     w.platform.keys.delete(BOB)
     const ctx = moveCtx(w.platform)
     const out = await moveSyncKey(ctx)
-    expect(out).toMatchObject({ keyId: OLD_ID + 1, created: true, slots: 4, shares: 1, startedSlots: [] })
+    expect(out).toMatchObject({ keyId: OLD_ID + 1, created: true, slots: 4, shares: 1, startedSlots: [], credentials: true, walletKeyLeft: true })
     expect(out.written).toBe(7)
     await expectMoved(w)
     expect(w.platform.shares.get(`${OWNER}/${REPO}`)!.fields.epoch).toBe(before + 1)
@@ -216,8 +216,32 @@ describe('move sync to a new key', () => {
     await expect(
       moveSyncKey(moveCtx(w.platform, { replace: async (add, disable) => { await lost(add, disable); throw new Error('no answer') } })),
     ).rejects.toThrow('no answer')
-    expect((await moveSyncKey(moveCtx(w.platform))).created).toBe(false)
+    expect(await moveSyncKey(moveCtx(w.platform))).toMatchObject({ created: false, credentials: true, walletKeyLeft: true })
     await expectMoved(w)
+  })
+
+  /** An identity with only a `storage` slot (`plain`, sealed as is) under rotation 0, and no share. */
+  async function storageOnly(plain: Uint8Array): Promise<FakePlatform> {
+    const platform = fakePlatform()
+    const e0 = await E('owner', 0)
+    platform.keys.set(OWNER, { keyId: OLD_ID, pub: secp.getPublicKey(e0, true) })
+    platform.maxKeyIds.set(OWNER, OLD_ID)
+    await platform.port(OWNER).writeState(await sealStateBytes(ctxOf(e0, OLD_ID), 'storage', plain), null)
+    return platform
+  }
+
+  it('credentials in the storage slot alone count, with no repository shared', async () => {
+    const out = await moveSyncKey(moveCtx(await storageOnly(encodePlain(SLOTS['storage']))))
+    expect(out).toMatchObject({ keyId: OLD_ID + 1, created: true, shares: 0, credentials: true, walletKeyLeft: true })
+  })
+
+  it('a storage slot that opens but does not inflate still moves, with no credentials claimed', async () => {
+    const junk = new Uint8Array([0xff, 0xff, 0xff, 0xff, 0x00, 0x01])
+    const platform = await storageOnly(junk)
+    const out = await moveSyncKey(moveCtx(platform))
+    expect(out).toMatchObject({ keyId: OLD_ID + 1, created: true, credentials: false, walletKeyLeft: true })
+    const doc = platform.states.get(`${OWNER}/storage`)!
+    expect(await openStateBytes(ctxOf(await E('owner', 1), OLD_ID + 1), doc.fields)).toEqual(junk)
   })
 
   it('a second move rotates again, from the moved key', async () => {
@@ -225,7 +249,8 @@ describe('move sync to a new key', () => {
     w.platform.keys.delete(BOB)
     await moveSyncKey(moveCtx(w.platform))
     const out = await moveSyncKey(moveCtx(w.platform))
-    expect(out).toMatchObject({ keyId: OLD_ID + 2, created: true, slots: 4, shares: 1, startedSlots: [] })
+    // Rotation 1 is no wallet's: wallet sign-ins already did not carry it.
+    expect(out).toMatchObject({ keyId: OLD_ID + 2, created: true, slots: 4, shares: 1, startedSlots: [], credentials: true, walletKeyLeft: false })
     const e2 = await E('owner', 2)
     expect(w.platform.keys.get(OWNER)?.pub).toEqual(secp.getPublicKey(e2, true))
     const doc = w.platform.states.get(`${OWNER}/storage`)!
@@ -677,6 +702,8 @@ describe('turn sync on (an identity with no live sync key)', () => {
     }
     // A move refuses it as before: it has nothing to move.
     await expect(moveSyncKey(moveCtx(fresh()))).rejects.toBeInstanceOf(SyncNotSetUpError)
+    // A move from it: the empty slots hold no credential and no repository is shared.
+    expect(await moveSyncKey(moveCtx(platform))).toMatchObject({ keyId: 6, created: true, credentials: false, walletKeyLeft: true })
   })
 
   it('beside disabled keys only: the next rotation (never a disabled one again), every slot and the share sealed under it', async () => {

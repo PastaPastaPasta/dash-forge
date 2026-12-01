@@ -29,6 +29,7 @@ export {
 export { CHUNK_QUERY_MAX, contractOf, repoSource } from './source'
 export {
   readRepoChrome,
+  readRepoChromeById,
   repoTimelines,
   chromeFallbacks,
   resetRepoTimelines,

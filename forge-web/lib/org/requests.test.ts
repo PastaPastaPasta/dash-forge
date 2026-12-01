@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { declaredOrgLink, orgsEnabled, parseDeclaredOrg } from './gate'
 import { parseInvite, roomOnNetwork } from './invite'
-import { cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, refusalReasons, refusedText, requestStatus, waitingForViewer, type ProposalFacts } from './requests'
+import { MALFORMED, RECORDING_MS, cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, refusalReasons, refusedText, requestStatus, sentPending, stillRecording, waitingForViewer, type ProposalFacts } from './requests'
 import type { Proposal, RoomState } from './state'
 
 const CID = 'c'.repeat(64)
@@ -147,6 +147,45 @@ describe('request card', () => {
     expect(waitingForViewer('collecting', false, true)).toBe(false)
     expect(waitingForViewer('ready', false, false)).toBe(false)
     expect(waitingForViewer('expired', false, false)).toBe(false)
+  })
+})
+
+describe('own request still recording', () => {
+  const signed: Partial<Proposal> = { approvals: { [A]: { id: 'ap', at: '2026-11-24T00:00:00.000Z', shares: {} } } }
+  const sent = { proposals: ['p0', 'p1'], authPub: A, at: 1_000 }
+  const only = (ps: Proposal[]) => groupRequests(state(ps), CID)[0]!
+
+  it('its proposer sees it recording while a part it posted is unread or unapproved', () => {
+    const partial = only([proposal('p0', note(0, 2), signed)])
+    expect(partial.malformed).toBe(true)
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED])).toBe(true)
+    expect(stillRecording(only([proposal('p0', note(0, 2), signed), proposal('p1', note(1, 2))]), sent, A, 2_000, 'collecting', [])).toBe(true)
+    expect(stillRecording(only([proposal('p0', note(0, 2), signed), proposal('p1', note(1, 2), signed)]), sent, A, 2_000, 'collecting', [])).toBe(false)
+  })
+
+  it('never hides a real refusal: another viewer, another part, another reason, or too long', () => {
+    const partial = only([proposal('p0', note(0, 2), signed)])
+    expect(stillRecording(partial, undefined, A, 2_000, 'invalid', [MALFORMED])).toBe(false)
+    expect(stillRecording(partial, sent, B, 2_000, 'invalid', [MALFORMED])).toBe(false)
+    expect(stillRecording(partial, sent, A, 1_000 + RECORDING_MS + 1, 'invalid', [MALFORMED])).toBe(false)
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED, 'the nonce was already used'])).toBe(false)
+    expect(stillRecording(only([proposal('p0', note(0, 2), signed), proposal('px', note(1, 2), signed)]), sent, A, 2_000, 'invalid', [MALFORMED])).toBe(false)
+    expect(stillRecording(only([proposal('p0', note(0, 2), signed)]), sent, A, 2_000, 'expired', [])).toBe(false)
+  })
+
+  it('a part another write overtook can never land, so the request is refused, not recording', () => {
+    const partial = only([proposal('p0', note(0, 2), signed)])
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED], () => facts(1n))).toBe(true)
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED], () => facts(1n, { spent: true }))).toBe(false)
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED], () => facts(1n, { superseded: true }))).toBe(false)
+  })
+
+  it('stays pending through a passing refusal until every part reads back or the window ends', () => {
+    const partial = only([proposal('p0', note(0, 2), signed)])
+    expect(stillRecording(partial, sent, A, 2_000, 'invalid', [MALFORMED, 'its profile could not be read to check what it changes; try again'])).toBe(false)
+    expect(sentPending(partial, sent, 2_000)).toBe(true)
+    expect(sentPending(only([proposal('p0', note(0, 2), signed), proposal('p1', note(1, 2), signed)]), sent, 2_000)).toBe(false)
+    expect(sentPending(partial, sent, 1_000 + RECORDING_MS + 1)).toBe(false)
   })
 })
 

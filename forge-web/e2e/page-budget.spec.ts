@@ -23,8 +23,8 @@ test.beforeEach(quorumGuardLong)
  *   the mirror holds (the PR list's tabs are `pulls-budget.spec.ts` prb-2).
  *
  * The budget covers what the page shows on load, plus the About card's release count and repo
- * size (read once their row scrolls into view, but on this fixture that happens within the fold
- * pb-1 already scrolls for). Further below the fold, the LICENSE and language bar, and the
+ * size (a public repo's started as it resolves, scrolled to or not; a member's once their row
+ * scrolls into view). Further below the fold, the LICENSE and language bar, and the
  * latest release, are read only when scrolled to (skeletons until then): pb-1 checks that
  * scrolling there reads them, separately from the cold count above.
  */
@@ -35,7 +35,7 @@ const COLD_BUDGET = 25
 const WARM_BUDGET = 8
 /**
  * The read fixture's cold home (measured 8: the chrome composite, counts, locator, objects; then
- * +2 for the About card's release count and repo size, two proved sums read once it is in view).
+ * +2 for the About card's release count and repo size, two proved sums read as the repo resolves).
  */
 const DEMO_COLD_HOME = 12
 /**

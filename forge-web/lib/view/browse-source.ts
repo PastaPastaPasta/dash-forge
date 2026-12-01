@@ -70,7 +70,7 @@ import {
   resetRepoGateways,
 } from './storage-status'
 import { mapPooled, trimOldest } from './pool'
-import { ipfsCidOf, PEER_SOURCE, peerFirst, peerReadRange, peerReadsOn, prefetchPackRoots } from '../storage/p2p'
+import { ipfsCidOf, PEER_SOURCE, peerConnected, peerFirst, peerReadRange, peerReadsOn, prefetchPackRoots, verifiedPeerRange } from '../storage/p2p'
 import { openBranchArtifact, openPrivateArtifact, readPrivateRange } from './private-packs'
 import { onPrivateSessionEnded, type PrivateSession } from '../repo/private-session'
 import { branchRingFor } from '../repo/branch-ring'
@@ -604,6 +604,7 @@ export function forgetDeadMirrors(): void {
 
 /** Test hook: forget the dead-URL list, the gateway probes and the per-origin queues. */
 export function resetExternalFetchState(): void {
+  peerRangeFailures = 0
   forgetCoalescedSpans()
   deadUrls.clear()
   timedOutUrls.clear()
@@ -2155,6 +2156,50 @@ const NOT_SKIPPED = new Error('pack is not skipped')
  */
 export const RANGED_INDEX_MIN_BYTES = 256 * 1024
 
+/** A peer range read of an index fragment that has not finished in this long goes to the whole read. */
+const PEER_RANGE_TIMEOUT_MS = 4_000
+/**
+ * How much of an IPFS-stored fragment a ranged lookup reads at once. A peer fetches the whole
+ * 256 KiB leaf a granule lies in (dg and the web app upload with 256 KiB raw leaves: forge-core
+ * `backends/cid.rs`, `lib/storage/ipfs.ts`) and keeps it, so the next granule in that leaf costs
+ * no transfer; a small granule keeps a few lookups far from `RangedLocator`'s read-whole point,
+ * which counts granule bytes, not leaves.
+ */
+const PEER_INDEX_GRANULE = 16 * 1024
+/**
+ * The smallest IPFS-stored fragment read ranged. A lookup reads the fanout's leaf and one leaf of
+ * rows (256 KiB each): below a few leaves, the whole read in one request is as cheap.
+ */
+const PEER_RANGED_MIN_BYTES = 1024 * 1024
+/** Peer range reads that failed this session before IPFS fragments are read whole again. */
+const PEER_RANGE_FAILURES_MAX = 2
+let peerRangeFailures = 0
+
+/** {@link verifiedPeerRange} counted against the session's ranged IPFS reads (see {@link rangeable}). */
+async function peerIndexRange(cid: string, start: number, end: number): Promise<Uint8Array> {
+  try {
+    return await verifiedPeerRange(cid, start, end, PEER_RANGE_TIMEOUT_MS)
+  } catch (e) {
+    // A peer that is connected but does not hold this repo's fragments (a repo on another IPFS
+    // node) would cost every fragment the deadline: after a couple, read them whole again.
+    peerRangeFailures += 1
+    throw e
+  }
+}
+
+/**
+ * Whether `m`, a fragment of {@link RANGED_INDEX_MIN_BYTES} or more, may be read a range at a
+ * time: stored on Platform (its uploader's proved chunks), or, from {@link PEER_RANGED_MIN_BYTES},
+ * on IPFS while a peer is connected and peer range reads have not kept failing this session (blocks
+ * checked against the CID its uploader recorded; the uploader vouches that the file at the CID is
+ * the fragment, as it does for its chunks). Anywhere else it is read whole and checked against its
+ * sha256.
+ */
+function rangeable(m: PackManifest): boolean {
+  if (m.storage === 0) return true
+  return m.sizeBytes >= PEER_RANGED_MIN_BYTES && ipfsCidOf(m.uris) !== null && peerRangeFailures < PEER_RANGE_FAILURES_MAX && peerConnected()
+}
+
 /**
  * Whether `parts` (fragments, oldest first, each held whole or read a range at a time) cover
  * `space`, without reading the ranged ones' rows:
@@ -2272,19 +2317,29 @@ function openFragment(sdk: EvoSDK, repo: RepoRef, m: PackManifest): Promise<Obje
     const kept = await storedIndexArtifact(scope, m.packHash)
     if (kept !== undefined) return ObjectLocator.parse(kept)
     // Rows are read only from this copy's own Platform chunks (its uploader's, under this repo),
-    // and kept under that copy: never another copy's or an external mirror's, whose ranges are
-    // anyone's. Any range that cannot be read sends the lookup to the whole read, which is
-    // checked against the pack hash and may use every copy (`RangedLocator.rowsFor`).
-    const copy = copyScope(repo, m)
+    // or, for an IPFS copy, from peers block by block, each block checked against the CID the
+    // manifest's uploader recorded (`verifiedPeerRange`): bytes as sure as the uploader's chunks.
+    // Never a gateway's or an external mirror's range, which is anyone's. Kept under that copy
+    // (an IPFS one under its CID). Any range that cannot be read sends the lookup to the whole
+    // read, which is checked against the pack hash and may use every copy (`RangedLocator.rowsFor`).
+    const cid = m.storage === 0 ? null : ipfsCidOf(m.uris)
+    const copy = cid === null ? copyScope(repo, m) : `${ACTIVE_NETWORK.key}:ipfs:${cid}`
     const readRange = gatherRanges(
       (ranges) => storedIndexRanges(copy, m.packHash, ranges),
-      (start, end) => fetchPlatformRange(sdk, repo, m, start, end),
+      (start, end) => (cid === null ? fetchPlatformRange(sdk, repo, m, start, end) : peerIndexRange(cid, start, end)),
       (start, end, bytes) => keepIndexRange(copy, m.packHash, start, end, bytes),
     )
     // A Platform copy is read a chunk at a time whatever the range: read the index in chunks too.
-    const granule = CHUNK_PAYLOAD_MAX
+    // A peer serves whole leaves and keeps them ({@link PEER_INDEX_GRANULE}).
+    const granule = cid === null ? CHUNK_PAYLOAD_MAX : PEER_INDEX_GRANULE
     const loadWhole = async (): Promise<Uint8Array> => (await wholeFragment(sdk, repo, m, progressKey)).asBytes()
-    return RangedLocator.open(await readRange(0, FANOUT_LEN), { sizeBytes: m.sizeBytes, granule, readRange, loadWhole }) ?? ObjectLocator.parse(await loadWhole())
+    // A fanout the peer will not serve: the whole read, as for a fragment too small to range.
+    const fanout = await readRange(0, FANOUT_LEN).catch((e: unknown) => {
+      if (cid === null) throw e
+      return null
+    })
+    if (fanout === null) return ObjectLocator.parse(await loadWhole())
+    return RangedLocator.open(fanout, { sizeBytes: m.sizeBytes, granule, readRange, loadWhole }) ?? ObjectLocator.parse(await loadWhole())
   })()
   opened.set(memo, open)
   open.catch(() => {
@@ -2300,11 +2355,13 @@ function openFragment(sdk: EvoSDK, repo: RepoRef, m: PackManifest): Promise<Obje
  * when they will not load or parse. Coverage is the caller's: a fragment may index only part of
  * the space.
  *
- * `ranged`: a fragment stored on Platform of {@link RANGED_INDEX_MIN_BYTES} or more is not
- * downloaded; the answer is then an {@link ObjectIndex} reading it a chunk at a time, and only when
- * the fragments cover `space` ({@link rangedCoverage}), so the caller needs no coverage check
- * of its own. Only Platform copies: their chunks come proof-checked from the fragment's uploader,
- * where an external mirror's range is anyone's and only a whole artifact is checked (its sha256).
+ * `ranged`: a fragment of {@link RANGED_INDEX_MIN_BYTES} or more stored on Platform, or on IPFS
+ * while a peer is connected ({@link rangeable}), is not downloaded; the answer is then an
+ * {@link ObjectIndex} reading it a range at a time, and only when the fragments cover `space`
+ * ({@link rangedCoverage}), so the caller needs no coverage check of its own. Only copies whose
+ * ranges can be checked on their own: Platform chunks come proof-checked from the fragment's
+ * uploader, and peer blocks are checked against the CID that uploader recorded; an HTTP gateway's
+ * or an external mirror's range is anyone's, and only a whole artifact is checked (its sha256).
  * `progressKey`: the repo whose code pages show a whole read's progress (a fork's, for its parent).
  */
 async function publishedLocator(
@@ -2352,7 +2409,7 @@ async function publishedLocator(
   try {
     const loaded = await Promise.all(
       ordered.map((m) =>
-        (ranged && m.storage === 0 && m.sizeBytes >= RANGED_INDEX_MIN_BYTES ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)).catch((e: unknown) => {
+        (ranged && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)).catch((e: unknown) => {
           if (e instanceof PackSkippedError && inConvertedRepo) return null
           throw e
         }),

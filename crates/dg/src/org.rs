@@ -191,7 +191,8 @@ pub enum OrgCommand {
         request: String,
     },
     /// Copy your own messages in the relay's open requests to Platform (once per member, after
-    /// upgrading dg). Requests nobody copies can still be finished in multisig.dashhq.org.
+    /// upgrading dg). Of the requests Forge made there, multisig.dashhq.org can finish only access
+    /// removals; copy the others.
     Migrate {
         /// The organization (its identity id or name).
         org: String,

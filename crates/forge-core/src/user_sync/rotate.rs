@@ -260,6 +260,12 @@ pub struct Moved {
     pub grants: usize,
     /// Grants deleted: their recipient key is no longer live.
     pub dropped: usize,
+    /// The synced storage holds a credential, or a repository's storage is shared: the old key
+    /// could read them (a move only).
+    pub credentials: bool,
+    /// A key sync left is one wallets hand out at sign-in (rotation 0 or legacy): wallet
+    /// sign-ins no longer carry the sync key (a move only).
+    pub wallet_key_left: bool,
 }
 
 impl Moved {
@@ -393,6 +399,18 @@ impl Plan {
         Ok(())
     }
 
+    /// Whether the synced storage holds a credential, or a repository's storage is shared.
+    fn credentials(&self, keys: &PhraseKeys) -> bool {
+        !self.shares.is_empty()
+            || self.states.iter().any(|s| {
+                s.slot == SLOT_STORAGE
+                    && open_state_doc(&keys.keys[&s.key_id], s)
+                        .ok()
+                        .and_then(|plain| SlotDoc::parse(SLOT_STORAGE, &plain).ok())
+                        .is_some_and(|doc| super::storage::holds_credentials(&doc))
+            })
+    }
+
     /// Whether some document is not yet under `key_id`: an interrupted move.
     fn behind(&self, key_id: u32) -> bool {
         self.states.iter().any(|s| s.key_id != key_id)
@@ -456,7 +474,24 @@ pub async fn move_key_with(
             || held.is_some_and(|h| h != current.key_id)
             || registered_here(current, pending));
     let target = if resume { Some(current.clone()) } else { None };
-    register_and_reseal(store, ledger, keys, &plan, target).await
+    // The keys sync leaves: those this run disables, or (finishing a move) those its documents
+    // are still under.
+    // A fresh move: one of the keys it disables is a wallet's (rotation 0 or legacy). A resume
+    // onto rotation 1 (a move registers one past the highest, at least 1) left one too.
+    let wallet_key_left = if resume {
+        keys.rotations.get(&current.key_id) == Some(&Rotation::At(1))
+    } else {
+        keys.live.iter().any(|id| {
+            keys.rotations
+                .get(id)
+                .is_some_and(|r| *r <= Rotation::At(0))
+        })
+    };
+    let credentials = plan.credentials(keys);
+    let (key, mut moved) = register_and_reseal(store, ledger, keys, &plan, target).await?;
+    moved.credentials = credentials;
+    moved.wallet_key_left = wallet_key_left;
+    Ok((key, moved))
 }
 
 /// Whether `pending` (the public key this device recorded before an identity update) is `key`.
@@ -1051,6 +1086,8 @@ mod tests {
         assert_eq!(moved.created, ["prefs", "org"]);
         assert_eq!(moved.shares, std::slice::from_ref(&w.repo));
         assert_eq!((moved.grants, moved.dropped), (1, 0));
+        // Rotation 0, a wallet's key, with a synced credential: both lines apply.
+        assert!(moved.credentials && moved.wallet_key_left);
         assert_moved(&w, &before, 4).await;
         let share = w.store.share(&w.me, &w.repo).await.unwrap().unwrap();
         assert_eq!(share.epoch, old_share.epoch + 1);
@@ -1381,6 +1418,8 @@ mod tests {
         let (key, moved) = move_key(&w.store, &ledger, &keys, Some(3)).await.unwrap();
         assert_eq!(key.key_id, 4);
         assert!(moved.disabled.is_empty());
+        // The resume lands on rotation 1: the key it finished leaving was a wallet's.
+        assert!(moved.credentials && moved.wallet_key_left);
         assert_eq!(ledger.updates.load(Ordering::SeqCst), 1);
         assert_moved(&w, &before, 4).await;
     }
@@ -1843,6 +1882,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn credentials_in_the_storage_slot_alone_count_with_no_share() {
+        let me = id("storage only");
+        let store = MemoryStore::new();
+        let e0 = SyncKey::new("testnet", &me, 3, rotation_secret(&me, 0)).unwrap();
+        store.add_key(&me, 3, e0.public_key().to_vec());
+        store.as_signer(&me);
+        let mut storage = SlotDoc::new(SLOT_STORAGE);
+        storage.set(
+            "profile:r2",
+            5,
+            json!({"settings": {"kind": "s3", "bucket": "b"}, "secrets": {"secretAccessKey": "s"}}),
+        );
+        UserSync::new(&e0, &store)
+            .merge_into(SLOT_STORAGE, &storage)
+            .await
+            .unwrap();
+        let ledger = bare_ledger(&store);
+        let PhraseCheck::Keys(keys) =
+            phrase_keys(&ledger, &seed(ABANDON), "testnet", &me, CONTRACT)
+                .await
+                .unwrap()
+        else {
+            panic!("sync is on");
+        };
+        let (key, moved) = move_key(&store, &ledger, &keys, Some(3)).await.unwrap();
+        assert_eq!(key.key_id, 4);
+        assert!(moved.shares.is_empty());
+        assert!(moved.credentials && moved.wallet_key_left);
+    }
+
+    #[tokio::test]
     async fn turning_on_with_no_forge_user_key_registers_rotation_0_and_starts_the_slots() {
         let me = id("fresh");
         let store = MemoryStore::new();
@@ -1881,8 +1951,25 @@ mod tests {
         let (again, done) = turn_on(&store, &ledger, &keys, None).await.unwrap();
         assert_eq!(again.key_id, 0);
         assert!(done.nothing_done());
+        assert!(!done.credentials && !done.wallet_key_left);
         assert_eq!(store.writes(), writes);
         assert_eq!(ledger.updates.load(Ordering::SeqCst), 1);
+
+        // A move from it: the empty slots hold no credential; it leaves rotation 0, a wallet's key.
+        let (key, moved) = move_key(&store, &ledger, &keys, Some(0)).await.unwrap();
+        assert_eq!(key.key_id, 1);
+        assert!(!moved.credentials && moved.wallet_key_left);
+        // A second move leaves rotation 1, which no wallet hands out.
+        let PhraseCheck::Keys(keys) =
+            phrase_keys(&ledger, &seed(ABANDON), "testnet", &me, CONTRACT)
+                .await
+                .unwrap()
+        else {
+            panic!("sync is on");
+        };
+        let (key, moved) = move_key(&store, &ledger, &keys, Some(1)).await.unwrap();
+        assert_eq!(key.key_id, 2);
+        assert!(!moved.credentials && !moved.wallet_key_left);
     }
 
     #[tokio::test]

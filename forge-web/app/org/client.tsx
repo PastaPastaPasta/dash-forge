@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react'
 
 import { ConnectFlow } from '@/components/org/connect-flow'
 import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, memberIdentity } from '@/components/org/grow'
-import { CopyRequestLink, RequestCard } from '@/components/org/request-card'
+import { CopyRequestLink, FinishedNotes, RequestCard } from '@/components/org/request-card'
 import { OwnerChip, useOwnerKind } from '@/components/org/owner-chip'
 import { SignInButton } from '@/components/sign-in-button'
 import { useAuth } from '@/contexts/auth-context'
@@ -15,16 +15,16 @@ import { PublishOrg } from '@/components/org/publish-org'
 import { RepoCard } from '@/components/repo-card'
 import { ErrorState, LoadingBlock } from '@/components/ui/states'
 import { useAsync } from '@/hooks/use-async'
-import { ORGS_ON, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
+import { ORGS_ON, needsViewer, useFinished, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
 import { useParam } from '@/hooks/use-query-param'
 import { useForgeOrg } from '@/hooks/use-forge-org'
 import { Button } from '@/components/ui/button'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK } from '@/lib/constants'
-import { findRequest, waitingForViewer } from '@/lib/org/requests'
+import { findRequest } from '@/lib/org/requests'
 import { isForgeRoom, type RequestView } from '@/lib/org/service'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { orgNetworkName } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
@@ -136,7 +136,7 @@ function useDismissed(orgId: string): ReadonlySet<string> {
 function OrgRow({ record: stored }: { record: OrgRecord }): JSX.Element {
   const { view } = useOrgView(stored.orgId)
   const record = view?.record ?? stored
-  const waiting = view && !view.reconnect ? view.requests.filter((r) => waitingForViewer(r.status, r.viewerSigned, r.viewerDeclined)).length : 0
+  const waiting = view && !view.reconnect ? view.requests.filter(needsViewer).length : 0
   return (
     <li className="flex items-center justify-between gap-3 px-4 py-3">
       <Link href={`/org/?id=${encodeURIComponent(record.orgId)}`} className="font-medium hover:underline">
@@ -157,6 +157,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   const sent = useParam('sent') === '1'
   const { view, error, reload } = useOrgView(orgId)
   const dismissed = useDismissed(orgId)
+  const finished = useFinishedIds(orgId)
 
   if (record === null) return <VisitorOrgPage orgId={orgId} />
 
@@ -164,7 +165,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   const shownRecord = view?.record ?? record
   const visible = view?.requests.filter((r) => !dismissed.has(r.request.id)) ?? []
   const isOpen = (r: RequestView): boolean => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid'
-  const open = visible.filter(isOpen)
+  const open = visible.filter((r) => isOpen(r) && !finished.has(r.request.id))
   const earlier = visible.filter((r) => !isOpen(r))
   const linked = view && requestId !== '' ? findRequest(view.requests, requestId) : null
   const focused = linked && !dismissed.has(linked.request.id) ? linked : null
@@ -193,6 +194,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
 
       <section className="space-y-3" aria-label="Open requests">
         <h2 className="text-prose">Open requests</h2>
+        <FinishedNotes orgId={orgId} />
         {view === null && error === null ? <LoadingBlock label="Reading the organization's requests" /> : null}
         {error !== null && view === null ? <ErrorState message={error} onRetry={reload} /> : null}
         {view !== null && view.unreadLogs > 0 ? (
@@ -269,20 +271,37 @@ function VisitorOrgPage({ orgId }: { orgId: string }): JSX.Element {
   )
 }
 
+function useFinishedIds(orgId: string): ReadonlySet<string> {
+  const notes = useFinished(orgId)
+  return useMemo(() => new Set(notes.map((n) => n.id)), [notes])
+}
+
+/** Read again when this tab finishes one of the organization's requests, and once more after the reads catch up. */
+const REPOS_AGAIN_MS = 6_000
+
 function useOrgRepos(orgId: string) {
   const { sdk, ready } = useSdk()
-  return useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
+  const finished = useFinished(orgId).length
+  const repos = useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
+  const { reload } = repos
+  useEffect(() => {
+    if (finished === 0) return
+    reload()
+    const again = setTimeout(reload, REPOS_AGAIN_MS)
+    return () => clearTimeout(again)
+  }, [finished, reload])
+  return repos
 }
 
 /**
  * An organization made or grown in Forge (§12.7): one primary action (New repository while it has
- * none, else Add a member), the change in progress, open requests, and the rest collapsed.
+ * none, with Add a member as a secondary one; else Add a member), the change in progress, open
+ * requests, and the rest collapsed.
  */
 function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: OrgRecord; requestId: string }): JSX.Element {
   const { view, error, reload } = useOrgView(orgId)
   const forge = useForgeOrg(orgId, record.room, { seeds: record.identityId ? [record.identityId] : [] })
   const repos = useOrgRepos(orgId)
-  const [adding, setAdding] = useState(false)
   const read = forge.read
   const current = read?.current ?? null
   const label = view?.record.label || record.label
@@ -290,7 +309,8 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
   const size = current?.config.participants.length ?? view?.roster.members.length ?? record.members.length
   const active = forge.changes.filter((c) => c.stage !== 'done' && c.stage !== 'stale')
   const noRepos = repos.data !== null && repos.data.owned.length === 0
-  const open = (view?.requests ?? []).filter((r) => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid')
+  const finished = useFinishedIds(orgId)
+  const open = (view?.requests ?? []).filter((r) => (r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid') && !finished.has(r.request.id))
   const linked = requestId !== '' ? findRequest(open, requestId) : null
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -300,29 +320,17 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
       {read === null && forge.error === null ? <LoadingBlock label="Reading the organization" /> : null}
       {forge.error !== null && read === null ? <ErrorState message={forge.error} onRetry={forge.reload} /> : null}
       {read !== null ? active.map((c) => <KeyChangeCard key={c.change.id} view={c} read={read} />) : null}
-      {read !== null && current !== null && active.length === 0 ? (
-        noRepos ? (
-          <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className="inline-block" data-testid="org-primary-new-repo">
-            <Button variant="primary">New repository</Button>
-          </Link>
-        ) : repos.data !== null ? (
-          adding ? (
-            <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
-              <h2 className="text-prose">Add a member</h2>
-              <div className="mt-3">
-                <AddMember read={read} label={label} onInvited={() => {
-                  setAdding(false)
-                  forge.reload()
-                }} />
-              </div>
-            </section>
-          ) : (
-            <Button variant="primary" onClick={() => setAdding(true)} data-testid="org-primary-add-member">
-              Add a member
-            </Button>
-          )
-        ) : null
+      {read !== null && current !== null && active.length === 0 && repos.data !== null ? (
+        <OrgNextStep orgId={orgId} noRepos={noRepos}>
+          {(close) => (
+            <AddMember read={read} label={label} onInvited={() => {
+              close()
+              forge.reload()
+            }} />
+          )}
+        </OrgNextStep>
       ) : null}
+      <FinishedNotes orgId={orgId} />
       {open.length > 0 && view !== null ? (
         <section className="space-y-3" aria-label="Open requests">
           <h2 className="text-prose">Open requests</h2>
@@ -352,6 +360,44 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
         ) : null}
       </details>
       <OrgKeyBackup />
+    </div>
+  )
+}
+
+/**
+ * The organization's next step (§12.7): New repository while it has none, with Add a member beside
+ * it as a secondary action, so a 1-of-1 organization shows how to add a co-signer; else Add a member.
+ * While the form is open, its Invite is the one primary button.
+ */
+export function OrgNextStep({ orgId, noRepos, children }: { orgId: string; noRepos: boolean; children: (close: () => void) => ReactNode }): JSX.Element {
+  const [adding, setAdding] = useState(false)
+  return (
+    <div className="space-y-3">
+      {noRepos || !adding ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {noRepos ? (
+            <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className="inline-block" data-testid="org-primary-new-repo">
+              <Button variant={adding ? 'outline' : 'primary'}>New repository</Button>
+            </Link>
+          ) : null}
+          {adding ? null : (
+            <Button variant={noRepos ? 'outline' : 'primary'} onClick={() => setAdding(true)} data-testid={noRepos ? 'org-add-member-open' : 'org-primary-add-member'}>
+              Add a member
+            </Button>
+          )}
+        </div>
+      ) : null}
+      {adding ? (
+        <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-add-member-section">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-prose">Add a member</h2>
+            <Button variant="ghost" size="sm" onClick={() => setAdding(false)} data-testid="org-add-member-cancel">
+              Cancel
+            </Button>
+          </div>
+          <div className="mt-3">{children(() => setAdding(false))}</div>
+        </section>
+      ) : null}
     </div>
   )
 }

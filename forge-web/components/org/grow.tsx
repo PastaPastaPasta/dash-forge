@@ -11,20 +11,23 @@ import { Check, Circle, Link2, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
+import { UnlockMore } from '@/components/auth/unlock-more'
 import { FaucetButton } from '@/components/faucet-links'
 import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
 import { CopyRow } from '@/components/ui/copy-row'
+import { FiatNote } from '@/components/ui/fiat-note'
 import { Field, Input } from '@/components/ui/input'
 import { useAuth } from '@/contexts/auth-context'
 import { useCopy } from '@/hooks/use-copy'
 import { useOrgKey } from '@/hooks/use-org-key'
 import { refreshOrgs } from '@/hooks/use-orgs'
+import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { useSdk } from '@/hooks/use-sdk'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
-import { ORG_DEPOSIT_DASH, coreFunding } from '@/lib/org/funding'
+import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
 import { createOrganization, dgJoinCommand, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
 import { orgPortFor } from '@/lib/org/service'
@@ -33,6 +36,7 @@ import { errorMessage } from '@/lib/utils'
 import { keyStepOf } from '@/lib/user-sync/session'
 import { resolveDpnsId, resolveDpnsName } from '@/lib/view/dpns'
 import { shortIdentity } from '@/lib/view/format'
+import { syncSettingsHref } from '@/lib/settings-links'
 
 const NOTE = 'text-[12px] text-anvil-500 dark:text-anvil-400'
 const CARD = 'rounded-lg border border-anvil-200 p-4 dark:border-anvil-800'
@@ -42,9 +46,20 @@ const CARD = 'rounded-lg border border-anvil-200 p-4 dark:border-anvil-800'
  * an identity with no sync key yet, turn sync on with a first one, both from the recovery phrase.
  */
 export function SyncFirst({ what }: { what: string }): JSX.Element {
+  const { unlockScope } = useAuth()
   const status = useUserSyncStatus()
+  const pathname = usePathname()
+  const search = useSearchParams().toString()
   const [open, setOpen] = useState(false)
   const step = keyStepOf(status)
+  // A reloaded tab holds the signing key only: the sync key opens with the rest of the vault, here.
+  if (unlockScope === 'signing') {
+    return (
+      <div data-testid="org-sync-first">
+        <UnlockMore title={`Unlock this tab to ${what}`} testId={`org-sync-unlock-${what.replace(/\W+/g, '-')}`} />
+      </div>
+    )
+  }
   return (
     <div className="space-y-2" data-testid="org-sync-first">
       <p className="text-dense">Turn on settings sync to {what}. Forge keeps your organization key with your synced settings, so every device you sign in on has it.</p>
@@ -56,7 +71,7 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
           <SyncKeySheet mode={step} open={open} onClose={() => setOpen(false)} />
         </>
       ) : (
-        <Link href="/settings/storage/" className="text-dense font-medium text-forge-700 underline dark:text-forge-400" data-testid="org-sync-link">
+        <Link href={syncSettingsHref(search ? `${pathname}?${search}` : pathname)} className="text-dense font-medium text-forge-700 underline dark:text-forge-400" data-testid="org-sync-link">
           Turn on sync
         </Link>
       )}
@@ -202,17 +217,8 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
       ) : (
         <div className="mt-3 space-y-3" data-testid="org-create-progress">
           <StepList steps={createSteps(step.at, step.detail)} testId="org-create-steps" />
-          {step.at === 'funding' && deposit !== null && deposit.duffs === 0 ? (
-            <div className="space-y-2" data-testid="org-funding">
-              {faucet ? <FaucetButton url={faucet} address={deposit.address} amountDash={ORG_DEPOSIT_DASH} /> : null}
-              <details className={NOTE}>
-                <summary className="cursor-pointer">Fund it from another wallet</summary>
-                <p className="mt-1 break-all font-mono" data-testid="org-deposit-address">
-                  {deposit.address}
-                </p>
-                <p>Send at least {ORG_DEPOSIT_DASH} DASH. It becomes the organization&apos;s credits.</p>
-              </details>
-            </div>
+          {step.at === 'funding' && deposit !== null && deposit.duffs < ORG_DEPOSIT_DUFFS ? (
+            <OrgFunding address={deposit.address} faucet={faucet} received={deposit.duffs} />
           ) : null}
           {running ? <p className={NOTE}>You can close this page: opening it again continues.</p> : null}
         </div>
@@ -223,6 +229,39 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
         </p>
       ) : null}
     </section>
+  )
+}
+
+/**
+ * The funding step (§12.5 step 2): the faucet on testnet; why the organization needs a deposit of its
+ * own (it is a new identity, and identity credits can't create one: it starts from an asset lock to
+ * its own address); the minimum and suggested amounts; what has arrived so far; and the address for
+ * another wallet, open when there is no faucet.
+ */
+export function OrgFunding({ address, faucet, received = 0 }: { address: string; faucet: string | undefined; received?: number }): JSX.Element {
+  const min = ORG_DEPOSIT_DUFFS / 1e8
+  return (
+    <div className="space-y-2" data-testid="org-funding">
+      {faucet ? <FaucetButton url={faucet} address={address} amountDash={ORG_DEPOSIT_DASH} /> : null}
+      <p className="text-dense" data-testid="org-funding-amount">
+        Your identity&apos;s credits can&apos;t create another identity, so the organization starts from its own deposit. Send at least{' '}
+        <span className="font-mono">{min} DASH</span>
+        <FiatNote dash={min} />; <span className="font-mono">{ORG_DEPOSIT_DASH} DASH</span>
+        <FiatNote dash={ORG_DEPOSIT_DASH} /> is suggested.
+      </p>
+      {received > 0 ? (
+        <p className="text-dense" data-testid="org-funding-received">
+          <span className="font-mono">{received / 1e8} DASH</span> has arrived. Send the rest to the same address.
+        </p>
+      ) : null}
+      <details className={NOTE} open={!faucet}>
+        <summary className="cursor-pointer">Fund it from another wallet</summary>
+        <p className="mt-1 break-all font-mono" data-testid="org-deposit-address">
+          {address}
+        </p>
+        <p>The deposit becomes the organization&apos;s credits.</p>
+      </details>
+    </div>
   )
 }
 

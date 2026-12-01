@@ -15,6 +15,22 @@ use crate::storage::profiles::{
 
 /// `profile:<name>`.
 pub const PROFILE_PREFIX: &str = "profile:";
+
+/// Whether a synced storage slot holds a live profile with a credential (an access key, token
+/// or auth header).
+pub fn holds_credentials(doc: &super::doc::SlotDoc) -> bool {
+    doc.entries.iter().any(|(key, e)| {
+        key.starts_with(PROFILE_PREFIX)
+            && e.v
+                .as_ref()
+                .and_then(|v| v.get("secrets"))
+                .and_then(Value::as_object)
+                .is_some_and(|s| {
+                    s.values()
+                        .any(|x| x.as_str().is_some_and(|x| !x.is_empty()))
+                })
+    })
+}
 /// The default policy.
 pub const DEFAULT_KEY: &str = "default";
 /// `repo:<repoId>`: one repository's policy.
@@ -274,6 +290,31 @@ pub fn policy_from_synced(value: &Value) -> Option<StoragePolicy> {
 mod tests {
     use super::*;
     use crate::storage::StorageProfiles;
+
+    #[test]
+    fn holds_credentials_only_for_a_live_profile_with_a_secret() {
+        use super::super::doc::SlotDoc;
+        let with = |key: &str, v: Value| {
+            let mut doc = SlotDoc::new("storage");
+            doc.set(key, 1, v);
+            doc
+        };
+        let secret = json!({"settings": {}, "secrets": {"accessKeyId": "AK"}});
+        assert!(holds_credentials(&with("profile:r2", secret.clone())));
+        assert!(!holds_credentials(&with(
+            "profile:ipfs",
+            json!({"settings": {}, "secrets": {}})
+        )));
+        assert!(!holds_credentials(&with(
+            "profile:r2",
+            json!({"settings": {}, "secrets": {"apiAuth": ""}})
+        )));
+        assert!(!holds_credentials(&with("default", secret.clone())));
+        let mut gone = with("profile:r2", secret);
+        gone.remove("profile:r2", 2);
+        assert!(!holds_credentials(&gone));
+        assert!(!holds_credentials(&SlotDoc::new("storage")));
+    }
 
     const VECTORS: &str =
         include_str!("../../../../forge-contracts/fixtures/user-sync/vectors.json");

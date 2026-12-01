@@ -1201,7 +1201,7 @@ fn the_stop_line_names_the_default_only_when_the_repo_never_had_storage() {
     };
     assert_eq!(
         stopped_line("o/r", &removed).unwrap(),
-        "Stopped sharing storage with o/r's maintainers. Rotate credentials they saw: docs/guides/rotate-storage-credentials.md"
+        "Stopped sharing storage with o/r's maintainers. Rotate credentials they saw: https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/guides/rotate-storage-credentials.md"
     );
     assert!(stopped_line("o/r", &Reconciled::default()).is_none());
     // A version 1 share stopped because the repository's own setting is unusable: the default.
@@ -1212,7 +1212,7 @@ fn the_stop_line_names_the_default_only_when_the_repo_never_had_storage() {
     };
     assert_eq!(
         stopped_line("o/r", &unscoped).unwrap(),
-        "Stopped sharing your default storage with o/r's maintainers. This repo's own storage setting can't be used; set it again to share it. Rotate credentials they saw: docs/guides/rotate-storage-credentials.md"
+        "Stopped sharing your default storage with o/r's maintainers. This repo's own storage setting can't be used; set it again to share it. Rotate credentials they saw: https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/guides/rotate-storage-credentials.md"
     );
     let set = Reconciled {
         repo_policy_set: true,
