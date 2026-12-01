@@ -76,18 +76,18 @@ let loaded = false
 export async function loadSdkLibrary(onPhase?: (p: ConnectPhase) => void): Promise<void> {
   if (loaded) return
   onPhase?.('downloading')
-  const attempt = (): Promise<unknown> =>
-    withTimeout(
-      import('@dashevo/evo-sdk').then((evo) => evo.EvoSDK.getLatestVersionNumber()),
+  const attempt = (): Promise<unknown> => import('@dashevo/evo-sdk').then((evo) => evo.EvoSDK.getLatestVersionNumber())
+  const joined = wasmDownloadInFlight()
+  try {
+    // Both tries share the one deadline.
+    await withTimeout(
+      attempt().catch((e: unknown) => {
+        if (joined === 0) throw e
+        return attempt()
+      }),
       LIBRARY_LOAD_MS,
       PHASE_TEXT.downloading,
     )
-  const joined = wasmDownloadInFlight()
-  try {
-    await attempt().catch((e: unknown) => {
-      if (joined === 0 || e instanceof StepTimeoutError) throw e
-      return attempt()
-    })
     loaded = true
   } catch (e) {
     // A chunk-load error reads "Loading chunk 7138 failed. (error: …/evo-sdk.….js)".

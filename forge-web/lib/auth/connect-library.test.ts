@@ -41,4 +41,23 @@ describe('loadSdkLibrary', () => {
     await expect((await load())()).rejects.toThrow(/Could not download the Dash Platform library/)
     expect(sdk.latest).toHaveBeenCalledTimes(2)
   })
+
+  it('both tries share the one deadline: a late failure leaves the fresh try only what is left', async () => {
+    vi.useFakeTimers()
+    try {
+      const { loadSdkLibrary, LIBRARY_LOAD_MS } = await import('./connect')
+      sdk.inFlight = 1
+      sdk.latest
+        .mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new TypeError('Failed to fetch')), LIBRARY_LOAD_MS - 1_000)))
+        .mockImplementationOnce(() => new Promise(() => undefined))
+      const run = loadSdkLibrary().catch((e: unknown) => e)
+      await vi.waitFor(() => expect(sdk.latest).toHaveBeenCalledTimes(1), { interval: 1, timeout: 50 })
+      await vi.advanceTimersByTimeAsync(LIBRARY_LOAD_MS - 1_000)
+      await vi.waitFor(() => expect(sdk.latest).toHaveBeenCalledTimes(2), { interval: 1, timeout: 900 })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(String(await run)).toMatch(/not finished after/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
