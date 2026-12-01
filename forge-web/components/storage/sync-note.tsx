@@ -24,12 +24,12 @@ export const FIRST_KEY_LINE = "Your identity doesn't sync its settings yet. Turn
 function noteText(status: UserSyncStatus, synced: boolean): string {
   if (synced) {
     const last = 'syncedAt' in status && status.syncedAt !== null ? ` Last synced ${formatDate(status.syncedAt)}.` : ''
-    return `Your storage and display settings follow your identity to every device where you sign in with your Dash wallet.${last}`
+    return `Your storage and display settings follow your identity to your other devices.${last}`
   }
   if (status.kind === 'error') return `Your settings could not sync just now (${status.message}). They stay on this device and sync again later.`
   if (keyStepOf(status) === 'add') return ADD_KEY_LINE
   if (keyStepOf(status) === 'first') return FIRST_KEY_LINE
-  return 'To share these settings with your other devices, sign in with your Dash wallet and unlock this browser.'
+  return 'To share these settings with your other devices, unlock this browser.'
 }
 
 const ACTION = 'text-forge-700 underline hover:no-underline dark:text-forge-400 coarse:py-2'

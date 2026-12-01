@@ -35,6 +35,17 @@ export function storageEntries(config: StorageConfig): Record<string, unknown> {
   return out
 }
 
+/** Whether a decrypted storage slot holds a live profile with a credential (an access key, token or auth header). */
+export function holdsCredentials(doc: unknown): boolean {
+  const entries = (doc as { readonly entries?: unknown } | null)?.entries
+  if (typeof entries !== 'object' || entries === null) return false
+  return Object.entries(entries as Record<string, { readonly v?: unknown } | null>).some(([key, e]) => {
+    if (!key.startsWith('profile:')) return false
+    const secrets = (e?.v as { readonly secrets?: unknown } | null | undefined)?.secrets
+    return typeof secrets === 'object' && secrets !== null && Object.values(secrets).some((x) => typeof x === 'string' && x !== '')
+  })
+}
+
 export function profileOf(name: string, v: unknown): StorageProfile | null {
   if (!validProfileName(name)) return null
   const parsed = profileValue.safeParse(v)
