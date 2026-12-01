@@ -427,7 +427,51 @@ export function readRepoChrome(
   // stale reader) share one request, but never across this tab's write to the repo: a read issued
   // after it must not be answered by one issued before.
   const key = keyOf(forge, ownerId, name)
-  return shareInFlight(chromeInFlight, `${key}@${generationOf(key)}`, () => readChrome(sdk, key, forge, ownerId, name, network))
+  const generation = generationOf(key)
+  // A pinned read of the repo under this name already out (a home's) answers this one too.
+  const byId = [...chromeInFlight].find(([k]) => k.startsWith(`${key}#`) && k.endsWith(`@${generation}`))?.[1]
+  const read = (): Promise<RepoChrome | null> => readChrome(sdk, key, forge, ownerId, name, network)
+  if (byId !== undefined) {
+    return shareInFlight(chromeInFlight, `${key}@${generation}`, () =>
+      byId.then(
+        (chrome) => (chrome !== null && chrome.doc.name === name ? chrome : read()),
+        () => read(),
+      ),
+    )
+  }
+  return shareInFlight(chromeInFlight, `${key}@${generation}`, read)
+}
+
+/**
+ * {@link readRepoChrome} for a repo pinned by id (a `?repo=` link): the same one composite, its
+ * page the `repo` document by `$id`, so the link resolves in one request whatever the repo is
+ * called now. `name`: the name the link carries; while it is still the repo's name, the read is
+ * the store's like any other (a delta read when the store holds the repo). Null when no repo has
+ * the id, or it is not `ownerId`'s.
+ */
+export function readRepoChromeById(
+  sdk: EvoSDK,
+  forge: ForgeIds,
+  ownerId: string,
+  repoId: string,
+  name: string,
+  network: Network = DEFAULT_NETWORK,
+): Promise<RepoChrome | null> {
+  const key = keyOf(forge, ownerId, name)
+  const generation = generationOf(key)
+  const read = (): Promise<RepoChrome | null> => readChrome(sdk, key, forge, ownerId, name, network, repoId)
+  // A read of the name already out (a browse context re-resolving) answers this one when it found
+  // the pinned repo: one composite for the two, as before pins were read by id.
+  const byName = chromeInFlight.get(`${key}@${generation}`)
+  if (byName !== undefined) {
+    return shareInFlight(chromeInFlight, `${key}#${repoId}@${generation}`, () =>
+      byName.then(
+        (chrome) => (chrome !== null && chrome.repo.repoId === repoId ? chrome : read()),
+        () => read(),
+      ),
+    )
+  }
+  return shareInFlight(chromeInFlight, `${key}#${repoId}@${generation}`, read)
 }
 
 async function readChrome(
@@ -437,26 +481,27 @@ async function readChrome(
   ownerId: string,
   name: string,
   network: Network,
+  repoId?: string,
 ): Promise<RepoChrome | null> {
   const started = Date.now()
   const generation = generationOf(key)
   const membersAtStart = membersGeneration()
   const held = touch(key)
-  const known = held?.settled
-  const q = compositeOf(
-    { dataContractId: forge.core, documentTypeName: DOC.repo, where: [['$ownerId', '==', ownerId], ['name', '==', name]] },
-    1,
-    chromeSubs(forge, network, known),
-  )
+  // By id, the rows held under the link's name are the deltas' base only when they are this repo's.
+  const known = repoId === undefined || held?.repoId === repoId ? held?.settled : undefined
+  const where: WhereClause[] = repoId === undefined ? [['$ownerId', '==', ownerId], ['name', '==', name]] : [['$id', '==', repoId]]
+  const q = compositeOf({ dataContractId: forge.core, documentTypeName: DOC.repo, where }, 1, chromeSubs(forge, network, known))
   const res = await queryComposite(sdk, q, { onFallback: () => noteFallback(known !== undefined) })
   const raw = res.page[0]
   if (raw === undefined) return null
   const doc = toRepoDoc(raw)
+  // A pin names a repo of the link's owner, never another owner's.
+  if (repoId !== undefined && doc.ownerId !== ownerId) return null
   const repo = repoRefOf(forge, doc)
   noteForkOf(forge, doc.repoId, doc.forkOf)
   // The name now names another repo (the old one deleted, a new one made): what is held was the
   // old repo's, and the deltas were asked relative to it. Read the new one from the start.
-  if (known !== undefined && held?.repoId !== repo.repoId) {
+  if (repoId === undefined && known !== undefined && held?.repoId !== repo.repoId) {
     if (store.get(key) === held) store.delete(key)
     return readChrome(sdk, key, forge, ownerId, name, network)
   }
@@ -473,7 +518,8 @@ async function readChrome(
     read = chromeTimelines(sdk, repo, known, TIMELINE_TYPES.map((_, i) => docsAt(res, SUB.timeline + i)))
     // A read issued before this tab's write to the repo still answers its own caller, but is not
     // kept: the next reader must not take it for a read made after the write.
-    if (generation === generationOf(key)) remember(key, { repoId: repo.repoId, at: started, generation }, read)
+    // A pinned repo read under a name it no longer has is not kept: the store is keyed by name.
+    if (generation === generationOf(key) && (repoId === undefined || doc.name === name)) remember(key, { repoId: repo.repoId, at: started, generation }, read)
   }
   return { repo, doc, starCount: count(SUB.star), ownerDomains: docsAt(res, SUB.domain), read }
 }
