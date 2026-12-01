@@ -35,7 +35,7 @@ vi.mock('../storage/p2p/peer', () => ({
 }))
 
 import type { PackManifest, RepoRef } from '../repo'
-import { overridePeerReads, peerReadsOn, peerReadStats, resetPeerReads, warmPeer } from '../storage/p2p'
+import { overridePeerReads, peerReadsOn, peerReadStats, peerReady, resetPeerReads, warmPeer } from '../storage/p2p'
 import { artifactRangeFetch, loadArtifactBytesProgress, resetExternalFetchState } from './browse-source'
 import { overrideDefaultGateways } from './storage-status'
 
@@ -103,6 +103,13 @@ describe('pack reads from IPFS peers first', () => {
     vi.unstubAllGlobals()
     resetExternalFetchState()
     resetPeerReads()
+  })
+
+  it('peerReady: true once a bootstrap peer is connected; false when the dial does not come up in time', async () => {
+    expect(await peerReady(1_000)).toBe(true)
+    peer.up = false
+    peer.dials = false
+    expect(await peerReady(50)).toBe(false)
   })
 
   it('reads a range from a peer, and no gateway is asked', async () => {

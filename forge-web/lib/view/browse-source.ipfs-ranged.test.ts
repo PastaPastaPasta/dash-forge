@@ -15,6 +15,7 @@ const peer = vi.hoisted(() => ({ connected: true, fails: false, reads: [] as str
 vi.mock('../storage/p2p', async (orig) => ({
   ...(await orig<typeof import('../storage/p2p')>()),
   peerConnected: () => peer.connected,
+  peerReady: async () => peer.connected,
   verifiedPeerRange: async (_cid: string, start: number, end: number) => {
     peer.reads.push(`${start}-${end}`)
     if (peer.fails) throw new Error('no IPFS peer served the block')

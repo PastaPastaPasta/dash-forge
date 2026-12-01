@@ -70,7 +70,7 @@ import {
   resetRepoGateways,
 } from './storage-status'
 import { mapPooled, trimOldest } from './pool'
-import { ipfsCidOf, PEER_SOURCE, peerConnected, peerFirst, peerReadRange, peerReadsOn, prefetchPackRoots, verifiedPeerRange } from '../storage/p2p'
+import { ipfsCidOf, PEER_SOURCE, peerFirst, peerReadRange, peerReadsOn, peerReady, prefetchPackRoots, verifiedPeerRange } from '../storage/p2p'
 import { openBranchArtifact, openPrivateArtifact, readPrivateRange } from './private-packs'
 import { onPrivateSessionEnded, type PrivateSession } from '../repo/private-session'
 import { branchRingFor } from '../repo/branch-ring'
@@ -2195,10 +2195,22 @@ async function peerIndexRange(cid: string, start: number, end: number): Promise<
  * the fragment, as it does for its chunks). Anywhere else it is read whole and checked against its
  * sha256.
  */
-function rangeable(m: PackManifest): boolean {
+function rangeable(m: PackManifest, peerUp: boolean): boolean {
   if (m.storage === 0) return true
-  return m.sizeBytes >= PEER_RANGED_MIN_BYTES && ipfsCidOf(m.uris) !== null && peerRangeFailures < PEER_RANGE_FAILURES_MAX && peerConnected()
+  return peerUp && peerRangedCandidate(m)
 }
+
+/** An IPFS fragment {@link rangeable} would read ranged once a peer is up. */
+function peerRangedCandidate(m: PackManifest): boolean {
+  return m.storage !== 0 && m.sizeBytes >= PEER_RANGED_MIN_BYTES && ipfsCidOf(m.uris) !== null && peerRangeFailures < PEER_RANGE_FAILURES_MAX
+}
+
+/**
+ * How long a resolve waits for the IPFS peer to come up before deciding how to read its large
+ * IPFS fragments: a cold page starts the peer with this very resolve, and the dial takes a few
+ * round trips. Past it, they are read whole, as with no peer.
+ */
+const PEER_READY_MS = 1_000
 
 /**
  * Whether `parts` (fragments, oldest first, each held whole or read a range at a time) cover
@@ -2405,11 +2417,12 @@ async function publishedLocator(
   // packs it indexed are sealed alike, and `coversReadable` lets the ones this reader skips go
   // unindexed; any other gap still sends the repo to the fallback clone.
   const inConvertedRepo = convertedReads(repo) !== null
+  const peerUp = ranged && fragments.some((f) => f.sizeBytes >= RANGED_INDEX_MIN_BYTES && peerRangedCandidate(f)) ? await peerReady(PEER_READY_MS) : false
   let locator: ObjectLocator
   try {
     const loaded = await Promise.all(
       ordered.map((m) =>
-        (ranged && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)).catch((e: unknown) => {
+        (ranged && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m, peerUp) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)).catch((e: unknown) => {
           if (e instanceof PackSkippedError && inConvertedRepo) return null
           throw e
         }),

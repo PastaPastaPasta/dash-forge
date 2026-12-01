@@ -54,6 +54,26 @@ export function peerReadsOn(): boolean {
   return !settingOff() && Date.now() >= offUntil
 }
 
+/**
+ * Whether a bootstrap peer is connected, after waiting at most `timeoutMs` for the peer to start
+ * and dial (a cold page starts it with its first pack read). False when peer reads are off.
+ */
+export async function peerReady(timeoutMs: number): Promise<boolean> {
+  if (!peerReadsOn()) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs)
+  })
+  try {
+    const p = await Promise.race([startedPeer(), timeout])
+    if (p === null) return false
+    await Promise.race([p.connect().catch(() => null), timeout])
+    return p.reachable()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Whether peer reads are on and the peer is connected to one that may serve blocks now. */
 export function peerConnected(): boolean {
   return peerReadsOn() && resolvedPeer !== null && resolvedPeer.reachable()
