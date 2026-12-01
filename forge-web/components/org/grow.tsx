@@ -11,6 +11,7 @@ import { Check, Circle, Link2, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
+import { UnlockMore } from '@/components/auth/unlock-more'
 import { FaucetButton } from '@/components/faucet-links'
 import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
@@ -19,6 +20,7 @@ import { useAuth } from '@/contexts/auth-context'
 import { useCopy } from '@/hooks/use-copy'
 import { useOrgKey } from '@/hooks/use-org-key'
 import { refreshOrgs } from '@/hooks/use-orgs'
+import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { useSdk } from '@/hooks/use-sdk'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
@@ -32,6 +34,7 @@ import { errorMessage } from '@/lib/utils'
 import { keyStepOf } from '@/lib/user-sync/session'
 import { resolveDpnsId, resolveDpnsName } from '@/lib/view/dpns'
 import { shortIdentity } from '@/lib/view/format'
+import { syncSettingsHref } from '@/lib/settings-links'
 
 const NOTE = 'text-[12px] text-anvil-500 dark:text-anvil-400'
 const CARD = 'rounded-lg border border-anvil-200 p-4 dark:border-anvil-800'
@@ -41,9 +44,20 @@ const CARD = 'rounded-lg border border-anvil-200 p-4 dark:border-anvil-800'
  * an identity with no sync key yet, turn sync on with a first one, both from the recovery phrase.
  */
 export function SyncFirst({ what }: { what: string }): JSX.Element {
+  const { unlockScope } = useAuth()
   const status = useUserSyncStatus()
+  const pathname = usePathname()
+  const search = useSearchParams().toString()
   const [open, setOpen] = useState(false)
   const step = keyStepOf(status)
+  // A reloaded tab holds the signing key only: the sync key opens with the rest of the vault, here.
+  if (unlockScope === 'signing') {
+    return (
+      <div data-testid="org-sync-first">
+        <UnlockMore title={`Unlock this tab to ${what}`} testId={`org-sync-unlock-${what.replace(/\W+/g, '-')}`} />
+      </div>
+    )
+  }
   return (
     <div className="space-y-2" data-testid="org-sync-first">
       <p className="text-dense">Turn on settings sync to {what}. Forge keeps your organization key with your synced settings, so every device you sign in on has it.</p>
@@ -55,7 +69,7 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
           <SyncKeySheet mode={step} open={open} onClose={() => setOpen(false)} />
         </>
       ) : (
-        <Link href="/settings/storage/" className="text-dense font-medium text-forge-700 underline dark:text-forge-400" data-testid="org-sync-link">
+        <Link href={syncSettingsHref(search ? `${pathname}?${search}` : pathname)} className="text-dense font-medium text-forge-700 underline dark:text-forge-400" data-testid="org-sync-link">
           Turn on sync
         </Link>
       )}

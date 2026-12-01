@@ -14,6 +14,8 @@ const sync = vi.hoisted(() => ({ status: { kind: 'local', syncedAt: null } as Re
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth.value }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null, ready: false }) }))
 vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => sync.status }))
+vi.mock('@/hooks/use-route', () => ({ usePathname: () => '/org/', useSearchParams: () => new URLSearchParams('id=Org1&join=00000000000000b2') }))
+vi.mock('@/components/auth/unlock-more', () => ({ UnlockMore: ({ title, testId }: { title: string; testId: string }) => <div data-testid={testId}>{title}</div> }))
 const sheet = vi.hoisted(() => ({ modes: [] as string[] }))
 vi.mock('@/components/storage/sync-key-sheet', () => ({
   ADD_SYNC_KEY: 'Add the sync key',
@@ -72,11 +74,24 @@ describe('New organization', () => {
     await act(async () => root.render(<NewOrganization key="b" />))
     expect(host.querySelector('[data-testid="org-name"]')).toBeNull()
     expect(host.querySelector('[data-testid="org-sync-first"]')).not.toBeNull()
-    expect(host.querySelector('[data-testid="org-sync-link"]')!.textContent).toBe('Turn on sync')
+    const link = host.querySelector('[data-testid="org-sync-link"]')!
+    expect(link.textContent).toBe('Turn on sync')
+    // Lands on the sync control, open, with a way back to this page.
+    // (next/link drops the trailing slash the app's `trailingSlash` config keeps.)
+    expect(link.getAttribute('href')).toMatch(/^\/settings\/storage\/?\?next=%2Forg%2F%3Fid%3DOrg1%26join%3D00000000000000b2#sync$/)
     sync.status = { kind: 'local', syncedAt: null, addKey: true }
     await act(async () => root.render(<NewOrganization key="c" />))
     expect(host.querySelector('[data-testid="org-sync-add"]')!.textContent).toBe('Add the sync key')
     expect(sheet.modes.at(-1)).toBe('add')
+  })
+
+  it('a reloaded tab (signing key only) is asked to unlock in place, not sent to turn sync on', async () => {
+    key.state = 'no-sync'
+    auth.value = { identity: ALICE, signer: { identityId: ALICE }, unlockScope: 'signing' }
+    await act(async () => root.render(<NewOrganization />))
+    expect(host.querySelector('[data-testid="org-sync-unlock-create-an-organization"]')!.textContent).toBe('Unlock this tab to create an organization')
+    expect(host.querySelector('[data-testid="org-sync-link"]')).toBeNull()
+    expect(host.textContent).not.toContain('Turn on')
   })
 
   it('an identity with no sync key yet (made in the browser): the one next step turns sync on with its phrase', async () => {

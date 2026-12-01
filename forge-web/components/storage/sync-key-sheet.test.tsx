@@ -279,3 +279,37 @@ describe('the sheet', () => {
     expect((document.getElementById('sync-key-phrase') as HTMLTextAreaElement).value).toBe('')
   })
 })
+
+describe('arriving from an organization page (#sync, ?next=)', () => {
+  const invite = '/settings/storage/?next=%2Forg%2F%3Fid%3DOrg1%26join%3Dc1#sync'
+  afterEach(() => window.history.replaceState(null, '', '/'))
+  const arrive = (url: string, status: UserSyncStatus): void => {
+    window.history.replaceState(null, '', url)
+    show(status)
+  }
+
+  it('#sync opens the note on its turn-on step and brings it into view', () => {
+    const seen = vi.fn()
+    Element.prototype.scrollIntoView = seen
+    arrive(invite, { kind: 'local', syncedAt: null, firstKey: true })
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(true)
+    expect(byTestId('sync-turn-on')?.textContent).toBe(TURN_ON_ACTION)
+    expect(document.getElementById('sync')).not.toBeNull()
+    expect(seen).toHaveBeenCalled()
+    expect(byTestId('sync-back')).toBeNull()
+  })
+
+  it('once sync is on, the one next step goes back to the invitation', () => {
+    arrive(invite, { kind: 'synced', syncedAt: 1 })
+    const back = byTestId('sync-back-link') as HTMLAnchorElement
+    expect(back.textContent).toBe('Back to the invitation')
+    // (next/link drops the trailing slash the app's `trailingSlash` config keeps.)
+    expect(back.getAttribute('href')).toMatch(/^\/org\/?\?id=Org1&join=c1$/)
+  })
+
+  it('a next that leaves the site is ignored, and nothing opens without #sync', () => {
+    arrive('/settings/storage/?next=%2F%2Fevil.example%2Forg%2F', { kind: 'synced', syncedAt: 1 })
+    expect(byTestId('sync-back')).toBeNull()
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(false)
+  })
+})
