@@ -60,9 +60,9 @@ export function SyncNote(): JSX.Element | null {
   if (!shown) return null
   const synced = status.kind === 'synced' || (status.kind === 'syncing' && status.syncedAt !== null)
   const sheetEl = sheet === null ? null : <SyncKeySheet mode={sheet.mode} title={sheet.title} why={sheet.why} finish={sheet.finish} open onClose={() => setSheet(null)} />
-  // Sync is on in this tab (the key is held): the page that sent here can carry on.
+  // Sync is on in this tab (the key is held, even if its last run failed): the page that sent here can carry on.
   const back =
-    arrival.next !== null && (status.kind === 'synced' || status.kind === 'syncing') ? (
+    arrival.next !== null && (status.kind === 'synced' || status.kind === 'syncing' || status.kind === 'error') ? (
       <p className="text-dense" data-testid="sync-back">
         Settings sync is on.{' '}
         <Link href={arrival.next} className={`ml-1 ${buttonClass({ variant: 'primary', size: 'sm' })}`} data-testid="sync-back-link">

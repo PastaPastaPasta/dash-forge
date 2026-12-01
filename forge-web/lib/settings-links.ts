@@ -27,7 +27,9 @@ export function safeNext(raw: string | null | undefined): string | null {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//') || /[\\\u0000-\u001f\u007f]/.test(raw)) return null
   try {
     const url = new URL(raw, ORIGIN)
-    return url.origin === ORIGIN ? `${url.pathname}${url.search}${url.hash}` : null
+    const path = `${url.pathname}${url.search}${url.hash}`
+    // Dot segments can normalize to `//host` (`/..//evil.example`): check what is returned, not only what came in.
+    return url.origin === ORIGIN && path.startsWith('/') && !path.startsWith('//') ? path : null
   } catch {
     return null
   }

@@ -8,7 +8,7 @@ describe('safeNext', () => {
     expect(safeNext('/org/#members')).toBe('/org/#members')
   })
 
-  it.each([null, undefined, '', 'org/', 'https://evil.example/', '//evil.example/x', '/\\evil.example', '/\\/evil.example', 'javascript:alert(1)', '/org/\n//evil.example', ' /org/'])('refuses %j', (raw) => {
+  it.each([null, undefined, '', 'org/', 'https://evil.example/', '//evil.example/x', '/\\evil.example', '/\\/evil.example', 'javascript:alert(1)', '/org/\n//evil.example', ' /org/', '/..//evil.example', '/%2e%2e//evil.example', '/org/..//evil.example/'])('refuses %j', (raw) => {
     expect(safeNext(raw)).toBeNull()
   })
 })

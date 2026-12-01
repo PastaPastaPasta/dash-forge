@@ -49,6 +49,8 @@ export function useOrgKey(): OrgKey {
       return
     }
     let stale = false
+    // A re-check of a missing key (just unlocked) is "checking", not a flash of "turn on sync".
+    setState((s) => (s === 'no-sync' ? 'checking' : s))
     void heldSyncKeyId(DEFAULT_NETWORK, identity).then(
       (k) => !stale && setState(k === null ? 'no-sync' : 'ready'),
       () => !stale && setState('no-sync'),

@@ -89,7 +89,7 @@ describe('New organization', () => {
     key.state = 'no-sync'
     auth.value = { identity: ALICE, signer: { identityId: ALICE }, unlockScope: 'signing' }
     await act(async () => root.render(<NewOrganization />))
-    expect(host.querySelector('[data-testid="org-sync-unlock"]')!.textContent).toBe('Unlock this tab to create an organization')
+    expect(host.querySelector('[data-testid="org-sync-unlock-create-an-organization"]')!.textContent).toBe('Unlock this tab to create an organization')
     expect(host.querySelector('[data-testid="org-sync-link"]')).toBeNull()
     expect(host.textContent).not.toContain('Turn on')
   })

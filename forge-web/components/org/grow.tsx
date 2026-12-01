@@ -54,7 +54,7 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
   if (unlockScope === 'signing') {
     return (
       <div data-testid="org-sync-first">
-        <UnlockMore title={`Unlock this tab to ${what}`} testId="org-sync-unlock" />
+        <UnlockMore title={`Unlock this tab to ${what}`} testId={`org-sync-unlock-${what.replace(/\W+/g, '-')}`} />
       </div>
     )
   }
