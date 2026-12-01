@@ -4,6 +4,7 @@ import { Check, Link2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
+import { UnlockMore } from '@/components/auth/unlock-more'
 import { Button } from '@/components/ui/button'
 import { useCopy } from '@/hooks/use-copy'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -105,8 +106,11 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
   const [noSyncedKey, setNoSyncedKey] = useState(false)
   const forgeRoom = isForgeRoom(record) && !noSyncedKey
   const synced = forgeRoom && orgKey.state === 'ready'
-  const needsPhrase = unlocked === null && !synced && !(forgeRoom && orgKey.state === 'checking')
-  const { signer } = useAuth()
+  const { signer, unlockScope } = useAuth()
+  // A reloaded tab holds the signing key only: the sync key, and the organization key in it, open with an unlock.
+  const lockedTab = unlocked === null && forgeRoom && orgKey.state === 'no-sync' && unlockScope === 'signing'
+  const checking = unlocked === null && forgeRoom && orgKey.state === 'checking'
+  const needsPhrase = unlocked === null && !synced && !lockedTab && !checking
   const guard = useOrgWriteGuard()
   const [asking, setAsking] = useState<Pending | null>(null)
   const [phrase, setPhrase] = useState<PhraseState>(EMPTY_PHRASE)
@@ -268,6 +272,7 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
         confirmLabel={asking ? ACTION[asking].confirm : 'Confirm'}
         successNote={asking ? ACTION[asking].done : undefined}
         request
+        blocked={asking && lockedTab ? <UnlockMore title={`Unlock this tab to ${ACTION[asking].confirm.toLowerCase()}`} testId="org-sign-unlock" forgot={false} /> : checking || undefined}
         onConfirm={(intent) => (asking ? act(asking, intent) : Promise.resolve())}
       >
         {needsPhrase ? <PhraseField value={phrase} onChange={setPhrase} autoFocus /> : null}

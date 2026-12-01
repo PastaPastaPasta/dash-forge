@@ -218,6 +218,51 @@ describe('signing with the synced organization key', () => {
     expect(document.querySelector('[data-testid="org-phrase"]')).not.toBeNull()
   })
 
+  it('a reloaded tab, locked, offers its Unlock instead of the phrase; once unlocked it signs with the synced key', async () => {
+    const unlockMore = vi.fn(async () => {
+      auth.value = { ...auth.value, unlockScope: 'full' }
+      orgKey.state = 'ready'
+    })
+    auth.value = { ...SIGNED_IN, unlockScope: 'signing', vaults: [{ identityId: SIGNED_IN.identity, methods: ['passphrase'] }], controller: { unlockMore }, isLoading: false, locked: false, logout: () => undefined }
+    orgKey.state = 'no-sync'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    svc.sign.mockResolvedValue(repoDone('done'))
+    const v = view([request('collecting', false)], synced)
+    openSign(synced)
+    expect(document.querySelector('[data-testid="org-phrase"]')).toBeNull()
+    expect(document.querySelector('[data-testid="org-sign-unlock"]')?.textContent).toContain('Unlock this tab to sign')
+    expect(dialogButton('Sign').disabled).toBe(true)
+
+    const field = document.querySelector('#org-sign-unlock-passphrase') as HTMLInputElement
+    act(() => {
+      field.value = 'pw'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => (field.form as HTMLFormElement).requestSubmit())
+    expect(unlockMore).toHaveBeenCalledWith({ passphrase: 'pw' })
+    render(<RequestCard view={v} request={v.requests[0]!} />)
+    expect(document.querySelector('[data-testid="org-sign-unlock"]')).toBeNull()
+    expect(document.querySelector('[data-testid="org-phrase"]')).toBeNull()
+    await act(async () => dialogButton('Sign').click())
+    expect(orgKey.phrase).not.toHaveBeenCalled()
+    expect((svc.sign.mock.calls[0]![3] as { keys: { authPub: string } }).keys.authPub).toBe(synced.authPub)
+  })
+
+  it('while the synced key is still being read, Sign waits and no phrase is asked', () => {
+    orgKey.state = 'checking'
+    openSign(forgeMade)
+    expect(document.querySelector('[data-testid="org-phrase"]')).toBeNull()
+    expect(dialogButton('Sign').disabled).toBe(true)
+  })
+
+  it('a locked tab still asks for the phrase of an organization made outside Forge', () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'signing' }
+    orgKey.state = 'no-sync'
+    openSign(record)
+    expect(document.querySelector('[data-testid="org-phrase"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="org-sign-unlock"]')).toBeNull()
+  })
+
   it('says it is done once the last signature is sent, even before the reads catch up; not while signatures are missing', async () => {
     orgKey.state = 'ready'
     orgKey.existing.mockResolvedValue(PHRASE)
