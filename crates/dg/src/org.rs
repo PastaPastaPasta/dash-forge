@@ -747,11 +747,9 @@ fn unlock(ctx: &Ctx, args: &PhraseArgs) -> Result<(Seed, MemberKeys)> {
         )?;
         (Zeroizing::new(p), true)
     } else {
-        return Err(
-            UserError::new(codes::USAGE, "no organization key given")
-                .fix("pass --phrase-file <file>, or set DG_ORG_PHRASE")
-                .into(),
-        );
+        return Err(UserError::new(codes::USAGE, "no organization key given")
+            .fix("pass --phrase-file <file>, or set DG_ORG_PHRASE")
+            .into());
     };
     let passphrase = if let Some(p) = &args.passphrase_file {
         read_secret_file(p, "passphrase")?
