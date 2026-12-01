@@ -9,12 +9,17 @@
  * A move that stopped part-way (a slot, share or grant still on an older key, or a key this browser
  * registered and doesn't hold yet): "Finish the move", the same sheet as a move (a turn-on's where this
  * browser holds no key), which carries on from where it stopped.
+ * Linked to as `#sync` (an organization page that needs sync), it opens itself and comes into view;
+ * with `?next=` (a route of this site), once sync is on, its one next step is going back there.
  */
 
-import { useState } from 'react'
+import Link from 'next/link'
+import { useEffect, useRef, useState } from 'react'
 
 import { ADD_ACTION, ADD_SYNC_KEY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, MOVED_LINE, MOVE_ACTION, SyncKeySheet, TURN_ON_ACTION, TURN_ON_TITLE, type SyncKeyMode } from '@/components/storage/sync-key-sheet'
+import { buttonClass } from '@/components/ui/button'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
+import { SYNC_ANCHOR, backLabel, safeNext } from '@/lib/settings-links'
 import { keyStepOf, type UserSyncStatus } from '@/lib/user-sync/session'
 import { formatDate } from '@/lib/view/format'
 
@@ -34,60 +39,83 @@ function noteText(status: UserSyncStatus, synced: boolean): string {
 
 const ACTION = 'text-forge-700 underline hover:no-underline dark:text-forge-400 coarse:py-2'
 
+/** How this page was reached: linked to the note (`#sync`), and where to go back to once sync is on. */
+function useArrival(): { readonly open: boolean; readonly next: string | null } {
+  const [arrival, setArrival] = useState<{ readonly open: boolean; readonly next: string | null }>({ open: false, next: null })
+  useEffect(() => {
+    setArrival({ open: window.location.hash === `#${SYNC_ANCHOR}`, next: safeNext(new URLSearchParams(window.location.search).get('next')) })
+  }, [])
+  return arrival
+}
+
 export function SyncNote(): JSX.Element | null {
   const status = useUserSyncStatus()
+  const arrival = useArrival()
+  const ref = useRef<HTMLDivElement>(null)
   const [sheet, setSheet] = useState<{ readonly mode: SyncKeyMode; readonly title: string; readonly why?: string; readonly finish?: boolean } | null>(null)
-  if (status.kind === 'off') return null
+  const shown = status.kind !== 'off'
+  useEffect(() => {
+    if (arrival.open && shown) ref.current?.scrollIntoView?.({ block: 'start' })
+  }, [arrival.open, shown])
+  if (!shown) return null
   const synced = status.kind === 'synced' || (status.kind === 'syncing' && status.syncedAt !== null)
   const sheetEl = sheet === null ? null : <SyncKeySheet mode={sheet.mode} title={sheet.title} why={sheet.why} finish={sheet.finish} open onClose={() => setSheet(null)} />
+  // Sync is on in this tab (the key is held): the page that sent here can carry on.
+  const back =
+    arrival.next !== null && (status.kind === 'synced' || status.kind === 'syncing') ? (
+      <p className="text-dense" data-testid="sync-back">
+        Settings sync is on.{' '}
+        <Link href={arrival.next} className={`ml-1 ${buttonClass({ variant: 'primary', size: 'sm' })}`} data-testid="sync-back-link">
+          {backLabel(arrival.next)}
+        </Link>
+      </p>
+    ) : null
+  const wrap = (note: JSX.Element): JSX.Element => (
+    <div id={SYNC_ANCHOR} ref={ref} className="scroll-mt-16 space-y-2">
+      {back}
+      {note}
+      {sheetEl}
+    </div>
+  )
   if (status.kind === 'behind') {
-    return (
-      <>
-        <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
-          {BEHIND_LINE}{' '}
-          <button type="button" className={ACTION} onClick={() => setSheet({ mode: status.turnOn === true ? 'first' : 'move', title: FINISH_ACTION, why: FINISH_WHY, finish: true })} data-testid="sync-finish-move">
-            {FINISH_ACTION}
-          </button>
-        </p>
-        {sheetEl}
-      </>
+    return wrap(
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
+        {BEHIND_LINE}{' '}
+        <button type="button" className={ACTION} onClick={() => setSheet({ mode: status.turnOn === true ? 'first' : 'move', title: FINISH_ACTION, why: FINISH_WHY, finish: true })} data-testid="sync-finish-move">
+          {FINISH_ACTION}
+        </button>
+      </p>,
     )
   }
   if (status.kind === 'moved') {
-    return (
-      <>
-        <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
-          {MOVED_LINE}{' '}
-          <button type="button" className={ACTION} onClick={() => setSheet({ mode: 'add', title: ADD_ACTION })} data-testid="sync-add-key">
-            {ADD_ACTION}
-          </button>
-        </p>
-        {sheetEl}
-      </>
+    return wrap(
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
+        {MOVED_LINE}{' '}
+        <button type="button" className={ACTION} onClick={() => setSheet({ mode: 'add', title: ADD_ACTION })} data-testid="sync-add-key">
+          {ADD_ACTION}
+        </button>
+      </p>,
     )
   }
   const step = keyStepOf(status)
-  return (
-    <>
-      <details className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
-        <summary className="cursor-pointer coarse:py-2">{synced ? 'Synced with your identity' : 'On this device only'}</summary>
-        <p className="max-w-2xl pt-1">{noteText(status, synced)}</p>
-        {step === 'add' ? (
-          <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
-            {ADD_SYNC_KEY}
-          </button>
-        ) : step === 'first' ? (
-          <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'first', title: TURN_ON_TITLE })} data-testid="sync-turn-on">
-            {TURN_ON_ACTION}
-          </button>
-        ) : null}
-        {status.kind === 'synced' ? (
-          <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'move', title: MOVE_ACTION })} data-testid="sync-move-key">
-            {MOVE_ACTION}
-          </button>
-        ) : null}
-      </details>
-      {sheetEl}
-    </>
+  return wrap(
+    <details open={arrival.open || undefined} className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
+      <summary className="cursor-pointer coarse:py-2">{synced ? 'Synced with your identity' : 'On this device only'}</summary>
+      <p className="max-w-2xl pt-1">{noteText(status, synced)}</p>
+      {step === 'add' ? (
+        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
+          {ADD_SYNC_KEY}
+        </button>
+      ) : step === 'first' ? (
+        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'first', title: TURN_ON_TITLE })} data-testid="sync-turn-on">
+          {TURN_ON_ACTION}
+        </button>
+      ) : null}
+      {status.kind === 'synced' ? (
+        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'move', title: MOVE_ACTION })} data-testid="sync-move-key">
+          {MOVE_ACTION}
+        </button>
+      ) : null}
+    </details>,
   )
 }
