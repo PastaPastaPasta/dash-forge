@@ -54,6 +54,30 @@ export function peerReadsOn(): boolean {
   return !settingOff() && Date.now() >= offUntil
 }
 
+/** Whether peer reads are on and the peer is connected to one that may serve blocks now. */
+export function peerConnected(): boolean {
+  return peerReadsOn() && resolvedPeer !== null && resolvedPeer.reachable()
+}
+
+/**
+ * Bytes `[start, end)` of `cid` from IPFS peers only, never a gateway: each block is checked
+ * against its CID ({@link ./peer.ts}), so the bytes are the file's whoever sent them, where a
+ * gateway's range is anyone's. Fails (rather than waits) past `timeoutMs`; the caller falls back to
+ * a read it can check whole.
+ */
+export async function verifiedPeerRange(cid: string, start: number, end: number, timeoutMs: number): Promise<Uint8Array> {
+  if (!peerConnected()) throw new Error('no IPFS peer connected')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const p = await startedPeer()
+    if (p === null) throw new Error('the IPFS peer did not start')
+    return await p.readRange(cid, start, end, { signal: controller.signal, onBlock: () => undefined, onSlow: () => controller.abort() })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Start loading the peer and dialling the bootstrap peers, if peer reads are on. */
 export async function warmPeer(): Promise<void> {
   if (peerReadsOn()) await startedPeer()
