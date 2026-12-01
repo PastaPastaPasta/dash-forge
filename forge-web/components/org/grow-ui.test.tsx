@@ -150,7 +150,18 @@ describe('a change of signers', () => {
     expect(host.textContent).toContain('Change signers to 2 of 2')
     expect(host.textContent).toContain('Joined (1 of 2)')
     expect(host.querySelector('[data-testid="org-join-link"]')!.textContent).toContain('/org/?id=Org1&join=00000000000000b2&from=')
+    const dg = host.querySelector<HTMLDetailsElement>('[data-testid="org-join-dg"]')!
+    expect(dg.open).toBe(false)
+    expect(dg.querySelector('summary')!.textContent).toBe('Using dg?')
+    expect(dg.querySelector('code')!.textContent).toMatch(/^dg org join Org1 00000000000000b2 --network \S+/)
     expect(host.querySelector('[data-testid="org-change-approve"]')).toBeNull()
+  })
+
+  it('the dg join line names the network dg should use', async () => {
+    const { dgJoinCommand } = await import('@/lib/org/grow-service')
+    const { ACTIVE_NETWORK } = await import('@/lib/constants')
+    expect(dgJoinCommand('Org1', 'b2', { ...ACTIVE_NETWORK, network: 'testnet', devnetName: null })).toBe('dg org join Org1 b2 --network testnet')
+    expect(dgJoinCommand('Org1', 'b2', { ...ACTIVE_NETWORK, network: 'devnet', devnetName: 'sakura' })).toBe('dg org join Org1 b2 --network devnet --devnet-name sakura')
   })
 
   it('a current member named in it sees Approve; steps follow the stage', async () => {

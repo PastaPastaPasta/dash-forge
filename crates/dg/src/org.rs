@@ -27,11 +27,12 @@ use forge_core::user_error::{codes, UserError};
 
 use crate::context::Ctx;
 
-/// Where the organization recovery phrase comes from.
+/// Where the organization key (the member phrase) comes from.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct PhraseArgs {
-    /// Read your organization recovery phrase from this file (else DG_ORG_PHRASE, else a hidden
-    /// prompt). It is never stored.
+    /// Read your organization key from this file: the words Forge shows under "Back up your
+    /// organization key" (or `dg org key backup` prints), or your multisig.dashhq.org recovery
+    /// phrase. Else DG_ORG_PHRASE, else a hidden prompt. It is never stored.
     #[arg(long, value_name = "FILE")]
     pub phrase_file: Option<PathBuf>,
     /// Read the phrase's passphrase from this file (else DG_ORG_PASSPHRASE; none by default).
@@ -736,21 +737,19 @@ fn unlock(ctx: &Ctx, args: &PhraseArgs) -> Result<(Seed, MemberKeys)> {
             .map(Zeroizing::new)
     };
     let (phrase, prompted) = if let Some(p) = &args.phrase_file {
-        (read_secret_file(p, "recovery phrase")?, false)
+        (read_secret_file(p, "organization key")?, false)
     } else if let Some(p) = env("DG_ORG_PHRASE") {
         (p, false)
     } else if ctx.stdin_tty {
         let p = crate::prompt::read_hidden(
-            "Organization recovery phrase (multisig.dashhq.org): ".into(),
-            "reading the recovery phrase",
+            "Organization key (or multisig.dashhq.org recovery phrase): ".into(),
+            "reading the organization key",
         )?;
         (Zeroizing::new(p), true)
     } else {
-        return Err(
-            UserError::new(codes::USAGE, "no organization recovery phrase given")
-                .fix("pass --phrase-file <file>, or set DG_ORG_PHRASE")
-                .into(),
-        );
+        return Err(UserError::new(codes::USAGE, "no organization key given")
+            .fix("pass --phrase-file <file>, or set DG_ORG_PHRASE")
+            .into());
     };
     let passphrase = if let Some(p) = &args.passphrase_file {
         read_secret_file(p, "passphrase")?
@@ -787,7 +786,7 @@ async fn unlock_for(
         return Err(UserError::new(
             codes::KEY_MISMATCH,
             format!(
-                "this recovery phrase is not the one you connected {} with",
+                "this organization key is not the one you connected {} with",
                 record.label
             ),
         )
@@ -1533,6 +1532,7 @@ async fn post_request(
         .await?;
     let (collected, threshold) = org.progress(&req);
     let sign_line = format!("dg org sign {}", req.id);
+    let sign_url = request_url(ctx.network(), &org.record.org_id, &req.id);
     let mut value = json!({
         "status": "requested",
         "org": org.record.label,
@@ -1543,6 +1543,9 @@ async fn post_request(
         "threshold": threshold,
         "signCommand": sign_line,
     });
+    if let (Some(v), Some(url)) = (value.as_object_mut(), &sign_url) {
+        v.insert("signUrl".into(), json!(url));
+    }
     if let (Some(v), Some(e)) = (value.as_object_mut(), extra.as_object()) {
         v.extend(e.clone());
     }
@@ -1550,8 +1553,31 @@ async fn post_request(
         println!("Request {}: {}", req.id, line(&req.title));
         println!("{collected} of {threshold} collected. Send this to your co-signers:");
         println!("  {sign_line}");
+        if let Some(url) = &sign_url {
+            println!("  or on the web: {url}");
+        }
     });
     Ok(())
+}
+
+/// An organization's page in the web app, opened on `request` (`forge-web/lib/org/service.ts`
+/// `requestLink`): where co-signers who use Forge in a browser sign it. None on a devnet, which
+/// has no web app of its own.
+fn request_url(
+    network: &forge_core::network::Network,
+    org_id: &str,
+    request: &str,
+) -> Option<String> {
+    use forge_core::backends::sigv4::uri_encode;
+    if matches!(network, forge_core::network::Network::Devnet { .. }) {
+        return None;
+    }
+    Some(format!(
+        "{}/org/?id={}&request={}",
+        network.web_origin(),
+        uri_encode(org_id, false),
+        uri_encode(request, false)
+    ))
 }
 
 enum Kind {
@@ -2034,6 +2060,49 @@ mod tests {
             dismissed: Vec::new(),
             via: None,
         }
+    }
+
+    #[test]
+    fn request_url_opens_the_request_on_the_networks_web_app() {
+        use forge_core::network::Network;
+        assert_eq!(
+            request_url(&Network::Testnet, "Org1", "0a1b2c3d").as_deref(),
+            Some("https://testnet-forge.dashhq.org/org/?id=Org1&request=0a1b2c3d")
+        );
+        assert_eq!(
+            request_url(&Network::Mainnet, "Org1", "0a1b").as_deref(),
+            Some("https://forge.dashhq.org/org/?id=Org1&request=0a1b")
+        );
+        assert_eq!(
+            request_url(&Network::from_key("devnet-sakura"), "Org1", "0a1b"),
+            None
+        );
+    }
+
+    #[test]
+    fn no_key_home_says_to_turn_on_settings_sync() {
+        let e = grow::no_key_home();
+        assert_eq!(e.code, codes::USAGE);
+        assert!(e.fix[0].starts_with("turn on settings sync first: `dg storage sync add-key`"));
+    }
+
+    #[test]
+    fn phrase_file_help_names_the_organization_key_as_forge_shows_it() {
+        use clap::CommandFactory;
+        let mut cmd = crate::Cli::command();
+        let join = cmd
+            .find_subcommand_mut("org")
+            .and_then(|o| o.find_subcommand_mut("join"))
+            .expect("dg org join");
+        let help = join
+            .get_arguments()
+            .find(|a| a.get_id() == "phrase_file")
+            .and_then(|a| a.get_help())
+            .expect("--phrase-file help")
+            .to_string();
+        assert!(help.contains("organization key"), "{help}");
+        assert!(help.contains("Back up your organization key"), "{help}");
+        assert!(!help.contains("organization recovery phrase"), "{help}");
     }
 
     #[test]

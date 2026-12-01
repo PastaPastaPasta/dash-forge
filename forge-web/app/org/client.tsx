@@ -161,7 +161,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
 
   if (record === null) return <VisitorOrgPage orgId={orgId} />
 
-  if (isForgeRoom(record)) return <ForgeOrgPage orgId={orgId} record={record} />
+  if (isForgeRoom(record)) return <ForgeOrgPage orgId={orgId} record={record} requestId={requestId} />
   const shownRecord = view?.record ?? record
   const visible = view?.requests.filter((r) => !dismissed.has(r.request.id)) ?? []
   const isOpen = (r: RequestView): boolean => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid'
@@ -298,7 +298,7 @@ function useOrgRepos(orgId: string) {
  * none, with Add a member as a secondary one; else Add a member), the change in progress, open
  * requests, and the rest collapsed.
  */
-function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): JSX.Element {
+function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: OrgRecord; requestId: string }): JSX.Element {
   const { view, error, reload } = useOrgView(orgId)
   const forge = useForgeOrg(orgId, record.room, { seeds: record.identityId ? [record.identityId] : [] })
   const repos = useOrgRepos(orgId)
@@ -311,6 +311,8 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
   const noRepos = repos.data !== null && repos.data.owned.length === 0
   const finished = useFinishedIds(orgId)
   const open = (view?.requests ?? []).filter((r) => (r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid') && !finished.has(r.request.id))
+  const linked = view !== null && requestId !== '' ? findRequest(view.requests, requestId) : null
+  const shownLinked = linked !== null && !open.includes(linked) ? linked : null
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
@@ -330,11 +332,12 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
         </OrgNextStep>
       ) : null}
       <FinishedNotes orgId={orgId} />
-      {open.length > 0 && view !== null ? (
+      {(open.length > 0 || shownLinked !== null) && view !== null ? (
         <section className="space-y-3" aria-label="Open requests">
           <h2 className="text-prose">Open requests</h2>
+          {shownLinked !== null ? <RequestCard view={view} request={shownLinked} highlight /> : null}
           {open.map((r) => (
-            <RequestCard key={r.request.id} view={view} request={r} />
+            <RequestCard key={r.request.id} view={view} request={r} highlight={r === linked} />
           ))}
         </section>
       ) : null}

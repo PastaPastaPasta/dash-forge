@@ -10,12 +10,14 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import { hexToBytes } from '@noble/hashes/utils.js'
 
+import { ACTIVE_NETWORK, type NetworkConfig } from '../constants'
 import type { ForgeIds } from '../deployments'
 import { idbDelete, idbGet, idbPut } from '../idb'
 import { authSdk, type WasmIdentity } from '../sdk/facade'
 import { asConsensusRefusal, broadcastPresigned, type WriteAuth } from '../sdk/write'
 import { assertWritesAllowed } from '../sdk/write'
 import { errorMessage } from '../utils'
+import { dgNetworkFlags, shellWord } from '../view/repo-commands'
 import { signShare } from './bls'
 import { ceremonyId, keySlots, publicShareOf } from './ceremony'
 import { participantKeys, seedFromMnemonic, type MemberKeys } from './derive'
@@ -514,6 +516,11 @@ async function profileDoc(ctx: GrowContext, orgId: string): Promise<{ id: string
 /** The link a new member opens to join (§12.7). */
 export function joinLink(orgId: string, change: string, organizer: string): string {
   return `/org/?id=${encodeURIComponent(orgId)}&join=${change}&from=${encodeURIComponent(organizer)}`
+}
+
+/** The dg line that joins the same change as {@link joinLink}, for a new member who uses dg. */
+export function dgJoinCommand(orgId: string, change: string, config: NetworkConfig = ACTIVE_NETWORK): string {
+  return `dg org join ${shellWord(orgId)} ${shellWord(change)} ${dgNetworkFlags(config)}`
 }
 
 /**
