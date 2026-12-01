@@ -202,16 +202,7 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
         <div className="mt-3 space-y-3" data-testid="org-create-progress">
           <StepList steps={createSteps(step.at, step.detail)} testId="org-create-steps" />
           {step.at === 'funding' && deposit !== null && deposit.duffs === 0 ? (
-            <div className="space-y-2" data-testid="org-funding">
-              {faucet ? <FaucetButton url={faucet} address={deposit.address} amountDash={ORG_DEPOSIT_DASH} /> : null}
-              <details className={NOTE}>
-                <summary className="cursor-pointer">Fund it from another wallet</summary>
-                <p className="mt-1 break-all font-mono" data-testid="org-deposit-address">
-                  {deposit.address}
-                </p>
-                <p>Send at least {ORG_DEPOSIT_DASH} DASH. It becomes the organization&apos;s credits.</p>
-              </details>
-            </div>
+            <OrgFunding address={deposit.address} faucet={faucet} />
           ) : null}
           {running ? <p className={NOTE}>You can close this page: opening it again continues.</p> : null}
         </div>
@@ -222,6 +213,29 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
         </p>
       ) : null}
     </section>
+  )
+}
+
+/**
+ * The funding step (§12.5 step 2): the faucet on testnet, the amount to send and why it is a
+ * deposit of its own (the organization is a new identity, created from an asset lock to its own
+ * address), and the address for another wallet, open when there is no faucet.
+ */
+export function OrgFunding({ address, faucet }: { address: string; faucet: string | undefined }): JSX.Element {
+  return (
+    <div className="space-y-2" data-testid="org-funding">
+      {faucet ? <FaucetButton url={faucet} address={address} amountDash={ORG_DEPOSIT_DASH} /> : null}
+      <p className="text-dense" data-testid="org-funding-amount">
+        Send at least {ORG_DEPOSIT_DASH} DASH. The organization is a new identity, created from its own deposit, so your identity&apos;s credits don&apos;t pay for it.
+      </p>
+      <details className={NOTE} open={!faucet}>
+        <summary className="cursor-pointer">Fund it from another wallet</summary>
+        <p className="mt-1 break-all font-mono" data-testid="org-deposit-address">
+          {address}
+        </p>
+        <p>The deposit becomes the organization&apos;s credits.</p>
+      </details>
+    </div>
   )
 }
 

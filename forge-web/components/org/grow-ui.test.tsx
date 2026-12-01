@@ -28,7 +28,7 @@ vi.mock('@/hooks/use-org-key', () => ({
 }))
 vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
 
-const { NewOrganization, KeyChangeCard, JoinCard, changeSteps, createSteps } = await import('./grow')
+const { NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeSteps, createSteps } = await import('./grow')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -94,6 +94,24 @@ describe('New organization', () => {
     expect(steps.map((s) => s.state)).toEqual(['done', 'done', 'done', 'now', 'later'])
     expect(steps[3]!.detail).toBe('Waiting')
     expect(createSteps('done').every((s) => s.state === 'done')).toBe(true)
+  })
+})
+
+describe('funding a new organization', () => {
+  it('says how much to send and why beside the faucet, with the address collapsed', async () => {
+    await act(async () => root.render(<OrgFunding address="yAddr" faucet="https://faucet.example/" />))
+    expect(host.querySelector('[data-testid="faucet-button"]')).not.toBeNull()
+    const amount = host.querySelector('[data-testid="org-funding-amount"]')!.textContent!
+    expect(amount).toContain('Send at least 0.05 DASH')
+    expect(amount).toContain("your identity's credits don't pay for it")
+    expect((host.querySelector('[data-testid="org-funding"] details') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('without a faucet, the address to send to is open', async () => {
+    await act(async () => root.render(<OrgFunding address="yAddr" faucet={undefined} />))
+    expect(host.querySelector('[data-testid="faucet-button"]')).toBeNull()
+    expect((host.querySelector('[data-testid="org-funding"] details') as HTMLDetailsElement).open).toBe(true)
+    expect(host.querySelector('[data-testid="org-deposit-address"]')!.textContent).toBe('yAddr')
   })
 })
 

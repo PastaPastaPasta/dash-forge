@@ -50,7 +50,7 @@ vi.mock('@/hooks/use-orgs', async (orig) => ({
   useOrgView: () => ({ view: page.view, error: null, polling: false, reload: () => undefined }),
 }))
 
-const { OrgClient } = await import('./client')
+const { OrgClient, OrgNextStep } = await import('./client')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -85,4 +85,26 @@ it("Dismiss on a request's own link hides it there too, with the way back to the
   expect(done.textContent).toBe('Dismissed · Back to Acme')
   expect(done.querySelector('a')!.getAttribute('href')).toMatch(new RegExp(`^/org/?\\?id=${record.orgId}$`))
   expect(host.textContent).not.toContain('Nothing waiting.')
+})
+
+it('an organization with no repositories: New repository is the primary action and Add a member is visible beside it', () => {
+  act(() => root.render(<OrgNextStep orgId="Org1" noRepos>{() => <p data-testid="add-form">form</p>}</OrgNextStep>))
+  expect(host.querySelector('[data-testid="org-primary-new-repo"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="org-primary-add-member"]')).toBeNull()
+  const add = host.querySelector('[data-testid="org-add-member-open"]') as HTMLButtonElement
+  expect(add.textContent).toBe('Add a member')
+  expect(host.querySelector('[data-testid="add-form"]')).toBeNull()
+  act(() => add.click())
+  expect(host.querySelector('[data-testid="add-form"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="org-primary-new-repo"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="org-add-member-open"]')).toBeNull()
+})
+
+it('an organization with repositories: Add a member is the one primary action, and closes after inviting', () => {
+  act(() => root.render(<OrgNextStep orgId="Org1" noRepos={false}>{(close) => <button data-testid="invited" onClick={close}>x</button>}</OrgNextStep>))
+  expect(host.querySelector('[data-testid="org-primary-new-repo"]')).toBeNull()
+  act(() => (host.querySelector('[data-testid="org-primary-add-member"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="org-primary-add-member"]')).toBeNull()
+  act(() => (host.querySelector('[data-testid="invited"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="org-primary-add-member"]')).not.toBeNull()
 })
