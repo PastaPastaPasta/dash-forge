@@ -18,8 +18,7 @@ import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { useAuth } from '@/contexts/auth-context'
 import { signInRequestOutcome, useUiStore } from '@/hooks/use-ui-store'
 import { useUnreadCount } from '@/hooks/use-inbox'
-import { ORGS_ON, useOrgRecords, useOrgsStore, useWaitingCount } from '@/hooks/use-orgs'
-import { waitingForViewer } from '@/lib/org/requests'
+import { ORGS_ON, needsViewer, useOrgRecords, useOrgsStore, useWaitingCount } from '@/hooks/use-orgs'
 import { addressFromParams, repoHref } from '@/hooks/use-query-param'
 import { identityHref } from '@/lib/view/profile-links'
 import { SignInButton } from '@/components/sign-in-button'
@@ -622,7 +621,7 @@ function OrgSignBadge({ signedIn }: { signedIn: boolean }): JSX.Element | null {
   const records = useOrgRecords()
   const views = useOrgsStore((st) => st.views)
   if (waiting === 0) return null
-  const withWaiting = records.filter((r) => views[r.orgId]?.requests.some((q) => waitingForViewer(q.status, q.viewerSigned, q.viewerDeclined)))
+  const withWaiting = records.filter((r) => views[r.orgId]?.requests.some(needsViewer))
   const href = withWaiting.length === 1 && withWaiting[0] ? `/org/?id=${encodeURIComponent(withWaiting[0].orgId)}` : signedIn ? '/notifications/' : '/org/'
   const label = `${waiting} organization ${waiting === 1 ? 'request needs' : 'requests need'} your signature`
   return (

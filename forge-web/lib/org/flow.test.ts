@@ -13,6 +13,7 @@ import { verify } from './bls'
 import { buildUnsigned } from './transition'
 import { approveEnvelope, connect, createRequest, myShare, declineRequest, finishRequest, freeNonces, loadOrg, openNonces, resetOrgCaches, signRequest, verifyInvite, type ConnectCandidate } from './service'
 import { fakeOrgPort, type FakeOrgPort } from './fake-port'
+import { MALFORMED, RECORDING_MS } from './requests'
 import { encodeMessage } from './platform'
 import { rosterFields, rosterFromIdentity } from './roster'
 import { PROFILE_MOVED, profileRequest, publishRequest } from './actions'
@@ -170,6 +171,39 @@ describe('organization requests on Platform', () => {
     expect(broadcasts).toHaveLength(1)
     expect(broadcasts[0]!.signable).toBe(req1.request.proposals[0]!.body.signable)
     expect(nonce).toBe(1n)
+  })
+
+  it("reads as recording, not refused, for its proposer while a new request's later parts lag; others still see the refusal", async () => {
+    const r1 = await connected(0)
+    const r3 = await connected(2)
+    const before = port.messages.length
+    const id = await createRequest(sdk, r1, people[0]!, { title: 'two', specs: [writer(21), writer(22)] }, opts(0))
+    const posted = port.messages.splice(before)
+    const envelopes = [...new Set(posted.map((m) => hex(m.digest)))]
+    expect(envelopes).toHaveLength(4)
+    port.messages.push(...posted.filter((m) => envelopes.indexOf(hex(m.digest)) < 2))
+    const card = async (r: OrgRecord) => (await loadOrg(sdk, r, readOpts())).requests.find((q) => q.request.id === id)!.card
+
+    expect(await card(r1)).toEqual({ kind: 'recording' })
+    expect(await card(r3)).toEqual({ kind: 'invalid', reasons: [MALFORMED] })
+    const now = Date.now()
+    const later = vi.spyOn(Date, 'now').mockReturnValue(now + RECORDING_MS + 1)
+    try {
+      expect(await card(r1)).toEqual({ kind: 'invalid', reasons: [MALFORMED] })
+    } finally {
+      later.mockRestore()
+    }
+
+    const before2 = port.messages.length
+    const id2 = await createRequest(sdk, r1, people[0]!, { title: 'two more', specs: [writer(23), writer(24)] }, opts(0))
+    const posted2 = port.messages.splice(before2)
+    const env2 = [...new Set(posted2.map((m) => hex(m.digest)))]
+    port.messages.push(...posted2.filter((m) => env2.indexOf(hex(m.digest)) < 3))
+    const card2 = async (r: OrgRecord) => (await loadOrg(sdk, r, readOpts())).requests.find((q) => q.request.id === id2)!.card
+    expect(await card2(r1)).toEqual({ kind: 'recording' })
+    port.messages.push(...posted2.filter((m) => env2.indexOf(hex(m.digest)) === 3))
+    expect(await card2(r1)).toEqual({ kind: 'signed', missing: 1 })
+    expect(await card2(r3)).toEqual({ kind: 'sign', collected: 1, needed: 2 })
   })
 
   it('a member signs on a fresh device from the published roster and their sealed share alone', async () => {

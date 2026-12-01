@@ -35,11 +35,14 @@ import {
   requestStatus,
   sharesCollected,
   signedBy,
+  stillRecording,
+  RECORDING_MS,
   type CardState,
   type OrgRequest,
   type PartWrite,
   type ProposalFacts,
   type RequestStatus,
+  type SentRequest,
 } from './requests'
 import { memberIndex, rosterCeremony, rosterFromDoc, rosterFromIdentity, shareMatches, type Roster } from './roster'
 import { rosterOfCeremony } from './grow'
@@ -551,10 +554,14 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     const viewerDeclined = declinedBy(r, enriched.authPub)
     const signerKeys = new Set(r.proposals.flatMap((p) => Object.keys(p.approvals)))
     const declinerKeys = new Set(r.proposals.flatMap((p) => Object.keys(p.rejections)))
+    const reasons = status === 'invalid' ? refusalReasons(r, (id) => facts.get(id)) : []
+    const sent = sentRequests.get(r.id)
+    const recording = stillRecording(r, sent, enriched.authPub, Date.now(), status, reasons)
+    if (!recording && sent?.authPub === enriched.authPub) sentRequests.delete(r.id)
     views.push({
       request: r,
       status,
-      card: cardState(status, collected, roster.threshold, viewerSigned, status === 'invalid' ? refusalReasons(r, (id) => facts.get(id)) : [], roster.members.length),
+      card: recording ? { kind: 'recording' } : cardState(status, collected, roster.threshold, viewerSigned, reasons, roster.members.length),
       proposals,
       collected,
       needed: roster.threshold,
@@ -760,7 +767,14 @@ export interface ActOptions extends LoadOptions {
 }
 
 const written = new Set<string>()
-const builtRequests = new Map<string, { readonly id: string; readonly envelopes: readonly Envelope[] }>()
+const builtRequests = new Map<string, { readonly id: string; readonly envelopes: readonly Envelope[]; readonly proposals: readonly string[] }>()
+/** Requests this tab just posted, until every part reads back (reads lag writes for a few seconds). */
+const sentRequests = new Map<string, SentRequest>()
+const noteSent = (id: string, proposals: readonly string[], authPub: string): void => {
+  const now = Date.now()
+  for (const [k, s] of sentRequests) if (now - s.at > RECORDING_MS) sentRequests.delete(k)
+  sentRequests.set(id, { proposals, authPub, at: now })
+}
 
 function assertNonceRead(request: RequestView): void {
   if (request.proposals.some((p) => !p.done && p.nonceUnread)) throw new Error("the organization's nonce could not be read; try again in a moment")
@@ -777,6 +791,7 @@ export async function createRequest(sdk: EvoSDK, record: OrgRecord, unlocked: Un
   if (again) {
     await post(view, act, unlocked, again.envelopes)
     builtRequests.delete(opts.intent as string)
+    noteSent(again.id, again.proposals, unlocked.keys.authPub)
     return again.id
   }
   const { roster } = view
@@ -792,6 +807,7 @@ export async function createRequest(sdk: EvoSDK, record: OrgRecord, unlocked: Un
   const ctx = reviewContext(record, roster, opts.forge, current)
   const mine = await myShare(port, view, unlocked, opts.auth.identityId)
   const envelopes: Envelope[] = []
+  const proposals: string[] = []
   const ids: string[] = []
   for (const [seq, later] of input.specs.entries()) {
     const spec = specOf(later, ids)
@@ -815,12 +831,14 @@ export async function createRequest(sdk: EvoSDK, record: OrgRecord, unlocked: Un
     const problems = [...reviewDecoded(decoded, body, ctx), nonceProblem(decoded, current(decoded.contractId) ?? 0n), ...(await profileProblems(sdk, decoded))].filter((p): p is string => typeof p === 'string')
     if (problems.length > 0) throw new Error(`this request would not pass review: ${problems.join('; ')}`)
     const proposal = propose(unlocked.keys, roster.room, body)
+    proposals.push(envelopeId(proposal))
     envelopes.push(proposal, approveEnvelope(view, unlocked, mine, envelopeId(proposal), body))
   }
   const id = requestId(group, unlocked.keys.authPub)
-  if (opts.intent !== undefined) builtRequests.set(opts.intent, { id, envelopes })
+  if (opts.intent !== undefined) builtRequests.set(opts.intent, { id, envelopes, proposals })
   await post(view, act, unlocked, envelopes)
   if (opts.intent !== undefined) builtRequests.delete(opts.intent)
+  noteSent(id, proposals, unlocked.keys.authPub)
   return id
 }
 
@@ -909,6 +927,7 @@ export function resetOrgCaches(): void {
   builtEnvelopes.clear()
   ceremonyStates.clear()
   messageLogs.clear()
+  sentRequests.clear()
   decodes.clear()
   memberNames.clear()
   relayRetryAt.clear()

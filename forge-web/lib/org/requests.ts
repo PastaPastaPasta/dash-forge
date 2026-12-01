@@ -205,6 +205,32 @@ export function refusalReasons(req: OrgRequest, facts: (proposalId: string) => P
   return [...reasons]
 }
 
+/** The parts of one request this device just posted, each with its own approval from `authPub`. */
+export interface SentRequest {
+  readonly proposals: readonly string[]
+  readonly authPub: string
+  readonly at: number
+}
+
+/** How long a request this device just posted may read as incomplete before review refuses it. */
+export const RECORDING_MS = 120_000
+
+/**
+ * The viewer's own request, just posted from this device, while its parts are not all readable
+ * yet: every part read is one it sent, one is still unread or unapproved, and review finds nothing else wrong.
+ */
+export function stillRecording(req: OrgRequest, sent: SentRequest | undefined, viewer: string, now: number, status: RequestStatus, reasons: readonly string[]): boolean {
+  if (sent === undefined || sent.authPub !== viewer || now - sent.at > RECORDING_MS) return false
+  if (status !== 'collecting' && !(status === 'invalid' && reasons.length === 1 && reasons[0] === MALFORMED)) return false
+  const mine = new Set(sent.proposals)
+  if (req.proposals.some((p) => !mine.has(p.id) || p.from !== sent.authPub)) return false
+  const read = new Map(req.proposals.map((p) => [p.id, p]))
+  return sent.proposals.some((id) => {
+    const p = read.get(id)
+    return p === undefined || (p.status !== 'executed' && !Object.hasOwn(p.approvals, sent.authPub))
+  })
+}
+
 export function sharesCollected(req: OrgRequest, cid: string, slot: string): number {
   let least = Infinity
   for (const p of req.proposals) {
@@ -231,6 +257,7 @@ export type CardState =
   | { readonly kind: 'expired' }
   | { readonly kind: 'declined'; readonly needed: number; readonly size: number }
   | { readonly kind: 'invalid'; readonly reasons: readonly string[] }
+  | { readonly kind: 'recording' }
 
 export function cardState(status: RequestStatus, collected: number, needed: number, viewerSigned: boolean, reasons: readonly string[] = [], size = 0): CardState {
   switch (status) {
