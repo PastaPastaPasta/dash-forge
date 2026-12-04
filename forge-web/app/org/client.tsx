@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react'
 
 import { ConnectFlow } from '@/components/org/connect-flow'
 import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, memberIdentity } from '@/components/org/grow'
-import { CopyRequestLink, RequestCard } from '@/components/org/request-card'
+import { CopyRequestLink, FinishedNotes, RequestCard } from '@/components/org/request-card'
 import { OwnerChip, useOwnerKind } from '@/components/org/owner-chip'
 import { SignInButton } from '@/components/sign-in-button'
 import { useAuth } from '@/contexts/auth-context'
@@ -15,16 +15,16 @@ import { PublishOrg } from '@/components/org/publish-org'
 import { RepoCard } from '@/components/repo-card'
 import { ErrorState, LoadingBlock } from '@/components/ui/states'
 import { useAsync } from '@/hooks/use-async'
-import { ORGS_ON, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
+import { ORGS_ON, needsViewer, useFinished, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
 import { useParam } from '@/hooks/use-query-param'
 import { useForgeOrg } from '@/hooks/use-forge-org'
 import { Button } from '@/components/ui/button'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK } from '@/lib/constants'
-import { findRequest, waitingForViewer } from '@/lib/org/requests'
+import { findRequest } from '@/lib/org/requests'
 import { isForgeRoom, type RequestView } from '@/lib/org/service'
 import { useRouter } from 'next/navigation'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { orgNetworkName } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
@@ -136,7 +136,7 @@ function useDismissed(orgId: string): ReadonlySet<string> {
 function OrgRow({ record: stored }: { record: OrgRecord }): JSX.Element {
   const { view } = useOrgView(stored.orgId)
   const record = view?.record ?? stored
-  const waiting = view && !view.reconnect ? view.requests.filter((r) => waitingForViewer(r.status, r.viewerSigned, r.viewerDeclined)).length : 0
+  const waiting = view && !view.reconnect ? view.requests.filter(needsViewer).length : 0
   return (
     <li className="flex items-center justify-between gap-3 px-4 py-3">
       <Link href={`/org/?id=${encodeURIComponent(record.orgId)}`} className="font-medium hover:underline">
@@ -157,14 +157,15 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   const sent = useParam('sent') === '1'
   const { view, error, reload } = useOrgView(orgId)
   const dismissed = useDismissed(orgId)
+  const finished = useFinishedIds(orgId)
 
   if (record === null) return <VisitorOrgPage orgId={orgId} />
 
-  if (isForgeRoom(record)) return <ForgeOrgPage orgId={orgId} record={record} />
+  if (isForgeRoom(record)) return <ForgeOrgPage orgId={orgId} record={record} requestId={requestId} />
   const shownRecord = view?.record ?? record
   const visible = view?.requests.filter((r) => !dismissed.has(r.request.id)) ?? []
   const isOpen = (r: RequestView): boolean => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid'
-  const open = visible.filter(isOpen)
+  const open = visible.filter((r) => isOpen(r) && !finished.has(r.request.id))
   const earlier = visible.filter((r) => !isOpen(r))
   const linked = view && requestId !== '' ? findRequest(view.requests, requestId) : null
   const focused = linked && !dismissed.has(linked.request.id) ? linked : null
@@ -193,6 +194,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
 
       <section className="space-y-3" aria-label="Open requests">
         <h2 className="text-prose">Open requests</h2>
+        <FinishedNotes orgId={orgId} />
         {view === null && error === null ? <LoadingBlock label="Reading the organization's requests" /> : null}
         {error !== null && view === null ? <ErrorState message={error} onRetry={reload} /> : null}
         {view !== null && view.unreadLogs > 0 ? (
@@ -269,9 +271,41 @@ function VisitorOrgPage({ orgId }: { orgId: string }): JSX.Element {
   )
 }
 
+function useFinishedIds(orgId: string): ReadonlySet<string> {
+  const notes = useFinished(orgId)
+  return useMemo(() => new Set(notes.map((n) => n.id)), [notes])
+}
+
+/** Read again when this tab finishes one of the organization's requests, and once more after the reads catch up. */
+const REPOS_AGAIN_MS = 6_000
+
+/** A request read before as not done now reads as done, finished by another member's signature (this tab's own are `skip`). */
+export function turnedDone(before: ReadonlyMap<string, RequestView['status']>, requests: readonly RequestView[], skip: ReadonlySet<string>): boolean {
+  return requests.some((r) => r.status === 'done' && !skip.has(r.request.id) && before.has(r.request.id) && before.get(r.request.id) !== 'done')
+}
+
 function useOrgRepos(orgId: string) {
   const { sdk, ready } = useSdk()
-  return useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
+  const finished = useFinished(orgId).length
+  const finishedIds = useFinishedIds(orgId)
+  const requests = useOrgView(orgId).view?.requests
+  const seen = useRef<ReadonlyMap<string, RequestView['status']> | null>(null)
+  const repos = useAsync(() => listReposByOwner(sdk!, orgId, { network: DEFAULT_NETWORK, counts: true }), [orgId, ready], { enabled: ready && sdk !== null })
+  const { reload } = repos
+  useEffect(() => {
+    if (finished === 0) return
+    reload()
+    const again = setTimeout(reload, REPOS_AGAIN_MS)
+    return () => clearTimeout(again)
+  }, [finished, reload])
+  // Done reads as done once its writes read back, so one read of the repositories then is enough.
+  useEffect(() => {
+    if (requests === undefined) return
+    const before = seen.current
+    seen.current = new Map(requests.map((r) => [r.request.id, r.status]))
+    if (before !== null && turnedDone(before, requests, finishedIds)) reload()
+  }, [requests, finishedIds, reload])
+  return repos
 }
 
 /**
@@ -279,7 +313,7 @@ function useOrgRepos(orgId: string) {
  * none, with Add a member as a secondary one; else Add a member), the change in progress, open
  * requests, and the rest collapsed.
  */
-function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): JSX.Element {
+function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: OrgRecord; requestId: string }): JSX.Element {
   const { view, error, reload } = useOrgView(orgId)
   const forge = useForgeOrg(orgId, record.room, { seeds: record.identityId ? [record.identityId] : [] })
   const repos = useOrgRepos(orgId)
@@ -290,7 +324,10 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
   const size = current?.config.participants.length ?? view?.roster.members.length ?? record.members.length
   const active = forge.changes.filter((c) => c.stage !== 'done' && c.stage !== 'stale')
   const noRepos = repos.data !== null && repos.data.owned.length === 0
-  const open = (view?.requests ?? []).filter((r) => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid')
+  const finished = useFinishedIds(orgId)
+  const open = (view?.requests ?? []).filter((r) => (r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid') && !finished.has(r.request.id))
+  const linked = view !== null && requestId !== '' ? findRequest(view.requests, requestId) : null
+  const shownLinked = linked !== null && !open.includes(linked) ? linked : null
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
@@ -309,16 +346,18 @@ function ForgeOrgPage({ orgId, record }: { orgId: string; record: OrgRecord }): 
           )}
         </OrgNextStep>
       ) : null}
-      {open.length > 0 && view !== null ? (
+      <FinishedNotes orgId={orgId} />
+      {(open.length > 0 || shownLinked !== null) && view !== null ? (
         <section className="space-y-3" aria-label="Open requests">
           <h2 className="text-prose">Open requests</h2>
+          {shownLinked !== null ? <RequestCard view={view} request={shownLinked} highlight /> : null}
           {open.map((r) => (
-            <RequestCard key={r.request.id} view={view} request={r} />
+            <RequestCard key={r.request.id} view={view} request={r} highlight={r === linked} />
           ))}
         </section>
       ) : null}
       {error !== null && view === null && read === null ? <ErrorState message={error} onRetry={reload} /> : null}
-      <OrgRepos orgId={orgId} canCreate={!noRepos} />
+      <ReposSection orgId={orgId} canCreate={!noRepos} repos={repos} />
       <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-signers">
         <summary className="cursor-pointer text-prose">
           Signers ({size}) · {threshold} of {size} sign
@@ -381,7 +420,10 @@ export function OrgNextStep({ orgId, noRepos, children }: { orgId: string; noRep
 }
 
 function OrgRepos({ orgId, canCreate = false }: { orgId: string; canCreate?: boolean }): JSX.Element {
-  const repos = useOrgRepos(orgId)
+  return <ReposSection orgId={orgId} canCreate={canCreate} repos={useOrgRepos(orgId)} />
+}
+
+function ReposSection({ orgId, canCreate, repos }: { orgId: string; canCreate: boolean; repos: ReturnType<typeof useOrgRepos> }): JSX.Element {
   return (
     <section className="space-y-3" aria-label="Repositories">
       <div className="flex items-center justify-between gap-3">

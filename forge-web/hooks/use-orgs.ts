@@ -14,14 +14,26 @@ import { ensureSdk } from '@/lib/sdk'
 import { POLL_MS } from '@/lib/view/inbox'
 import { errorMessage } from '@/lib/utils'
 
+/** A request this tab saw through to its last signature, for the "Done: …" line. */
+export interface FinishedNote {
+  readonly id: string
+  readonly text: string
+  readonly href: string | null
+}
+
 interface OrgsState {
   readonly views: Readonly<Record<string, OrgView>>
   readonly errors: Readonly<Record<string, string>>
   readonly polling: boolean
   readonly nudge: number
+  readonly finished: Readonly<Record<string, readonly FinishedNote[]>>
 }
 
-export const useOrgsStore = create<OrgsState>(() => ({ views: {}, errors: {}, polling: false, nudge: 0 }))
+export const useOrgsStore = create<OrgsState>(() => ({ views: {}, errors: {}, polling: false, nudge: 0, finished: {} }))
+
+/** How often the organizations are read again while one of this tab's requests is still being recorded. */
+export const RECORDING_POLL_MS = 5_000
+const NO_NOTES: readonly FinishedNote[] = []
 
 export const ORGS_ON = orgsEnabled(DEFAULT_NETWORK)
 const NETWORK = orgNetworkName()
@@ -59,6 +71,25 @@ export function useUnlocked(authPub: string | undefined): Unlocked | null {
 export function refreshOrgs(): void {
   useOrgsStore.setState((s) => ({ nudge: s.nudge + 1 }))
 }
+
+export function noteFinished(orgId: string, note: FinishedNote): void {
+  useOrgsStore.setState((s) => ({ finished: { ...s.finished, [orgId]: [...(s.finished[orgId] ?? []).filter((n) => n.id !== note.id), note] } }))
+}
+
+export function clearFinished(orgId: string): void {
+  useOrgsStore.setState((s) => {
+    if (!(orgId in s.finished)) return s
+    const finished = { ...s.finished }
+    delete finished[orgId]
+    return { finished }
+  })
+}
+
+export function useFinished(orgId: string): readonly FinishedNote[] {
+  return useOrgsStore((s) => s.finished[orgId] ?? NO_NOTES)
+}
+
+const recordingAny = (views: Readonly<Record<string, OrgView>>): boolean => Object.values(views).some((v) => v.requests.some((r) => r.card.kind === 'recording'))
 
 export function setOrgView(view: OrgView): void {
   useOrgsStore.setState((s) => ({ views: { ...s.views, [view.record.orgId]: view } }))
@@ -129,17 +160,19 @@ export function useOrgPoller(): void {
       }
     }
     const schedule = (): void => {
+      if (timer !== null) clearTimeout(timer)
       timer = setTimeout(() => {
         void run().finally(() => {
           if (!cancelled) schedule()
         })
-      }, POLL_MS)
+      }, recordingAny(useOrgsStore.getState().views) ? RECORDING_POLL_MS : POLL_MS)
     }
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') void run()
     }
     const off = useOrgsStore.subscribe((s, prev) => {
       if (s.nudge !== prev.nudge) void run(true)
+      if (!cancelled && s.views !== prev.views && recordingAny(s.views) && !recordingAny(prev.views)) schedule()
     })
     void run()
     schedule()
@@ -181,6 +214,9 @@ export function useOrgView(orgId: string): { view: OrgView | null; error: string
   return { view, error, polling, reload }
 }
 
+/** Waiting for the viewer's signature: never this device's own request while it is still being recorded. */
+export const needsViewer = (r: OrgView['requests'][number]): boolean => r.card.kind !== 'recording' && waitingForViewer(r.status, r.viewerSigned, r.viewerDeclined)
+
 export interface WaitingRequest {
   readonly view: OrgView
   readonly request: OrgView['requests'][number]
@@ -191,7 +227,7 @@ export function waitingRequests(views: Readonly<Record<string, OrgView>>, record
   for (const r of records) {
     const view = views[r.orgId]
     if (!view || view.reconnect) continue
-    for (const request of view.requests) if (waitingForViewer(request.status, request.viewerSigned, request.viewerDeclined)) out.push({ view, request })
+    for (const request of view.requests) if (needsViewer(request)) out.push({ view, request })
   }
   return out
 }

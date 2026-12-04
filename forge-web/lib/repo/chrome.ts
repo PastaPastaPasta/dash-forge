@@ -485,6 +485,9 @@ async function readChrome(
 ): Promise<RepoChrome | null> {
   const started = Date.now()
   const generation = generationOf(key)
+  // By id the repo's current name is known only from the answer: every name's write generation
+  // as of now, to check the one it turns out to have.
+  const generationsAtStart = repoId === undefined ? null : new Map(writeGenerations)
   const membersAtStart = membersGeneration()
   const held = touch(key)
   // By id, the rows held under the link's name are the deltas' base only when they are this repo's.
@@ -518,8 +521,12 @@ async function readChrome(
     read = chromeTimelines(sdk, repo, known, TIMELINE_TYPES.map((_, i) => docsAt(res, SUB.timeline + i)))
     // A read issued before this tab's write to the repo still answers its own caller, but is not
     // kept: the next reader must not take it for a read made after the write.
-    // A pinned repo read under a name it no longer has is not kept: the store is keyed by name.
-    if (generation === generationOf(key) && (repoId === undefined || doc.name === name)) remember(key, { repoId: repo.repoId, at: started, generation }, read)
+    // Kept under the repo's name: a pinned repo read under a name it no longer has goes under the
+    // one it has now (the store is keyed by name), where a code page after the home looks for it,
+    // checked against that name's write generation as of this read's start.
+    const keepKey = repoId === undefined || doc.name === name ? key : keyOf(forge, ownerId, doc.name)
+    const keepGeneration = keepKey === key ? generation : (generationsAtStart?.get(keepKey) ?? 0)
+    if (keepGeneration === generationOf(keepKey)) remember(keepKey, { repoId: repo.repoId, at: started, generation: keepGeneration }, read)
   }
   return { repo, doc, starCount: count(SUB.star), ownerDomains: docsAt(res, SUB.domain), read }
 }
@@ -539,6 +546,9 @@ export function chromeFallbacks(): number {
 /** Put a read in the store; one whose read-on fails is dropped (the next reader reads again). */
 function remember(key: string, meta: Pick<StoreEntry, 'repoId' | 'at' | 'generation'>, read: StoredTimelines): void {
   const prev = store.get(key)
+  // A read of the same repo issued later, and already kept, is not replaced by an older one (a
+  // pinned read under an old name answering after a read of the current name).
+  if (prev !== undefined && prev.repoId === meta.repoId && prev.generation === meta.generation && prev.at > meta.at) return
   const entry: StoreEntry = { ...meta, read, pending: false, settled: prev?.repoId === meta.repoId ? prev.settled : undefined }
   store.delete(key)
   store.set(key, entry)

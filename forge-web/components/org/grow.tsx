@@ -15,6 +15,7 @@ import { UnlockMore } from '@/components/auth/unlock-more'
 import { FaucetButton } from '@/components/faucet-links'
 import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
+import { CopyRow } from '@/components/ui/copy-row'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { Field, Input } from '@/components/ui/input'
 import { useAuth } from '@/contexts/auth-context'
@@ -28,7 +29,7 @@ import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
 import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
-import { createOrganization, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
+import { createOrganization, dgJoinCommand, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
 import { orgPortFor } from '@/lib/org/service'
 import { ensureSdk } from '@/lib/sdk'
 import { errorMessage } from '@/lib/utils'
@@ -345,6 +346,11 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
         <div className="space-y-1">
           <p className="text-dense">Send this link to the new members. Their pages make the keys and sign by themselves.</p>
           <CopyJoinLink path={joinLink(read.orgId, view.change.id, view.change.authorIdentity)} />
+          <details className={NOTE} data-testid="org-join-dg">
+            <summary className="cursor-pointer">Using dg?</summary>
+            <p className="mt-1">A new member who uses dg joins with:</p>
+            <CopyRow text={dgJoinCommand(read.orgId, view.change.id)} label="Copy the dg org join command" className="mt-1" />
+          </details>
         </div>
       ) : null}
       {error ? (

@@ -33,7 +33,7 @@ export const MOVED_LINE = 'Your synced settings moved to a new key.'
 export const BEHIND_LINE = "Moving sync to a new key isn't finished."
 export const FINISH_ACTION = 'Finish the move'
 export const FINISH_WHY = "Moving sync to a new key isn't finished. Enter your recovery phrase to finish moving your synced settings to your newest key."
-export const MOVE_WHY = 'A site you approved in your wallet may have kept your sync key. A new key, made from your recovery phrase, shuts the old one out of your synced settings and shared storage.'
+export const MOVE_WHY = 'If a site or device you no longer trust may have your sync key, move to a new key made from your recovery phrase: the old one can no longer read your synced settings or shared storage.'
 export const ADD_WHY = 'Your settings sync with a key made from your recovery phrase. Enter it once to add that key to this browser.'
 export const ADDED = 'Done. Your settings sync in this browser.'
 export const MOVED_DONE = 'Done. Your settings sync with a new key.'
@@ -53,18 +53,20 @@ const WHY: Record<SyncKeyMode, string> = { move: MOVE_WHY, add: ADD_WHY, first: 
 
 /** `finish`: it carries on a move that stopped part-way, so its end says what a move's does even when this run wrote nothing. */
 export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }: { readonly mode: SyncKeyMode; readonly open: boolean; readonly onClose: () => void; readonly title?: string; readonly why?: string; readonly finish?: boolean }): JSX.Element | null {
-  const { identity, signer, controller } = useAuth()
+  const { identity, signer, controller, origin } = useAuth()
   const { sdk, ready } = useSdk()
   const contractId = ACTIVE_NETWORK.v2?.user
   const phrase = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<'added' | 'on' | 'moved' | 'unchanged' | null>(null)
+  const [left, setLeft] = useState<{ readonly credentials: boolean; readonly wallet: boolean }>({ credentials: false, wallet: false })
 
   const close = (): void => {
     if (busy) return
     setError(null)
     setDone(null)
+    setLeft({ credentials: false, wallet: false })
     onClose()
   }
 
@@ -99,6 +101,8 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
         )
         // The key this browser just registered is not the new-key alert's business.
         if (out.created) controller.noteOwnKey(identity, out.keyId)
+        // Each line after a move only where it applies: credentials the old key could read, a wallet this browser signs in with.
+        setLeft({ credentials: out.credentials, wallet: out.walletKeyLeft && origin === 'app-connect' })
         if (finish) setDone(mode === 'first' ? 'on' : 'moved')
         else if (mode === 'first') setDone(out.created || out.written > 0 ? 'on' : 'added')
         else setDone(!out.created && out.written === 0 ? 'unchanged' : 'moved')
@@ -140,14 +144,16 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
           ) : (
             <>
               <p>{MOVED_DONE}</p>
-              <p>
-                {ROTATE_NOW}{' '}
-                <Link prefetch={false} href={DOCS.rotateStorage} className="text-forge-700 underline dark:text-forge-400" target="_blank" rel="noreferrer noopener">
-                  How to rotate them
-                </Link>
-              </p>
+              {left.credentials ? (
+                <p data-testid="sync-key-rotate">
+                  {ROTATE_NOW}{' '}
+                  <Link prefetch={false} href={DOCS.rotateStorage} className="text-forge-700 underline dark:text-forge-400" target="_blank" rel="noreferrer noopener">
+                    How to rotate them
+                  </Link>
+                </p>
+              ) : null}
               <p>{OTHER_DEVICES}</p>
-              <p>{WALLET_NOTE}</p>
+              {left.wallet ? <p data-testid="sync-key-wallet">{WALLET_NOTE}</p> : null}
             </>
           )}
         </div>

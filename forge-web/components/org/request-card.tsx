@@ -1,18 +1,21 @@
 'use client'
 
 import { Check, Link2 } from 'lucide-react'
-import { useState } from 'react'
+import Link from 'next/link'
+import { useEffect, useState } from 'react'
 
+import { UnlockMore } from '@/components/auth/unlock-more'
 import { Button } from '@/components/ui/button'
 import { useCopy } from '@/hooks/use-copy'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { useAuth } from '@/contexts/auth-context'
-import { useOrgsStore, useUnlocked, setOrgView } from '@/hooks/use-orgs'
+import { clearFinished, noteFinished, useFinished, useOrgsStore, useUnlocked, setOrgView, type FinishedNote } from '@/hooks/use-orgs'
+import { useOrgKey } from '@/hooks/use-org-key'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { orgWritesCost } from '@/lib/org/cost'
 import { declinedText, refusedText } from '@/lib/org/requests'
-import { declineRequest, finishRequest, loadOrg, requestLink, signRequest, type OrgView, type RequestView } from '@/lib/org/service'
-import { dismissRequest } from '@/lib/org/store'
+import { declineRequest, finishRequest, isForgeRoom, loadOrg, requestLink, signRequest, type OrgView, type RequestView } from '@/lib/org/service'
+import { NotAMemberError, dismissRequest, unlockPhrase, type Unlocked } from '@/lib/org/store'
 import { ensureSdk, type CostPreview } from '@/lib/sdk'
 import { timeAgo } from '@/lib/view/format'
 import { useOrgWriteGuard } from './use-org-guard'
@@ -48,6 +51,36 @@ function Sentences({ request }: { request: RequestView }): JSX.Element {
   )
 }
 
+/** The line shown once this tab collected a request's last signature, linking a new repository. */
+export function finishedNote(request: RequestView, orgId: string, org: string): FinishedNote {
+  const repo = request.proposals.map((p) => p.decoded).find((d) => d?.documentType === 'repo' && d.action === 'create')
+  const name = typeof repo?.data['name'] === 'string' ? repo.data['name'] : ''
+  if (name) return { id: request.request.id, text: `Done: ${org}/${name} was created.`, href: `/repo/?owner=${encodeURIComponent(orgId)}&name=${encodeURIComponent(name)}&created=1` }
+  const what = request.request.title || request.proposals[0]?.sentence || 'the request'
+  return { id: request.request.id, text: `Done: "${what}" was applied.`, href: null }
+}
+
+/** "Done: …" for the requests this tab finished, until the page is left. */
+export function FinishedNotes({ orgId }: { orgId: string }): JSX.Element | null {
+  const notes = useFinished(orgId)
+  useEffect(() => () => clearFinished(orgId), [orgId])
+  if (notes.length === 0) return null
+  return (
+    <div className="space-y-1" role="status" data-testid="org-finished">
+      {notes.map((n) => (
+        <p key={n.id} className="inline-flex flex-wrap items-center gap-2 text-dense text-verify-700 dark:text-verify-400">
+          <Check className="h-4 w-4" aria-hidden /> {n.text}
+          {n.href ? (
+            <Link href={n.href} className="text-forge-700 underline dark:text-forge-400">
+              Open it
+            </Link>
+          ) : null}
+        </p>
+      ))}
+    </div>
+  )
+}
+
 type Pending = 'sign' | 'decline' | 'finish'
 
 const proposalIds = (r: RequestView): string => r.request.proposals.map((p) => p.id).join(',')
@@ -69,17 +102,39 @@ function actionCost(what: Pending, request: RequestView, firstWrite: boolean): C
 export function RequestCard({ view, request, highlight = false }: { view: OrgView; request: RequestView; highlight?: boolean }): JSX.Element {
   const { record } = view
   const unlocked = useUnlocked(record.authPub)
-  const { signer } = useAuth()
+  const orgKey = useOrgKey()
+  const [noSyncedKey, setNoSyncedKey] = useState(false)
+  const [phrase, setPhrase] = useState<PhraseState>(EMPTY_PHRASE)
+  const forgeRoom = isForgeRoom(record) && !noSyncedKey
+  const synced = forgeRoom && orgKey.state === 'ready'
+  const { signer, unlockScope } = useAuth()
+  // A reloaded tab holds the signing key only: the sync key, and the organization key in it, open with an unlock.
+  const lockedTab = unlocked === null && forgeRoom && orgKey.state === 'no-sync' && unlockScope === 'signing'
+  const checking = unlocked === null && forgeRoom && orgKey.state === 'checking'
+  const needsPhrase = unlocked === null && !synced && !lockedTab && !checking
+  // A locked tab can't tell sync that is off from sync that is locked: the phrase stays one step away.
+  const lockedWithoutPhrase = lockedTab && phrase.phrase.trim() === ''
   const guard = useOrgWriteGuard()
   const [asking, setAsking] = useState<Pending | null>(null)
-  const [phrase, setPhrase] = useState<PhraseState>(EMPTY_PHRASE)
   const forge = NETWORKS[DEFAULT_NETWORK].v2
   const card = request.card
   const firstWrite = signer !== null && !view.members.some((m) => m.ownerId === signer.identityId)
 
+  const syncedKey = async (): Promise<Unlocked> => {
+    const held = await orgKey.existing()
+    try {
+      if (held !== null) return unlockPhrase(held, '', [record.authPub])
+    } catch (e) {
+      if (!(e instanceof NotAMemberError)) throw e
+    }
+    setNoSyncedKey(true)
+    throw new Error(`Your synced settings don't hold your key for ${record.label}. Enter its seed phrase.`)
+  }
+
   const act = async (what: Pending, intent: string): Promise<void> => {
     if (forge === null || signer === null) throw new Error('sign in to Forge first')
-    const u = unlocked ?? (await unlockFrom(phrase, [record.authPub], record.label))
+    if (unlocked === null && !synced && !needsPhrase && !lockedTab) throw new Error('Forge is still reading your organization key. Try again in a moment.')
+    const u = unlocked ?? (synced ? await syncedKey() : await unlockFrom(phrase, [record.authPub], record.label))
     setPhrase(EMPTY_PHRASE)
     const sdk = await ensureSdk(DEFAULT_NETWORK)
     const opts = { network: DEFAULT_NETWORK, forge, auth: signer, intent }
@@ -89,9 +144,12 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
       if (what !== 'decline' && proposalIds(current) !== proposalIds(request)) {
         throw new Error('this request changed while you were reading it; review it again before signing')
       }
-      if (what === 'sign') await signRequest(sdk, fresh, current, u, opts)
-      else if (what === 'finish') await finishRequest(sdk, fresh, current, u, opts)
+      let after: RequestView | null = null
+      if (what === 'sign') after = await signRequest(sdk, fresh, current, u, opts)
+      else if (what === 'finish') after = await finishRequest(sdk, fresh, current, u, opts)
       else await declineRequest(sdk, fresh, current, u, opts)
+      // Signing finishes a request it makes ready; still reading as ready afterwards means the reads lag the broadcast.
+      if (after !== null && (after.status === 'done' || after.status === 'ready' || what === 'finish')) noteFinished(record.orgId, finishedNote(after, record.orgId, fresh.record.label))
     } finally {
       await loadOrg(sdk, record, opts).then(setOrgView, () => undefined)
     }
@@ -152,6 +210,11 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
         ) : null}
         {card.kind === 'expired' ? <span className="text-dense text-anvil-600 dark:text-anvil-300">Expired: the organization made another change first. Ask again if it is still needed.</span> : null}
         {card.kind === 'declined' ? <span className="text-dense text-anvil-600 dark:text-anvil-300">{declinedText(card.needed, card.size)}</span> : null}
+        {card.kind === 'recording' ? (
+          <span className="text-dense text-anvil-600 dark:text-anvil-300" role="status" data-testid="org-recording">
+            Recording your request…
+          </span>
+        ) : null}
         {card.kind === 'invalid' ? (
           <>
             <span className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="org-refused">
@@ -211,9 +274,21 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
         confirmLabel={asking ? ACTION[asking].confirm : 'Confirm'}
         successNote={asking ? ACTION[asking].done : undefined}
         request
+        blocked={lockedWithoutPhrase || checking || undefined}
         onConfirm={(intent) => (asking ? act(asking, intent) : Promise.resolve())}
       >
-        {unlocked ? null : <PhraseField value={phrase} onChange={setPhrase} autoFocus />}
+        {needsPhrase ? <PhraseField value={phrase} onChange={setPhrase} autoFocus /> : null}
+        {asking && lockedTab ? (
+          <div className="space-y-2">
+            <UnlockMore title={`Unlock this tab to ${ACTION[asking].confirm.toLowerCase()}`} testId="org-sign-unlock" forgot={false} />
+            <details className="text-dense" data-testid="org-sign-use-phrase">
+              <summary className="cursor-pointer text-anvil-600 dark:text-anvil-300">Use the organization key instead</summary>
+              <div className="mt-2">
+                <PhraseField value={phrase} onChange={setPhrase} />
+              </div>
+            </details>
+          </div>
+        ) : null}
       </ConfirmDialog>
     </article>
   )

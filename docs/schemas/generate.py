@@ -169,6 +169,7 @@ ORG_REQUESTED = {
     'org': S, 'orgId': S,
     'requestId': D('The request the members sign with `dg org sign <requestId>`.', S),
     'title': S, 'collected': I, 'threshold': I, 'signCommand': S,
+    'signUrl': D('The request on the organization\'s page in the web app, for co-signers who sign in a browser; absent on a devnet.', S),
     'maintainer': D('A 1-of-1 organization\'s new repository: its creator was given Maintain access too (`status` `done`).', B),
 }
 

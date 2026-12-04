@@ -43,4 +43,24 @@ describe('useOrgKey', () => {
     await act(async () => root.render(<Probe />))
     expect(host.textContent).toBe('ready')
   })
+
+  it('reads "checking" from the first render after an unlock, never "no-sync" for a frame', async () => {
+    held.keyId = null
+    auth.value = { ...auth.value, unlockScope: 'signing' }
+    const seen: string[] = []
+    function Recorder(): JSX.Element {
+      const s = useOrgKey().state
+      seen.push(s)
+      return <p>{s}</p>
+    }
+    await act(async () => root.render(<Recorder />))
+    expect(host.textContent).toBe('no-sync')
+    seen.length = 0
+    held.keyId = 5
+    auth.value = { ...auth.value, unlockScope: 'full' }
+    await act(async () => root.render(<Recorder />))
+    expect(seen[0]).toBe('checking')
+    expect(seen).not.toContain('no-sync')
+    expect(host.textContent).toBe('ready')
+  })
 })

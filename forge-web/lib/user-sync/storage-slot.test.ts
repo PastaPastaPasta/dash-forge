@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { StorageConfig } from '../storage/store'
-import { LOCAL_PROFILE_CAP, LocalProfileCapError, collisionName, localAfterSave, storageDeletions, storageView } from './storage-slot'
+import { LOCAL_PROFILE_CAP, LocalProfileCapError, collisionName, holdsCredentials, localAfterSave, storageDeletions, storageView } from './storage-slot'
 
 type Profile = StorageConfig['profiles'][number]
 const s3 = (name: string, bucket = 'b'): Profile =>
@@ -61,5 +61,18 @@ describe('a Settings save over the merged view', () => {
     const saved = localAfterSave(local, shown, { ...shown, defaultPolicy: { targets: [alias], replicas: 1, platformFallback: false } }, 'dddd')
     expect(saved.defaultPolicy?.targets).toEqual([alias])
     expect(saved.profiles.map((p) => p.name)).toContain(alias)
+  })
+})
+
+describe('holdsCredentials', () => {
+  const doc = (entries: Record<string, unknown>): unknown => ({ format: 'forge-user/storage', version: 1, entries })
+  it('is true only for a live profile with a non-empty secret', () => {
+    expect(holdsCredentials(doc({ 'profile:r2': { at: 1, v: { settings: {}, secrets: { accessKeyId: 'AK', secretAccessKey: 'S' } } } }))).toBe(true)
+    expect(holdsCredentials(doc({ 'profile:ipfs': { at: 1, v: { settings: {}, secrets: {} } } }))).toBe(false)
+    expect(holdsCredentials(doc({ 'profile:r2': { at: 1, v: { settings: {}, secrets: { apiAuth: '' } } } }))).toBe(false)
+    expect(holdsCredentials(doc({ 'profile:r2': { at: 2, v: null } }))).toBe(false)
+    expect(holdsCredentials(doc({ default: { at: 1, v: { targets: ['r2'] } } }))).toBe(false)
+    expect(holdsCredentials(doc({}))).toBe(false)
+    expect(holdsCredentials(null)).toBe(false)
   })
 })

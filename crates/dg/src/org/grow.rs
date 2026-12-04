@@ -72,12 +72,16 @@ async fn member_phrase(
         let (seed, keys) = unlock(ctx, args)?;
         return Ok((seed, keys, Source::Typed));
     }
-    Err(UserError::new(
+    Err(no_key_home().into())
+}
+
+/// Sync is off and no phrase was typed: the organization key has nowhere to live.
+pub(super) fn no_key_home() -> UserError {
+    UserError::new(
         codes::USAGE,
         "your organization key needs a home before you make or join an organization",
     )
-    .fix("turn on sync so every device of yours has it (`dg storage sync add-key`), or pass --phrase-file with a 24-word phrase you keep safe")
-    .into())
+    .fix("turn on settings sync first: `dg storage sync add-key` (then every device of yours has the key), or pass --phrase-file with a 24-word phrase you keep safe")
 }
 
 /// The synced member phrase's keys, when sync is on, the slot holds one and no phrase was typed.

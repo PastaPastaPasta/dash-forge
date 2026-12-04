@@ -38,8 +38,11 @@ export function useOrgKey(): OrgKey {
   const { identity, signer, unlockScope } = useAuth()
   const { sdk } = useSdk()
   const user = ACTIVE_NETWORK.v2?.user
-  const [state, setState] = useState<OrgKeyState>('checking')
+  const [checked, setState] = useState<OrgKeyState>('checking')
+  const [checkedScope, setCheckedScope] = useState(unlockScope)
   const [bump, setBump] = useState(0)
+  // Right after an unlock, before the effect below looks again: "checking", not a flash of the missing key.
+  const state = checked === 'no-sync' && checkedScope !== unlockScope ? 'checking' : checked
 
   useEffect(() => onSyncKeyChange(() => setBump((b) => b + 1)), [])
   // An unlock opens the sync key without a sync-key change event (`unlockScope` turns `full`): look again then.
@@ -49,6 +52,7 @@ export function useOrgKey(): OrgKey {
       return
     }
     let stale = false
+    setCheckedScope(unlockScope)
     // A re-check of a missing key (just unlocked) is "checking", not a flash of "turn on sync".
     setState((s) => (s === 'no-sync' ? 'checking' : s))
     void heldSyncKeyId(DEFAULT_NETWORK, identity).then(
