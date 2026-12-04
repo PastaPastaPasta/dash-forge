@@ -49,7 +49,7 @@ Organizations (testnet only) are made, grown and signed for inside Forge, with t
 - **Web: New → Organization and Settings → Sync** ([#849](https://github.com/PastaPastaPasta/dash-forge/pull/849)). The header's New menu offers Organization beside Repository and Mirror, and Settings lists Sync.
 - **Web: organization requests and repositories show names, not identity ids** ([#848](https://github.com/PastaPastaPasta/dash-forge/pull/848)): "Asked by", "Signed by" and an organization repository's owner use the DPNS or organization name.
 - **dg: `dg auth new` on testnet links the faucet with the deposit address filled in, and dg calls the organization secret "the organization key"** ([#852](https://github.com/PastaPastaPasta/dash-forge/pull/852)).
-- **Hosting: a Workers cutover runbook**, and mainnet Pages deploys keep the previous builds' chunks again; since 2026-11-20 the name check had dropped them because of the `app/docs/[slug]` directory ([#851](https://github.com/PastaPastaPasta/dash-forge/pull/851)).
+- **Hosting: a Workers cutover runbook**, and mainnet Pages deploys keep the previous builds' chunks again; since 2026-11-20 the name check had dropped them because of the `app/docs/[slug]` directory, and the deploy now reads them from the live site's manifest instead of an Actions cache GitHub could evict ([#851](https://github.com/PastaPastaPasta/dash-forge/pull/851), [#856](https://github.com/PastaPastaPasta/dash-forge/pull/856)).
 - **CI: the testnet nightly refills its own fixture identities** from its funding wallet when they run low, and the CLI suite's budget is 70 minutes ([#827](https://github.com/PastaPastaPasta/dash-forge/pull/827)).
 
 ### Fixed
