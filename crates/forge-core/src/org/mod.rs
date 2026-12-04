@@ -46,7 +46,9 @@ pub enum OrgError {
     Malformed(String),
     #[error("{0}")]
     Phrase(String),
-    #[error("this recovery phrase is not one of the organization's members")]
+    #[error(
+        "this organization key (or multisig.dashhq.org recovery phrase) is not one of the organization's members"
+    )]
     NotAMember,
     #[error("{0}")]
     Share(String),
@@ -138,6 +140,14 @@ fn one_line_drops_escapes_and_breaks() {
         "Add topic [8m rust Give x"
     );
     assert_eq!(one_line("a\u{9b}b\tc"), "a b c");
+}
+
+#[cfg(test)]
+#[test]
+fn not_a_member_names_the_organization_key() {
+    let msg = OrgError::NotAMember.to_string();
+    assert!(msg.starts_with("this organization key "), "{msg}");
+    assert!(msg.contains("multisig.dashhq.org recovery phrase"), "{msg}");
 }
 
 pub fn parse_group_id(text: &str) -> Option<String> {
