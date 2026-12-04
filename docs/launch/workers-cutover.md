@@ -115,7 +115,7 @@ Run `set +u` when done, or it stays on in that shell.
    (cd forge-web && node scripts/storage-survival.mjs read $H /work/tmp/cutover-$WORKER)   # "ok": true, servedBy cloudflare
    ```
 
-   - **IPv6:** strixbox has none, so run `curl -6 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' $H/` from a host that has IPv6 (a boat.dev sandbox). Expect 200 from a Cloudflare IPv6 address.
+   - **IPv6:** if the machine running these checks has no IPv6, run `curl -6 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' $H/` from a host that has IPv6 (a boat.dev sandbox). Expect 200 from a Cloudflare IPv6 address.
    - **Browser:** open a short repo URL, a repo's files, and sign-in, and check that the SDK download view completes.
    - **Next deploy:** run or wait for the next `pages-testnet.yml`. Its `workers` job's "Check the live site serves this build" step must log `live: … serves <sha>`.
    - If a check fails while `server:` says cloudflare, roll back (section 5) and leave mainnet alone. If `server:` says GitHub.com, the check reached Pages: wait and run it again.
