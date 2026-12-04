@@ -391,7 +391,7 @@ describe('review fixes (#766)', () => {
     w.platform.keys.delete(BOB)
     await expect(moveSyncKey(moveCtx(w.platform, { port: failingAt(w.platform.port(OWNER), 1) }))).rejects.toThrow('the connection dropped')
     const e1 = await E('owner', 1)
-    const sync = () => syncUserSettings({ port: w.platform.port(OWNER), networkKey: NET, network: NET, identityId: OWNER, keyId: OLD_ID + 1, E: e1, deviceId: 'aaaa', storage: null, localStore: memoryStorage() })
+    const sync = () => syncUserSettings({ port: w.platform.port(OWNER), networkKey: NET, network: NET, identityId: OWNER, keyId: OLD_ID + 1, E: e1, deviceId: 'aaaa', storage: null, localStore: memoryStorage(), sleep: async () => {} })
     await expect(sync()).rejects.toBeInstanceOf(SyncKeyBehindError)
     const { requestUserSync, setSyncSubject, userSyncStatus } = await import('./session')
     setSyncSubject(OWNER, { kind: 'local', syncedAt: 1 })
