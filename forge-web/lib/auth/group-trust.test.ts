@@ -49,8 +49,11 @@ describe('group trust: members', () => {
     expect(checkMembers(TRUST, members(['CORE', 'COLLAB', 'ORG']), new Map([['ORG', DEPLOYER]])).unknown).toEqual(['ORG'])
   })
 
-  it('reads no forge-org on mainnet', () => {
-    expect(groupTrust(DEPLOYMENTS.mainnet)?.org).toBeUndefined()
+  it('reads forge-org on mainnet exactly when the record holds it (the orgs switch)', () => {
+    const { org: _org, ...without } = DEPLOYMENTS.mainnet!
+    expect(groupTrust(without)?.org).toBeUndefined()
+    const group = groupTrust(without)!.group
+    expect(groupTrust({ ...without, org: { contractId: 'ORG', contractGroupId: group, status: 'registered' } })?.org).toBe('ORG')
   })
 
   it('reads forge-org only once it is registered in this group', () => {
