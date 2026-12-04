@@ -86,6 +86,26 @@ pub(crate) fn prompt_blocker(yes: bool, json: bool, stdin_tty: bool) -> Option<&
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The answer a test types at this thread's next prompt.
+    pub(crate) static TYPED_ANSWER: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A line typed at a prompt, or `None` at end of input.
+fn read_answer() -> Result<Option<String>> {
+    #[cfg(test)]
+    if let Some(answer) = TYPED_ANSWER.with(|a| a.borrow_mut().take()) {
+        return Ok(Some(answer));
+    }
+    let mut line = String::new();
+    let n = std::io::stdin()
+        .read_line(&mut line)
+        .context("reading confirmation")?;
+    Ok((n > 0).then_some(line))
+}
+
 /// The E802 fix for `prompt`: "check the estimate" only when one was shown (in the prompt, or
 /// a price line printed before it, [`crate::fmt::ESTIMATE_SHOWN`]); a prompt that names the
 /// write without a price (`dg collab accept`, `dg issue close`) is reviewed instead (QW2-079).
@@ -659,15 +679,10 @@ impl Ctx {
         }
         eprint!("{prompt} {} ", if default_yes { "[Y/n]" } else { "[y/N]" });
         std::io::stderr().flush().ok();
-        let mut line = String::new();
-        if std::io::stdin()
-            .read_line(&mut line)
-            .context("reading confirmation")?
-            == 0
-        {
+        let Some(line) = read_answer()? else {
             // EOF (Ctrl-D) is never a yes.
             return Ok(false);
-        }
+        };
         Ok(match line.trim().to_ascii_lowercase().as_str() {
             "" => default_yes,
             answer => matches!(answer, "y" | "yes"),
