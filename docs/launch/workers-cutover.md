@@ -65,6 +65,8 @@ WORKER=forge-web-testnet
 cf() { curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; }
 ```
 
+Run `set +u` when done, or it stays on in that shell.
+
 1. **Before.** The record must still be the Pages CNAME, and the token must work:
 
    ```sh
@@ -86,7 +88,8 @@ cf() { curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/j
    ```
 
    - The endpoint isn't in Cloudflare's API reference, which is why section 2 rehearses it.
-   - If it fails, nothing has changed, and the documented route works too. First delete the CNAME (`DELETE $API/zones/$ZONE/dns_records/<id>`), then `PUT $API/accounts/$ACCOUNT/workers/domains` with `{"hostname","service":"'$WORKER'","zone_id","environment":"production"}`. Check `.success` on each, and run them back to back.
+   - `override_scope: true` makes `origins` the Worker's whole list of custom domains, so never use this call to add a second hostname to a Worker. With one hostname per Worker that is what we want; a leftover preview hostname (section 2) is detached by it.
+   - If it fails, it most likely changed nothing: run 3.1's record check again before anything else. The documented route works too. First delete the CNAME (`DELETE $API/zones/$ZONE/dns_records/<id>`), then `PUT $API/accounts/$ACCOUNT/workers/domains` with `{"hostname","service":"'$WORKER'","zone_id","environment":"production"}`. Check `.success` on each, and run them back to back.
    - On that route the name doesn't exist between the two calls. Any resolver that asks in that moment caches the miss for up to **30 minutes**: the zone's SOA negative TTL is 1800 s. If the second call fails, go straight to section 5.
    - Either way, Cloudflare's proxied record answers A and AAAA (the zone has IPv6 on), with the zone's Universal SSL certificate. Resolvers that cached the CNAME keep using Pages for up to 5 minutes (TTL auto, 300 s). Pages still serves the same build meanwhile.
 
@@ -150,10 +153,11 @@ Pages kept receiving every deploy, so it serves the current build. Use the same 
 2. **Remove the custom domain** (exactly one, for this hostname), then **put the CNAME back**, back to back:
 
    ```sh
-   IDS=$(cf "$API/accounts/$ACCOUNT/workers/domains?hostname=$HOST" | jq -r --arg h "$HOST" '.result[] | select(.hostname == $h) | .id')
-   [ "$(printf '%s\n' "$IDS" | grep -c .)" = 1 ] || { echo "expected one custom domain for $HOST, got: $IDS"; false; }
-   cf -X DELETE "$API/accounts/$ACCOUNT/workers/domains/$IDS" | jq -e .success
-   cf -X POST "$API/zones/$ZONE/dns_records" -d '{"type":"CNAME","name":"'$HOST'","content":"pastapastapasta.github.io","proxied":false,"ttl":1}' | jq -e .success
+   ( set -e
+     IDS=$(cf "$API/accounts/$ACCOUNT/workers/domains?hostname=$HOST" | jq -r --arg h "$HOST" '.result[] | select(.hostname == $h) | .id')
+     [ "$(printf '%s\n' "$IDS" | grep -c .)" = 1 ] || { echo "expected one custom domain for $HOST, got: $IDS"; exit 1; }
+     cf -X DELETE "$API/accounts/$ACCOUNT/workers/domains/$IDS" | jq -e .success
+     cf -X POST "$API/zones/$ZONE/dns_records" -d '{"type":"CNAME","name":"'$HOST'","content":"pastapastapasta.github.io","proxied":false,"ttl":1}' | jq -e .success )
    ```
 
    - Between the two calls the name doesn't exist. As in 3.2, a resolver that asks in that moment can cache the miss for up to 30 minutes. Everyone else is back on Pages within the proxied record's 300 s TTL.

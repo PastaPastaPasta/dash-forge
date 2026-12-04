@@ -180,7 +180,7 @@ How it answers:
 
 The first deploys warn "Not deployed to Workers" for each kept build's whole wasm; that's expected until those builds age out.
 
-**Attach a hostname** only as [the cutover runbook](launch/workers-cutover.md) says: it swaps the Pages CNAME for the Worker's proxied record (A and AAAA) in one call, checks the result, and rolls back to Pages in minutes. Wait until the last Workers deploy logged no "Not deployed to Workers" warning: until then a kept build still uses the whole wasm (from before the split), which a Workers asset cannot be, so tabs on that build could not load the SDK. Deploys never touch the hostname, because `wrangler.jsonc` lists no routes.
+**Attach a hostname** only as [the cutover runbook](launch/workers-cutover.md) says: it swaps the Pages CNAME for the Worker's proxied record (A and AAAA) in one call, checks the result, and rolls back to Pages in minutes ([§5](launch/workers-cutover.md#5-roll-back-to-github-pages-minutes): a resolver that asks during the rollback's two calls can cache the miss for up to 30 minutes). Wait until the last Workers deploy logged no "Not deployed to Workers" warning: until then a kept build still uses the whole wasm (from before the split), which a Workers asset cannot be, so tabs on that build could not load the SDK. Deploys never touch the hostname, because `wrangler.jsonc` lists no routes.
 
 **Check it:**
 
