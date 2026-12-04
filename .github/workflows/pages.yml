@@ -238,7 +238,8 @@ jobs:
             if [ -L "$d" ] || [ ! -d "$d" ]; then echo "not a plain directory"; return 1; fi
             if [ -n "$(find "$d/" -mindepth 1 ! -type f ! -type d -print -quit)" ]; then echo "non-regular file"; return 1; fi
             if [ -n "$(find "$d/" -mindepth 1 -name '.*' -print -quit)" ]; then echo "hidden entry"; return 1; fi
-            if [ -n "$(find "$d/" -mindepth 1 -print | LC_ALL=C grep -Ev '/[A-Za-z0-9_@~-][A-Za-z0-9._@~-]*$' | head -1)" ]; then echo "unexpected name"; return 1; fi
+            # Plain names, and Next's dynamic-route directories (`[slug]`, `[...slug]`, `[[...slug]]`).
+            if [ -n "$(find "$d/" -mindepth 1 -print | LC_ALL=C grep -Ev '/([A-Za-z0-9_@~-][A-Za-z0-9._@~-]*|\[\[?(\.\.\.)?[A-Za-z0-9_-]+\]\]?)$' | head -1)" ]; then echo "unexpected name"; return 1; fi
             local top
             for top in "$d"/*; do
               local name; name="$(basename "$top")"

@@ -180,6 +180,8 @@ How it answers:
 
 The first deploys warn "Not deployed to Workers" for each kept build's whole wasm; that's expected until those builds age out.
 
+The step-by-step move, checks and rollback are in [the cutover runbook](launch/workers-cutover.md).
+
 **Attach a hostname** once per hostname, after its Worker has been deployed and checked, and only when the last Workers deploy logged no "Not deployed to Workers" warning. Until then a kept build still uses the whole wasm (from before the split), which a Workers asset cannot be, so tabs on that build could not load the SDK. Two deploys after this change, every kept build uses the parts.
 
 1. Delete the hostname's DNS-only CNAME to `pastapastapasta.github.io`: a custom domain can't be added over an existing record.
