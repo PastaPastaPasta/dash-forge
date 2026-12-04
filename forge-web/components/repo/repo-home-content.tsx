@@ -59,6 +59,7 @@ import { pinnedHref, usePermalinkKey } from '@/components/repo/permalink'
 import { ForkSyncBar } from '@/components/repo/fork-sync'
 import { RecentPushBanner } from '@/components/repo/recent-push-banner'
 import { ownerLabel } from '@/lib/page-title'
+import { useOwnerName } from '@/components/org/owner-name'
 import { BeingMadePublicState } from '@/components/repo/conversion-status'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { DOCS } from '@/lib/docs-links'
@@ -327,6 +328,7 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
   const expectDgKey = (): void => expectCliKey(ACTIVE_NETWORK.network, identity)
   const branchName = shellWord(branch.replace(/^refs\/heads\//, ''))
   const repoName = home.repo.name || addr.name
+  const ownerName = useOwnerName(home.repo.ownerId).name
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'
   return (
     <section
@@ -337,8 +339,8 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         <div className="flex items-center gap-2">
           <Rocket className="h-5 w-5 text-fg-muted" aria-hidden />
           <h2 className="text-prose">
-            <span className="font-mono">
-              {ownerLabel(addr.owner)}/{repoName}
+            <span className="break-words font-mono">
+              {ownerLabel(addr.owner, ownerName)}/{repoName}
             </span>{' '}
             is empty.
           </h2>
