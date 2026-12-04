@@ -53,7 +53,7 @@ import { toast } from '@/hooks/use-toasts'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
 import { useSdk } from '@/hooks/use-sdk'
-import { useDpnsName } from '@/hooks/use-dpns-name'
+import { useOwnerName } from '@/components/org/owner-name'
 import { ownerLabel } from '@/lib/page-title'
 import { useAsync } from '@/hooks/use-async'
 import { useMembersOnlyComments } from '@/hooks/use-members-only-comments'
@@ -501,8 +501,8 @@ function ComposeIssueDialog({
   const [note, setNote] = useState<string | null>(null)
   const draft = useIntent()
   const links = useRepoLinks(addr, home.description)
-  // The owner by name, not a raw identity id (L-73).
-  const ownerName = useDpnsName(repo.ownerId)
+  // The owner by name, not a raw identity id (L-73), as the header names it.
+  const ownerName = useOwnerName(repo.ownerId).name
 
   // Whether this issue is the repo's (or the author's) first, for a tight preview (D-011).
   const first = useFirstWrite(() => issueFirsts(sdk!, repo, identity!), [open, repoKey(repo), identity ?? ''], open && sdk !== null && identity !== null)

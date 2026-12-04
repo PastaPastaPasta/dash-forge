@@ -6,7 +6,8 @@
  * `(owner, name)` address.
  */
 
-import { OrgConnectNote, OwnerChip, orgOwnerName, useOwnerKind } from '@/components/org/owner-chip'
+import { OrgConnectNote, OwnerChip } from '@/components/org/owner-chip'
+import { useOwnerName } from '@/components/org/owner-name'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Archive, Code2, GitFork, GitPullRequest, KanbanSquare, Lock, MessageSquare, MoreHorizontal, Settings, ShieldCheck, Tag, Users } from 'lucide-react'
@@ -23,7 +24,6 @@ import { cn, shortId } from '@/lib/utils'
 import { TabStrip } from '@/components/ui/tab-strip'
 import { bareRoute, ownerLabel } from '@/lib/page-title'
 import { LookalikeNote } from '@/components/lookalike-note'
-import { useSettledDpnsName } from '@/hooks/use-dpns-name'
 import { PinButton } from '@/components/repo/pin-button'
 import { ForkButton } from '@/components/repo/fork-button'
 import { contributeHref, forkHeadBranch, useForkParent } from '@/components/repo/fork-contribute'
@@ -116,13 +116,9 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
   const boards = useBoardsDeployed(home.repo.forge)
   const TitleTag = VIEWS_WITH_OWN_H1.includes(pathname) ? 'div' : 'h1'
   // The owner pill reads the same name: no extra request. Look-alikes of known names (TS-24).
-  const ownerLookup = useSettledDpnsName(home.repo.ownerId)
-  const ownerName = ownerLookup ?? undefined
-  // An organization with no DPNS name shows the name it chose, read once with the owner chip, and
-  // only once DPNS has none: it never stands in for a DPNS name still being read.
-  const chosen = orgOwnerName(useOwnerKind(home.repo.ownerId).name, home.repo.ownerId)
-  const orgName = ownerLookup === null ? chosen : null
-  const shownOwner = ownerName ?? orgName ?? undefined
+  // An organization with no DPNS name shows the name it chose, read once with the owner chip.
+  const { dpns: ownerLookup, orgName, name } = useOwnerName(home.repo.ownerId)
+  const shownOwner = name ?? undefined
   // The address bar shows the page's short URL, by the owner's name once read (CJ-6).
   useShortAddressBar(home.repo.visibility, ownerLookup)
   const repoName = home.repo.name || addr.name

@@ -5,6 +5,7 @@
  */
 
 import { ACTIVE_NETWORK } from '@/lib/constants'
+import { shortId } from '@/lib/utils'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,6 +19,13 @@ vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: str
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity, signer: null }) }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: true, failed: false, retry: () => undefined }) }))
 vi.mock('@/components/repo/conversion-status', () => ({ BeingMadePublicState: ({ empty }: { empty: JSX.Element }) => empty }))
+// The owner's names, as the header's cached reads answer them: DPNS (undefined while read), the organization's own.
+const names = vi.hoisted(() => ({ dpns: null as string | null | undefined, org: null as string | null }))
+vi.mock('@/hooks/use-dpns-name', async (orig) => ({ ...(await orig<typeof import('@/hooks/use-dpns-name')>()), useSettledDpnsName: () => names.dpns }))
+vi.mock('@/components/org/owner-chip', async (orig) => ({
+  ...(await orig<typeof import('@/components/org/owner-chip')>()),
+  useOwnerKind: () => ({ text: null, connected: false, isOrg: names.org !== null, name: names.org, forgeMade: null }),
+}))
 
 const { RepoHomeContent } = await import('./repo-home-content')
 
@@ -46,6 +54,8 @@ let root: Root
 beforeEach(() => {
   identity = null
   role = null
+  names.dpns = null
+  names.org = null
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -129,5 +139,40 @@ describe('the empty repo’s first-push steps', () => {
     render(home([]))
     expect(host.textContent).toContain('Nothing has been pushed yet.')
     expect(host.textContent).not.toContain('Push your code to get started.')
+  })
+})
+
+describe('the empty repo’s heading names its owner as the header does', () => {
+  const heading = (): string => host.querySelector('section[aria-label="Empty repository"] h2')?.textContent ?? ''
+
+  it('names an organization by the name it chose, as plain text', () => {
+    names.org = 'Acme Labs'
+    render(home([]))
+    expect(heading()).toBe('Acme Labs/e2e-cli is empty.')
+    expect(host.querySelector('section[aria-label="Empty repository"] h2 a')).toBeNull()
+  })
+
+  it('names an owner with a DPNS name by it, over an organization’s own name', () => {
+    names.dpns = 'alice.dash'
+    names.org = 'Acme Labs'
+    render(home([]))
+    expect(heading()).toBe('alice.dash/e2e-cli is empty.')
+  })
+
+  it('keeps the short id while DPNS is read, and for an owner with no name', () => {
+    names.dpns = undefined
+    names.org = 'Acme Labs'
+    render(home([]))
+    expect(heading()).toBe(`${shortId(OWNER)}/e2e-cli is empty.`)
+    names.dpns = null
+    names.org = null
+    render(home([]))
+    expect(heading()).toBe(`${shortId(OWNER)}/e2e-cli is empty.`)
+  })
+
+  it('keeps the short id for an organization whose name is only its id', () => {
+    names.org = shortId(OWNER)
+    render(home([]))
+    expect(heading()).toBe(`${shortId(OWNER)}/e2e-cli is empty.`)
   })
 })
