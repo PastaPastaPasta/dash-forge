@@ -27,7 +27,7 @@ import { WRAPPED_BYTES, canonicalJson, decodePlain, openShareBytes, openState, s
 import type { GrantFields, IdentitySyncKey, IdentitySyncKeys, Stored, UserSyncPort } from './platform'
 import { emptyDoc } from './lww'
 import { holdsCredentials } from './storage-slot'
-import { SyncReadBackError } from './service'
+import { SyncReadBackError, readUntil } from './service'
 import type { PendingMove } from './unfinished-move'
 
 /** The identity has no live forge-user key: there is nothing to move or add. */
@@ -193,13 +193,7 @@ export async function addSyncKey(ctx: KeyPhraseContext): Promise<{ readonly keyI
  * last try): a node a block behind still returns the old one, or none (forge-core `write_plain` waits the same).
  */
 async function readBack<T>(ctx: MoveContext, what: string, read: () => Promise<T | null>, ok: (back: T) => Promise<boolean>): Promise<void> {
-  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
-  for (let attempt = 0; attempt < 4; attempt++) {
-    if (attempt > 0) await sleep(1500 * attempt)
-    const back = await read()
-    if (back !== null && (await ok(back))) return
-  }
-  throw new SyncReadBackError(what)
+  if ((await readUntil(read, ok, ctx.sleep)) === null) throw new SyncReadBackError(what)
 }
 
 /** Re-read the identity until it shows `keyId` live with `pub` (a node a block behind does not yet). */
