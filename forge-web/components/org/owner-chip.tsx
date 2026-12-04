@@ -10,6 +10,8 @@ import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { orgNetworkName } from '@/lib/org/gate'
 import { detectOwnerKind, type OwnerKind } from '@/lib/org/identity'
+import { isIdentityId, shortId } from '@/lib/utils'
+import { shortIdentity } from '@/lib/view/format'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
 const kinds = new Map<string, Promise<OwnerKind>>()
@@ -30,6 +32,13 @@ export function ownerChipText(kind: OwnerKind | null, connected: { threshold: nu
   if (kind?.kind === 'org') return `Organization · ${kind.threshold} of ${kind.size}`
   if (kind?.kind === 'multisig') return 'Multisig'
   return null
+}
+
+/** The organization's name for its owner pill, unless it is only its id (a label dg or Forge fell back to). */
+export function orgOwnerName(name: string | null, ownerId: string): string | null {
+  const n = name?.trim()
+  if (!n || isIdentityId(n) || n === shortIdentity(ownerId) || n === shortId(ownerId)) return null
+  return n
 }
 
 export interface OwnerKindView {

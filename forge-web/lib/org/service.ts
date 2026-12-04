@@ -9,6 +9,7 @@ import { authSdk } from '../sdk/facade'
 import { isNonceSpent, isNonceTooFar, nonceTip } from '../sdk/nonce'
 import { broadcastPresigned, type WriteAuth } from '../sdk/write'
 import { resolveDpnsName } from '../view/dpns'
+import { isIdentityId } from '../utils'
 import { shortIdentity } from '../view/format'
 import { signShare } from './bls'
 import { describeTransition } from './describe'
@@ -378,14 +379,28 @@ export interface LoadOptions {
   readonly port?: OrgPort
 }
 
+/**
+ * A member's name: the one it gave the key ceremony, else its DPNS name, else a short id or its
+ * number. dg gives a member without a DPNS name its identity id, which reads as one here.
+ */
+export function memberName(given: string | undefined, dpns: string | undefined, index: number, ownerId?: string): string {
+  if (given && !isIdentityId(given)) return given
+  return dpns ?? (given ? shortIdentity(ownerId ?? given) : `Member ${index}`)
+}
+
+/** A key ceremony name as shown in a member list: an identity id given as a name shortened. */
+export function givenName(name: string): string {
+  return isIdentityId(name) ? shortIdentity(name) : name
+}
+
 function nameOf(roster: Roster, members: readonly MemberRow[], authPub: string): string {
   const index = memberIndex(roster, authPub)
   if (index === null) return 'Someone outside the organization'
   const given = roster.names[index - 1]
-  if (given) return given
   const identity = members.find((m) => hex(m.authPub) === authPub)
-  const dpns = identity ? memberNames.get(identity.ownerId) : undefined
-  return dpns ?? `Member ${index}`
+  // Without a binding for this key (a key that moved), the id dg gave as its name still finds its DPNS name.
+  const dpns = memberNames.get(identity?.ownerId ?? given ?? '')
+  return memberName(given, dpns, index, identity?.ownerId)
 }
 
 async function nonceReader(sdk: EvoSDK, orgId: string, contractIds: Iterable<string>): Promise<(contractId: string) => bigint | undefined> {
