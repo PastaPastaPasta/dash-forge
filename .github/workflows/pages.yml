@@ -268,20 +268,22 @@ jobs:
           # failure only means the cache's copies are used instead.
           seg='([A-Za-z0-9_@~-][A-Za-z0-9._@~-]*|\[\[?(\.\.\.)?[A-Za-z0-9_-]+\]\]?)'
           fetch_live() {
-            local d="$1" m="$1.manifest.json" commit path
-            curl -fsS --globoff --max-time 30 --retry 2 "$SITE_URL/forge-manifest.json" -o "$m" 2>/dev/null || { echo "could not read $SITE_URL/forge-manifest.json"; return 1; }
+            local d="$1" m="$1.manifest.json" site="${SITE_URL%/}" commit
+            curl -fsSL -A 'Mozilla/5.0' --globoff --max-time 30 --retry 2 "$site/forge-manifest.json" -o "$m" || { echo "could not read $site/forge-manifest.json"; return 1; }
             commit="$(jq -r '.commit // empty' "$m" 2>/dev/null)" || { echo "the live forge-manifest.json is not JSON"; return 1; }
             [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "the live forge-manifest.json names no commit"; return 1; }
-            [ "$commit" != "$GITHUB_SHA" ] || { echo "the live site already serves this commit"; return 1; }
-            jq -r '.files | to_entries[] | select(.key | startswith("_next/static/")) | "\(.value)  \(.key | ltrimstr("_next/static/"))"' "$m" > "$d.sums" 2>/dev/null || { echo "the live forge-manifest.json lists no files"; return 1; }
+            # The same build (a re-run): nothing to add. The same commit built with other
+            # variables (pausing the site) is another build, so it is kept.
+            if [ "$(jq -S -c .files "$m")" = "$(jq -S -c .files out/forge-manifest.json)" ]; then echo "the live site already serves this build"; return 1; fi
+            # Paths are checked inside jq, so no byte (a NUL) the shell would drop reaches it.
+            jq -r --arg re "^$seg(/$seg)*\$" '.files | to_entries[] | select(.key | startswith("_next/static/")) | (.key | ltrimstr("_next/static/")) as $p | if ($p | test($re)) and (.value | test("^[0-9a-f]{64}$")) then "\(.value)  \($p)" else error("unexpected entry") end' "$m" > "$d.sums" 2>/dev/null || { echo "the live forge-manifest.json lists an unexpected path"; return 1; }
             [ -s "$d.sums" ] || { echo "the live forge-manifest.json lists no static files"; return 1; }
-            if LC_ALL=C grep -Evq "^[0-9a-f]{64}  $seg(/$seg)*\$" "$d.sums"; then echo "the live forge-manifest.json lists an unexpected path"; return 1; fi
             mkdir -p "$d"
-            # Eight at a time; a file that fails to download fails the hash check below.
+            # Eight at a time, five minutes at most; a file that fails to download fails the hash check.
             while read -r _ path; do
-              printf 'url = "%s/_next/static/%s"\noutput = "%s/%s"\n' "$SITE_URL" "$path" "$d" "$path"
+              printf 'url = "%s/_next/static/%s"\noutput = "%s/%s"\n' "$site" "$path" "$d" "$path"
             done < "$d.sums" > "$d.curl"
-            curl -fsS --globoff --parallel --parallel-max 8 --max-time 120 --retry 2 --create-dirs -K "$d.curl" >/dev/null 2>&1 || true
+            timeout 300 curl -fsSL -A 'Mozilla/5.0' --globoff --parallel --parallel-max 8 --max-time 120 --retry 2 --create-dirs -K "$d.curl" >/dev/null 2>&1 || true
             (cd "$d" && sha256sum --quiet --strict -c "$d.sums" >/dev/null 2>&1) || { echo "a file the live site lists is missing or does not match its SHA-256"; return 1; }
             echo "$commit"
           }
