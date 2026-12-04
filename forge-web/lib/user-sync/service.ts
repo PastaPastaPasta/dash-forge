@@ -156,12 +156,21 @@ function stateCtx(ctx: SyncContext): StateContext {
   return { E: ctx.E, keyId: ctx.keyId, identityId: decodeIdentifier(ctx.identityId), network: ctx.networkKey }
 }
 
-async function readSlot(ctx: SyncContext, slot: string): Promise<{ stored: Stored<StateFields> | null; doc: LwwDoc | null }> {
-  const stored = await ctx.port.readState(ctx.identityId, slot)
+/** Read `slot`; with `after` (the copy a write that failed was planned on), wait for a newer one: a node a block behind still returns it, or none right after a create. */
+async function readSlot(ctx: SyncContext, slot: string, after?: Stored<StateFields> | null): Promise<{ stored: Stored<StateFields> | null; doc: LwwDoc | null }> {
+  const read = () => ctx.port.readState(ctx.identityId, slot)
+  let stored = after === undefined ? await read() : ((await readUntil(read, (r) => newerThan(r, after), ctx.sleep)) ?? after)
   if (stored === null) return { stored, doc: null }
   if (stored.fields.keyId !== ctx.keyId) {
-    const current = await assertCurrentSyncKey(ctx.port, ctx.identityId, ctx.keyId, ctx.E)
-    throw current ? new SyncKeyBehindError(stored.fields.keyId, ctx.keyId) : new SyncKeyChangedError(stored.fields.keyId, ctx.keyId)
+    const behind = stored.fields.keyId
+    if (!(await assertCurrentSyncKey(ctx.port, ctx.identityId, ctx.keyId, ctx.E))) throw new SyncKeyChangedError(behind, ctx.keyId)
+    // A node a block behind a move still returns the slot under the key it moved from.
+    const moved = behind < ctx.keyId ? await readUntil(read, (s) => s.fields.keyId === ctx.keyId, ctx.sleep) : null
+    if (moved === null) {
+      await assertCurrentSyncKey(ctx.port, ctx.identityId, ctx.keyId, ctx.E)
+      throw new SyncKeyBehindError(behind, ctx.keyId)
+    }
+    stored = moved
   }
   return { stored, doc: parseDoc(await openState(stateCtx(ctx), stored.fields), slot) }
 }
@@ -182,8 +191,9 @@ async function mergeSlot(
   p: { readonly local: Record<string, unknown>; readonly base: SlotBase | null; readonly options: PlanOptions; readonly tag: Tagger; readonly deletions?: Readonly<Record<string, number>>; readonly edits?: Readonly<Record<string, number>>; readonly uploadLocal?: boolean },
 ): Promise<SlotPlan> {
   const now = ctx.now ?? Date.now
+  let failed: Stored<StateFields> | null | undefined
   for (let attempt = 0; ; attempt++) {
-    const { stored, doc } = await readSlot(ctx, slot)
+    const { stored, doc } = await readSlot(ctx, slot, failed)
     const plan = planSlot({ slot, remote: doc, now: now(), ...p })
     if (!plan.upload) return plan
     // Never written by this build: a newer format's document is read only.
@@ -192,8 +202,9 @@ async function mergeSlot(
     try {
       await ctx.port.writeState(await sealState(stateCtx(ctx), slot, plan.next), stored)
     } catch (e) {
-      if (attempt === 0) continue
-      throw e
+      if (attempt > 0) throw e
+      failed = stored
+      continue
     }
     // Wait only while the read is the copy written over; a newer one that differs is another device's write.
     const back = await readUntil(async () => {
