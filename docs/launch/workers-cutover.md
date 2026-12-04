@@ -135,7 +135,7 @@ Repeat section 3 with these values:
 | Beacon count | 0 | 1, the build's own |
 | Where a deploy's live check runs | the `workers` job | the Pages `deploy` job ("Check the live site serves this build"); it polls forge.dashhq.org, so after the move it reads the Worker |
 
-Before mainnet, its `workers` deploy must also carry the previous builds' chunks: the build job's "Keep the previous builds' static chunks" step logs "kept build gen1's chunks". From 2026-11-20 until the `[slug]` fix in `pages.yml` (2026-12-04), every mainnet deploy dropped them ("not keeping build gen1's chunks: unexpected name"), on Pages too.
+Before mainnet, its `workers` deploy must also carry the previous builds' chunks: the build job's "Keep the previous builds' static chunks" step logs "kept the live build <sha>'s chunks". From 2026-11-20 until the `[slug]` fix in `pages.yml` (2026-12-04), every mainnet deploy dropped them ("not keeping build gen1's chunks: unexpected name"), on Pages too. Until the live-site fetch (2026-12-04), they were also dropped whenever GitHub had evicted the Actions cache since the last deploy.
 
 ## 5. Roll back to GitHub Pages (minutes)
 
