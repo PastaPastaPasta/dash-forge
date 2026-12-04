@@ -2,7 +2,8 @@
 
 /**
  * App header (`ux-dx-spec.md` §5.2): wordmark · network badge (every network except mainnet) ·
- * jump box (`owner/name`, `@name`, `#n` in a repo) · New ▾ (Repository, Mirror a GitHub repo) ·
+ * jump box (`owner/name`, `@name`, `#n` in a repo) · New ▾ (Repository, Mirror a GitHub repo, Organization where
+ * organizations are on) ·
  * notifications bell with the unread count · identity pill. Below `sm` the jump box moves to a
  * second row so the bar fits 360 px, and the header scrolls away with the page (as GitHub's
  * does) rather than pinning ~114 px of a phone's screen; from `sm` up it stays pinned. Below `lg`
@@ -19,6 +20,7 @@ import { useAuth } from '@/contexts/auth-context'
 import { signInRequestOutcome, useUiStore } from '@/hooks/use-ui-store'
 import { useUnreadCount } from '@/hooks/use-inbox'
 import { ORGS_ON, needsViewer, useOrgRecords, useOrgsStore, useWaitingCount } from '@/hooks/use-orgs'
+import { NEW_ORG_HREF } from '@/lib/org/gate'
 import { addressFromParams, repoHref } from '@/hooks/use-query-param'
 import { identityHref } from '@/lib/view/profile-links'
 import { SignInButton } from '@/components/sign-in-button'
@@ -576,7 +578,7 @@ const MENU_ITEM =
 /** A one-line menu or drawer row: its text centred in the finger-sized row. */
 const ITEM = cn(MENU_ITEM, 'items-center')
 
-function NewMenu(): JSX.Element | null {
+export function NewMenu(): JSX.Element | null {
   const { open, setOpen, ref, trigger } = usePopover()
   // No "New" on a network without Forge (spec §6.3: no New repo button in that state).
   if (ACTIVE_NETWORK.v2 === null) return null
@@ -610,6 +612,15 @@ function NewMenu(): JSX.Element | null {
               <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">Sync or copy from GitHub</span>
             </span>
           </Link>
+          {ORGS_ON ? (
+            <Link href={NEW_ORG_HREF} className={MENU_ITEM} onClick={() => setOpen(false)}>
+              <Users className="mt-0.5 h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
+              <span>
+                Organization
+                <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">Own repos together with other members</span>
+              </span>
+            </Link>
+          ) : null}
         </nav>
       ) : null}
     </div>

@@ -6,6 +6,12 @@ export function orgsEnabled(network: Network): boolean {
   return network !== 'mainnet'
 }
 
+/** The query that opens the Organizations page on its "New organization" step. */
+export const NEW_ORG_PARAM = 'new'
+
+/** Organizations, with the "New organization" step open (the header's New ▾ links here). */
+export const NEW_ORG_HREF = `/org/?${NEW_ORG_PARAM}=1`
+
 export function orgNetworkName(): string {
   return ACTIVE_NETWORK.key
 }

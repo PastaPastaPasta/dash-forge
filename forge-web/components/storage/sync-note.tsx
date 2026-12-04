@@ -9,7 +9,7 @@
  * A move that stopped part-way (a slot, share or grant still on an older key, or a key this browser
  * registered and doesn't hold yet): "Finish the move", the same sheet as a move (a turn-on's where this
  * browser holds no key), which carries on from where it stopped.
- * Linked to as `#sync` (an organization page that needs sync), it opens itself and comes into view;
+ * Linked to as `#sync` (Settings → Sync, or an organization page that needs sync), it opens itself and comes into view;
  * with `?next=` (a route of this site), once sync is on, its one next step is going back there.
  */
 
@@ -43,7 +43,11 @@ const ACTION = 'text-forge-700 underline hover:no-underline dark:text-forge-400 
 function useArrival(): { readonly open: boolean; readonly next: string | null } {
   const [arrival, setArrival] = useState<{ readonly open: boolean; readonly next: string | null }>({ open: false, next: null })
   useEffect(() => {
-    setArrival({ open: window.location.hash === `#${SYNC_ANCHOR}`, next: safeNext(new URLSearchParams(window.location.search).get('next')) })
+    const read = (): void => setArrival({ open: window.location.hash === `#${SYNC_ANCHOR}`, next: safeNext(new URLSearchParams(window.location.search).get('next')) })
+    read()
+    // The page stays mounted when only the hash changes (back, forward, or the hash typed in).
+    window.addEventListener('hashchange', read)
+    return () => window.removeEventListener('hashchange', read)
   }, [])
   return arrival
 }

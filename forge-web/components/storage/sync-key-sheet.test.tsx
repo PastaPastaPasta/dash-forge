@@ -24,6 +24,7 @@ vi.mock('@/lib/constants', async (orig) => {
 
 import { ADD_ACTION, ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ADDED, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURNED_ON, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE } from './sync-key-sheet'
 import { ADD_KEY_LINE, FIRST_KEY_LINE, SyncNote } from './sync-note'
+import { syncSettingsHref } from '@/lib/settings-links'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let host: HTMLDivElement
@@ -330,6 +331,24 @@ describe('arriving from an organization page (#sync, ?next=)', () => {
     expect(document.getElementById('sync')).not.toBeNull()
     expect(seen).toHaveBeenCalled()
     expect(byTestId('sync-back')).toBeNull()
+  })
+
+  it('Settings → Sync: a client-side navigation to /settings/storage/#sync opens the note, and so does #sync arriving on the mounted page', () => {
+    const seen = vi.fn()
+    Element.prototype.scrollIntoView = seen
+    window.history.pushState(null, '', '/settings/')
+    window.history.pushState(null, '', syncSettingsHref())
+    show({ kind: 'synced', syncedAt: 1 })
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(true)
+    expect(seen).toHaveBeenCalledTimes(1)
+
+    window.history.pushState(null, '', '/settings/storage/')
+    act(() => window.dispatchEvent(new HashChangeEvent('hashchange')))
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(false)
+    window.history.pushState(null, '', '/settings/storage/#sync')
+    act(() => window.dispatchEvent(new HashChangeEvent('hashchange')))
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(true)
+    expect(seen).toHaveBeenCalledTimes(2)
   })
 
   it('once sync is on, the one next step goes back to the invitation', () => {
