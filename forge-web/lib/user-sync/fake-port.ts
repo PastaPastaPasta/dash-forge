@@ -91,6 +91,27 @@ export function fakeReplaceKey(p: FakePlatform, identityId: string): (add: { rea
   }
 }
 
+/** `port`, where the `reads` reads of a slot after each write still return the copy the write replaced (a node a block behind). */
+export function lagging(port: UserSyncPort, reads: number): UserSyncPort {
+  const behind = new Map<string, { doc: Stored<StateFields> | null; left: number }>()
+  return {
+    ...port,
+    async writeState(fields, existing) {
+      const prior = existing === null ? null : await port.readState(existing.ownerId, fields.slot)
+      await port.writeState(fields, existing)
+      behind.set(fields.slot, { doc: prior, left: reads })
+    },
+    async readState(ownerId, slot) {
+      const b = behind.get(slot)
+      if (b !== undefined && b.left > 0) {
+        b.left--
+        return b.doc
+      }
+      return port.readState(ownerId, slot)
+    },
+  }
+}
+
 /** A `Storage` over a map, for `localStorage` in node. */
 export function memoryStorage(): Storage & { readonly map: Map<string, string> } {
   const map = new Map<string, string>()
