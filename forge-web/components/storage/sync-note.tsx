@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { ADD_ACTION, ADD_SYNC_KEY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, MOVED_LINE, MOVE_ACTION, SyncKeySheet, TURN_ON_ACTION, TURN_ON_TITLE, type SyncKeyMode } from '@/components/storage/sync-key-sheet'
 import { buttonClass } from '@/components/ui/button'
+import { useAuth } from '@/contexts/auth-context'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { SYNC_ANCHOR, backLabel, safeNext } from '@/lib/settings-links'
 import { keyStepOf, type UserSyncStatus } from '@/lib/user-sync/session'
@@ -25,8 +26,11 @@ import { formatDate } from '@/lib/view/format'
 
 export const ADD_KEY_LINE = "Your identity syncs its settings with a key this browser doesn't have yet."
 export const FIRST_KEY_LINE = "Your identity doesn't sync its settings yet. Turn it on with your recovery phrase, and they follow you to every device."
+export const UNLOCK_LINE = 'To share these settings with your other devices, unlock this browser.'
+export const SYNCING_LINE = 'Syncing your settings with your identity…'
+export const FOR_NOW_LINE = 'These settings stay on this device for now.'
 
-function noteText(status: UserSyncStatus, synced: boolean): string {
+function noteText(status: UserSyncStatus, synced: boolean, unlocked: boolean): string {
   if (synced) {
     const last = 'syncedAt' in status && status.syncedAt !== null ? ` Last synced ${formatDate(status.syncedAt)}.` : ''
     return `Your storage and display settings follow your identity to your other devices.${last}`
@@ -34,7 +38,13 @@ function noteText(status: UserSyncStatus, synced: boolean): string {
   if (status.kind === 'error') return `Your settings could not sync just now (${status.message}). They stay on this device and sync again later.`
   if (keyStepOf(status) === 'add') return ADD_KEY_LINE
   if (keyStepOf(status) === 'first') return FIRST_KEY_LINE
-  return 'To share these settings with your other devices, unlock this browser.'
+  if (status.kind === 'syncing') return SYNCING_LINE
+  return unlocked ? FOR_NOW_LINE : UNLOCK_LINE
+}
+
+function summaryText(status: UserSyncStatus, synced: boolean): string {
+  if (synced) return 'Synced with your identity'
+  return status.kind === 'syncing' ? 'Syncing with your identity' : 'On this device only'
 }
 
 const ACTION = 'text-forge-700 underline hover:no-underline dark:text-forge-400 coarse:py-2'
@@ -54,6 +64,7 @@ function useArrival(): { readonly open: boolean; readonly next: string | null } 
 
 export function SyncNote(): JSX.Element | null {
   const status = useUserSyncStatus()
+  const { unlockScope } = useAuth()
   const arrival = useArrival()
   const ref = useRef<HTMLDivElement>(null)
   const [sheet, setSheet] = useState<{ readonly mode: SyncKeyMode; readonly title: string; readonly why?: string; readonly finish?: boolean } | null>(null)
@@ -104,8 +115,8 @@ export function SyncNote(): JSX.Element | null {
   const step = keyStepOf(status)
   return wrap(
     <details open={arrival.open || undefined} className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
-      <summary className="cursor-pointer coarse:py-2">{synced ? 'Synced with your identity' : 'On this device only'}</summary>
-      <p className="max-w-2xl pt-1">{noteText(status, synced)}</p>
+      <summary className="cursor-pointer coarse:py-2">{summaryText(status, synced)}</summary>
+      <p className="max-w-2xl pt-1">{noteText(status, synced, unlockScope === 'full')}</p>
       {step === 'add' ? (
         <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
           {ADD_SYNC_KEY}
