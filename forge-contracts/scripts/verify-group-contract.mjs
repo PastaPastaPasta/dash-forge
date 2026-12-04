@@ -6,9 +6,11 @@
 //   node forge-contracts/scripts/verify-group-contract.mjs --network mainnet [--record org] [--contract <id>]
 //
 // --contract checks an id the record doesn't hold yet (before committing it). Exit 0 only when:
-// the contract is at version 1 and owned by the group's owner (the deployer the record pins); the
-// group has that owner and no admins; the contract is a whole-contract member of the group; and
-// its document schemas equal the committed JSON (contracts/org/forge-org.json) as registered.
+// the record's entry is `registered`, in the Forge group and owned by the deployer (what the clients
+// require; skipped with --contract); the contract is at version 1 and owned by the group's owner
+// (the deployer the record pins); the group has that owner and no admins; the contract is a
+// whole-contract member of the group; and its config and document schemas equal the committed JSON
+// (contracts/org/forge-org.json) as registered, with no tokens, groups, keywords or description.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -34,10 +36,24 @@ function parseArgs(argv) {
   return a;
 }
 
-/** The checks, given what the chain returned; a list of failures (empty = pass). */
-export function checkGroupContract({ record, groupId, pinnedOwner, contract, group, memberOf, committedSchemas }) {
+/** A config as registered: the chain spells out options the committed file leaves unset as null. */
+const setOptions = (config) => Object.fromEntries(Object.entries(config ?? {}).filter(([, v]) => v !== null));
+
+/**
+ * The checks, given what the chain returned; a list of failures (empty = pass). `record` is the
+ * deployment record's entry, or null when an id is checked before it is recorded (`--contract`).
+ * `needsStatus`: the clients read the record only once `registered` (forge-org; forge-user's
+ * clients ignore the status, and testnet's forge-user record predates it).
+ */
+export function checkGroupContract({ contractId, record, groupId, pinnedOwner, contract, group, memberOf, committed, needsStatus = true }) {
   const fail = [];
-  if (!contract) return [`${record.contractId} not found on chain`];
+  if (record !== null) {
+    if (record?.contractId !== contractId) fail.push(`the record holds ${record?.contractId ?? 'no id'}, not ${contractId}`);
+    if (needsStatus && record?.status !== 'registered') fail.push(`the record's status is ${record?.status ?? 'missing'}; clients read only \`registered\``);
+    if (record?.contractGroupId !== groupId) fail.push(`the record's group is ${record?.contractGroupId ?? 'missing'}, not ${groupId}; clients ignore it`);
+    if (record?.ownerId !== pinnedOwner) fail.push(`the record's owner is ${record?.ownerId ?? 'missing'}, not the deployer ${pinnedOwner}`);
+  }
+  if (!contract) return [...fail, `${contractId} not found on chain`];
   if (Number(contract.version) !== 1) fail.push(`version ${contract.version}, expected 1`);
   if (contract.owner !== pinnedOwner) fail.push(`owner ${contract.owner}, expected the deployer ${pinnedOwner}`);
   if (!group) fail.push(`group ${groupId} not found`);
@@ -46,7 +62,12 @@ export function checkGroupContract({ record, groupId, pinnedOwner, contract, gro
     if (!Array.isArray(group.adminIds) || group.adminIds.length > 0) fail.push(`group admins ${JSON.stringify(group.adminIds)}, expected none`);
   }
   if (!memberOf.includes(groupId)) fail.push(`not a whole-contract member of ${groupId} (member of ${JSON.stringify(memberOf)})`);
-  if (canonical(contract.documentSchemas) !== canonical(committedSchemas)) fail.push('document schemas differ from the committed JSON');
+  if (canonical(contract.documentSchemas) !== canonical(committed.documentSchemas)) fail.push('document schemas differ from the committed JSON');
+  if (canonical(setOptions(contract.config)) !== canonical(setOptions(committed.config))) fail.push('config differs from the committed JSON');
+  for (const [what, empty] of [['tokens', {}], ['groups', {}], ['keywords', []]]) {
+    if (canonical(contract[what] ?? empty) !== canonical(empty)) fail.push(`it has ${what} (${canonical(contract[what])}), the committed JSON none`);
+  }
+  if (contract.description) fail.push(`it has a description, the committed JSON none`);
   return fail;
 }
 
@@ -68,10 +89,13 @@ async function main() {
   await sdk.connect();
   const c = await sdk.contracts.fetch(contractId);
   const json = c?.toJSON();
-  const contract = c ? { version: c.version, owner: typeof c.ownerId === 'string' ? c.ownerId : c.ownerId.toBase58(), documentSchemas: json.documentSchemas } : null;
+  const contract = c
+    ? { version: c.version, owner: typeof c.ownerId === 'string' ? c.ownerId : c.ownerId.toBase58(), documentSchemas: json.documentSchemas, config: json.config, tokens: json.tokens, groups: json.groups, keywords: json.keywords, description: json.description }
+    : null;
   const group = await sdk.contractGroups.info(groupId);
   const memberOf = c ? (await sdk.contractGroups.forContract(contractId)).contract : [];
-  const fail = checkGroupContract({ record: { contractId }, groupId, pinnedOwner, contract, group, memberOf, committedSchemas: committed.documentSchemas });
+  const record = typeof args.contract === 'string' ? null : dep[key];
+  const fail = checkGroupContract({ contractId, record, groupId, pinnedOwner, contract, group, memberOf, committed, needsStatus: key === 'org' });
 
   console.log(`network          ${network}`);
   console.log(`contract         ${contractId} (${key}${dep[key]?.contractId === contractId ? `, record status ${dep[key].status}` : ', not in the record'})`);

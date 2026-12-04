@@ -1,6 +1,6 @@
 # Organizations: a repository owner that is an N-of-M multisig
 
-Status: design, 2026-11-24; revised 2026-11-28 (requests and roster on Platform, §10; follow-up decisions, §11); revised 2026-11-30 (organizations made and grown inside Forge, §12). Testnet only until the owner says go.
+Status: design, 2026-11-24; revised 2026-11-28 (requests and roster on Platform, §10; follow-up decisions, §11); revised 2026-11-30 (organizations made and grown inside Forge, §12). Testnet only until the owner says go; on mainnet the one-record switch is in [the runbook](../launch/orgs-mainnet-runbook.md).
 
 ## 1. What an organization is
 

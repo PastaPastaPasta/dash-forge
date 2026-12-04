@@ -30,7 +30,7 @@ Every step below was rehearsed on testnet on 2026-12-04, against a byte-for-byte
 | Expected id | `D9bBx9u6cCE7fgNuFaLWG44iMc2bzD67rAfGcy54fucM` at deployer nonce 10. This holds only if the deployer signs nothing else first. The dry run prints the real one. | [step R2](#2-register-pasta) |
 | Funding a new organization | Mainnet has no faucet. The web app shows the deposit address with a QR code, Copy, and "Open in a Dash wallet" with the amount filled in. `dg org create` prints the amount with its fiat value, a QR code and the address. The minimum is 0.02 DASH and 0.05 is suggested; the deposit becomes the organization's credits. | `components/org/grow.tsx` `OrgFunding`, `crates/dg/src/org/grow.rs` `show_deposit` |
 | multisig.dashhq.org on mainnet | Serves `?network=mainnet` with writes on, behind its own "Mainnet, real DASH" confirmations. Organizations made in Forge don't need it. Only groups made there, and the `#org=NofM` profile link format (`https://multisig.dashhq.org/?network=mainnet#org=1of1`), refer to it. | `curl -s 'https://multisig.dashhq.org/?network=mainnet'` |
-| CSP | No change needed. Organization reads and writes go to Platform (DAPI), which `connect-src https: wss:` already allows. The relay is used only by `dg org migrate` and `dg org connect`, which run outside the browser. | `forge-web/app/layout.tsx` |
+| CSP | No change needed on forge.dashhq.org. Organization reads and writes go to Platform (DAPI). The browser also reads the relay at multisig.dashhq.org, but only when someone connects a group made there (`lib/org/service.ts`, `pullRoom`). `connect-src https: wss:` allows both. A self-hosted mainnet site with a stricter CSP header must allow the relay origin once organizations are on ([hosting §5](../hosting.md)). | `forge-web/app/layout.tsx` |
 
 ## 2. Register (Pasta)
 
@@ -52,7 +52,7 @@ Expect: `forge-org: id <id>, nonce 10, group H5gXhGVabbSdDdZMesVXevfbvNU8CgSCcHd
 
 **R3. Register.** Run the same command without `--dry-run`. It takes about 10 seconds. It writes a `broadcasting` reservation into `forge-contracts/deployments/mainnet.json`, broadcasts and waits. It then re-reads the contract and rewrites the record as `status: registered`, with `costCredits` taken from the deployer's balance before and after.
 
-- **If it stops part way**, run the same command again. A recorded reservation keeps its nonce, so a rerun either confirms the contract that landed or registers it with the same id. It never registers twice.
+- **If it stops part way**, run the same command again. A recorded reservation keeps its nonce, so a rerun either confirms the contract that landed or registers it with the same id. It never registers twice. One case stops instead: if the reserved nonce is already used but the contract can't be read yet, it says "check it before registering again". Wait a minute and run step 3's check with `--contract <id>`; once that passes, rerun R3 to confirm the record.
 - **If it says `mainnet.json.lock` exists**, make sure no other run is going, then delete the lock (a killed run leaves it).
 
 **R4. Hand over.** Push the one-file change to a branch (for example `chore/mainnet-forge-org`), or send `forge-contracts/deployments/mainnet.json` to the agent. It holds no secrets.
@@ -67,12 +67,14 @@ node forge-contracts/scripts/verify-group-contract.mjs --network mainnet
 
 It must end with `PASS`, having checked that:
 
+- the record's `org` entry says `registered`, is in mainnet's group and is owned by the deployer (what the clients require);
+
 - the contract exists at version 1 and is owned by the deployer `CL4UTHLA…`;
 - the group `H5gXhGVa…` is owned by the deployer and has no admins;
 - forge-org is a whole-contract member of that group;
-- the on-chain document schemas equal `forge-contracts/contracts/org/forge-org.json`. The schemas' sha256 is `4a2b4840d81706fd0dd44fa2770e58670a6d67153c529699a0d94b1f188757bc`, the same as testnet's live forge-org and the rehearsal's.
+- the on-chain config and document schemas equal `forge-contracts/contracts/org/forge-org.json`. The schemas' sha256 is `4a2b4840d81706fd0dd44fa2770e58670a6d67153c529699a0d94b1f188757bc`, the same as testnet's live forge-org and the rehearsal's.
 
-To check an id before it is in the record, pass `--contract <id>`.
+To check an id before it is in the record, pass `--contract <id>`. That skips the record checks.
 
 ## 4. The switch: one record
 
@@ -95,11 +97,14 @@ The whole change is the top-level `org` record that R3 appends to `forge-contrac
 
 The clients read it only when `status` is `registered` and `contractGroupId` is mainnet's group (`forgeV2Ids` in `forge-web/lib/deployments.ts`, `parse_deployment` in `crates/forge-core/src/network.rs`). A `broadcasting` record, or one in another group, keeps organizations off.
 
-The tests don't depend on which state is committed. `org-mainnet.test.tsx` (off) and `org-mainnet-on.test.tsx` (on) build both states from the committed record. So do `mainnet_orgs_switch_on_the_forge_org_record_alone` (forge-core) and `crates/dg/tests/org_gate.rs`. The rehearsal ran the full web, forge-core, dg and git-remote-dash suites with an `org` record added to `mainnet.json`, and all of them passed ([§8](#8-testnet-rehearsal)).
+The tests don't depend on which state is committed. `org-mainnet.test.tsx` (off) and `org-mainnet-on.test.tsx` (on) build both states from the committed record. So do `requests.test.ts`, `group-trust.test.ts` and `mainnet_orgs_switch_on_the_forge_org_record_alone` (forge-core). `crates/dg/tests/org_gate.rs` checks whichever state is committed. The rehearsal ran the full web, forge-core, dg and git-remote-dash suites with an `org` record added to `mainnet.json`, and all of them passed ([§8](#8-testnet-rehearsal)).
 
 The same PR may also update the copy that says "testnet today" (copy only, no code):
 
 - `docs/guides/organizations.md` (the gate paragraph);
+- `docs/guides/collaborating.md` (Organizations) and `docs/guides/moving-from-github.md` (the organizations row);
+- `docs/design/organizations.md` (the status line);
+- `docs/hosting.md` (§5, the relay and CSP);
 - `docs/errors.md` (E205);
 - `docs/contracts/forge-v2.md` (the forge-org row and paragraph);
 - `docs/deploying-to-a-network.md` (status);

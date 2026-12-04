@@ -278,8 +278,9 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
 }
 
 /// Organizations are off where forge-org isn't registered: one sentence, before anything else.
+/// A network with no Forge deployment says so first (E702), not "not available yet".
 pub fn require_enabled(ctx: &Ctx) -> Result<()> {
-    if core_org::enabled(ctx.target.v2.as_ref()) {
+    if core_org::enabled(Some(ctx.target.require_v2()?)) {
         Ok(())
     } else {
         Err(UserError::new(codes::UNSUPPORTED, core_org::not_available(ctx.network())).into())

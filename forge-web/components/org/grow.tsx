@@ -258,7 +258,7 @@ export function OrgFunding({ address, faucet, received = 0 }: { address: string;
       <details className={NOTE} open={!faucet}>
         <summary className="cursor-pointer">Fund it from another wallet</summary>
         <div className="mt-2" data-testid="org-deposit-address">
-          <PaymentAddress address={address} amountDash={received > 0 ? Math.max(ORG_DEPOSIT_DUFFS - received, 0) / 1e8 : ORG_DEPOSIT_DASH} label="Organization deposit address" />
+          <PaymentAddress address={address} amountDash={Math.max(Math.round(ORG_DEPOSIT_DASH * 1e8) - received, ORG_DEPOSIT_DUFFS - received, 0) / 1e8} label="Organization deposit address" />
         </div>
         <p>The deposit becomes the organization&apos;s credits.</p>
       </details>
