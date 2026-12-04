@@ -157,7 +157,8 @@ fn clear_journal(network: &str) {
     }
 }
 
-/// The deposit request: amount, QR, address, and on testnet the faucet that fills it in.
+/// The deposit request: amount (with its fiat value on mainnet), QR, address, and on testnet the
+/// faucet that fills it in.
 fn show_deposit(ctx: &Ctx, address: &str, duffs: u64) {
     if ctx.json {
         eprintln!(
@@ -168,7 +169,10 @@ fn show_deposit(ctx: &Ctx, address: &str, duffs: u64) {
     }
     let dash = crate::auth::new::duffs_to_dash(duffs);
     eprintln!();
-    eprintln!("Fund the organization: send {dash} DASH to this address from any Dash wallet.");
+    eprintln!(
+        "Fund the organization: send {dash} DASH{} to this address from any Dash wallet.",
+        crate::fmt::balance_note(dash, ctx.network())
+    );
     eprintln!("{}", crate::auth::new::qr(address, duffs));
     eprintln!("  {address}");
     if matches!(ctx.network(), forge_core::network::Network::Testnet) {

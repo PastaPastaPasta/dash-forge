@@ -80,11 +80,11 @@ Revised 2026-11-28 (owner: "it should live on platform"). Requests, signature sh
 
 The relay at multisig.dashhq.org keeps only the key ceremony that created the organization's identity. Once the organization has published its roster (§10.5), members sign from Platform alone.
 
-Testnet gets `forge-org` first. Mainnet gets it only on the owner's go; until then the mainnet gate (§7) keeps every organization feature off there.
+Testnet gets `forge-org` first. Mainnet gets it only on the owner's go; until then the gate (§7), which follows the deployment record, keeps every organization feature off there.
 
 ## 7. Gating
 
-Organizations are on for every network except mainnet (`orgsEnabled(network)` in forge-web, `org::enabled` in `dg`). On mainnet the pages, commands and badge are absent and an organization-owned repository reads as any other repository.
+Organizations are on exactly where the build's deployment record (`forge-contracts/deployments/<network>.json`) holds a registered forge-org in Forge's group: `ForgeIds.org` in forge-web (`orgsEnabled(config)`), `ForgeIds::org` in `dg` (`org::enabled`). That record is the only switch; there is no per-network rule. Where it is absent (mainnet until the owner's go, a devnet without forge-org) the pages, commands and badge are absent and an organization-owned repository reads as any other repository. Turning mainnet on is the one-record change in [the runbook](../launch/orgs-mainnet-runbook.md).
 
 ## 8. Implementation outline
 

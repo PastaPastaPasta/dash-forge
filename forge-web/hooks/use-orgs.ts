@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 import { create } from 'zustand'
 
 import { useAuth } from '@/contexts/auth-context'
-import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
+import { ACTIVE_NETWORK, DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { orgNetworkName, orgsEnabled } from '@/lib/org/gate'
 import { waitingForViewer } from '@/lib/org/requests'
 import { loadOrg, membershipRecords, orgPortFor, type OrgView } from '@/lib/org/service'
@@ -35,7 +35,7 @@ export const useOrgsStore = create<OrgsState>(() => ({ views: {}, errors: {}, po
 export const RECORDING_POLL_MS = 5_000
 const NO_NOTES: readonly FinishedNote[] = []
 
-export const ORGS_ON = orgsEnabled(DEFAULT_NETWORK)
+export const ORGS_ON = orgsEnabled(ACTIVE_NETWORK)
 const NETWORK = orgNetworkName()
 const NONE: readonly OrgRecord[] = []
 

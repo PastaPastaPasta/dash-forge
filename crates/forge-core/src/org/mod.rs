@@ -79,13 +79,18 @@ pub fn one_line(text: &str) -> String {
         .collect()
 }
 
-/// Whether organizations are available on `network`: everywhere but mainnet, for now.
-pub fn enabled(network: &Network) -> bool {
-    !matches!(network, Network::Mainnet)
+/// Whether organizations are on: exactly where the embedded deployment record holds a registered
+/// forge-org in Forge's group ([`ForgeIds::org`]). That record is the only switch: adding it turns
+/// every `dg org` command and `--owner` routing on, and without it none of them run (parity with
+/// forge-web `orgsEnabled`).
+pub fn enabled(forge: Option<&crate::network::ForgeIds>) -> bool {
+    forge.is_some_and(|f| f.org.is_some())
 }
 
-/// The sentence every organization command answers with on mainnet.
-pub const NOT_ON_MAINNET: &str = "Organizations are not available on mainnet yet.";
+/// The sentence every organization command answers with where organizations are off.
+pub fn not_available(network: &Network) -> String {
+    format!("Organizations are not available on {} yet.", network.key())
+}
 
 /// A member of a connected organization, as remembered locally.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

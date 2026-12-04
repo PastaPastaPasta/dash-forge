@@ -2,7 +2,7 @@
 
 An organization is a repository owner held by several people: any *N* of its *M* members sign together, and no one holds the whole key. Forge uses the groups made in [multisig.dashhq.org](https://multisig.dashhq.org). How it works, and why, is in the [organizations design](../design/organizations.md).
 
-Organizations are on testnet and devnets. On mainnet the pages, menu entry and badge are absent, and `dg org …` and `dg repo create --owner` stop with "Organizations are not available on mainnet yet." ([E205](../errors.md#e205)). A team on mainnet can share an [organization identity](collaborating.md#organizations) instead.
+Organizations work on every network where Forge's forge-org contract is registered: testnet today. Mainnet gets it only on the owner's go ([runbook](../launch/orgs-mainnet-runbook.md)). Until then, on mainnet the pages, menu entry and badge are absent, and `dg org …` and `dg repo create --owner` stop with "Organizations are not available on mainnet yet." ([E205](../errors.md#e205)). A team there can share an [organization identity](collaborating.md#organizations) instead. On mainnet a new organization's deposit is real DASH: there is no faucet, so send it from any Dash wallet (the web app shows a QR code with the amount; `dg org create` prints one).
 
 ## Make an organization
 

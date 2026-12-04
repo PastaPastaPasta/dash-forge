@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { declaredOrgLink, orgsEnabled, parseDeclaredOrg } from './gate'
+import { DEPLOYMENTS, type DeploymentFile, type GroupContractRecord } from '../deployments'
+import { resolveNetworks } from '../constants'
+import { declaredOrgLink, orgsEnabled, orgsOffMessage, parseDeclaredOrg } from './gate'
 import { parseInvite, roomOnNetwork } from './invite'
 import { MALFORMED, RECORDING_MS, cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, refusalReasons, refusedText, requestStatus, sentPending, stillRecording, waitingForViewer, type ProposalFacts } from './requests'
 import type { Proposal, RoomState } from './state'
@@ -190,10 +192,24 @@ describe('own request still recording', () => {
 })
 
 describe('gating and links', () => {
-  it('organizations are off on mainnet only', () => {
-    expect(orgsEnabled('mainnet')).toBe(false)
-    expect(orgsEnabled('testnet')).toBe(true)
-    expect(orgsEnabled('devnet')).toBe(true)
+  it('organizations follow the deployment record: a registered forge-org in the group is the only switch', () => {
+    const { org: _org, ...without } = DEPLOYMENTS.mainnet as DeploymentFile
+    const group = without.v2?.contractGroupId ?? null
+    const org = (r: Partial<GroupContractRecord>): DeploymentFile => ({ ...without, org: { contractId: 'OrgC', ownerId: without.v2?.forgeCore?.ownerId ?? null, contractGroupId: group, status: 'registered', ...r } })
+    const mainnet = (file: DeploymentFile) => resolveNetworks({ network: 'mainnet' }, { ...DEPLOYMENTS, mainnet: file }).networks.mainnet
+    expect(orgsEnabled(mainnet(without))).toBe(false)
+    expect(orgsOffMessage(mainnet(without))).toBe('Organizations are not available on mainnet yet.')
+    expect(orgsEnabled(mainnet(org({})))).toBe(true)
+    expect(mainnet(org({})).v2?.org).toBe('OrgC')
+    expect(orgsEnabled(mainnet(org({ status: 'broadcasting' })))).toBe(false)
+    expect(orgsEnabled(mainnet(org({ contractGroupId: 'OtherGroup' })))).toBe(false)
+    expect(orgsEnabled(mainnet(org({ contractId: '' })))).toBe(false)
+    // Nothing else in the record moves: the four contracts, the group and forge-user read the same.
+    const { org: _o, ...rest } = mainnet(org({})).v2!
+    expect(rest).toEqual(mainnet(without).v2)
+    expect(orgsEnabled(resolveNetworks({ network: 'testnet' }, DEPLOYMENTS).networks.testnet)).toBe(true)
+    expect(orgsEnabled({ v2: null })).toBe(false)
+    expect(orgsOffMessage({ network: 'devnet', devnetName: 'sakura', key: 'devnet-sakura' })).toBe('Organizations are not available on devnet sakura yet.')
   })
 
   it('reads a declared organization from its profile link', () => {
