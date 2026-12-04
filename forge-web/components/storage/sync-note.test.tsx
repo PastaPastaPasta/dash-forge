@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+/**
+ * The sync line right after "Turn on sync" in an unlocked tab: once the key is stored the first
+ * sync runs (`syncing` with no earlier sync, then `synced`, the last step through the real session
+ * store), and the line never asks for an unlock on the way. An unlocked tab whose sync key is not
+ * read yet doesn't either; a tab that holds the signing key alone, or none, still does.
+ */
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { SyncOutcome } from '@/lib/user-sync/service'
+
+const auth = vi.hoisted(() => ({ unlockScope: 'full' as 'full' | 'signing' | null }))
+const ID = vi.hoisted(() => 'Owner11111111111111111111111111111111111111')
+vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: ID, signer: {}, origin: null, unlockScope: auth.unlockScope, controller: {} }) }))
+vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: vi.fn(), addSyncKeyWithPhrase: vi.fn(), turnOnSyncWithPhrase: vi.fn() }))
+
+import { FOR_NOW_LINE, SYNCING_LINE, SyncNote, UNLOCK_LINE } from './sync-note'
+import { requestUserSync, setSyncSubject, type UserSyncStatus } from '@/lib/user-sync/session'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  auth.unlockScope = 'full'
+  act(() => setSyncSubject(null, { kind: 'off' }))
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const note = (): string => document.querySelector('[data-testid="sync-note"]')?.textContent ?? ''
+
+function show(status: UserSyncStatus): void {
+  act(() => setSyncSubject(ID, status))
+  act(() => root.render(<SyncNote />))
+}
+
+function deferred(): { readonly promise: Promise<SyncOutcome | null>; readonly resolve: (o: SyncOutcome) => void } {
+  let resolve!: (o: SyncOutcome) => void
+  const promise = new Promise<SyncOutcome | null>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+describe('the sync line after turning sync on', () => {
+  it('an unlocked tab: syncing, then synced, never "unlock"', async () => {
+    const seen: string[] = []
+    act(() => setSyncSubject(ID, { kind: 'local', syncedAt: null, firstKey: true }))
+    act(() => root.render(<SyncNote />))
+    // The turn-on stored the key: the driver starts the first sync, with no earlier sync to show.
+    act(() => setSyncSubject(ID, { kind: 'syncing', syncedAt: null }))
+    const first = deferred()
+    let run!: Promise<void>
+    act(() => {
+      run = requestUserSync(ID, () => first.promise)
+    })
+    seen.push(note())
+    expect(note()).toContain('Syncing with your identity')
+    expect(note()).toContain(SYNCING_LINE)
+    await act(async () => {
+      first.resolve({ syncedAt: 1_700_000_000_000 } as SyncOutcome)
+      await run
+    })
+    seen.push(note())
+    expect(note()).toContain('Synced with your identity')
+    for (const line of seen) expect(line).not.toMatch(/unlock/i)
+  })
+
+  it('an unlocked tab whose sync key is not read yet says nothing about unlocking', () => {
+    show({ kind: 'local', syncedAt: null })
+    expect(note()).toBe(`On this device only${FOR_NOW_LINE}`)
+  })
+
+  it.each(['signing', null] as const)('a tab unlocked %s still says to unlock it', (scope) => {
+    auth.unlockScope = scope
+    show({ kind: 'local', syncedAt: null })
+    expect(note()).toBe(`On this device only${UNLOCK_LINE}`)
+  })
+
+  it('a first sync that failed still says so', () => {
+    show({ kind: 'error', syncedAt: null, message: 'node unreachable' })
+    expect(note()).toContain('could not sync just now (node unreachable)')
+    expect(note()).not.toMatch(/unlock|Syncing/)
+  })
+})
