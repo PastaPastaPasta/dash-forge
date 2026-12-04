@@ -135,6 +135,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: survivability
+          # Save from master only: PR caches fill the repository's 10 GB (see rust.yml).
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Build the drill
         run: cargo test --locked -p forge-core --lib --no-run

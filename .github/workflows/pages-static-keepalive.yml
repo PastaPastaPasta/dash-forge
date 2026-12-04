@@ -3,7 +3,8 @@ name: Keep the Pages static-chunk cache alive
 # pages.yml keeps the previous builds' _next/static chunks in the Actions cache so tabs opened
 # before a deploy keep working (deploy skew). GitHub evicts a cache nobody reads for 7 days;
 # this downloads it twice a week (a real restore, which counts as a read), so a quiet week
-# cannot drop it.
+# cannot drop it. (The previous build's chunks also come from the live site itself; the cache adds
+# the build before that.)
 # Restore only: it never writes the cache.
 
 on:

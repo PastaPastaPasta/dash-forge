@@ -209,9 +209,12 @@ jobs:
       # Deploy skew: a tab opened before this deploy still runs the previous build and lazily
       # loads that build's chunks (the Platform SDK, the sign-in flows). Those files must stay
       # up or the tab breaks mid-session. So the chunks of the last two builds are merged into
-      # this artifact (hashed names: nothing is overwritten), kept between runs in the Actions
-      # cache (master-scoped; pages-static-keepalive.yml restores it weekly so a quiet week
-      # does not let GitHub evict it). Bounded: a generation is skipped when the merged site
+      # this artifact (hashed names: nothing is overwritten). The previous build's come from the
+      # live site itself (SITE_URL's forge-manifest.json, each file checked against its SHA-256),
+      # since GitHub can evict an Actions cache within hours once other caches fill the
+      # repository's 10 GB. The Actions cache (master-scoped; pages-static-keepalive.yml restores
+      # it weekly) adds the build before that, and stands in when the live site cannot be read:
+      # that never fails the deploy. Bounded: a generation is skipped when the merged site
       # would pass MAX_SITE_MB (Pages publishes at most 1 GB). A tab on an older build still does
       # one full page load on its next navigation (Next compares build ids), which keeps the
       # signed-in session.
@@ -224,6 +227,7 @@ jobs:
       - name: Keep the previous builds' static chunks
         env:
           MAX_SITE_MB: 700
+          SITE_URL: ${{ vars.PAGES_SITE_URL || 'https://forge.dashhq.org' }}
         run: |
           set -euo pipefail
           own="$(mktemp -d)"
@@ -259,35 +263,74 @@ jobs:
             echo "::error::this build's static chunks would not be kept by the next deploy: $why"
             exit 1
           fi
+          # The live site's build: the files its forge-manifest.json lists under _next/static/,
+          # each checked against the manifest's SHA-256. Prints why on failure (stdout); any
+          # failure only means the cache's copies are used instead.
+          seg='([A-Za-z0-9_@~-][A-Za-z0-9._@~-]*|\[\[?(\.\.\.)?[A-Za-z0-9_-]+\]\]?)'
+          fetch_live() {
+            local d="$1" m="$1.manifest.json" site="${SITE_URL%/}" commit
+            curl -fsSL -A 'Mozilla/5.0' --globoff --max-time 30 --retry 2 "$site/forge-manifest.json" -o "$m" || { echo "could not read $site/forge-manifest.json"; return 1; }
+            commit="$(jq -r '.commit // empty' "$m" 2>/dev/null)" || { echo "the live forge-manifest.json is not JSON"; return 1; }
+            [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "the live forge-manifest.json names no commit"; return 1; }
+            # The same build (a re-run): nothing to add. The same commit built with other
+            # variables (pausing the site) is another build, so it is kept.
+            if [ "$(jq -S -c .files "$m")" = "$(jq -S -c .files out/forge-manifest.json)" ]; then echo "the live site already serves this build"; return 1; fi
+            # Paths are checked inside jq, so no byte (a NUL) the shell would drop reaches it.
+            jq -r --arg re "\\A$seg(/$seg)*\\z" '.files | to_entries[] | select(.key | startswith("_next/static/")) | (.key | ltrimstr("_next/static/")) as $p | if ($p | test($re)) and (.value | test("\\A[0-9a-f]{64}\\z")) then "\(.value)  \($p)" else error("unexpected entry") end' "$m" > "$d.sums" 2>/dev/null || { echo "the live forge-manifest.json lists an unexpected path"; return 1; }
+            [ -s "$d.sums" ] || { echo "the live forge-manifest.json lists no static files"; return 1; }
+            mkdir -p "$d"
+            # Eight at a time, five minutes at most; a file that fails to download fails the hash check.
+            while read -r _ path; do
+              printf 'url = "%s/_next/static/%s"\noutput = "%s/%s"\n' "$site" "$path" "$d" "$path"
+            done < "$d.sums" > "$d.curl"
+            timeout 300 curl -fsSL -A 'Mozilla/5.0' --globoff --parallel --parallel-max 8 --max-time 120 --retry 2 --create-dirs -K "$d.curl" >/dev/null 2>&1 || true
+            (cd "$d" && sha256sum --quiet --strict -c "$d.sums" >/dev/null 2>&1) || { echo "a file the live site lists is missing or does not match its SHA-256"; return 1; }
+            echo "$commit"
+          }
+          live=""
+          live_dir="$(mktemp -d)"
+          if why="$(fetch_live "$live_dir/static")"; then
+            live="$live_dir/static"
+            live_commit="$why"
+          else
+            echo "::warning::not keeping the live build's chunks: $why (the cached builds' are kept instead)"
+          fi
           # Nothing restored from the cache may be a symlink, anywhere.
           if [ -e .pages-static ] && { [ -L .pages-static ] || [ -n "$(find .pages-static/ -type l -print -quit)" ]; }; then
             echo "::warning::the cached static chunks hold a symlink; not keeping any"
             rm -rf .pages-static
           fi
-          for gen in 1 2; do
-            src=".pages-static/gen$gen"
-            [ -e "$src" ] || continue
+          for gen in live 1 2; do
+            if [ "$gen" = live ]; then src="$live"; label="the live build ${live_commit:-}"; else src=".pages-static/gen$gen"; label="build gen$gen"; fi
+            [ -n "$src" ] && [ -e "$src" ] || continue
             if ! why="$(valid_gen "$src")"; then
-              echo "::warning::not keeping build gen$gen's chunks: $why"
+              echo "::warning::not keeping $label's chunks: $why"
               rm -rf "$src"
+              [ "$gen" != live ] || live=""
               continue
             fi
             site_mb=$(du -sm out | cut -f1)
             gen_mb=$(du -sm "$src" | cut -f1)
             if [ $((site_mb + gen_mb)) -gt "$MAX_SITE_MB" ]; then
-              echo "::warning::not keeping build gen$gen's chunks: ${site_mb} MB + ${gen_mb} MB passes ${MAX_SITE_MB} MB"
+              echo "::warning::not keeping $label's chunks: ${site_mb} MB + ${gen_mb} MB passes ${MAX_SITE_MB} MB"
               continue
             fi
             cp -R "$src/." out/_next/static/
-            echo "kept build gen$gen's chunks (${gen_mb} MB)"
+            echo "kept $label's chunks (${gen_mb} MB)"
           done
           # Hashed names never collide with different content; re-copy this build's own files
           # last anyway, so nothing of it is ever replaced by an older copy.
           cp -R "$own/." out/_next/static/
-          # Next run: this build becomes gen1, the previous one gen2 (older ones drop out).
-          rm -rf .pages-static/gen2
-          if [ -d .pages-static/gen1 ]; then mv .pages-static/gen1 .pages-static/gen2; fi
+          # Next run: this build becomes gen1, the previous one (the live site's, else the
+          # cache's gen1) gen2; older ones drop out.
           mkdir -p .pages-static
+          rm -rf .pages-static/gen2
+          if [ -n "$live" ]; then
+            rm -rf .pages-static/gen1
+            mv "$live" .pages-static/gen2
+          elif [ -d .pages-static/gen1 ]; then
+            mv .pages-static/gen1 .pages-static/gen2
+          fi
           mv "$own" .pages-static/gen1
           du -sh out .pages-static
       - name: Save this build's static chunks
