@@ -22,7 +22,7 @@ use forge_core::user_sync::org::Pointer;
 use forge_core::user_sync::platform::PlatformUserStore;
 use forge_core::user_sync::UserSync;
 
-use super::{line, org_contract, pick, remember, unlock, Member, PhraseArgs};
+use super::{cost, line, org_contract, pick, remember, unlock, Member, PhraseArgs};
 use crate::context::Ctx;
 
 /// How long a command waits for the other members before it pauses.
@@ -36,13 +36,15 @@ enum Source {
     Synced,
     /// Typed (`--phrase-file`, DG_ORG_PHRASE or a prompt).
     Typed,
+    /// New, for the synced slot, which [`keep_fresh`] writes once the member agreed to spend.
+    Fresh(Secret),
 }
 
 /// The member phrase: the synced slot's when there is one, else a typed phrase (kept in the slot
-/// when sync is on and it holds none), else, when `create`, a new one kept in the slot.
+/// when sync is on and it holds none), else, when `create`, a new one for the slot
+/// ([`Source::Fresh`], written by [`keep_fresh`]).
 async fn member_phrase(
     ctx: &Ctx,
-    member: &Member,
     client: &PlatformClient,
     args: &PhraseArgs,
     create: bool,
@@ -57,15 +59,10 @@ async fn member_phrase(
             return Ok((seed, keys, Source::Synced));
         }
         if create && !typed {
-            let writer = crate::sync::Writer::new(client, &member.bridge, &member.identity);
-            let p = writer
-                .with_store(&contract, async |store| {
-                    Ok(UserSync::new(&key, store).org_phrase_or_create().await?.0)
-                })
-                .await?;
+            let p = forge_core::user_sync::org::new_phrase()?;
             let seed = Seed::from_phrase(p.expose(), "")?;
             let keys = MemberKeys::derive(&seed);
-            return Ok((seed, keys, Source::Synced));
+            return Ok((seed, keys, Source::Fresh(p)));
         }
     }
     if typed || ctx.stdin_tty && !create {
@@ -73,6 +70,32 @@ async fn member_phrase(
         return Ok((seed, keys, Source::Typed));
     }
     Err(no_key_home().into())
+}
+
+/// Keep a [`Source::Fresh`] phrase in the synced slot (a write, so only after the member agreed
+/// to spend). Returns the keys of the phrase the slot holds instead, when a concurrent writer kept
+/// another first.
+async fn keep_fresh(
+    ctx: &Ctx,
+    member: &Member,
+    client: &PlatformClient,
+    fresh: &Secret,
+) -> Result<Option<(Seed, MemberKeys)>> {
+    let crate::sync::SyncState::On { key, contract } = crate::sync::state(ctx) else {
+        return Ok(None);
+    };
+    let writer = crate::sync::Writer::new(client, &member.bridge, &member.identity);
+    let kept = writer
+        .with_store(&contract, async |store| {
+            Ok(UserSync::new(&key, store).keep_org_phrase(fresh).await?.0)
+        })
+        .await?;
+    if kept.expose() == fresh.expose() {
+        return Ok(None);
+    }
+    let seed = Seed::from_phrase(kept.expose(), "")?;
+    let keys = MemberKeys::derive(&seed);
+    Ok(Some((seed, keys)))
 }
 
 /// Sync is off and no phrase was typed: the organization key has nowhere to live.
@@ -206,10 +229,24 @@ pub async fn create(ctx: &Ctx, name: &str, amount: f64, phrase: &PhraseArgs) -> 
         },
     };
     let contract = org_contract(ctx)?;
+    let deposit = match j.lock_txid {
+        Some(_) => None,
+        None => Some(crate::auth::new::deposit_duffs(amount)?),
+    };
+    cost::confirm(
+        ctx,
+        &cost::Quote::create(deposit),
+        &format!("Create {}?", line(label)),
+    )?;
     let client = ctx.connect().await?;
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
-    let (seed, keys, source) = member_phrase(ctx, &member, &client, phrase, true).await?;
+    let (mut seed, mut keys, source) = member_phrase(ctx, &client, phrase, true).await?;
+    if let Source::Fresh(fresh) = &source {
+        if let Some(kept) = keep_fresh(ctx, &member, &client, fresh).await? {
+            (seed, keys) = kept;
+        }
+    }
     let me = member.identity.id();
     let forge = ctx.target.require_v2()?.clone();
     let actor = Actor {
@@ -440,6 +477,8 @@ struct Session {
     member: Member,
     seed: Seed,
     keys: MemberKeys,
+    /// A new member phrase not kept yet ([`Session::keep_phrase`]).
+    fresh: Option<Secret>,
     record: Option<OrgRecord>,
     org_id: String,
     room: String,
@@ -461,12 +500,17 @@ async fn open(ctx: &Ctx, which: &str, phrase: &PhraseArgs, create_phrase: bool) 
         }
         None => return Err(super::not_connected(which)),
     };
-    let (seed, keys, _) = member_phrase(ctx, &member, &client, phrase, create_phrase).await?;
+    let (seed, keys, source) = member_phrase(ctx, &client, phrase, create_phrase).await?;
+    let fresh = match source {
+        Source::Fresh(p) => Some(p),
+        Source::Synced | Source::Typed => None,
+    };
     Ok(Session {
         client,
         member,
         seed,
         keys,
+        fresh,
         record,
         org_id,
         room,
@@ -476,6 +520,17 @@ async fn open(ctx: &Ctx, which: &str, phrase: &PhraseArgs, create_phrase: bool) 
 }
 
 impl Session {
+    /// Keep a new member phrase in the synced slot, once the member agreed to spend.
+    async fn keep_phrase(&mut self, ctx: &Ctx) -> Result<()> {
+        if let Some(fresh) = self.fresh.take() {
+            if let Some((seed, keys)) = keep_fresh(ctx, &self.member, &self.client, &fresh).await? {
+                self.seed = seed;
+                self.keys = keys;
+            }
+        }
+        Ok(())
+    }
+
     async fn log(&self, ctx: &Ctx) -> Result<OrgLog> {
         let relay = match (&self.record, crate::config::config_dir().ok()) {
             (Some(r), Some(dir)) => super::load_ceremony_in(&dir, r),
@@ -510,6 +565,7 @@ async fn consent(
     s: &Session,
     log: &OrgLog,
     ch: &core_org::grow::Change,
+    quote: &cost::Quote,
 ) -> Result<bool> {
     let me = s.member.identity.id();
     let named = ch.body.members.contains(&me);
@@ -562,8 +618,27 @@ async fn consent(
     } else {
         format!("Approve this change to {t} of {n}?")
     };
+    cost::show(ctx, quote);
     ctx.confirm_or_cancel(&question)?;
     Ok(true)
+}
+
+/// Say what taking part in change `ch` costs, then ask for consent when it is due ([`consent`]),
+/// and on mainnet ask before going on when it was not.
+async fn agree(ctx: &Ctx, s: &Session, log: &OrgLog, ch: &core_org::grow::Change) -> Result<bool> {
+    let quote = cost::Quote::change(ch.body.members.len());
+    let yes = consent(ctx, s, log, ch, &quote).await?;
+    if !yes {
+        cost::confirm(
+            ctx,
+            &quote,
+            &format!(
+                "Go on with the change of {}'s signers?",
+                line(&ch.body.label)
+            ),
+        )?;
+    }
+    Ok(yes)
 }
 
 async fn drive(
@@ -734,6 +809,15 @@ pub async fn change(
         )));
     }
     let facts = log.identity_facts(&s.client).await?;
+    cost::confirm(
+        ctx,
+        &cost::Quote::change(members.len()),
+        &format!(
+            "Change {}'s signers to {t} of {}?",
+            line(&s.label),
+            members.len()
+        ),
+    )?;
     let engine = s.member.engine(&s.client)?;
     let forge = ctx.target.require_v2()?.clone();
     let me = s.member.identity.id();
@@ -790,7 +874,8 @@ pub async fn join(ctx: &Ctx, which: &str, change: Option<&str>, phrase: &PhraseA
     }
     let mut s = s;
     s.label.clone_from(&ch.body.label);
-    let yes = consent(ctx, &s, &log, &ch).await?;
+    let yes = agree(ctx, &s, &log, &ch).await?;
+    s.keep_phrase(ctx).await?;
     let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await
 }
@@ -828,7 +913,7 @@ pub async fn resume(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     if s.record.is_none() {
         s.label.clone_from(&ch.body.label);
     }
-    let yes = consent(ctx, &s, &log, &ch).await?;
+    let yes = agree(ctx, &s, &log, &ch).await?;
     let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await
 }
@@ -873,7 +958,7 @@ pub async fn sign_key_change(
     else {
         return Ok(false);
     };
-    let yes = consent(ctx, &s, &log, &ch).await?;
+    let yes = agree(ctx, &s, &log, &ch).await?;
     let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await?;
     Ok(true)

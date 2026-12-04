@@ -40,6 +40,7 @@ pub struct PhraseArgs {
     pub passphrase_file: Option<PathBuf>,
 }
 
+mod cost;
 mod grow;
 
 /// `dg org key …`.
@@ -203,6 +204,9 @@ pub enum OrgCommand {
 
 pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
     require_enabled(ctx)?;
+    if let Some(what) = cmd.spends() {
+        cost::require_confirmable(ctx, &format!("`dg org {what}`"))?;
+    }
     match cmd {
         OrgCommand::Create {
             name,
@@ -274,6 +278,31 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
         OrgCommand::Publish { org, phrase } => publish(ctx, org, phrase).await,
         OrgCommand::Dismiss { request } => dismiss(ctx, request).await,
         OrgCommand::Migrate { org, phrase } => migrate(ctx, org, phrase).await,
+    }
+}
+
+impl OrgCommand {
+    /// The subcommand's name when it may spend (its member's messages, the organization's
+    /// writes or a deposit), so that on mainnet it asks first.
+    fn spends(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Create { .. } => "create",
+            Self::Add { .. } => "add",
+            Self::Threshold { .. } => "threshold",
+            Self::Join { .. } => "join",
+            Self::Continue { .. } => "continue",
+            Self::Connect { .. } => "connect",
+            Self::Sign { .. } => "sign",
+            Self::Decline { .. } => "decline",
+            Self::Finish { .. } => "finish",
+            Self::Publish { .. } => "publish",
+            Self::Migrate { .. } => "migrate",
+            Self::Key { .. }
+            | Self::List { .. }
+            | Self::Requests { .. }
+            | Self::Show { .. }
+            | Self::Dismiss { .. } => return None,
+        })
     }
 }
 
@@ -806,6 +835,11 @@ async fn connect(ctx: &Ctx, group: &str, relay: Option<&str>, phrase: &PhraseArg
     })?;
     let relay = relay.unwrap_or(core_org::DEFAULT_RELAY);
     let contract = org_contract(ctx)?;
+    cost::confirm(
+        ctx,
+        &cost::Quote::connect(),
+        "Connect it? Your identity writes your membership on Platform (when it is not there yet).",
+    )?;
     let (seed, keys) = unlock(ctx, phrase)?;
     let client = ctx.connect().await?;
     let member = Member::of(ctx, &client).await?;
@@ -1312,6 +1346,13 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
             println!("  {}. {}", i + 1, line(d));
         }
     }
+    if open {
+        cost::confirm(
+            ctx,
+            &cost::Quote::sign(&org, &req, &member.identity.id()),
+            &format!("Sign {}?", line(&title_of(&req))),
+        )?;
+    }
     let signed = org
         .sign(&client, &forge, &engine, &seed, &keys, &req)
         .await?;
@@ -1356,6 +1397,11 @@ async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Resu
     let (mut org, req) = find_request(ctx, &client, id).await?;
     let (seed, keys) = unlock_for(ctx, &client, phrase, &org.record).await?;
     let member = Member::of(ctx, &client).await?;
+    cost::confirm(
+        ctx,
+        &cost::Quote::decline(&org, &req, &member.identity.id()),
+        &format!("Decline {}?", line(&title_of(&req))),
+    )?;
     let engine = member.engine(&client)?;
     let posted = org
         .decline(&client, &engine, &seed, &keys, &req, reason)
@@ -1373,6 +1419,11 @@ async fn finish(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     let (mut org, req) = find_request(ctx, &client, id).await?;
     let (_, keys) = unlock_for(ctx, &client, phrase, &org.record).await?;
     let member = Member::of(ctx, &client).await?;
+    cost::confirm(
+        ctx,
+        &cost::Quote::finish(&org, &req),
+        &format!("Finish {}?", line(&title_of(&req))),
+    )?;
     let engine = member.engine(&client)?;
     let forge = ctx.target.require_v2()?.clone();
     let finished = org.finish(&client, &forge, &engine, &keys, &req).await?;
@@ -1445,12 +1496,21 @@ async fn migrate(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
         );
         return Ok(());
     }
+    let member = Member::of(ctx, &client).await?;
+    let proposals = mine.iter().filter(|m| m["type"] == "proposal").count();
+    cost::show(
+        ctx,
+        &cost::Quote::migrate(
+            proposals,
+            mine.len() - proposals,
+            !org.is_bound(&keys.auth_pub, &member.identity.id()),
+        ),
+    );
     ctx.confirm_or_cancel(&format!(
-        "Copy your {} message(s) in {}'s open requests from the relay to Platform? Your identity pays a small fee for each.",
+        "Copy your {} message(s) in {}'s open requests from the relay to Platform? Your identity pays for each.",
         mine.len(),
         line(&org.record.label)
     ))?;
-    let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
     let posted = org.migrate(&client, &engine, &seed, &keys, mine).await?;
     ctx.emit(
@@ -1520,6 +1580,11 @@ async fn post_request(
             eprintln!("  {}. {}", i + 1, line(d));
         }
     }
+    let me = engine.owner_id();
+    cost::show(
+        ctx,
+        &cost::Quote::request(&planned.writes, !org.is_bound(&keys.auth_pub, &me)),
+    );
     ctx.confirm_or_cancel(&format!(
         "Ask {} ({} of {}) to: {}? It posts a request with your signature from your identity; the organization pays once enough members sign.",
         line(&org.record.label),
@@ -1740,6 +1805,10 @@ async fn act_alone(
             eprintln!("  {}. {}", i + 1, line(d));
         }
     }
+    cost::show(
+        ctx,
+        &cost::Quote::alone(&planned.writes, new_repo.is_some()),
+    );
     ctx.confirm_or_cancel(&format!(
         "{}? You are its only signer, so it happens now; the organization pays.",
         line(&planned.title)
