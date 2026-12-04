@@ -46,6 +46,8 @@ export interface SyncContext {
   readonly now?: () => number
   /** Whether this identity is still the one signed in here (checked right before a shared browser key is written). */
   readonly stillActive?: () => boolean
+  /** Waits between read-backs while a node catches up with a write. */
+  readonly sleep?: (ms: number) => Promise<void>
 }
 
 export interface SyncOutcome {
@@ -130,6 +132,20 @@ export class SyncReadBackError extends Error {
   }
 }
 
+/**
+ * `read` until what it returns `holds`, or null after the fourth read: a node a block behind still
+ * returns the copy a write replaced (forge-core `read_back` waits the same, 1.5 s more each time).
+ */
+export async function readUntil<T>(read: () => Promise<T | null>, holds: (back: T) => boolean | Promise<boolean>, sleep?: (ms: number) => Promise<void>): Promise<T | null> {
+  const wait = sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) await wait(1500 * attempt)
+    const back = await read()
+    if (back !== null && (await holds(back))) return back
+  }
+  return null
+}
+
 /** Tags for change detection, keyed with the sync key (storage values hold credentials). */
 export async function tagger(E: Uint8Array, identityId: string, networkKey: string, slot: string): Promise<Tagger> {
   const k = await hkdf32(E, decodeIdentifier(identityId), new TextEncoder().encode(`forge-user/v1/local-tag/${networkKey}/${slot}`))
@@ -150,9 +166,15 @@ async function readSlot(ctx: SyncContext, slot: string): Promise<{ stored: Store
   return { stored, doc: parseDoc(await openState(stateCtx(ctx), stored.fields), slot) }
 }
 
+/** Whether `back` is provably a later write than `before` (the copy a write replaced). */
+function newerThan(back: Stored<StateFields>, before: Stored<StateFields> | null): boolean {
+  if (before === null || back.id !== before.id) return true
+  return back.revision !== undefined && before.revision !== undefined && back.revision > before.revision
+}
+
 /**
- * Merge `slot` and write it back when something changed here, then read it back and compare. One
- * retry when another device wrote in between.
+ * Merge `slot` and write it back when something changed here, then read it back until it is what
+ * was written. One retry when another device wrote in between.
  */
 async function mergeSlot(
   ctx: SyncContext,
@@ -173,8 +195,12 @@ async function mergeSlot(
       if (attempt === 0) continue
       throw e
     }
-    const back = await readSlot(ctx, slot)
-    if (back.doc === null || !sameDoc(back.doc, plan.next)) {
+    // Wait only while the read is the copy written over; a newer one that differs is another device's write.
+    const back = await readUntil(async () => {
+      const r = await readSlot(ctx, slot)
+      return r.stored === null || r.doc === null ? null : { stored: r.stored, doc: r.doc }
+    }, (r) => sameDoc(r.doc, plan.next) || newerThan(r.stored, stored), ctx.sleep)
+    if (back === null || !sameDoc(back.doc, plan.next)) {
       if (attempt === 0) continue
       throw new SyncReadBackError(slot)
     }
