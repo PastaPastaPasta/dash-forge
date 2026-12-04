@@ -10,7 +10,7 @@ import { decodeIdentifier } from '../auth/base58'
 import { canonicalJson, openState, sealState, type StateContext } from './crypto'
 import { LWW_VERSION, emptyDoc, parseDoc, type LwwDoc, type LwwEntry } from './lww'
 import type { UserSyncPort } from './platform'
-import { assertCurrentSyncKey } from './service'
+import { assertCurrentSyncKey, readUntil } from './service'
 
 export const ORG_SLOT = 'org'
 export const PHRASE_KEY = 'phrase'
@@ -136,14 +136,8 @@ function holdsWrite(back: LwwDoc, written: LwwDoc): boolean {
  * The slot once it holds `written`, or null after the last try: a node a block behind still
  * returns the copy the write replaced (forge-core `read_back` waits the same).
  */
-async function readBack(ctx: OrgSlotContext, written: LwwDoc): Promise<LwwDoc | null> {
-  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
-  for (let attempt = 0; attempt < 4; attempt++) {
-    if (attempt > 0) await sleep(1500 * attempt)
-    const { doc } = await readOrgSlot(ctx)
-    if (doc !== null && holdsWrite(doc, written)) return doc
-  }
-  return null
+function readBack(ctx: OrgSlotContext, written: LwwDoc): Promise<LwwDoc | null> {
+  return readUntil(async () => (await readOrgSlot(ctx)).doc, (doc) => holdsWrite(doc, written), ctx.sleep)
 }
 
 /**
