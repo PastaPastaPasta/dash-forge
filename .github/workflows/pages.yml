@@ -276,7 +276,7 @@ jobs:
             # variables (pausing the site) is another build, so it is kept.
             if [ "$(jq -S -c .files "$m")" = "$(jq -S -c .files out/forge-manifest.json)" ]; then echo "the live site already serves this build"; return 1; fi
             # Paths are checked inside jq, so no byte (a NUL) the shell would drop reaches it.
-            jq -r --arg re "^$seg(/$seg)*\$" '.files | to_entries[] | select(.key | startswith("_next/static/")) | (.key | ltrimstr("_next/static/")) as $p | if ($p | test($re)) and (.value | test("^[0-9a-f]{64}$")) then "\(.value)  \($p)" else error("unexpected entry") end' "$m" > "$d.sums" 2>/dev/null || { echo "the live forge-manifest.json lists an unexpected path"; return 1; }
+            jq -r --arg re "\\A$seg(/$seg)*\\z" '.files | to_entries[] | select(.key | startswith("_next/static/")) | (.key | ltrimstr("_next/static/")) as $p | if ($p | test($re)) and (.value | test("\\A[0-9a-f]{64}\\z")) then "\(.value)  \($p)" else error("unexpected entry") end' "$m" > "$d.sums" 2>/dev/null || { echo "the live forge-manifest.json lists an unexpected path"; return 1; }
             [ -s "$d.sums" ] || { echo "the live forge-manifest.json lists no static files"; return 1; }
             mkdir -p "$d"
             # Eight at a time, five minutes at most; a file that fails to download fails the hash check.
