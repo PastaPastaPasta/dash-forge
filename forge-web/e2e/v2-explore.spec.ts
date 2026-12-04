@@ -167,10 +167,10 @@ test('x5. the header fits a 390 px phone', async ({ browser }) => {
   await page.getByRole('button', { name: 'New', exact: true }).click()
   await expect(page.getByRole('link', { name: /Mirror a GitHub repo/ })).toBeVisible()
   // The menu paints above the jump-box row: the point under its last item is the item.
-  const item = page.getByRole('link', { name: /Mirror a GitHub repo/ })
+  const item = page.getByRole('navigation', { name: 'New' }).getByRole('link').last()
   const box = await item.boundingBox()
   const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x ?? 0, y ?? 0)?.closest('a')?.textContent ?? '', [(box?.x ?? 0) + 20, (box?.y ?? 0) + 10])
-  expect(hit).toContain('Mirror a GitHub repo')
+  expect(hit).toBe(await item.textContent())
   await page.getByTestId('explore-recent-repos').locator('a[href*="/repo"]').first().waitFor({ timeout: 60_000 })
   await page.waitForTimeout(300)
   await shot(page, 'd-header-mobile-390')

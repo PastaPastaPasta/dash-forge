@@ -26,7 +26,7 @@ import { isForgeRoom, type RequestView } from '@/lib/org/service'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
-import { orgNetworkName } from '@/lib/org/gate'
+import { NEW_ORG_PARAM, orgNetworkName } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
 import { shortIdentity } from '@/lib/view/format'
 
@@ -42,14 +42,20 @@ function OrgRoute(): JSX.Element {
   const invite = useParam('invite')
   const join = useParam('join')
   const from = useParam('from')
+  const fresh = useParam(NEW_ORG_PARAM) !== ''
   if (id !== '' && join !== '') return <JoinPage orgId={id} change={join} from={from} />
-  return id === '' ? <OrgHub invite={invite} /> : <OrgPage orgId={id} />
+  return id === '' ? <OrgHub invite={invite} fresh={fresh} /> : <OrgPage orgId={id} />
 }
 
-function OrgHub({ invite }: { invite: string }): JSX.Element {
+function OrgHub({ invite, fresh }: { invite: string; fresh: boolean }): JSX.Element {
   const { identity, locked, resuming } = useAuth()
   const records = useOrgRecords()
   const router = useRouter()
+  const newMore = useRef<HTMLDetailsElement>(null)
+  const collapsed = identity !== null && records.length > 0 && invite === ''
+  useEffect(() => {
+    if (fresh && collapsed) newMore.current?.scrollIntoView?.({ block: 'start' })
+  }, [fresh, collapsed])
   const list =
     records.length > 0 ? (
       <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="org-list">
@@ -80,10 +86,10 @@ function OrgHub({ invite }: { invite: string }): JSX.Element {
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-xl">Organizations</h1>
       {list}
-      {records.length === 0 || invite !== '' ? (
+      {!collapsed ? (
         create
       ) : (
-        <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-new-more">
+        <details ref={newMore} className="scroll-mt-16 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" open={fresh} data-testid="org-new-more">
           <summary className="cursor-pointer text-prose">New organization</summary>
           <div className="mt-3">{create}</div>
         </details>
