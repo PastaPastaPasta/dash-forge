@@ -724,6 +724,23 @@ fn price_hint() -> String {
     )
 }
 
+/// Where a newcomer gets test DASH for `address`: on testnet, faucet.thepasta.org with the
+/// address and amount filled in, and the official faucet as the alternative. Nothing elsewhere:
+/// mainnet is real DASH, and dg keeps no devnet faucet URL (it does not guess one from the name).
+pub(crate) fn faucet_hint(
+    network: &forge_core::network::Network,
+    address: &str,
+    duffs: u64,
+) -> Option<String> {
+    matches!(network, forge_core::network::Network::Testnet).then(|| {
+        format!(
+            "No test DASH? Get it from https://faucet.thepasta.org/?address={address}&amount={} \
+             (address and amount filled in) or https://faucet.testnet.networks.dash.org",
+            dash_amount(duffs_to_dash(duffs))
+        )
+    })
+}
+
 /// Show the deposit request (QR + address + amount), human or `--json` event.
 fn show_deposit(ctx: &Ctx, endpoints: &CoreEndpoints, address: &str, duffs: u64) {
     if ctx.json {
@@ -744,6 +761,9 @@ fn show_deposit(ctx: &Ctx, endpoints: &CoreEndpoints, address: &str, duffs: u64)
     eprintln!();
     eprintln!("{}", qr(address, duffs));
     eprintln!("  {address}");
+    if let Some(hint) = faucet_hint(ctx.network(), address, duffs) {
+        eprintln!("{hint}");
+    }
     eprintln!();
     eprintln!("{}", price_hint());
     eprintln!(
@@ -1076,6 +1096,31 @@ mod tests {
             "0.4",
             "update the hint's rounded figure"
         );
+    }
+
+    #[test]
+    fn the_faucet_hint_fills_in_the_address_on_testnet_only() {
+        use forge_core::network::Network;
+        let addr = "yRd4FhXfVGHXpsuZXPNkMrfD9GVj46pnjt";
+        let hint = faucet_hint(&Network::Testnet, addr, 5_000_000).expect("testnet hint");
+        assert!(
+            hint.contains(&format!(
+                "https://faucet.thepasta.org/?address={addr}&amount=0.05 "
+            )),
+            "{hint}"
+        );
+        assert!(
+            hint.contains("https://faucet.testnet.networks.dash.org"),
+            "{hint}"
+        );
+        assert_eq!(hint.lines().count(), 1, "{hint}");
+        assert_eq!(faucet_hint(&Network::Mainnet, addr, 5_000_000), None);
+        let devnet = Network::Devnet {
+            name: "sakura".into(),
+            dapi_addresses: Vec::new(),
+            quorum_base_url: None,
+        };
+        assert_eq!(faucet_hint(&devnet, addr, 5_000_000), None);
     }
 
     #[test]

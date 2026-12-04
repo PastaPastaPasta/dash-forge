@@ -175,8 +175,8 @@ fn show_deposit(ctx: &Ctx, address: &str, duffs: u64) {
     );
     eprintln!("{}", crate::auth::new::qr(address, duffs));
     eprintln!("  {address}");
-    if matches!(ctx.network(), forge_core::network::Network::Testnet) {
-        eprintln!("Testnet: https://faucet.thepasta.org/?address={address}&amount={dash}");
+    if let Some(hint) = crate::auth::new::faucet_hint(ctx.network(), address, duffs) {
+        eprintln!("{hint}");
     }
     eprintln!();
 }

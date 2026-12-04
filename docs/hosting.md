@@ -180,21 +180,7 @@ How it answers:
 
 The first deploys warn "Not deployed to Workers" for each kept build's whole wasm; that's expected until those builds age out.
 
-**Attach a hostname** once per hostname, after its Worker has been deployed and checked, and only when the last Workers deploy logged no "Not deployed to Workers" warning. Until then a kept build still uses the whole wasm (from before the split), which a Workers asset cannot be, so tabs on that build could not load the SDK. Two deploys after this change, every kept build uses the parts.
-
-1. Delete the hostname's DNS-only CNAME to `pastapastapasta.github.io`: a custom domain can't be added over an existing record.
-2. Attach it:
-
-   ```sh
-   curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/domains" \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"hostname":"testnet-forge.dashhq.org","service":"forge-web-testnet","zone_id":"'$ZONE'","environment":"production"}'
-   ```
-
-   Cloudflare adds a proxied record for it, which answers A and AAAA. Deploys never touch it, because `wrangler.jsonc` lists no routes.
-3. Run the checks below.
-
-**Roll back** by deleting the custom domain (`DELETE …/workers/domains/<id>`) and adding back the DNS-only CNAME `pastapastapasta.github.io`. GitHub Pages serves again, since its deploys keep running; it may take a while to reissue its certificate.
+**Attach a hostname** only as [the cutover runbook](launch/workers-cutover.md) says: it swaps the Pages CNAME for the Worker's proxied record (A and AAAA) in one call, checks the result, and rolls back to Pages in minutes ([§5](launch/workers-cutover.md#5-roll-back-to-github-pages-minutes): a resolver that asks during the rollback's two calls can cache the miss for up to 30 minutes). Wait until the last Workers deploy logged no "Not deployed to Workers" warning: until then a kept build still uses the whole wasm (from before the split), which a Workers asset cannot be, so tabs on that build could not load the SDK. Deploys never touch the hostname, because `wrangler.jsonc` lists no routes.
 
 **Check it:**
 

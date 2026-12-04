@@ -238,7 +238,8 @@ jobs:
             if [ -L "$d" ] || [ ! -d "$d" ]; then echo "not a plain directory"; return 1; fi
             if [ -n "$(find "$d/" -mindepth 1 ! -type f ! -type d -print -quit)" ]; then echo "non-regular file"; return 1; fi
             if [ -n "$(find "$d/" -mindepth 1 -name '.*' -print -quit)" ]; then echo "hidden entry"; return 1; fi
-            if [ -n "$(find "$d/" -mindepth 1 -print | LC_ALL=C grep -Ev '/[A-Za-z0-9_@~-][A-Za-z0-9._@~-]*$' | head -1)" ]; then echo "unexpected name"; return 1; fi
+            # Plain names, and Next's dynamic-route directories (`[slug]`, `[...slug]`, `[[...slug]]`).
+            if [ -n "$(find "$d/" -mindepth 1 -print | LC_ALL=C grep -Ev '/([A-Za-z0-9_@~-][A-Za-z0-9._@~-]*|\[\[?(\.\.\.)?[A-Za-z0-9_-]+\]\]?)$' | head -1)" ]; then echo "unexpected name"; return 1; fi
             local top
             for top in "$d"/*; do
               local name; name="$(basename "$top")"
@@ -252,6 +253,12 @@ jobs:
             done
             if [ -n "$(find "$d/" -type f ! -name '*.js' ! -name '*.css' ! -name '*.wasm' ! -name '*.woff' ! -name '*.woff2' -print -quit)" ]; then echo "unexpected file type"; return 1; fi
           }
+          # This build's own chunks must pass the same check, or the next deploy would drop them
+          # (a name shape Next starts to emit fails here, in the build that brings it).
+          if ! why="$(valid_gen "$own")"; then
+            echo "::error::this build's static chunks would not be kept by the next deploy: $why"
+            exit 1
+          fi
           # Nothing restored from the cache may be a symlink, anywhere.
           if [ -e .pages-static ] && { [ -L .pages-static ] || [ -n "$(find .pages-static/ -type l -print -quit)" ]; }; then
             echo "::warning::the cached static chunks hold a symlink; not keeping any"

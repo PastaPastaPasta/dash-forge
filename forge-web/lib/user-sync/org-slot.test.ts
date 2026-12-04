@@ -2,11 +2,10 @@ import * as secp from '@noble/secp256k1'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { describe, expect, it } from 'vitest'
 
-import type { StateFields } from './crypto'
-import { fakePlatform, fakeReplaceKey } from './fake-port'
+import { fakePlatform, fakeReplaceKey, lagging } from './fake-port'
 import { turnOnSync } from './move-key'
 import { getOrCreatePhrase, orgSlotView, readOrgSlot, setOrgPointer, type OrgSlotContext } from './org-slot'
-import type { Stored, UserSyncPort } from './platform'
+import type { UserSyncPort } from './platform'
 import { SyncKeyMovedError } from './service'
 
 const ID = '4hUrroaDe281iaMpW6KL5yR2V6LFsUiY6tFFFnMY5c2t'
@@ -57,27 +56,6 @@ describe('org slot writes', () => {
     expect(p.states.get(`${ID}/org`)).toBe(before)
   })
 })
-
-/** `port`, where the `reads` reads of a slot after each write still return the copy the write replaced (a node a block behind). */
-function lagging(port: UserSyncPort, reads: number): UserSyncPort {
-  const behind = new Map<string, { doc: Stored<StateFields> | null; left: number }>()
-  return {
-    ...port,
-    async writeState(fields, existing) {
-      const prior = await port.readState(ID, fields.slot)
-      await port.writeState(fields, existing)
-      behind.set(fields.slot, { doc: prior, left: reads })
-    },
-    async readState(ownerId, slot) {
-      const b = behind.get(slot)
-      if (b !== undefined && b.left > 0) {
-        b.left--
-        return b.doc
-      }
-      return port.readState(ownerId, slot)
-    },
-  }
-}
 
 describe('org slot right after sync is turned on', () => {
   /** A fresh identity that turns sync on with its recovery phrase: the `org` slot is started empty. */
