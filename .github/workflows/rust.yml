@@ -148,6 +148,10 @@ jobs:
           cargo --version && cargo clippy --version && cargo fmt --version
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Save from master only: PR caches (2–3 GB each) fill the repository's 10 GB and evict
+          # pages.yml's kept chunks.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       # forge-relay's `payloads_parse_with_go_github` test parses the relay's webhook bodies with
       # go-github (D-605). Its module is fetched here, with a timeout, so `cargo test` runs the
@@ -260,6 +264,10 @@ jobs:
           fi
           rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Save from master only: PR caches (2–3 GB each) fill the repository's 10 GB and evict
+          # pages.yml's kept chunks.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: check (Windows cfg paths)
         run: cargo check --locked -p forge-core -p dg -p git-remote-dash --all-targets
       - name: sealed-key unit tests
