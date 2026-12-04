@@ -135,7 +135,7 @@ A `config.toml` that does not parse is E204 too, from every `dg` command and fro
 
 `dg` reports E205, before anything is signed, for a few other things this network or setup doesn't support:
 
-- **Organizations on mainnet.** `dg org …` and `dg repo create --owner <org>` stop with "Organizations are not available on mainnet yet." They work on testnet and devnets ([Organizations](guides/organizations.md)).
+- **Organizations on mainnet.** `dg org …` and `dg repo create --owner <org>` stop with "Organizations are not available on mainnet yet." They work where forge-org is registered, today testnet only ([E702](#e702) elsewhere; [Organizations](guides/organizations.md)).
 - **Wallet sign-in on a network before Platform protocol 14.** `dg auth login` (with `--wallet`, or with no file) stops with "this network cannot sign in with a wallet yet". Sign in with `dg auth login <file>` or `dg auth login --mnemonic` there.
 - **Bot push access on a network whose contracts have none.** `dg bot allow --push` and the commands that change push access (`dg bot renew`, `suspend`, `resume`, `revoke --push`) stop with "Bots can't push to `<repo>` yet." A bot there pushes to its own fork and opens a pull request ([Bots](guides/bots.md)).
 - **An X.509 commit-signing key.** `dg profile key add` without `--ssh`/`--gpg`, when git's `gpg.format=x509`, stops: Forge verifies Ed25519 SSH and OpenPGP keys only ([Signed commits](guides/identity-and-keys.md#signed-commits-and-verified-badges)).
@@ -532,6 +532,8 @@ A devnet name that does not exist is reported here too, because a lookup failure
 `forge contracts not found on <network>` is also E702. This build knows of a Forge deployment on the network, but Platform proved a recorded contract absent with a fresh proof-verified contract read. On a devnet this may mean it was reset, which removes every contract on it, and Forge has not been deployed on it again yet. On testnet or mainnet it means the network may have been reset (a reset removes every contract, and with them the repositories, identities and names created before it), or that this build targets another network. An unproved `contract not found` refusal alone never establishes absence: Rust clients retry it within a bounded budget on the main SDK's node rotation, then check for proved absence. If the contract is proved present or the proof is inconclusive, the error is E701: “a node is behind; try again”, with retry advice.
 
 **What to do:** check the network selection. If the network was reset, update `dg` and `git-remote-dash` to a release made after Forge was deployed on it again. `dg doctor` shows the network and the contract ids in use. Check that the network is the one you meant: `--network` for `dg`; git config `dash.network` / `dash.devnetName` or `DASH_FORGE_NETWORK` for the helper.
+
+`organizations need the forge-org contract, which is not registered on <network> yet` is also E702: organizations work only where Forge's organization contract is registered, which today is testnet only (on mainnet they stop with [E205](#e205)). Use `--network testnet` for organization commands.
 
 *Protocol detail:* in the first case the build's embedded `forge-contracts/deployments/<network>.json` records no forge-v2 contracts (forge-core, forge-collab, forge-community and their contract group); the CLI says "forge-v2 isn't deployed". The second requires Platform proving one of those contracts absent. A node's refusal alone is retryable, including when it reaches the generic invalid-read error path.
 

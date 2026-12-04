@@ -1,16 +1,39 @@
 # Organizations
 
-An organization is a repository owner held by several people: any *N* of its *M* members sign together, and no one holds the whole key. Forge uses the groups made in [multisig.dashhq.org](https://multisig.dashhq.org). How it works, and why, is in the [organizations design](../design/organizations.md).
+An organization is a repository owner held by several people: any *N* of its *M* members sign together, and no one holds the whole key. You can make one in Forge and grow it there, or connect a group made in [multisig.dashhq.org](https://multisig.dashhq.org). How it works, and why, is in the [organizations design](../design/organizations.md).
 
-Organizations are on testnet and devnets. On mainnet the pages, menu entry and badge are absent, and `dg org …` and `dg repo create --owner` stop with "Organizations are not available on mainnet yet." ([E205](../errors.md#e205)). A team on mainnet can share an [organization identity](collaborating.md#organizations) instead.
+Organizations are off on mainnet and work on any other network where Forge's organization contract (forge-org) is registered, which today is testnet only; elsewhere `dg org …` stops with [E702](../errors.md#e702) and the web app says the contract isn't on this network yet. On mainnet the pages, menu entry and badge are absent, and `dg org …` and `dg repo create --owner` stop with "Organizations are not available on mainnet yet." ([E205](../errors.md#e205)). A team on mainnet can share an [organization identity](collaborating.md#organizations) instead.
 
-## Make an organization
+## Make an organization in Forge
+
+Open **Organizations** in Forge (the account menu, or `/org`). Under **New organization**, give it a name and press **Create**. On testnet the funding is one click to the faucet. Forge makes the organization with you as its only signer (1 of 1), and the page lists each step as it runs. With dg: `dg org create <name>`.
+
+Your organization key is a phrase Forge makes for you and keeps in your [synced settings](identity-and-keys.md#settings-that-follow-your-identity), so every device with your sync key has it and nobody types it. Making or joining an organization therefore needs settings sync: if your identity doesn't sync yet, the first step is **Turn on sync**; if it does but this device lacks the key, **Add the sync key** (both are `dg storage sync add-key`). To keep a copy, open "Back up your organization key" on the organization page, or run `dg org key backup`; with it, multisig.dashhq.org recovers your shares.
+
+While it is 1 of 1, the organization's owner actions are signed and sent at once, with no request. A repository you create for it also gives you Maintain access, so you push with your own identity.
+
+### Add members and change the threshold
+
+On the organization page, **Add a member** takes a Forge name or identity id and how many signatures are needed afterwards (by default, as now), then **Invite** shows a link to send. The new member opens it and presses **Join**. The pages then make new keys among the new set of members (a key ceremony) and sign by themselves: keep the page open until the steps read done; closing it pauses, and reopening continues.
+
+With dg:
+
+```sh
+dg org add acme bob --threshold 2        # invite bob; afterwards 2 must sign
+dg org join <org id>                     # bob, on his computer
+dg org threshold acme 2                  # change only how many must sign
+dg org continue acme                     # pick up a change that stopped
+```
+
+Each change replaces the organization identity's keys in one identity update that the current members sign. The identity, its repositories, their maintainers and writers and everything in them stay the same. An organization has at most 16 signers.
+
+## Connect a group made in multisig.dashhq.org
 
 1. In multisig.dashhq.org, start a group and invite the other members.
 2. Make the keys together (the key ceremony) and choose how many must sign.
 3. Fund and create the organization's identity there.
 
-Then open **Organizations** in Forge (the account menu, or `/org`), paste the group's invite link or its group id, and press **Continue**. Forge reads the group's messages from the relay, checks the key ceremony, and checks that an identity on this network uses the group's signing key. It then asks which member you are and saves the organization in this browser. Only public values are saved: the group id, the relay, the organization's identity, its members' names and public keys.
+Then open **Organizations** in Forge (the account menu, or `/org`), open **Already have a multisig group?**, paste the group's invite link or its group id, and press **Continue**. Forge reads the group's messages from the relay, checks the key ceremony, and checks that an identity on this network uses the group's signing key. It then asks which member you are and saves the organization in this browser. Only public values are saved: the group id, the relay, the organization's identity, its members' names and public keys.
 
 ## Ask for a change
 
@@ -20,7 +43,7 @@ These are owner actions, so the organization signs them:
 - **Members**: add a member, change a role or remove one under the repository's Settings → Members. A member still accepts the invitation first, as for any repository.
 - **Description and topics**: edit them under Settings → General.
 
-Each of these asks for your multisig seed phrase once per tab, signs the request with your share, and opens the request with a link to send to your co-signers. The phrase stays in the tab's memory; closing the tab or signing out forgets it. A phrase that does not belong to a member of the organization is refused.
+For a group connected from multisig.dashhq.org, each of these asks for your multisig seed phrase once per tab, signs the request with your share, and opens the request with a link to send to your co-signers. The phrase stays in the tab's memory; closing the tab or signing out forgets it. A phrase that does not belong to a member of the organization is refused. An organization made in Forge uses the organization key in your synced settings and asks for nothing; at 1 of 1 the change is signed and sent at once.
 
 Maintainers and writers of an organization's repository push, merge and change settings with their own identities, as in any repository. A maintainer who is not a member of the organization sees that its members manage access.
 
