@@ -132,14 +132,17 @@ describe('funding a new organization', () => {
     const part = ORG_DEPOSIT_DUFFS / 2
     await act(async () => root.render(<OrgFunding address="yAddr" faucet="https://faucet.example/" received={part} />))
     expect(host.querySelector('[data-testid="org-funding-received"]')!.textContent).toBe(`${part / 1e8} DASH has arrived. Send the rest to the same address.`)
-    expect(host.querySelector('[data-testid="org-deposit-address"]')!.textContent).toBe('yAddr')
+    expect(host.querySelector('[data-testid="org-deposit-address"] code')!.textContent).toBe('yAddr')
+    expect(host.querySelector('[data-testid="payment-uri"]')!.getAttribute('href')).toBe(`dash:yAddr?amount=${(Math.round(ORG_DEPOSIT_DASH * 1e8) - part) / 1e8}`)
   })
 
-  it('without a faucet, the address to send to is open', async () => {
+  it('without a faucet (mainnet), the address is open with a QR, copy and a wallet link carrying the amount', async () => {
     await act(async () => root.render(<OrgFunding address="yAddr" faucet={undefined} />))
     expect(host.querySelector('[data-testid="faucet-button"]')).toBeNull()
     expect((host.querySelector('[data-testid="org-funding"] details') as HTMLDetailsElement).open).toBe(true)
-    expect(host.querySelector('[data-testid="org-deposit-address"]')!.textContent).toBe('yAddr')
+    expect(host.querySelector('[data-testid="org-deposit-address"] code')!.textContent).toBe('yAddr')
+    expect(host.querySelector('[data-testid="org-deposit-address"] [role="img"]')!.getAttribute('data-value')).toBe(`dash:yAddr?amount=${ORG_DEPOSIT_DASH}`)
+    expect(host.querySelector('[data-testid="payment-uri"]')!.getAttribute('href')).toBe(`dash:yAddr?amount=${ORG_DEPOSIT_DASH}`)
   })
 })
 

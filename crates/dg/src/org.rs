@@ -59,7 +59,7 @@ pub enum OrgCommand {
     /// Create an organization with you as its only signer (1 of 1). Grow it later with
     /// `dg org add`.
     ///
-    /// Funding is one deposit (on testnet, from the faucet). The organization's keys come from
+    /// Funding is one deposit from any Dash wallet (on testnet, the faucet). The organization's keys come from
     /// your organization key, kept in your synced settings.
     Create {
         /// The organization's name.
@@ -277,12 +277,13 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
     }
 }
 
-/// Organizations are not on mainnet yet: one sentence, before anything else.
+/// Organizations are off where forge-org isn't registered: one sentence, before anything else.
+/// A network with no Forge deployment says so first (E702), not "not available yet".
 pub fn require_enabled(ctx: &Ctx) -> Result<()> {
-    if core_org::enabled(ctx.network()) {
+    if core_org::enabled(Some(ctx.target.require_v2()?)) {
         Ok(())
     } else {
-        Err(UserError::new(codes::UNSUPPORTED, core_org::NOT_ON_MAINNET).into())
+        Err(UserError::new(codes::UNSUPPORTED, core_org::not_available(ctx.network())).into())
     }
 }
 
@@ -1821,7 +1822,8 @@ pub async fn owning_org(
     handle: &forge_core::scope::RepoRef,
     what: &str,
 ) -> Result<Option<OrgRecord>> {
-    if !core_org::enabled(ctx.network()) || ctx.identity_id().as_deref() == Some(handle.owner_id())
+    if !core_org::enabled(ctx.target.v2.as_ref())
+        || ctx.identity_id().as_deref() == Some(handle.owner_id())
     {
         return Ok(None);
     }
@@ -1937,7 +1939,7 @@ pub async fn route_member_change(
     add: bool,
     phrase: &PhraseArgs,
 ) -> Result<Option<()>> {
-    if !core_org::enabled(ctx.network()) {
+    if !core_org::enabled(ctx.target.v2.as_ref()) {
         return Ok(None);
     }
     let client = ctx.connect().await?;
@@ -1975,7 +1977,7 @@ pub async fn org_owner_refusal(
     handle: &forge_core::scope::RepoRef,
     what: &str,
 ) -> Option<anyhow::Error> {
-    if !core_org::enabled(client.network()) {
+    if !core_org::enabled(client.target().v2.as_ref()) {
         return None;
     }
     let forge = client.target().require_v2().ok()?;
@@ -2009,7 +2011,7 @@ pub async fn org_owner_refusal(
 /// The `dg auth status` line: how many requests wait for this member's signature, or `None`
 /// when no organization is connected (nothing is read then).
 pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
-    if !core_org::enabled(ctx.network()) {
+    if !core_org::enabled(ctx.target.v2.as_ref()) {
         return None;
     }
     let forge = ctx.target.require_v2().ok()?.clone();

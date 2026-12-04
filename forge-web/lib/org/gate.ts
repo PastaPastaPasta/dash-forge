@@ -1,9 +1,20 @@
-import { ACTIVE_NETWORK, type Network } from '../constants'
+import { ACTIVE_NETWORK, networkName, type NetworkConfig } from '../constants'
 
 export const RELAY_ORIGIN = 'https://multisig.dashhq.org'
 
-export function orgsEnabled(network: Network): boolean {
-  return network !== 'mainnet'
+/**
+ * Organizations are on exactly where the build's deployment record holds a registered forge-org
+ * (`org` with status `registered`, in Forge's group: `ForgeIds.org`). That record is the only
+ * switch: adding it turns every organization page, menu entry, badge and read on; without it
+ * none of them run (parity with forge-core `org::enabled`).
+ */
+export function orgsEnabled(config: Pick<NetworkConfig, 'v2'>): boolean {
+  return config.v2?.org !== undefined
+}
+
+/** What the organization page says where organizations are off. */
+export function orgsOffMessage(config: Pick<NetworkConfig, 'network' | 'devnetName' | 'key'> = ACTIVE_NETWORK): string {
+  return `Organizations are not available on ${networkName(config)} yet.`
 }
 
 /** The query that opens the Organizations page on its "New organization" step. */

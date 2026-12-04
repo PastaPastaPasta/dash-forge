@@ -2029,10 +2029,64 @@ mod tests {
         }
     }
 
+    /// The orgs-on-mainnet switch (docs/launch/orgs-mainnet-runbook.md): the embedded mainnet
+    /// record without `org` keeps organizations off; the same record plus a registered forge-org
+    /// in its group turns them on and changes nothing else. Holds before and after the switch.
     #[test]
-    fn mainnet_has_forge_user_and_no_forge_org() {
-        let ids = deployment("mainnet").unwrap().unwrap().v2.unwrap();
-        assert!(ids.user.is_some());
-        assert_eq!(ids.org, None);
+    fn mainnet_orgs_switch_on_the_forge_org_record_alone() {
+        let raw = EMBEDDED_DEPLOYMENTS
+            .iter()
+            .find(|(k, _)| *k == "mainnet")
+            .unwrap()
+            .1;
+        let mut file: serde_json::Value = serde_json::from_str(raw).unwrap();
+        file.as_object_mut().unwrap().remove("org");
+        let ids_of = |file: &serde_json::Value| {
+            parse_deployment("mainnet", &file.to_string())
+                .unwrap()
+                .v2
+                .unwrap()
+        };
+        let off = ids_of(&file);
+        assert!(off.user.is_some());
+        assert_eq!(off.org, None);
+        assert!(!crate::org::enabled(Some(&off)));
+        assert_eq!(
+            crate::org::not_available(&Network::Mainnet),
+            "Organizations are not available on mainnet yet."
+        );
+        let mut with = |status: &str, group: &str| {
+            file["org"] = serde_json::json!({
+                "contractId": "OrgContract1111111111111111111111111111111111",
+                "ownerId": off.group_owner,
+                "contractGroupId": group,
+                "status": status,
+            });
+            ids_of(&file)
+        };
+        let on = with("registered", &off.group);
+        assert!(crate::org::enabled(Some(&on)));
+        assert_eq!(
+            on.org.as_deref(),
+            Some("OrgContract1111111111111111111111111111111111")
+        );
+        assert_eq!(
+            ForgeIds {
+                org: None,
+                ..on.clone()
+            },
+            off
+        );
+        assert!(!crate::org::enabled(Some(&with(
+            "broadcasting",
+            &off.group
+        ))));
+        assert!(!crate::org::enabled(Some(&with(
+            "registered",
+            "OtherGroup"
+        ))));
+        assert!(!crate::org::enabled(None));
+        let testnet = deployment("testnet").unwrap().unwrap().v2.unwrap();
+        assert!(crate::org::enabled(Some(&testnet)));
     }
 }

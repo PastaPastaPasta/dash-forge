@@ -26,14 +26,14 @@ import { givenName, isForgeRoom, type RequestView } from '@/lib/org/service'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
-import { NEW_ORG_PARAM, orgNetworkName } from '@/lib/org/gate'
+import { NEW_ORG_PARAM, orgNetworkName, orgsOffMessage } from '@/lib/org/gate'
 import { listReposByOwner } from '@/lib/view'
 import { shortIdentity } from '@/lib/view/format'
 
-export const NOT_ON_MAINNET = 'Organizations are not available on mainnet yet.'
+export const ORGS_OFF = orgsOffMessage()
 
 export function OrgClient(): JSX.Element {
-  if (!ORGS_ON) return <p className="mx-auto max-w-3xl text-dense" data-testid="org-off">{NOT_ON_MAINNET}</p>
+  if (!ORGS_ON) return <p className="mx-auto max-w-3xl text-dense" data-testid="org-off">{ORGS_OFF}</p>
   return <OrgRoute />
 }
 
