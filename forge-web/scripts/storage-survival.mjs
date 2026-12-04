@@ -8,9 +8,11 @@
  *   node scripts/storage-survival.mjs write https://testnet-forge.dashhq.org /work/tmp/cutover-profile
  *   node scripts/storage-survival.mjs read  https://testnet-forge.dashhq.org /work/tmp/cutover-profile
  *
- * `write` stores a marker in localStorage and in an IndexedDB database, after the app has loaded
- * and written its own state. `read` exits 1 unless both markers, and every localStorage key and
- * IndexedDB database `write` saw, are still there.
+ * `write` opens the app, lets it write its own state, then stores a marker in localStorage and in
+ * an IndexedDB database. `read` exits 1 unless both markers, and every localStorage key and
+ * IndexedDB database `write` saw, are still there. Both print which server answered
+ * (`servedBy`): GitHub.com for Pages, cloudflare for Workers. The markers are the proof; the app
+ * may recreate its own keys while `read` waits.
  *
  * Rehearsal: with RESOLVE_TO=127.0.0.1:<port>, the origin's host resolves to that address (an
  * HTTPS `wrangler dev --local-protocol https`), so `read` sees the same origin served by Workers
@@ -35,7 +37,9 @@ const context = await chromium.launchPersistentContext(profile, {
     : {}),
 })
 const page = await context.newPage()
-await page.goto(`${origin}/`, { waitUntil: 'load' })
+const response = await page.goto(`${origin}/`, { waitUntil: 'load' })
+// Which host answered: storage belongs to the origin, so only this tells Pages from Workers.
+const servedBy = `${response?.headers().server ?? '?'}${response?.headers()['cf-ray'] ? ' (cf-ray)' : ''}`
 await page.waitForTimeout(15_000)
 
 const snapshot = () =>
@@ -72,14 +76,14 @@ if (mode === 'write') {
   }, stamp)
   const before = await snapshot()
   writeFileSync(record, JSON.stringify({ stamp, ...before }, null, 2))
-  console.log(`wrote marker ${stamp}; ${before.keys.length} localStorage keys, ${before.dbs.length} IndexedDB databases`)
+  console.log(`wrote marker ${stamp} (servedBy ${servedBy}); ${before.keys.length} localStorage keys, ${before.dbs.length} IndexedDB databases`)
 } else {
   const before = JSON.parse(readFileSync(record, 'utf8'))
   const after = await snapshot()
   const lostKeys = before.keys.filter((k) => !after.keys.includes(k))
   const lostDbs = before.dbs.filter((d) => !after.dbs.includes(d))
   const ok = after.local === before.stamp && after.idb === before.stamp && lostKeys.length === 0 && lostDbs.length === 0
-  console.log(JSON.stringify({ ok, marker: before.stamp, localStorage: after.local, indexedDB: after.idb, lostKeys, lostDbs }, null, 2))
+  console.log(JSON.stringify({ ok, servedBy, marker: before.stamp, localStorage: after.local, indexedDB: after.idb, lostKeys, lostDbs }, null, 2))
   await context.close()
   process.exit(ok ? 0 : 1)
 }

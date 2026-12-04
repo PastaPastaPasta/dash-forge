@@ -39,102 +39,142 @@ The agent's Cloudflare token can't make these changes. Each is needed once, for 
    - In each run, the `workers` job's "Deploy to Cloudflare Workers" step must show `Deployed forge-web-…` and no "Not deployed to Workers" warning.
    - A warning means a kept build still uses the whole wasm. Wait for the next deploy. Testnet's kept builds were all split on 2026-12-04.
 
-## 2. Move testnet
+## 2. Rehearse on a preview hostname (owner OK needed: a zone change)
 
-Keep these values at hand: account `23c3b2efbaecdd502503aaf5aa3e57a0`, zone `dashhq.org` (`4ebb3fd5d8da2ec6a8fb87cd1d56cda0`), and a token with DNS edit and Workers edit on them. The record today is `CNAME testnet-forge → pastapastapasta.github.io`, DNS only, TTL auto (id `07d66d84af15239cdaaa68f135f035a2`).
+The Workers are deployed with `workers_dev` and preview URLs off, so nothing shows the real Worker before a hostname points at it. A spare hostname does, and it rehearses the record swap too. Use `testnet-forge-preview.dashhq.org`:
 
-1. **Storage marker.** Before the change, write a marker from a browser profile that has used the site:
+1. Add the Web Analytics exclusion of section 1 for this hostname too.
+2. Create `CNAME testnet-forge-preview → pastapastapasta.github.io`, DNS only. This mirrors the real record, so step 3 is the same call the move uses.
+3. Swap it to the Worker as in 3.2 (with `HOST=testnet-forge-preview.dashhq.org`, `WORKER=forge-web-testnet`). Then run every check in 3.4 against it except the storage check, which belongs to the real origin.
+4. Remove it: run section 5 with this `HOST`, then delete the CNAME and the Analytics rule.
+
+If anything fails here, fix it before the real move: a failure here costs nothing.
+
+## 3. Move testnet
+
+Set these once. The token needs DNS edit on `dashhq.org` and Workers edit on the account. `set -u` makes a missing value stop the commands instead of calling the API with a blank:
+
+```sh
+set -u
+API=https://api.cloudflare.com/client/v4
+ACCOUNT=23c3b2efbaecdd502503aaf5aa3e57a0
+ZONE=4ebb3fd5d8da2ec6a8fb87cd1d56cda0   # dashhq.org
+TOKEN=...                               # DNS edit + Workers edit
+HOST=testnet-forge.dashhq.org
+WORKER=forge-web-testnet
+cf() { curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; }
+```
+
+1. **Before.** The record must still be the Pages CNAME, and the token must work:
 
    ```sh
-   cd forge-web && node scripts/storage-survival.mjs write https://testnet-forge.dashhq.org /work/tmp/cutover-testnet
+   cf "$API/zones/$ZONE/dns_records?name=$HOST" | jq -e '.success and (.result|length==1) and .result[0].type=="CNAME" and .result[0].content=="pastapastapasta.github.io"'
    ```
 
-2. **Switch.** A custom domain can't be added over an existing record, so delete the CNAME first, then attach the domain:
+   Write a storage marker. The script opens the app and lets it store its state, then adds its markers. It prints `servedBy GitHub.com`:
 
    ```sh
-   API=https://api.cloudflare.com/client/v4
-   curl -sX DELETE "$API/zones/$ZONE/dns_records/07d66d84af15239cdaaa68f135f035a2" -H "Authorization: Bearer $TOKEN"
-   curl -sX PUT "$API/accounts/$ACCOUNT/workers/domains" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"hostname":"testnet-forge.dashhq.org","service":"forge-web-testnet","zone_id":"'$ZONE'","environment":"production"}'
+   (cd forge-web && node scripts/storage-survival.mjs write https://$HOST /work/tmp/cutover-$WORKER)
    ```
 
-   - Cloudflare adds a proxied record, which answers A and AAAA from Cloudflare's addresses (the zone has IPv6 on). The certificate is the zone's Universal SSL; there is nothing to issue.
-   - Between the two calls the name doesn't resolve, so run them back to back.
-   - Resolvers that cached the CNAME follow it for up to 5 minutes (TTL auto is 300 s).
-
-3. **DNS is dual stack.** The local resolver here is synthetic, so ask over DNS-over-HTTPS:
+2. **Swap the record in one call.** This is the call `wrangler deploy` makes for a custom domain, run non-interactively (wrangler 4.163.0, `publishCustomDomains`). It replaces the CNAME with the Worker's proxied record, so the name never stops resolving:
 
    ```sh
-   for t in A AAAA; do curl -s "https://cloudflare-dns.com/dns-query?name=testnet-forge.dashhq.org&type=$t" -H 'accept: application/dns-json' | jq -c '[.Answer[]?.data]'; done
+   cf -X PUT "$API/accounts/$ACCOUNT/workers/scripts/$WORKER/domains/records" -d '{
+     "override_scope": true, "override_existing_origin": false, "override_existing_dns_record": true,
+     "origins": [{"hostname": "'$HOST'", "zone_id": "'$ZONE'"}]}' | jq -e .success
    ```
 
-   Expect Cloudflare addresses for both, and no `pastapastapasta.github.io`.
+   - The endpoint isn't in Cloudflare's API reference, which is why section 2 rehearses it.
+   - If it fails, nothing has changed, and the documented route works too. First delete the CNAME (`DELETE $API/zones/$ZONE/dns_records/<id>`), then `PUT $API/accounts/$ACCOUNT/workers/domains` with `{"hostname","service":"'$WORKER'","zone_id","environment":"production"}`. Check `.success` on each, and run them back to back.
+   - On that route the name doesn't exist between the two calls. Any resolver that asks in that moment caches the miss for up to **30 minutes**: the zone's SOA negative TTL is 1800 s. If the second call fails, go straight to section 5.
+   - Either way, Cloudflare's proxied record answers A and AAAA (the zone has IPv6 on), with the zone's Universal SSL certificate. Resolvers that cached the CNAME keep using Pages for up to 5 minutes (TTL auto, 300 s). Pages still serves the same build meanwhile.
 
-4. **Verify** (the done criteria):
+3. **DNS is dual stack.** Ask over DNS-over-HTTPS; the local resolver here is synthetic:
 
    ```sh
-   H=https://testnet-forge.dashhq.org
+   for t in A AAAA; do curl -s "https://cloudflare-dns.com/dns-query?name=$HOST&type=$t" -H 'accept: application/dns-json' | jq -c '[.Answer[]?.data]'; done
+   ```
+
+   Expect Cloudflare addresses for both, and no `pastapastapasta.github.io`. A DoH resolver can also hold the CNAME for up to 5 minutes, so repeat until it's gone.
+
+4. **Verify** (the done criteria). First make sure the checks reach the Worker, not a cached Pages answer: run `resolvectl flush-caches` where available, or wait 5 minutes after step 2. Then:
+
+   ```sh
+   H=https://$HOST
+   curl -sI $H/ | grep -i '^server:'   # cloudflare, not GitHub.com: anything else means these checks test Pages
    curl -s -o /dev/null -w '%{http_code}\n' $H/4baSDfDa9Bn1uMVTMkqyKHTmKx8ChBiXSQhsWEjN8zNd/hello-forge   # 200
    curl -s -A 'Slackbot-LinkExpanding 1.0' $H/4baSDfDa9Bn1uMVTMkqyKHTmKx8ChBiXSQhsWEjN8zNd/hello-forge | grep -c 'og:image'   # 1: previews unfurl
-   curl -s $H/forge-manifest.json | jq -r .commit   # master's head at its last deploy
+   curl -s $H/forge-manifest.json | jq -r .commit   # master's head at the last deploy
    curl -s -H 'Accept: text/html' -A 'Mozilla/5.0' $H/ | grep -o -i '<script[^>]*static\.cloudflareinsights\.com' | wc -l   # 0 on testnet (1 on mainnet)
    dg verify-app $H --signer-workflow PastaPastaPasta/dash-forge/.github/workflows/pages-testnet.yml
    curl -4 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' $H/   # 200 over IPv4
-   cd forge-web && node scripts/storage-survival.mjs read $H /work/tmp/cutover-testnet   # "ok": true
+   (cd forge-web && node scripts/storage-survival.mjs read $H /work/tmp/cutover-$WORKER)   # "ok": true, servedBy cloudflare
    ```
 
-   - **IPv6:** strixbox has none, so run `curl -6 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' $H/` from a host that has IPv6, for example a boat.dev sandbox. Expect 200 from a Cloudflare IPv6 address.
+   - **IPv6:** strixbox has none, so run `curl -6 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' $H/` from a host that has IPv6 (a boat.dev sandbox). Expect 200 from a Cloudflare IPv6 address.
    - **Browser:** open a short repo URL, a repo's files, and sign-in, and check that the SDK download view completes.
-   - **Next deploy:** run or wait for the next `pages-testnet.yml`. Its `workers` job must end with "live: … serves <sha>".
+   - **Next deploy:** run or wait for the next `pages-testnet.yml`. Its `workers` job's "Check the live site serves this build" step must log `live: … serves <sha>`.
+   - If a check fails while `server:` says cloudflare, roll back (section 5) and leave mainnet alone. If `server:` says GitHub.com, the check reached Pages: wait and run it again.
 
-5. **If any check fails, roll back** (section 4) and leave mainnet alone.
+## 4. Move mainnet
 
-## 3. Move mainnet
+Do this only after testnet passed every check in 3.4 and served at least one deploy through its `workers` job.
 
-Do this only after testnet passed every check in 2.4 and served at least one deploy through the `workers` job.
-
-Repeat section 2 with these values:
+Repeat section 3 with these values:
 
 | | Testnet | Mainnet |
 |---|---|---|
-| Record id | `07d66d84af15239cdaaa68f135f035a2` | `ad2ffae42f7527826d099f4d6374c9eb` (CNAME forge → pastapastapasta.github.io) |
-| Worker | `forge-web-testnet` | `forge-web-mainnet` |
-| Short URL to check | the testnet one in 2.4 | `/forge/dash-forge` |
+| `HOST` | `testnet-forge.dashhq.org` | `forge.dashhq.org` |
+| `WORKER` | `forge-web-testnet` | `forge-web-mainnet` |
+| Short URL to check | the one in 3.4 | `/forge/dash-forge` |
 | `dg verify-app` | `--signer-workflow …/pages-testnet.yml` | no `--signer-workflow` (the default is `pages.yml`) |
 | Beacon count | 0 | 1, the build's own |
+| Where a deploy's live check runs | the `workers` job | the Pages `deploy` job ("Check the live site serves this build"); it polls forge.dashhq.org, so after the move it reads the Worker |
 
-Before mainnet, its `workers` deploy must also have carried the previous builds' chunks: the build job's "Keep the previous builds' static chunks" step logs "kept build gen1's chunks". From 2026-11-20 until the `[slug]` fix in `pages.yml` (2026-12-04), every mainnet deploy dropped them ("not keeping build gen1's chunks: unexpected name"), on Pages too.
+Before mainnet, its `workers` deploy must also carry the previous builds' chunks: the build job's "Keep the previous builds' static chunks" step logs "kept build gen1's chunks". From 2026-11-20 until the `[slug]` fix in `pages.yml` (2026-12-04), every mainnet deploy dropped them ("not keeping build gen1's chunks: unexpected name"), on Pages too.
 
-## 4. Roll back to GitHub Pages (minutes)
+## 5. Roll back to GitHub Pages (minutes)
 
-Pages kept receiving every deploy, so it serves the current build. For the hostname being rolled back:
+Pages kept receiving every deploy, so it serves the current build. Use the same variables as section 3, set for the hostname being rolled back.
 
-```sh
-API=https://api.cloudflare.com/client/v4
-ID=$(curl -s "$API/accounts/$ACCOUNT/workers/domains?hostname=testnet-forge.dashhq.org" -H "Authorization: Bearer $TOKEN" | jq -r '.result[0].id')
-curl -sX DELETE "$API/accounts/$ACCOUNT/workers/domains/$ID" -H "Authorization: Bearer $TOKEN"
-curl -sX POST "$API/zones/$ZONE/dns_records" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"type":"CNAME","name":"testnet-forge.dashhq.org","content":"pastapastapasta.github.io","proxied":false,"ttl":1}'
-```
+1. **Pages can still serve the hostname.** GitHub's certificates expire on **2027-02-18 (mainnet)** and **2027-02-22 (testnet)**. GitHub renews them through DNS, which points away from it after the move, so from mid-January a rollback can show certificate errors until GitHub reissues. Check before rolling back:
 
-- Resolvers move back within the proxied record's TTL (300 s). Then `curl -sI https://testnet-forge.dashhq.org/` shows `server: GitHub.com`.
-- GitHub keeps the custom domain and its certificate in the repository's Pages settings (`dash-forge` for mainnet, `dash-forge-testnet-site` for testnet). If its certificate lapsed while DNS pointed away, it reissues one, which can take a while. Until then, browsers show a certificate error.
-- Visitors' storage is unaffected either way: the origin never changes.
+   ```sh
+   gh api repos/PastaPastaPasta/dash-forge/pages --jq '.cname, .https_certificate.state, .https_certificate.expires_at'               # mainnet
+   gh api repos/PastaPastaPasta/dash-forge-testnet-site/pages --jq '.cname, .https_certificate.state, .https_certificate.expires_at'   # testnet
+   ```
 
-## 5. Retire Pages
+   Pages should therefore be retired (section 6) before January, or this rollback goes with it.
 
-Retire Pages once mainnet has served from Workers for 7 days, including at least one deploy whose `workers` job passed, with no rollback.
+2. **Remove the custom domain** (exactly one, for this hostname), then **put the CNAME back**, back to back:
+
+   ```sh
+   IDS=$(cf "$API/accounts/$ACCOUNT/workers/domains?hostname=$HOST" | jq -r --arg h "$HOST" '.result[] | select(.hostname == $h) | .id')
+   [ "$(printf '%s\n' "$IDS" | grep -c .)" = 1 ] || { echo "expected one custom domain for $HOST, got: $IDS"; false; }
+   cf -X DELETE "$API/accounts/$ACCOUNT/workers/domains/$IDS" | jq -e .success
+   cf -X POST "$API/zones/$ZONE/dns_records" -d '{"type":"CNAME","name":"'$HOST'","content":"pastapastapasta.github.io","proxied":false,"ttl":1}' | jq -e .success
+   ```
+
+   - Between the two calls the name doesn't exist. As in 3.2, a resolver that asks in that moment can cache the miss for up to 30 minutes. Everyone else is back on Pages within the proxied record's 300 s TTL.
+   - Then `curl -sI https://$HOST/ | grep -i '^server:'` shows GitHub.com.
+
+3. Visitors' storage is unaffected either way: the origin never changes.
+
+## 6. Retire Pages
+
+Retire Pages once mainnet has served from Workers for 7 days, including at least one deploy whose `workers` job passed, with no rollback. Do it before January (5.1).
 
 1. **`pages.yml`:**
    - Drop `actions/configure-pages`, `actions/upload-pages-artifact` and the `deploy` job (`actions/deploy-pages`).
    - Upload the site (with the kept chunks) as a plain artifact for the `workers` job.
    - Move the live-site check and the beacon count into the `workers` job.
    - Keep the `attest` job and the workflow's file name: `dg verify-app` looks up attestations by workflow (`pages.yml`), so renaming it would break verification of every build.
-2. **`pages-testnet.yml`:** keep pushing to `dash-forge-testnet-site`'s `gh-pages`, which holds the kept chunks. Delete its `CNAME` there, and remove the "Check the live site" wait for the Pages build.
+2. **`pages-testnet.yml`:** keep pushing to `dash-forge-testnet-site`'s `gh-pages`, which holds the kept chunks. Remove the lines in the push step that write `dest/CNAME` and `dest/.nojekyll`: a `CNAME` deleted only on the branch comes back with the next deploy.
 3. **Settings:**
    - In both repositories' Pages settings, remove the custom domain and turn Pages off.
    - Delete the `github-pages` environment.
    - Update [hosting.md](../hosting.md) (the opening paragraph, "What GitHub Pages serves") and this file.
-4. **After this, rolling back** means turning Pages back on and running `pages.yml`, which takes longer than minutes.
+4. **After this, rolling back** means turning Pages back on and running `pages.yml`: longer than minutes.
 
 Clean up: delete the scratch Worker `forge-web-scratch` (workers.dev) used for the 2026-11-30 tests.

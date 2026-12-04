@@ -23,8 +23,16 @@ const byHash = new Map(Object.entries(files).map(([p, h]) => [h, p]))
 const sha = (buf) => createHash('sha256').update(buf).digest('hex')
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compare.mjs)', Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }
 
-/** Follows redirects by hand, so the chain is visible. */
+/** Follows redirects by hand, so the chain is visible. A network error becomes a row, not a crash. */
 async function get(origin, path) {
+  try {
+    return await fetchChain(origin, path)
+  } catch (e) {
+    return { status: `error: ${e.cause?.code ?? e.message}`, chain: '', type: '', cache: '', hash: '', served: '' }
+  }
+}
+
+async function fetchChain(origin, path) {
   let url = new URL(path, origin)
   const chain = []
   for (let i = 0; i < 5; i++) {
