@@ -13,7 +13,9 @@ vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true }) }))
 vi.mock('@/hooks/use-async', () => ({ useAsync: () => ({ data: s.kind, error: null, loading: false, settled: true, reload: () => undefined }) }))
 vi.mock('@/hooks/use-orgs', async (orig) => ({ ...(await orig<typeof import('@/hooks/use-orgs')>()), ORGS_ON: true, useOrgRecords: () => s.records }))
 
-const { OrgConnectNote, useOwnerKind } = await import('./owner-chip')
+const { OrgConnectNote, orgOwnerName, useOwnerKind } = await import('./owner-chip')
+const { shortIdentity } = await import('@/lib/view/format')
+const { shortId } = await import('@/lib/utils')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -66,4 +68,15 @@ it("useOwnerKind names the organization: a connected record's label, else its pr
   s.records = [record]
   act(() => root.render(<Probe key="connected" />))
   expect(seen).toMatchObject({ text: 'Organization · 1 of 1', name: 'Acme Inc', forgeMade: true, connected: true })
+})
+
+it("orgOwnerName: the organization's name for the repo's owner pill, never its id again", () => {
+  const id = '7xmySibCHkYB2mUzx3NcGTzEmTuP1Na1FTDF5yiGa1aB'
+  expect(orgOwnerName('Acme', id)).toBe('Acme')
+  expect(orgOwnerName('  Acme  ', id)).toBe('Acme')
+  expect(orgOwnerName(null, id)).toBeNull()
+  expect(orgOwnerName(' ', id)).toBeNull()
+  expect(orgOwnerName(id, id)).toBeNull()
+  expect(orgOwnerName(shortIdentity(id), id)).toBeNull()
+  expect(orgOwnerName(shortId(id), id)).toBeNull()
 })

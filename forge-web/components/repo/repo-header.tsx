@@ -6,7 +6,7 @@
  * `(owner, name)` address.
  */
 
-import { OrgConnectNote, OwnerChip } from '@/components/org/owner-chip'
+import { OrgConnectNote, OwnerChip, orgOwnerName, useOwnerKind } from '@/components/org/owner-chip'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Archive, Code2, GitFork, GitPullRequest, KanbanSquare, Lock, MessageSquare, MoreHorizontal, Settings, ShieldCheck, Tag, Users } from 'lucide-react'
@@ -118,13 +118,18 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
   // The owner pill reads the same name: no extra request. Look-alikes of known names (TS-24).
   const ownerLookup = useSettledDpnsName(home.repo.ownerId)
   const ownerName = ownerLookup ?? undefined
+  // An organization with no DPNS name shows the name it chose, read once with the owner chip, and
+  // only once DPNS has none: it never stands in for a DPNS name still being read.
+  const chosen = orgOwnerName(useOwnerKind(home.repo.ownerId).name, home.repo.ownerId)
+  const orgName = ownerLookup === null ? chosen : null
+  const shownOwner = ownerName ?? orgName ?? undefined
   // The address bar shows the page's short URL, by the owner's name once read (CJ-6).
   useShortAddressBar(home.repo.visibility, ownerLookup)
   const repoName = home.repo.name || addr.name
   const lookalikes = [
-    ownerName ? { kind: 'owner' as const, name: ownerName, identity: home.repo.ownerId } : null,
+    shownOwner ? { kind: 'owner' as const, name: shownOwner, identity: home.repo.ownerId } : null,
     // Another owner's repo of the very same name is worth a note, unless this one is a fork.
-    { kind: 'repo' as const, name: repoName, identity: home.repo.ownerId, repoId: home.repo.repoId, label: `${ownerLabel(home.repo.ownerId, ownerName)}/${repoName}`, sameNameCounts: !home.v2.forkOf },
+    { kind: 'repo' as const, name: repoName, identity: home.repo.ownerId, repoId: home.repo.repoId, label: `${ownerLabel(home.repo.ownerId, shownOwner)}/${repoName}`, sameNameCounts: !home.v2.forkOf },
   ]
   const tabs = [
     { key: 'code', label: 'Code', path: '/repo', icon: Code2, refAware: true, count: null },
@@ -151,7 +156,7 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
                 45vw it cut a DPNS name to three letters on a phone. "/ name" goes under it when the
                 two do not fit one line, and the name truncates. */}
             <span className="flex min-w-0 max-w-full shrink-0">
-              <Author identityId={home.repo.ownerId} link className="min-w-0 max-w-full" />
+              <Author identityId={home.repo.ownerId} fallbackName={orgName} link className="min-w-0 max-w-full" />
             </span>
             <span className="flex min-w-0 max-w-full items-center gap-2">
               <span className="text-anvil-300 dark:text-anvil-600" aria-hidden>/</span>

@@ -15,12 +15,14 @@ import { cn, shortId } from '@/lib/utils'
 export interface IdentityPillProps {
   /** base58-encoded identity id. */
   identityId: string
-  /** Resolved DPNS name, when known. */
+  /** Resolved DPNS name, when known, else a self-chosen name with `chosenName`. */
   name?: string
+  /** `name` is the identity's own choice, not a DPNS name: it keeps the plain text color. */
+  chosenName?: boolean
   className?: string
 }
 
-export function IdentityPill({ identityId, name, className }: IdentityPillProps): JSX.Element {
+export function IdentityPill({ identityId, name, chosenName = false, className }: IdentityPillProps): JSX.Element {
   return (
     <span
       className={cn(
@@ -33,7 +35,9 @@ export function IdentityPill({ identityId, name, className }: IdentityPillProps)
     >
       <Identicon seed={identityId} size={20} />
       {name ? (
-        <span className="min-w-0 truncate font-medium text-dash-600 dark:text-dash-400" title={name}>{name}</span>
+        <span className={cn('min-w-0 truncate font-medium', chosenName ? 'text-anvil-800 dark:text-anvil-100' : 'text-dash-600 dark:text-dash-400')} title={name} data-name={chosenName ? 'chosen' : 'dpns'}>
+          {name}
+        </span>
       ) : null}
       <span className="shrink-0 font-mono text-anvil-500 dark:text-anvil-400" title={identityId} data-testid="identity-id">
         {shortId(identityId)}

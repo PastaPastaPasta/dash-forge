@@ -22,7 +22,7 @@ import { Button } from '@/components/ui/button'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK } from '@/lib/constants'
 import { findRequest } from '@/lib/org/requests'
-import { isForgeRoom, type RequestView } from '@/lib/org/service'
+import { givenName, isForgeRoom, type RequestView } from '@/lib/org/service'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
@@ -232,7 +232,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
         <ul className="mt-2 space-y-1 text-dense">
           {shownRecord.members.map((m) => (
             <li key={m.authPub}>
-              {m.name || `Member ${m.index}`}
+              {m.name ? givenName(m.name) : `Member ${m.index}`}
               {m.authPub === shownRecord.authPub ? <span className="text-anvil-500 dark:text-anvil-400"> (you)</span> : null}
             </li>
           ))}
@@ -365,7 +365,7 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
         <ul className="mt-2 space-y-1 text-dense">
           {(current?.config.participants ?? []).map((p) => (
             <li key={p.authPub}>
-              {p.name || `Signer ${p.index}`}
+              {p.name ? givenName(p.name) : `Signer ${p.index}`}
               {read && memberIdentity(read, p.authPub) === record.identityId ? <span className="text-anvil-500 dark:text-anvil-400"> (you)</span> : null}
             </li>
           ))}

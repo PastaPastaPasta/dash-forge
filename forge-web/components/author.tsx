@@ -16,16 +16,21 @@ export function Author({
   identityId,
   link = true,
   className,
+  fallbackName,
 }: {
   identityId: string
   link?: boolean
   className?: string
+  /** A self-chosen name (an organization's) shown, unlike a DPNS name, when the identity has none. */
+  fallbackName?: string | null
 }): JSX.Element {
-  const name = useDpnsName(identityId)
+  const dpns = useDpnsName(identityId)
+  const chosen = dpns === undefined ? fallbackName || undefined : undefined
+  const name = dpns ?? chosen
   // Inside a thread's bot scope only: a verified bot carries a badge.
   const operator = useBotOperator(identityId)
 
-  const pill = <IdentityPill identityId={identityId} name={name} className={className} />
+  const pill = <IdentityPill identityId={identityId} name={name} chosenName={chosen !== undefined} className={className} />
   const shown = !link ? (
     pill
   ) : (
