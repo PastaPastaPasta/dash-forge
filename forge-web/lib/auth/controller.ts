@@ -522,7 +522,7 @@ export class AuthController {
    * key) and is not recorded; a failed one is recorded only if the balance moved (it landed,
    * or paid a fee).
    */
-  private async charged<T>(identityId: string, kind: KeySpendKind, keyIdOf: (result: T | null) => number | null, update: () => Promise<T>): Promise<T> {
+  private async charged<T>(identityId: string, kind: KeySpendKind, keyIdOf: (result: T | null) => number | null, update: () => Promise<T>, action?: string): Promise<T> {
     // Every paid identity update goes through here: none is sent while the devnet is moving.
     assertWritesAllowed()
     const sdk = await this.getSdk()
@@ -542,19 +542,19 @@ export class AuthController {
         // should not wait on a balance that will not move.
         if (listening) {
           const now = await readBalance()
-          if (now !== null && now !== before) this.emitSpend(identityId, { kind, keyId: keyIdOf(null), balanceBefore: before }, Number(before! - now))
+          if (now !== null && now !== before) this.emitSpend(identityId, { kind, keyId: keyIdOf(null), balanceBefore: before }, Number(before! - now), action)
         }
         throw e
       }
       if (listening && result !== false) {
         const actualCredits = await measureActual(sdk, identityId, before).catch(() => null)
-        this.emitSpend(identityId, { kind, keyId: keyIdOf(result), balanceBefore: before }, actualCredits)
+        this.emitSpend(identityId, { kind, keyId: keyIdOf(result), balanceBefore: before }, actualCredits, action)
       }
       return result
     })
   }
 
-  private emitSpend(identityId: string, { kind, keyId, balanceBefore }: KeyCharge, actualCredits: number | null): void {
+  private emitSpend(identityId: string, { kind, keyId, balanceBefore }: KeyCharge, actualCredits: number | null, action?: string): void {
     this.spendListener?.({
       identityId,
       network: this.network,
@@ -565,6 +565,7 @@ export class AuthController {
       ...(KEY_SPEND_FLOORS[kind] !== undefined ? { estimateMinCredits: KEY_SPEND_FLOORS[kind] } : {}),
       actualCredits,
       balanceBefore,
+      ...(action !== undefined ? { action } : {}),
     })
   }
 
@@ -1185,10 +1186,11 @@ export class AuthController {
   /**
    * Run a paid identity update made elsewhere (Settings → Keys registering an encryption key)
    * through the ledger: as this identity's only writer, with its cost measured and recorded.
-   * `update` resolves with whether it sent anything.
+   * `update` resolves with whether it sent anything. `action`: the user action it belongs to
+   * (`lib/spend-toast.ts` `spendAction`), whose one toast then carries its charge.
    */
-  chargedUpdate(identityId: string, kind: KeySpendKind, update: () => Promise<boolean>): Promise<boolean> {
-    return this.charged(identityId, kind, () => null, update)
+  chargedUpdate(identityId: string, kind: KeySpendKind, update: () => Promise<boolean>, action?: string): Promise<boolean> {
+    return this.charged(identityId, kind, () => null, update, action)
   }
 
   /** Refuse an identity file made for another network (a testnet key on a devnet build). */

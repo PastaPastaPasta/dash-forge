@@ -26,23 +26,36 @@ import { formatDate } from '@/lib/view/format'
 
 export const ADD_KEY_LINE = "Your identity syncs its settings with a key this browser doesn't have yet."
 export const FIRST_KEY_LINE = "Your identity doesn't sync its settings yet. Turn it on with your recovery phrase, and they follow you to every device."
-export const UNLOCK_LINE = 'To share these settings with your other devices, unlock this browser.'
+/** A locked tab can't read the sync key or ask the identity: it knows only whether this device synced before. */
+export const UNLOCK_LINE = 'Unlock this browser to see your synced settings.'
+export const UNLOCK_UNKNOWN_LINE = 'Unlock this browser to see whether your settings sync.'
+export const LOCKED_SUMMARY = 'Settings sync'
 export const SYNCING_LINE = 'Syncing your settings with your identity…'
 export const FOR_NOW_LINE = 'These settings stay on this device for now.'
 
+function lastSynced(status: UserSyncStatus): string {
+  return 'syncedAt' in status && status.syncedAt !== null ? ` Last synced ${formatDate(status.syncedAt)}.` : ''
+}
+
+/** A tab holding only the signing key, with no key step to offer: whether sync is on is not known here, only whether this device synced. */
+function lockedOut(status: UserSyncStatus, unlocked: boolean): { readonly syncedHere: boolean } | null {
+  return !unlocked && status.kind === 'local' && keyStepOf(status) === null ? { syncedHere: status.syncedAt !== null } : null
+}
+
 function noteText(status: UserSyncStatus, synced: boolean, unlocked: boolean): string {
-  if (synced) {
-    const last = 'syncedAt' in status && status.syncedAt !== null ? ` Last synced ${formatDate(status.syncedAt)}.` : ''
-    return `Your storage and display settings follow your identity to your other devices.${last}`
-  }
+  const locked = lockedOut(status, unlocked)
+  if (locked) return locked.syncedHere ? `${UNLOCK_LINE}${lastSynced(status)}` : UNLOCK_UNKNOWN_LINE
+  if (synced) return `Your storage and display settings follow your identity to your other devices.${lastSynced(status)}`
   if (status.kind === 'error') return `Your settings could not sync just now (${status.message}). They stay on this device and sync again later.`
   if (keyStepOf(status) === 'add') return ADD_KEY_LINE
   if (keyStepOf(status) === 'first') return FIRST_KEY_LINE
   if (status.kind === 'syncing') return SYNCING_LINE
-  return unlocked ? FOR_NOW_LINE : UNLOCK_LINE
+  return FOR_NOW_LINE
 }
 
-function summaryText(status: UserSyncStatus, synced: boolean): string {
+function summaryText(status: UserSyncStatus, synced: boolean, unlocked: boolean): string {
+  const locked = lockedOut(status, unlocked)
+  if (locked) return locked.syncedHere ? 'Synced with your identity' : LOCKED_SUMMARY
   if (synced) return 'Synced with your identity'
   return status.kind === 'syncing' ? 'Syncing with your identity' : 'On this device only'
 }
@@ -113,10 +126,11 @@ export function SyncNote(): JSX.Element | null {
     )
   }
   const step = keyStepOf(status)
+  const unlocked = unlockScope === 'full'
   return wrap(
     <details open={arrival.open || undefined} className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
-      <summary className="cursor-pointer coarse:py-2">{summaryText(status, synced)}</summary>
-      <p className="max-w-2xl pt-1">{noteText(status, synced, unlockScope === 'full')}</p>
+      <summary className="cursor-pointer coarse:py-2">{summaryText(status, synced, unlocked)}</summary>
+      <p className="max-w-2xl pt-1">{noteText(status, synced, unlocked)}</p>
       {step === 'add' ? (
         <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
           {ADD_SYNC_KEY}

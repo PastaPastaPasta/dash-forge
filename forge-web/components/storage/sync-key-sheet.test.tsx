@@ -2,7 +2,8 @@
 /**
  * The sync line's key states (#751): moved (one action, "Add the new key"), a browser without the
  * identity's sync key (the same action), synced ("Move sync to a new key", one sheet: why, the
- * phrase, one button, then what to do next), and no key actions anywhere else.
+ * phrase, one button, then what to do next), and no key actions anywhere else. A turn-on or an
+ * added key closes its sheet once it lands: the line says the rest.
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -16,13 +17,13 @@ vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => state.status 
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'Owner11111111111111111111111111111111111111', signer: {}, origin: state.origin, controller: { chargedUpdate: calls.charged, noteOwnKey: calls.own } }) }))
 vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: calls.move, addSyncKeyWithPhrase: calls.add, turnOnSyncWithPhrase: calls.first }))
-vi.mock('@/lib/spend-toast', () => ({ namedAction: (t: string) => ({ title: t, done: t }), spendAction: (_l: unknown, run: (tag: <A>(a: A) => A) => Promise<unknown>) => run((a) => a) }))
+vi.mock('@/lib/spend-toast', () => ({ namedAction: (t: string) => ({ title: t, done: t }), spendAction: (_l: unknown, run: (tag: <A>(a: A) => A) => Promise<unknown>) => run((a) => ({ ...a, spendAction: 'action:1' })) }))
 vi.mock('@/lib/constants', async (orig) => {
   const real = await orig<typeof import('@/lib/constants')>()
   return { ...real, ACTIVE_NETWORK: { ...real.ACTIVE_NETWORK, key: 'testnet', v2: { ...real.ACTIVE_NETWORK.v2, user: 'User111111111111111111111111111111111111111' } } }
 })
 
-import { ADD_ACTION, ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ADDED, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURNED_ON, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE } from './sync-key-sheet'
+import { ADD_ACTION, ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE } from './sync-key-sheet'
 import { ADD_KEY_LINE, FIRST_KEY_LINE, SyncNote } from './sync-note'
 import { syncSettingsHref } from '@/lib/settings-links'
 
@@ -52,6 +53,7 @@ function show(status: UserSyncStatus): void {
 }
 
 const byTestId = (id: string): HTMLElement | null => document.querySelector(`[data-testid="${id}"]`)
+const dialogShown = (): boolean => document.querySelector('[role="dialog"]') !== null
 const buttons = (): string[] => [...document.querySelectorAll('button')].map((b) => b.textContent ?? '')
 
 function click(el: HTMLElement | null): void {
@@ -95,7 +97,7 @@ describe('the sync line', () => {
     expect(byTestId('sync-note')?.textContent).not.toContain(ADD_KEY_LINE)
   })
 
-  it('an identity with no sync key yet: "Turn on sync", one line of why, then on', async () => {
+  it('an identity with no sync key yet: "Turn on sync", one line of why, then the sheet closes', async () => {
     show({ kind: 'local', syncedAt: null, firstKey: true })
     expect(byTestId('sync-note')?.textContent).toContain(FIRST_KEY_LINE)
     expect(byTestId('sync-note')?.textContent).not.toContain(ADD_KEY_LINE)
@@ -105,7 +107,9 @@ describe('the sync line', () => {
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.querySelector('h2')?.textContent).toBe(TURN_ON_TITLE)
     expect(dialog.textContent).toContain(TURN_ON_WHY)
-    expect(TURN_ON_WHY).toBe('Turn on settings sync: adds a sync key made from your recovery phrase to your identity (one small fee).')
+    expect(TURN_ON_WHY).toBe('Your settings follow your identity to every device you sign in on. Your recovery phrase adds a sync key to your identity (one small fee).')
+    // The first line says why, not the title again.
+    expect(TURN_ON_WHY).not.toContain(TURN_ON_TITLE)
     expect([...dialog.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t !== '')).toEqual([TURN_ON_ACTION])
     calls.first.mockImplementation(async (p: { charged: (u: () => Promise<void>) => Promise<void> }) => {
       await p.charged(async () => {})
@@ -115,10 +119,12 @@ describe('the sync line', () => {
     await submit('words')
     expect(calls.first).toHaveBeenCalledTimes(1)
     expect(calls.first.mock.calls[0]![0]).toMatchObject({ mnemonic: 'words', networkKey: 'testnet' })
-    expect(calls.charged).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 'key:encryption', expect.any(Function))
+    // The identity update joins the action's one toast ("Settings sync turned on"), not a toast of its own.
+    expect(calls.charged).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 'key:encryption', expect.any(Function), 'action:1')
     expect(calls.add).not.toHaveBeenCalled()
     expect(calls.move).not.toHaveBeenCalled()
-    expect(byTestId('sync-key-done')?.textContent).toBe(TURNED_ON)
+    expect(dialogShown()).toBe(false)
+    expect(byTestId('sync-key-done')).toBeNull()
     expect(calls.own).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 5)
   })
 
@@ -127,7 +133,7 @@ describe('the sync line', () => {
     show({ kind: 'local', syncedAt: null, firstKey: true })
     click(byTestId('sync-turn-on'))
     await submit('words')
-    expect(byTestId('sync-key-done')?.textContent).toBe(ADDED)
+    expect(dialogShown()).toBe(false)
     expect(calls.own).not.toHaveBeenCalled()
   })
 
@@ -198,7 +204,7 @@ describe('the sync line', () => {
     await submit('words')
     expect(calls.first).toHaveBeenCalledTimes(1)
     expect(calls.move).not.toHaveBeenCalled()
-    expect(byTestId('sync-key-done')?.textContent).toBe(TURNED_ON)
+    expect(dialogShown()).toBe(false)
   })
 
   it('a refused add never asks for a check: nothing moved', async () => {
@@ -220,7 +226,7 @@ describe('the sync line', () => {
 })
 
 describe('the sheet', () => {
-  it('add: why, the phrase warning, the phrase, one button; then done', async () => {
+  it('add: why, the phrase warning, the phrase, one button; then the sheet closes', async () => {
     show({ kind: 'moved', syncedAt: 1 })
     click(byTestId('sync-add-key'))
     const dialog = document.querySelector('[role="dialog"]')!
@@ -232,7 +238,7 @@ describe('the sheet', () => {
     expect(calls.add).toHaveBeenCalledTimes(1)
     expect(calls.add.mock.calls[0]![0]).toMatchObject({ identityId: 'Owner11111111111111111111111111111111111111', contractId: 'User111111111111111111111111111111111111111', mnemonic: '  abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about ' })
     expect(calls.move).not.toHaveBeenCalled()
-    expect(byTestId('sync-key-done')?.textContent).toBe(ADDED)
+    expect(dialogShown()).toBe(false)
   })
 
   it('move: one line of why, then the four lines of what follows, the phrase field cleared', async () => {
@@ -300,7 +306,7 @@ describe('the sheet', () => {
     show({ kind: 'synced', syncedAt: 1 })
     click(byTestId('sync-move-key'))
     await submit('words')
-    expect(calls.charged).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 'key:encryption', expect.any(Function))
+    expect(calls.charged).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 'key:encryption', expect.any(Function), 'action:1')
   })
 
   it('a refusal is said in its words and nothing is done', async () => {
@@ -357,6 +363,18 @@ describe('arriving from an organization page (#sync, ?next=)', () => {
     expect(back.textContent).toBe('Back to the invitation')
     // (next/link drops the trailing slash the app's `trailingSlash` config keeps.)
     expect(back.getAttribute('href')).toMatch(/^\/org\/?\?id=Org1&join=c1$/)
+  })
+
+  it('turning sync on from the invitation: the sheet closes, and going back is the one step', async () => {
+    arrive(invite, { kind: 'local', syncedAt: null, firstKey: true })
+    click(byTestId('sync-turn-on'))
+    await submit('words')
+    expect(dialogShown()).toBe(false)
+    // The key is stored: the driver starts the first sync.
+    show({ kind: 'syncing', syncedAt: null })
+    expect(byTestId('sync-back-link')?.textContent).toBe('Back to the invitation')
+    expect(byTestId('sync-note')?.textContent).toContain('Syncing with your identity')
+    expect(buttons()).toEqual([])
   })
 
   it('a next that leaves the site is ignored, and nothing opens without #sync', () => {
