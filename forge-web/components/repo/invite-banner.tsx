@@ -14,6 +14,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useSearchParams } from '@/hooks/use-route'
 import { UserPlus } from 'lucide-react'
 import { CONSENT_LAG_RETRIES, acceptInvite, findConsent, readConsents, readMembershipsCached, repoContractIds, type RepoRef } from '@/lib/repo'
@@ -381,7 +382,16 @@ export function mayAdd(check: { readonly accepted: boolean | null; readonly erro
 }
 
 /** What the add form knows of the typed identity's acceptance: checking, not accepted (with Check again), or a failed read. */
-export function ConsentCheck({ identity, check }: { identity: string | null; check: ReturnType<typeof useInviteAccepted> }): JSX.Element | null {
+export function ConsentCheck({
+  identity,
+  check,
+  acceptHref,
+}: {
+  identity: string | null
+  check: ReturnType<typeof useInviteAccepted>
+  /** The typed identity is the signed-in member's own: where they accept the invitation themselves. */
+  acceptHref?: string
+}): JSX.Element | null {
   if (identity === null) return null
   if (check.error !== null) {
     return (
@@ -401,6 +411,21 @@ export function ConsentCheck({ identity, check }: { identity: string | null; che
     )
   }
   if (check.accepted) return null
+  if (acceptHref !== undefined) {
+    return (
+      <p role="status" className="mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="consent-missing-self">
+        You need to accept the invitation before you can be added.{' '}
+        <Link href={acceptHref} className="font-medium underline">
+          Accept it
+        </Link>
+        , then{' '}
+        <button type="button" className="underline" disabled={check.checking} onClick={check.recheck}>
+          check again
+        </button>
+        .
+      </p>
+    )
+  }
   return (
     <p role="status" className="mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="consent-missing">
       <Author identityId={identity} link={false} /> hasn&apos;t accepted your invitation yet, so they can&apos;t be added. Send them the invite link
