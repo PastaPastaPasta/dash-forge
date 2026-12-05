@@ -103,9 +103,12 @@ test('w3. contributor opens an issue, comments, and closes it as its author', as
 
 test('w4. the writer labels the issue with a member event', async ({ browser }) => {
   const page = await signedIn(browser, 'COLLAB', repoPath('issue', '&number=1'))
-  // The label picker (#81): a label the repo has not defined yet is created, then applied.
+  // The label picker (#81): a label the repo has not defined yet is created, then applied. The
+  // repo is new, so the picker opens on "No labels in this repo yet" and one "Create a label".
   await page.getByRole('button', { name: /edit labels/i }).click()
-  await page.getByLabel('Filter or create a label').fill('triaged')
+  await expect(page.getByText('No labels in this repo yet')).toBeVisible()
+  await page.getByRole('button', { name: 'Create a label', exact: true }).click()
+  await page.getByLabel('Label name', { exact: true }).fill('triaged')
   await page.getByRole('button', { name: /create label/i }).click()
   await confirmWrite(page, /sign & create/i)
   await expect(page.getByLabel('Applied labels').locator('[data-label="triaged"]')).toBeVisible({ timeout: 90_000 })
