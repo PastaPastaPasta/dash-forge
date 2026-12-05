@@ -65,6 +65,9 @@ import { FiatNote } from '@/components/ui/fiat-note'
 import { DOCS } from '@/lib/docs-links'
 import { PhoneCloneBox } from '@/components/repo/phone-clone'
 import { expectCliKey } from '@/lib/auth/key-watch'
+import { useOrgRecords } from '@/hooks/use-orgs'
+import { asksOrgForMaintain, askMaintainHref, branchProtected, orgMemberRequestsApply } from '@/lib/org/repo-access'
+import { buttonClass } from '@/components/ui/button'
 
 /** The ref bar counts at most this many commits (one read each), then shows `100+`. */
 const HOME_COMMIT_COUNT_CAP = 100
@@ -326,9 +329,25 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
   const { identity } = useAuth()
   // Copying a `dg auth login` here tells the new-key alert that a dg key may follow (TS-07).
   const expectDgKey = (): void => expectCliKey(ACTIVE_NETWORK.network, identity)
-  const branchName = shellWord(branch.replace(/^refs\/heads\//, ''))
+  const shortBranch = branch.replace(/^refs\/heads\//, '')
+  const branchName = shellWord(shortBranch)
   const repoName = home.repo.name || addr.name
   const ownerName = useOwnerName(home.repo.ownerId).name
+  const { role, known, failed } = useViewerRole(home.repo)
+  const orgMember = useOrgRecords().some((r) => r.orgId === home.repo.ownerId)
+  // The organization is the repo's only maintainer, and only a maintainer pushes to its protected default branch.
+  const orgAsk = asksOrgForMaintain({
+    orgMember,
+    requestsApply: orgMemberRequestsApply(home),
+    viewer: identity,
+    ownerId: home.repo.ownerId,
+    role,
+    roleKnown: known,
+    roleFailed: failed,
+    protectedBranch: branchProtected(home, shortBranch),
+  })
+  // While an org member's role is read, neither the push steps nor the ask: one of them would jump away.
+  const askOrg = orgAsk !== null
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'
   return (
     <section
@@ -345,18 +364,31 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
             is empty.
           </h2>
         </div>
-        <p className={`mt-1 ${note}`}>
-          {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
-        </p>
+        {orgAsk === 'ask' && identity !== null ? (
+          <div className="mt-1 space-y-3" data-testid="empty-repo-ask-org">
+            <p className={note}>
+              {ownerLabel(addr.owner, ownerName)} maintains this repo. Ask it to make you a maintainer to push to {shortBranch}.
+            </p>
+            <Link href={askMaintainHref(addr, identity)} className={buttonClass({ variant: 'primary', size: 'sm' })}>
+              Ask to be a maintainer
+            </Link>
+          </div>
+        ) : orgAsk === 'pending' ? null : (
+          <p className={`mt-1 ${note}`}>
+            {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
+          </p>
+        )}
       </div>
 
-      <div className="space-y-1.5">
-        <h3 className="text-dense font-medium">Push an existing repository</h3>
-        <CopyRow text={cmd.remoteAdd} label="Copy the remote add command" />
-        <CopyRow text={cmd.setNetwork} label="Copy the network setting" />
-        <CopyRow text={`git branch -m ${branchName}`} label="Copy the branch rename command" />
-        <CopyRow text={`git push -u origin ${branchName}`} label="Copy the push command" />
-      </div>
+      {askOrg ? null : (
+        <div className="space-y-1.5">
+          <h3 className="text-dense font-medium">Push an existing repository</h3>
+          <CopyRow text={cmd.remoteAdd} label="Copy the remote add command" />
+          <CopyRow text={cmd.setNetwork} label="Copy the network setting" />
+          <CopyRow text={`git branch -m ${branchName}`} label="Copy the branch rename command" />
+          <CopyRow text={`git push -u origin ${branchName}`} label="Copy the push command" />
+        </div>
+      )}
 
       <div className="space-y-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
         <details className="text-dense">
@@ -421,7 +453,7 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         </details>
       </div>
 
-      {!configured && canConfigure ? (
+      {!configured && canConfigure && !askOrg ? (
         <p className={note}>
           No storage configured (~{PUSH_COST_DASH.perMib} DASH/MiB on Platform<FiatNote dash={PUSH_COST_DASH.perMib} />).{' '}
           <Link href="/settings/storage/" className="hit-area font-medium text-forge-700 underline dark:text-forge-400">

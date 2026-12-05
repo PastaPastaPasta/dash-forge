@@ -53,8 +53,24 @@ vi.mock('@/components/repo/invite-banner', () => ({
   mayAdd: (c: { accepted: boolean | null; error: string | null }) => c.accepted === true || (c.accepted === null && c.error !== null),
   Invitations: () => null,
   useInviteAccepted: (_repo: unknown, id: string | null) => ({ accepted: id === null ? null : consent.accepted, checking: false, error: id === null ? null : consent.error, recheck: () => undefined }),
-  ConsentCheck: ({ identity, check }: { identity: string | null; check: { accepted: boolean | null } }) =>
-    identity !== null && check.accepted === false ? <p data-testid="consent-missing">not accepted</p> : null,
+  INVITE_PARAM: 'invite',
+  ConsentCheck: ({ identity, check, acceptHref }: { identity: string | null; check: { accepted: boolean | null }; acceptHref?: string }) =>
+    identity !== null && check.accepted === false ? (
+      <p data-testid={acceptHref === undefined ? 'consent-missing' : 'consent-missing-self'} data-accept-href={acceptHref}>
+        not accepted
+      </p>
+    ) : null,
+}))
+// The query the page was opened with (`add=` from "Ask to be a maintainer").
+const query = vi.hoisted(() => ({ params: {} as Record<string, string> }))
+vi.mock('@/hooks/use-query-param', async (orig) => ({
+  ...(await orig<typeof import('@/hooks/use-query-param')>()),
+  useParam: (name: string, fallback = '') => query.params[name] ?? fallback,
+}))
+// The organization that owns the repo, when the signed-in member connected it (null: a person owns it).
+const orgRecord = vi.hoisted(() => ({ value: null as { orgId: string; threshold: number; members: unknown[]; label: string } | null }))
+vi.mock('@/components/org/use-org-requester', () => ({
+  useOrgRequester: () => ({ record: orgRecord.value, dialog: null, submit: async () => true, cost: () => ({ credits: 0 }), solo: false }),
 }))
 vi.mock('@/components/repo/webhook-settings', () => ({ WebhookSettings: () => null }))
 vi.mock('@/components/repo/private-members', () => ({ PrivateMembers: () => <div data-testid="private-members" /> }))
@@ -98,6 +114,8 @@ beforeEach(() => {
   ownerOrgName.value = null
   consent.accepted = true
   consent.error = null
+  query.params = {}
+  orgRecord.value = null
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -425,5 +443,85 @@ describe('one section at a time, picked by the URL hash', () => {
     await render(repoHome('public'), 'danger')
     expect(heading()).toBe('Members')
     expect(host.querySelector('nav a[href="#danger"]')).toBeNull()
+  })
+})
+
+describe('Add a member on a repo an organization owns: an org member adding themselves starts on Maintain', () => {
+  const ME = 'CJao2MVHL4x3f2Ko2xTUibnZ8G1t9exTPtvJnCbHAgDH'
+  const OTHER = 'EA8HsynH63cw1i8xQLoARwk43sDf74HrKut1D4RV3L35'
+  const checked = (): string | null | undefined =>
+    host.querySelector('[data-testid="role-picker"]:not([aria-label="Change role to"]) [aria-checked="true"]')?.getAttribute('data-role')
+  const input = (): HTMLInputElement => host.querySelector<HTMLInputElement>('#member-id')!
+  async function type(value: string): Promise<void> {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    await act(async () => {
+      setValue?.call(input(), value)
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  beforeEach(() => {
+    viewer.id = ME
+    role.value = null
+    orgRecord.value = { orgId: 'owner', threshold: 2, members: [{}, {}, {}], label: 'Acme' }
+  })
+
+  it('preselects Maintain for themselves and keeps Write for anyone else', async () => {
+    await render(repoHome('public'))
+    expect(checked()).toBe('writer')
+    await type(ME)
+    expect(checked()).toBe('maintainer')
+    await type(OTHER)
+    expect(checked()).toBe('writer')
+  })
+
+  it('Add asks the organization for Maintain access for them', async () => {
+    await render(repoHome('public'))
+    await type(ME)
+    const add = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Add') as HTMLButtonElement
+    await act(async () => add.click())
+    expect(document.body.textContent).toContain('Add with Maintain access')
+    expect(document.body.textContent).toContain('once 2 of 3 members of Acme sign')
+  })
+
+  it('keeps the role they pick over the default', async () => {
+    await render(repoHome('public'))
+    await type(ME)
+    const write = host.querySelector<HTMLButtonElement>('[data-testid="role-picker"] [data-role="writer"]')!
+    await act(async () => write.click())
+    expect(checked()).toBe('writer')
+  })
+
+  it('keeps Write when a person owns the repo, even for themselves', async () => {
+    orgRecord.value = null
+    viewer.id = 'owner'
+    await render(repoHome('public'))
+    await type(ME)
+    expect(checked()).toBe('writer')
+  })
+
+  it('opens from "Ask to be a maintainer" with them in the form, on Maintain', async () => {
+    query.params = { add: ME }
+    await render(repoHome('public'))
+    expect(input().value).toBe(ME)
+    expect(checked()).toBe('maintainer')
+  })
+
+  it('fills in nobody but the signed-in member', async () => {
+    query.params = { add: OTHER }
+    await render(repoHome('public'))
+    expect(input().value).toBe('')
+  })
+
+  it('points a member who never accepted to the invitation for themselves', async () => {
+    consent.accepted = false
+    await render(repoHome('public'))
+    await type(ME)
+    const note = host.querySelector('[data-testid="consent-missing-self"]')
+    const url = new URL(note?.getAttribute('data-accept-href') ?? '', 'https://forge.example')
+    expect(url.searchParams.get('invite')).toBe('maintainer')
+    expect(url.searchParams.get('add')).toBe(ME)
+    expect(url.hash).toBe('#collaborators')
+    await type(OTHER)
+    expect(host.querySelector('[data-testid="consent-missing"]')).not.toBeNull()
   })
 })

@@ -12,7 +12,9 @@ import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
 import { useOwnerName } from '@/components/org/owner-name'
 import { changeRoleRequest, grantRequest, revokeRequest } from '@/lib/org/actions'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { repoHref, useParam } from '@/hooks/use-query-param'
+import { ADD_SELF_PARAM, defaultAddRole } from '@/lib/org/repo-access'
 import { Fingerprint } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import type { RepoRef } from '@/lib/repo'
@@ -21,7 +23,7 @@ import { ConsentMissingError, changeMemberRole, findConsent, grantMember, invali
 import { addMemberCost, keyedRoleChangeCost, planRotation, removalCost, removalEffect } from '@/lib/repo/private-members'
 import { usePrivateWrite } from '@/hooks/use-private-write'
 import { ResolvedPerson } from '@/components/repo/resolved-person'
-import { ConsentCheck, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
+import { ConsentCheck, INVITE_PARAM, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
 import { MembersContentSetting, RemovalReads, useMembersKeyBlock } from '@/components/repo/audience'
 import type { Membership, Role as MemberRole } from '@/lib/rules/v2'
 import { NetworkBadge } from '@/components/ui/network-badge'
@@ -160,7 +162,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   // A member added to a repo with members-only content before they have an encryption key.
   const [noKeyYet, setNoKeyYet] = useState<string | null>(null)
   const [memberId, setMemberId] = useState('')
-  const [role, setRole] = useState<MemberRole>('writer')
+  // The role picked in the add form, or null for its default (Maintain for an org member adding themselves).
+  const [pickedRole, setRole] = useState<MemberRole | null>(null)
   const [action, setAction] = useState<MemberAction | null>(null)
   // The member row whose role picker is open (`role:identity`).
   const [changing, setChanging] = useState<string | null>(null)
@@ -169,6 +172,15 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   const idError = person.error
   // Whether the typed identity accepted, read before Add prices anything (QW4-036).
   const typed = person.id
+  const role = pickedRole ?? defaultAddRole(orgOwned, typed, identity)
+  // "Ask to be a maintainer" on an empty org-owned repo: the form starts on the signed-in member themselves.
+  const addSelf = useParam(ADD_SELF_PARAM)
+  const prefilled = useRef(false)
+  useEffect(() => {
+    if (prefilled.current || addSelf === '' || identity === null || addSelf !== identity) return
+    prefilled.current = true
+    setMemberId(addSelf)
+  }, [addSelf, identity])
   const consent = useInviteAccepted(repo, isOwner && repo.visibility !== 'private' ? typed : null)
   // A key-aware change needs this tab's encryption key: offer the unlock instead of failing on it.
   const keyBlock = useMembersKeyBlock(keyed && action !== null, network)
@@ -390,7 +402,13 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
             <RoleSummary role={role} />
             {idError ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">{idError}</p> : null}
             <ResolvedPerson person={person} />
-            {awaiting !== typed ? <ConsentCheck identity={typed} check={consent} /> : null}
+            {awaiting !== typed ? <ConsentCheck
+                identity={typed}
+                check={consent}
+                {...(typed !== null && typed === identity
+                  ? { acceptHref: `${repoHref('/repo/settings', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role, [ADD_SELF_PARAM]: typed })}#collaborators` }
+                  : {})}
+              /> : null}
             <Invitations
               repo={repo}
               members={members.data === null ? null : memberRows.map((m) => m.identity)}

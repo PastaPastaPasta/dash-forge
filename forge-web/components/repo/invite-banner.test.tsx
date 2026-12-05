@@ -392,3 +392,19 @@ describe('useInviteAccepted: Add knows before it prices anything (QW4-036)', () 
     expect(q('consent-check-error')?.textContent).toMatch(/consent read failed/)
   })
 })
+
+describe('ConsentCheck for the signed-in member adding themselves', () => {
+  const missing = { accepted: false, checking: false, error: null, recheck: () => undefined }
+  it('sends them to accept the invitation themselves, not to send an invite link', () => {
+    act(() => root.render(<ConsentCheck identity={ME} check={missing} acceptHref="/repo/settings/?owner=o&name=demo&invite=maintainer#collaborators" />))
+    const note = q('consent-missing-self')
+    expect(note?.textContent).toContain('You need to accept the invitation before you can be added.')
+    expect(note?.querySelector('a')?.getAttribute('href')).toContain('invite=maintainer#collaborators')
+    expect(q('consent-missing')).toBeNull()
+  })
+  it('keeps the invite-link wording for anyone else', () => {
+    act(() => root.render(<ConsentCheck identity={ME} check={missing} />))
+    expect(q('consent-missing')?.textContent).toContain("hasn't accepted your invitation yet")
+    expect(q('consent-missing-self')).toBeNull()
+  })
+})
