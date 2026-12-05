@@ -15,6 +15,7 @@ import { Archive, Code2, GitFork, GitPullRequest, KanbanSquare, Lock, MessageSqu
 import type { RepoHome } from '@/lib/view'
 import { CopyLinkButton } from '@/components/ui/copy-link'
 import { Author } from '@/components/author'
+import { OwnerAuthor } from '@/components/org/owner-author'
 import { StarButton } from '@/components/repo/star-button'
 import { WatchButton } from '@/components/repo/watch-button'
 import { useTargetCounts, useViewerRole, type ViewerRole } from '@/hooks/use-repo-chrome'
@@ -131,7 +132,7 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
   const TitleTag = VIEWS_WITH_OWN_H1.includes(pathname) ? 'div' : 'h1'
   // The owner pill reads the same name: no extra request. Look-alikes of known names (TS-24).
   // An organization with no DPNS name shows the name it chose, read once with the owner chip.
-  const { dpns: ownerLookup, orgName, name } = useOwnerName(home.repo.ownerId)
+  const { dpns: ownerLookup, name } = useOwnerName(home.repo.ownerId)
   const shownOwner = name ?? undefined
   // The address bar shows the page's short URL, by the owner's name once read (CJ-6).
   useShortAddressBar(home.repo.visibility, ownerLookup)
@@ -166,7 +167,7 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
                 45vw it cut a DPNS name to three letters on a phone. "/ name" goes under it when the
                 two do not fit one line, and the name truncates. */}
             <span className="flex min-w-0 max-w-full shrink-0">
-              <Author identityId={home.repo.ownerId} fallbackName={orgName} link className="min-w-0 max-w-full" />
+              <OwnerAuthor ownerId={home.repo.ownerId} className="min-w-0 max-w-full" />
             </span>
             <span className="flex min-w-0 max-w-full items-center gap-2">
               <span className="text-anvil-300 dark:text-anvil-600" aria-hidden>/</span>
