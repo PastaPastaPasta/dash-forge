@@ -18,6 +18,7 @@ import type { WriteSpec } from '@/lib/org/transition'
 import { useOrgKey } from '@/hooks/use-org-key'
 import { unlockedFor, type OrgRecord, type Unlocked } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
+import { syncedMemberKey } from './org-key-unlock'
 import { UnlockDialog } from './unlock-dialog'
 
 export class UnlockCancelled extends Error {
@@ -47,15 +48,24 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
   const needsMember = signer !== null && view !== null && !view.members.some((m) => m.ownerId === signer.identityId)
   const orgKey = useOrgKey()
   const [asking, setAsking] = useState(false)
+  // Each ask mounts a fresh dialog; `slotLacksKey`: the synced settings were read and don't hold this key.
+  const [ask, setAsk] = useState({ n: 0, slotLacksKey: false })
   const waiter = useRef<{ resolve: (u: Unlocked) => void; reject: (e: Error) => void } | null>(null)
 
   const unlock = async (r: OrgRecord): Promise<Unlocked> => {
     const known = unlockedFor(r.authPub)
     if (known) return known
     // An organization made in Forge: the member phrase is in the synced `org` slot, never typed (§12.2).
-    if (isForgeRoom(r) && orgKey.state === 'ready') return orgKey.unlocked()
+    // Otherwise the dialog: a locked tab unlocks in place first, then signs with that synced key.
+    let slotLacksKey = false
+    if (isForgeRoom(r) && orgKey.state === 'ready') {
+      const synced = await syncedMemberKey(orgKey, r)
+      if (synced !== null) return synced
+      slotLacksKey = true
+    }
     return new Promise<Unlocked>((resolve, reject) => {
       waiter.current = { resolve, reject }
+      setAsk((a) => ({ n: a.n + 1, slotLacksKey }))
       setAsking(true)
     })
   }
@@ -100,8 +110,11 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
   const dialog =
     record === null ? null : (
       <UnlockDialog
+        key={ask.n}
         open={asking}
         record={record}
+        orgKey={orgKey}
+        slotLacksKey={ask.slotLacksKey}
         onClose={() => {
           setAsking(false)
           waiter.current?.reject(new UnlockCancelled())

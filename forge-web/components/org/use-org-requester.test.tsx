@@ -1,0 +1,261 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { participantKeys, seedFromMnemonic } from '@/lib/org/derive'
+import { lockAll, type OrgRecord, type Unlocked } from '@/lib/org/store'
+
+const PHRASE = `${'abandon '.repeat(11)}about`
+const ME = participantKeys(seedFromMnemonic(PHRASE)).authPub
+const ORG_ID = 'Org1111111111111111111111111111111111111111'
+const multisigMade: OrgRecord = {
+  network: 'testnet',
+  orgId: ORG_ID,
+  room: 't_000102030405060708090a0b0c0d0e0f',
+  relay: 'https://multisig.dashhq.org',
+  authPub: ME,
+  label: 'Acme',
+  threshold: 2,
+  members: [
+    { index: 1, name: 'p1', authPub: ME },
+    { index: 2, name: 'p2', authPub: 'b'.repeat(64) },
+  ],
+}
+const forgeMade: OrgRecord = { ...multisigMade, room: ORG_ID }
+
+const SIGNER = 'Me1111111111111111111111111111111111111111'
+const auth = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth.value }))
+const orgKey = vi.hoisted(() => ({ state: 'off' as string, existing: vi.fn(), phrase: vi.fn(), unlocked: vi.fn(), pointer: vi.fn() }))
+vi.mock('@/hooks/use-org-key', () => ({ useOrgKey: () => orgKey }))
+const orgs = vi.hoisted(() => ({ records: [] as OrgRecord[] }))
+vi.mock('@/hooks/use-orgs', () => ({
+  ORGS_ON: true,
+  refreshOrgs: () => undefined,
+  useOrgRecords: () => orgs.records,
+  useOrgView: () => ({ view: { members: [{ ownerId: 'Me1111111111111111111111111111111111111111' }], roster: { threshold: 2 } }, error: null, polling: false, reload: () => undefined }),
+}))
+vi.mock('./use-org-guard', () => ({ useOrgWriteGuard: () => () => true }))
+const svc = vi.hoisted(() => ({ create: vi.fn() }))
+vi.mock('@/lib/org/service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/service')>()), createRequest: svc.create, ceremonyStateOf: () => null }))
+vi.mock('@/lib/constants', async (orig) => {
+  const real = await orig<typeof import('@/lib/constants')>()
+  const net = real.NETWORKS[real.DEFAULT_NETWORK]
+  return { ...real, NETWORKS: { ...real.NETWORKS, [real.DEFAULT_NETWORK]: { ...net, v2: net.v2 ?? ({} as NonNullable<typeof net.v2>) } } }
+})
+// The wallet SDK behind mnemonic checks doesn't load in jsdom.
+vi.mock('@/lib/auth/hd', async (orig) => ({ ...(await orig<typeof import('@/lib/auth/hd')>()), isValidMnemonic: async () => true }))
+vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk')>()), ensureSdk: async () => ({}) }))
+
+const { UnlockCancelled, useOrgRequester } = await import('./use-org-requester')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const router = { push: vi.fn(), replace: vi.fn(), back: vi.fn(), forward: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }
+const sent = vi.fn()
+
+function Harness(): JSX.Element {
+  const r = useOrgRequester(ORG_ID)
+  return (
+    <>
+      <button
+        data-testid="send"
+        onClick={() => void r.submit(async () => ({ specs: [] }) as never).then(sent, (e: unknown) => sent(e))}
+      >
+        Send
+      </button>
+      {r.dialog}
+    </>
+  )
+}
+
+let host: HTMLDivElement
+let root: Root
+const render = (): void =>
+  act(() =>
+    root.render(
+      <AppRouterContext.Provider value={router as never}>
+        <Harness />
+      </AppRouterContext.Provider>,
+    ),
+  )
+const q = (id: string): HTMLElement | null => document.querySelector(`[data-testid="${id}"]`)
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await act(async () => await Promise.resolve())
+}
+const send = async (): Promise<void> => {
+  await act(async () => q('send')!.click())
+  await settle()
+}
+const typePhrase = (input: HTMLInputElement, value: string): void =>
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+const signedWith = (): string => (svc.create.mock.calls[0]![2] as Unlocked).keys.authPub
+
+const SIGNED_IN = { identity: SIGNER, signer: { identityId: SIGNER }, isLoading: false, locked: false, logout: () => undefined }
+
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  svc.create.mockResolvedValue('0123456789abcdef')
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  lockAll()
+  vi.resetAllMocks()
+  auth.value = {}
+  orgKey.state = 'off'
+})
+
+describe('an organization request from outside the org pages, on a reloaded (locked) tab', () => {
+  it('a Forge-made organization offers the tab Unlock, then signs with the synced key and asks for no phrase', async () => {
+    const unlockMore = vi.fn(async () => {
+      auth.value = { ...auth.value, unlockScope: 'full' }
+      orgKey.state = 'ready'
+    })
+    auth.value = { ...SIGNED_IN, unlockScope: 'signing', vaults: [{ identityId: SIGNER, methods: ['passphrase'] }], controller: { unlockMore } }
+    orgKey.state = 'no-sync'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    orgs.records = [forgeMade]
+    render()
+    await send()
+
+    expect(q('org-unlock-tab')?.textContent).toContain('Unlock this tab to sign')
+    expect(document.body.textContent).not.toContain('multisig.dashhq.org')
+    expect(document.body.textContent).toContain('organization key for Acme')
+    const more = q('org-unlock-use-phrase') as HTMLDetailsElement
+    expect(more.open).toBe(false)
+    expect(more.querySelector('summary')!.textContent).toBe('Use the organization key instead')
+    expect(svc.create).not.toHaveBeenCalled()
+
+    const field = document.querySelector('#org-unlock-tab-passphrase') as HTMLInputElement
+    act(() => {
+      field.value = 'pw'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => (field.form as HTMLFormElement).requestSubmit())
+    expect(unlockMore).toHaveBeenCalledWith({ passphrase: 'pw' })
+    render()
+    await settle()
+    await vi.waitFor(() => expect(svc.create).toHaveBeenCalledTimes(1))
+    expect(signedWith()).toBe(ME)
+    expect(orgKey.phrase).not.toHaveBeenCalled()
+    expect(orgKey.unlocked).not.toHaveBeenCalled()
+    expect(router.push).toHaveBeenCalledWith(expect.stringContaining('sent=1'))
+    expect(q('org-unlock-tab')).toBeNull()
+  })
+
+  it('keeps the organization key one step away: entering it signs without unlocking the tab', async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'signing', vaults: [{ identityId: SIGNER, methods: ['passphrase'] }], controller: { unlockMore: vi.fn() } }
+    orgKey.state = 'no-sync'
+    orgs.records = [forgeMade]
+    render()
+    await send()
+
+    const submit = q('org-unlock-submit') as HTMLButtonElement
+    expect(submit.textContent).toBe('Use this key')
+    expect(submit.disabled).toBe(true)
+    typePhrase(q('org-unlock-use-phrase')!.querySelector('[data-testid="org-phrase"]') as HTMLInputElement, PHRASE)
+    expect(submit.disabled).toBe(false)
+    await act(async () => submit.click())
+    await vi.waitFor(() => expect(svc.create).toHaveBeenCalledTimes(1))
+    expect(signedWith()).toBe(ME)
+    expect(orgKey.existing).not.toHaveBeenCalled()
+  })
+
+  it('an organization made in multisig.dashhq.org still asks for its phrase there', async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'signing' }
+    orgKey.state = 'no-sync'
+    orgs.records = [multisigMade]
+    render()
+    await send()
+
+    expect(q('org-unlock-tab')).toBeNull()
+    expect(document.body.textContent).toContain('Enter the seed phrase you use in multisig.dashhq.org for Acme')
+    typePhrase(q('org-phrase') as HTMLInputElement, PHRASE)
+    await act(async () => (q('org-unlock-submit') as HTMLButtonElement).click())
+    await vi.waitFor(() => expect(svc.create).toHaveBeenCalledTimes(1))
+    expect(signedWith()).toBe(ME)
+  })
+
+  it('an unlocked tab with the synced key signs at once, with no dialog', async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'full' }
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    orgs.records = [forgeMade]
+    render()
+    await send()
+    await vi.waitFor(() => expect(svc.create).toHaveBeenCalledTimes(1))
+    expect(signedWith()).toBe(ME)
+    expect(q('org-unlock-submit')).toBeNull()
+  })
+
+  it('synced settings without this key fall back to the phrase, in Forge words', async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'full' }
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(null)
+    orgs.records = [forgeMade]
+    render()
+    await send()
+    await vi.waitFor(() => expect(q('org-unlock-problem')?.textContent).toContain("Your synced settings don't hold your key for Acme"))
+    expect(q('org-phrase')).not.toBeNull()
+    expect(document.body.textContent).toContain('Enter your organization key for Acme')
+    expect(document.body.textContent).not.toContain('multisig.dashhq.org')
+    expect(svc.create).not.toHaveBeenCalled()
+  })
+
+  it('a synced key that is not a member of this organization is never used: the phrase is asked instead', async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'full' }
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(`${'zoo '.repeat(11)}wrong`)
+    orgs.records = [forgeMade]
+    render()
+    await send()
+    await vi.waitFor(() => expect(q('org-unlock-problem')?.textContent).toContain("Your synced settings don't hold your key for Acme"))
+    expect(orgKey.existing).toHaveBeenCalledTimes(1)
+    expect(svc.create).not.toHaveBeenCalled()
+    typePhrase(q('org-phrase') as HTMLInputElement, PHRASE)
+    await act(async () => (q('org-unlock-submit') as HTMLButtonElement).click())
+    await vi.waitFor(() => expect(svc.create).toHaveBeenCalledTimes(1))
+    expect(signedWith()).toBe(ME)
+  })
+
+  it('while the synced key is read after the unlock, the dialog says so and then signs', async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'full' }
+    orgKey.state = 'checking'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    orgs.records = [forgeMade]
+    render()
+    await send()
+    expect(q('org-unlock-reading')?.textContent).toBe('Reading your organization key…')
+    expect(q('org-phrase')).toBeNull()
+    expect(q('org-unlock-submit')).toBeNull()
+    expect(svc.create).not.toHaveBeenCalled()
+    orgKey.state = 'ready'
+    render()
+    await settle()
+    await vi.waitFor(() => expect(svc.create).toHaveBeenCalledTimes(1))
+    expect(signedWith()).toBe(ME)
+  })
+
+  it('Cancel sends nothing, and the next ask starts empty', async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'signing', vaults: [{ identityId: SIGNER, methods: ['passphrase'] }], controller: { unlockMore: vi.fn() } }
+    orgKey.state = 'no-sync'
+    orgs.records = [forgeMade]
+    render()
+    await send()
+    typePhrase(q('org-unlock-use-phrase')!.querySelector('[data-testid="org-phrase"]') as HTMLInputElement, PHRASE)
+    await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
+    await settle()
+    expect(sent).toHaveBeenCalledWith(expect.any(UnlockCancelled))
+    expect(svc.create).not.toHaveBeenCalled()
+    await send()
+    expect((q('org-unlock-use-phrase')!.querySelector('[data-testid="org-phrase"]') as HTMLInputElement).value).toBe('')
+  })
+})
