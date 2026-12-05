@@ -43,14 +43,38 @@ describe('the new-key alert', () => {
     expect(auth.acknowledge).toHaveBeenCalledOnce()
   })
 
-  it('stays an alarm for any key not expected, or for more than one key', () => {
-    for (const keys of [[k(0, { level: 0 })], [k(7)], [k(6, { expected: true }), k(7)]]) {
+  it('stays an alarm for any key not expected', () => {
+    for (const keys of [[k(0, { level: 0 })], [k(7)], [k(7), k(9)]]) {
       render(keys)
       expect(q('[data-testid="new-key-notice"]')).toBeNull()
       expect(q('[data-testid="new-key-alert"]')!.getAttribute('role')).toBe('alert')
     }
     render([k(0, { level: 0 })])
     expect(q('[data-testid="new-key-alert"]')!.textContent).toContain('A new master key means someone else may control your identity.')
+  })
+
+  it('shows the expected key calmly beside an alarm naming only the other keys, each acknowledged on its own', () => {
+    render([k(6, { expected: true }), k(8, { purpose: 1, level: 3, sync: true })])
+    const alarm = q('[data-testid="new-key-alert"]')!
+    const notice = q('[data-testid="new-key-notice"]')!
+    expect(alarm.textContent).toContain('A key was added to your identity since this device last checked: #8 (medium encryption key).')
+    expect(alarm.textContent).not.toContain('#6')
+    expect(notice.textContent).toContain('Key #6 was added to your identity: your dg auth login?')
+    act(() => alarm.querySelector<HTMLElement>('[data-testid="new-key-mine"]')!.click())
+    expect(auth.acknowledge).toHaveBeenLastCalledWith([8])
+    act(() => notice.querySelector<HTMLElement>('[data-testid="new-key-mine"]')!.click())
+    expect(auth.acknowledge).toHaveBeenLastCalledWith([6])
+  })
+
+  it('keeps a sync-shaped key red, and says how to prove it is yours', () => {
+    render([k(8, { purpose: 1, level: 3, sync: true })])
+    expect(q('[data-testid="new-key-notice"]')).toBeNull()
+    expect(q('[data-testid="new-key-alert"]')!.textContent).toContain('Moved settings sync with dg? Add the sync key here with your recovery phrase: a key your move made then leaves this alert.')
+    expect(q('[data-testid="new-key-sync-add"]')!.getAttribute('href')).toBe('/settings/storage/')
+    render([k(8, { purpose: 1, level: 3, sync: true }), k(0, { level: 0 })])
+    expect(q('[data-testid="new-key-sync-add"]')).toBeNull()
+    render([k(7)])
+    expect(q('[data-testid="new-key-sync-add"]')).toBeNull()
   })
 
   it('renders nothing with no new keys', () => {

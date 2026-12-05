@@ -63,7 +63,7 @@ import { forgetLastIdentity, readLastIdentity, rememberLastIdentity } from './la
 import { checkWalletKey, coversGroup, hasNoLimits, isSigningContract, keyScope, scopeCovers, type KeyScope, type WalletKey } from './wallet-key'
 import { PRIVATE_REPOS_FLOW, adoptEncryptionKey, encryptionMaterialFromFile, importEncryptionKey, wipeMaterial, type EncryptionMaterial } from './encryption-key'
 import { openHandoffReply, parseHandoffPayload, type HandoffRequest } from './key-handoff'
-import { acknowledgeKeys, checkKeys, clearCliKeyExpected, forgetKeySnapshot, isForgeSignInKey, markExpected, type WatchedKey } from './key-watch'
+import { acknowledgeKeys, checkKeys, clearCliKeyExpected, forgetKeySnapshot, isForgeSignInKey, isForgeSyncKey, markExpected, type WatchedKey } from './key-watch'
 import { DISABLEABLE, chunkKeyIds, keyRole, keyRows, otherKeysToDisable, type KeyRow } from './devices'
 import { hexToBytes } from '@noble/hashes/utils.js'
 import {
@@ -174,8 +174,8 @@ import {
 } from './vault'
 
 /** A chain key as the new-key alert reads it. */
-function watched(k: WasmKey): WatchedKey {
-  return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined }
+function watched(k: WasmKey, userContract: string | undefined): WatchedKey {
+  return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined, ...(isForgeSyncKey(k, userContract) ? { sync: true } : {}) }
 }
 
 /**
@@ -787,7 +787,8 @@ export class AuthController {
       if (generation !== vaultLockGeneration()) throw new VaultLockedError('this browser locked while signing in — unlock to continue')
       // The identity just read is compared with what this device saw last: no read of its own.
       const own = [match.keyId, ...(secret.extra ?? []).map((e) => e.keyId)]
-      const added = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map(watched), own) : []
+      const user = NETWORKS[this.network].v2?.user
+      const added = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map((k) => watched(k, user)), own) : []
       const group = NETWORKS[this.network].v2?.group
       const shapes = new Map(identity.publicKeys.map((k) => [k.keyId, isForgeSignInKey(k, group)]))
       const newKeys = markExpected(this.network, secret.identityId, added, shapes)
@@ -2070,18 +2071,29 @@ export class AuthController {
     })
   }
 
-  /** The user saw the keys the new-key alert named (or disabled them): it stops naming them. */
-  acknowledgeNewKeys(): void {
+  /** The user saw the keys the new-key alert named (all, or those in `keyIds`): it stops naming them. */
+  acknowledgeNewKeys(keyIds?: readonly number[]): void {
     const session = this.state.session
     if (session === null || !this.state.newKeys?.length) return
-    acknowledgeKeys(this.network, session.identityId, this.state.newKeys.map((k) => k.keyId))
-    if (this.state.newKeys.some((k) => k.expected === true)) clearCliKeyExpected(this.network)
-    this.setState({ newKeys: [] })
+    const seen = this.state.newKeys.filter((k) => keyIds === undefined || keyIds.includes(k.keyId))
+    if (seen.length === 0) return
+    acknowledgeKeys(this.network, session.identityId, seen.map((k) => k.keyId))
+    if (seen.some((k) => k.expected === true)) clearCliKeyExpected(this.network)
+    this.setState({ newKeys: this.state.newKeys.filter((k) => !seen.includes(k)) })
   }
 
-  /** A key this browser registered itself (a CI runner key, an encryption key): no alert for it. */
+  /**
+   * A key this browser registered itself (a CI runner key, an encryption key), or a sync key only
+   * the owner could have registered (`ownerAdded`, made here from the phrase): no alert for it, and
+   * an alert already naming it stops.
+   */
   noteOwnKey(identityId: string, keyId: number): void {
     acknowledgeKeys(this.network, identityId, [keyId])
+    const newKeys = this.state.newKeys
+    if (this.state.session?.identityId === identityId && newKeys?.some((k) => k.keyId === keyId)) {
+      if (newKeys.some((k) => k.keyId === keyId && k.expected === true)) clearCliKeyExpected(this.network)
+      this.setState({ newKeys: newKeys.filter((k) => k.keyId !== keyId) })
+    }
   }
 
   /**

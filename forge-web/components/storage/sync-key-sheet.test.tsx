@@ -36,9 +36,9 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   state.origin = null
-  calls.move.mockReset().mockResolvedValue({ keyId: 6, created: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: true, walletKeyLeft: true })
-  calls.add.mockReset().mockResolvedValue(6)
-  calls.first.mockReset().mockResolvedValue({ keyId: 5, created: true, slots: 0, shares: 0, startedSlots: ['storage', 'prefs', 'org'], written: 3 })
+  calls.move.mockReset().mockResolvedValue({ keyId: 6, created: true, ownerAdded: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: true, walletKeyLeft: true })
+  calls.add.mockReset().mockResolvedValue({ keyId: 6, ownerAdded: true })
+  calls.first.mockReset().mockResolvedValue({ keyId: 5, created: true, ownerAdded: true, slots: 0, shares: 0, startedSlots: ['storage', 'prefs', 'org'], written: 3 })
   calls.charged.mockReset()
   calls.own.mockReset()
 })
@@ -113,7 +113,7 @@ describe('the sync line', () => {
     expect([...dialog.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t !== '')).toEqual([TURN_ON_ACTION])
     calls.first.mockImplementation(async (p: { charged: (u: () => Promise<void>) => Promise<void> }) => {
       await p.charged(async () => {})
-      return { keyId: 5, created: true, slots: 0, shares: 0, startedSlots: [], written: 3 }
+      return { keyId: 5, created: true, ownerAdded: true, slots: 0, shares: 0, startedSlots: [], written: 3 }
     })
     calls.charged.mockImplementation(async (_id: string, _kind: string, run: () => Promise<boolean>) => run())
     await submit('words')
@@ -134,6 +134,7 @@ describe('the sync line', () => {
     click(byTestId('sync-turn-on'))
     await submit('words')
     expect(dialogShown()).toBe(false)
+    // Another device registered it, and it is no move's newest rotation: the alert keeps it.
     expect(calls.own).not.toHaveBeenCalled()
   })
 
@@ -216,6 +217,7 @@ describe('the sync line', () => {
     click(byTestId('sync-add-key'))
     await submit('words')
     expect(checks).not.toHaveBeenCalled()
+    expect(calls.own).not.toHaveBeenCalled()
     off()
   })
 
@@ -239,6 +241,17 @@ describe('the sheet', () => {
     expect(calls.add.mock.calls[0]![0]).toMatchObject({ identityId: 'Owner11111111111111111111111111111111111111', contractId: 'User111111111111111111111111111111111111111', mnemonic: '  abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about ' })
     expect(calls.move).not.toHaveBeenCalled()
     expect(dialogShown()).toBe(false)
+    // A key dg moved (the newest rotation), made here from the phrase: the new-key alert stops naming it.
+    expect(calls.own).toHaveBeenCalledWith('Owner11111111111111111111111111111111111111', 6)
+  })
+
+  it('add: a key the phrase makes but no move registered (rotation 0, an older rotation added back) stays in the new-key alert', async () => {
+    calls.add.mockResolvedValue({ keyId: 7, ownerAdded: false })
+    show({ kind: 'moved', syncedAt: 1 })
+    click(byTestId('sync-add-key'))
+    await submit('words')
+    expect(calls.add).toHaveBeenCalledTimes(1)
+    expect(calls.own).not.toHaveBeenCalled()
   })
 
   it('move: one line of why, then the four lines of what follows, the phrase field cleared', async () => {
@@ -257,7 +270,7 @@ describe('the sheet', () => {
   })
 
   it('move by a phrase-only identity with no synced credentials: no wallet or rotate lines', async () => {
-    calls.move.mockResolvedValue({ keyId: 6, created: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: false, walletKeyLeft: true })
+    calls.move.mockResolvedValue({ keyId: 6, created: true, ownerAdded: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: false, walletKeyLeft: true })
     show({ kind: 'synced', syncedAt: 1 })
     click(byTestId('sync-move-key'))
     const why = document.querySelector('[role="dialog"]')!.textContent!
@@ -272,7 +285,7 @@ describe('the sheet', () => {
 
   it('move: the rotate line with synced credentials; the wallet line only for a wallet sign-in that left the wallet key', async () => {
     state.origin = 'app-connect'
-    calls.move.mockResolvedValue({ keyId: 7, created: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: true, walletKeyLeft: false })
+    calls.move.mockResolvedValue({ keyId: 7, created: true, ownerAdded: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: true, walletKeyLeft: false })
     show({ kind: 'synced', syncedAt: 1 })
     click(byTestId('sync-move-key'))
     await submit('words')
@@ -300,7 +313,7 @@ describe('the sheet', () => {
     calls.move.mockImplementation(async (p: { charged: (u: () => Promise<void>) => Promise<void> }) => {
       const update = vi.fn(async () => {})
       await p.charged(update)
-      return { keyId: 6, created: true, slots: 0, shares: 0, startedSlots: [], written: 1 }
+      return { keyId: 6, created: true, ownerAdded: true, slots: 0, shares: 0, startedSlots: [], written: 1 }
     })
     calls.charged.mockImplementation(async (_id: string, kind: string, run: () => Promise<boolean>) => run().then(() => kind === 'key:encryption'))
     show({ kind: 'synced', syncedAt: 1 })

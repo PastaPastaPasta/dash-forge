@@ -121,9 +121,9 @@ export interface PhraseSyncInput {
 }
 
 /** Add the identity's current sync key, made from the phrase, to this browser. Nothing is written to Platform. */
-export async function addSyncKeyWithPhrase(p: PhraseSyncInput): Promise<number> {
+export async function addSyncKeyWithPhrase(p: PhraseSyncInput): Promise<{ readonly keyId: number; readonly ownerAdded: boolean }> {
   const mnemonic = await checkPhraseAndVault(p.mnemonic, p.network, p.identityId)
-  const { keyId } = await addSyncKey({
+  const added = await addSyncKey({
     port: forgeUserPort(p.sdk, p.contractId, null),
     networkKey: p.networkKey,
     identityId: p.identityId,
@@ -131,7 +131,7 @@ export async function addSyncKeyWithPhrase(p: PhraseSyncInput): Promise<number> 
     store: (keyId, secret) => keepSyncKey(p.network, p.identityId, keyId, secret),
   })
   pendingMove(p.networkKey, p.identityId).set(null)
-  return keyId
+  return added
 }
 
 export type PhraseUpdateInput = PhraseSyncInput & { readonly auth: WriteAuth; readonly charged: (update: () => Promise<void>) => Promise<void> }

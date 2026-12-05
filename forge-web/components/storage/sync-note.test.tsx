@@ -15,7 +15,7 @@ import type { SyncOutcome } from '@/lib/user-sync/service'
 const auth = vi.hoisted(() => ({ unlockScope: 'full' as 'full' | 'signing' | null }))
 const ID = vi.hoisted(() => 'Owner11111111111111111111111111111111111111')
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: ID, signer: {}, origin: null, unlockScope: auth.unlockScope, controller: {} }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: ID, signer: {}, origin: null, unlockScope: auth.unlockScope, controller: { noteOwnKey: vi.fn() } }) }))
 vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: vi.fn(), addSyncKeyWithPhrase: vi.fn(), turnOnSyncWithPhrase: vi.fn() }))
 
 import { FOR_NOW_LINE, LOCKED_SUMMARY, SYNCING_LINE, SyncNote, UNLOCK_LINE, UNLOCK_UNKNOWN_LINE } from './sync-note'
@@ -97,7 +97,7 @@ describe('the sync line after turning sync on', () => {
   })
 
   it('the turn-on sheet stays until the tab takes the key, so "Turn on sync" never shows again under it', async () => {
-    vi.mocked(turnOnSyncWithPhrase).mockResolvedValue({ keyId: 5, created: false, slots: 0, shares: 0, startedSlots: [], written: 0, credentials: false, walletKeyLeft: false })
+    vi.mocked(turnOnSyncWithPhrase).mockResolvedValue({ keyId: 5, created: false, slots: 0, shares: 0, startedSlots: [], written: 0, credentials: false, walletKeyLeft: false, ownerAdded: false })
     show({ kind: 'local', syncedAt: null, firstKey: true })
     act(() => (document.querySelector('[data-testid="sync-turn-on"]') as HTMLButtonElement).click())
     ;(document.getElementById('sync-key-phrase') as HTMLTextAreaElement).value = 'words'
