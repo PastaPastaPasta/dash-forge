@@ -9,7 +9,7 @@ use anyhow::Result;
 use forge_core::user_error::{codes, UserError};
 use serde_json::json;
 
-use forge_core::platform::{LoadedIdentity, PlatformClient, WriteEngine};
+use forge_core::platform::{IdentityKeyInfo, LoadedIdentity, PlatformClient, WriteEngine};
 use forge_core::storage::policy::{run_git_config, GitConfigRun};
 use forge_core::storage::{StoragePolicy, StorageProfiles};
 use forge_core::user_sync::{
@@ -19,20 +19,68 @@ use forge_core::user_sync::{
 
 use crate::context::Ctx;
 
-/// The one line shown when sync is off on a network that has it.
+/// The one line shown when sync is off on a network that has it and the identity has no sync
+/// key: `add-key` turns it on from the recovery phrase.
 pub const OFF_HINT: &str =
-    "storage on this computer only: sign in with your wallet again (`dg auth login --wallet`) to sync storage across devices";
+    "storage on this computer only: run `dg storage sync add-key` to sync storage across devices";
 
 /// The line shown before anyone signed in on this computer, on a network that has sync.
 pub const NOT_SIGNED_IN_HINT: &str =
     "after you sign in with your wallet (`dg auth login --wallet`), storage settings follow your identity across devices";
 
-/// [`OFF_HINT`], or [`NOT_SIGNED_IN_HINT`] when no identity is signed in.
-pub fn off_hint(ctx: &Ctx) -> &'static str {
-    if ctx.identity_id_hint().is_some() {
-        OFF_HINT
-    } else {
-        NOT_SIGNED_IN_HINT
+/// Whether `keys` hold a live forge-user sync key: an enabled secp256k1 encryption key bound to
+/// `contract`.
+pub fn has_sync_key(keys: &[IdentityKeyInfo], contract: &str) -> bool {
+    let bound = Some(forge_core::platform::KeyBounds::Contract {
+        id: contract.to_string(),
+        document_type: None,
+    });
+    keys.iter().any(|k| {
+        !k.disabled
+            && k.purpose == "ENCRYPTION"
+            && k.key_type == "ECDSA_SECP256K1"
+            && k.bounds == bound
+    })
+}
+
+/// Why [`SyncState::Off`] is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffReason {
+    /// No identity is signed in on this computer.
+    NotSignedIn,
+    /// The identity has no sync key (or dg couldn't tell).
+    Off,
+    /// The identity syncs under a key this computer doesn't hold.
+    HeldElsewhere,
+}
+
+impl OffReason {
+    /// The one line that says so.
+    pub fn line(self) -> &'static str {
+        match self {
+            OffReason::NotSignedIn => NOT_SIGNED_IN_HINT,
+            OffReason::Off => OFF_HINT,
+            OffReason::HeldElsewhere => NOT_HELD_NOTE,
+        }
+    }
+}
+
+/// Why sync is off for the context's identity: one identity read (at most 8 s) tells whether it
+/// has a sync key on Platform; a read that fails or times out says [`OffReason::Off`].
+pub async fn off_reason(ctx: &Ctx) -> OffReason {
+    let Some(identity) = ctx.identity_id_hint() else {
+        return OffReason::NotSignedIn;
+    };
+    let Some(contract) = ctx.target.v2.as_ref().and_then(|f| f.user.clone()) else {
+        return OffReason::Off;
+    };
+    let read = async {
+        let client = ctx.connect().await?;
+        anyhow::Ok(client.fetch_identity(&identity).await?)
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(8), read).await {
+        Ok(Ok(i)) if has_sync_key(&i.public_keys(), &contract) => OffReason::HeldElsewhere,
+        _ => OffReason::Off,
     }
 }
 
@@ -389,9 +437,10 @@ pub async fn after_membership_change(
 /// The note a device that holds a key sync moved away from sees.
 pub const ADD_KEY_NOTE: &str = user_sync::rotate::ADD_KEY_NOTE;
 
-/// The line a wallet sign-in shows when the identity syncs under a key this computer doesn't
-/// hold and the wallet didn't hand out (nothing says it moved).
-pub const NOT_HELD_NOTE: &str = "your identity syncs its settings with a key this computer doesn't hold; add it with `dg storage sync add-key`";
+/// The line shown when the identity syncs under a key this computer doesn't hold (and, after a
+/// wallet sign-in, the wallet didn't hand out; nothing says it moved).
+pub const NOT_HELD_NOTE: &str =
+    "settings sync is on for your identity: run `dg storage sync add-key` to add this computer";
 
 /// Whether `key` is no longer the identity's current sync key (sync moved to a new key on
 /// another device). One identity read; `false` when it can't tell.
@@ -659,7 +708,7 @@ fn moved_lines(key_id: u32, moved: &user_sync::rotate::Moved, wallet_here: bool)
         lines.push(format!("  Rotate your storage credentials now: the old key could read them. The new ones sync under the new key ({ROTATE_GUIDE})."));
     }
     lines.push(
-        "  Your other devices need the new key once: run `dg storage sync add-key` there.".into(),
+        "  Your other devices need the new key once: run `dg storage sync add-key` on other computers; in a browser, open Settings → Sync.".into(),
     );
     if moved.wallet_key_left && wallet_here {
         lines.push("  Wallet sign-ins no longer carry the sync key.".into());
@@ -824,6 +873,61 @@ mod tests {
             },
             true
         )));
+    }
+
+    #[test]
+    fn a_move_tells_other_computers_and_browsers_how_to_add_the_key() {
+        let lines = moved_lines(4, &Moved::default(), false);
+        let other = lines.iter().find(|l| l.contains("other devices")).unwrap();
+        assert!(other.contains("`dg storage sync add-key` on other computers"));
+        assert!(other.contains("in a browser, open Settings → Sync"));
+    }
+
+    #[test]
+    fn an_identity_that_syncs_elsewhere_is_told_to_add_the_key_not_to_sign_in_again() {
+        let held = OffReason::HeldElsewhere.line();
+        assert!(held.starts_with("settings sync is on for your identity"));
+        assert!(held.contains("`dg storage sync add-key` to add this computer"));
+        let off = OffReason::Off.line();
+        assert!(off.contains("`dg storage sync add-key`") && !off.contains("login --wallet"));
+        assert!(OffReason::NotSignedIn
+            .line()
+            .contains("`dg auth login --wallet`"));
+    }
+
+    #[test]
+    fn a_sync_key_is_a_live_encryption_key_bound_to_forge_user() {
+        let user = "User1111111111111111111111111111111111111111";
+        let key = |purpose: &str, disabled: bool, bound: Option<&str>| IdentityKeyInfo {
+            id: 3,
+            purpose: purpose.into(),
+            security_level: "MEDIUM".into(),
+            key_type: "ECDSA_SECP256K1".into(),
+            public_key: vec![2; 33],
+            disabled,
+            expires_at: None,
+            bound_to: bound.map(str::to_string),
+            bounds: bound.map(|id| forge_core::platform::KeyBounds::Contract {
+                id: id.into(),
+                document_type: None,
+            }),
+        };
+        assert!(has_sync_key(&[key("ENCRYPTION", false, Some(user))], user));
+        assert!(!has_sync_key(&[], user));
+        assert!(!has_sync_key(&[key("ENCRYPTION", true, Some(user))], user));
+        assert!(!has_sync_key(&[key("ENCRYPTION", false, None)], user));
+        let other = key(
+            "ENCRYPTION",
+            false,
+            Some("Other111111111111111111111111111111111111111"),
+        );
+        assert!(!has_sync_key(&[other], user));
+        let auth = key("AUTHENTICATION", false, Some(user));
+        assert!(!has_sync_key(&[auth], user));
+        let mut bls = key("ENCRYPTION", false, Some(user));
+        bls.key_type = "BLS12_381".into();
+        let decryption = key("DECRYPTION", false, Some(user));
+        assert!(!has_sync_key(&[decryption, bls], user));
     }
 
     #[test]
