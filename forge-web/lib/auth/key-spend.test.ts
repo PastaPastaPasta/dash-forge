@@ -213,9 +213,24 @@ describe('key spends reach the ledger (D-044)', () => {
       chain.balance -= 30_000_000n
       return true
     })
-    expect(await next()).toMatchObject({ kind: 'key:encryption', actualCredits: 30_000_000, documentId: 'identity' })
+    const first = await next()
+    expect(first).toMatchObject({ kind: 'key:encryption', actualCredits: 30_000_000, documentId: 'identity' })
+    expect(first).not.toHaveProperty('action')
     await controller.chargedUpdate(ID, 'key:encryption', async () => false)
     expect(events).toEqual([])
+  }, 30_000)
+
+  it('a paid update made for a user action carries that action, so its toast is the action\'s one toast', async () => {
+    await controller.chargedUpdate(
+      ID,
+      'key:encryption',
+      async () => {
+        chain.balance -= 30_000_000n
+        return true
+      },
+      'action:7',
+    )
+    expect(await next()).toMatchObject({ kind: 'key:encryption', actualCredits: 30_000_000, action: 'action:7' })
   }, 30_000)
 
   it('the recorded key spends reconcile with the balance change (none left unexplained)', async () => {
