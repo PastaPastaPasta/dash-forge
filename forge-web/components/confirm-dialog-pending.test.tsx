@@ -11,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'alice', balance: '0', keyLimits: null }) }))
 vi.mock('@/hooks/use-ui-store', () => ({ useUiStore: (pick: (s: { openTopUp: () => void }) => unknown) => pick({ openTopUp: () => undefined }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
-vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: () => <span data-testid="cost-preview" /> }))
+vi.mock('@/components/ui/cost-preview', () => ({
+  CostPreview: ({ label = 'Cost', note }: { label?: string; note?: string }) => <span data-testid="cost-preview">{`${label} ~0.01 DASH${note ? ` / ${note}` : ''}`}</span>,
+}))
 
 import { newRequestCost } from '@/lib/org/cost'
 import { ConfirmDialog } from './confirm-dialog'
@@ -44,10 +46,26 @@ describe('a confirm with its cost still pending', () => {
 })
 
 describe('an organization request', () => {
-  it('shows what posting it costs the member, says who pays for the writes, and never says it is free', () => {
+  it('says in the cost box what the member pays and that the organization pays for the change, and never says it is free', () => {
     act(() => root.render(<ConfirmDialog open onClose={() => undefined} title="Create repo?" cost={newRequestCost(3)} request confirmLabel="Sign & ask co-signers" onConfirm={async () => undefined} />))
     expect(document.body.textContent).not.toContain('This action is free')
-    expect(document.body.textContent).toContain('The organization pays for its own writes')
-    expect(document.querySelector('[data-testid="cost-preview"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="cost-preview"]')?.textContent).toBe('You pay ~0.01 DASH / The organization pays for the change.')
+    expect(document.body.textContent).not.toContain('The organization pays for its own writes')
+  })
+
+  it('a decline: the plain cost, and no note that the organization pays', () => {
+    act(() => root.render(<ConfirmDialog open onClose={() => undefined} title="Decline?" cost={newRequestCost(1)} request orgPays={false} confirmLabel="Decline" onConfirm={async () => undefined} />))
+    expect(document.querySelector('[data-testid="cost-preview"]')?.textContent).toBe('Cost ~0.01 DASH')
+  })
+
+  it('a request whose cost is unknown says nothing about cost', () => {
+    act(() => root.render(<ConfirmDialog open onClose={() => undefined} title="Create repo?" cost={null} request confirmLabel="Sign & ask co-signers" onConfirm={async () => undefined} />))
+    expect(document.querySelector('[data-testid="cost-preview"]')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/free|organization pays/i)
+  })
+
+  it('a solo organization (not a request) still says the organization pays for the change', () => {
+    act(() => root.render(<ConfirmDialog open onClose={() => undefined} title="Create repo?" cost={newRequestCost(2)} orgPays confirmLabel="Sign & create" onConfirm={async () => undefined} />))
+    expect(document.querySelector('[data-testid="cost-preview"]')?.textContent).toBe('You pay ~0.01 DASH / The organization pays for the change.')
   })
 })
