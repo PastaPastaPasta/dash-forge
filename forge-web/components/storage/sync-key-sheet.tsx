@@ -107,7 +107,9 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
     try {
       const input = { sdk, network: DEFAULT_NETWORK, networkKey: ACTIVE_NETWORK.key, identityId: identity, contractId, mnemonic }
       if (mode === 'add') {
-        await addSyncKeyWithPhrase(input)
+        // A key only the owner could have registered (a move's newest rotation, here or with dg): not the new-key alert's business.
+        const added = await addSyncKeyWithPhrase(input)
+        if (added.ownerAdded) controller.noteOwnKey(identity, added.keyId)
         await stepTaken()
         closeNow()
       } else {
@@ -132,8 +134,8 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
             },
           })
         })
-        // The key this browser just registered is not the new-key alert's business.
-        if (out.created) controller.noteOwnKey(identity, out.keyId)
+        // The key sync uses now, when only the owner could have registered it (this run, or a move's newest rotation): not the new-key alert's business.
+        if (out.ownerAdded) controller.noteOwnKey(identity, out.keyId)
         if (mode === 'first') {
           await stepTaken()
           closeNow()

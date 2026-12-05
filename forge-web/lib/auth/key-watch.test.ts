@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { acknowledgeKeys, checkKeys, clearCliKeyExpected, expectCliKey, forgetKeySnapshot, isForgeSignInKey, keyKind, markExpected, newKeysSince, type SignInKeyShape, type WatchedKey } from './key-watch'
+import { acknowledgeKeys, checkKeys, clearCliKeyExpected, expectCliKey, forgetKeySnapshot, isForgeSignInKey, isForgeSyncKey, keyKind, markExpected, newKeysSince, type SignInKeyShape, type WatchedKey } from './key-watch'
 
 const k = (keyId: number, o: Partial<WatchedKey> = {}): WatchedKey => ({ keyId, purpose: 0, level: 2, disabled: false, ...o })
 
@@ -99,5 +99,38 @@ describe('a dg sign-in this device expected', () => {
     expect(markExpected('testnet', 'anyone', [k(6)], shapes, NOW + 1)).toEqual([k(6, { expected: true })])
     expectCliKey('testnet', 'me', NOW + 1000)
     expect(markExpected('testnet', 'me', [k(6)], shapes, NOW)).toEqual([k(6)])
+  })
+
+  it('keeps the expected key calm when other keys arrive with it, and names only those in the alarm', () => {
+    const H = 60 * 60 * 1000
+    // 6: the dg sign-in; 8: the sync key dg moved; 9: another sign-in-shaped key.
+    const shapes = new Map([[6, true], [8, false], [9, true]])
+    expectCliKey('testnet', 'me', NOW)
+    // Both arrived before this browser looked: the one sign-in-shaped key binds, the other stays red.
+    expect(markExpected('testnet', 'me', [k(6), k(8, { purpose: 1, level: 3, sync: true })], shapes, NOW + H)).toEqual([k(6, { expected: true }), k(8, { purpose: 1, level: 3, sync: true })])
+    // Bound to 6: a later key (even of the sign-in shape) never takes its place, and never hides it.
+    expect(markExpected('testnet', 'me', [k(6), k(9)], shapes, NOW + 2 * H)).toEqual([k(6, { expected: true }), k(9)])
+    expect(markExpected('testnet', 'me', [k(9), k(8)], shapes, NOW + 2 * H)).toEqual([k(9), k(8)])
+  })
+
+  it('binds nothing when two new keys have the sign-in shape, nor for a sync-shaped key alone', () => {
+    const shapes = new Map([[6, true], [8, false], [9, true]])
+    expectCliKey('testnet', 'me', NOW)
+    expect(markExpected('testnet', 'me', [k(6), k(8), k(9)], shapes, NOW + 1)).toEqual([k(6), k(8), k(9)])
+    expect(markExpected('testnet', 'me', [k(8, { sync: true })], shapes, NOW + 1)).toEqual([k(8, { sync: true })])
+    // Still unbound: a lone sign-in key later binds as before.
+    expect(markExpected('testnet', 'me', [k(9)], shapes, NOW + 2)).toEqual([k(9, { expected: true })])
+  })
+})
+
+describe('the settings-sync key shape', () => {
+  const bounds = ($type: string, id: string) => ({ toJSON: () => ({ $type, id }) })
+  it('is ENCRYPTION bound to forge-user alone', () => {
+    expect(isForgeSyncKey({ purposeNumber: 1, contractBounds: bounds('singleContract', 'USER') }, 'USER')).toBe(true)
+    expect(isForgeSyncKey({ purposeNumber: 1, contractBounds: bounds('singleContract', 'OTHER') }, 'USER')).toBe(false)
+    expect(isForgeSyncKey({ purposeNumber: 1, contractBounds: bounds('contractGroup', 'USER') }, 'USER')).toBe(false)
+    expect(isForgeSyncKey({ purposeNumber: 0, contractBounds: bounds('singleContract', 'USER') }, 'USER')).toBe(false)
+    expect(isForgeSyncKey({ purposeNumber: 1 }, 'USER')).toBe(false)
+    expect(isForgeSyncKey({ purposeNumber: 1, contractBounds: bounds('singleContract', 'USER') }, undefined)).toBe(false)
   })
 })
