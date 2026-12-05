@@ -17,7 +17,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { errorMessage } from '@/lib/utils'
 import type { UnlockMethod } from '@/lib/auth/vault'
-import { ErrorBox, useProtection } from '@/components/auth/protection-fields'
+import { ErrorBox, PROTECT_KEY_WHY, useProtection } from '@/components/auth/protection-fields'
+import { enrollPasskey, passkeysAvailable, type Protection } from '@/lib/auth'
+import { deferOfferThisLoad } from '@/lib/auth/passkey-vault/offer'
 
 /**
  * The prompt over members-only content this tab cannot read yet (DESIGN §4.8, §10):
@@ -149,32 +151,84 @@ export function UnlockMore({
 
 /**
  * A key kept by this browser alone opens for signing only: private content, storage settings and
- * wallet grants need a passkey or passphrase on it first (no new key, no fee).
+ * wallet grants need a passkey or passphrase on it first (no new key, no fee). One primary action:
+ * a passkey gesture that protects and unlocks at once; a passphrase is the quieter alternative.
  */
 function ProtectThisKey({ testId, then }: { testId: string; then?: () => void }): JSX.Element {
-  const { protectKey, isLoading } = useAuth()
-  const { fields, protection, problem } = useProtection({ allowDevice: false })
+  const { protectKey, isLoading, identity } = useAuth()
+  const canPasskey = passkeysAvailable()
+  const [enrolling, setEnrolling] = useState(false)
+  const [passwordOpen, setPasswordOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const go = async (): Promise<void> => {
-    if (protection === null) {
-      setError(problem)
-      return
-    }
-    setError(null)
+  const { fields, protection, problem } = useProtection({ passwordOnly: true, allowDevice: false, onSubmit: () => void withPassword() })
+  const busy = enrolling || isLoading
+  const protect = async (p: Protection): Promise<void> => {
+    // The passkey backup offer would stack on this moment: it waits for a later visit.
+    if (identity !== null) deferOfferThisLoad(ACTIVE_NETWORK.network, identity)
     try {
-      await protectKey(protection)
+      await protectKey(p)
       then?.()
     } catch (e) {
       setError(errorMessage(e))
     }
   }
+  const withPasskey = async (): Promise<void> => {
+    setError(null)
+    setEnrolling(true)
+    try {
+      const passkey = await enrollPasskey(`Dash Forge (${new Date().toISOString().slice(0, 10)})`).catch((e: unknown) => {
+        setError(`${errorMessage(e, 'Passkey setup was cancelled').replace(/\.$/, '')}. Try again, or use a passphrase.`)
+        setPasswordOpen(true)
+        return undefined
+      })
+      if (passkey === undefined) return
+      if (passkey === null) {
+        setError("This passkey can't protect keys here. Use a passphrase.")
+        setPasswordOpen(true)
+        return
+      }
+      try {
+        await protect({ passkey })
+      } finally {
+        passkey.output.fill(0)
+      }
+    } finally {
+      setEnrolling(false)
+    }
+  }
+  const withPassword = async (): Promise<void> => {
+    if (busy) return
+    if (protection === null || protection.device) {
+      setError(problem)
+      return
+    }
+    setError(null)
+    await protect(protection)
+  }
+  const passwordForm = (
+    <div className="space-y-2">
+      {fields}
+      <Button variant={canPasskey ? 'outline' : 'primary'} size="sm" loading={isLoading} disabled={busy} onClick={() => void withPassword()} data-testid={`${testId}-protect-password-save`}>
+        Protect with passphrase
+      </Button>
+    </div>
+  )
   return (
     <div className="space-y-2" data-testid={`${testId}-protect`}>
-      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Add a passkey or password to this browser&apos;s key first.</p>
-      {fields}
-      <Button variant="primary" size="sm" loading={isLoading} onClick={() => void go()}>
-        Protect and unlock
-      </Button>
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">{PROTECT_KEY_WHY} No fee, no new key.</p>
+      {canPasskey ? (
+        <>
+          <Button variant="primary" size="sm" loading={enrolling} disabled={busy} onClick={() => void withPasskey()} data-testid={`${testId}-protect-passkey`}>
+            <Fingerprint className="h-3.5 w-3.5" aria-hidden /> Protect with a passkey
+          </Button>
+          <details className="text-dense" open={passwordOpen} onToggle={(e) => setPasswordOpen(e.currentTarget.open)} data-testid={`${testId}-protect-password`}>
+            <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">Use a passphrase instead</summary>
+            <div className="pt-2">{passwordForm}</div>
+          </details>
+        </>
+      ) : (
+        passwordForm
+      )}
       <ErrorBox error={error} />
     </div>
   )
