@@ -7,9 +7,15 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  EXISTING,
   PUSH_COST_DASH,
+  addCosts,
   LAST_STAR_DELETE_CREDITS,
   STEADY,
+  admissionFor,
+  creditsToDash,
+  showing,
+  shownCredits,
   estimateChunkCredits,
   estimateCreateCredits,
   previewCreate,
@@ -18,6 +24,7 @@ import {
   priceBoardWrites,
   REPLACE_MIN_CREDITS,
   sumPreviews,
+  textBytes,
   type FirstWrite,
   typicalIssueCredits,
   withAddressee,
@@ -435,5 +442,84 @@ describe('boards (UPDATE-3, measured on testnet)', () => {
     // sealed writes store their framing too; a board pays for its definition's bytes
     expect(priceBoardWrites(1, 0, { sealed: true }).credits).toBeGreaterThan(one)
     expect(priceBoardWrites(1, 0, { type: 'board' }).credits).toBeGreaterThan(previewCreate('board').credits)
+  })
+})
+
+describe('the shown estimate beside the bound (live QA wave 6, testnet 2026-12-05)', () => {
+  // A fast-forward merge into a protected main: its protectedRefUpdate and merge event charged
+  // 122.8M together; deleting the source branch after it (a refUpdate) 59.9M. The preview showed
+  // 381.9M (the bound, with a pack manifest the merge never wrote) and a 331.6M storage line.
+  const MERGE = 122_800_000
+  const BRANCH_DELETE = 59_900_000
+
+  it('a fast-forward merge shows within 25 % of its charge; its bound and admission are unchanged', () => {
+    const writes = [previewCreate('protectedRefUpdate'), previewCreate('event'), previewCreate('refUpdate', {}, EXISTING)]
+    const bound = sumPreviews([previewCreate('packManifest', {}, EXISTING), ...writes])
+    const cost = showing(bound, sumPreviews(writes))
+    const charged = MERGE + BRANCH_DELETE
+    expect(shownCredits(cost)).toBeGreaterThanOrEqual(charged)
+    expect(shownCredits(cost)).toBeLessThanOrEqual(charged * 1.25)
+    expect(cost.dash).toBe(creditsToDash(shownCredits(cost)))
+    expect(cost.credits).toBe(bound.credits)
+    expect(cost.admit).toEqual(bound.admit)
+    expect(bound.credits).toBeGreaterThan(charged * 2)
+  })
+
+  it('the merge alone, without the branch delete, is within 25 % too', () => {
+    const shown = shownCredits(sumPreviews([previewCreate('protectedRefUpdate'), previewCreate('event')]))
+    expect(shown).toBeGreaterThanOrEqual(MERGE)
+    expect(shown).toBeLessThanOrEqual(MERGE * 1.25)
+  })
+
+  it('shows a first-write fact not read as steady, while the bound and admission still count it', () => {
+    const data = { body: t(10) }
+    const p = previewCreate('comment', data)
+    expect(p.credits).toBe(estimateCreateCredits('comment', data))
+    expect(p.expected).toBe(estimateCreateCredits('comment', data, S))
+    expect(p.dash).toBe(creditsToDash(estimateCreateCredits('comment', data, S)))
+    expect(p.admit).toEqual(admissionFor('comment', textBytes(data), p.credits))
+  })
+
+  it('shows a fact read as first, and needs no separate estimate once every fact is read', () => {
+    const first: FirstWrite = { ...S, repo: true, authorInRepo: true }
+    const p = previewCreate('issue', {}, first)
+    expect(p.expected).toBeUndefined()
+    expect(shownCredits(p)).toBe(estimateCreateCredits('issue', {}, first))
+    expect(shownCredits(previewCreate('issue', {}, { repo: true }))).toBe(estimateCreateCredits('issue', {}, { ...S, repo: true }))
+  })
+
+  it('shows a new PR from a branch with no PR yet, and a PR\'s first review, when not read', () => {
+    expect(shownCredits(previewCreate('patch'))).toBe(estimateCreateCredits('patch', {}, { ...S, sourceRef: true }))
+    expect(shownCredits(previewCreate('review'))).toBe(estimateCreateCredits('review', {}, { ...S, target: true }))
+    expect(shownCredits(previewCreate('review', {}, { target: false }))).toBe(estimateCreateCredits('review', {}, S))
+  })
+
+  it('sums and addressees carry the shown estimate; their bound and admission are as before', () => {
+    const parts = [previewCreate('comment'), previewCreate('event')]
+    const sum = sumPreviews(parts)
+    expect(sum.credits).toBe(parts[0]!.credits + parts[1]!.credits)
+    expect(shownCredits(sum)).toBe(shownCredits(parts[0]!) + shownCredits(parts[1]!))
+    const addressed = withAddressee(previewCreate('event'))
+    expect(addressed.credits - previewCreate('event').credits).toBe(shownCredits(addressed) - shownCredits(previewCreate('event')))
+  })
+
+  it('a sum of a create and refunds never shows a charge as a refund, or a refund as a charge', () => {
+    const mixed = sumPreviews([previewCreate('label'), ...Array.from({ length: 4 }, () => previewDelete('label'))])
+    expect(mixed.credits).toBeGreaterThan(0)
+    expect(shownCredits(mixed)).toBe(mixed.credits)
+    const refund = sumPreviews([previewCreate('label', {}, S), ...Array.from({ length: 4 }, () => previewDelete('label'))])
+    expect(refund.credits).toBeLessThan(0)
+    expect(refund.expected).toBeUndefined()
+    const added = addCosts(previewCreate('transition'), previewCreate('comment'))
+    expect(added.credits).toBe(previewCreate('transition').credits + previewCreate('comment').credits)
+    expect(added.admit).toEqual({ budget: added.credits, balance: added.credits })
+    expect(shownCredits(added)).toBe(shownCredits(previewCreate('transition')) + shownCredits(previewCreate('comment')))
+  })
+
+  it('replaces, deletes and plain amounts show what they did', () => {
+    for (const p of [previewReplace('comment', { body: t(10) }), previewDelete('comment'), previewCreate('issue', {}, S)]) {
+      expect(p.expected).toBeUndefined()
+      expect(p.dash).toBe(creditsToDash(p.credits))
+    }
   })
 })

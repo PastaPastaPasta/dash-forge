@@ -315,6 +315,22 @@ export interface MergeButtonInputs {
   readonly checkout: string
 }
 
+/**
+ * Whether a browser merge stores nothing new: a same-repo PR fast-forwarded (or rebased onto a
+ * base it already sits on) packs none of the head's history, which the repo's packs hold, so the
+ * run skips the upload, the pack manifest and the browse index (`lib/merge/runner.ts`). Only the
+ * base's ref update and the merge's record are written.
+ */
+export function mergePacksNothing(i: {
+  readonly sameRepo: boolean
+  readonly check: MergeButtonInputs['check']
+  readonly method: 'merge' | 'no-ff' | 'squash' | 'rebase'
+  readonly rebaseCheck: string | null
+}): boolean {
+  if (!i.sameRepo || i.check !== 'fast-forward') return false
+  return i.method === 'merge' || (i.method === 'rebase' && i.rebaseCheck === 'fast-forward')
+}
+
 export function mergeButton(i: MergeButtonInputs): MergeButton {
   if (!i.canMerge) return { kind: 'hidden' }
   if (!i.isPublic) return { kind: 'unavailable', reason: PRIVATE_MERGE_REASON }

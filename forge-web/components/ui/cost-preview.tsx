@@ -9,7 +9,7 @@ import type { CostPreview as Cost } from '@/lib/sdk'
 import { formatDash } from '@/lib/view/format'
 import { FiatNote } from './fiat-note'
 import { isTestNetwork } from './test-credits'
-import { creditsToDash } from '@/lib/sdk/cost'
+import { creditsToDash, shownCredits } from '@/lib/sdk/cost'
 import { creditsAsDash } from '@/lib/view/format'
 import { cn } from '@/lib/utils'
 
@@ -32,7 +32,7 @@ export function CostPreview({
   const isRefund = refund || cost.credits < 0
   const dash = Math.abs(cost.dash)
   // An edit's charge ranges far below its bound: show the range Settings → Spend records (QW3-037).
-  const min = !isRefund && cost.minCredits !== undefined && cost.minCredits < cost.credits ? cost.minCredits : null
+  const min = !isRefund && cost.minCredits !== undefined && cost.minCredits < shownCredits(cost) ? cost.minCredits : null
   return (
     <div
       data-testid="cost-preview"

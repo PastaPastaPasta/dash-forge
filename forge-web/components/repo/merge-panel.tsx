@@ -42,12 +42,12 @@ import { GitMerge, Loader2 } from 'lucide-react'
 import { readConfigHistory, readTargetLog, refNameHash, resolveRefByHash, type PullView, type RepoRef } from '@/lib/repo'
 import { matchesProtected } from '@/lib/rules'
 import { prMergeBase } from '@/lib/rules/v2'
-import { EXISTING, bytesToBase64, previewCreate, sumPreviews } from '@/lib/sdk'
+import { EXISTING, bytesToBase64, previewCreate, showing, sumPreviews } from '@/lib/sdk'
 import { mergeReaders, missingFromClosure } from '@/lib/merge/verify'
 import { MEMBERS_MESSAGE_WARNING, mergeMessage, mergeSourceLabel, squashDraft, type MergeCheck, type MergeInput, type SquashAuthors } from '@/lib/merge/engine'
 import { checkMergeInWorker, runMergeInWorker } from '@/lib/merge/client'
 import { MergeStepError, mergeSteps, retryLabel, runFor, runMergeSteps, type MergeRun, type MergeStepId } from '@/lib/merge/runner'
-import { bypassValue, mergeButton, mergeGate, mergeRefProblem } from '@/lib/view/pull-actions'
+import { bypassValue, mergeButton, mergeGate, mergePacksNothing, mergeRefProblem } from '@/lib/view/pull-actions'
 import { recordPolicyBypass } from '@/lib/repo'
 import { publishMergeIndex } from '@/lib/merge/locator'
 import { StorageRow, useMergeUpload } from '@/components/repo/merge-upload'
@@ -454,18 +454,22 @@ export function MergePanel({
   // deletion's ref update when it is ticked).
   const deletable = deleteBranch !== null && 'run' in deleteBranch ? deleteBranch : null
   const deleting = deletable !== null && alsoDelete
-  const cost = sumPreviews([
-    // The repo has packs and the base branch has updates: neither builds a subtree (QW3-037).
-    previewCreate('packManifest', {}, EXISTING),
+  // The rebase's own verdict, once its check is in (null meanwhile).
+  const rebaseCheck = method === 'rebase' && sized?.method === 'rebase' ? (sized.check ?? null) : null
+  const packsNothing = mergePacksNothing({ sameRepo, check, method, rebaseCheck })
+  const writes = [
     // A base only lately protected may hold no protectedRefUpdate yet: its subtrees stay unknown.
     baseProtected ? previewCreate('protectedRefUpdate') : previewCreate('refUpdate', {}, EXISTING),
     previewCreate('event'),
     ...(deleting ? [previewCreate('refUpdate', {}, EXISTING)] : []),
     ...closing.map(() => previewCreate('transition')),
     ...(gate.bypassing || bypassed !== null ? [previewCreate('event', { value: bypassValue(bypassed ?? unmetRules) })] : []),
-  ])
-  // The rebase's own verdict, once its check is in (null meanwhile).
-  const rebaseCheck = method === 'rebase' && sized?.method === 'rebase' ? (sized.check ?? null) : null
+  ]
+  // The repo has packs and the base branch has updates: neither builds a subtree (QW3-037). The
+  // manifest stays in the bound the guard checks; a merge that packs nothing writes none, so its
+  // shown charge leaves it out.
+  const bound = sumPreviews([previewCreate('packManifest', {}, EXISTING), ...writes])
+  const cost = packsNothing ? showing(bound, sumPreviews(writes)) : bound
   // Why a rebase cannot run here: still checking, or where and why it stops (null: it can).
   const rebaseProblem =
     method !== 'rebase'
@@ -894,9 +898,9 @@ export function MergePanel({
         <div className="mt-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-400">
             <CostPreview cost={cost} />
-            <span>plus the pack&apos;s storage (below)</span>
+            {packsNothing ? <span data-testid="merge-no-storage">nothing new to store: this repo already holds these commits</span> : <span>plus the pack&apos;s storage (below)</span>}
           </div>
-          <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} />
+          {packsNothing ? null : <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} />}
         </div>
       ) : null}
 

@@ -119,7 +119,7 @@ import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { isApprover, linkedIssues, RoleOracle, type ChecksState, type CodeOwnerStatus, type Policy, type PolicyStatus } from '@/lib/rules/v2'
 import { checksState } from '@/lib/rules/parity'
 import { pendingReruns, rerunCounts } from '@/lib/rules/ci-rerun'
-import { SupersededWriteError, UnconfirmedWriteError, previewCreate, previewCredits, previewDelete, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
+import { SupersededWriteError, UnconfirmedWriteError, addCosts, previewCreate, previewCredits, previewDelete, shownCredits, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
 import { commentEditDrops, pullSinceYourReview } from '@/lib/view/issues-view'
 import { totalHidden } from '@/lib/repo/private-content'
 import { ForwardButton } from '@/components/repo/letter-picker'
@@ -1401,17 +1401,17 @@ function PullPage({
       }
       case 'mark-merged':
         return pending.bypass.length > 0
-          ? previewCredits(transitionCost.credits + previewCreate('event', { value: bypassValue(pending.bypass) }).credits)
+          ? addCosts(transitionCost, previewCreate('event', { value: bypassValue(pending.bypass) }))
           : transitionCost
       case 'state':
-        return pending.comment === undefined ? transitionCost : previewCredits(transitionCost.credits + composeCost(repo, 'comment', { body: pending.comment }, commentFirst, audience.audience, audience.preview?.recipients?.length).credits)
+        return pending.comment === undefined ? transitionCost : addCosts(transitionCost, composeCost(repo, 'comment', { body: pending.comment }, commentFirst, audience.audience, audience.preview?.recipients?.length))
       case 'draft':
       case 'lock':
         return transitionCost
       case 'hide': {
         const hide = hideCost(repo, pending)
         const extra = pending.closeAndLock ? (open ? 1 : 0) + (thread.locked ? 0 : 1) : 0
-        return previewCredits(hide.credits + extra * transitionCost.credits)
+        return previewCredits(hide.credits + extra * transitionCost.credits, undefined, shownCredits(hide) + extra * shownCredits(transitionCost))
       }
       case 'labels':
         return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => previewCreate('event', { value })))
@@ -1433,9 +1433,7 @@ function PullPage({
       case 'dismiss':
         return withAddressee(previewCreate('event', { value: pending.reason }, eventFirst))
       case 'define-label':
-        return previewCredits(
-          previewCreate('label', { name: pending.name, color: pending.color, description: pending.description }).credits + previewCreate('event', { value: pending.name }).credits,
-        )
+        return addCosts(previewCreate('label', { name: pending.name, color: pending.color, description: pending.description }), previewCreate('event', { value: pending.name }))
       case 'edit-pull':
         return editCost(repo, 'patch', { title: pending.title, body: pending.body })
       case 'edit-comment':

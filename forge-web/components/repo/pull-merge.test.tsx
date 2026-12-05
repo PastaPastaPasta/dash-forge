@@ -528,3 +528,53 @@ describe('publishing a members-only PR, then the re-read (DESIGN §13 3C)', () =
     expect(stepsRun).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('a same-repo fast-forward stores nothing (live QA wave 6)', () => {
+  const render = async (sourceId: string): Promise<void> => {
+    checks.mockReset()
+    checks.mockImplementation(async () => ({ check: 'fast-forward', conflictPaths: [], packEstimate: { bytes: 900, objectCount: 3 } }))
+    await act(async () =>
+      root.render(
+        <PullMerge
+          recheckMembers={async () => null}
+          repo={repo}
+          home={homeAt(BASE)}
+          pull={{ ...pullOf(false), sourceId } as PullView}
+          canMerge
+          isMaintainer
+          checkout="dg pr checkout …"
+          onMerged={() => undefined}
+          extras={{ deleteBranch: null, allowedMethods: 0 }}
+        />,
+      ),
+    )
+    await act(async () => undefined)
+  }
+  const shown = (): string => host.querySelector('[data-testid="merge-panel"] [data-testid="cost-preview"]')?.textContent ?? ''
+
+  it('shows no storage line and prices only the ref update and the merge record', async () => {
+    await render('R')
+    expect(host.querySelector('[data-testid="storage-row"]')).toBeNull()
+    expect(host.querySelector('[data-testid="merge-no-storage"]')?.textContent).toMatch(/nothing new to store/)
+    const { EXISTING, creditsToDash, previewCreate, shownCredits, sumPreviews } = await import('@/lib/sdk')
+    const { formatDash } = await import('@/lib/view/format')
+    const charged = shownCredits(sumPreviews([previewCreate('refUpdate', {}, EXISTING), previewCreate('event')]))
+    expect(shown()).toContain(`~${formatDash(creditsToDash(charged))} DASH`)
+  })
+
+  it('keeps the storage line for a fork, and for a merge commit, which stores a pack', async () => {
+    await render('FORK')
+    expect(host.querySelector('[data-testid="storage-row"]')).not.toBeNull()
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render('R')
+    const select = host.querySelector('#merge-method') as HTMLSelectElement
+    await act(async () => {
+      select.value = 'no-ff'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => undefined)
+    expect(host.querySelector('[data-testid="storage-row"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="merge-no-storage"]')).toBeNull()
+  })
+})
