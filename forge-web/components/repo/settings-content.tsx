@@ -10,6 +10,7 @@
 
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
+import { useOwnerName } from '@/components/org/owner-name'
 import { changeRoleRequest, grantRequest, revokeRequest } from '@/lib/org/actions'
 import { useState } from 'react'
 import { Fingerprint } from 'lucide-react'
@@ -123,6 +124,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   const org = useOrgRequester(repo.ownerId)
   const orgOwned = org.record !== null && repo.visibility === 'public'
   const orgKind = useOwnerKind(repo.ownerId)
+  // The owner's row names an organization as the header does, from the same cached reads.
+  const ownerName = useOwnerName(repo.ownerId).orgName
   const isOwner = identity === repo.ownerId || orgOwned
   const blockedByGuard = !orgOwned && guard.disabledReason !== null
   const viewer = useViewerRole(repo)
@@ -254,11 +257,14 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   const section = useSettingsSection(viewerRole !== null && !maintainer && !isOwner ? 'collaborators' : 'general', (s) => s !== 'danger' || showDanger)
   const stopLine = useStoppedShareNotice(repo, section === 'storage')
   const memberManager = isOwner && repo.visibility !== 'private'
+  // A member of the owning organization asks for changes to the details (General) and the members,
+  // whose own description says so; every other pane stays a maintainer's.
+  const orgMembersPane = orgOwned && identity !== null && !maintainer && section === 'collaborators'
   return (
     <SettingsShell addr={{ owner: repo.ownerId, name: repo.name }} active={section} showDanger={showDanger}>
-      {viewer.known || viewer.failed ? (
+      {(viewer.known || viewer.failed) && !orgMembersPane ? (
         <div className="mb-6">
-          <SettingsReadOnly ownerId={repo.ownerId} role={viewerRole} />
+          <SettingsReadOnly ownerId={repo.ownerId} role={viewerRole} org={orgOwned && section === 'general'} />
         </div>
       ) : null}
 
@@ -304,7 +310,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                   <div key={rowKey} className="border-b border-anvil-100 px-4 py-2.5 last:border-b-0 dark:border-anvil-850" data-testid="member-row">
                     <div className="flex items-center gap-3">
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                        <Author identityId={m.identity} link={false} />
+                        <Author identityId={m.identity} link={false} fallbackName={m.identity === repo.ownerId ? ownerName : null} />
                         <RoleBadge role={m.role} owner={m.identity === repo.ownerId} />
                       </div>
                       {m.identity !== repo.ownerId && memberManager ? (
@@ -405,7 +411,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
         ) : null}
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-anvil-500 dark:text-anvil-400">
           <span>
-            Removing someone takes effect immediately.
+            {orgOwned ? null : 'Removing someone takes effect immediately.'}
             {!isOwner && !orgKind.isOrg ? ' Only the owner can add or remove members.' : ''}
           </span>
           <EnforcedBy by="platform" />
