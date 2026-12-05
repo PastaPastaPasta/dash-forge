@@ -95,7 +95,7 @@ test('w3. contributor opens an issue, comments, and closes it as its author', as
   await expect(page.getByText('A comment from the browser.')).toBeVisible({ timeout: 90_000 })
 
   await page.getByRole('button', { name: /close issue/i }).click()
-  await expect(page.getByRole('dialog')).toContainText('author event')
+  await expect(page.getByRole('dialog')).toContainText('Closes the issue as its author')
   await confirmWrite(page, /close issue/i)
   await expect(page.getByTestId('issue-state')).toHaveText(/closed/i, { timeout: 60_000 })
   await shot(page, 'v2w-03-issue-closed')

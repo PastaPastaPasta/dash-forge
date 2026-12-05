@@ -649,6 +649,7 @@ export default function NewRepoPage(): JSX.Element {
         confirmLabel={forOrg ? (org.solo ? 'Sign & create' : 'Sign & ask co-signers') : 'Sign & create'}
         {...(forOrg ? {} : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
         request={forOrg && !org.solo}
+        orgPays={forOrg}
         onConfirm={(intent) => (confirm ? create(confirm, intent) : Promise.resolve())}
       />
       {org.dialog}

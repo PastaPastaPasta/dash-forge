@@ -43,6 +43,9 @@ import { WriteProgressSteps } from '@/components/write-progress'
 export const RECHECK_MS = 15_000
 export const RECHECKS = 3
 
+/** Under an organization write's cost: the member pays for its part, the organization for the change. */
+const ORG_PAYS = 'The organization pays for the change.'
+
 /** The action as the user confirmed it: what the dialog showed and the write it runs. */
 interface Confirmed {
   readonly title: string
@@ -79,8 +82,10 @@ export interface ConfirmDialogProps {
    * an action of one write ends under that write's own title.
    */
   toast?: SpendActionLabels
-  /** An organization request: the member pays only for posting it; the organization pays for its writes when it finishes. */
+  /** An organization request: the member pays only for its part; the organization pays for the change. */
   request?: boolean
+  /** The organization pays for the change, so the cost shown is only the member's part. Defaults to `request`. */
+  orgPays?: boolean
 }
 
 export function ConfirmDialog({
@@ -98,6 +103,7 @@ export function ConfirmDialog({
   successNote,
   toast,
   request = false,
+  orgPays = request,
 }: ConfirmDialogProps): JSX.Element {
   const { identity, balance, keyLimits } = useAuth()
   const openTopUp = useUiStore((s) => s.openTopUp)
@@ -206,11 +212,10 @@ export function ConfirmDialog({
           {children}
         </fieldset>
         {costPending ? null : cost ? (
-          <CostPreview cost={cost} refund={isRefund} />
+          orgPays ? <CostPreview cost={cost} label="You pay" note={ORG_PAYS} /> : <CostPreview cost={cost} refund={isRefund} />
         ) : request ? null : (
           <p className="text-dense text-anvil-500 dark:text-anvil-400">This action is free: no credits are spent.</p>
         )}
-        {request ? <p className="text-dense text-anvil-500 dark:text-anvil-400">The organization pays for its own writes when the last co-signer finishes it.</p> : null}
 
         <div role="status" aria-live="polite" className="empty:absolute">
           {pending && !request ? <WriteProgressSteps /> : null}

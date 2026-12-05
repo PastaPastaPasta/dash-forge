@@ -70,17 +70,12 @@ vi.mock('@/hooks/use-query-param', async (orig) => ({
 // The organization that owns the repo, when the signed-in member connected it (null: a person owns it).
 const orgRecord = vi.hoisted(() => ({ value: null as { orgId: string; threshold: number; members: unknown[]; label: string } | null }))
 vi.mock('@/components/org/use-org-requester', () => ({
-  useOrgRequester: () => ({ record: orgRecord.value, dialog: null, submit: async () => true, cost: () => ({ credits: 0 }), solo: false }),
+  useOrgRequester: () => ({ record: orgRecord.value, dialog: null, solo: false, submit: async () => true, cost: () => ({ credits: 0, dash: 0, admit: { budget: 0, balance: 0 } }) }),
 }))
 vi.mock('@/components/repo/webhook-settings', () => ({ WebhookSettings: () => null }))
 vi.mock('@/components/repo/private-members', () => ({ PrivateMembers: () => <div data-testid="private-members" /> }))
 vi.mock('@/components/author', () => ({
   Author: ({ identityId, fallbackName }: { identityId: string; fallbackName?: string | null }) => <span data-testid="author">{fallbackName ? `${fallbackName} ${identityId}` : identityId}</span>,
-}))
-/** The organization the viewer is a member of, when it owns the repo (null: not one here). */
-const orgRecord: { value: { orgId: string; threshold: number; members: string[]; label: string } | null } = { value: null }
-vi.mock('@/components/org/use-org-requester', () => ({
-  useOrgRequester: () => ({ record: orgRecord.value, dialog: null, solo: false, submit: async () => true, cost: () => ({ credits: 0, dash: 0, admit: { budget: 0, balance: 0 } }) }),
 }))
 /** The owning organization's name, read for any viewer (null: a person owns the repo). */
 const ownerOrgName: { value: string | null } = { value: null }

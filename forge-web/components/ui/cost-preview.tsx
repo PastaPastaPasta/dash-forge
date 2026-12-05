@@ -16,11 +16,17 @@ import { cn } from '@/lib/utils'
 export function CostPreview({
   cost,
   refund = false,
+  label = 'Cost',
+  note,
   className,
 }: {
   cost: Cost
   /** Render as a refund (green, credited back). Implied by a negative estimate. */
   refund?: boolean
+  /** Who pays, before the amount (a charge only). */
+  label?: string
+  /** A line under the amount (a charge only), e.g. who pays for the rest. */
+  note?: string
   className?: string
 }): JSX.Element {
   const isRefund = refund || cost.credits < 0
@@ -41,7 +47,7 @@ export function CostPreview({
         className,
       )}
     >
-      <span className="text-anvil-500 dark:text-anvil-400">{isRefund ? 'Refund about' : 'Cost'}</span>
+      <span className="text-anvil-500 dark:text-anvil-400">{isRefund ? 'Refund about' : label}</span>
       <span className={cn('font-mono font-medium', isRefund ? 'text-verify-700 dark:text-verify-400' : 'text-dash-600 dark:text-dash-400')}>
         {isRefund ? '+' : min !== null ? '' : '~'}
         {min !== null ? `${creditsAsDash(min)}–` : ''}
@@ -50,6 +56,7 @@ export function CostPreview({
       {isRefund ? <span className="text-anvil-500 dark:text-anvil-400">if deleted soon; less as it ages</span> : null}
       {!isRefund && isTestNetwork() ? <span className="text-anvil-500 dark:text-anvil-400" data-testid="cost-test-credits">free test DASH</span> : null}
       <FiatNote dash={dash} range={min !== null ? creditsToDash(min) : undefined} variant="bare" />
+      {!isRefund && note ? <span className="basis-full text-anvil-500 dark:text-anvil-400" data-testid="cost-note">{note}</span> : null}
     </div>
   )
 }

@@ -2779,7 +2779,7 @@ function ChecksRow({ summary, headOid, onOpen }: { summary: ChecksSummary | null
 
 /** The confirm dialog's words for each pending write. */
 function confirmText(pending: Pending | null, number: number, isMember: boolean, head: string, base: string, madePublic: boolean): { title: string; description: string; label: string } {
-  const via = isMember ? 'a member event' : 'an author event (you opened this PR)'
+  const as = isMember ? 'as a member of this repo' : 'as its author'
   const move = isMember ? 'a state change as a member' : 'a state change as the PR author'
   switch (pending?.kind) {
     case 'state': {
@@ -2821,21 +2821,21 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
     case 'head':
       return {
         title: `Update PR #${number}'s head`,
-        description: `Appends a head update naming ${pending.oid.slice(0, 9)}, ${via}. The diff, the commits and the approvals then follow the new head; approvals on the old head become stale.`,
+        description: `Points the PR at ${pending.oid.slice(0, 9)}, ${as}. The diff, the commits and the approvals then follow the new head; approvals on the old head become stale.`,
         label: 'Sign & update head',
       }
     case 'request':
       return pending.remove
-        ? { title: 'Remove the review request', description: `Appends ${via} naming ${shortId(pending.who)}.`, label: 'Sign & remove' }
+        ? { title: 'Remove the review request', description: `Takes ${shortId(pending.who)} off the requested reviewers, ${as}.`, label: 'Sign & remove' }
         : {
             title: 'Request a review',
-            description: `Appends ${via} naming ${shortId(pending.who)} as a requested reviewer. They see it under "review requested"; nothing notifies them otherwise.`,
+            description: `Asks ${shortId(pending.who)} for a review, ${as}. They see it under "review requested"; nothing notifies them otherwise.`,
             label: 'Sign & request',
           }
     case 'dismiss':
       return {
         title: 'Dismiss this review',
-        description: `Appends a member event: the review no longer counts for or against the PR.${pending.reason ? ` The reason "${pending.reason}" is public, even in a private repo.` : ''}`,
+        description: `The review no longer counts for or against the PR.${pending.reason ? ` The reason "${pending.reason}" is public, even in a private repo.` : ''}`,
         label: 'Sign & dismiss',
       }
     case 'labels':
@@ -2844,8 +2844,8 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
       return assigneesConfirm(pending.change)
     case 'milestone':
       return pending.title === null
-        ? { title: 'Clear the milestone', description: 'Appends a milestone-clear event.', label: 'Sign & clear' }
-        : { title: `Set milestone "${pending.title}"`, description: 'Appends a milestone event naming it.', label: 'Sign & set' }
+        ? { title: 'Clear the milestone', description: 'Takes the PR out of its milestone.', label: 'Sign & clear' }
+        : { title: `Set milestone "${pending.title}"`, description: 'Puts the PR in this milestone.', label: 'Sign & set' }
     case 'restore-branch':
       return {
         title: `Restore branch ${pending.label}`,
@@ -2888,8 +2888,8 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
       return makePublicWords('pull request', pending.quoted, false, pending.letter)
     case 'resolve':
       return pending.resolve
-        ? { title: 'Resolve conversation', description: `Appends ${via} naming the thread. It collapses for everyone; anyone who can resolve it can unresolve it.`, label: 'Sign & resolve' }
-        : { title: 'Unresolve conversation', description: `Appends ${via} naming the thread.`, label: 'Sign & unresolve' }
+        ? { title: 'Resolve conversation', description: `Resolves the thread ${as}. It collapses for everyone; anyone who can resolve it can unresolve it.`, label: 'Sign & resolve' }
+        : { title: 'Unresolve conversation', description: `Opens the thread again ${as}.`, label: 'Sign & unresolve' }
     case 'rerun':
       return {
         title: pending.check === null ? `Re-run all checks on PR #${number}` : `Re-run ${pending.check}`,

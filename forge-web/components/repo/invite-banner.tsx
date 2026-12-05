@@ -30,6 +30,7 @@ import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Author } from '@/components/author'
+import { OwnerAuthor } from '@/components/org/owner-author'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { shortId } from '@/lib/utils'
@@ -101,7 +102,7 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
         <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-forge-700 dark:text-forge-400" aria-hidden />
         <div className="min-w-0 flex-1">
           <p>
-            <Author identityId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. {locked ? 'Unlock' : 'Sign in'} to accept
+            <OwnerAuthor ownerId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. {locked ? 'Unlock' : 'Sign in'} to accept
             the invitation.
           </p>
           <Button
@@ -139,13 +140,13 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
       <div className="min-w-0 flex-1">
         {shown === 'accepted' ? (
           <p data-testid="invite-accepted">
-            You accepted the invitation to collaborate on this repo. <Author identityId={repo.ownerId} link={false} /> can now add you as a member;
+            You accepted the invitation to collaborate on this repo. <OwnerAuthor ownerId={repo.ownerId} link={false} /> can now add you as a member;
             they choose the role{suggested}.
           </p>
         ) : (
           <>
             <p>
-              <Author identityId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. Accepting lets them add you as a member
+              <OwnerAuthor ownerId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. Accepting lets them add you as a member
               (they choose the role: maintainer, writer, triage or reader); nobody can be made a member without it.
             </p>
             {offered !== null ? <RoleWhat role={offered} /> : null}
