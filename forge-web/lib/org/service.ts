@@ -393,6 +393,11 @@ export function givenName(name: string): string {
   return isIdentityId(name) ? shortIdentity(name) : name
 }
 
+/** The identities whose DPNS names name members: each binding's, and each identity id dg gave as a name (a key with no binding still finds its name). */
+export function namedIdentities(members: readonly Pick<MemberRow, 'ownerId'>[], names: readonly string[]): string[] {
+  return [...new Set([...members.map((m) => m.ownerId), ...names.filter(isIdentityId)])]
+}
+
 function nameOf(roster: Roster, members: readonly MemberRow[], authPub: string): string {
   const index = memberIndex(roster, authPub)
   if (index === null) return 'Someone outside the organization'
@@ -531,7 +536,7 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     const problems = d === null ? ['its transition cannot be read'] : [...(reviews.get(p.id) ?? []), ...(reused ? ['it uses the same nonce as another part of this request'] : [])]
     facts.set(p.id, { reviewProblems: problems, nonceProblem: d && current !== undefined && !spent ? nonceProblem(d, current) : null, nonceUnread, nonce: d?.nonce ?? null, contractId: d?.contractId ?? null, spent: spent || takenByOther, onChain, gone, superseded })
   }
-  await resolveMemberNames(sdk, members, opts.network)
+  await resolveMemberNames(sdk, namedIdentities(members, roster.names), opts.network)
   const enriched: OrgRecord = {
     ...record,
     authPub: viewerKey ?? record.authPub,
@@ -599,13 +604,13 @@ async function orgLabel(sdk: EvoSDK, record: OrgRecord, roster: Roster, network:
   return (await resolveDpnsName(sdk, record.orgId, network).catch(() => null)) || roster.label || short
 }
 
-async function resolveMemberNames(sdk: EvoSDK, members: readonly MemberRow[], network: Network): Promise<void> {
+async function resolveMemberNames(sdk: EvoSDK, ids: readonly string[], network: Network): Promise<void> {
   await Promise.all(
-    members
-      .filter((m) => !memberNames.has(m.ownerId))
-      .map(async (m) => {
-        const name = await resolveDpnsName(sdk, m.ownerId, network).catch(() => null)
-        if (name) memberNames.set(m.ownerId, name)
+    ids
+      .filter((id) => !memberNames.has(id))
+      .map(async (id) => {
+        const name = await resolveDpnsName(sdk, id, network).catch(() => null)
+        if (name) memberNames.set(id, name)
       }),
   )
 }

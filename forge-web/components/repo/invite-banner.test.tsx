@@ -30,7 +30,10 @@ let auth: Auth = { identity: ME, signer: { identityId: ME }, locked: false, resu
 const signedOut = (over: Partial<Auth> = {}): Auth => ({ identity: null, signer: null, locked: false, resuming: false, vaultsLoaded: true, vaultsError: null, lockedIdentity: null, ...over })
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ disabledReason: null, check: () => true }) }))
-vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId.slice(0, 6)}</span> }))
+vi.mock('@/components/author', () => ({ Author: ({ identityId, fallbackName }: { identityId: string; fallbackName?: string | null }) => <span>{fallbackName ?? identityId.slice(0, 6)}</span> }))
+/** The owner's own name (an organization's), as the header's cached reads answer it. */
+const owner = vi.hoisted(() => ({ orgName: null as string | null }))
+vi.mock('@/components/org/owner-name', () => ({ useOwnerName: () => ({ dpns: null, orgName: owner.orgName, name: owner.orgName }) }))
 // The dialog as a plain button that runs the write, as "Sign & accept" does.
 vi.mock('@/components/confirm-dialog', () => ({
   ConfirmDialog: ({ open, onConfirm }: { open: boolean; onConfirm: (intent: string) => Promise<void> }) =>
@@ -90,6 +93,7 @@ beforeEach(async () => {
   auth = { identity: ME, signer: { identityId: ME }, locked: false, resuming: false }
   consentCalls = 0
   members = []
+  owner.orgName = null
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -104,6 +108,18 @@ async function render(): Promise<void> {
   act(() => root.render(<InviteBanner repo={repo} />))
   await flush()
 }
+
+describe('an invitation from an organization', () => {
+  it("names the organization, not its id, signed in or out", async () => {
+    owner.orgName = 'Acme'
+    consentReads = [null]
+    await render()
+    expect(q('invite-banner')?.textContent).toMatch(/^Acme invited you to collaborate on this repo/)
+    auth = signedOut()
+    await render()
+    expect(q('invite-banner-signed-out')?.textContent).toMatch(/^Acme invited you to collaborate on this repo/)
+  })
+})
 
 describe('the invite link, signed out (QW2-012)', () => {
   it('shows the invitation with Sign in to accept, which opens the sheet over this page', async () => {

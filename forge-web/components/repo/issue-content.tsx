@@ -1050,12 +1050,12 @@ function confirmText(pending: Pending, number: number, open: boolean, isMember: 
     case 'flag':
       if (pending.flag === 'lock') return lockConfirm(pending.on, `issue #${number}`, 'issue')
       return pending.on
-        ? { title: `Pin issue #${number}`, description: 'Appends a pin event: the issue is listed first on the repo\'s issues page (and in dg issue list).', label: 'Sign & pin' }
-        : { title: `Unpin issue #${number}`, description: 'Appends an unpin event.', label: 'Sign & unpin' }
+        ? { title: `Pin issue #${number}`, description: 'Lists the issue first on the repo\'s issues page (and in dg issue list).', label: 'Sign & pin' }
+        : { title: `Unpin issue #${number}`, description: 'The issue goes back to its usual place in the list.', label: 'Sign & unpin' }
     case 'milestone':
       return pending.title === null
-        ? { title: 'Clear the milestone', description: 'Appends a milestone-clear event.', label: 'Sign & clear' }
-        : { title: `Set milestone "${pending.title}"`, description: 'Appends a milestone event naming it.', label: 'Sign & set' }
+        ? { title: 'Clear the milestone', description: 'Takes the issue out of its milestone.', label: 'Sign & clear' }
+        : { title: `Set milestone "${pending.title}"`, description: 'Puts the issue in this milestone.', label: 'Sign & set' }
     case 'defineLabel':
       return {
         title: `Create label "${pending.name}"`,
@@ -1075,12 +1075,12 @@ function confirmText(pending: Pending, number: number, open: boolean, isMember: 
         label: 'Sign & delete',
       }
     default: {
-      const state = isMember ? 'a state event, as a member of this repo' : 'an author event: you opened this issue, so you can close and reopen it'
+      const as = isMember ? 'as a member of this repo' : 'as its author: you opened it, so you can close and reopen it'
       const withComment = pending?.kind === 'state' && pending.comment !== undefined
       const why = open && pending?.kind === 'state' ? closeWords(pending.closedAs) : ''
       return {
         title: withComment ? `${open ? 'Close' : 'Reopen'} issue #${number}${why} with your comment` : open ? `Close issue #${number}${why}` : `Reopen issue #${number}`,
-        description: withComment ? `Two writes: your comment, then ${state}.` : `Appends ${state}.`,
+        description: withComment ? `Posts your comment, then ${open ? 'closes' : 'reopens'} the issue ${as}.` : `${open ? 'Closes' : 'Reopens'} the issue ${as}.`,
         label: stateToggleLabel(open, withComment, 'issue'),
       }
     }

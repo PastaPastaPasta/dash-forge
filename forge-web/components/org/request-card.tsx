@@ -265,11 +265,12 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
           setPhrase(EMPTY_PHRASE)
         }}
         title={asking ? ACTION[asking].title : ''}
-        description={asking === 'decline' ? 'Declining does not block it; it ends once too many members decline.' : asking === 'finish' ? `The organization pays for its writes; this posts the result for ${record.label}.` : `Your signature counts toward ${request.needed} of ${record.members.length}. Once enough members sign, Forge sends it.`}
+        description={asking === 'decline' ? 'Declining does not block it; it ends once too many members decline.' : asking === 'finish' ? `Sends the change the members of ${record.label} signed.` : `Your signature counts toward ${request.needed} of ${record.members.length}. Once enough members sign, Forge sends it.`}
         cost={asking ? actionCost(asking, request, firstWrite) : null}
         confirmLabel={asking ? ACTION[asking].confirm : 'Confirm'}
         successNote={asking ? ACTION[asking].done : undefined}
         request
+        orgPays={asking !== 'decline'}
         blocked={lockedWithoutPhrase || checking || undefined}
         onConfirm={(intent) => (asking ? act(asking, intent) : Promise.resolve())}
       >
