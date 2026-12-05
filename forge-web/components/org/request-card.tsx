@@ -4,7 +4,6 @@ import { Check, Link2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
-import { UnlockMore } from '@/components/auth/unlock-more'
 import { Button } from '@/components/ui/button'
 import { useCopy } from '@/hooks/use-copy'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -15,10 +14,11 @@ import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { orgWritesCost } from '@/lib/org/cost'
 import { declinedText, refusedText } from '@/lib/org/requests'
 import { declineRequest, finishRequest, isForgeRoom, loadOrg, requestLink, signRequest, type OrgView, type RequestView } from '@/lib/org/service'
-import { NotAMemberError, dismissRequest, unlockPhrase, type Unlocked } from '@/lib/org/store'
+import { dismissRequest, type Unlocked } from '@/lib/org/store'
 import { ensureSdk, type CostPreview } from '@/lib/sdk'
 import { timeAgo } from '@/lib/view/format'
 import { useOrgWriteGuard } from './use-org-guard'
+import { LockedTabUnlock, noSyncedKeyText, orgKeyStep, syncedMemberKey } from './org-key-unlock'
 import { EMPTY_PHRASE, PhraseField, unlockFrom, type PhraseState } from './phrase-field'
 
 export function absoluteRequestLink(orgId: string, requestId: string): string {
@@ -105,13 +105,13 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
   const orgKey = useOrgKey()
   const [noSyncedKey, setNoSyncedKey] = useState(false)
   const [phrase, setPhrase] = useState<PhraseState>(EMPTY_PHRASE)
-  const forgeRoom = isForgeRoom(record) && !noSyncedKey
-  const synced = forgeRoom && orgKey.state === 'ready'
   const { signer, unlockScope } = useAuth()
+  const step = orgKeyStep(isForgeRoom(record) && !noSyncedKey, orgKey.state, unlockScope)
+  const synced = step === 'synced'
   // A reloaded tab holds the signing key only: the sync key, and the organization key in it, open with an unlock.
-  const lockedTab = unlocked === null && forgeRoom && orgKey.state === 'no-sync' && unlockScope === 'signing'
-  const checking = unlocked === null && forgeRoom && orgKey.state === 'checking'
-  const needsPhrase = unlocked === null && !synced && !lockedTab && !checking
+  const lockedTab = unlocked === null && step === 'locked'
+  const checking = unlocked === null && step === 'checking'
+  const needsPhrase = unlocked === null && step === 'phrase'
   // A locked tab can't tell sync that is off from sync that is locked: the phrase stays one step away.
   const lockedWithoutPhrase = lockedTab && phrase.phrase.trim() === ''
   const guard = useOrgWriteGuard()
@@ -121,14 +121,10 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
   const firstWrite = signer !== null && !view.members.some((m) => m.ownerId === signer.identityId)
 
   const syncedKey = async (): Promise<Unlocked> => {
-    const held = await orgKey.existing()
-    try {
-      if (held !== null) return unlockPhrase(held, '', [record.authPub])
-    } catch (e) {
-      if (!(e instanceof NotAMemberError)) throw e
-    }
+    const u = await syncedMemberKey(orgKey, record)
+    if (u !== null) return u
     setNoSyncedKey(true)
-    throw new Error(`Your synced settings don't hold your key for ${record.label}. Enter its seed phrase.`)
+    throw new Error(noSyncedKeyText(record.label))
   }
 
   const act = async (what: Pending, intent: string): Promise<void> => {
@@ -279,15 +275,7 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
       >
         {needsPhrase ? <PhraseField value={phrase} onChange={setPhrase} autoFocus /> : null}
         {asking && lockedTab ? (
-          <div className="space-y-2">
-            <UnlockMore title={`Unlock this tab to ${ACTION[asking].confirm.toLowerCase()}`} testId="org-sign-unlock" forgot={false} />
-            <details className="text-dense" data-testid="org-sign-use-phrase">
-              <summary className="cursor-pointer text-anvil-600 dark:text-anvil-300">Use the organization key instead</summary>
-              <div className="mt-2">
-                <PhraseField value={phrase} onChange={setPhrase} />
-              </div>
-            </details>
-          </div>
+          <LockedTabUnlock title={`Unlock this tab to ${ACTION[asking].confirm.toLowerCase()}`} testId="org-sign-unlock" phraseTestId="org-sign-use-phrase" phrase={phrase} onPhrase={setPhrase} />
         ) : null}
       </ConfirmDialog>
     </article>
