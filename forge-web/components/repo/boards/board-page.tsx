@@ -599,7 +599,7 @@ function BoardWriteCost({ sealed }: { sealed: boolean }): JSX.Element {
   const move = priceBoardWrites(1, 0, { sealed })
   return (
     <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="board-write-cost">
-      Moving or adding a card writes to Dash Platform at once: up to ~{formatDash(move.dash)} DASH
+      Moving or adding a card writes to Dash Platform at once: about {formatDash(move.dash)} DASH
       <FiatNote dash={move.dash} /> each. Add item with a title also creates an issue (its cost shows as you type).
     </p>
   )

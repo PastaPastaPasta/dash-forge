@@ -22,6 +22,7 @@ import {
   mergeBoxSlot,
   mergeButton,
   mergeGate,
+  mergePacksNothing,
   mergeRefProblem,
   nobodyElseReviews,
   policyOf,
@@ -634,5 +635,21 @@ describe('nobodyElseReviews: a PR whose approvals card has nothing for anyone to
     expect(nobodyElseReviews({ ...solo, reviews: 1 })).toBe(false)
     expect(nobodyElseReviews({ ...solo, policy: { requiredApprovals: 1 } })).toBe(false)
     expect(nobodyElseReviews({ ...solo, policy: 'unknown' })).toBe(false)
+  })
+})
+
+describe('mergePacksNothing: when a browser merge stores no pack (live QA wave 6)', () => {
+  it.each([
+    [true, 'fast-forward', 'merge', null, true],
+    [true, 'fast-forward', 'rebase', 'fast-forward', true],
+    [true, 'fast-forward', 'rebase', null, false],
+    [true, 'fast-forward', 'rebase', 'merge', false],
+    [true, 'fast-forward', 'no-ff', null, false],
+    [true, 'fast-forward', 'squash', null, false],
+    [true, 'merge', 'merge', null, false],
+    [true, null, 'merge', null, false],
+    [false, 'fast-forward', 'merge', null, false],
+  ] as const)('same repo %s, check %s, method %s, rebase check %s: %s', (sameRepo, check, method, rebaseCheck, nothing) => {
+    expect(mergePacksNothing({ sameRepo, check, method, rebaseCheck })).toBe(nothing)
   })
 })

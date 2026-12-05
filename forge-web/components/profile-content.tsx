@@ -29,7 +29,7 @@ import { DOC, contractOf, followFirsts, followRelation, identityExists, isIdenti
 import { writeContractKind } from '@/lib/layout'
 import { readProfile, type Profile } from '@/lib/repo/profile'
 import type { ProfileFields } from '@/lib/rules/profile'
-import { firstWriteRead, previewCreate, previewDelete } from '@/lib/sdk'
+import { creditsToDash, firstWriteRead, previewCreate, previewDelete } from '@/lib/sdk'
 import { priceLabel, refundLabel } from '@/lib/view/format'
 import { identityHref, linkLabel } from '@/lib/view/profile-links'
 import { UsernameHint } from '@/components/username-hint'
@@ -268,7 +268,7 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
                 <span className="font-mono" data-testid="follow-cost">
                   {following ? refundLabel('unfollow', unfollowRefund.credits) : `${priceLabel(followCost.credits, !firstWriteRead(first))} DASH`}
                 </span>
-                <FiatNote dash={Math.abs(following ? unfollowRefund.dash : followCost.dash)} kind={!following && !firstWriteRead(first) ? 'bound' : 'estimate'} />
+                <FiatNote dash={Math.abs(following ? unfollowRefund.dash : creditsToDash(followCost.credits))} kind={!following && !firstWriteRead(first) ? 'bound' : 'estimate'} />
               </p>
             ) : null}
             {follow.error ? (
