@@ -38,6 +38,7 @@ import { LanguageBar, useRepoFacts } from '@/components/repo/repo-facts-card'
 import { readAboutTotals, repoFactsLoading, repoSizeOf, subscribeRepoFacts, wantRepoFacts, type AboutTotals } from '@/lib/view/repo-facts'
 import { peeledCommitOf } from '@/lib/view/tip'
 import { Author } from '@/components/author'
+import { OwnerAuthor } from '@/components/org/owner-author'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 
 export function RepoRail({
@@ -266,7 +267,7 @@ function Members({ repo }: { repo: RepoRef }): JSX.Element {
         <ul className="space-y-1.5" data-testid="rail-members">
           {members.data.map((m) => (
             <li key={`${m.role}:${m.identity}`} className="flex items-center justify-between gap-2">
-              <Author identityId={m.identity} />
+              {m.identity === repo.ownerId ? <OwnerAuthor ownerId={m.identity} /> : <Author identityId={m.identity} />}
               <span className="text-[11px] uppercase tracking-wide text-anvil-500 dark:text-anvil-400">{m.role}</span>
             </li>
           ))}

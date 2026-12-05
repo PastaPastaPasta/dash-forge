@@ -452,7 +452,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
           toast={action === null || orgOwned ? undefined : namedAction(membershipTitle(action.kind, action.kind === 'change' ? action.to : action.role))}
           description={
             orgOwned && org.record
-              ? `${action?.kind === 'grant' ? `Gives ${shortId(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${shortId(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${shortId(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''} once ${org.record.threshold} of ${org.record.members.length} members of ${org.record.label} sign. You sign first; the organization pays the fee.`
+              ? `${action?.kind === 'grant' ? `Gives ${shortId(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${shortId(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${shortId(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''} once ${org.record.threshold} of ${org.record.members.length} members of ${org.record.label} sign. You sign first.`
               : action?.kind === 'grant'
               ? action.role === 'bot'
                 ? addBotText(shortId(action.member))

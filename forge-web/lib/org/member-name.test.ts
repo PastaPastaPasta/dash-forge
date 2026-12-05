@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { base58Encode } from '../auth/base58'
 import { shortIdentity } from '../view/format'
-import { givenName, memberName } from './service'
+import { givenName, memberName, namedIdentities } from './service'
 
 const ID = base58Encode(new Uint8Array(32).fill(7))
 
@@ -32,5 +32,12 @@ describe('givenName', () => {
   it('shortens an identity id given as a name and keeps any other name', () => {
     expect(givenName(ID)).toBe(shortIdentity(ID))
     expect(givenName('alice')).toBe('alice')
+  })
+})
+
+describe('namedIdentities', () => {
+  it("looks up each binding and each identity id dg gave as a name, once, and never a plain name", () => {
+    const bound = base58Encode(new Uint8Array(32).fill(8))
+    expect(namedIdentities([{ ownerId: bound }], ['alice', ID, bound, ''])).toEqual([bound, ID])
   })
 })
