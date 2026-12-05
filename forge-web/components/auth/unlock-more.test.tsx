@@ -11,19 +11,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
 const FAKE_PASSPHRASE = 'fake-passphrase-not-real-123'
 const unlockMore = vi.fn(async (_method: unknown) => undefined)
+const protectKey = vi.fn(async (_protection: unknown): Promise<void> => undefined)
+const passkey = vi.hoisted(() => ({ available: true, output: new Uint8Array([7, 7, 7]) }))
+const enrollPasskey = vi.fn(async (_label: string) => ({ credentialId: new Uint8Array([1]), prfSalt: new Uint8Array([2]), output: passkey.output }) as { credentialId: Uint8Array; prfSalt: Uint8Array; output: Uint8Array } | null)
 
-const session = vi.hoisted(() => ({ whole: false }))
+const session = vi.hoisted(() => ({ whole: false, methods: ['passphrase'] as string[] }))
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: session.whole ? null : ID,
     locked: session.whole,
-    vaults: [{ identityId: ID, keyId: 6, createdAt: 0, methods: ['passphrase'] }],
+    vaults: [{ identityId: ID, keyId: 6, createdAt: 0, methods: session.methods }],
     controller: { unlockMore },
+    protectKey,
     isLoading: false,
   }),
 }))
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth')>()),
+  passkeysAvailable: () => passkey.available,
+  enrollPasskey: (label: string) => enrollPasskey(label),
+}))
 
 const { UnlockMore } = await import('./unlock-more')
+const { offerDeferred } = await import('@/lib/auth/passkey-vault/offer')
+const { ACTIVE_NETWORK } = await import('@/lib/constants')
 const { useUiStore } = await import('@/hooks/use-ui-store')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -38,7 +49,12 @@ function type(el: HTMLInputElement, value: string): void {
 
 beforeEach(() => {
   unlockMore.mockClear()
+  protectKey.mockClear()
+  enrollPasskey.mockClear()
   session.whole = false
+  session.methods = ['passphrase']
+  passkey.available = true
+  passkey.output = new Uint8Array([7, 7, 7])
   useUiStore.getState().closeLogin()
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -71,5 +87,80 @@ describe('UnlockMore', () => {
     expect(useUiStore.getState().loginOpen).toBe(false)
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="unlock-more-open"]')!.click())
     expect(useUiStore.getState().loginOpen).toBe(true)
+  })
+})
+
+describe('UnlockMore over a key kept by this browser alone', () => {
+  const primaries = (): HTMLButtonElement[] => [...host.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.className.includes('bg-forge-700'))
+
+  it('says why in one line and offers a single primary action', () => {
+    session.methods = ['device']
+    act(() => root.render(<UnlockMore title="Unlock to view this private repo" />))
+    expect(host.textContent).toContain('Private repos, storage settings and wallet sign-ins need a passkey or passphrase on this key.')
+    expect(primaries().map((b) => b.textContent!.trim())).toEqual(['Protect with a passkey'])
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="unlock-more-protect-password"]')!.open).toBe(false)
+  })
+
+  it('protects and unlocks in one passkey gesture, and holds the backup offer for this page load', async () => {
+    session.methods = ['device']
+    const then = vi.fn()
+    act(() => root.render(<UnlockMore title="Unlock" then={then} />))
+    expect(offerDeferred(ACTIVE_NETWORK.network, ID)).toBe(false)
+    // While the vault is resealed: the offer is already held back, and the passkey output still whole.
+    const during: { deferred: boolean; output: number[] }[] = []
+    protectKey.mockImplementationOnce(async (p) => {
+      during.push({ deferred: offerDeferred(ACTIVE_NETWORK.network, ID), output: [...(p as { passkey: { output: Uint8Array } }).passkey.output] })
+    })
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="unlock-more-protect-passkey"]')!.click())
+    expect(enrollPasskey).toHaveBeenCalledTimes(1)
+    expect(protectKey).toHaveBeenCalledTimes(1)
+    expect(protectKey.mock.calls[0]![0]).toMatchObject({ passkey: { credentialId: new Uint8Array([1]) } })
+    expect(then).toHaveBeenCalledTimes(1)
+    expect(during).toEqual([{ deferred: true, output: [7, 7, 7] }])
+    expect([...passkey.output]).toEqual([0, 0, 0])
+  })
+
+  it('opens the password route when the passkey cannot protect keys here', async () => {
+    session.methods = ['device']
+    enrollPasskey.mockResolvedValueOnce(null)
+    act(() => root.render(<UnlockMore title="Unlock" />))
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="unlock-more-protect-passkey"]')!.click())
+    expect(protectKey).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('Use a passphrase')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="unlock-more-protect-password"]')!.open).toBe(true)
+  })
+
+  it('without passkeys the password is the one primary action', async () => {
+    session.methods = ['device']
+    passkey.available = false
+    act(() => root.render(<UnlockMore title="Unlock" />))
+    expect(host.querySelector('[data-testid="unlock-more-protect-passkey"]')).toBeNull()
+    expect(primaries().map((b) => b.textContent!.trim())).toEqual(['Protect with passphrase'])
+    act(() => type(host.querySelector<HTMLInputElement>('#vault-passphrase')!, FAKE_PASSPHRASE))
+    act(() => type(host.querySelector<HTMLInputElement>('#vault-passphrase-2')!, FAKE_PASSPHRASE))
+    // Enter in the repeat field protects too.
+    await act(async () => host.querySelector('#vault-passphrase-2')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(protectKey).toHaveBeenCalledWith({ passphrase: FAKE_PASSPHRASE })
+  })
+
+  it('a cancelled passkey says so once and opens the passphrase route', async () => {
+    session.methods = ['device']
+    enrollPasskey.mockRejectedValueOnce(new Error('The operation was cancelled.'))
+    act(() => root.render(<UnlockMore title="Unlock" />))
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="unlock-more-protect-passkey"]')!.click())
+    expect(protectKey).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('The operation was cancelled. Try again, or use a passphrase.')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="unlock-more-protect-password"]')!.open).toBe(true)
+  })
+
+  it('a failed protect shows why, does not go on, and still wipes the passkey output', async () => {
+    session.methods = ['device']
+    const then = vi.fn()
+    protectKey.mockRejectedValueOnce(new Error('this key is already protected'))
+    act(() => root.render(<UnlockMore title="Unlock" then={then} />))
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="unlock-more-protect-passkey"]')!.click())
+    expect(then).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('this key is already protected')
+    expect([...passkey.output]).toEqual([0, 0, 0])
   })
 })

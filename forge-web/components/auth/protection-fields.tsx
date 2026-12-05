@@ -15,6 +15,14 @@ import { Field, Input } from '@/components/ui/input'
 import { cn, errorMessage } from '@/lib/utils'
 import { clockSkewErrorCopy } from '@/lib/sdk/clock-skew'
 
+export const PROTECT_KEY_TITLE = "Protect this browser's key"
+
+/** Why a browser-only key needs a passkey or password: the same words wherever it is asked for. */
+export const PROTECT_KEY_WHY = 'Private repos, storage settings and wallet sign-ins need a passkey or passphrase on this key.'
+
+/** At sign-in, where it may wait: public repos work without it, and it is asked for when first needed. */
+export const PROTECT_KEY_LATER = `${PROTECT_KEY_WHY} Public repos work without it; you'll be asked when it's needed.`
+
 /**
  * `preferPasskey`: the key has no budget or expiry, so it is never kept by this browser alone: a
  * passkey is the default choice, and a passphrase is still accepted (not every authenticator
@@ -127,7 +135,12 @@ export function useProtection(
         submitRef.current?.()
       }}
     >
-      {opts.passwordOnly ? null : <p className="text-dense font-medium">{unlimited ? 'Protect this browser\'s key' : 'Lock this browser\'s key (optional)'}</p>}
+      {opts.passwordOnly ? null : <p className="text-dense font-medium">{PROTECT_KEY_TITLE}</p>}
+      {opts.passwordOnly || unlimited ? null : (
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="protect-why">
+          {PROTECT_KEY_LATER}
+        </p>
+      )}
       {preferPasskey && !passkey ? (
         <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="prefer-passkey">
           This key has no spending limit: use a passkey.

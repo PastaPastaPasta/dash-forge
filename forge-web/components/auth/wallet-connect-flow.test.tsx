@@ -102,6 +102,8 @@ function fakeV2Request(hint: string | null): { appEphemeralPriv: Uint8Array } & 
 }
 
 const { WalletConnectFlow } = await import('./wallet-connect-flow')
+const { offerDeferred } = await import('@/lib/auth/passkey-vault/offer')
+const { ACTIVE_NETWORK } = await import('@/lib/constants')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -187,7 +189,10 @@ describe('WalletConnectFlow: a locked unfinished renewal', () => {
     act(() => q('wallet-confirm-me')!.click())
     act(() => type(host.querySelector<HTMLInputElement>('#vault-passphrase')!, FAKE_VAULT_PASSPHRASE))
     act(() => type(host.querySelector<HTMLInputElement>('#vault-passphrase-2')!, FAKE_VAULT_PASSPHRASE))
+    expect(offerDeferred(ACTIVE_NETWORK.network, ID)).toBe(false)
     await act(async () => q('protect-password-save')!.click())
+    // A passphrase was just chosen: the passkey backup offer waits for a later page load.
+    expect(offerDeferred(ACTIVE_NETWORK.network, ID)).toBe(true)
     await act(async () => byText('Continue with the wallet').click())
 
     const input = host.querySelector<HTMLInputElement>('#renewal-passphrase')!
@@ -343,6 +348,8 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     await flush()
     act(() => q('wallet-confirm-me')!.click())
     expect(q('wallet-protect')).not.toBeNull()
+    // Skipping is honest: the same words as the prompt that asks for it later.
+    expect(q('protect-why')!.textContent).toContain('Private repos, storage settings and wallet sign-ins need a passkey or passphrase on this key.')
     await act(async () => q('protect-skip')!.click())
     expect(adoptWalletKeys).toHaveBeenCalledWith(ID, [V2_GRANT.key], { device: true }, { discardPendingRenewal: false, origin: 'app-connect' })
     expect(onDone).toHaveBeenCalled()

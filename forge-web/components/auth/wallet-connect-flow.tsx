@@ -38,7 +38,8 @@ import { Button } from '@/components/ui/button'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Field, Input } from '@/components/ui/input'
 import { Qr } from '@/components/ui/qr'
-import { ErrorBox, useProtection } from '@/components/auth/protection-fields'
+import { ErrorBox, PROTECT_KEY_LATER, PROTECT_KEY_TITLE, useProtection } from '@/components/auth/protection-fields'
+import { deferOfferThisLoad } from '@/lib/auth/passkey-vault/offer'
 import { Waiting } from '@/components/auth/step-status'
 import { ScanOnlyHere, ScanSafety } from '@/components/auth/scan-warning'
 import { enrollPasskey, passkeysAvailable, type Protection } from '@/lib/auth'
@@ -566,6 +567,8 @@ export function WalletConnectFlow({
             busy={isLoading}
             onPick={(p) => {
               picked.current = p
+              // The passkey backup offer would stack on the protection just chosen: a later visit.
+              if (!p.device && grant.current) deferOfferThisLoad(ACTIVE_NETWORK.network, grant.current.identityId)
               void finish(false)
             }}
           />
@@ -773,9 +776,9 @@ function ProtectStep({ onPick, busy }: { onPick: (p: Protection) => void; busy: 
   }
   return (
     <>
-      <p className="text-dense font-medium">{canPasskey ? 'Add a passkey?' : "You're almost in"}</p>
-      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
-        {canPasskey ? 'Unlock Forge on this device with Touch ID, Windows Hello or a security key.' : 'Forge keeps your spend-capped key in this browser.'}
+      <p className="text-dense font-medium">{PROTECT_KEY_TITLE}</p>
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="protect-why">
+        {canPasskey ? PROTECT_KEY_LATER : `Forge keeps your spend-capped key in this browser. ${PROTECT_KEY_LATER}`}
       </p>
       {canPasskey ? (
         <Button variant="primary" className="w-full" loading={enrolling || busy} onClick={() => void addPasskey()} data-testid="protect-passkey">
