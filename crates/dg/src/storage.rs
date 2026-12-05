@@ -645,6 +645,10 @@ async fn list(ctx: &Ctx) -> Result<()> {
         },
         _ => false,
     };
+    let off_line = match &sync {
+        crate::sync::SyncState::Off if !ctx.json => crate::sync::off_reason(ctx).await.line(),
+        _ => "",
+    };
     ctx.emit(
         json!({
             "path": path.display().to_string(),
@@ -685,7 +689,7 @@ async fn list(ctx: &Ctx) -> Result<()> {
                 crate::sync::SyncState::On { .. } => {
                     println!("Synced with your identity: profiles marked synced come from another device.");
                 }
-                crate::sync::SyncState::Off => println!("{}", crate::sync::off_hint(ctx)),
+                crate::sync::SyncState::Off => println!("{off_line}"),
                 crate::sync::SyncState::Locked => println!(
                     "Settings sync is off for this run: its key is in a passphrase-sealed file; set DASH_FORGE_PASSPHRASE to use it"
                 ),
