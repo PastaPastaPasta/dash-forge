@@ -58,7 +58,19 @@ vi.mock('@/components/repo/invite-banner', () => ({
 }))
 vi.mock('@/components/repo/webhook-settings', () => ({ WebhookSettings: () => null }))
 vi.mock('@/components/repo/private-members', () => ({ PrivateMembers: () => <div data-testid="private-members" /> }))
-vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
+vi.mock('@/components/author', () => ({
+  Author: ({ identityId, fallbackName }: { identityId: string; fallbackName?: string | null }) => <span data-testid="author">{fallbackName ? `${fallbackName} ${identityId}` : identityId}</span>,
+}))
+/** The organization the viewer is a member of, when it owns the repo (null: not one here). */
+const orgRecord: { value: { orgId: string; threshold: number; members: string[]; label: string } | null } = { value: null }
+vi.mock('@/components/org/use-org-requester', () => ({
+  useOrgRequester: () => ({ record: orgRecord.value, dialog: null, solo: false, submit: async () => true, cost: () => ({ credits: 0, dash: 0, admit: { budget: 0, balance: 0 } }) }),
+}))
+/** The owning organization's name, read for any viewer (null: a person owns the repo). */
+const ownerOrgName: { value: string | null } = { value: null }
+vi.mock('@/components/org/owner-name', () => ({
+  useOwnerName: () => ({ dpns: null, orgName: ownerOrgName.value, name: ownerOrgName.value }),
+}))
 vi.mock('@/components/ui/backend-badge', () => ({ BackendBadge: () => null }))
 vi.mock('@/components/repo/private-repo-state', () => ({ PrivateRepoState: ({ access }: { access: string }) => <div data-testid="private-repo" data-access={access} /> }))
 
@@ -82,6 +94,8 @@ beforeEach(() => {
   viewer.id = 'owner'
   viewer.locked = null
   role.value = 'maintainer'
+  orgRecord.value = null
+  ownerOrgName.value = null
   consent.accepted = true
   consent.error = null
   host = document.createElement('div')
@@ -197,6 +211,59 @@ describe('a non-maintainer on Settings (QW3-055)', () => {
   it('a maintainer gets no read-only note', async () => {
     await render(repoHome('public'))
     expect(host.querySelector('[data-testid="settings-read-only"]')).toBeNull()
+  })
+})
+
+describe("a member of the organization that owns the repo, on its Settings", () => {
+  const authors = (): (string | null)[] => [...host.querySelectorAll('[data-testid="member-row"] [data-testid="author"]')].map((a) => a.textContent)
+
+  beforeEach(() => {
+    viewer.id = 'member'
+    role.value = null
+    orgRecord.value = { orgId: 'owner', threshold: 2, members: ['member', 'b', 'c'], label: 'Acme' }
+    ownerOrgName.value = 'Acme'
+  })
+
+  it('reads on General that changes become requests the organization signs, not that the page is read-only', async () => {
+    await render(repoHome('public'), 'general')
+    expect(host.querySelector('[data-testid="settings-read-only"]')).toBeNull()
+    expect(host.querySelector('[data-testid="settings-org-requests"]')?.textContent).toBe('Changes you make here become requests the organization signs.')
+    expect(host.textContent).not.toMatch(/read-only/)
+  })
+
+  it('gets the add form on Members under its own requests line, with no second note and no "immediately"', async () => {
+    await render(repoHome('public'))
+    expect(host.querySelector('[data-testid="settings-read-only"]')).toBeNull()
+    expect(host.querySelector('[data-testid="settings-org-requests"]')).toBeNull()
+    expect(host.querySelector('#member-id')).not.toBeNull()
+    expect(host.textContent).not.toMatch(/read-only|takes effect immediately/)
+  })
+
+  it("keeps the maintainers' read-only note on a pane the organization's requests don't cover", async () => {
+    await render(repoHome('public'), 'branches')
+    expect(host.querySelector('[data-testid="settings-org-requests"]')).toBeNull()
+    expect(host.querySelector('[data-testid="settings-read-only"]')?.textContent).toMatch(/only its maintainers can change them/)
+  })
+
+  it('names the organization in its own member row, beside its id', async () => {
+    await render(repoHome('public'))
+    expect(authors()).toEqual(['Acme owner'])
+  })
+
+  it('names it for an outsider too, who keeps the read-only note', async () => {
+    orgRecord.value = null
+    viewer.id = 'outsider'
+    await render(repoHome('public'))
+    expect(authors()).toEqual(['Acme owner'])
+    expect(host.querySelector('[data-testid="settings-org-requests"]')).toBeNull()
+    expect(host.querySelector('[data-testid="settings-read-only"]')?.textContent).toMatch(/read-only: only its maintainers can change them/)
+  })
+
+  it('leaves the owner row unnamed when a person owns the repo', async () => {
+    orgRecord.value = null
+    ownerOrgName.value = null
+    await render(repoHome('public'))
+    expect(authors()).toEqual(['owner'])
   })
 })
 
