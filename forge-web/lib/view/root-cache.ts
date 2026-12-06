@@ -31,7 +31,7 @@ export interface CachedRoot {
   readonly at: number
 }
 
-type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> & Partial<Pick<Storage, 'key' | 'length'>>
 
 /** Repo refs kept, least recently seen dropped first. */
 export const ROOT_CACHE_MAX_ENTRIES = 20
@@ -121,7 +121,15 @@ function isEntry(e: unknown): e is CachedRoot {
 /** Every entry gone (storage full: give the room back to the app's own state). */
 function clearAll(store: Store): void {
   try {
-    for (const r of readIndex(store)) store.removeItem(r.key)
+    const keys = new Set(readIndex(store).map((r) => r.key))
+    // Entries the index lost track of too (another tab's index write, an unreadable index).
+    if (store.key !== undefined && store.length !== undefined) {
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i)
+        if (k !== null && k.startsWith(`${PREFIX}:`)) keys.add(k)
+      }
+    }
+    for (const k of keys) store.removeItem(k)
     store.removeItem(INDEX_KEY)
   } catch {
     /* best-effort */

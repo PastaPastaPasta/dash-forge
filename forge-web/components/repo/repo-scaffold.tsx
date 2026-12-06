@@ -78,7 +78,7 @@ export function RepoScaffold({
    * instead of the loading steps: the repo home's last-seen file list (`cached-root.tsx`), labelled
    * as not yet re-checked. Null: the usual loading state. `retry` re-reads what is loading.
    */
-  pending?: (home: RepoHome | null, retry: () => void) => ReactNode
+  pending?: (home: RepoHome | null, retry: (() => void) | undefined) => ReactNode
   /** Told what the address resolved to (null: not found) each time a read of it settles. */
   onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
@@ -120,7 +120,7 @@ function ScaffoldBody({
   refParam: string
   sealedOk: boolean
   repoHome: ReturnType<typeof useRepoHome>
-  pending?: (home: RepoHome | null, retry: () => void) => ReactNode
+  pending?: (home: RepoHome | null, retry: (() => void) | undefined) => ReactNode
   onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
   const { data, loading, error, cause, settled, ready, reload } = repoHome
@@ -168,7 +168,8 @@ function ScaffoldBody({
   // synchronously from the home cache (`settled`, including a cached not-found) and renders
   // its real state immediately, even while a background revalidation is still loading.
   if (offline === null && (!ready || (loading && !settled))) {
-    const body = pending?.(null, () => reload())
+    // No retry before the SDK is up: there is nothing to re-read yet (as the loading steps).
+    const body = pending?.(null, ready ? () => reload() : undefined)
     if (body) return <PendingFrame addr={addr} rail={rail}>{body}</PendingFrame>
     // The repo's name and tabs from its address, while the SDK downloads or the repo resolves
     // (L-54): a slow link shows what it is loading, not a bare spinner.

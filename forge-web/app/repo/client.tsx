@@ -12,11 +12,13 @@ export function RepoHomeClient(): JSX.Element {
   const refParam = useParam('ref')
   // The list this browser last showed here, painted while the repo is read (labelled as such).
   const preview = useRootPreview(addr, refParam)
+  const { owner, name, repoId } = addr
   const pending = useCallback(
-    (home: RepoHome | null, retry: () => void) => (previewFits(preview, home) ? <CachedRootView preview={preview} addr={addr} refParam={refParam} onRetry={retry} /> : null),
-    [preview, addr, refParam],
+    (home: RepoHome | null, retry: (() => void) | undefined) =>
+      previewFits(preview, home) ? <CachedRootView preview={preview} addr={{ owner, name, ...(repoId ? { repoId } : {}) }} refParam={refParam} onRetry={retry} /> : null,
+    [preview, owner, name, repoId, refParam],
   )
-  const onResolved = useCallback((home: RepoHome | null) => settlePreview(preview, home, addr), [preview, addr])
+  const onResolved = useCallback((home: RepoHome | null) => settlePreview(preview, home, { owner, name }), [preview, owner, name])
   return (
     <RepoScaffold addr={addr} browse refParam={refParam} pending={pending} onResolved={onResolved}>
       {(home, reload) => <RepoHomeContent home={home} addr={addr} refParam={refParam} reload={reload} preview={preview} />}

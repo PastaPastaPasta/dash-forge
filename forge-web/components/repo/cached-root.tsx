@@ -8,7 +8,7 @@
  * back to it.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FileText, GitBranch } from 'lucide-react'
 import { FileList } from '@/components/repo/file-list'
 import { MarkdownView } from '@/components/markdown-view'
@@ -30,14 +30,22 @@ export interface RootPreview {
   retired: boolean
 }
 
-/** The kept list for `addr` at `refParam`, read once per address (synchronously: the first paint can use it). */
+/**
+ * The kept list for `addr` at `refParam`, read once per address (synchronously: the first paint can
+ * use it). Held in state, not a memo: once retired it must stay retired.
+ */
 export function useRootPreview(addr: RepoAddress, refParam: string): RootPreview | null {
   const { owner, name, repoId } = addr
-  return useMemo(() => {
-    if (owner === '' || (name === '' && !repoId)) return null
-    const entry = readRootCache(ACTIVE_NETWORK.key, { owner, name, repoId }, refParam)
-    return entry === undefined ? null : { entry, seen: false, retired: false }
-  }, [owner, name, repoId, refParam])
+  const key = `${owner}\0${name}\0${repoId ?? ''}\0${refParam}`
+  const read = (): { key: string; preview: RootPreview | null } => {
+    const entry = owner === '' || (name === '' && !repoId) ? undefined : readRootCache(ACTIVE_NETWORK.key, { owner, name, repoId }, refParam)
+    return { key, preview: entry === undefined ? null : { entry, seen: false, retired: false } }
+  }
+  const [held, setHeld] = useState(read)
+  if (held.key === key) return held.preview
+  const next = read()
+  setHeld(next)
+  return next.preview
 }
 
 /** Whether `preview` may stand in for `home`'s list: the same repo, still public and shown by this build. */
