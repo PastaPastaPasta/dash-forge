@@ -13,13 +13,12 @@ import { faucetHost, faucetUrls } from '@/lib/faucets'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { siteUrlFor } from '@/lib/network-sites'
-import { networkRows, type NetworkRow } from '@/lib/networks'
+import { networkLabel, networkRows, type NetworkRow } from '@/lib/networks'
 import { cn } from '@/lib/utils'
 
 const STANDING: Readonly<Record<NetworkRow['standing'], string>> = {
   live: 'Live',
   'not-yet': 'Not yet',
-  retired: 'Retired',
 }
 
 function SiteLink({ row }: { row: NetworkRow }): JSX.Element | null {
@@ -33,12 +32,11 @@ function SiteLink({ row }: { row: NetworkRow }): JSX.Element | null {
 }
 
 function detailOf(row: NetworkRow): string {
-  if (row.standing === 'retired') return 'Forge has left this network. Its repositories, issues and identities are gone.'
   if (row.standing === 'not-yet') return 'Forge isn’t deployed here yet.'
   return row.test ? 'A test network: DASH is free and has no value, and the network can be reset.' : 'Real DASH: writes cost real money.'
 }
 
-/** `Devnet bonsia` mid-sentence: `devnet bonsia` (Testnet and Mainnet stay as they are). */
+/** `Devnet x` mid-sentence: `devnet x` (Testnet and Mainnet stay as they are). */
 const inSentence = (label: string): string => (label.startsWith('Devnet ') ? `d${label.slice(1)}` : label)
 
 function External({ href, children }: { href: string; children: string }): JSX.Element {
@@ -76,7 +74,7 @@ export default function NetworksPage(): JSX.Element {
             This site
           </h2>
           <p className="mt-2 text-dense text-anvil-700 dark:text-anvil-300" data-testid="networks-active">
-            This site uses <strong>{here ? inSentence(here.label) : ACTIVE_NETWORK.key}</strong>.{' '}
+            This site uses <strong>{inSentence(here?.label ?? networkLabel(ACTIVE_NETWORK.key))}</strong>.{' '}
             {ACTIVE_NETWORK.network === 'mainnet' ? (
               'Writes are paid in real DASH.'
             ) : (
