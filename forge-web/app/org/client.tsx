@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react'
 import { ConnectFlow } from '@/components/org/connect-flow'
 import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, memberIdentity } from '@/components/org/grow'
 import { CopyRequestLink, FinishedNotes, RequestCard } from '@/components/org/request-card'
-import { OwnerChip, useOwnerKind } from '@/components/org/owner-chip'
+import { OwnerChip, signersText, useOwnerKind } from '@/components/org/owner-chip'
 import { SignInButton } from '@/components/sign-in-button'
 import { useAuth } from '@/contexts/auth-context'
 import { useDpnsName } from '@/hooks/use-dpns-name'
@@ -150,7 +150,7 @@ function OrgRow({ record: stored }: { record: OrgRecord }): JSX.Element {
       </Link>
       <span className="text-[12px] text-anvil-500 dark:text-anvil-400">
         {view?.reconnect ? 'Connect again · ' : waiting > 0 ? `${waiting} waiting for your signature · ` : ''}
-        {record.threshold} of {record.members.length}
+        {signersText(record.threshold, record.members.length)}
       </span>
     </li>
   )
@@ -178,7 +178,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
-        {shownRecord.label} · Organization · {shownRecord.threshold} of {shownRecord.members.length}
+        {shownRecord.label} · Organization · {signersText(shownRecord.threshold, shownRecord.members.length)}
       </h1>
 
       {view?.reconnect ? (
@@ -337,7 +337,7 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
-        {label} · Organization · {threshold} of {size}
+        {label} · Organization · {signersText(threshold, size)}
       </h1>
       {read === null && forge.error === null ? <LoadingBlock label="Reading the organization" /> : null}
       {forge.error !== null && read === null ? <ErrorState message={forge.error} onRetry={forge.reload} /> : null}
@@ -366,7 +366,7 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
       <ReposSection orgId={orgId} canCreate={!noRepos} repos={repos} />
       <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-signers">
         <summary className="cursor-pointer text-prose">
-          Signers ({size}) · {threshold} of {size} sign
+          Signers ({size}){size > 1 ? ` · ${threshold} must sign` : ''}
         </summary>
         <ul className="mt-2 space-y-1 text-dense">
           {(current?.config.participants ?? []).map((p) => (

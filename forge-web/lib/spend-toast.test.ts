@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useToasts } from '../hooks/use-toasts'
 import { currentSpendAction } from './sdk/spend-scope'
 import type { WriteAuth } from './sdk/write'
-import { namedAction, spendAction, spendTitle, toastSpend, type TagSigner } from './spend-toast'
+import { namedAction, spendAction, spendTitle, stateChangeTitle, toastSpend, type TagSigner } from './spend-toast'
 
 vi.mock('./sdk/write', () => ({ measurementsSettled: () => Promise.resolve() }))
 
@@ -190,5 +190,28 @@ describe('every write kind the web signs has a title of its own', () => {
       expect(spendTitle(kind)).not.toBe('Write confirmed')
     }
     expect(spendTitle('create:somethingNew')).toBe('Saved')
+  })
+
+  it('names a close or reopen by what it closed, not "State changed"', () => {
+    expect(stateChangeTitle('Issue', 4, 'close')).toBe('Issue #4 closed')
+    expect(stateChangeTitle('Issue', 4, 'reopen')).toBe('Issue #4 reopened')
+    expect(stateChangeTitle('Pull request', 9, 'draft')).toBe('Pull request #9 marked as draft')
+    expect(stateChangeTitle('Pull request', 9, 'ready')).toBe('Pull request #9 ready for review')
+  })
+
+  it("names an organization's writes, which used to read only \"Saved\"", () => {
+    for (const kind of ['create:orgMessage', 'create:orgMember', 'create:orgShare']) {
+      expect(spendTitle(kind)).not.toBe('Saved')
+    }
+  })
+
+  it('an action that names itself wins over its writes\' own titles (an invitation, a close with a comment)', async () => {
+    await spendAction(namedAction('Invitation sent to alice'), async (tag) => {
+      const auth = tag(SIGNER)
+      spend('create:orgMessage', 100, auth)
+      spend('create:orgMessage', 50, auth)
+    })
+    await settle()
+    expect(shown()).toEqual([{ title: 'Invitation sent to alice', credits: 150, writes: 2 }])
   })
 })

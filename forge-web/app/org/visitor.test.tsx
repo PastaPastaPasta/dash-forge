@@ -32,7 +32,7 @@ const { OrgClient } = await import('./client')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const forgeOrg: OwnerKindView = { text: 'Organization · 2 of 3', connected: false, isOrg: true, name: 'Grow Final 1130', forgeMade: true }
+const forgeOrg: OwnerKindView = { text: 'Organization · 2 of 3 signers needed', connected: false, isOrg: true, name: 'Grow Final 1130', forgeMade: true }
 
 let host: HTMLDivElement
 let root: Root
@@ -93,7 +93,7 @@ it('/org signed in: the New organization form, connect collapsed', () => {
 it("a visitor on a Forge-made organization's page: its name, the chip and its repositories, nothing to connect", () => {
   page.params = new URLSearchParams({ id: ORG })
   act(() => root.render(<OrgClient />))
-  expect($('org-title')!.textContent).toBe('Grow Final 1130 Organization · 2 of 3')
+  expect($('org-title')!.textContent).toBe('Grow Final 1130 Organization · 2 of 3 signers needed')
   expect($('org-connect')).toBeNull()
   expect($('org-connect-more')).toBeNull()
   expect(host.textContent).not.toContain('connect it here')
@@ -125,9 +125,9 @@ it('the name falls back to its DPNS name, then to its short id', () => {
   page.dpns = 'growfinal.dash'
   page.params = new URLSearchParams({ id: ORG })
   act(() => root.render(<OrgClient />))
-  expect($('org-title')!.textContent).toBe('growfinal.dash Organization · 2 of 3')
+  expect($('org-title')!.textContent).toBe('growfinal.dash Organization · 2 of 3 signers needed')
 
   page.dpns = undefined
   act(() => root.render(<OrgClient key="none" />))
-  expect($('org-title')!.textContent).toBe('Org111…111111 Organization · 2 of 3')
+  expect($('org-title')!.textContent).toBe('Org111…111111 Organization · 2 of 3 signers needed')
 })

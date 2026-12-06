@@ -3,6 +3,7 @@
 import { useState } from 'react'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { signersText } from '@/components/org/owner-chip'
 import { Button } from '@/components/ui/button'
 import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
@@ -11,6 +12,7 @@ import { declaresRoster, publishRequest } from '@/lib/org/actions'
 import { orgNetworkName } from '@/lib/org/gate'
 import { orgPortFor, type OrgView } from '@/lib/org/service'
 import { readProfile } from '@/lib/repo/profile'
+import { namedAction } from '@/lib/spend-toast'
 import { useOrgWriteGuard } from './use-org-guard'
 import { useOrgRequester } from './use-org-requester'
 
@@ -53,9 +55,10 @@ export function PublishOrg({ view }: { view: OrgView }): JSX.Element | null {
         open={confirming}
         onClose={() => setConfirming(false)}
         title={`Publish ${record.label}?`}
-        description={`This asks the members to sign two writes: the organization's roster on Platform, and a link on its profile that says it is ${roster.threshold} of ${size}. Once ${roster.threshold} members sign, visitors see “Organization · ${roster.threshold} of ${size}”.`}
+        description={`This asks the members to sign two writes: the organization's roster on Platform, and a link on its profile that says how many members sign. Once ${roster.threshold === 1 ? 'one member signs' : `${roster.threshold} members sign`}, visitors see “Organization · ${signersText(roster.threshold, size)}”.`}
         cost={org.cost(2)}
         confirmLabel="Sign & ask co-signers"
+        toast={namedAction(org.solo ? `${record.label} published` : 'Publish request sent to co-signers')}
         request
         onConfirm={async (intent) => {
           if (!(await org.submit((s) => publishRequest(s, forge, orgPortFor(s, forge), roster, network, record.label), intent))) setPublished(true)

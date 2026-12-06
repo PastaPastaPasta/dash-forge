@@ -232,6 +232,12 @@ export default function NewRepoPage(): JSX.Element {
     }
     prevBranchError.current = branchError
   }, [branchError])
+  // Members-only content is an advanced option, collapsed, unless it holds up the create.
+  const membersDetailsRef = useRef<HTMLDetailsElement>(null)
+  const membersNeedAttention = withMembers && (needsUnlock || ops.error !== null)
+  useEffect(() => {
+    if (membersNeedAttention && membersDetailsRef.current) membersDetailsRef.current.open = true
+  }, [membersNeedAttention])
   // An unfinished creation of this name resumes with the values it started with.
   const resuming = useMemo(() => {
     if (forOrg || nameError !== null || repoName === null) return null
@@ -377,7 +383,7 @@ export default function NewRepoPage(): JSX.Element {
 
         <div className="space-y-4">
           <Field label="Repository name" htmlFor="repo-name" hint="Lowercase letters, digits, . _ - (permanent).">
-            <Input id="repo-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="forge-core" className="font-mono" spellCheck={false} autoFocus />
+            <Input id="repo-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="my-project" className="font-mono" spellCheck={false} autoFocus />
           </Field>
           {nameError ? (
             <p className="-mt-2 text-[12px] text-danger-700 dark:text-danger-400">{nameError}</p>
@@ -425,47 +431,52 @@ export default function NewRepoPage(): JSX.Element {
           </fieldset>
           )}
           {!isPrivate && !forOrg ? (
-            <div className="flex items-start gap-2.5 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="members-only-create">
-              <input
-                id="repo-members-only"
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700"
-                checked={withMembers}
-                disabled={keyMissing}
-                onChange={(e) => setMembersOnly(e.target.checked)}
-                aria-describedby="repo-members-only-hint"
-                data-testid="repo-members-only"
-              />
-              <div className="min-w-0">
-                <label htmlFor="repo-members-only" className="text-dense font-medium">
-                  Turn on members-only content now <span className="font-normal text-anvil-500 dark:text-anvil-400">(about {aboutDash(MEMBERS_ONLY_CREDITS)}<FiatNote dash={creditsToDash(MEMBERS_ONLY_CREDITS)} variant="bare" prefix=", " />)</span>
-                </label>
-                <p id="repo-members-only-hint" className="text-[12px] text-anvil-500 dark:text-anvil-400">
-                  {keyMissing ? (
-                    <>
-                      Needs your encryption key in this browser.{' '}
-                      <Link href={PRIVATE_REPOS_SETTINGS} className="hit-area font-medium text-forge-700 underline dark:text-forge-400">
-                        {SET_UP_KEY}
-                      </Link>
-                      , or turn on later.
-                    </>
-                  ) : withMembers ? (
-                    'Members can post comments, reviews and issues only members can read. Everyone can still see that something was posted, by whom and when.'
-                  ) : (
-                    'Off: can be turned on later in Settings.'
-                  )}
-                </p>
-                {withMembers && needsUnlock ? (
-                  <div className="mt-2">
-                    <UnlockMore title="Unlock to turn on members-only content" testId="new-members-unlock" />
-                  </div>
-                ) : withMembers && ops.error !== null ? (
-                  <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400" data-testid="members-key-error">
-                    Couldn&apos;t read your encryption key: {ops.error}
+            <details ref={membersDetailsRef} data-testid="new-members-details" className="rounded-md border border-anvil-200 px-3 py-2 dark:border-anvil-750">
+              <summary className="cursor-pointer text-dense font-medium text-anvil-700 coarse:flex coarse:min-h-11 coarse:items-center dark:text-anvil-200">
+                Members-only content <span className="ml-1 font-normal text-anvil-500 dark:text-anvil-400">({withMembers ? 'on' : keyMissing ? 'off: needs your encryption key' : 'off'})</span>
+              </summary>
+              <div className="mt-3 flex items-start gap-2.5 pb-1" data-testid="members-only-create">
+                <input
+                  id="repo-members-only"
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700"
+                  checked={withMembers}
+                  disabled={keyMissing}
+                  onChange={(e) => setMembersOnly(e.target.checked)}
+                  aria-describedby="repo-members-only-hint"
+                  data-testid="repo-members-only"
+                />
+                <div className="min-w-0">
+                  <label htmlFor="repo-members-only" className="text-dense font-medium">
+                    Turn on members-only content now <span className="font-normal text-anvil-500 dark:text-anvil-400">(about {aboutDash(MEMBERS_ONLY_CREDITS)}<FiatNote dash={creditsToDash(MEMBERS_ONLY_CREDITS)} variant="bare" prefix=", " />)</span>
+                  </label>
+                  <p id="repo-members-only-hint" className="text-[12px] text-anvil-500 dark:text-anvil-400">
+                    {keyMissing ? (
+                      <>
+                        Needs your encryption key in this browser.{' '}
+                        <Link href={PRIVATE_REPOS_SETTINGS} className="hit-area font-medium text-forge-700 underline dark:text-forge-400">
+                          {SET_UP_KEY}
+                        </Link>
+                        , or turn on later.
+                      </>
+                    ) : withMembers ? (
+                      'Members can post comments, reviews and issues only members can read. Everyone can still see that something was posted, by whom and when.'
+                    ) : (
+                      'Off: can be turned on later in Settings.'
+                    )}
                   </p>
-                ) : null}
+                  {withMembers && needsUnlock ? (
+                    <div className="mt-2">
+                      <UnlockMore title="Unlock to turn on members-only content" testId="new-members-unlock" />
+                    </div>
+                  ) : withMembers && ops.error !== null ? (
+                    <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400" data-testid="members-key-error">
+                      Couldn&apos;t read your encryption key: {ops.error}
+                    </p>
+                  ) : null}
+                </div>
               </div>
-            </div>
+            </details>
           ) : null}
           {isPrivate ? (
             <div className="space-y-2 rounded-md border border-anvil-200 p-3 text-[12px] text-anvil-600 dark:border-anvil-750 dark:text-anvil-300" data-testid="private-facts">

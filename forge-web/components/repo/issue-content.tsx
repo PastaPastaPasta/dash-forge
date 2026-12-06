@@ -23,6 +23,7 @@ import { trustedOrigin } from '@/lib/repo/provenance'
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { CheckCircle2, CircleDot, CircleSlash, GitPullRequest, Milestone, Pencil, Pin, Tag, UserPlus } from 'lucide-react'
 import { STATE_FILL, STATE_TEXT } from '@/lib/design/state'
+import { namedAction, stateChangeTitle } from '@/lib/spend-toast'
 import { threadAuthorIds } from '@/lib/repo/bots'
 import { LinkedPulls, namedClosingPull, useIssueBacklinks, useNamedClosingPulls, type IssueBacklinks } from '@/components/repo/linked-pulls'
 import type { NamedPull } from '@/lib/repo/closing-pull'
@@ -1008,6 +1009,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
         description={confirm.description}
         cost={pendingCost}
         confirmLabel={confirm.label}
+        toast={pending?.kind === 'state' ? namedAction(stateChangeTitle('Issue', issue.number, open ? 'close' : 'reopen')) : undefined}
         onConfirm={runPending}
       />
     </div>

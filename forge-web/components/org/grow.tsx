@@ -36,6 +36,7 @@ import { errorMessage } from '@/lib/utils'
 import { keyStepOf } from '@/lib/user-sync/session'
 import { resolveDpnsId, resolveDpnsName } from '@/lib/view/dpns'
 import { shortIdentity } from '@/lib/view/format'
+import { namedAction, spendAction } from '@/lib/spend-toast'
 import { syncSettingsHref } from '@/lib/settings-links'
 
 const NOTE = 'text-[12px] text-anvil-500 dark:text-anvil-400'
@@ -315,7 +316,10 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
     try {
       const sdk = await ensureSdk(DEFAULT_NETWORK)
       const me = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
-      await joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: signer }, read, openPhrase(await key.phrase()), view.change.id, me)
+      const phrase = openPhrase(await key.phrase())
+      await spendAction(namedAction('Signer change approved'), (tag) =>
+        joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, view.change.id, me),
+      )
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -387,7 +391,10 @@ export function AddMember({ read, label, onInvited }: { read: ForgeOrgRead; labe
       const members = [...new Set([...current.config.participants.map((p) => memberIdentity(read, p.authPub)).filter((x): x is string => x !== null), id])]
       if (members.length !== size + 1) throw new Error(members.length === size ? 'They are already a signer.' : "Forge couldn't match every current signer to a Forge identity.")
       const me = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
-      const change = await startChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: signer }, read, openPhrase(await key.phrase()), { members, threshold, label, name: me })
+      const phrase = openPhrase(await key.phrase())
+      const change = await spendAction(namedAction(`Invitation for ${id === text ? shortIdentity(id) : text} created`), (tag) =>
+        startChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, { members, threshold, label, name: me }),
+      )
       setWho('')
       onInvited?.(change)
     } catch (e) {
@@ -462,7 +469,10 @@ export function JoinCard({ read, change, label }: { read: ForgeOrgRead; change: 
     try {
       const sdk = await ensureSdk(DEFAULT_NETWORK)
       const me = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
-      await joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: signer }, read, openPhrase(await key.phrase()), change, me)
+      const phrase = openPhrase(await key.phrase())
+      await spendAction(namedAction(`Invitation to ${label} accepted`), (tag) =>
+        joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, change, me),
+      )
       refreshOrgs()
     } catch (e) {
       setError(errorMessage(e))

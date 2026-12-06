@@ -10,7 +10,7 @@ import { GitBranch, Lock, MessageSquare, Star } from 'lucide-react'
 import type { DiscoveredRepo } from '@/lib/view'
 import { plural, shortIdentity, timeAgo } from '@/lib/view'
 import { repoHref } from '@/hooks/use-query-param'
-import { Author } from '@/components/author'
+import { OwnerAuthor } from '@/components/org/owner-author'
 
 /** A description's identity and repo ids (a fork's "fork of <44-char id>/name") shortened, as the owner chip shows them (QW-045). */
 export function shortenIds(text: string): string {
@@ -53,7 +53,7 @@ export function RepoCard({
         <p className="mt-2 italic text-anvil-500 dark:text-anvil-400">No description</p>
       )}
       <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-3 text-[12px] text-anvil-500 dark:text-anvil-400">
-        {showOwner ? <Author identityId={repo.ownerId} /> : null}
+        {showOwner ? <OwnerAuthor ownerId={repo.ownerId} /> : null}
         {typeof repo.pushedAt === 'number' ? (
           <span title="Newest push">{showOwner ? '· ' : ''}pushed {timeAgo(repo.pushedAt)}</span>
         ) : repo.createdAt ? (

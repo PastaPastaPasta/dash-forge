@@ -114,6 +114,10 @@ describe('/new: members-only content at creation', () => {
     await render()
     expect(box().checked).toBe(true)
     expect(box().disabled).toBe(false)
+    const details = q('new-members-details') as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    expect(details.querySelector('summary')?.textContent).toBe('Members-only content (on)')
+    expect((host.querySelector('#repo-name') as HTMLInputElement).placeholder).toBe('my-project')
     expect(q('members-only-create')?.textContent).toContain(`Turn on members-only content now (about ${aboutDash(enableEstimate(1))})`)
     const withIt = Number(q('cost')?.textContent)
     act(() => box().click())
@@ -134,6 +138,7 @@ describe('/new: members-only content at creation', () => {
   it('unticked: the create leaves it off', async () => {
     await render()
     act(() => box().click())
+    expect(q('new-members-details')?.querySelector('summary')?.textContent).toBe('Members-only content (off)')
     await createIt()
     const input = createRepo.mock.calls[0]?.[3] as Record<string, unknown>
     expect(input['membersOnly']).toBeUndefined()
@@ -151,6 +156,7 @@ describe('/new: members-only content at creation', () => {
     await render()
     expect(box().checked).toBe(false)
     expect(box().disabled).toBe(true)
+    expect(q('new-members-details')?.querySelector('summary')?.textContent).toBe('Members-only content (off: needs your encryption key)')
     expect(q('members-only-create')?.querySelector('a')?.textContent).toBe('Set up your encryption key')
     expect(createButton().disabled).toBe(false)
   })
@@ -159,6 +165,8 @@ describe('/new: members-only content at creation', () => {
     unlockScope = 'signing'
     await render()
     expect(q('new-members-unlock')).not.toBeNull()
+    // It holds up the create, so it opens by itself.
+    expect((q('new-members-details') as HTMLDetailsElement).open).toBe(true)
     expect(createButton().disabled).toBe(true)
     act(() => box().click())
     expect(createButton().disabled).toBe(false)

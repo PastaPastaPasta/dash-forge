@@ -166,7 +166,7 @@ export function RequestCard({ view, request, highlight = false }: { view: OrgVie
     >
       <Sentences request={request} />
       <p className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">
-        Asked by {request.proposer}
+        Asked by {request.viewerAsked ? 'you' : request.proposer}
         {Number.isFinite(at) ? ` · ${timeAgo(at)}` : ''}
         {!request.request.forge ? ' · made outside Forge' : ''}
       </p>

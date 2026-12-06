@@ -59,6 +59,7 @@ import {
   MessageSquareDashed,
 } from 'lucide-react'
 import { STATE_FILL, STATE_TEXT } from '@/lib/design/state'
+import { namedAction, stateChangeTitle, type SpendActionLabels } from '@/lib/spend-toast'
 
 import type { PullThread, RepoHome, TimelineItem } from '@/lib/view'
 import type { HomeReloadOptions } from '@/hooks/use-repo'
@@ -2670,6 +2671,7 @@ function PullPage({
         description={confirm.description}
         cost={pendingCost}
         confirmLabel={confirm.label}
+        toast={pendingToast(pending, pull.number)}
         onConfirm={runPending}
         // The public line is public text: one that repeats members-only text is not posted (H8).
         blocked={
@@ -2775,6 +2777,11 @@ function ChecksRow({ summary, headOid, onOpen }: { summary: ChecksSummary | null
       ) : null}
     </div>
   )
+}
+
+/** The toast of a close, reopen, draft or ready, saying which it was; other writes keep their own titles. */
+function pendingToast(pending: Pending | null, number: number): SpendActionLabels | undefined {
+  return pending?.kind === 'state' || pending?.kind === 'draft' ? namedAction(stateChangeTitle('Pull request', number, pending.to)) : undefined
 }
 
 /** The confirm dialog's words for each pending write. */

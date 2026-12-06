@@ -152,6 +152,7 @@ test.describe('follow lists and cost hints (own identities)', () => {
     const page = await followerPage(browser, '/new/')
     await page.getByLabel('Repository name').fill(repo)
     // Not about members-only content: create without it (on by default where the browser holds a key).
+    await page.getByTestId('new-members-details').evaluate((d) => ((d as HTMLDetailsElement).open = true))
     await page.getByTestId('repo-members-only').uncheck()
     await page.getByRole('button', { name: 'Create repository' }).click()
     const create = page.getByRole('dialog')

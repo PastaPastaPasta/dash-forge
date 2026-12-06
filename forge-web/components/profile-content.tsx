@@ -25,13 +25,14 @@ import type { DiscoveredRepo } from '@/lib/view'
 import { listReposByOwner, resolveDpnsName } from '@/lib/view'
 import { dropHidden, isHiddenIdentity } from '@/lib/view/curation'
 import { HiddenNotice } from '@/components/hidden-notice'
+import { OwnerChip } from '@/components/org/owner-chip'
 import { DOC, contractOf, followFirsts, followRelation, identityExists, isIdentifier, readFollowCounts, resolveOwner } from '@/lib/repo'
 import { writeContractKind } from '@/lib/layout'
 import { readProfile, type Profile } from '@/lib/repo/profile'
 import type { ProfileFields } from '@/lib/rules/profile'
 import { creditsToDash, firstWriteRead, previewCreate, previewDelete } from '@/lib/sdk'
 import { priceLabel, refundLabel } from '@/lib/view/format'
-import { identityHref, linkLabel } from '@/lib/view/profile-links'
+import { identityHref, linkLabel, shownProfileLinks } from '@/lib/view/profile-links'
 import { UsernameHint } from '@/components/username-hint'
 import { useDpnsLookup } from '@/hooks/use-dpns-name'
 import { cn } from '@/lib/utils'
@@ -97,7 +98,7 @@ function ProfileFacts({ fields }: { fields: ProfileFields }): JSX.Element | null
   const rows: { key: string; icon: JSX.Element; body: JSX.Element | string }[] = []
   if (fields.company) rows.push({ key: 'company', icon: <Building2 className={FACT_ICON} aria-label="Company" />, body: fields.company })
   if (fields.location) rows.push({ key: 'location', icon: <MapPin className={FACT_ICON} aria-label="Location" />, body: fields.location })
-  for (const url of fields.links ?? []) {
+  for (const url of shownProfileLinks(fields.links ?? [])) {
     rows.push({
       key: url,
       icon: <Link2 className={FACT_ICON} aria-label="Link" />,
@@ -239,6 +240,9 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
                 <IdentityPill identityId={identityId} name={data.name ?? (isSelf ? ownName : null) ?? undefined} className="text-prose" />
               </span>
             </h1>
+            <div className="mt-1 empty:hidden">
+              <OwnerChip ownerId={identityId} />
+            </div>
           </div>
         </div>
         {isSelf ? null : <LookalikeNote subjects={[named]} />}

@@ -7,7 +7,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/components/author', () => ({ Author: () => null }))
+vi.mock('@/components/org/owner-author', () => ({ OwnerAuthor: ({ ownerId }: { ownerId: string }) => <span data-owner={ownerId} /> }))
 vi.mock('next/link', () => ({ default: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props} /> }))
 
 import type { DiscoveredRepo } from '@/lib/view'
@@ -41,5 +41,16 @@ describe('RepoCard star count', () => {
     expect(card(1)).toContain('1 star ')
     expect(card(1)).not.toContain('1 stars')
     expect(card(2)).toContain('2 stars')
+  })
+})
+
+// Wave 8: an organization owner read as its short id on Landing and Explore cards.
+describe('RepoCard owner', () => {
+  const repo = { key: 'k', ownerId: 'ORG', name: 'n', slug: 'n', description: '', createdAt: 0, visibility: 'public', stars: null, issues: null, pushedAt: null } as unknown as DiscoveredRepo
+  it("names the owner as the repo header does (its organization's name when DPNS has none)", () => {
+    expect(renderToStaticMarkup(<RepoCard repo={repo} />)).toContain('data-owner="ORG"')
+  })
+  it("leaves it out on the owner's own profile", () => {
+    expect(renderToStaticMarkup(<RepoCard repo={repo} showOwner={false} />)).not.toContain('data-owner')
   })
 })
