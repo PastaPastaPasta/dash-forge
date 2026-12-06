@@ -22,6 +22,7 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identity
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
 vi.mock('@/hooks/use-private-write', () => ({ usePrivateWrite: () => ({ context: {}, done: () => undefined }) }))
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
+vi.mock('@/components/org/owner-author', () => ({ OwnerAuthor: ({ ownerId }: { ownerId: string }) => <span>{ownerId}</span> }))
 vi.mock('@/components/repo/invite-banner', () => ({
   mayAdd: (c: { accepted: boolean | null; error: string | null }) => c.accepted === true || (c.accepted === null && c.error !== null),
   useInviteAccepted: (_repo: unknown, id: string | null) => ({ accepted: id === null ? null : accepted.value, checking: false, error: null, recheck: () => undefined }),

@@ -9,7 +9,9 @@ import { cn, shortId } from '@/lib/utils'
  * Two things here resist impersonation (TS-02). The identicon is drawn from the whole id, and the
  * id shows its first 7 and last 5 characters ({@link shortId}). An identity id is a hash, so an
  * attacker can grind one whose first characters match a maintainer's; matching the last five and
- * the picture as well is out of reach. The full id is in the title.
+ * the picture as well is out of reach. The full id is in the title. `nameOnly` drops the short id
+ * once a name shows: only where that name is a DPNS name (unique) or the same identity's full pill
+ * and its look-alike check (TS-24) are on the same page, as in the repo rail's Members.
  */
 
 export interface IdentityPillProps {
@@ -19,10 +21,12 @@ export interface IdentityPillProps {
   name?: string
   /** `name` is the identity's own choice, not a DPNS name: it keeps the plain text color. */
   chosenName?: boolean
+  /** A narrow list: once a name shows, no short id; the full id is in the name's title. */
+  nameOnly?: boolean
   className?: string
 }
 
-export function IdentityPill({ identityId, name, chosenName = false, className }: IdentityPillProps): JSX.Element {
+export function IdentityPill({ identityId, name, chosenName = false, nameOnly = false, className }: IdentityPillProps): JSX.Element {
   return (
     <span
       className={cn(
@@ -35,13 +39,15 @@ export function IdentityPill({ identityId, name, chosenName = false, className }
     >
       <Identicon seed={identityId} size={20} />
       {name ? (
-        <span className={cn('min-w-0 truncate font-medium', chosenName ? 'text-anvil-800 dark:text-anvil-100' : 'text-dash-600 dark:text-dash-400')} title={name} data-name={chosenName ? 'chosen' : 'dpns'}>
+        <span className={cn('min-w-0 truncate font-medium', chosenName ? 'text-anvil-800 dark:text-anvil-100' : 'text-dash-600 dark:text-dash-400')} title={nameOnly ? `${name} · ${identityId}` : name} data-name={chosenName ? 'chosen' : 'dpns'}>
           {name}
         </span>
       ) : null}
-      <span className="shrink-0 font-mono text-anvil-500 dark:text-anvil-400" title={identityId} data-testid="identity-id">
-        {shortId(identityId)}
-      </span>
+      {name && nameOnly ? null : (
+        <span className="shrink-0 font-mono text-anvil-500 dark:text-anvil-400" title={identityId} data-testid="identity-id">
+          {shortId(identityId)}
+        </span>
+      )}
     </span>
   )
 }
