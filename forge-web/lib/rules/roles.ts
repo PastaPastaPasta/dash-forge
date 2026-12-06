@@ -109,6 +109,11 @@ export function addBotText(name: string): string {
 /** The repo owner's word in copy (their own maintainer document shows as this). */
 export const OWNER_LABEL = 'Owner'
 
+/** A member row's word: {@link OWNER_LABEL} for the owner's own maintainer document, else the role's. */
+export function memberRoleLabel(role: Role, owner: boolean): string {
+  return owner && role === 'maintainer' ? OWNER_LABEL : ROLE_LABEL[role]
+}
+
 /** How a sentence names a holder of a role ("a triage member can't …"). */
 export const ROLE_NOUN: Readonly<Record<Role, string>> = {
   maintainer: 'a maintainer',

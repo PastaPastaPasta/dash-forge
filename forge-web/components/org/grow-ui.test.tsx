@@ -31,7 +31,7 @@ vi.mock('@/hooks/use-org-key', () => ({
 vi.mock('@/components/ui/fiat-note', () => ({ FiatNote: ({ dash }: { dash: number }) => <span data-testid="fiat-note">{` (~${dash})`}</span> }))
 vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
 
-const { AddMember, NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeSteps, createSteps } = await import('./grow')
+const { AddMember, NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeNeedsMyKey, changeSteps, createSteps } = await import('./grow')
 const { inviteCost } = await import('@/lib/org/cost')
 const { formatDash } = await import('@/lib/view/format')
 const { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS } = await import('@/lib/org/funding')
@@ -186,6 +186,55 @@ describe('a change of signers', () => {
     auth.value = { identity: 'C'.repeat(43), signer: { identityId: 'C'.repeat(43) } }
     await act(async () => root.render(<JoinCard key="x" read={readOf(c)} change={c.id} label="Acme" />))
     expect(host.querySelector('[data-testid="org-join-not-you"]')).not.toBeNull()
+  })
+
+  it('a reloaded tab whose steps wait for the organization key asks to unlock in place, then the prompt goes', async () => {
+    key.state = 'no-sync'
+    auth.value = { identity: ALICE, signer: { identityId: ALICE }, unlockScope: 'signing' }
+    const c = { ...change(['a'.repeat(64), 'b'.repeat(64)]), config: 'cfg', cid: 'cid' }
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'signing')} read={readOf(c)} />))
+    expect(host.querySelector('[data-testid="org-change-steps"] [data-state="now"]')!.textContent).toBe('Signing')
+    expect(host.querySelector('[data-testid="org-sync-unlock-continue-this-change"]')!.textContent).toBe('Unlock this tab to continue this change')
+    expect(host.querySelectorAll('[data-testid="org-sync-first"]')).toHaveLength(1)
+    key.state = 'ready'
+    auth.value = { identity: ALICE, signer: { identityId: ALICE }, unlockScope: 'full' }
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'signing')} read={readOf(c)} />))
+    expect(host.querySelector('[data-testid="org-sync-first"]')).toBeNull()
+  })
+
+  it('asks for the key only when this member has a step to take', () => {
+    const waiting = change(['a'.repeat(64), null])
+    const everyone = change(['a'.repeat(64), 'b'.repeat(64)])
+    // Joining: only the author, once everyone joined, posts the config.
+    expect(changeNeedsMyKey(viewOf(waiting, 'joining'), ALICE, true)).toBe(false)
+    expect(changeNeedsMyKey(viewOf(everyone, 'joining'), ALICE, true)).toBe(true)
+    expect(changeNeedsMyKey(viewOf(everyone, 'joining'), BOB, true)).toBe(false)
+    // Later steps: everyone who joined; not someone who has yet to join (Join or Approve asks them).
+    expect(changeNeedsMyKey(viewOf(everyone, 'keys'), BOB, true)).toBe(true)
+    expect(changeNeedsMyKey(viewOf(waiting, 'signing'), BOB, true)).toBe(false)
+    expect(changeNeedsMyKey(viewOf(everyone, 'finishing'), 'C'.repeat(43), true)).toBe(false)
+    // Done: keeping the share, until this browser records the organization.
+    expect(changeNeedsMyKey(viewOf(everyone, 'done'), BOB, false)).toBe(true)
+    expect(changeNeedsMyKey(viewOf(everyone, 'done'), BOB, true)).toBe(false)
+    expect(changeNeedsMyKey(viewOf(everyone, 'stale'), ALICE, false)).toBe(false)
+    expect(changeNeedsMyKey(viewOf(everyone, 'signing'), null, false)).toBe(false)
+  })
+
+  it('an invitee who has not joined yet is asked once, by the Join card', async () => {
+    key.state = 'no-sync'
+    auth.value = { identity: BOB, signer: { identityId: BOB }, unlockScope: 'signing' }
+    const c = change(['a'.repeat(64), null])
+    const read = { ...readOf(c), bindings: new Map([[ALICE, new Set(['a'.repeat(64)])]]) }
+    await act(async () =>
+      root.render(
+        <>
+          <JoinCard read={read} change={c.id} label="Acme" />
+          <KeyChangeCard view={viewOf(c, 'joining')} read={read} />
+        </>,
+      ),
+    )
+    expect(host.querySelectorAll('[data-testid="org-sync-first"]')).toHaveLength(1)
+    expect(host.querySelector('[data-testid="org-join"] [data-testid="org-sync-first"]')).not.toBeNull()
   })
 })
 

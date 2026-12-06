@@ -24,6 +24,7 @@ import {
 import { MirrorClaim } from '@/components/repo/mirror-claim'
 import { readMembershipsCached, repoContractIds, repoKey, type RepoRef } from '@/lib/repo'
 import type { Membership } from '@/lib/rules/v2'
+import { memberRoleLabel } from '@/lib/rules/roles'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { useLatestRelease, useViewerRole } from '@/hooks/use-repo-chrome'
@@ -267,8 +268,10 @@ function Members({ repo }: { repo: RepoRef }): JSX.Element {
         <ul className="space-y-1.5" data-testid="rail-members">
           {members.data.map((m) => (
             <li key={`${m.role}:${m.identity}`} className="flex items-center justify-between gap-2">
-              {m.identity === repo.ownerId ? <OwnerAuthor ownerId={m.identity} /> : <Author identityId={m.identity} />}
-              <span className="text-[11px] uppercase tracking-wide text-anvil-500 dark:text-anvil-400">{m.role}</span>
+              {m.identity === repo.ownerId ? <OwnerAuthor ownerId={m.identity} nameOnly /> : <Author identityId={m.identity} nameOnly />}
+              <span className="shrink-0 text-[11px] uppercase tracking-wide text-anvil-500 dark:text-anvil-400" data-testid="rail-member-role">
+                {memberRoleLabel(m.role, m.identity === repo.ownerId)}
+              </span>
             </li>
           ))}
         </ul>
