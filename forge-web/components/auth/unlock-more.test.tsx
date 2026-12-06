@@ -15,7 +15,8 @@ const protectKey = vi.fn(async (_protection: unknown): Promise<void> => undefine
 const passkey = vi.hoisted(() => ({ available: true, output: new Uint8Array([7, 7, 7]) }))
 const enrollPasskey = vi.fn(async (_label: string) => ({ credentialId: new Uint8Array([1]), prfSalt: new Uint8Array([2]), output: passkey.output }) as { credentialId: Uint8Array; prfSalt: Uint8Array; output: Uint8Array } | null)
 
-const session = vi.hoisted(() => ({ whole: false, methods: ['passphrase'] as string[] }))
+const session = vi.hoisted(() => ({ whole: false, methods: ['passphrase'] as string[], scope: 'signing' as 'signing' | 'full' }))
+const logout = vi.fn()
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: session.whole ? null : ID,
@@ -24,6 +25,8 @@ vi.mock('@/contexts/auth-context', () => ({
     controller: { unlockMore },
     protectKey,
     isLoading: false,
+    logout,
+    unlockScope: session.whole ? null : session.scope,
   }),
 }))
 vi.mock('@/lib/auth', async (importOriginal) => ({
@@ -53,6 +56,8 @@ beforeEach(() => {
   enrollPasskey.mockClear()
   session.whole = false
   session.methods = ['passphrase']
+  session.scope = 'signing'
+  logout.mockClear()
   passkey.available = true
   passkey.output = new Uint8Array([7, 7, 7])
   useUiStore.getState().closeLogin()
@@ -162,5 +167,24 @@ describe('UnlockMore over a key kept by this browser alone', () => {
     expect(then).not.toHaveBeenCalled()
     expect(host.querySelector('[role="alert"]')!.textContent).toContain('this key is already protected')
     expect([...passkey.output]).toEqual([0, 0, 0])
+  })
+
+  it.skipIf(ACTIVE_NETWORK.network === 'mainnet')('its recovery route marks a tab holding only the signing key to lock on submit, so the lost unlock is never asked for', () => {
+    act(() => root.render(<UnlockMore title="Unlock" />))
+    const route = [...host.querySelectorAll('button')].find((b) => /Replace this key/.test(b.textContent ?? ''))!
+    act(() => route.click())
+    expect(logout).not.toHaveBeenCalled()
+    expect(useUiStore.getState().loginView).toBe('import')
+    expect(useUiStore.getState().loginLockFirst).toBe(true)
+  })
+
+  it.skipIf(ACTIVE_NETWORK.network === 'mainnet')('a tab holding the whole vault keeps its session on the recovery route', () => {
+    session.scope = 'full'
+    act(() => root.render(<UnlockMore title="Unlock" />))
+    const route = [...host.querySelectorAll('button')].find((b) => /Replace this key/.test(b.textContent ?? ''))!
+    act(() => route.click())
+    expect(logout).not.toHaveBeenCalled()
+    expect(useUiStore.getState().loginView).toBe('import')
+    expect(useUiStore.getState().loginLockFirst).toBe(false)
   })
 })

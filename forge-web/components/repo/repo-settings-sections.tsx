@@ -218,7 +218,7 @@ function privateConfigNote(home: RepoHome): string | null {
   if (home.repo.visibility !== 'private') return null
   const p = home.private
   if (p?.access === 'member') return writeBlockReason(p.session.resolution)
-  if (p?.access === 'no-key') return 'Add your encryption key to this browser (Settings → Members-only and private content) to change it.'
+  if (p?.access === 'no-key') return 'Add your encryption key to this browser (above) to change it.'
   return 'Unlock this tab to change it.'
 }
 
