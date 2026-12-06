@@ -257,12 +257,35 @@ fn read_from(d: &DecodedWrite) -> String {
     let uris: Vec<String> = uris
         .iter()
         .filter_map(FieldValue::as_str)
-        .map(super::one_line)
+        .map(quoted_uri)
         .collect();
     if uris.is_empty() {
         return String::new();
     }
     format!("; files read from {}", uris.join(", "))
+}
+
+/// A proposer's `uri` as one quoted token a co-signer can trust: control characters become
+/// spaces, `"` and `\` are escaped, and anything else outside printable ASCII (bidi overrides
+/// and other format characters, look-alike letters) is shown as `\u{..}`.
+fn quoted_uri(uri: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(uri.len() + 2);
+    out.push('"');
+    for c in super::one_line(uri).chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            ' '..='~' => out.push(c),
+            _ => {
+                let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+            }
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// What the write does, in words. A delete is described from `stored`, the document it deletes
@@ -583,7 +606,43 @@ mod tests {
                 None,
                 &names
             ),
-            "Set up acme/widgets (default branch main, not protected; files read from https://ipfs.dashhq.org/ipfs/, https://b.example/ x)"
+            "Set up acme/widgets (default branch main, not protected; files read from \"https://ipfs.dashhq.org/ipfs/\", \"https://b.example/ x\")"
+        );
+    }
+
+    /// A proposer picks the advertised addresses: each is one quoted token, so none can pose as
+    /// more of the description, and bidi overrides or other non-ASCII are shown escaped.
+    #[test]
+    fn advertised_addresses_cannot_rewrite_the_description() {
+        let backend = |uri: &str| {
+            let mut b = BTreeMap::new();
+            b.insert(
+                "uris".to_string(),
+                FieldValue::List(vec![FieldValue::text(uri)]),
+            );
+            ("backend", FieldValue::Object(b))
+        };
+        let shown = |uri: &str| read_from(&write("create", &[backend(uri)]));
+        assert_eq!(
+            shown("https://a.example/), protected"),
+            "; files read from \"https://a.example/), protected\""
+        );
+        assert_eq!(
+            shown("https://a.example/\"), \"https://b.example/"),
+            "; files read from \"https://a.example/\\\"), \\\"https://b.example/\""
+        );
+        assert_eq!(
+            shown("https://a.example/\u{202e}gpj.exe"),
+            "; files read from \"https://a.example/\\u{202e}gpj.exe\""
+        );
+        assert_eq!(
+            shown("https://\u{430}.example/\\x"),
+            "; files read from \"https://\\u{430}.example/\\\\x\""
+        );
+        let host = format!("{}.example", "a".repeat(200));
+        assert_eq!(
+            shown(&format!("https://{host}/p")),
+            format!("; files read from \"https://{host}/p\"")
         );
     }
 

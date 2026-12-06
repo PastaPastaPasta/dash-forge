@@ -53,11 +53,36 @@ function changes(next: Record<string, unknown>, stored: Record<string, unknown> 
     .join(', ')
 }
 
+const escapeUri = (s: string): string =>
+  Array.from(s, (c) => {
+    const n = c.codePointAt(0) ?? 0
+    if (n < 0x20 || (n >= 0x7f && n <= 0x9f)) return ' '
+    if (c === '\\') return '\\\\'
+    return n < 0x7f ? c : `\\u{${n.toString(16)}}`
+  }).join('')
+
+/**
+ * A proposer's address as one quoted token: control characters become spaces, `\` is escaped and
+ * anything else outside printable ASCII (bidi overrides, look-alike letters, quote marks) shows as
+ * `\u{..}`. A long address keeps its scheme and host whole and loses the middle of its path.
+ */
+export function quoteUri(uri: string, max = 80): string {
+  const chars = Array.from(uri)
+  if (chars.length <= max) return `“${escapeUri(uri)}”`
+  const host = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(uri)
+  const head = host ? Array.from(host[0]).length : 0
+  const keep = Math.max(max - head - 1, 16)
+  if (chars.length - head <= keep) return `“${escapeUri(uri)}”`
+  const front = head + Math.ceil(keep / 2)
+  const back = chars.length - Math.floor(keep / 2)
+  return `“${escapeUri(chars.slice(0, front).join(''))}…${escapeUri(chars.slice(back).join(''))}”`
+}
+
 /** `; files read from …` when a first config advertises where its files are read (`backend.uris`). */
 function readFrom(backend: unknown): string {
   const uris = backend !== null && typeof backend === 'object' ? (backend as Record<string, unknown>)['uris'] : undefined
   const shown = Array.isArray(uris) ? uris.map(text).filter((u) => u !== '') : []
-  return shown.length > 0 ? `; files read from ${shown.map((u) => quote(u)).join(', ')}` : ''
+  return shown.length > 0 ? `; files read from ${shown.map((u) => quoteUri(u)).join(', ')}` : ''
 }
 
 const LIST_SHOWN = 4
