@@ -13,7 +13,8 @@ vi.mock('../sdk', async (orig) => ({
 }))
 
 const { patchFirsts, previewRepoCreate, previewSoloRepoCreate } = await import('./first-write')
-const { inviteCost, newRequestCost } = await import('../org/cost')
+const { SOLO_CHECK_MARGIN_PERCENT, inviteCost, newRequestCost } = await import('../org/cost')
+const { affordability } = await import('../view/funds')
 const { CREDITS_PER_DASH, shownCredits, showing, previewCreate } = await import('../sdk/cost')
 // A public PR's composer prices its text as a plain create (`composeCost`).
 const composeCost = (_repo: unknown, type: string, data: Record<string, unknown>, first = {}) => previewCreate(type, data, first)
@@ -54,12 +55,27 @@ describe('a 1-of-1 organization creating a repository', () => {
     expect(shownCredits(solo.org)).toBe(shownCredits(previewRepoCreate({ name: 'w7-anvil', visibility: 'public' }, known)) + shownCredits(previewCreate('maintainer', {}, { ...known.rest, member: true })))
   })
 
-  it('keeps the dialog bound and admission of the request it guards', () => {
+  it("checks the member's part at the amount it shows plus the margin, not a co-signer request", () => {
     const solo = previewSoloRepoCreate({ name: 'w7-anvil' }, known, known)
-    const shown = showing(newRequestCost(4), solo.member)
-    expect(shown.credits).toBe(newRequestCost(4).credits)
-    expect(shown.admit).toEqual(newRequestCost(4).admit)
-    expect(shownCredits(shown)).toBe(shownCredits(solo.member))
+    const shown = shownCredits(solo.member)
+    const checked = Math.ceil((shown * (100 + SOLO_CHECK_MARGIN_PERCENT)) / 100)
+    expect(solo.member.credits).toBe(checked)
+    expect(solo.member.admit).toEqual({ budget: checked, balance: checked })
+    expect(shown).toBe(shownCredits(previewCreate('consent', {}, { contract: false })))
+    expect(solo.member.admit.balance).toBeLessThan(newRequestCost(4).admit.balance)
+    // Just above the shown part passes the precheck; the old request bound refused it.
+    const balance = BigInt(checked)
+    expect(affordability(solo.member, balance)).toEqual({ ok: true })
+    expect(affordability(solo.member, balance - 1n).ok).toBe(false)
+    expect(affordability(newRequestCost(4), balance).ok).toBe(false)
+  })
+
+  it("never checks below the part's own bound when the member's first forge-core write is unknown", () => {
+    const solo = previewSoloRepoCreate({ name: 'w7-anvil' }, known, { first: {}, rest: {} })
+    const consent = previewCreate('consent', {}, {})
+    expect(shownCredits(solo.member)).toBe(shownCredits(consent))
+    expect(solo.member.credits).toBe(consent.credits)
+    expect(solo.member.admit.balance).toBeGreaterThanOrEqual(consent.credits)
   })
 })
 

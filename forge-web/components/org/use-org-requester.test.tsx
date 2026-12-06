@@ -30,16 +30,18 @@ const auth = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth.value }))
 const orgKey = vi.hoisted(() => ({ state: 'off' as string, existing: vi.fn(), phrase: vi.fn(), unlocked: vi.fn(), pointer: vi.fn() }))
 vi.mock('@/hooks/use-org-key', () => ({ useOrgKey: () => orgKey }))
-const orgs = vi.hoisted(() => ({ records: [] as OrgRecord[] }))
+const orgs = vi.hoisted(() => ({ records: [] as OrgRecord[], threshold: 2 }))
 vi.mock('@/hooks/use-orgs', () => ({
   ORGS_ON: true,
   refreshOrgs: () => undefined,
   useOrgRecords: () => orgs.records,
-  useOrgView: () => ({ view: { members: [{ ownerId: 'Me1111111111111111111111111111111111111111' }], roster: { threshold: 2 } }, error: null, polling: false, reload: () => undefined }),
+  useOrgView: () => ({ view: { members: [{ ownerId: 'Me1111111111111111111111111111111111111111' }], roster: { threshold: orgs.threshold, cid: 'c' }, requests: [] }, error: null, polling: false, reload: () => undefined }),
 }))
-vi.mock('./use-org-guard', () => ({ useOrgWriteGuard: () => () => true }))
-const svc = vi.hoisted(() => ({ create: vi.fn() }))
-vi.mock('@/lib/org/service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/service')>()), createRequest: svc.create, ceremonyStateOf: () => null }))
+const guard = vi.hoisted(() => vi.fn())
+vi.mock('./use-org-guard', () => ({ useOrgWriteGuard: () => guard }))
+const svc = vi.hoisted(() => ({ create: vi.fn(), solo: vi.fn(), state: null as unknown }))
+vi.mock('@/lib/org/service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/service')>()), createRequest: svc.create, ceremonyStateOf: () => svc.state }))
+vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), soloWrites: svc.solo }))
 vi.mock('@/lib/constants', async (orig) => {
   const real = await orig<typeof import('@/lib/constants')>()
   const net = real.NETWORKS[real.DEFAULT_NETWORK]
@@ -50,11 +52,14 @@ vi.mock('@/lib/auth/hd', async (orig) => ({ ...(await orig<typeof import('@/lib/
 vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk')>()), ensureSdk: async () => ({}) }))
 
 const { UnlockCancelled, useOrgRequester } = await import('./use-org-requester')
+const { newRequestCost } = await import('@/lib/org/cost')
+const { previewCredits } = await import('@/lib/sdk/cost')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const router = { push: vi.fn(), replace: vi.fn(), back: vi.fn(), forward: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }
 const sent = vi.fn()
+const SOLO_NEED = previewCredits(1_000_000)
 
 function Harness(): JSX.Element {
   const r = useOrgRequester(ORG_ID)
@@ -62,7 +67,7 @@ function Harness(): JSX.Element {
     <>
       <button
         data-testid="send"
-        onClick={() => void r.submit(async () => ({ specs: [] }) as never).then(sent, (e: unknown) => sent(e))}
+        onClick={() => void r.submit(async () => ({ specs: [] }) as never, undefined, SOLO_NEED).then(sent, (e: unknown) => sent(e))}
       >
         Send
       </button>
@@ -103,6 +108,7 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   svc.create.mockResolvedValue('0123456789abcdef')
+  guard.mockReturnValue(true)
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -111,6 +117,29 @@ afterEach(() => {
   vi.resetAllMocks()
   auth.value = {}
   orgKey.state = 'off'
+  orgs.threshold = 2
+  svc.state = null
+})
+
+describe("the write guard's amount", () => {
+  it("guards a 1-of-1 organization's write with the part its confirm showed, and a request with the request's cost", async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'full' }
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    orgs.records = [forgeMade]
+    render()
+    await send()
+    await vi.waitFor(() => expect(svc.create).toHaveBeenCalledTimes(1))
+    expect(guard).toHaveBeenLastCalledWith(newRequestCost(0, false), 'ask the co-signers')
+
+    orgs.threshold = 1
+    svc.state = { ceremonies: {} }
+    render()
+    await send()
+    await vi.waitFor(() => expect(svc.solo).toHaveBeenCalledTimes(1))
+    expect(guard).toHaveBeenLastCalledWith(SOLO_NEED, 'ask the co-signers')
+    expect(svc.create).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('an organization request from outside the org pages, on a reloaded (locked) tab', () => {
