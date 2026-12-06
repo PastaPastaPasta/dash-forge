@@ -8,6 +8,13 @@ import { isIdentityId } from '../utils'
 import type { DiscoveredRepo } from './discovery'
 import { searchPrefix } from './discovery'
 
+/** The Explore search box's label and placeholder: organizations only where they are on (never mainnet). */
+export function searchBoxText(orgsOn: boolean): { readonly label: string; readonly placeholder: string } {
+  return orgsOn
+    ? { label: 'Search repos, profiles and organizations', placeholder: 'Search repos, people and organizations…' }
+    : { label: 'Search repos and profiles', placeholder: 'Search repos and people…' }
+}
+
 /** A DPNS label (3-63 of a-z, 0-9 and inner dashes): the only text worth one `resolveName`. */
 const DPNS_LABEL = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/
 

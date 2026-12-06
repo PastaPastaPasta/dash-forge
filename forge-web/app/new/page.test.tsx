@@ -46,7 +46,7 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'me', si
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ disabledReason: null, check: () => true }) }))
 const ops = { keyId: 4, keyIds: [4] }
-let held: typeof ops | null | Error = ops
+let held: typeof ops | null | Error | Promise<typeof ops | null> = ops
 vi.mock('@/lib/auth/encryption-key', () => ({
   encryptionOps: async () => {
     if (held instanceof Error) throw held
@@ -184,6 +184,20 @@ describe('/new: members-only content at creation', () => {
     const details = q('new-members-details') as HTMLDetailsElement
     expect(details.querySelector('summary')?.textContent).toBe('Members-only content (off: needs your encryption key)')
     expect(details.open).toBe(false)
+  })
+
+  it('shows no "(on)" while the key check runs: the label keeps its place unseen until it settles', async () => {
+    let settle: (v: typeof ops | null) => void = () => undefined
+    held = new Promise<typeof ops | null>((r) => (settle = r))
+    await render()
+    const label = (q('new-members-details') as HTMLDetailsElement).querySelector('summary span')!
+    expect(label.className).toContain('invisible')
+    expect(label.getAttribute('aria-hidden')).toBe('true')
+    await act(async () => settle(null))
+    await flush()
+    expect(label.className).not.toContain('invisible')
+    expect(label.hasAttribute('aria-hidden')).toBe(false)
+    expect(label.textContent).toBe('(off: needs your encryption key)')
   })
 
   it('a locked tab: unticking inside the box it opened keeps it open', async () => {

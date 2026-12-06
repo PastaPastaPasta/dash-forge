@@ -43,7 +43,7 @@ import { DOCS } from '@/lib/docs-links'
 import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
 import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
 import { resolveOwner } from '@/lib/repo'
-import { orgResults, repoResults, searchTerms } from '@/lib/view/search'
+import { orgResults, repoResults, searchBoxText, searchTerms } from '@/lib/view/search'
 import { ORGS_ON, useOrgRecords } from '@/hooks/use-orgs'
 import { SearchResults } from '@/components/explore/search-results'
 import { trendingNote, trendingWindowStart, type TrendingWindow } from '@/lib/repo/trending'
@@ -663,6 +663,8 @@ function activeState(recent: RepoPages, ranked: readonly AsyncState<unknown>[], 
 }
 
 /** The search box: submits into `?q=` (Enter or the button; empty clears it). */
+const SEARCH_BOX = searchBoxText(ORGS_ON)
+
 function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: string) => void }): JSX.Element {
   const [text, setText] = useState(initial)
   useEffect(() => setText(initial), [initial])
@@ -677,7 +679,7 @@ function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: st
       }}
     >
       <label htmlFor="explore-search" className="sr-only">
-        Search repos, profiles and organizations
+        {SEARCH_BOX.label}
       </label>
       <div className="relative flex-1">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-anvil-500 dark:text-anvil-400" aria-hidden />
@@ -686,7 +688,7 @@ function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: st
           type="search"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={ORGS_ON ? 'Search repos, people and organizations…' : 'Search repos and people…'}
+          placeholder={SEARCH_BOX.placeholder}
           autoComplete="off"
           spellCheck={false}
           className="h-9 w-full rounded-md border border-anvil-300 bg-white pl-8 pr-2 text-dense placeholder:text-anvil-500 focus-visible:border-forge-400 coarse:h-11 coarse:text-base dark:border-anvil-700 dark:bg-anvil-900 dark:placeholder:text-anvil-400"

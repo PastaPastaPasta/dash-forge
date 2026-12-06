@@ -243,7 +243,8 @@ export default function NewRepoPage(): JSX.Element {
   }, [branchError])
   // Members-only content is an advanced option, collapsed, unless it holds up the create.
   const membersDetailsRef = useRef<HTMLDetailsElement>(null)
-  const membersNeedAttention = ops.settled && withMembers && (needsUnlock || ops.error !== null)
+  const membersPending = withMembers && !ops.settled
+  const membersNeedAttention = !membersPending && withMembers && (needsUnlock || ops.error !== null)
   useEffect(() => {
     if (membersNeedAttention && membersDetailsRef.current) membersDetailsRef.current.open = true
   }, [membersNeedAttention])
@@ -444,7 +445,10 @@ export default function NewRepoPage(): JSX.Element {
           {!isPrivate && !forOrg ? (
             <details ref={membersDetailsRef} data-testid="new-members-details" className="rounded-md border border-anvil-200 px-3 py-2 dark:border-anvil-750">
               <summary className="cursor-pointer text-dense font-medium text-anvil-700 coarse:flex coarse:min-h-11 coarse:items-center dark:text-anvil-200">
-                Members-only content <span className="ml-1 font-normal text-anvil-500 dark:text-anvil-400">({withMembers ? 'on' : keyMissing ? 'off: needs your encryption key' : 'off'})</span>
+                Members-only content{' '}
+                <span className={'ml-1 font-normal text-anvil-500 dark:text-anvil-400' + (membersPending ? ' invisible' : '')} aria-hidden={membersPending || undefined}>
+                  ({withMembers ? 'on' : keyMissing ? 'off: needs your encryption key' : 'off'})
+                </span>
               </summary>
               <div className="mt-3 flex items-start gap-2.5 pb-1" data-testid="members-only-create">
                 <input
