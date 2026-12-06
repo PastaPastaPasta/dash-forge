@@ -725,7 +725,9 @@ fn pick<'a>(orgs: &'a [OrgRecord], which: &str) -> Option<&'a OrgRecord> {
     if let Some(r) = orgs.iter().find(|r| r.org_id == which) {
         return Some(r);
     }
-    let mut named = orgs.iter().filter(|r| r.label.eq_ignore_ascii_case(which));
+    let mut named = orgs
+        .iter()
+        .filter(|r| forge_core::resolve::org_label_matches(&r.label, which));
     let first = named.next()?;
     named.next().is_none().then_some(first)
 }
@@ -2412,6 +2414,11 @@ mod tests {
         assert_eq!(pick(&testnet, "ACME"), Some(&a));
         assert_eq!(pick(&testnet, "A"), Some(&a));
         assert_eq!(pick(&testnet, "nope"), None);
+        let spaced = [record("testnet", "S", " Acme Corp ")];
+        assert_eq!(
+            pick(&spaced, "acme corp").map(|r| r.org_id.as_str()),
+            Some("S")
+        );
     }
 
     #[test]
