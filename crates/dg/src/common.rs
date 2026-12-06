@@ -153,10 +153,7 @@ pub async fn resolve_viewing(
         .to_string();
     // `with_context`, not a flattened message: the typed forge-core error must survive for
     // the error renderer (NotFound → E102, a network failure → E701).
-    let owner_id = forge_core::resolve::resolve_repo_owner(client, &owner, viewer, &repo_ref.name)
-        .await
-        .with_context(|| format!("resolving {owner}/{}", repo_ref.name))?;
-    let repo = forge_core::resolve::resolve_named(client, &owner_id, &repo_ref.name)
+    let repo = forge_core::resolve::resolve_named_for(client, &owner, viewer, &repo_ref.name)
         .await
         .with_context(|| format!("resolving {owner}/{}", repo_ref.name))?;
     // QW4-013: a name this clone pinned to another repository is refused before anything is

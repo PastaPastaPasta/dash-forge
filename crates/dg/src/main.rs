@@ -620,8 +620,8 @@ pub enum RepoCommand {
     },
     /// List an owner's repositories.
     List {
-        /// The owner (identity id or DPNS name); defaults to the signing identity. `--owner`
-        /// works too.
+        /// The owner (identity id, DPNS name, or the name of an organization you connected);
+        /// defaults to the signing identity. `--owner` works too.
         #[arg(value_name = "OWNER", conflicts_with = "owner")]
         owner_arg: Option<String>,
         /// The owner, as an option.
@@ -899,7 +899,7 @@ pub struct SearchReposArgs {
     /// A name (or its start), and qualifiers topic:<name> and owner:<name>.
     #[arg(num_args = 0..)]
     pub query: Vec<String>,
-    /// Only this owner's repositories (an identity id or DPNS name).
+    /// Only this owner's repositories (an identity id, DPNS name or organization name).
     #[arg(long)]
     pub owner: Option<String>,
     /// Only repositories tagged with this topic.
