@@ -31,7 +31,9 @@ vi.mock('@/hooks/use-org-key', () => ({
 vi.mock('@/components/ui/fiat-note', () => ({ FiatNote: ({ dash }: { dash: number }) => <span data-testid="fiat-note">{` (~${dash})`}</span> }))
 vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
 
-const { NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeSteps, createSteps } = await import('./grow')
+const { AddMember, NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeSteps, createSteps } = await import('./grow')
+const { inviteCost } = await import('@/lib/org/cost')
+const { formatDash } = await import('@/lib/view/format')
 const { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS } = await import('@/lib/org/funding')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -184,5 +186,20 @@ describe('a change of signers', () => {
     auth.value = { identity: 'C'.repeat(43), signer: { identityId: 'C'.repeat(43) } }
     await act(async () => root.render(<JoinCard key="x" read={readOf(c)} change={c.id} label="Acme" />))
     expect(host.querySelector('[data-testid="org-join-not-you"]')).not.toBeNull()
+  })
+})
+
+describe('adding a member', () => {
+  it('shows what Invite costs before it is pressed', async () => {
+    await act(async () => root.render(<AddMember read={readOf(change([null, null]))} label="Acme" />))
+    const cost = host.querySelector('[data-testid="cost-preview"]')
+    expect(cost?.textContent).toContain(`~${formatDash(inviteCost(3).dash)} DASH`)
+    expect(host.querySelector('[data-testid="org-invite"]')).not.toBeNull()
+  })
+
+  it("adds the inviter's orgMember when this identity has none here yet", async () => {
+    auth.value = { identity: 'C'.repeat(43), signer: { identityId: 'C'.repeat(43) } }
+    await act(async () => root.render(<AddMember read={readOf(change([null, null]))} label="Acme" />))
+    expect(host.querySelector('[data-testid="cost-preview"]')?.textContent).toContain(`~${formatDash(inviteCost(3, true).dash)} DASH`)
   })
 })

@@ -45,6 +45,12 @@ export const RECHECKS = 3
 
 /** Under an organization write's cost: the member pays for its part, the organization for the change. */
 const ORG_PAYS = 'The organization pays for the change.'
+const orgPaysAbout = (cost: Cost): JSX.Element => (
+  <>
+    The organization pays ~{creditsAsDash(shownCredits(cost))} DASH
+    <FiatNote dash={creditsToDash(shownCredits(cost))} /> for the change.
+  </>
+)
 
 /** The action as the user confirmed it: what the dialog showed and the write it runs. */
 interface Confirmed {
@@ -86,6 +92,8 @@ export interface ConfirmDialogProps {
   request?: boolean
   /** The organization pays for the change, so the cost shown is only the member's part. Defaults to `request`. */
   orgPays?: boolean
+  /** What the organization pays, when known: named in the note under the member's part. */
+  orgCost?: Cost
 }
 
 export function ConfirmDialog({
@@ -104,6 +112,7 @@ export function ConfirmDialog({
   toast,
   request = false,
   orgPays = request,
+  orgCost,
 }: ConfirmDialogProps): JSX.Element {
   const { identity, balance, keyLimits } = useAuth()
   const openTopUp = useUiStore((s) => s.openTopUp)
@@ -212,7 +221,7 @@ export function ConfirmDialog({
           {children}
         </fieldset>
         {costPending ? null : cost ? (
-          orgPays ? <CostPreview cost={cost} label="You pay" note={ORG_PAYS} /> : <CostPreview cost={cost} refund={isRefund} />
+          orgPays ? <CostPreview cost={cost} label="You pay" note={orgCost ? orgPaysAbout(orgCost) : ORG_PAYS} /> : <CostPreview cost={cost} refund={isRefund} />
         ) : request ? null : (
           <p className="text-dense text-anvil-500 dark:text-anvil-400">This action is free: no credits are spent.</p>
         )}

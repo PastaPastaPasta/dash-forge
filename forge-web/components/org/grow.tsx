@@ -15,6 +15,7 @@ import { UnlockMore } from '@/components/auth/unlock-more'
 import { FaucetButton } from '@/components/faucet-links'
 import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
+import { CostPreview } from '@/components/ui/cost-preview'
 import { CopyRow } from '@/components/ui/copy-row'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { Field, Input } from '@/components/ui/input'
@@ -27,6 +28,7 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
+import { inviteCost } from '@/lib/org/cost'
 import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
 import { createOrganization, dgJoinCommand, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
@@ -424,6 +426,7 @@ export function AddMember({ read, label, onInvited }: { read: ForgeOrgRead; labe
           ))}
         </select>
       </Field>
+      <CostPreview cost={inviteCost(size + 1, signer !== null && (read.bindings.get(signer.identityId)?.size ?? 0) === 0)} />
       <Button variant="primary" type="submit" loading={busy} disabled={who.trim() === ''} data-testid="org-invite">
         Invite
       </Button>

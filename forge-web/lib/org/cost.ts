@@ -1,4 +1,4 @@
-import { HEADROOM, previewCredits, type CostPreview } from '../sdk/cost'
+import { CREDITS_PER_TEXT_BYTE, HEADROOM, previewCredits, type CostPreview } from '../sdk/cost'
 
 /**
  * A member's own `forge-org` writes, measured on testnet (2026-11-28, forge-org 61dAELEs…, the QA
@@ -36,6 +36,21 @@ export function orgWritesCost({ proposals = 0, approvals = 0, broadcasts = 0, me
     ...(member ? [withHeadroom(MEMBER_CREDITS), withHeadroom(SHARE_CREDITS)] : []),
   ])
 }
+
+/** What naming one more identity adds to a sealed change: its base58 id and JSON framing, priced per byte. */
+const CHANGE_MEMBER_CREDITS = 48 * CREDITS_PER_TEXT_BYTE
+
+/**
+ * Inviting a member (`startChange`): the change, a small proposal's size plus its `members` ids,
+ * and the inviter's own hello, about a signature's; `bind`: the inviter's identity has no
+ * `orgMember` here yet. Not measured as one write: an upper bound from the measured messages.
+ */
+export const inviteCost = (members: number, bind = false): CostPreview =>
+  preview([
+    withHeadroom(PROPOSAL_CREDITS + members * CHANGE_MEMBER_CREDITS),
+    withHeadroom(APPROVE_CREDITS),
+    ...(bind ? [withHeadroom(MEMBER_CREDITS)] : []),
+  ])
 
 /** A new request of `parts` writes: its proposals and the creator's own signature on each. */
 export const newRequestCost = (parts: number, member = false): CostPreview => orgWritesCost({ proposals: parts, approvals: parts, member })
