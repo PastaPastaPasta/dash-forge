@@ -13,6 +13,7 @@
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
+import { soloMemberPart } from '../org/cost'
 import { STEADY, previewCreate, sumPreviews, type CostPreview, type FirstWrite } from '../sdk/cost'
 import { countDocuments, queryDocumentsWithProof, type DocumentQuery } from '../sdk'
 import { DOC, type RepoRef } from './contract'
@@ -230,7 +231,7 @@ export function previewRepoCreate(
  * signs the public repo's documents and the creator's `maintainer`; the creator pays only the
  * `consent` that grant needs. `org`: {@link repoCreationFirsts} of the organization; `creator`:
  * of the signed-in member (its `contract` answers the consent's nonce, its `member` the grant's
- * `byMember` subtree).
+ * `byMember` subtree). The member's part is what the dialog shows and what its precheck admits.
  */
 export function previewSoloRepoCreate(
   i: Parameters<typeof previewRepoCreate>[0],
@@ -238,7 +239,7 @@ export function previewSoloRepoCreate(
   creator: RepoCreationFirsts,
 ): { readonly member: CostPreview; readonly org: CostPreview } {
   return {
-    member: previewCreate('consent', {}, { contract: creator.first.contract }),
+    member: soloMemberPart(previewCreate('consent', {}, { contract: creator.first.contract })),
     org: sumPreviews([
       previewRepoCreate({ ...i, visibility: 'public' }, org),
       previewCreate('maintainer', {}, { ...org.rest, member: creator.first.member }),

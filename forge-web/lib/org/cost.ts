@@ -1,4 +1,4 @@
-import { CREDITS_PER_TEXT_BYTE, HEADROOM, previewCredits, type CostPreview } from '../sdk/cost'
+import { CREDITS_PER_TEXT_BYTE, HEADROOM, previewCredits, shownCredits, type CostPreview } from '../sdk/cost'
 
 /**
  * A member's own `forge-org` writes, measured on testnet (2026-11-28, forge-org 61dAELEs…, the QA
@@ -140,4 +140,19 @@ export function changePartCost(p: ChangePart): CostPreview {
     ...(p.keep ? [withHeadroom(SHARE_CREDITS), withHeadroom(POINTER_CREDITS)] : []),
   ]
   return preview(bounds.map((bound) => ({ bound, expected: bound })))
+}
+
+/** The room, in percent, a 1-of-1 organization member's precheck leaves over the part its preview shows. */
+export const SOLO_CHECK_MARGIN_PERCENT = 10
+
+/**
+ * A 1-of-1 organization member's part (§12.5): shown as estimated, checked at that amount plus
+ * {@link SOLO_CHECK_MARGIN_PERCENT}, never below the part's own bound, and never below what Drive
+ * needs to admit it: the organization's writes land before this part, so a refusal would leave
+ * them without it. The preview and the precheck read this one value.
+ */
+export function soloMemberPart(part: CostPreview): CostPreview {
+  const shown = shownCredits(part)
+  const checked = Math.max(part.credits, Math.ceil((shown * (100 + SOLO_CHECK_MARGIN_PERCENT)) / 100))
+  return previewCredits(checked, { budget: Math.max(part.admit.budget, checked), balance: Math.max(part.admit.balance, checked) }, shown)
 }

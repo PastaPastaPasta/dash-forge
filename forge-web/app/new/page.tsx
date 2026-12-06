@@ -65,7 +65,7 @@ import {
 import { createEpochZero, enableMembersContent } from '@/lib/repo/private-members'
 import { aboutDash, enableEstimate, SET_UP_KEY } from '@/lib/view/audience'
 import { PRIVATE_REPOS_SETTINGS } from '@/lib/settings-links'
-import { creditsToDash, previewCredits, showing, sumPreviews } from '@/lib/sdk/cost'
+import { creditsToDash, previewCredits, sumPreviews } from '@/lib/sdk/cost'
 import { encryptionOps } from '@/lib/auth/encryption-key'
 import { onEncryptionKeyChange } from '@/lib/auth/vault'
 import { useAsync } from '@/hooks/use-async'
@@ -278,7 +278,7 @@ export default function NewRepoPage(): JSX.Element {
 
   const create = async (i: CreateRepoInput, intent?: string): Promise<void> => {
     if (orgRecord !== null && forge) {
-      await org.submit((s) => newRepoRequest(s, forge, orgRecord.orgId, orgRecord.label, i, org.solo ? signer?.identityId : undefined), intent)
+      await org.submit((s) => newRepoRequest(s, forge, orgRecord.orgId, orgRecord.label, i, org.solo ? signer?.identityId : undefined), intent, soloCost?.member)
       return
     }
     if (!signer || !forge) throw new Error('sign in first')
@@ -662,7 +662,7 @@ export default function NewRepoPage(): JSX.Element {
             ? `You'll be its maintainer. ${protectionNote(confirm)}${PRIVATE_FACTS.map((f) => f.charAt(0).toUpperCase() + f.slice(1)).join('. ')}. The name is permanent. It can be made public later, but never private again. Repos can be archived but not deleted.`
             : `You'll be its maintainer. ${confirm ? protectionNote(confirm) : ''}${confirm?.membersOnly === true ? 'Members-only content will be on: members can post things only members can read. ' : ''}The name is permanent, and repos can be archived but not deleted.`
         }
-        cost={forOrg ? (soloCost ? showing(org.cost(4), soloCost.member) : org.cost(3)) : confirm ? costOf(confirm) : cost}
+        cost={forOrg ? (soloCost ? soloCost.member : org.cost(3)) : confirm ? costOf(confirm) : cost}
         {...(soloCost ? { orgCost: soloCost.org } : {})}
         confirmLabel={forOrg ? (org.solo ? 'Sign & create' : 'Sign & ask co-signers') : 'Sign & create'}
         {...(forOrg
