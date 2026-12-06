@@ -57,7 +57,7 @@ export function PublishOrg({ view }: { view: OrgView }): JSX.Element | null {
         title={`Publish ${record.label}?`}
         description={`This asks the members to sign two writes: the organization's roster on Platform, and a link on its profile that says how many members sign. Once ${roster.threshold === 1 ? 'one member signs' : `${roster.threshold} members sign`}, visitors see “Organization · ${signersText(roster.threshold, size)}”.`}
         cost={org.cost(2)}
-        confirmLabel="Sign & ask co-signers"
+        confirmLabel={org.solo ? 'Sign & publish' : 'Sign & ask co-signers'}
         toast={namedAction(org.solo ? `${record.label} published` : 'Publish request sent to co-signers')}
         request
         onConfirm={async (intent) => {

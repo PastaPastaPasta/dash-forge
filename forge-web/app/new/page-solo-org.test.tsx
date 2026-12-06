@@ -97,7 +97,7 @@ describe('/new for a 1-of-1 organization', () => {
     expect(dialog.props!.cost.admit).toEqual(newRequestCost(4).admit)
     expect(shownCredits(dialog.props!.cost)).toBe(shownCredits(expected.member))
     expect(shownCredits(dialog.props!.orgCost!)).toBe(shownCredits(expected.org))
-    expect(dialog.props!.toast).toEqual({ done: 'Repository created', title: 'Repository created' })
+    expect(dialog.props!.toast).toEqual({ done: 'Repository created', title: 'Repository created', running: 'Creating the repository…' })
     expect(host.querySelector('[data-testid="new-owner"]')!.textContent).not.toMatch(/\d of \d/)
   })
 })

@@ -27,7 +27,7 @@ import { Check, Globe, GitBranch, Hammer, Loader2, Lock } from 'lucide-react'
 import Link from 'next/link'
 import { AppShell } from '@/components/app-shell'
 import { useOrgRequester } from '@/components/org/use-org-requester'
-import { requestSigners } from '@/lib/org/requests'
+import { onceSigned, requestSigners } from '@/lib/org/requests'
 import { useOrgRecords } from '@/hooks/use-orgs'
 import { newRepoRequest } from '@/lib/org/actions'
 import { UnlockMore } from '@/components/auth/unlock-more'
@@ -653,7 +653,7 @@ export default function NewRepoPage(): JSX.Element {
           orgRecord
             ? org.solo
               ? `${orgRecord.label} will own it and be its maintainer, and you get Maintain access (your consent comes first). ${confirm ? protectionNote(confirm) : ''}The name is permanent.`
-              : `${orgRecord.label} will own it and be its maintainer. ${confirm ? protectionNote(confirm) : ''}${orgRecord.threshold <= 1 ? 'It is created once you sign.' : `You sign first; it is created once ${requestSigners(orgRecord)} sign.`} The name is permanent.`
+              : `${orgRecord.label} will own it and be its maintainer. ${confirm ? protectionNote(confirm) : ''}It is created ${onceSigned(orgRecord)} The name is permanent.`
             : confirm?.visibility === 'private'
             ? `You'll be its maintainer. ${protectionNote(confirm)}${PRIVATE_FACTS.map((f) => f.charAt(0).toUpperCase() + f.slice(1)).join('. ')}. The name is permanent. It can be made public later, but never private again. Repos can be archived but not deleted.`
             : `You'll be its maintainer. ${confirm ? protectionNote(confirm) : ''}${confirm?.membersOnly === true ? 'Members-only content will be on: members can post things only members can read. ' : ''}The name is permanent, and repos can be archived but not deleted.`
@@ -662,7 +662,7 @@ export default function NewRepoPage(): JSX.Element {
         {...(soloCost ? { orgCost: soloCost.org } : {})}
         confirmLabel={forOrg ? (org.solo ? 'Sign & create' : 'Sign & ask co-signers') : 'Sign & create'}
         {...(forOrg
-          ? { toast: namedAction(org.solo ? 'Repository created' : 'Repository request sent to co-signers') }
+          ? { toast: org.solo ? { ...namedAction('Repository created'), running: 'Creating the repository…' } : namedAction('Repository request sent to co-signers') }
           : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
         request={forOrg && !org.solo}
         orgPays={forOrg}

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { declaredOrgLink, orgsEnabled, parseDeclaredOrg } from './gate'
 import { parseInvite, roomOnNetwork } from './invite'
-import { MALFORMED, RECORDING_MS, cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, refusalReasons, refusedText, requestSigners, requestStatus, sentPending, stillRecording, waitingForViewer, type ProposalFacts } from './requests'
+import { MALFORMED, RECORDING_MS, cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, onceSigned, refusalReasons, refusedText, requestSigners, requestStatus, sentPending, stillRecording, waitingForViewer, type ProposalFacts } from './requests'
 import type { Proposal, RoomState } from './state'
 
 const CID = 'c'.repeat(64)
@@ -226,5 +226,12 @@ describe('requestSigners', () => {
   it('names the signers a request needs, and never "1 of 1"', () => {
     expect(requestSigners({ threshold: 2, members: [{}, {}, {}] as never, label: 'Acme' })).toBe('2 of 3 members of Acme')
     expect(requestSigners({ threshold: 1, members: [{}] as never, label: 'Acme' })).toBe('you')
+  })
+})
+
+describe('onceSigned', () => {
+  it('says when a request takes effect, and that its asker signs first only when others must too', () => {
+    expect(onceSigned({ threshold: 2, members: [{}, {}, {}] as never, label: 'Acme' })).toBe('once 2 of 3 members of Acme sign. You sign first.')
+    expect(onceSigned({ threshold: 1, members: [{}] as never, label: 'Acme' })).toBe('once you sign.')
   })
 })

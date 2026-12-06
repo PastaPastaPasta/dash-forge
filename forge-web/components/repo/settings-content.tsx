@@ -10,7 +10,7 @@
 
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
-import { requestSigners } from '@/lib/org/requests'
+import { onceSigned, requestSigners } from '@/lib/org/requests'
 import { useOwnerName } from '@/components/org/owner-name'
 import { changeRoleRequest, grantRequest, revokeRequest } from '@/lib/org/actions'
 import { useEffect, useRef, useState } from 'react'
@@ -455,7 +455,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
           toast={action === null ? undefined : orgOwned && !org.solo ? namedAction('Access change sent to co-signers') : namedAction(membershipTitle(action.kind, action.kind === 'change' ? action.to : action.role))}
           description={
             orgOwned && org.record
-              ? `${action?.kind === 'grant' ? `Gives ${shortId(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${shortId(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${shortId(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''}${org.solo ? `. ${org.record.label} makes the change now and pays the fee.` : org.record.threshold <= 1 ? ' once you sign.' : ` once ${requestSigners(org.record)} sign. You sign first.`}`
+              ? `${action?.kind === 'grant' ? `Gives ${shortId(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${shortId(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${shortId(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''}${org.solo ? `. ${org.record.label} makes the change now and pays the fee.` : ` ${onceSigned(org.record)}`}`
               : action?.kind === 'grant'
               ? action.role === 'bot'
                 ? addBotText(shortId(action.member))

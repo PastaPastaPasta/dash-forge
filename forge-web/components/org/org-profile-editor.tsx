@@ -14,6 +14,7 @@ import type { OrgView } from '@/lib/org/service'
 import { normalizeProfile, readProfile, sameProfile } from '@/lib/repo/profile'
 import { MAX_LINKS, profileProblems, type ProfileFields } from '@/lib/rules/profile'
 import { namedAction } from '@/lib/spend-toast'
+import { onceSigned } from '@/lib/org/requests'
 import { useOrgWriteGuard } from './use-org-guard'
 import { useOrgRequester } from './use-org-requester'
 
@@ -122,13 +123,13 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
-          if (changed && guard(cost, "ask the co-signers to change the organization's profile")) setConfirming(true)
+          if (changed && guard(cost, org.solo ? "change the organization's profile" : "ask the co-signers to change the organization's profile")) setConfirming(true)
         }}
       >
         <ProfileFieldsEditor draft={draft} set={set} problems={problems} name={record.label} copy={ORG_PROFILE} maxLinks={editable.maxLinks} />
         <div className="flex flex-wrap items-center gap-2 border-t border-anvil-100 pt-4 dark:border-anvil-850">
           <Button type="submit" variant="primary" disabled={!changed} data-testid="org-profile-save">
-            Ask co-signers
+            {org.solo ? 'Save profile' : 'Ask co-signers'}
           </Button>
           {changed ? <CostPreview cost={cost} /> : null}
           {!changed && valid ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">No changes.</span> : null}
@@ -141,9 +142,13 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
         open={confirming}
         onClose={() => setConfirming(false)}
         title={`Change ${record.label}'s profile?`}
-        description={`This asks the members to sign the profile with these fields; its organization link and signing keys stay as they are. Once ${record.threshold} of ${record.members.length} sign, the profile shows the change.`}
+        description={
+          org.solo
+            ? `Saves the profile with these fields; its organization link and signing keys stay as they are. ${record.label} makes the change now and pays the fee.`
+            : `This asks the members to sign the profile with these fields; its organization link and signing keys stay as they are. The profile shows the change ${onceSigned(record)}`
+        }
         cost={cost}
-        confirmLabel="Sign & ask co-signers"
+        confirmLabel={org.solo ? 'Sign & save' : 'Sign & ask co-signers'}
         toast={namedAction(org.solo ? `${record.label}'s profile saved` : 'Profile change sent to co-signers')}
         request
         onConfirm={async (intent) => {

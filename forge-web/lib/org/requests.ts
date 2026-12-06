@@ -13,6 +13,10 @@ export interface ForgeNote {
 export const requestSigners = (record: Pick<OrgRecord, 'threshold' | 'members' | 'label'>): string =>
   record.threshold <= 1 ? 'you' : `${record.threshold} of ${record.members.length} members of ${record.label}`
 
+/** When a request a member asks for takes effect: "once you sign.", or "once 2 of 3 members of Acme sign. You sign first." */
+export const onceSigned = (record: Pick<OrgRecord, 'threshold' | 'members' | 'label'>): string =>
+  record.threshold <= 1 ? 'once you sign.' : `once ${requestSigners(record)} sign. You sign first.`
+
 export const NOTE_GROUP = /^[0-9a-f]{16}$/
 
 export function parseNote(note: string | undefined): ForgeNote | null {
