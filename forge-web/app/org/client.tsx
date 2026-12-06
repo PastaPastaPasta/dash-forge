@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useSyncExternalStore } from 'react'
 
 import { ConnectFlow } from '@/components/org/connect-flow'
-import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, memberIdentity } from '@/components/org/grow'
+import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, changeNeedsMyKey, isRecorded, memberIdentity } from '@/components/org/grow'
 import { CopyRequestLink, FinishedNotes, RequestCard } from '@/components/org/request-card'
 import { OwnerChip, signersText, useOwnerKind } from '@/components/org/owner-chip'
 import { SignInButton } from '@/components/sign-in-button'
@@ -129,11 +129,15 @@ function OrgHub({ invite, fresh }: { invite: string; fresh: boolean }): JSX.Elem
   )
 }
 
-/** The invitee's page (§12.7): Join, then the ceremony and signing run by themselves while it is open. */
+/** The invitee's page (§12.7): Join (shown with its cost), then the ceremony and signing run while it is open; a reload asks to Approve again. */
 function JoinPage({ orgId, change, from }: { orgId: string; change: string; from: string }): JSX.Element {
+  const { signer } = useAuth()
+  const records = useOrgRecords()
   const forge = useForgeOrg(orgId, orgId, { seeds: from ? [from] : [] })
   const read = forge.read
   const view = forge.changes.find((c) => c.change.id === change) ?? null
+  // Done, and nothing left for this tab (Finish keeps the share first): the organization opens.
+  const finished = view?.stage === 'done' && !changeNeedsMyKey(view, signer?.identityId ?? null, isRecorded(records, orgId, view))
   const label = view?.change.body.label ?? 'the organization'
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -145,7 +149,7 @@ function JoinPage({ orgId, change, from }: { orgId: string; change: string; from
       {read !== null && view === null ? <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="org-join-missing">This invitation isn&apos;t there, or it is no longer valid. Ask for a new link.</p> : null}
       {read !== null && view !== null ? <JoinCard read={read} change={change} label={label} /> : null}
       {read !== null && view !== null ? <KeyChangeCard view={view} read={read} /> : null}
-      {view?.stage === 'done' ? (
+      {finished ? (
         <Link href={`/org/?id=${encodeURIComponent(orgId)}`} className="text-dense font-medium text-forge-700 underline dark:text-forge-400" data-testid="org-join-done">
           Open {label}
         </Link>
@@ -353,7 +357,10 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
   const label = view?.record.label || record.label
   const threshold = current?.config.threshold ?? view?.roster.threshold ?? record.threshold
   const size = current?.config.participants.length ?? view?.roster.members.length ?? record.members.length
-  const active = forge.changes.filter((c) => c.stage !== 'done' && c.stage !== 'stale')
+  const { signer } = useAuth()
+  const records = useOrgRecords()
+  // A done change stays while this member's tab still has its share to keep (Finish).
+  const active = forge.changes.filter((c) => (c.stage !== 'done' && c.stage !== 'stale') || (c.stage === 'done' && changeNeedsMyKey(c, signer?.identityId ?? null, isRecorded(records, orgId, c))))
   const noRepos = repos.data !== null && repos.data.owned.length === 0
   const finished = useFinishedIds(orgId)
   const open = (view?.requests ?? []).filter((r) => (r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid') && !finished.has(r.request.id))

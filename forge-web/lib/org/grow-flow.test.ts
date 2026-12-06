@@ -139,6 +139,8 @@ const people = ['alice', 'bob', 'carol'].map((name, i) => {
 const [alice, bob, carol] = people as [(typeof people)[0], (typeof people)[0], (typeof people)[0]]
 
 let port: FakeOrgPort
+/** Every change approved in this tab, as a member who pressed Join or Approve. */
+const ALL = { approved: () => true }
 const ctxOf = (p: typeof alice): GrowContext => ({ sdk, port, forge, network: 'testnet', auth: p.auth })
 
 const funding: Funding = {
@@ -155,15 +157,15 @@ async function runUntilDone(orgId: string, members: readonly (typeof alice)[], c
     for (const m of members) {
       const read = await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] })
       if (keyChangeViews(read).find((v) => v.change.id === change)?.stage === 'done') {
-        await advance(ctxOf(m), read, m.unlocked)
+        await advance(ctxOf(m), read, m.unlocked, ALL)
         continue
       }
-      moved = (await advance(ctxOf(m), read, m.unlocked)) || moved
+      moved = (await advance(ctxOf(m), read, m.unlocked, ALL)) || moved
     }
     const read = await readForgeOrg(ctxOf(alice), orgId, orgId)
     const v = keyChangeViews(read).find((x) => x.change.id === change)
     if (v?.stage === 'done') {
-      for (const m of members) await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked)
+      for (const m of members) await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked, ALL)
       return
     }
     if (!moved && round > 3) throw new Error(`stuck at ${v?.stage}`)
@@ -281,7 +283,7 @@ describe('organizations made and grown in Forge', () => {
     for (let round = 0; round < 30; round++) {
       for (const m of [alice, bob]) {
         try {
-          await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked)
+          await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked, ALL)
         } catch (e) {
           errors.push(String(e))
         }
@@ -350,6 +352,10 @@ describe('organizations made and grown in Forge', () => {
     await sample(bob)
     await joinChange(ctxOf(bob), read, bob.unlocked, c2, 'bob')
     read = await readForgeOrg(ctxOf(alice), orgId, orgId, { seeds: [bob.auth.identityId] })
+    // A tab whose member has not approved the change takes no step of it.
+    const before = port.writes.length
+    expect(await advance(ctxOf(alice), read, alice.unlocked, { approved: () => false })).toBe(false)
+    expect(port.writes.length).toBe(before)
     expect(changePartOf(keyChangeViews(read).find((v) => v.change.id === c2)!, read, alice.auth.identityId, false)).toMatchObject({ bind: false, hello: false, config: true, ceremony: true, proposals: [0, 1, 2], approvals: [0, 1, 2], broadcasts: 3, keep: true })
 
     // One step at a time, each tab's preview of the rest sampled before it moves.
@@ -357,12 +363,12 @@ describe('organizations made and grown in Forge', () => {
       let moved = false
       for (const m of [alice, bob]) {
         await sample(m)
-        moved = (await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked)) || moved
+        moved = (await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked, ALL)) || moved
       }
       if (keyChangeViews(await readForgeOrg(ctxOf(alice), orgId, orgId)).find((v) => v.change.id === c2)?.stage === 'done') break
       expect(moved || round < 4).toBe(true)
     }
-    for (const m of [alice, bob]) await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked)
+    for (const m of [alice, bob]) await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked, ALL)
     expect(keyChangeViews(await readForgeOrg(ctxOf(alice), orgId, orgId)).find((v) => v.change.id === c2)?.stage).toBe('done')
 
     expect(samples.length).toBeGreaterThan(6)
