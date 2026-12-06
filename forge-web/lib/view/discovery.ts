@@ -30,7 +30,7 @@ import { DEFAULT_NETWORK, NETWORKS, type Network } from '../constants'
 import type { ForgeIds } from '../deployments'
 import type { Role } from '../rules/v2'
 import { queryDocumentsWithProof, RANGE_OPERATORS, type PlainDocument, type WhereClause } from '../sdk'
-import { countsAt, docsAt, queryComposite, type CompositeSub, type CompositeResult } from '../sdk/composite'
+import { countsAt, docsAt, queryComposite, type CompositeQuery, type CompositeSub, type CompositeResult } from '../sdk/composite'
 import { DOC, asIdentifierString, contractOf, readMemberRepoIds, toRepoDoc, type RepoDoc } from '../repo'
 import { starShape } from '../repo/star-shape'
 import {
@@ -52,6 +52,11 @@ import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '../repo/settings'
 import { activeHidden, dropHidden, type Hidden } from './curation'
 import { mapPooled } from './pool'
 import { seedFromDomains } from './dpns'
+import { seedListedOrgs } from './listed-orgs'
+import { orgsEnabled } from '../org/gate'
+
+/** forge-org's roster type (`DOC_ORG` in lib/org/platform, kept out of this bundle with its crypto). */
+const ORG_ROSTER = 'org'
 
 /** A repo row for the discovery feeds and profiles. */
 export interface DiscoveredRepo {
@@ -172,11 +177,12 @@ export function searchPrefix(text: string): string | null {
  * is a `packManifest` (one per push that uploads objects; `refUpdate` rows are one per ref, and
  * a mirror's tag push is hundreds). The lookup's outer (`repoId`) ordering must match the
  * direction the node walks the page in (else it refuses the composite; see {@link pageWalk}).
- * Each repo's pushes are newest first either way; the newest is what is kept.
+ * Each repo's pushes are newest first either way; the newest is what is kept. The sub-queries
+ * start at sub-result 0; a caller adds its own after them, then {@link addOrgLookups} last.
  */
-function repoSubs(forge: ForgeIds, network: Network, source: 'page' | number, pushesSince: number | null, pushesOuter: 'asc' | 'desc' = 'desc'): CompositeSub[] {
+function repoSubs(forge: ForgeIds, network: Network, source: 'page' | number, pushesSince: number | null, pushesOuter: 'asc' | 'desc' = 'desc'): RepoSubs {
   const bind = { source, sourceProperty: '$id', field: 'repoId' }
-  return [
+  const subs: CompositeSub[] = [
     { dataContractId: forge.community, documentType: DOC.star, kind: 'counts', bind },
     { dataContractId: forge.collab, documentType: DOC.issue, kind: 'counts', bind },
     {
@@ -185,26 +191,78 @@ function repoSubs(forge: ForgeIds, network: Network, source: 'page' | number, pu
       bind: { source, sourceProperty: '$ownerId', field: 'records.identity' },
       limit: MAX_ROWS,
     },
-    ...(pushesSince === null
-      ? []
-      : [
-          {
-            dataContractId: forge.core,
-            documentType: DOC.packManifest,
-            bind,
-            where: [['$createdAt', '>', pushesSince]] as WhereClause[],
-            orderBy: [['repoId', pushesOuter], ['$createdAt', 'desc']] as const,
-            limit: MAX_ROWS,
-          },
-        ]),
   ]
+  let pushesAt: number | null = null
+  if (pushesSince !== null) {
+    pushesAt = subs.length
+    subs.push({
+      dataContractId: forge.core,
+      documentType: DOC.packManifest,
+      bind,
+      where: [['$createdAt', '>', pushesSince]] as WhereClause[],
+      orderBy: [['repoId', pushesOuter], ['$createdAt', 'desc']] as const,
+      limit: MAX_ROWS,
+    })
+  }
+  return { subs, pushesAt, orgsAt: null }
 }
 
-/** The repo rows of a composite whose {@link repoSubs} start at sub-result `first`. */
-function reposOf(res: CompositeResult, repoDocs: readonly PlainDocument[], first: number, network: Network): { repos: DiscoveredRepo[]; pushesComplete: boolean } {
-  const stars = countsAt(res, first)
-  const issues = countsAt(res, first + 1)
-  const pushDocs = docsAt(res, first + 3)
+/** {@link repoSubs}' sub-queries, and where its pushes and its organization lookups are (null: not asked). */
+interface RepoSubs {
+  readonly subs: CompositeSub[]
+  readonly pushesAt: number | null
+  /** The `org` roster lookup ({@link addOrgLookups}); the organizations' profiles follow it, last. */
+  readonly orgsAt: number | null
+}
+
+/**
+ * Where organizations are on, the page owners' `org` rosters and, bound to those, the
+ * organizations' profiles, appended last to `layout`'s sub-queries: a card then names an
+ * organization owner with no read of its own ({@link seedListedOrgs}).
+ */
+function addOrgLookups(layout: RepoSubs, forge: ForgeIds, network: Network): RepoSubs {
+  const profiles = orgsEnabled(network) ? profileContractOf(forge) : null
+  if (forge.org === undefined || profiles === null) return layout
+  const orgsAt = layout.subs.length
+  const owners = { source: 'page' as const, sourceProperty: '$ownerId', field: '$ownerId' }
+  // Both are unique `$ownerId` indexes, at most one row per owner: the node refuses a limit on such a lookup.
+  layout.subs.push({ dataContractId: forge.org, documentType: ORG_ROSTER, bind: owners })
+  layout.subs.push({ dataContractId: profiles, documentType: DOC.profile, bind: { ...owners, source: orgsAt } })
+  return { ...layout, orgsAt }
+}
+
+/**
+ * A repo composite; refused with its organization lookups (last), it is sent once more without
+ * them, so a node that cannot answer those never costs a list its counts, names and pushes.
+ */
+async function repoComposite(sdk: EvoSDK, query: CompositeQuery, layout: RepoSubs): Promise<{ res: CompositeResult; layout: RepoSubs }> {
+  try {
+    return { res: await queryComposite(sdk, query, { plainFallback: false }), layout }
+  } catch (e) {
+    if (!isRefused(e) || layout.orgsAt === null) throw e
+    const without = { ...layout, subs: layout.subs.slice(0, layout.orgsAt), orgsAt: null }
+    return { res: await queryComposite(sdk, { ...query, subQueries: without.subs }, { plainFallback: false }), layout: without }
+  }
+}
+
+function profileContractOf(forge: ForgeIds): string | null {
+  try {
+    return contractOf(forge, DOC.profile)
+  } catch {
+    return null
+  }
+}
+
+/** The repo rows of a composite carrying {@link repoSubs}' sub-queries from sub-result 0. */
+function reposOf(res: CompositeResult, repoDocs: readonly PlainDocument[], layout: RepoSubs, network: Network): { repos: DiscoveredRepo[]; pushesComplete: boolean } {
+  const stars = countsAt(res, 0)
+  const issues = countsAt(res, 1)
+  const pushDocs = layout.pushesAt === null ? [] : docsAt(res, layout.pushesAt)
+  if (layout.orgsAt !== null && res.subs.length > layout.orgsAt + 1) {
+    // The lookups were bound to every owner on the composite's page, the rows past the cut too.
+    const owners = [...new Set(res.page.map((d) => String(d['$ownerId'] ?? '')))]
+    seedListedOrgs(network, owners, docsAt(res, layout.orgsAt), docsAt(res, layout.orgsAt + 1))
+  }
   const pushed = new Map<string, number>()
   for (const d of pushDocs) {
     const repoId = String(d['repoId'] ?? '')
@@ -212,13 +270,13 @@ function reposOf(res: CompositeResult, repoDocs: readonly PlainDocument[], first
     if (at > (pushed.get(repoId) ?? 0)) pushed.set(repoId, at)
   }
   const docs = repoDocs.map(toRepoDoc)
-  seedFromDomains(network, [...new Set(docs.map((d) => d.ownerId))], docsAt(res, first + 2))
+  seedFromDomains(network, [...new Set(docs.map((d) => d.ownerId))], docsAt(res, 2))
   // A missing id in a proven count is zero; an absent count sub-result is unknown.
   const count = (m: ReadonlyMap<string, number> | null, id: string): number | null => (m === null ? null : m.get(id) ?? 0)
   return {
     repos: docs.map((doc) => fromRepoDoc(doc, { stars: count(stars, doc.repoId), issues: count(issues, doc.repoId), pushedAt: pushed.get(doc.repoId) ?? null })),
     // A full lookup may have stopped before some repos' pushes.
-    pushesComplete: res.subs.length > first + 3 && pushDocs.length < MAX_ROWS,
+    pushesComplete: layout.pushesAt !== null && res.subs.length > layout.pushesAt && pushDocs.length < MAX_ROWS,
   }
 }
 
@@ -262,15 +320,11 @@ async function readRepoPageOnce<T extends string | number>(
   // card says "pushed" or "created" by the same rule wherever it shows (QW3-041: search and
   // profile cards said "created 17h ago" where Explore's said "pushed 16h ago"). The lookup's
   // outer order follows the page's walk ({@link pageWalk}), which the node requires.
-  const pushesSince = Date.now() - PUSH_WINDOW_MS
+  let layout = addOrgLookups(repoSubs(forge, network, 'page', Date.now() - PUSH_WINDOW_MS, pageWalk(pageWhere, order)), forge, network)
   let rows: PlainDocument[]
   let res: CompositeResult | null = null
   try {
-    res = await queryComposite(
-      sdk,
-      { dataContractId: forge.core, documentType: DOC.repo, where: pageWhere, orderBy, limit: requested, subQueries: repoSubs(forge, network, 'page', pushesSince, pageWalk(pageWhere, order)) },
-      { plainFallback: false },
-    )
+    ;({ res, layout } = await repoComposite(sdk, { dataContractId: forge.core, documentType: DOC.repo, where: pageWhere, orderBy, limit: requested, subQueries: layout.subs }, layout))
     rows = res.page
   } catch (e) {
     if (!isRefused(e)) throw e
@@ -278,7 +332,7 @@ async function readRepoPageOnce<T extends string | number>(
   }
   const cut = keysetPage<T>(rows, order.field, limit, requested, from)
   const { repos, pushesComplete } =
-    res === null ? { repos: cut.rows.map((d) => fromRepoDoc(toRepoDoc(d))), pushesComplete: true } : reposOf(res, cut.rows, 0, network)
+    res === null ? { repos: cut.rows.map((d) => fromRepoDoc(toRepoDoc(d))), pushesComplete: true } : reposOf(res, cut.rows, layout, network)
   // Hosted curation (docs/hosted-curation.md): dropped after the keyset cut, so paging is unchanged.
   const shown = dropHidden(repos)
   return { repos: shown, next: cut.next, pushesComplete, fallback: res === null, skippedTies: strict, dropped: repos.length - shown.length }
@@ -682,7 +736,8 @@ async function reposById(
   let pushesComplete = true
   let ownerStars: OwnerStarLookup | null = null
   let forkRows: PlainDocument[] | null = null
-  const subQueries = repoSubs(forge, network, 'page', Date.now() - PUSH_WINDOW_MS)
+  const base = repoSubs(forge, network, 'page', Date.now() - PUSH_WINDOW_MS)
+  const subQueries = base.subs
   let ownerStarsAt = -1
   let forksAt = -1
   if (opts.forks) {
@@ -708,8 +763,9 @@ async function reposById(
       limit: OWNER_STAR_LOOKUP_LIMIT,
     })
   }
+  const withOrgs = addOrgLookups(base, forge, network)
   try {
-    const res = await queryComposite(
+    const { res, layout } = await repoComposite(
       sdk,
       {
         dataContractId: forge.core,
@@ -719,16 +775,16 @@ async function reposById(
         // direction is refused (and this would silently fall back to the plain read).
         orderBy: [['$id', 'desc']],
         limit: ids.length,
-        subQueries,
+        subQueries: withOrgs.subs,
       },
-      { plainFallback: false },
+      withOrgs,
     )
-    ;({ repos: rows, pushesComplete } = reposOf(res, res.page, 0, network))
+    ;({ repos: rows, pushesComplete } = reposOf(res, res.page, layout, network))
     // A missing or wrong-kind sub-result is no lookup (every pair is read), not an empty one.
     const lookup = res.subs[ownerStarsAt]
-    if (opts.ownerStars && res.subs.length === subQueries.length && lookup?.kind === 'documents') ownerStars = ownerStarLookupOf(lookup.documents)
+    if (opts.ownerStars && res.subs.length === layout.subs.length && lookup?.kind === 'documents') ownerStars = ownerStarLookupOf(lookup.documents)
     const forkLookup = res.subs[forksAt]
-    if (opts.forks && res.subs.length === subQueries.length && forkLookup?.kind === 'documents') forkRows = forkLookup.documents
+    if (opts.forks && res.subs.length === layout.subs.length && forkLookup?.kind === 'documents') forkRows = forkLookup.documents
   } catch (e) {
     if (!isRefused(e)) throw e
     const plain = await queryDocumentsWithProof(sdk, { dataContractId: forge.core, documentTypeName: DOC.repo, where: [['$id', 'in', ids]], orderBy: [['$id', 'asc']], limit: ids.length })

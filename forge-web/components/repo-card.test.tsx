@@ -7,7 +7,10 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/components/org/owner-author', () => ({ OwnerAuthor: ({ ownerId }: { ownerId: string }) => <span data-owner={ownerId} /> }))
+vi.mock('@/components/author', () => ({
+  Author: ({ identityId, fallbackName }: { identityId: string; fallbackName?: string | null }) => <span data-owner={identityId} data-fallback={fallbackName ?? ''} />,
+}))
+vi.mock('@/lib/view/listed-orgs', () => ({ listedOrgName: (_n: string, id: string) => (id === 'ORG' ? 'W8 Walk Guild' : null) }))
 vi.mock('next/link', () => ({ default: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props} /> }))
 
 import type { DiscoveredRepo } from '@/lib/view'
@@ -47,8 +50,8 @@ describe('RepoCard star count', () => {
 // Wave 8: an organization owner read as its short id on Landing and Explore cards.
 describe('RepoCard owner', () => {
   const repo = { key: 'k', ownerId: 'ORG', name: 'n', slug: 'n', description: '', createdAt: 0, visibility: 'public', stars: null, issues: null, pushedAt: null } as unknown as DiscoveredRepo
-  it("names the owner as the repo header does (its organization's name when DPNS has none)", () => {
-    expect(renderToStaticMarkup(<RepoCard repo={repo} />)).toContain('data-owner="ORG"')
+  it("names an organization owner by the name its list read, with no read of its own", () => {
+    expect(renderToStaticMarkup(<RepoCard repo={repo} />)).toContain('data-owner="ORG" data-fallback="W8 Walk Guild"')
   })
   it("leaves it out on the owner's own profile", () => {
     expect(renderToStaticMarkup(<RepoCard repo={repo} showOwner={false} />)).not.toContain('data-owner')

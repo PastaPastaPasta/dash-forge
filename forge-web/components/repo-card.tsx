@@ -10,7 +10,10 @@ import { GitBranch, Lock, MessageSquare, Star } from 'lucide-react'
 import type { DiscoveredRepo } from '@/lib/view'
 import { plural, shortIdentity, timeAgo } from '@/lib/view'
 import { repoHref } from '@/hooks/use-query-param'
-import { OwnerAuthor } from '@/components/org/owner-author'
+import { Author } from '@/components/author'
+import { orgOwnerName } from '@/components/org/owner-chip'
+import { DEFAULT_NETWORK } from '@/lib/constants'
+import { listedOrgName } from '@/lib/view/listed-orgs'
 
 /** A description's identity and repo ids (a fork's "fork of <44-char id>/name") shortened, as the owner chip shows them (QW-045). */
 export function shortenIds(text: string): string {
@@ -53,7 +56,8 @@ export function RepoCard({
         <p className="mt-2 italic text-anvil-500 dark:text-anvil-400">No description</p>
       )}
       <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-3 text-[12px] text-anvil-500 dark:text-anvil-400">
-        {showOwner ? <OwnerAuthor ownerId={repo.ownerId} /> : null}
+        {/* An organization owner by the name its list read with the repos (no read per card). */}
+        {showOwner ? <Author identityId={repo.ownerId} fallbackName={orgOwnerName(listedOrgName(DEFAULT_NETWORK, repo.ownerId), repo.ownerId)} /> : null}
         {typeof repo.pushedAt === 'number' ? (
           <span title="Newest push">{showOwner ? '· ' : ''}pushed {timeAgo(repo.pushedAt)}</span>
         ) : repo.createdAt ? (
