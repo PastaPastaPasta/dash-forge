@@ -59,6 +59,7 @@ import {
   MessageSquareDashed,
 } from 'lucide-react'
 import { STATE_FILL, STATE_TEXT } from '@/lib/design/state'
+import { namedAction, stateChangeTitle, type SpendActionLabels, type TagSigner } from '@/lib/spend-toast'
 
 import type { PullThread, RepoHome, TimelineItem } from '@/lib/view'
 import type { HomeReloadOptions } from '@/hooks/use-repo'
@@ -74,7 +75,6 @@ import { setHidden } from '@/lib/repo/moderation'
 import { moderationBlocked } from '@/lib/repo/moderation-fold'
 import { isHiddenByHide } from '@/lib/view/issues-view'
 import type { HideReason } from '@/lib/rules/moderation'
-import { namedAction, type TagSigner } from '@/lib/spend-toast'
 import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge } from '@/lib/view/pull-actions'
 import {
   baseRefReaders,
@@ -2671,8 +2671,8 @@ function PullPage({
         description={confirm.description}
         cost={pendingCost}
         confirmLabel={confirm.label}
+        toast={pendingToast(pending, pull.number)}
         onConfirm={runPending}
-        {...(pending?.kind === 'define-label' ? { toast: namedAction(`Label "${pending.name}" created and added`) } : {})}
         // The public line is public text: one that repeats members-only text is not posted (H8).
         blocked={
           pending?.kind === 'review' && blockingQuestion(pending) !== null && quotesMembersText(publicLine, membersTexts, { extra: [pending.body] }) ? (
@@ -2777,6 +2777,13 @@ function ChecksRow({ summary, headOid, onOpen }: { summary: ChecksSummary | null
       ) : null}
     </div>
   )
+}
+
+/** The toast of a close, reopen, draft, ready or new label, saying which it was; other writes keep their own titles. */
+function pendingToast(pending: Pending | null, number: number): SpendActionLabels | undefined {
+  if (pending?.kind === 'state' || pending?.kind === 'draft') return namedAction(stateChangeTitle('Pull request', number, pending.to))
+  if (pending?.kind === 'define-label') return namedAction(`Label "${pending.name}" created and added`)
+  return undefined
 }
 
 /** The confirm dialog's words for each pending write. */

@@ -352,6 +352,8 @@ export interface RequestView {
   readonly collected: number
   readonly needed: number
   readonly proposer: string
+  /** One of the viewer's own member keys asked for it ("Asked by you"). */
+  readonly viewerAsked: boolean
   readonly signers: readonly string[]
   readonly decliners: readonly string[]
   readonly viewerSigned: boolean
@@ -546,6 +548,9 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     members: roster.members.map((a, i) => ({ index: i + 1, name: nameOf(roster, members, a), authPub: a })),
   }
   const memberSet = new Set(roster.members)
+  const viewerKeys = new Set([enriched.authPub, record.authPub, ...(record.boundKeys ?? [])])
+  const askedByViewer = (from: string): boolean =>
+    viewerKeys.has(from) || (record.identityId !== undefined && members.some((m) => m.ownerId === record.identityId && hex(m.authPub) === from))
   const names = new Map<string, string>()
   const repoNames = new Map<string, string | null>()
   const views: RequestView[] = []
@@ -588,6 +593,7 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
       collected,
       needed: roster.threshold,
       proposer: nameOf(roster, members, r.from),
+      viewerAsked: askedByViewer(r.from),
       signers: [...signerKeys].map((k) => nameOf(roster, members, k)),
       decliners: [...declinerKeys].map((k) => nameOf(roster, members, k)),
       viewerSigned,

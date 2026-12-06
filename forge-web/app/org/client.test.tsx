@@ -31,6 +31,7 @@ function request(id: string): RequestView {
     collected: 1,
     needed: 2,
     proposer: 'p2',
+    viewerAsked: false,
     signers: ['p2'],
     decliners: [],
     viewerSigned: false,

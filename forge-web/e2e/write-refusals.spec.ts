@@ -156,6 +156,7 @@ test('s0. create the scratch repo', async ({ browser }) => {
   const page = await signedInWithKey(browser, await limitedKey(1_000_000_000n), '/new/')
   await page.getByLabel('Repository name').fill(SCRATCH)
   // Not about members-only content: create without it (on by default where the browser holds a key).
+  await page.getByTestId('new-members-details').evaluate((d) => ((d as HTMLDetailsElement).open = true))
   await page.getByTestId('repo-members-only').uncheck()
   await page.getByRole('button', { name: 'Create repository' }).click()
   const dialog = page.getByRole('dialog')

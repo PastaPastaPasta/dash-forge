@@ -66,6 +66,7 @@ test('c1. owner creates a repo', async ({ browser }) => {
   const page = await signedIn(browser, 'OWNER', '/new/')
   await page.getByLabel('Repository name').fill(REPO)
   // Not about members-only content: create without it (on by default where the browser holds a key).
+  await page.getByTestId('new-members-details').evaluate((d) => ((d as HTMLDetailsElement).open = true))
   await page.getByTestId('repo-members-only').uncheck()
   await page.getByRole('button', { name: 'Create repository' }).click()
   await confirmWrite(page, /sign & create/i)

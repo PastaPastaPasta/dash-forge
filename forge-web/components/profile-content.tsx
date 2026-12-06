@@ -25,13 +25,14 @@ import type { DiscoveredRepo } from '@/lib/view'
 import { listReposByOwner, resolveDpnsName } from '@/lib/view'
 import { dropHidden, isHiddenIdentity } from '@/lib/view/curation'
 import { HiddenNotice } from '@/components/hidden-notice'
+import { OrgChipLink, signersText } from '@/components/org/owner-chip'
 import { DOC, contractOf, followFirsts, followRelation, identityExists, isIdentifier, readFollowCounts, resolveOwner } from '@/lib/repo'
 import { writeContractKind } from '@/lib/layout'
 import { readProfile, type Profile } from '@/lib/repo/profile'
 import type { ProfileFields } from '@/lib/rules/profile'
 import { creditsToDash, firstWriteRead, previewCreate, previewDelete } from '@/lib/sdk'
 import { priceLabel, refundLabel } from '@/lib/view/format'
-import { identityHref, linkLabel } from '@/lib/view/profile-links'
+import { declaredOrg, identityHref, linkLabel, shownProfileLinks } from '@/lib/view/profile-links'
 import { UsernameHint } from '@/components/username-hint'
 import { useDpnsLookup } from '@/hooks/use-dpns-name'
 import { cn } from '@/lib/utils'
@@ -97,7 +98,7 @@ function ProfileFacts({ fields }: { fields: ProfileFields }): JSX.Element | null
   const rows: { key: string; icon: JSX.Element; body: JSX.Element | string }[] = []
   if (fields.company) rows.push({ key: 'company', icon: <Building2 className={FACT_ICON} aria-label="Company" />, body: fields.company })
   if (fields.location) rows.push({ key: 'location', icon: <MapPin className={FACT_ICON} aria-label="Location" />, body: fields.location })
-  for (const url of fields.links ?? []) {
+  for (const url of shownProfileLinks(fields.links ?? [])) {
     rows.push({
       key: url,
       icon: <Link2 className={FACT_ICON} aria-label="Link" />,
@@ -222,6 +223,9 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
   const fields = profile?.fields ?? {}
   const heading = fields.displayName ?? data.name ?? identityId
 
+  // From the profile read anyway (its declared link), not the identity's keys: no read of its own.
+  const org = declaredOrg(fields.links ?? [])
+
   return (
     <div className="space-y-6 md:grid md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] md:gap-8 md:space-y-0">
       <aside aria-label="Profile" className="min-w-0 space-y-3" data-testid="profile-card">
@@ -239,6 +243,11 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
                 <IdentityPill identityId={identityId} name={data.name ?? (isSelf ? ownName : null) ?? undefined} className="text-prose" />
               </span>
             </h1>
+            {org !== null ? (
+              <div className="mt-1">
+                <OrgChipLink ownerId={identityId} text={`Organization · ${signersText(org.threshold, org.size)}`} />
+              </div>
+            ) : null}
           </div>
         </div>
         {isSelf ? null : <LookalikeNote subjects={[named]} />}

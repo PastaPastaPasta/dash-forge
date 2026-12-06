@@ -13,6 +13,7 @@ import { declaredLinks, editableFields, profileRequest } from '@/lib/org/actions
 import type { OrgView } from '@/lib/org/service'
 import { normalizeProfile, readProfile, sameProfile } from '@/lib/repo/profile'
 import { MAX_LINKS, profileProblems, type ProfileFields } from '@/lib/rules/profile'
+import { namedAction } from '@/lib/spend-toast'
 import { useOrgWriteGuard } from './use-org-guard'
 import { useOrgRequester } from './use-org-requester'
 
@@ -143,6 +144,7 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
         description={`This asks the members to sign the profile with these fields; its organization link and signing keys stay as they are. Once ${record.threshold} of ${record.members.length} sign, the profile shows the change.`}
         cost={cost}
         confirmLabel="Sign & ask co-signers"
+        toast={namedAction(org.solo ? `${record.label}'s profile saved` : 'Profile change sent to co-signers')}
         request
         onConfirm={async (intent) => {
           if (next === null) throw new Error('Fix the fields marked above first.')

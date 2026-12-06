@@ -12,6 +12,9 @@ import type { DocumentQuery } from '../sdk'
 import type { CompositeQuery } from '../sdk/composite'
 import { resetStarShapes } from '../repo/star-shape'
 import { cachedDpnsName, clearDpnsCache } from './dpns'
+import { contractOf } from '../repo'
+import { declaredOrgLink, orgNetworkName } from '../org/gate'
+import { clearListedOrgs, listedOrgName } from './listed-orgs'
 import type { Hidden } from './curation'
 import {
   FORK_READ_AHEAD,
@@ -103,10 +106,11 @@ interface Seen {
   ranked: Record<string, unknown>[]
 }
 
-function mockSdk(store: Record<string, Record<string, Doc[]>>, seen: Seen, opts: { noComposite?: boolean; fused?: boolean; failQuery?: string } = {}): EvoSDK {
+function mockSdk(store: Record<string, Record<string, Doc[]>>, seen: Seen, opts: { noComposite?: boolean; fused?: boolean; failQuery?: string; refuse?: (q: CompositeQuery) => boolean } = {}): EvoSDK {
   const rows = (c: string, t: string): Doc[] => store[c]?.[t] ?? []
   const composite = async (q: CompositeQuery) => {
     seen.composites.push(q)
+    if (opts.refuse?.(q)) throw new Error('unsupported error: this node does not answer that composite')
     // Drive's `page_direction`: the page path query's outer `left_to_right`. A page with a range
     // (or an `in`) walks in that field's order direction; an all-`==` page walks ascending
     // whatever its order asks; a page with no clause walks in its order's direction. A bound
@@ -280,6 +284,61 @@ describe('searchRepos (the repo.name index)', () => {
     expect(c?.subQueries[3]?.orderBy?.[0]).toEqual(['repoId', 'asc'])
     expect(cachedDpnsName(NET, OWNER_B)).toBe('burntsushi.dash')
   })
+
+  /** Run `body` with a forge-org deployment, OWNER_B an organization named "W8 Walk Guild". */
+  async function withOrgs(body: (s: ReturnType<typeof store>) => Promise<void>): Promise<void> {
+    const forge = FORGE as { org?: string; meta?: string }
+    const before = { org: forge.org, meta: forge.meta }
+    forge.org = id('OrgContract')
+    forge.meta ??= id('MetaContract')
+    try {
+      const profiles = contractOf(FORGE, 'profile')
+      const s = store()
+      s[forge.org] = { org: [{ $id: id('Roster'), $ownerId: OWNER_B, threshold: 2 }] }
+      s[profiles] = {
+        ...(s[profiles] ?? {}),
+        profile: [
+          { $id: id('PB'), $ownerId: OWNER_B, displayName: 'W8 Walk Guild', links: [declaredOrgLink(orgNetworkName(), 2, 2)] },
+          { $id: id('PA'), $ownerId: OWNER_A, displayName: 'Not an org', links: [declaredOrgLink(orgNetworkName(), 1, 1)] },
+        ],
+      }
+      await body(s)
+    } finally {
+      forge.org = before.org
+      if (before.meta === undefined) delete forge.meta
+      else forge.meta = before.meta
+      clearListedOrgs()
+    }
+  }
+
+  it('names an organization owner from the same composite: its roster, then its profile, no read per owner', () =>
+    withOrgs(async (s) => {
+      const seen = fresh()
+      await searchRepos(mockSdk(s, seen), 'jq', { network: NET })
+      expect(requests(seen)).toBe(1)
+      const subs = seen.composites[0]!.subQueries
+      expect(subs.map((q) => q.documentType)).toEqual(['star', 'issue', 'domain', 'packManifest', 'org', 'profile'])
+      expect(subs[5]?.bind).toEqual({ source: 4, sourceProperty: '$ownerId', field: '$ownerId' })
+      // Unique `$ownerId` indexes: the node refuses a limit on such a lookup.
+      expect(subs[4]?.limit).toBeUndefined()
+      expect(subs[5]?.limit).toBeUndefined()
+      expect(listedOrgName(NET, OWNER_B)).toBe('W8 Walk Guild')
+      // A profile that declares itself without a roster on Platform names nobody.
+      expect(listedOrgName(NET, OWNER_A)).toBeNull()
+    }))
+
+  it('a node that refuses the organization lookups costs one more composite, never the counts and names', () =>
+    withOrgs(async (s) => {
+      const seen = fresh()
+      const page = await searchRepos(mockSdk(s, seen, { refuse: (q) => q.subQueries.some((x) => x.documentType === 'org') }), 'rip', { network: NET })
+      expect(page.fallback).toBe(false)
+      expect(page.repos[0]).toMatchObject({ stars: 3, issues: 2 })
+      expect(seen.composites.map((c) => c.subQueries.map((x) => x.documentType))).toEqual([
+        ['star', 'issue', 'domain', 'packManifest', 'org', 'profile'],
+        ['star', 'issue', 'domain', 'packManifest'],
+      ])
+      expect(listedOrgName(NET, OWNER_B)).toBeNull()
+    }))
 
   it('pages a long result with a name keyset, one composite per page', async () => {
     const seen = fresh()

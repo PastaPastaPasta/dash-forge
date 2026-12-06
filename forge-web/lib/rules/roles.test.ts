@@ -168,6 +168,8 @@ describe('role words (DESIGN §10)', () => {
     expect(grantableRoles('public').map((r) => ROLE_LABEL[r])).toEqual(['Read', 'Triage', 'Write', 'Maintain'])
     expect(ROLE_SUMMARY.reader).toBe("Can read members-only content and comment. Can't push or approve.")
     expect(ROLE_SUMMARY.triage).toBe('Can also close, label and assign.')
+    // A protected branch (the default branch, by default) moves only by a maintainer.
+    expect(ROLE_SUMMARY.writer).toBe('Can also approve pull requests, and push and merge to unprotected branches.')
   })
 
   it("names the owner's own maintainer row Owner, and every other row by its role (the rail and Settings alike)", () => {

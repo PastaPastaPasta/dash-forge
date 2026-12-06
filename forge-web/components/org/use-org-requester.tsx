@@ -127,5 +127,7 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
         }}
       />
     )
-  return { record, dialog, submit, solo: isForgeRoom(record ?? { orgId: '', room: '-' }) && view?.roster.threshold === 1, cost: (parts) => newRequestCost(parts, needsMember) }
+  // As `submit` decides: without the key ceremony's state it posts a request instead.
+  const solo = record !== null && isForgeRoom(record) && view?.roster.threshold === 1 && ceremonyStateOf(record.orgId) !== null
+  return { record, dialog, submit, solo, cost: (parts) => newRequestCost(parts, needsMember) }
 }

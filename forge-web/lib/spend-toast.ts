@@ -63,6 +63,10 @@ const SPEND_TITLES: Readonly<Record<string, string>> = {
   'create:grant': 'Maintainer given storage access',
   'replace:grant': 'Maintainer given storage access',
   'delete:grant': 'Maintainer storage access removed',
+  // An organization's own log (forge-org): requests, signatures and key-change steps.
+  'create:orgMessage': 'Sent to the organization',
+  'create:orgMember': 'Organization membership recorded',
+  'create:orgShare': 'Organization key share saved',
   'key:register': "This browser's key registered",
   'key:renew': "This browser's key renewed",
   'key:topup': 'Key budget topped up',
@@ -75,6 +79,12 @@ const SPEND_TITLES: Readonly<Record<string, string>> = {
 
 /** A kind never named above still says what it did, by its verb. */
 const VERB_TITLES: Readonly<Record<string, string>> = { create: 'Saved', replace: 'Updated', delete: 'Deleted' }
+
+/** A close, reopen, draft or ready, named: "Issue #4 closed" rather than its `transition` write's own title. */
+export function stateChangeTitle(what: 'Issue' | 'Pull request', number: number, to: 'close' | 'reopen' | 'draft' | 'ready'): string {
+  const done = { close: 'closed', reopen: 'reopened', draft: 'marked as draft', ready: 'ready for review' }[to]
+  return `${what} #${number} ${done}`
+}
 
 /** A write kind's toast title. */
 export function spendTitle(kind: string): string {

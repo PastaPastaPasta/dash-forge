@@ -409,7 +409,7 @@ export function VisibilityRow({ home }: { home: RepoHome }): JSX.Element {
         <p className="mt-0.5 text-[12px] text-anvil-500 dark:text-anvil-400">
           {isPrivate
             ? 'Code, ref names, issues, pull requests, comments and reviews are encrypted to members. That the repo exists, its name, owner, description, members and how many issues and pull requests it has are public.'
-            : "Public items are readable by everyone. Members-only items, letters and members-only branches keep their audience. A public repo can't become private again."}
+            : "Public items are readable by everyone. Members-only items, items sent to specific people and members-only branches keep their audience. A public repo can't become private again."}
         </p>
       </div>
     </div>
