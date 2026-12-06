@@ -32,9 +32,7 @@ import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { resolveAnyRepo } from '@/lib/repo'
 import { creditsToDash, ensureSdk } from '@/lib/sdk'
 import { cn, errorMessage } from '@/lib/utils'
-import type { DiscoveredRepo } from '@/lib/view/discovery'
-import { numberTargets, parseJump, resolveWord, wordTarget, type WordMatches } from '@/lib/view/jump'
-import { Author } from '@/components/author'
+import { numberTargets, parseJump, searchHref } from '@/lib/view/jump'
 import { balanceToDash } from '@/lib/view/format'
 import { KeyFundsLine } from '@/components/funds-summary'
 import { FundsPill } from '@/components/funds-pill'
@@ -223,9 +221,9 @@ function DocumentTitle(): null {
 
 /**
  * The jump box. `#n` resolves against the repo the page shows (from its query string): issue
- * first, then PR; both existing opens a choice. `owner/name#n` does the same for that repo. A
- * bare word is looked up as a repo name and as a DPNS name: one match goes straight there,
- * several offer each (repos by owner, then the profile), none says so and offers a search.
+ * first, then PR; both existing opens a choice. `owner/name#n` does the same for that repo.
+ * `owner/name`, `@name` and an identity id go straight there; any other text opens the search
+ * results, which list the repos, profile and organizations it matches (never a guess).
  */
 function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; onDismiss?: () => void; onJump?: () => void }): JSX.Element {
   const router = useRouter()
@@ -233,17 +231,12 @@ function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; on
   const params = useSearchParams()
   const [query, setQuery] = useState('')
   const [note, setNote] = useState<ReactNode>(null)
-  // A word's choices: a list of links, kept out of the status line so it is not announced whole.
-  const [choices, setChoices] = useState<{ word: string; matches: WordMatches } | null>(null)
   const [busy, setBusy] = useState(false)
   // Only the newest lookup may act: a slow one must not navigate after the query changed, nor
   // after the header unmounted (the user went somewhere else).
   const request = useRef(0)
   useEffect(() => () => void request.current++, [])
-  const clear = (): void => {
-    setNote(null)
-    setChoices(null)
-  }
+  const clear = (): void => setNote(null)
   const here = addressFromParams(params)
   const inRepo = pathname.startsWith('/repo') && here.owner !== '' && here.name !== ''
   const id = compact ? 'jump-compact' : 'jump'
@@ -288,50 +281,12 @@ function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; on
   }
 
   const go = (href: string): void => {
+    request.current++
+    setBusy(false)
     setQuery('')
     clear()
     onJump?.()
     router.push(href)
-  }
-
-  const goWord = async (word: string): Promise<void> => {
-    const mine = ++request.current
-    const current = (): boolean => request.current === mine
-    setBusy(true)
-    clear()
-    try {
-      const sdk = await ensureSdk(DEFAULT_NETWORK)
-      const matches = await resolveWord(sdk, word, DEFAULT_NETWORK)
-      if (!current()) return
-      const target = wordTarget(matches)
-      if (target.kind === 'repo') go(discoveredRepoHref(target.repo))
-      else if (target.kind === 'profile') go(identityHref(target.identityId))
-      else if (target.kind === 'choose') {
-        const n = matches.repos.length + (matches.profile === null ? 0 : 1)
-        setNote(n === 0 ? `Could not check everything named ${word}.` : `${n} match${n === 1 ? '' : 'es'} for ${word}.`)
-        setChoices({ word, matches: target.matches })
-      } else {
-        setNote(
-          <span>
-            No repo or profile named {word}.{' '}
-            <Link
-              className="underline"
-              href={`/explore/?q=${encodeURIComponent(word)}`}
-              onClick={() => {
-                setQuery('')
-                clear()
-              }}
-            >
-              Search repos for “{word}”
-            </Link>
-          </span>,
-        )
-      }
-    } catch (e) {
-      if (current()) setNote(errorMessage(e))
-    } finally {
-      if (current()) setBusy(false)
-    }
   }
 
   const onSubmit = (e: React.FormEvent): void => {
@@ -355,15 +310,15 @@ function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; on
       case 'profile':
         go(profileHref(jump.name))
         return
-      case 'word':
-        void goWord(jump.word)
+      case 'search':
+        go(searchHref(jump.text))
     }
   }
 
   return (
     <form onSubmit={onSubmit} className="relative" role="search">
       <label htmlFor={id} className="sr-only">
-        Jump to a repo, a profile, or an issue or PR number
+        Search, or jump to a repo, a profile, or an issue or PR number
       </label>
       <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-anvil-500 dark:text-anvil-400" aria-hidden />
       <input
@@ -378,12 +333,12 @@ function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; on
           request.current++
           setBusy(false)
         }}
-        placeholder={inRepo ? 'owner/name, @name or #42' : 'repo, owner/name or @name'}
+        placeholder={inRepo ? 'Search, owner/name or #42' : 'Search or owner/name'}
         aria-describedby={note ? `${id}-note` : undefined}
         aria-busy={busy}
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return
-          if (note !== null || choices !== null) clear()
+          if (note !== null) clear()
           else {
             e.currentTarget.blur()
             onDismiss?.()
@@ -399,28 +354,16 @@ function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; on
           /
         </kbd>
       )}
-      {note || choices ? (
+      {note ? (
         <div
           className="absolute left-0 right-0 top-full z-50 mt-1 rounded-md border border-anvil-200 bg-white px-2.5 py-1.5 text-[12px] text-anvil-700 shadow-lg dark:border-anvil-750 dark:bg-anvil-900 dark:text-anvil-200"
           onKeyDown={(e) => {
             if (e.key === 'Escape') clear()
           }}
         >
-          {note ? (
-            <div id={`${id}-note`} role="status">
-              {note}
-            </div>
-          ) : null}
-          {choices ? (
-            <WordChoices
-              word={choices.word}
-              matches={choices.matches}
-              onPick={() => {
-                setQuery('')
-                clear()
-              }}
-            />
-          ) : null}
+          <div id={`${id}-note`} role="status">
+            {note}
+          </div>
         </div>
       ) : null}
     </form>
@@ -485,58 +428,6 @@ function NavDrawer({ signedIn }: { signedIn: boolean }): JSX.Element {
 
 function profileHref(name: string): string {
   return `/u/?name=${encodeURIComponent(name)}`
-}
-
-/** A found repo's page, pinned by its repo id. */
-function discoveredRepoHref(r: DiscoveredRepo): string {
-  return repoHref('/repo', { owner: r.ownerId, name: r.slug, repoId: r.key })
-}
-
-/**
- * What a bare word may be: each repo (with its owner), then the profile, then what could not
- * be checked, and a search when more owners use the name than were read.
- */
-function WordChoices({ word, matches, onPick }: { word: string; matches: WordMatches; onPick: () => void }): JSX.Element {
-  const search = `/explore/?q=${encodeURIComponent(word)}`
-  return (
-    <div data-testid="jump-choices" className="mt-1">
-      <ul className="space-y-1">
-        {matches.repos.map((r) => (
-          <li key={r.key} className="flex flex-wrap items-center gap-1">
-            <Link className="hit-area font-mono underline" href={discoveredRepoHref(r)} onClick={onPick} data-owner={r.ownerId}>
-              repo {r.slug}
-            </Link>
-            <span>by</span>
-            <Author identityId={r.ownerId} link={false} />
-          </li>
-        ))}
-        {matches.profile !== null ? (
-          <li>
-            <Link className="hit-area underline" href={identityHref(matches.profile)} onClick={onPick}>
-              profile @{word}
-            </Link>
-          </li>
-        ) : null}
-      </ul>
-      {matches.moreRepos ? (
-        <p className="mt-1">
-          More owners have a repo called {word}.{' '}
-          <Link className="underline" href={search} onClick={onPick}>
-            Search repos
-          </Link>
-        </p>
-      ) : null}
-      {matches.reposFailed ? (
-        <p className="mt-1 text-caution-700 dark:text-caution-400">
-          Couldn&apos;t check repos named {word}.{' '}
-          <Link className="underline" href={search} onClick={onPick}>
-            Search repos
-          </Link>
-        </p>
-      ) : null}
-      {matches.profileFailed ? <p className="mt-1 text-caution-700 dark:text-caution-400">Couldn&apos;t check profiles named {word}.</p> : null}
-    </div>
-  )
 }
 
 /**
