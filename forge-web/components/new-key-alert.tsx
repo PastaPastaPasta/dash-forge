@@ -25,6 +25,7 @@ import { KeyRound, ShieldAlert } from 'lucide-react'
 import { useAuth } from '@/contexts/auth-context'
 import { Button, buttonClass } from '@/components/ui/button'
 import { keyKind, type WatchedKey } from '@/lib/auth/key-watch'
+import { ADD_SYNC_KEY, syncSettingsHref } from '@/lib/settings-links'
 
 export function NewKeyAlert(): JSX.Element | null {
   const { newKeys, controller } = useAuth()
@@ -57,8 +58,8 @@ function UnexpectedKeysAlert({ keys, onSeen }: { keys: readonly WatchedKey[]; on
             <>
               {' '}
               Moved settings sync with dg?{' '}
-              <Link href="/settings/storage/" className="underline" data-testid="new-key-sync-add">
-                Add the sync key here
+              <Link href={syncSettingsHref()} className="underline" data-testid="new-key-sync-add">
+                {ADD_SYNC_KEY}
               </Link>{' '}
               with your recovery phrase: a key your move made then leaves this alert.
             </>

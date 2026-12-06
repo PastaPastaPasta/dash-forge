@@ -15,18 +15,20 @@ import { UnlockMore } from '@/components/auth/unlock-more'
 import { FaucetButton } from '@/components/faucet-links'
 import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
+import { CostPreview } from '@/components/ui/cost-preview'
 import { CopyRow } from '@/components/ui/copy-row'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { Field, Input } from '@/components/ui/input'
 import { useAuth } from '@/contexts/auth-context'
 import { useCopy } from '@/hooks/use-copy'
 import { useOrgKey } from '@/hooks/use-org-key'
-import { refreshOrgs } from '@/hooks/use-orgs'
+import { refreshOrgs, useOrgRecords } from '@/hooks/use-orgs'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { useSdk } from '@/hooks/use-sdk'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
+import { inviteCost } from '@/lib/org/cost'
 import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
 import { createOrganization, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
@@ -294,6 +296,21 @@ function CopyJoinLink({ path }: { path: string }): JSX.Element {
   )
 }
 
+/**
+ * Whether this tab's member key has a step to take in `view` (§12.3 client duties): the author's
+ * config once everyone joined, and every later step of a member who joined; once done, keeping its
+ * share while this browser's record of the organization is not the new set yet.
+ */
+export function changeNeedsMyKey(view: KeyChangeView, me: string | null, recorded: boolean): boolean {
+  if (me === null || view.stage === 'stale') return false
+  const { change } = view
+  const mine = change.body.members.indexOf(me)
+  const joined = mine >= 0 && change.hellos[mine] !== null
+  if (view.stage === 'done') return joined && !recorded
+  if (view.stage === 'joining') return change.authorIdentity === me && change.config === null && change.hellos.every((h) => h !== null)
+  return joined || change.authorIdentity === me
+}
+
 /** One pending change of signers: its steps, the link to send, and Approve for a current member it names. */
 export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: ForgeOrgRead }): JSX.Element {
   const { signer } = useAuth()
@@ -305,6 +322,9 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
   const currentSigner = signer !== null && (read.current?.config.participants ?? []).some((p) => memberIdentity(read, p.authPub) === signer.identityId)
   const needsMe = mine >= 0 && view.change.hellos[mine] === null && currentSigner
   const isAuthor = signer?.identityId === view.change.authorIdentity
+  const recorded = useOrgRecords().some((r) => r.orgId === read.orgId && r.threshold === view.threshold && r.members.length === view.size)
+  // A reloaded tab holds the signing key only: the steps wait for the organization key, so ask for it here.
+  const waitsForKey = key.state === 'no-sync' && changeNeedsMyKey(view, signer?.identityId ?? null, recorded)
   const currentIds = new Set((read.current?.config.participants ?? []).map((p) => memberIdentity(read, p.authPub)))
   const incoming = view.change.body.members.filter((id) => !currentIds.has(id))
   const approve = async (): Promise<void> => {
@@ -333,6 +353,7 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
         </p>
       ) : null}
       <StepList steps={changeSteps(view)} testId="org-change-steps" />
+      {waitsForKey ? <SyncFirst what="continue this change" /> : null}
       {needsMe ? (
         key.state === 'no-sync' ? (
           <SyncFirst what="approve this change" />
@@ -426,6 +447,7 @@ export function AddMember({ read, label, onInvited }: { read: ForgeOrgRead; labe
           ))}
         </select>
       </Field>
+      <CostPreview cost={inviteCost(size + 1, signer !== null && (read.bindings.get(signer.identityId)?.size ?? 0) === 0)} />
       <Button variant="primary" type="submit" loading={busy} disabled={who.trim() === ''} data-testid="org-invite">
         Invite
       </Button>

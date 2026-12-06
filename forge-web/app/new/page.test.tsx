@@ -18,6 +18,11 @@ vi.mock('@/components/app-shell', () => ({ AppShell: ({ children }: { children: 
 vi.mock('@/components/ui/network-badge', () => ({ isForgeDeployed: () => true, NotDeployedState: () => null }))
 vi.mock('@/components/sign-in-button', () => ({ SignInButton: () => null }))
 vi.mock('@/components/auth/unlock-more', () => ({ UnlockMore: ({ title, testId }: { title: string; testId: string }) => <div data-testid={testId}>{title}</div> }))
+vi.mock('@/components/encryption-key-panel', () => ({
+  EncryptionKeyPanel: ({ inline }: { inline: { title: string; testId: string; unlockTestId: string } }) => (
+    <div data-testid={inline.testId} data-inline-title={inline.title} data-unlock-testid={inline.unlockTestId} />
+  ),
+}))
 vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: ({ cost }: { cost: { credits: number } }) => <div data-testid="cost">{cost.credits}</div> }))
 vi.mock('@/components/confirm-dialog', () => ({
   ConfirmDialog: ({ open, description, onConfirm }: { open: boolean; description: string; onConfirm: () => Promise<void> }) =>
@@ -164,16 +169,20 @@ describe('/new: members-only content at creation', () => {
     expect(createButton().disabled).toBe(false)
   })
 
-  it('a locked tab with no encryption key stored: a private create points to Settings, not to an unlock', async () => {
+  it('a locked tab with no encryption key stored: a private create sets the key up in place, not in Settings', async () => {
     unlockScope = 'signing'
     held = null
     await render()
     act(() => q('visibility-private')!.click())
     await flush()
-    expect(q('new-private-unlock')).toBeNull()
-    expect(q('private-no-key')).not.toBeNull()
+    const setup = q('private-no-key')!
+    expect(setup.dataset.inlineTitle).toBe('Unlock to create a private repo')
+    expect(setup.dataset.unlockTestid).toBe('new-private-unlock')
+    expect(q('private-facts')!.textContent).not.toMatch(/Settings/)
+    expect(q('private-facts')!.querySelector('a[href^="/settings"]')).toBeNull()
     expect(createButton().disabled).toBe(true)
     expect(createButton().title).toMatch(/Add your encryption key/)
+    expect(createButton().title).not.toMatch(/Settings/)
   })
 
   it('a failed members-only step says why and opens the repo with the notice', async () => {

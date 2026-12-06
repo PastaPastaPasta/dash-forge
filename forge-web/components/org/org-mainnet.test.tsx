@@ -7,6 +7,11 @@ vi.mock('@/lib/constants', async (orig) => {
   const real = await orig<typeof import('@/lib/constants')>()
   return { ...real, DEFAULT_NETWORK: 'mainnet', ACTIVE_NETWORK: real.NETWORKS.mainnet }
 })
+const sites = vi.hoisted(() => ({ testnet: null as string | null }))
+vi.mock('@/lib/network-sites', async (orig) => {
+  const real = await orig<typeof import('@/lib/network-sites')>()
+  return { ...real, otherNetworkSite: () => (sites.testnet === null ? null : { key: 'testnet', url: sites.testnet, host: new URL(sites.testnet).host }) }
+})
 const auth = vi.hoisted(() => ({ identity: null as string | null }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: auth.identity, signer: null }) }))
 const sdkCalls = vi.hoisted(() => ({ count: 0 }))
@@ -52,11 +57,29 @@ it('on mainnet: no organization page, no inbox section, no polling', async () =>
     ),
   )
   await act(async () => Promise.resolve())
-  expect(host.textContent).toBe(NOT_ON_MAINNET)
+  expect(host.querySelector('h1')?.textContent).toBe('Organizations')
+  expect(host.textContent).toContain(NOT_ON_MAINNET)
+  const next = host.querySelectorAll('[data-testid="org-off-next"]')
+  expect(next).toHaveLength(1)
+  expect(next[0]?.getAttribute('href')).toMatch(/^\/explore\/?$/)
   expect(fetchSpy).not.toHaveBeenCalled()
   expect(useOrgsStore.getState().polling).toBe(false)
   act(() => root.unmount())
   vi.unstubAllGlobals()
+})
+
+it('on mainnet: the organization page sends you to testnet organizations when that site is known', () => {
+  sites.testnet = 'https://testnet-forge.dashhq.org'
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  act(() => root.render(<OrgClient />))
+  const next = host.querySelectorAll('[data-testid="org-off-next"]')
+  expect(next).toHaveLength(1)
+  expect(next[0]?.getAttribute('href')).toBe('https://testnet-forge.dashhq.org/org/')
+  expect(next[0]?.textContent).toBe('Open Organizations on testnet')
+  act(() => root.unmount())
+  sites.testnet = null
 })
 
 it('on mainnet, signed in: no forge-org contract, no organization reads or writes, and repo pages show no organization chrome', async () => {
