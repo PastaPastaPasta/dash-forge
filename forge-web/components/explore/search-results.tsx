@@ -154,8 +154,8 @@ export function SearchResults({
       <details className="text-[12px] text-anvil-500 dark:text-anvil-400">
         <summary className="w-fit cursor-pointer hover:text-anvil-700 coarse:inline-flex coarse:min-h-11 coarse:items-center dark:hover:text-anvil-200">What is searched</summary>
         <p className="mt-1 max-w-2xl">
-          Repos whose name starts with the text (the repo name index), and repos you own or write to, or recently created, whose name
-          contains it. A profile when the text is exactly its Dash name.
+          Repo names that start with the text, plus your repos and new repos that contain it. A profile whose Dash name is exactly the
+          text.
           {orgs === null ? '' : ' Organizations you belong to, remembered in this browser.'} Descriptions and code are not searched.
         </p>
       </details>
