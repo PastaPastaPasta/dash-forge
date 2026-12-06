@@ -55,16 +55,17 @@ describe('a 1-of-1 organization creating a repository', () => {
     expect(shownCredits(solo.org)).toBe(shownCredits(previewRepoCreate({ name: 'w7-anvil', visibility: 'public' }, known)) + shownCredits(previewCreate('maintainer', {}, { ...known.rest, member: true })))
   })
 
-  it("checks the member's part at the amount it shows plus the margin, not a co-signer request", () => {
+  it("checks the member's part at the amount it shows plus the margin and Drive's admission, not a co-signer request", () => {
     const solo = previewSoloRepoCreate({ name: 'w7-anvil' }, known, known)
+    const consent = previewCreate('consent', {}, { contract: false })
     const shown = shownCredits(solo.member)
     const checked = Math.ceil((shown * (100 + SOLO_CHECK_MARGIN_PERCENT)) / 100)
     expect(solo.member.credits).toBe(checked)
-    expect(solo.member.admit).toEqual({ budget: checked, balance: checked })
-    expect(shown).toBe(shownCredits(previewCreate('consent', {}, { contract: false })))
+    expect(shown).toBe(shownCredits(consent))
+    expect(solo.member.admit).toEqual({ budget: Math.max(consent.admit.budget, checked), balance: Math.max(consent.admit.balance, checked) })
     expect(solo.member.admit.balance).toBeLessThan(newRequestCost(4).admit.balance)
-    // Just above the shown part passes the precheck; the old request bound refused it.
-    const balance = BigInt(checked)
+    // Just enough for Drive to admit the part passes the precheck; the old request bound refused it.
+    const balance = BigInt(solo.member.admit.balance)
     expect(affordability(solo.member, balance)).toEqual({ ok: true })
     expect(affordability(solo.member, balance - 1n).ok).toBe(false)
     expect(affordability(newRequestCost(4), balance).ok).toBe(false)

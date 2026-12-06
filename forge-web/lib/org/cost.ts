@@ -147,11 +147,12 @@ export const SOLO_CHECK_MARGIN_PERCENT = 10
 
 /**
  * A 1-of-1 organization member's part (§12.5): shown as estimated, checked at that amount plus
- * {@link SOLO_CHECK_MARGIN_PERCENT}, and never below the part's own bound. The preview and the
- * precheck read this one value. Platform still checks the real balance.
+ * {@link SOLO_CHECK_MARGIN_PERCENT}, never below the part's own bound, and never below what Drive
+ * needs to admit it: the organization's writes land before this part, so a refusal would leave
+ * them without it. The preview and the precheck read this one value.
  */
 export function soloMemberPart(part: CostPreview): CostPreview {
   const shown = shownCredits(part)
   const checked = Math.max(part.credits, Math.ceil((shown * (100 + SOLO_CHECK_MARGIN_PERCENT)) / 100))
-  return previewCredits(checked, undefined, shown)
+  return previewCredits(checked, { budget: Math.max(part.admit.budget, checked), balance: Math.max(part.admit.balance, checked) }, shown)
 }
