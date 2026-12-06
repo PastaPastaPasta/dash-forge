@@ -24,6 +24,7 @@ import {
   mergeGate,
   mergePacksNothing,
   mergeRefProblem,
+  mergedTitle,
   nobodyElseReviews,
   policyOf,
   prLinkedIssues,
@@ -651,5 +652,18 @@ describe('mergePacksNothing: when a browser merge stores no pack (live QA wave 6
     [false, 'fast-forward', 'merge', null, false],
   ] as const)('same repo %s, check %s, method %s, rebase check %s: %s', (sameRepo, check, method, rebaseCheck, nothing) => {
     expect(mergePacksNothing({ sameRepo, check, method, rebaseCheck })).toBe(nothing)
+  })
+})
+
+describe('mergedTitle: the merge\'s one toast says everything it did', () => {
+  it.each([
+    [false, [], 'Merged #2'],
+    [true, [], 'Merged #2 and deleted the branch'],
+    [false, [5], 'Merged #2 and closed #5'],
+    [true, [5], 'Merged #2, deleted the branch and closed #5'],
+    [true, [5, 7], 'Merged #2, deleted the branch and closed #5 and #7'],
+    [false, [5, 7, 9], 'Merged #2 and closed #5, #7 and #9'],
+  ] as const)('deleted %s, closed %j: %s', (deleted, closed, title) => {
+    expect(mergedTitle(2, deleted, closed)).toBe(title)
   })
 })

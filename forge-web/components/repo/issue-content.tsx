@@ -86,6 +86,7 @@ import { TargetNotFound } from '@/components/repo/number-content'
 import { CommentOwnActions, Timeline, type CommentSlots, type CrossRefItem, type TimelineRef } from '@/components/repo/timeline'
 import { MarkdownView, type MarkdownLinks } from '@/components/markdown-view'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { namedAction } from '@/lib/spend-toast'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { CostPreview } from '@/components/ui/cost-preview'
@@ -1009,6 +1010,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
         cost={pendingCost}
         confirmLabel={confirm.label}
         onConfirm={runPending}
+        {...(pending?.kind === 'defineLabel' ? { toast: namedAction(pending.apply ? `Label "${pending.name}" created and added` : `Label "${pending.name}" created`) } : {})}
       />
     </div>
     </AuthorRolesProvider>

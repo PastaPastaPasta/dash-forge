@@ -5,12 +5,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useToasts } from '../hooks/use-toasts'
-import { currentSpendAction } from './sdk/spend-scope'
+import { useToasts, type Toast } from '../hooks/use-toasts'
+import { currentSpendAction, noteActionReport } from './sdk/spend-scope'
 import type { WriteAuth } from './sdk/write'
 import { namedAction, spendAction, spendTitle, toastSpend, type TagSigner } from './spend-toast'
-
-vi.mock('./sdk/write', () => ({ measurementsSettled: () => Promise.resolve() }))
 
 const SIGNER: WriteAuth = { identityId: 'I', network: 'devnet', getSigningKeyWif: () => 'wif' }
 
@@ -20,7 +18,21 @@ const spend = (kind: string, credits: number | null, auth: WriteAuth = SIGNER): 
   toastSpend({ kind, ...(action !== null ? { action } : {}) }, credits)
 }
 
-const shown = () => useToasts.getState().toasts.map(({ title, credits, writes, tone }) => ({ title, credits, writes, ...(tone ? { tone } : {}) }))
+/** A write whose charge is measured `ms` from now, its report tracked as `reportSpend` tracks it. */
+const measuredLater = (kind: string, credits: number, auth: WriteAuth, ms: number): void => {
+  const action = auth.spendAction ?? currentSpendAction()
+  const report = new Promise((resolve) => setTimeout(resolve, ms)).then(() => toastSpend({ kind, ...(action !== null ? { action } : {}) }, credits))
+  if (action !== null) noteActionReport(action, report)
+}
+
+type Summary = { title: string; credits: number | null | undefined; writes: number | undefined; tone?: Toast['tone'] }
+const summary = ({ title, credits, writes, tone }: Toast): Summary => ({ title, credits, writes, ...(tone ? { tone } : {}) })
+const shown = () => useToasts.getState().toasts.map(summary)
+
+/** Every toast that appeared since the test began, as it last read. */
+let seen = new Map<number, Summary>()
+let unsubscribe = (): void => undefined
+const seenToasts = () => [...seen.values()]
 
 /** Let the action's end (it waits for the last measurement) run. */
 const settle = () => vi.advanceTimersByTimeAsync(0)
@@ -28,8 +40,13 @@ const settle = () => vi.advanceTimersByTimeAsync(0)
 beforeEach(() => {
   vi.useFakeTimers()
   useToasts.setState({ toasts: [] })
+  seen = new Map()
+  unsubscribe = useToasts.subscribe((s) => {
+    for (const t of s.toasts) seen.set(t.id, summary(t))
+  })
 })
 afterEach(() => {
+  unsubscribe()
   vi.runOnlyPendingTimers()
   vi.useRealTimers()
 })
@@ -172,6 +189,80 @@ describe('an action of several writes shows one toast with their total (QW3-039)
     await settle()
     await vi.advanceTimersByTimeAsync(9000)
     expect(shown()).toEqual([])
+  })
+
+  it('a pending toast stays while its action runs, however long a step takes', async () => {
+    await spendAction(namedAction('Settings sync turned on'), async (tag) => {
+      spend('key:encryption', 27_000_000, tag(SIGNER))
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(shown()).toEqual([{ title: 'Settings sync turned on', credits: 27_000_000, writes: 1 }])
+      spend('create:state', 50_000_000, tag(SIGNER))
+    })
+    await settle()
+    expect(shown()).toEqual([{ title: 'Settings sync turned on', credits: 77_000_000, writes: 2 }])
+  })
+
+  it('settings sync turned on: four writes measured slowly are one toast with the total, not four', async () => {
+    await spendAction(namedAction('Settings sync turned on'), async (tag) => {
+      spend('key:encryption', 27_000_000, tag(SIGNER))
+      spend('create:state', 50_000_000, tag(SIGNER))
+      spend('create:state', 50_000_000, tag(SIGNER))
+      // The last slot's measurement reads the balance well past the old 12 s wait.
+      measuredLater('create:state', 50_000_000, tag(SIGNER), 30_000)
+    })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(shown()).toEqual([{ title: 'Settings sync turned on', credits: 127_000_000, writes: 3 }])
+    expect(useToasts.getState().toasts[0]!.pending).toBe(true)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(shown()).toEqual([{ title: 'Settings sync turned on', credits: 177_000_000, writes: 4 }])
+    expect(useToasts.getState().toasts[0]!.pending).toBe(false)
+  })
+
+  it('a label defined and applied: the apply measured late is not a second "Saved" toast', async () => {
+    await spendAction(
+      namedAction('Label "bug" created and added'),
+      async () => {
+        spend('create:label', 51_100_000)
+        measuredLater('create:event', 86_100_000, SIGNER, 20_000)
+      },
+      { scope: true },
+    )
+    await vi.advanceTimersByTimeAsync(20_000)
+    await vi.advanceTimersByTimeAsync(9_000)
+    expect(shown()).toEqual([])
+    expect(seenToasts()).toEqual([{ title: 'Label "bug" created and added', credits: 137_200_000, writes: 2 }])
+  })
+
+  it('a report past the wait updates the toast still showing, and never pops a second one', async () => {
+    let auth = SIGNER
+    await spendAction({ done: 'Forked' }, async (tag) => {
+      auth = tag(SIGNER)
+      spend('create:repo', 81_700_000, auth)
+    })
+    await settle()
+    spend('create:maintainer', 48_100_000, auth)
+    expect(shown()).toEqual([{ title: 'Forked', credits: 129_800_000, writes: 2 }])
+    await vi.advanceTimersByTimeAsync(9000)
+    spend('create:config', 35_500_000, auth)
+    expect(shown()).toEqual([])
+  })
+
+  it('a done title from a function says what the action turned out to do', async () => {
+    let deleted = false
+    await spendAction({ running: 'Merging #2…', done: () => (deleted ? 'Merged #2 and deleted the branch' : 'Merged #2') }, async (tag) => {
+      spend('create:packManifest', 60_300_000, tag(SIGNER))
+      spend('create:refUpdate', 62_100_000, tag(SIGNER))
+      spend('create:refUpdate', 60_300_000, tag(SIGNER))
+      deleted = true
+    })
+    await settle()
+    expect(shown()).toEqual([{ title: 'Merged #2 and deleted the branch', credits: 182_700_000, writes: 3 }])
+  })
+
+  it('a fast-forward merge of one write still reads as the merge, not "Branch updated"', async () => {
+    await spendAction({ running: 'Merging #3…', done: () => 'Merged #3' }, async (tag) => spend('create:refUpdate', 60_300_000, tag(SIGNER)))
+    await settle()
+    expect(shown()).toEqual([{ title: 'Merged #3', credits: 60_300_000, writes: 1 }])
   })
 
   it('a refused write is its own warning, never folded into its action', async () => {
