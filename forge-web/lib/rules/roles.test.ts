@@ -14,6 +14,7 @@ import {
   isRoleGated,
   memberMayWriteEvent,
   membershipTitle,
+  memberRoleLabel,
   roleLimit,
   whoCan,
   writerRoleOf,
@@ -167,6 +168,13 @@ describe('role words (DESIGN §10)', () => {
     expect(grantableRoles('public').map((r) => ROLE_LABEL[r])).toEqual(['Read', 'Triage', 'Write', 'Maintain'])
     expect(ROLE_SUMMARY.reader).toBe("Can read members-only content and comment. Can't push or approve.")
     expect(ROLE_SUMMARY.triage).toBe('Can also close, label and assign.')
+  })
+
+  it("names the owner's own maintainer row Owner, and every other row by its role (the rail and Settings alike)", () => {
+    expect(memberRoleLabel('maintainer', true)).toBe('Owner')
+    expect(memberRoleLabel('maintainer', false)).toBe('Maintain')
+    expect(memberRoleLabel('writer', true)).toBe('Write')
+    expect(memberRoleLabel('writer', false)).toBe('Write')
   })
 })
 

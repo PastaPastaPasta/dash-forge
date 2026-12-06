@@ -83,7 +83,7 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     const rail = page.getByRole('complementary', { name: 'About this repository' })
     const titles = await rail.locator(':scope > section').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
     expect(titles).toEqual(['Verification', 'Clone', 'About', 'Members', 'Latest release'])
-    await expect(rail.getByTestId('rail-members').getByText('maintainer').first()).toBeVisible({ timeout: 45_000 })
+    await expect(rail.getByTestId('rail-member-role').getByText('Owner', { exact: true })).toBeVisible({ timeout: 45_000 })
     // Read once it is in view (S-1): a skeleton until then, the release once scrolled to.
     const release = rail.getByRole('region', { name: 'Latest release' })
     await release.scrollIntoViewIfNeeded()
