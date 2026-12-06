@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+
+import { HEADROOM, shownCredits } from '../sdk/cost'
+import { inviteCost, newRequestCost, orgWritesCost } from './cost'
+
+/** Charges of real `orgMessage` writes on testnet (2026-12-06, Platform Explorer fees, credits); shown estimates stay at or up to 10% above. */
+const CHARGED = {
+  // 7X4AP1C… asking for a repository: three proposals, then its signature on each.
+  repoRequest: [59_557_720, 56_362_180, 60_860_060, 45_383_340, 45_023_080, 44_522_840],
+  // DUwbZtM… signing that request last: a signature on each part, then each part's send record.
+  completingSign: [45_193_160, 44_441_740, 44_978_920, 42_886_220, 40_872_120, 41_044_780],
+  // HsdWPyL… inviting a third member: the key change naming three members, then its hello.
+  invite3: [47_998_020, 41_926_800],
+  // HsdWPyL… asking for a key change: the identity update, roster and profile proposals with signatures.
+  keyChangeRequest: [61_045_100, 64_758_200, 58_782_520, 58_861_760, 44_675_700, 43_406_780],
+}
+
+const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0)
+
+describe('org message estimates', () => {
+  it.each([
+    ['a repository request (3 parts)', newRequestCost(3), CHARGED.repoRequest],
+    ['a key change request (3 parts)', newRequestCost(3), CHARGED.keyChangeRequest],
+    ['a signature that completes a 3-part request', orgWritesCost({ approvals: 3, broadcasts: 3 }), CHARGED.completingSign],
+    ['inviting a third member', inviteCost(3), CHARGED.invite3],
+  ])('shows %s at or a little above what testnet charged', (_, cost, charged) => {
+    const shown = shownCredits(cost)
+    expect(shown).toBeGreaterThanOrEqual(sum(charged))
+    expect(shown / sum(charged)).toBeLessThan(1.1)
+  })
+
+  it('keeps the headroomed bound and admission for the write checks', () => {
+    const cost = newRequestCost(2)
+    expect(cost.credits).toBe(2 * Math.ceil(70_000_000 * HEADROOM) + 2 * Math.ceil(45_000_000 * HEADROOM))
+    expect(cost.admit.budget).toBe(cost.credits + Math.ceil(70_000_000 * HEADROOM))
+    expect(shownCredits(cost)).toBeLessThan(cost.credits)
+  })
+
+  it("shows a member's first write (orgMember and orgShare) at its bound", () => {
+    expect(shownCredits(newRequestCost(1, true)) - shownCredits(newRequestCost(1))).toBe(Math.ceil(64_000_000 * HEADROOM) + Math.ceil(61_000_000 * HEADROOM))
+  })
+})

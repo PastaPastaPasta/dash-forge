@@ -40,7 +40,7 @@ describe('a 1-of-1 organization creating a repository', () => {
 
   it('shows the member its consent (0.000318 measured on testnet), not a co-signer request', () => {
     const solo = previewSoloRepoCreate({ name: 'w7-anvil' }, known, known)
-    expect(dash(shownCredits(newRequestCost(4)))).toBeCloseTo(0.004876, 6)
+    expect(dash(shownCredits(newRequestCost(4)))).toBeCloseTo(0.00452, 6)
     expect(dash(shownCredits(solo.member))).toBeGreaterThanOrEqual(0.000318)
     expect(dash(shownCredits(solo.member))).toBeLessThan(0.00036)
     // The member's first forge-core write also stores its contract nonce.
@@ -108,7 +108,7 @@ describe('a new pull request', () => {
 
 describe('inviting a member', () => {
   it("prices the change with its members and the inviter's hello, and the inviter's orgMember when it has none", () => {
-    expect(dash(shownCredits(inviteCost(2)))).toBeCloseTo(0.001247, 6)
+    expect(dash(shownCredits(inviteCost(2)))).toBeCloseTo(0.0009464, 6)
     expect(inviteCost(16).credits).toBeGreaterThan(inviteCost(2).credits)
     expect(inviteCost(2, true).credits - inviteCost(2).credits).toBe(Math.ceil(64_000_000 * 1.06))
   })
