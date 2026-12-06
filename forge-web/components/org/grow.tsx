@@ -28,10 +28,10 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
-import { inviteCost } from '@/lib/org/cost'
+import { changePartCost, inviteCost } from '@/lib/org/cost'
 import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
-import { createOrganization, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
+import { changePartOf, createOrganization, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, keyChangeViews, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
 import { orgPortFor } from '@/lib/org/service'
 import { ensureSdk } from '@/lib/sdk'
 import { errorMessage } from '@/lib/utils'
@@ -479,12 +479,15 @@ export function JoinCard({ read, change, label }: { read: ForgeOrgRead; change: 
   const key = useOrgKey()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const view = read.changes.find((c) => c.id === change)
-  if (!view) return <p className="text-dense text-anvil-600 dark:text-anvil-300">Reading the invitation…</p>
+  const kv = keyChangeViews(read).find((v) => v.change.id === change)
+  if (!kv) return <p className="text-dense text-anvil-600 dark:text-anvil-300">Reading the invitation…</p>
+  const view = kv.change
   const mine = signer ? view.body.members.indexOf(signer.identityId) : -1
   if (signer === null) return <p className="text-dense">Sign in to Forge with the identity this invitation names to join.</p>
   if (mine < 0) return <p className="text-dense" data-testid="org-join-not-you">This invitation names other Forge identities, not the one you are signed in with.</p>
   if (view.hellos[mine] !== null) return <></>
+  // Joining starts this member's whole part: its tab makes the keys, signs and keeps its share.
+  const cost = changePartCost(changePartOf(kv, read, signer.identityId, false))
   const join = async (): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
     if (forge === null) return
@@ -513,9 +516,12 @@ export function JoinCard({ read, change, label }: { read: ForgeOrgRead; change: 
       {key.state === 'no-sync' ? (
         <SyncFirst what="join" />
       ) : (
-        <Button variant="primary" loading={busy} onClick={() => void join()} data-testid="org-join-button">
-          Join
-        </Button>
+        <>
+          <CostPreview cost={cost} />
+          <Button variant="primary" loading={busy} onClick={() => void join()} data-testid="org-join-button">
+            Join
+          </Button>
+        </>
       )}
       {error ? (
         <p role="alert" className="text-dense text-danger-700 dark:text-danger-400" data-testid="org-join-error">

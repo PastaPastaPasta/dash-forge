@@ -32,7 +32,8 @@ vi.mock('@/components/ui/fiat-note', () => ({ FiatNote: ({ dash }: { dash: numbe
 vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
 
 const { AddMember, NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeNeedsMyKey, changeSteps, createSteps } = await import('./grow')
-const { inviteCost } = await import('@/lib/org/cost')
+const { changePartCost, inviteCost } = await import('@/lib/org/cost')
+const { changePartOf, keyChangeViews } = await import('@/lib/org/grow-service')
 const { formatDash } = await import('@/lib/view/format')
 const { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS } = await import('@/lib/org/funding')
 
@@ -59,7 +60,7 @@ const change = (hellos: (string | null)[]): ForgeChange => ({
   author: 'a'.repeat(64),
   authorIdentity: ALICE,
   createdAt: 1,
-  body: { forge: 1, change: '00000000000000b2', network: 'testnet', label: 'Acme', threshold: 2, members: [ALICE, BOB], keys: [] },
+  body: { forge: 1, change: '00000000000000b2', network: 'testnet', label: 'Acme', threshold: 2, members: [ALICE, BOB], keys: [{ slot: 'master', keyId: 4, purpose: 'AUTHENTICATION', securityLevel: 'MASTER' }] } as ForgeChange['body'],
   hellos: hellos.map((h, i) => (h === null ? null : { identity: [ALICE, BOB][i]!, authPub: h, name: h, transportPub: h, envelope: h })),
   config: null,
   cid: null,
@@ -189,6 +190,19 @@ describe('a change of signers', () => {
     auth.value = { identity: 'C'.repeat(43), signer: { identityId: 'C'.repeat(43) } }
     await act(async () => root.render(<JoinCard key="x" read={readOf(c)} change={c.id} label="Acme" />))
     expect(host.querySelector('[data-testid="org-join-not-you"]')).not.toBeNull()
+  })
+
+  it('shows what joining costs before Join is pressed: the whole part its tab then writes', async () => {
+    auth.value = { identity: BOB, signer: { identityId: BOB } }
+    const c = change(['a'.repeat(64), null])
+    const read = { ...readOf(c), bindings: new Map([[ALICE, new Set(['a'.repeat(64)])]]) }
+    await act(async () => root.render(<JoinCard read={read} change={c.id} label="Acme" />))
+    const part = changePartOf(keyChangeViews(read)[0]!, read, BOB, false)
+    expect(part).toMatchObject({ bind: true, hello: true, config: false, ceremony: true, proposals: [], approvals: [0, 1, 2], keep: true })
+    const cost = host.querySelector('[data-testid="org-join"] [data-testid="cost-preview"]')!
+    expect(cost.textContent).toContain(`~${formatDash(changePartCost(part).dash)} DASH`)
+    const text = host.querySelector('[data-testid="org-join"]')!.textContent!
+    expect(text.indexOf('~')).toBeLessThan(text.indexOf('Join', text.indexOf('~')))
   })
 
   it('a reloaded tab whose steps wait for the organization key asks to unlock in place, then the prompt goes', async () => {
