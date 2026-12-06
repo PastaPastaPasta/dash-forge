@@ -31,6 +31,26 @@
     "broadcast": {
       "type": "integer",
       "description": "Parts of the request this run put on Platform."
+    },
+    "repoId": {
+      "type": "string",
+      "description": "When the request created a repository: its id."
+    },
+    "ownerId": {
+      "type": "string",
+      "description": "With repoId: the organization that owns it."
+    },
+    "name": {
+      "type": "string",
+      "description": "With repoId: the repository's name."
+    },
+    "remoteUrl": {
+      "type": "string",
+      "description": "With repoId: its dash:// remote URL."
+    },
+    "webUrl": {
+      "type": "string",
+      "description": "With repoId: its page in the network's web app."
     }
   },
   "required": [

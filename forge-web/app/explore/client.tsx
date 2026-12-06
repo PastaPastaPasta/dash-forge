@@ -40,8 +40,12 @@ import { listReposByOwner, plural, resolveDpnsName, timeAgo, type DiscoveredRepo
 import { MIN_STARGAZERS } from '@/lib/repo/trending'
 import { curates } from '@/lib/view/curation'
 import { DOCS } from '@/lib/docs-links'
-import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchPrefix, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
+import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
 import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
+import { resolveOwner } from '@/lib/repo'
+import { orgResults, repoResults, searchTerms } from '@/lib/view/search'
+import { ORGS_ON, useOrgRecords } from '@/hooks/use-orgs'
+import { SearchResults } from '@/components/explore/search-results'
 import { trendingNote, trendingWindowStart, type TrendingWindow } from '@/lib/repo/trending'
 import { useStarShape } from '@/hooks/use-star-shape'
 import {
@@ -74,7 +78,7 @@ const STARRED_FLOOR = `A repo needs ${MIN_STARGAZERS} stars to be listed. ${UNWE
 
 export function ExploreClient(): JSX.Element {
   const { sdk, ready, network, status: sdkStatus, retry: retrySdk } = useSdk()
-  const { identity, locked } = useAuth()
+  const { identity, locked, resuming } = useAuth()
   const forge = NETWORKS[network].v2
   const on = ready && sdk !== null && forge !== null
 
@@ -139,6 +143,10 @@ export function ExploreClient(): JSX.Element {
     [me, 'stars'],
     { enabled: signedIn },
   )
+  // Search matches names inside these (no read of its own): mine, and the recent page.
+  const known = useMemo(() => [...(mine.data?.owned ?? []), ...(mine.data?.member ?? []), ...recent.repos], [mine.data, recent.repos])
+  const knownSettled = !resuming && (!signedIn || mine.settled) && (recent.settled || recent.error !== null)
+  const knownFailed = recent.error !== null || (signedIn && mine.error !== null)
   // Assigned / mentioned: no index, so scan the repos I own or belong to (the inbox's set).
   const owned = mine.data?.owned ?? []
   const memberOf = [...owned, ...(mine.data?.member ?? [])]
@@ -199,7 +207,7 @@ export function ExploreClient(): JSX.Element {
         ) : null}
 
         <Suspense fallback={null}>
-          <ExploreSearch on={on} network={network} />
+          <ExploreSearch on={on} network={network} known={known} knownSettled={knownSettled} knownFailed={knownFailed} />
         </Suspense>
 
         {hasShowcase ? (
@@ -384,16 +392,44 @@ export function ExploreClient(): JSX.Element {
   )
 }
 
-/** The repo-name search: the box writes `?q=`, and the results page through the `repo.name` index. */
-function ExploreSearch({ on, network }: { on: boolean; network: Network }): JSX.Element {
+/**
+ * The search (the box and the header's Enter write `?q=`): repos through the `repo.name` index
+ * (one composite per page) plus names containing the text among `known`, the profile the text
+ * names exactly (one DPNS read), and the organizations remembered here (no read).
+ */
+function ExploreSearch({
+  on,
+  network,
+  known,
+  knownSettled,
+  knownFailed,
+}: {
+  on: boolean
+  network: Network
+  known: readonly DiscoveredRepo[]
+  knownSettled: boolean
+  knownFailed: boolean
+}): JSX.Element {
   const { sdk } = useSdk()
   // Search lives in the URL (`?q=`), so a search can be shared and survives a reload.
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
   const q = (params.get('q') ?? '').trim()
-  const prefix = searchPrefix(q)
-  const search = useRepoPages<string>((after) => searchRepos(sdk!, q, { network, after }), `${network}:${q}`, on && prefix !== null)
+  const terms = useMemo(() => searchTerms(q), [q])
+  const { prefix, dpnsLabel, identityId } = terms
+  const search = useRepoPages<string>((after) => searchRepos(sdk!, prefix ?? '', { network, after }), `${network}:${prefix}`, on && prefix !== null)
+  const named = useAsync(() => resolveOwner(sdk!, dpnsLabel!), [network, dpnsLabel], { enabled: on && dpnsLabel !== null && identityId === null })
+  const records = useOrgRecords()
+  const orgs = useMemo(() => (ORGS_ON ? orgResults(records, terms) : null), [records, terms])
+  const repos = useMemo(() => repoResults(search.repos, known, terms.needle), [search.repos, known, terms.needle])
+  const setQuery = (text: string): void => {
+    const next = new URLSearchParams(params.toString())
+    if (text === '') next.delete('q')
+    else next.set('q', text)
+    const qs = next.toString()
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+  }
   const topic = (params.get('topic') ?? '').trim().toLowerCase()
   const topicValid = TOPIC_PATTERN.test(topic) && topic.length <= MAX_TOPIC_CHARS
   const tagged = useAsync(() => reposWithTopic(sdk!, topic, { network }), [network, topic], { enabled: on && topicValid })
@@ -433,39 +469,34 @@ function ExploreSearch({ on, network }: { on: boolean; network: Network }): JSX.
           </p>
         )
       ) : null}
-      <SearchBox
-        initial={q}
-        onSearch={(text) => {
-          const next = new URLSearchParams(params.toString())
-          if (text === '') next.delete('q')
-          else next.set('q', text)
-          const qs = next.toString()
-          router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
-        }}
-      />
+      <SearchBox initial={q} onSearch={setQuery} />
       {q !== '' ? (
-        prefix === null ? (
-          <p role="status" className="rounded-lg border border-dashed border-anvil-300 px-4 py-3 text-dense text-anvil-600 dark:border-anvil-700 dark:text-anvil-300" data-testid="explore-search-invalid">
-            Repo names use only a-z, 0-9, dot, dash and underscore, so no repo name starts with “{q}”.
-          </p>
-        ) : (
-          <Section
-            title={`Repos starting with “${prefix}”`}
-            testId="explore-search-results"
-            icon={Search}
-            state={pagesState(search)}
-            empty={`No repo name starts with “${prefix}”.`}
-            note="Matched on the repo name index, A to Z. Descriptions and code are not searched: that needs an indexer."
-          >
-            {(d) => (
-              <>
-                <FallbackNote pages={search} />
-                <PagedGrid repos={d} pages={search} what="results" />
-              </>
-            )}
-            {(d) => d.length === 0 && !search.hasMore}
-          </Section>
-        )
+        <SearchResults
+          terms={terms}
+          repos={{
+            rows: repos,
+            settled: (prefix === null || search.settled || search.error !== null) && knownSettled,
+            firstPageRead: search.settled,
+            incomplete: knownFailed,
+            loading: search.loading,
+            error: search.error,
+            hasMore: search.hasMore,
+            loadMore: search.loadMore,
+            reload: search.reload,
+          }}
+          profile={{
+            id: identityId ?? named.data ?? null,
+            settled: identityId !== null || dpnsLabel === null || named.settled,
+            error: named.error,
+            reload: named.reload,
+          }}
+          orgs={orgs}
+          onClear={() => {
+            setQuery('')
+            document.getElementById('explore-search')?.focus()
+          }}
+          repoNote={<FallbackNote pages={search} />}
+        />
       ) : null}
     </>
   )
@@ -631,14 +662,14 @@ function activeState(recent: RepoPages, ranked: readonly AsyncState<unknown>[], 
   return { data: settled ? rows : null, loading: recent.loading || ranked.some((r) => r.loading), error: recent.settled ? null : recent.error, reload: recent.reload }
 }
 
-/** The repo-name search box: submits into `?q=` (Enter or the button; empty clears it). */
+/** The search box: submits into `?q=` (Enter or the button; empty clears it). */
 function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: string) => void }): JSX.Element {
   const [text, setText] = useState(initial)
   useEffect(() => setText(initial), [initial])
   return (
     <form
       role="search"
-      aria-label="Search repos"
+      aria-label="Search"
       className="flex max-w-xl items-center gap-2"
       onSubmit={(e) => {
         e.preventDefault()
@@ -646,7 +677,7 @@ function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: st
       }}
     >
       <label htmlFor="explore-search" className="sr-only">
-        Search repositories by the start of their name
+        Search repos, profiles and organizations
       </label>
       <div className="relative flex-1">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-anvil-500 dark:text-anvil-400" aria-hidden />
@@ -655,7 +686,7 @@ function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: st
           type="search"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Search repos by the start of their name…"
+          placeholder={ORGS_ON ? 'Search repos, people and organizations…' : 'Search repos and people…'}
           autoComplete="off"
           spellCheck={false}
           className="h-9 w-full rounded-md border border-anvil-300 bg-white pl-8 pr-2 text-dense placeholder:text-anvil-500 focus-visible:border-forge-400 coarse:h-11 coarse:text-base dark:border-anvil-700 dark:bg-anvil-900 dark:placeholder:text-anvil-400"

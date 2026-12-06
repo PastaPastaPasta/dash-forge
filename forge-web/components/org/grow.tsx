@@ -31,7 +31,7 @@ import { faucetUrls, fillsAddress } from '@/lib/faucets'
 import { inviteCost } from '@/lib/org/cost'
 import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
-import { createOrganization, dgJoinCommand, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
+import { createOrganization, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
 import { orgPortFor } from '@/lib/org/service'
 import { ensureSdk } from '@/lib/sdk'
 import { errorMessage } from '@/lib/utils'
@@ -373,7 +373,9 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
           <CopyJoinLink path={joinLink(read.orgId, view.change.id, view.change.authorIdentity)} />
           <details className={NOTE} data-testid="org-join-dg">
             <summary className="cursor-pointer">Using dg?</summary>
-            <p className="mt-1">A new member who uses dg joins with:</p>
+            <p className="mt-1">A new member who uses dg turns on settings sync first, if it is off (dg keeps the organization key there):</p>
+            <CopyRow text={dgSyncOnCommand()} label="Copy the dg settings sync command" className="mt-1" />
+            <p className="mt-1">Then joins with:</p>
             <CopyRow text={dgJoinCommand(read.orgId, view.change.id)} label="Copy the dg org join command" className="mt-1" />
           </details>
         </div>

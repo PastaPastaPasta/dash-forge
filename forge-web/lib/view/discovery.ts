@@ -481,7 +481,7 @@ export async function searchRepos(
   )
 }
 
-/** Repos named exactly `name` (any owner), for the jump box: the first {@link NAMED_MAX}. */
+/** Repos named exactly `name` (any owner): the first {@link NAMED_MAX} per page. */
 export const NAMED_MAX = 20
 
 /** Pages `/github.com/<owner>/<repo>` reads of same-named repos before it says "no mirror" (ABU-04). */
@@ -490,8 +490,8 @@ export const MIRROR_NAMED_PAGES = 5
 /**
  * The repos named exactly `name`, any owner (a name is unique per owner only, so this is a
  * short page on the `name` index), and whether more owners use it. Empty for an invalid name.
- * `pages` times {@link NAMED_MAX} repos (the jump box reads one page; a mirror lookup must not
- * be hidden behind 20 look-alikes, so it reads {@link MIRROR_NAMED_PAGES}) in ONE read. One
+ * `pages` times {@link NAMED_MAX} repos (one page by default; a mirror lookup must not be
+ * hidden behind 20 look-alikes, so it reads {@link MIRROR_NAMED_PAGES}) in ONE read. One
  * composite holds at most {@link MAX_ROWS} repos: past that `more` stays true.
  */
 export async function reposNamed(sdk: EvoSDK, name: string, opts: { network?: Network; pages?: number } = {}): Promise<{ repos: DiscoveredRepo[]; more: boolean }> {

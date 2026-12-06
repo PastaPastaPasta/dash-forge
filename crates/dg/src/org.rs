@@ -346,10 +346,16 @@ fn save_all_to(path: &Path, list: &[OrgRecord]) -> Result<()> {
 
 /// The organizations connected on this computer for `ctx`'s network.
 pub fn connected(ctx: &Ctx) -> Vec<OrgRecord> {
+    records_on(&ctx.network_label(), ctx.identity_id().as_deref())
+}
+
+/// The organizations `me` sees on `network` in `orgs.json`, read without a [`Ctx`]: those
+/// connected here, and those found through `me`.
+pub fn records_on(network: &str, me: Option<&str>) -> Vec<OrgRecord> {
     let all = store_path()
         .and_then(|p| load_all_from(&p))
         .unwrap_or_default();
-    visible(all, &ctx.network_label(), ctx.identity_id().as_deref())
+    visible(all, network, me)
 }
 
 /// The records `me` sees on `network`: those connected here, and those found through `me`; one
@@ -1353,9 +1359,20 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
             &format!("Sign {}?", line(&title_of(&req))),
         )?;
     }
-    let signed = org
-        .sign(&client, &forge, &engine, &seed, &keys, &req)
-        .await?;
+    let signed = match org.sign(&client, &forge, &engine, &seed, &keys, &req).await {
+        Ok(s) => s,
+        Err(e) => {
+            // Signed, but putting it on Platform failed: `dg org finish` does that part again.
+            let all_in = org.find(&req.id).is_ok_and(|r| {
+                let (c, t) = org.progress(&r);
+                c >= t
+            });
+            if all_in && !ctx.json {
+                eprintln!("{}", finish_hint(&req.id));
+            }
+            return Err(e.into());
+        }
+    };
     let req = org.find(&req.id)?;
     let (collected, threshold) = org.progress(&req);
     let done = signed.finished.is_some_and(|f| f.done);
@@ -1366,29 +1383,42 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     } else {
         "signed"
     };
-    ctx.emit(
-        json!({
-            "status": status,
-            "org": org.record.label,
-            "id": req.id,
-            "collected": collected,
-            "threshold": threshold,
-            "broadcast": signed.finished.map_or(0, |f| f.broadcast),
-        }),
-        || {
-            if done {
-                println!(
-                    "Signed. That was the last signature: {} is on Platform.",
-                    title_of(&req)
-                );
-            } else if signed.posted == 0 {
-                println!("You already signed this request: {collected} of {threshold} collected.");
-            } else {
-                println!("Signed: {collected} of {threshold} collected.");
+    let mut value = json!({
+        "status": status,
+        "org": org.record.label,
+        "id": req.id,
+        "collected": collected,
+        "threshold": threshold,
+        "broadcast": signed.finished.map_or(0, |f| f.broadcast),
+    });
+    let made = if done {
+        report_created(ctx, &org, &req, &forge, &mut value)
+    } else {
+        Vec::new()
+    };
+    ctx.emit(value, || {
+        if done {
+            println!(
+                "Signed. That was the last signature: {} is on Platform.",
+                title_of(&req)
+            );
+            for l in &made {
+                println!("{l}");
             }
-        },
-    );
+            return;
+        }
+        if signed.posted == 0 {
+            println!("You already signed this request: {collected} of {threshold} collected.");
+        } else {
+            println!("Signed: {collected} of {threshold} collected.");
+        }
+    });
     Ok(())
+}
+
+/// When every signature is in but putting the request on Platform failed.
+fn finish_hint(id: &str) -> String {
+    format!("Every signature is in, but the request is not on Platform yet. Once the problem below is fixed, put it there: dg org finish {id}")
 }
 
 async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Result<()> {
@@ -1446,17 +1476,21 @@ async fn finish(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
         );
         return Err(err.into());
     }
-    ctx.emit(
-        json!({
-            "status": "done",
-            "org": org.record.label,
-            "id": req.id,
-            "broadcast": finished.broadcast,
-            "collected": collected,
-            "threshold": threshold,
-        }),
-        || println!("Done: {} is on Platform.", title_of(&req)),
-    );
+    let mut value = json!({
+        "status": "done",
+        "org": org.record.label,
+        "id": req.id,
+        "broadcast": finished.broadcast,
+        "collected": collected,
+        "threshold": threshold,
+    });
+    let made = report_created(ctx, &org, &req, &forge, &mut value);
+    ctx.emit(value, || {
+        println!("Done: {} is on Platform.", title_of(&req));
+        for l in &made {
+            println!("{l}");
+        }
+    });
     Ok(())
 }
 
@@ -1645,6 +1679,79 @@ fn request_url(
     ))
 }
 
+/// The repository a request creates, read from its forge-core `repo` create: `(owner id, name,
+/// repo id)`. `None` for a request that creates none.
+fn created_repo(
+    org: &Org,
+    req: &Request,
+    forge: &forge_core::network::ForgeIds,
+) -> Option<(String, String, String)> {
+    req.proposals
+        .iter()
+        .filter_map(|p| org.decoded(p))
+        .find(|w| {
+            w.contract_id == forge.core
+                && w.document_type == forge_core::resolve::DOC_REPO
+                && w.action == "create"
+        })
+        .and_then(|w| {
+            let name = w.properties.get("name")?.as_str()?.to_string();
+            Some((w.owner_id, name, w.document_id))
+        })
+}
+
+/// What a finished repository create reports, as `dg repo create` does: its id, `dash://` remote
+/// and web page (an organization's repositories are public).
+pub(crate) fn created_json(
+    network: &forge_core::network::Network,
+    owner: &str,
+    name: &str,
+    id: &str,
+) -> Value {
+    json!({
+        "repoId": id,
+        "ownerId": owner,
+        "name": name,
+        "remoteUrl": format!("dash://{owner}/{name}"),
+        "webUrl": forge_core::user_error::repo_link(
+            network,
+            owner,
+            name,
+            forge_core::rules::v2::Visibility::Public,
+        ),
+    })
+}
+
+/// The human lines of [`created_json`].
+fn created_lines(created: &Value) -> Vec<String> {
+    [("remote", "remoteUrl"), ("web", "webUrl")]
+        .into_iter()
+        .filter_map(|(label, key)| {
+            let url = created.get(key)?.as_str()?;
+            Some(format!("  {:<8}{}", format!("{label}:"), line(url)))
+        })
+        .collect()
+}
+
+/// Merge what a finished request made (see [`created_repo`]) into `value`, and return the lines
+/// that say so.
+fn report_created(
+    ctx: &Ctx,
+    org: &Org,
+    req: &Request,
+    forge: &forge_core::network::ForgeIds,
+    value: &mut Value,
+) -> Vec<String> {
+    let Some((owner, name, id)) = created_repo(org, req, forge) else {
+        return Vec::new();
+    };
+    let created = created_json(ctx.network(), &owner, &name, &id);
+    if let (Some(v), Some(c)) = (value.as_object_mut(), created.as_object()) {
+        v.extend(c.clone());
+    }
+    created_lines(&created)
+}
+
 enum Kind {
     RunnerAdd,
     RunnerRemove,
@@ -1821,6 +1928,7 @@ async fn act_alone(
         sign_and_broadcast(client, w, &share).await?;
     }
     let mut maintainer = false;
+    let mut made = Vec::new();
     if let Some(repo_id) = new_repo {
         let mut handle = None;
         for _ in 0..10 {
@@ -1843,12 +1951,20 @@ async fn act_alone(
             sign_and_broadcast(client, w, &share).await?;
         }
         maintainer = true;
+        let created = created_json(ctx.network(), handle.owner_id(), handle.name(), &repo_id);
+        made = created_lines(&created);
+        if let (Some(v), Some(c)) = (extra.as_object_mut(), created.as_object()) {
+            v.extend(c.clone());
+        }
     }
     extra["status"] = json!("done");
     extra["org"] = json!(org.record.label);
     extra["maintainer"] = json!(maintainer);
     ctx.emit(extra, || {
         println!("Done: {}.", line(&planned.title));
+        for l in &made {
+            println!("{l}");
+        }
         if maintainer {
             println!("You maintain it, so you push with your own identity.");
         }
@@ -2011,7 +2127,9 @@ pub async fn route_member_change(
     }
     let client = ctx.connect().await?;
     let repo_ref = crate::common::RepoRef::parse(repo)?;
-    let Ok(handle) = crate::common::resolve_for(&client, None, &repo_ref).await else {
+    let me = ctx.identity_id();
+    let Ok(handle) = crate::common::resolve_viewing(&client, None, me.as_deref(), &repo_ref).await
+    else {
         return Ok(None);
     };
     let Some(record) = owning_org(ctx, &client, &handle, ACCESS_REQUEST).await? else {
@@ -2148,11 +2266,72 @@ mod tests {
         );
     }
 
+    /// A finished repository create says where the repository is, as `dg repo create` does.
+    #[test]
+    fn a_created_repository_reports_its_remote_and_web_page() {
+        use forge_core::network::Network;
+        let c = created_json(&Network::Testnet, "Org1", "orgrepo", "Repo1");
+        assert_eq!(c["repoId"], "Repo1");
+        assert_eq!(c["remoteUrl"], "dash://Org1/orgrepo");
+        let web = c["webUrl"].as_str().unwrap();
+        assert!(
+            web.starts_with("https://testnet-forge.dashhq.org/"),
+            "{web}"
+        );
+        assert_eq!(
+            created_lines(&c),
+            vec![
+                "  remote: dash://Org1/orgrepo".to_string(),
+                format!("  web:    {web}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_signed_request_not_all_on_platform_says_to_finish_it() {
+        assert_eq!(
+            finish_hint("r1"),
+            "Every signature is in, but the request is not on Platform yet. Once the problem below is fixed, put it there: dg org finish r1"
+        );
+    }
+
     #[test]
     fn no_key_home_says_to_turn_on_settings_sync() {
-        let e = grow::no_key_home();
+        use crate::sync::SyncState;
+        let e = grow::no_key_home(&SyncState::Off, "testnet");
         assert_eq!(e.code, codes::USAGE);
-        assert!(e.fix[0].starts_with("turn on settings sync first: `dg storage sync add-key`"));
+        assert!(e.message.starts_with("settings sync is off"), "{e:?}");
+        assert_eq!(
+            e.fix[0],
+            "turn on settings sync, then run this command again: `dg storage sync add-key`"
+        );
+        assert!(!e.fix.join(" ").contains("24-word"), "{e:?}");
+        // Only a sync that is off is turned on with add-key.
+        let locked = grow::no_key_home(&SyncState::Locked, "testnet");
+        assert!(
+            locked.fix[0].contains("DASH_FORGE_PASSPHRASE"),
+            "{locked:?}"
+        );
+        let none = grow::no_key_home(&SyncState::Unavailable, "devnet-sakura");
+        assert!(none
+            .message
+            .starts_with("devnet-sakura has no settings sync"));
+        for e in [locked, none] {
+            assert!(!e.fix.join(" ").contains("add-key"), "{e:?}");
+            assert_eq!(e.code, codes::USAGE);
+        }
+    }
+
+    #[test]
+    fn the_invite_says_to_turn_on_sync_before_joining() {
+        assert_eq!(
+            grow::invite_lines("bob", "Org1", "c0ffee"),
+            [
+                "Send this to bob:".to_string(),
+                "  Turn on settings sync first, if it is off: dg storage sync add-key".into(),
+                "  Then join: dg org join Org1 c0ffee".into(),
+            ]
+        );
     }
 
     #[test]

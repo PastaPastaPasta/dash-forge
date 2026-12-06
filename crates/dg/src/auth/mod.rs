@@ -461,7 +461,11 @@ pub(crate) async fn identity_from_words(
                 "Platform ({}) has no identity whose master key comes from these words",
                 ctx.network_label()
             ))
-            .fix("check the words and the network (`--network`); `dg auth new` creates an identity")
+            .fix("check the words and try again: the recovery phrase of the wallet that made your identity, in order")
+            .fix(format!(
+                "words right? check the network: this looked on {} (`--network` picks another); `dg auth new` creates an identity",
+                ctx.network_label()
+            ))
         })?;
     Ok(keys.to_bridge(&found.id()))
 }

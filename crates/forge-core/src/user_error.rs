@@ -948,6 +948,21 @@ pub fn join_fix(repo: &str, who: &str, role: &str) -> String {
 
 fn from_config(msg: &str, chain: &str, ctx: &ErrorContext<'_>) -> UserError {
     let m = msg.to_ascii_lowercase();
+    // Mistyped recovery words (`normalize_mnemonic`, `derive`): the words, not the configuration.
+    if m == "those words are not a valid recovery phrase" || m == "the recovery phrase is not valid"
+    {
+        return bad_phrase(ctx);
+    }
+    if m.contains("that key is not this identity's master key") {
+        return UserError::new(
+            codes::KEY_CANNOT_SIGN,
+            ctx.headline("that is not this identity's master key"),
+        )
+        .cause("the recovery words (or identity file) given make another identity's keys")
+        .fix("check the words and try again: the recovery phrase of the identity you are signed in as")
+        .fix("or give that identity's file instead of the words")
+        .note("nothing was written");
+    }
     if m.contains("invalid repo name") {
         return UserError::new(codes::INVALID_REPO_NAME, ctx.headline("invalid repository name"))
             .cause(msg)
@@ -1000,6 +1015,18 @@ fn from_config(msg: &str, chain: &str, ctx: &ErrorContext<'_>) -> UserError {
     UserError::new(codes::INVALID_CONFIG, ctx.headline("invalid configuration"))
         .cause(msg)
         .fix("`dg doctor` checks the network, contracts, identity and storage configuration")
+}
+
+/// E201 for recovery words that are not a valid phrase: a word not on the list, or a failed
+/// checksum (the last word is a checksum of the others).
+fn bad_phrase(ctx: &ErrorContext<'_>) -> UserError {
+    UserError::new(
+        codes::USAGE,
+        ctx.headline("those words are not a valid recovery phrase"),
+    )
+    .cause("a word is misspelled, missing or out of order")
+    .fix("check the words and try again: the words your wallet showed, in the same order")
+    .note("nothing was written")
 }
 
 /// "insufficient credits: needs X DASH, balance Y DASH", each amount with its fiat note.
@@ -3887,6 +3914,49 @@ mod tests {
             &ErrorContext::default(),
         );
         assert_eq!(u.code, "E204");
+    }
+
+    /// A mistyped recovery phrase at login is E201 saying so, not E204 "invalid configuration"
+    /// pointing at `dg doctor`; a real configuration error keeps E204.
+    #[test]
+    fn a_mistyped_recovery_phrase_says_check_the_words() {
+        let login = ErrorContext {
+            goal: Some("login failed"),
+            ..ErrorContext::default()
+        };
+        for msg in [
+            "those words are not a valid recovery phrase",
+            "the recovery phrase is not valid",
+        ] {
+            let u = core_chain(CoreError::Config(msg.into()), &login);
+            assert_eq!(u.code, "E201", "{msg}");
+            assert_eq!(
+                u.message,
+                "login failed: those words are not a valid recovery phrase"
+            );
+            assert!(
+                u.fix[0].starts_with("check the words and try again"),
+                "{u:?}"
+            );
+            assert!(!u.fix.join(" ").contains("dg doctor"), "{u:?}");
+        }
+        let u = core_chain(
+            CoreError::Config("invalid devnet name \"-x\"".into()),
+            &login,
+        );
+        assert_eq!(u.code, "E204");
+        assert!(u.fix[0].contains("dg doctor"), "{u:?}");
+        let u = core_chain(
+            CoreError::Config(
+                "authentication key: that key is not this identity's master key".into(),
+            ),
+            &login,
+        );
+        assert_eq!(u.code, "E302");
+        assert!(
+            u.fix[0].starts_with("check the words and try again"),
+            "{u:?}"
+        );
     }
 
     /// QW3-068: a pasted storage secret is E501 with a fix that says how to give a reference,

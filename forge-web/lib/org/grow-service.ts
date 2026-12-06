@@ -523,6 +523,11 @@ export function dgJoinCommand(orgId: string, change: string, config: NetworkConf
   return `dg org join ${shellWord(orgId)} ${shellWord(change)} ${dgNetworkFlags(config)}`
 }
 
+/** The dg line that turns settings sync on, which `dg org join` needs first: it keeps the new organization key there. */
+export function dgSyncOnCommand(config: NetworkConfig = ACTIVE_NETWORK): string {
+  return `dg storage sync add-key ${dgNetworkFlags(config)}`
+}
+
 /**
  * Start a change (§12.3): the new set is the current members plus `add`, minus `remove`, with
  * threshold `threshold`; the author posts the change and its own hello. Returns the change id.
