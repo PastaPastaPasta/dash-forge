@@ -23,7 +23,9 @@ vi.mock('@/lib/constants', async (orig) => {
   return { ...real, ACTIVE_NETWORK: { ...real.ACTIVE_NETWORK, key: 'testnet', v2: { ...real.ACTIVE_NETWORK.v2, user: 'User111111111111111111111111111111111111111' } } }
 })
 
-import { ADD_ACTION, ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE } from './sync-key-sheet'
+import { ADD_ACTION, ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE, turnOnSyncCost } from './sync-key-sheet'
+import { KEY_REGISTER_CREDITS, previewCreate, previewCredits, shownCredits, sumPreviews } from '@/lib/sdk/cost'
+import { creditsAsDash } from '@/lib/view/format'
 import { ADD_KEY_LINE, FIRST_KEY_LINE, SyncNote } from './sync-note'
 import { syncSettingsHref } from '@/lib/settings-links'
 
@@ -107,9 +109,14 @@ describe('the sync line', () => {
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.querySelector('h2')?.textContent).toBe(TURN_ON_TITLE)
     expect(dialog.textContent).toContain(TURN_ON_WHY)
-    expect(TURN_ON_WHY).toBe('Your settings follow your identity to every device you sign in on. Your recovery phrase adds a sync key to your identity (one small fee).')
+    expect(TURN_ON_WHY).toBe('Your settings follow your identity to every device you sign in on. Your recovery phrase adds a sync key to your identity.')
     // The first line says why, not the title again.
     expect(TURN_ON_WHY).not.toContain(TURN_ON_TITLE)
+    // The fee is the standard cost preview (the key's identity update and the three slots it starts), not "one small fee".
+    const cost = turnOnSyncCost()
+    expect(cost.credits).toBe(sumPreviews([previewCredits(KEY_REGISTER_CREDITS), previewCreate('state'), previewCreate('state'), previewCreate('state')]).credits)
+    expect(shownCredits(cost)).toBeLessThan(cost.credits)
+    expect(dialog.querySelector('[data-testid="cost-preview"]')?.textContent).toContain(creditsAsDash(shownCredits(cost)))
     expect([...dialog.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t !== '')).toEqual([TURN_ON_ACTION])
     calls.first.mockImplementation(async (p: { charged: (u: () => Promise<void>) => Promise<void> }) => {
       await p.charged(async () => {})

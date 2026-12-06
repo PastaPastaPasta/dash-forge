@@ -15,12 +15,15 @@ import { useRef, useState } from 'react'
 import { PhraseWarning } from '@/components/auth/phrase-warning'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
+import { CostPreview } from '@/components/ui/cost-preview'
 import { Field, Textarea } from '@/components/ui/input'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
 import { addSyncKeyWithPhrase, moveSyncKeyWithPhrase, turnOnSyncWithPhrase } from '@/lib/auth/sync-key-move'
 import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
+import { KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, previewCreate, previewCredits, sumPreviews, type CostPreview as Cost } from '@/lib/sdk/cost'
+import { GUARDED_SLOTS } from '@/lib/user-sync/move-key'
 import { namedAction, spendAction } from '@/lib/spend-toast'
 import { keyStepOf, noteLocalSettingsChange, subscribeUserSync, userSyncStatus } from '@/lib/user-sync/session'
 import { errorMessage } from '@/lib/utils'
@@ -45,7 +48,16 @@ export const ALREADY_NEWEST = 'Your synced settings already use your newest key.
 /** The step for an identity with no sync key yet: the button, the sheet's title, and its one line. */
 export const TURN_ON_ACTION = 'Turn on sync'
 export const TURN_ON_TITLE = 'Turn on settings sync'
-export const TURN_ON_WHY = 'Your settings follow your identity to every device you sign in on. Your recovery phrase adds a sync key to your identity (one small fee).'
+export const TURN_ON_WHY = 'Your settings follow your identity to every device you sign in on. Your recovery phrase adds a sync key to your identity.'
+
+/**
+ * What turning sync on writes: the identity update adding the sync key (bounded as a first key,
+ * expected as a later one: the identity already holds this browser's), then each guarded slot
+ * started empty (`turnOnSync`).
+ */
+export function turnOnSyncCost(): Cost {
+  return sumPreviews([previewCredits(KEY_REGISTER_CREDITS, undefined, KEY_RENEW_CREDITS), ...GUARDED_SLOTS.map(() => previewCreate('state'))])
+}
 
 const BUTTON: Record<SyncKeyMode, string> = { move: 'Move to a new key', add: 'Add the key', first: TURN_ON_ACTION }
 const TITLE: Record<SyncKeyMode, string> = { move: MOVE_ACTION, add: ADD_ACTION, first: TURN_ON_TITLE }
@@ -194,6 +206,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
       ) : (
         <div className="space-y-2">
           <p className="text-dense text-anvil-600 dark:text-anvil-300">{why ?? WHY[mode]}</p>
+          {mode === 'first' ? <CostPreview cost={turnOnSyncCost()} /> : null}
           <PhraseWarning />
           <Field label="Recovery phrase (12 or 24 words)" htmlFor="sync-key-phrase">
             <Textarea id="sync-key-phrase" ref={phrase} autoFocus className="min-h-[64px] font-mono" spellCheck={false} autoComplete="off" />
