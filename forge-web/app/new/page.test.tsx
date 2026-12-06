@@ -200,6 +200,18 @@ describe('/new: members-only content at creation', () => {
     expect(label.textContent).toBe('(off: needs your encryption key)')
   })
 
+  it('shows "(on)" once a pending key check finds the key', async () => {
+    let settle: (v: typeof ops | null) => void = () => undefined
+    held = new Promise<typeof ops | null>((r) => (settle = r))
+    await render()
+    const label = (q('new-members-details') as HTMLDetailsElement).querySelector('summary span')!
+    expect(label.className).toContain('invisible')
+    await act(async () => settle(ops))
+    await flush()
+    expect(label.className).not.toContain('invisible')
+    expect(label.textContent).toBe('(on)')
+  })
+
   it('a locked tab: unticking inside the box it opened keeps it open', async () => {
     unlockScope = 'signing'
     await render()

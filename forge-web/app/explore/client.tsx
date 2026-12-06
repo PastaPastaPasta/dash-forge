@@ -662,9 +662,9 @@ function activeState(recent: RepoPages, ranked: readonly AsyncState<unknown>[], 
   return { data: settled ? rows : null, loading: recent.loading || ranked.some((r) => r.loading), error: recent.settled ? null : recent.error, reload: recent.reload }
 }
 
-/** The search box: submits into `?q=` (Enter or the button; empty clears it). */
 const SEARCH_BOX = searchBoxText(ORGS_ON)
 
+/** The search box: submits into `?q=` (Enter or the button; empty clears it). */
 function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: string) => void }): JSX.Element {
   const [text, setText] = useState(initial)
   useEffect(() => setText(initial), [initial])
