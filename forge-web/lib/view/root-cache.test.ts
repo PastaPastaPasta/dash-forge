@@ -113,7 +113,7 @@ describe('exclusions', () => {
     expect(rootCacheable(repo({ visibility: 'private' }))).toBe(false)
     expect(rootCacheable(repo({ session: {} as RepoRef['session'] }))).toBe(false)
     expect(rootCacheable(repo({ lane: {} as RepoRef['lane'] }))).toBe(false)
-    expect(rootCacheable(repo({ letters: {} as RepoRef['letters'] }))).toBe(false)
+    expect(rootCacheable(repo({ letters: {} as RepoRef['letters'] }))).toBe(true)
   })
 })
 

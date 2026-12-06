@@ -144,13 +144,18 @@ describe('the last-seen list', () => {
     expect(kept?.entries.map((e) => e.name)).toEqual(['Cargo.toml', 'NEW.md'])
   })
 
-  it("keeps nothing read through a member's lane or a letter reader", async () => {
+  it("keeps nothing read through a member's lane", async () => {
     browse.ready = true
     act(() => root.render(<RepoHomeContent home={home(NEW, { lane: {} as RepoRef['lane'] })} addr={addr} />))
     await flush()
-    act(() => root.render(<RepoHomeContent home={home(NEW, { letters: {} as RepoRef['letters'] })} addr={{ ...addr }} refParam="main" />))
-    await flush()
     expect(storage.size).toBe(0)
+  })
+
+  it('keeps the list for a signed-in reader holding a letter key', async () => {
+    browse.ready = true
+    act(() => root.render(<RepoHomeContent home={home(NEW, { letters: {} as RepoRef['letters'] })} addr={addr} />))
+    await flush()
+    expect(readRootCache(ACTIVE_NETWORK.key, addr, '')?.commit).toBe(NEW)
   })
 
   it('is not shown, and is dropped, once the repo turns out to be private', async () => {

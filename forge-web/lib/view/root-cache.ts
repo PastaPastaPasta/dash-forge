@@ -4,8 +4,8 @@
  * swaps in the fresh list when that lands).
  *
  * Only what the page displayed is kept: the commit, the root tree's entries, the README text and
- * when it was seen. Public content only: never a repo read through a private session, a members
- * lane or a letter reader ({@link rootCacheable}), nor one this build hides. Nothing here is
+ * when it was seen. Public content only: never a repo read through a private session or a members
+ * lane ({@link rootCacheable}), nor one this build hides. Nothing here is
  * secret, so it may outlive the tab (`localStorage`, read synchronously so the first paint can use
  * it). It shares that storage with sign-in and settings state, so it keeps to a small total
  * budget and clears itself when storage is full. Every storage call is best-effort: where storage
@@ -78,11 +78,12 @@ export interface RootCacheAddress {
 
 /**
  * Whether the root list read for `repo` may be kept: a public repo read as everyone reads it.
- * A private session, a members lane (members-only branches) or a letter reader means the page may
- * hold something not everyone can see, so none of it is kept.
+ * A private session or a members lane (members-only branches) means the page may hold something
+ * not everyone can see, so none of it is kept. A letter reader is kept: it opens only issues and
+ * comments written to specific people, never the file tree or README.
  */
 export function rootCacheable(repo: RepoRef): boolean {
-  return repo.visibility === 'public' && repo.session === undefined && repo.lane === undefined && repo.letters === undefined
+  return repo.visibility === 'public' && repo.session === undefined && repo.lane === undefined
 }
 
 function readIndex(store: Store): IndexRow[] {
