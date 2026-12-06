@@ -153,7 +153,10 @@ export interface ChromeTimelines {
   all(): Promise<RepoTimelines>
   /** The config timeline, complete, without reading the others on. */
   config(): Promise<readonly PlainDocument[]>
-  /** The pack list, complete, without waiting for the other timelines (a browse context's index starts on it). */
+  /**
+   * The pack list, complete, without waiting for the other timelines (a browse context's index
+   * starts on it). Starts {@link all} too.
+   */
   packs(): Promise<readonly PlainDocument[]>
   /**
    * One ref's rows of both types, complete, without reading the other refs': a type the
@@ -270,12 +273,12 @@ function chromeTimelines(sdk: EvoSDK, repo: RepoRef, known: RepoTimelines | unde
     whole: TIMELINE_TYPES.every(isWhole),
     refsWhole,
     all,
-    packs: () =>
-      isWhole(DOC.packManifest)
-        ? Promise.resolve(held(DOC.packManifest))
-        : full !== null
-          ? full.then((t) => t.packManifest)
-          : readOf(DOC.packManifest).then((r) => mergeRows(known?.packManifest ?? [], r.rows)),
+    packs: () => {
+      // The other timelines are read on too, so the store keeps them as the next read's base, but
+      // the pack list does not wait for them.
+      all().catch(() => undefined)
+      return isWhole(DOC.packManifest) ? Promise.resolve(held(DOC.packManifest)) : readOf(DOC.packManifest).then((r) => mergeRows(known?.packManifest ?? [], r.rows))
+    },
     config: () => (isWhole(DOC.config) ? Promise.resolve(held(DOC.config)) : full !== null ? full.then((t) => t.config) : serial(DOC.config).then((rows) => mergeRows(known?.config ?? [], rows))),
     ref: (refNameHashB64) => {
       const hex = base64ToHex(refNameHashB64)
