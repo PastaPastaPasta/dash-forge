@@ -153,6 +153,8 @@ export interface ChromeTimelines {
   all(): Promise<RepoTimelines>
   /** The config timeline, complete, without reading the others on. */
   config(): Promise<readonly PlainDocument[]>
+  /** The pack list, complete, without waiting for the other timelines (a browse context's index starts on it). */
+  packs(): Promise<readonly PlainDocument[]>
   /**
    * One ref's rows of both types, complete, without reading the other refs': a type the
    * composite's page held whole gives its rows, any other is read for this ref alone (one
@@ -244,13 +246,16 @@ function chromeTimelines(sdk: EvoSDK, repo: RepoRef, known: RepoTimelines | unde
       queryAllDocuments(sdk, repoSource(repo).repoQuery(type, { ...sinceWhere(known, type), orderBy: [['$createdAt', 'asc']] }), { firstPage: page }),
     )
   }
+  // Each timeline's read-on, shared by {@link all} and a reader of that timeline alone.
+  const typeReads = new Map<TimelineType, Promise<TimelineRead>>()
+  const readOf = (type: TimelineType): Promise<TimelineRead> => remembered(typeReads, type, () => readTimeline(sdk, repo, known, pageOf, serial, type))
   let full: Promise<RepoTimelines> | null = null
   const listeners: ((read: Promise<RepoTimelines>) => void)[] = []
   const refs = new Map<string, Promise<RefRows>>()
   let readAlone = 0
   const all = (): Promise<RepoTimelines> => {
     if (full === null) {
-      const read = completeTimelines(sdk, repo, known, pageOf, serial)
+      const read = completeTimelines(repo, known, serial, readOf)
       full = read
       // A failed read is not kept: the next caller reads again.
       read.catch(() => {
@@ -265,6 +270,12 @@ function chromeTimelines(sdk: EvoSDK, repo: RepoRef, known: RepoTimelines | unde
     whole: TIMELINE_TYPES.every(isWhole),
     refsWhole,
     all,
+    packs: () =>
+      isWhole(DOC.packManifest)
+        ? Promise.resolve(held(DOC.packManifest))
+        : full !== null
+          ? full.then((t) => t.packManifest)
+          : readOf(DOC.packManifest).then((r) => mergeRows(known?.packManifest ?? [], r.rows)),
     config: () => (isWhole(DOC.config) ? Promise.resolve(held(DOC.config)) : full !== null ? full.then((t) => t.config) : serial(DOC.config).then((rows) => mergeRows(known?.config ?? [], rows))),
     ref: (refNameHashB64) => {
       const hex = base64ToHex(refNameHashB64)
@@ -304,34 +315,48 @@ function remembered<K, T>(map: Map<K, Promise<T>>, key: K, read: () => Promise<T
   return fresh
 }
 
-/**
- * Finish the timelines from the composite's pages: a full page is read on to the end; each is
- * merged into what was already held.
- */
-async function completeTimelines(
+/** One timeline read on to the end; `fromRanges`: ref rows read as key ranges (see {@link completeTimelines}). */
+interface TimelineRead {
+  readonly type: TimelineType
+  readonly fromRanges: boolean
+  readonly rows: PlainDocument[]
+}
+
+/** One timeline from the composite's page: a full page is read on to the end. */
+async function readTimeline(
   sdk: EvoSDK,
   repo: RepoRef,
   known: RepoTimelines | undefined,
   pageOf: (type: TimelineType) => readonly PlainDocument[],
   serial: SerialRead,
-): Promise<RepoTimelines> {
+  type: TimelineType,
+): Promise<TimelineRead> {
   // A first read of a repo's ref updates past a page (dashpay/dash: ~700) reads the rest as key
   // ranges side by side, not page after page (QW-087). Null: read serially instead — every delta
   // read, and a node that does not honor the ranges or fails one outright.
   // The other timelines (the pack list: one row per push) read their rest as time slices side by
   // side (`readTimelineSlices`). Null again: read serially.
-  const ranged = async (type: TimelineType): Promise<PlainDocument[] | null> => {
+  const ranged = async (): Promise<PlainDocument[] | null> => {
     if (known !== undefined || pageOf(type).length < PAGE) return null
     if (!REF_TYPES.has(type)) return readTimelineSlices(sdk, repo, type, pageOf(type), Date.now()).catch(() => null)
     const rows = await readRefRowsInRanges(sdk, repo, type).catch(() => null)
     return rows === null ? null : [...pageOf(type), ...rows]
   }
-  const read = await Promise.all(
-    TIMELINE_TYPES.map(async (type) => {
-      const fromRanges = await ranged(type)
-      return { type, fromRanges: fromRanges !== null && REF_TYPES.has(type), rows: fromRanges ?? (await serial(type)) }
-    }),
-  )
+  const fromRanges = await ranged()
+  return { type, fromRanges: fromRanges !== null && REF_TYPES.has(type), rows: fromRanges ?? (await serial(type)) }
+}
+
+/**
+ * Finish the timelines from the composite's pages ({@link readTimeline} each); each is merged into
+ * what was already held.
+ */
+async function completeTimelines(
+  repo: RepoRef,
+  known: RepoTimelines | undefined,
+  serial: SerialRead,
+  readOf: (type: TimelineType) => Promise<TimelineRead>,
+): Promise<RepoTimelines> {
+  const read = await Promise.all(TIMELINE_TYPES.map(readOf))
   const rows = Object.fromEntries(read.map((r) => [r.type, r.rows])) as Record<TimelineType, PlainDocument[]>
   // Ranges that answered in order can still have lost rows, and the loss would stick: later reads
   // ask only for newer rows. So the ref rows get the `prevOid` check the full ref read runs (across
