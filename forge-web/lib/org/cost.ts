@@ -54,3 +54,64 @@ export const inviteCost = (members: number, bind = false): CostPreview =>
 
 /** A new request of `parts` writes: its proposals and the creator's own signature on each. */
 export const newRequestCost = (parts: number, member = false): CostPreview => orgWritesCost({ proposals: parts, approvals: parts, member })
+
+/**
+ * A signer change's `forge-org` messages, by payload bytes for a new set of `n` members (the
+ * grow-v1 fixture, 1 of 1 → 2 of 2 and 2 of 2 → 2 of 3, forge-contracts/fixtures/org): each is one
+ * `orgMessage` of {@link MESSAGE_BASE_CREDITS} plus its payload priced per byte.
+ */
+const CHANGE_BYTES = {
+  hello: 330,
+  config: (n: number) => 450 + 92 * n,
+  accept: 300,
+  commit: 350,
+  reveal: (n: number) => 830 + 395 * n,
+  complete: (n: number) => 815 + 36 * n,
+  /** Part 1 (the identity update), 2 (the roster) and 3 (the profile link). */
+  proposals: [1080, 1210, 955],
+  approvals: [1000, 480, 480],
+  broadcast: 300,
+} as const
+
+/** An `orgMessage` before its payload: a signature of about 480 bytes measured 43M. */
+const MESSAGE_BASE_CREDITS = 30_000_000
+
+/** The `org` slot of the synced settings, replaced with the organization's pointer once a change is done. */
+const POINTER_CREDITS = 40_000_000
+
+/** One `orgMessage` write of `bytes` of payload, with headroom. */
+export const messageCredits = (bytes: number): number => withHeadroom(MESSAGE_BASE_CREDITS + bytes * CREDITS_PER_TEXT_BYTE)
+
+/** What is left of one member's part in a signer change (see {@link changePartOf}). */
+export interface ChangePart {
+  /** Members of the new set. */
+  readonly members: number
+  /** Its `orgMember` for this organization, when it has none. */
+  readonly bind: boolean
+  readonly hello: boolean
+  /** The author's config, once everyone joined. */
+  readonly config: boolean
+  /** Its key ceremony messages (accept, commit, reveal, complete). */
+  readonly ceremony: boolean
+  /** The key change's parts it posts (the author) and signs, by kind (0 identity update, 1 roster, 2 profile), and the send records of those it may finish. */
+  readonly proposals: readonly number[]
+  readonly approvals: readonly number[]
+  readonly broadcasts: number
+  /** Its sealed share of the new keys and the pointer in its synced settings. */
+  readonly keep: boolean
+}
+
+/** What a member's tab writes for the rest of a signer change: an estimate with the usual headroom. */
+export function changePartCost(p: ChangePart): CostPreview {
+  const n = p.members
+  return preview([
+    ...(p.bind ? [withHeadroom(MEMBER_CREDITS)] : []),
+    ...(p.hello ? [messageCredits(CHANGE_BYTES.hello)] : []),
+    ...(p.config ? [messageCredits(CHANGE_BYTES.config(n))] : []),
+    ...(p.ceremony ? [CHANGE_BYTES.accept, CHANGE_BYTES.commit, CHANGE_BYTES.reveal(n), CHANGE_BYTES.complete(n)].map(messageCredits) : []),
+    ...p.proposals.map((i) => messageCredits(CHANGE_BYTES.proposals[i] ?? CHANGE_BYTES.proposals[1])),
+    ...p.approvals.map((i) => messageCredits(CHANGE_BYTES.approvals[i] ?? CHANGE_BYTES.approvals[1])),
+    ...Array.from({ length: p.broadcasts }, () => messageCredits(CHANGE_BYTES.broadcast)),
+    ...(p.keep ? [withHeadroom(SHARE_CREDITS), withHeadroom(POINTER_CREDITS)] : []),
+  ])
+}

@@ -18,6 +18,7 @@ import { asConsensusRefusal, broadcastPresigned, type WriteAuth } from '../sdk/w
 import { assertWritesAllowed } from '../sdk/write'
 import { errorMessage } from '../utils'
 import { dgNetworkFlags, shellWord } from '../view/repo-commands'
+import type { ChangePart } from './cost'
 import { signShare } from './bls'
 import { ceremonyId, keySlots, publicShareOf } from './ceremony'
 import { participantKeys, seedFromMnemonic, type MemberKeys } from './derive'
@@ -254,6 +255,38 @@ export function keyChangeViews(read: ForgeOrgRead): KeyChangeView[] {
     const stage: ChangeStage = landed ? (docsDone ? 'done' : 'finishing') : stale ? 'stale' : ceremony?.status === 'complete' ? (ready ? 'finishing' : 'signing') : change.config ? 'keys' : 'joining'
     return { change, ceremony, parts, stage, joined, size: change.body.members.length, threshold: change.body.threshold, ready: ready && parts.length >= expectedParts, landed, problems: [], expectedParts }
   })
+}
+
+/**
+ * What is left of `me`'s part in a change, for its cost (§12.3 duties): what `joinChange` and
+ * `advance` would still write from this member's tab. `recorded`: this browser's record of the
+ * organization is the new set already. An upper bound where the read can't tell: its ceremony
+ * messages count whole until the ceremony completes, and any member's tab may be the one that
+ * finishes the change.
+ */
+export function changePartOf(view: KeyChangeView, read: ForgeOrgRead, me: string, recorded: boolean): ChangePart {
+  const { change } = view
+  const members = change.body.members.length
+  const mine = change.body.members.indexOf(me)
+  const author = change.authorIdentity === me
+  const keys = read.bindings.get(me) ?? new Set<string>()
+  // Before part 1 is posted, the view's own count is a placeholder: the parts follow from the new set.
+  const count = view.parts.length > 0 ? view.expectedParts : change.body.threshold >= 2 && members >= 2 ? 3 : 2
+  const parts = Array.from({ length: count }, (_, i) => i)
+  // Each part's kind for its size: the identity update, the roster (only with one), the profile.
+  const kind = (i: number): number => (count === 2 && i === 1 ? 2 : i)
+  const signed = (i: number): boolean => Object.keys(view.parts[i]?.approvals ?? {}).some((k) => keys.has(k))
+  return {
+    members,
+    bind: keys.size === 0,
+    hello: mine >= 0 && change.hellos[mine] === null,
+    config: author && change.config === null,
+    ceremony: view.ceremony?.status !== 'complete',
+    proposals: author && !view.landed ? parts.filter((i) => i >= view.parts.length).map(kind) : [],
+    approvals: view.landed ? [] : parts.filter((i) => !signed(i)).map(kind),
+    broadcasts: view.stage === 'done' ? 0 : parts.filter((i) => view.parts[i]?.status !== 'executed').length,
+    keep: !recorded,
+  }
 }
 
 // --- Posting -------------------------------------------------------------------------------------
