@@ -8,6 +8,7 @@ import { OrgPoller } from '@/hooks/use-orgs'
 import { UserSyncDriver } from '@/hooks/use-user-sync'
 import { dapiReadAddresses, DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { installDapiFetchGate } from '@/lib/sdk/budget'
+import { evoSdkService, preloadContractIds } from '@/lib/sdk'
 import { keptNodeSet, preconnectNodes } from '@/lib/sdk/node-set'
 import { stopPrehydrationCatcher } from '@/lib/prehydration'
 import { installHashLinkHistory } from '@/lib/hash-links'
@@ -18,6 +19,11 @@ import { installSamePageLinks } from '@/hooks/use-route'
 installDapiFetchGate(dapiReadAddresses(NETWORKS[DEFAULT_NETWORK]))
 // The nodes this browser read from last time (`node-set.ts`): connect now, while the SDK downloads.
 preconnectNodes(keptNodeSet(NETWORKS[DEFAULT_NETWORK]))
+// A repo page reads Platform first thing: start the SDK (compile, quorum keys, connect) now, beside
+// the page's own code, instead of from the first component's effect after hydration.
+if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'test' && window.location.pathname.startsWith('/repo/')) {
+  evoSdkService.initialize({ network: DEFAULT_NETWORK, contractIds: preloadContractIds(DEFAULT_NETWORK), timeoutMs: 15000 }).catch(() => undefined)
+}
 
 /**
  * App-wide client providers. The theme follows the OS (`prefers-color-scheme`) until the user
