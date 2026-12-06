@@ -44,8 +44,9 @@ export function UnlockMore({
   /** Offer the recovery route; off where it is already on screen (the sign-in sheet, a dialog). */
   forgot?: boolean
 }): JSX.Element {
-  const { identity, vaults, controller, isLoading, locked, logout } = useAuth()
+  const { identity, vaults, controller, isLoading, locked, logout, unlockScope } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
+  const lockBeforeReplace = useUiStore((s) => s.lockBeforeReplace)
   // The passphrase lives only in the input's value property (an uncontrolled input): React
   // mirrors a controlled input's value into the `value` attribute, which puts it in the DOM.
   const passphraseRef = useRef<HTMLInputElement | null>(null)
@@ -139,8 +140,13 @@ export function UnlockMore({
               if (ACTIVE_NETWORK.network === 'mainnet') {
                 logout()
                 openLogin('wallet')
-              } else openLogin('import')
-            }} className="hit-area text-forge-700 underline dark:text-forge-400">
+              } else {
+                openLogin('import')
+                if (unlockScope === 'signing') lockBeforeReplace()
+              }
+            }}
+            className="hit-area text-forge-700 underline dark:text-forge-400"
+          >
             {ACTIVE_NETWORK.network === 'mainnet' ? 'Sign in again with your wallet' : 'Replace this key with your recovery phrase or identity file'}
           </button>
         </p>
