@@ -18,6 +18,8 @@
 
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
+import { requestSigners } from '@/lib/org/requests'
+import { namedAction } from '@/lib/spend-toast'
 import { listingRequest } from '@/lib/org/actions'
 import { useEffect, useState } from 'react'
 import { Archive, Globe, Info, Lock, Plus, ShieldCheck, Trash2 } from 'lucide-react'
@@ -506,14 +508,18 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
         title="Edit the repo details"
         description={
           orgOwned && org.record
-            ? `Replaces the description and topics once ${org.record.threshold} of ${org.record.members.length} members of ${org.record.label} sign. You sign first.`
+            ? org.solo
+              ? `Replaces the description and topics. ${org.record.label} makes the change now and pays the fee.`
+              : org.record.threshold <= 1
+                ? 'Replaces the description and topics once you sign.'
+                : `Replaces the description and topics once ${requestSigners(org.record)} sign. You sign first.`
             : home.repo.visibility === 'private'
             ? "Replaces the description and topics. The repo's name can't change."
             : "Replaces the description and topics. Each topic added or removed costs a little extra so Explore can count it. The repo's name and visibility can't change."
         }
         cost={pending === null ? null : orgOwned ? org.cost(orgParts(pending)) : previewRepoEdit(pending, held.data, home.repo.visibility, home.repo.forge)}
-        confirmLabel={orgOwned ? 'Sign & ask co-signers' : 'Sign & save'}
-        {...(orgOwned ? {} : { toast: { running: 'Saving the repo details…', done: 'Repository details saved' } })}
+        confirmLabel={orgOwned && !org.solo ? 'Sign & ask co-signers' : 'Sign & save'}
+        toast={orgOwned && !org.solo ? namedAction('Details change sent to co-signers') : { running: 'Saving the repo details…', done: 'Repository details saved' }}
         request={orgOwned}
         onConfirm={run}
       />

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { declaredOrgLink, orgsEnabled, parseDeclaredOrg } from './gate'
 import { parseInvite, roomOnNetwork } from './invite'
-import { MALFORMED, RECORDING_MS, cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, refusalReasons, refusedText, requestStatus, sentPending, stillRecording, waitingForViewer, type ProposalFacts } from './requests'
+import { MALFORMED, RECORDING_MS, cardState, declinedText, findRequest, groupRequests, makeNote, parseNote, refusalReasons, refusedText, requestSigners, requestStatus, sentPending, stillRecording, waitingForViewer, type ProposalFacts } from './requests'
 import type { Proposal, RoomState } from './state'
 
 const CID = 'c'.repeat(64)
@@ -219,5 +219,12 @@ describe('gating and links', () => {
     expect(parseInvite('not a group')).toBeNull()
     expect(roomOnNetwork('m_000102030405060708090a0b0c0d0e0f', 'testnet')).toBe(false)
     expect(roomOnNetwork('dsakura_000102030405060708090a0b0c0d0e0f', 'devnet-sakura')).toBe(true)
+  })
+})
+
+describe('requestSigners', () => {
+  it('names the signers a request needs, and never "1 of 1"', () => {
+    expect(requestSigners({ threshold: 2, members: [{}, {}, {}] as never, label: 'Acme' })).toBe('2 of 3 members of Acme')
+    expect(requestSigners({ threshold: 1, members: [{}] as never, label: 'Acme' })).toBe('you')
   })
 })

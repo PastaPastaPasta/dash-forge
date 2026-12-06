@@ -37,9 +37,10 @@ vi.mock('@/components/repo/repo-settings-sections', () => ({
   GeneralSettings: () => null,
   BranchSettings: () => null,
   DangerZone: () => null,
-  Section: ({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) => (
+  Section: ({ id, title, description, children }: { id?: string; title: string; description?: React.ReactNode; children: React.ReactNode }) => (
     <section id={id}>
       <h2>{title}</h2>
+      {description !== undefined ? <p>{description}</p> : null}
       {children}
     </section>
   ),
@@ -68,9 +69,9 @@ vi.mock('@/hooks/use-query-param', async (orig) => ({
   useParam: (name: string, fallback = '') => query.params[name] ?? fallback,
 }))
 // The organization that owns the repo, when the signed-in member connected it (null: a person owns it).
-const orgRecord = vi.hoisted(() => ({ value: null as { orgId: string; threshold: number; members: unknown[]; label: string } | null }))
+const orgRecord = vi.hoisted(() => ({ value: null as { orgId: string; threshold: number; members: unknown[]; label: string } | null, solo: false }))
 vi.mock('@/components/org/use-org-requester', () => ({
-  useOrgRequester: () => ({ record: orgRecord.value, dialog: null, solo: false, submit: async () => true, cost: () => ({ credits: 0, dash: 0, admit: { budget: 0, balance: 0 } }) }),
+  useOrgRequester: () => ({ record: orgRecord.value, dialog: null, solo: orgRecord.solo, submit: async () => true, cost: () => ({ credits: 0, dash: 0, admit: { budget: 0, balance: 0 } }) }),
 }))
 vi.mock('@/components/repo/webhook-settings', () => ({ WebhookSettings: () => null }))
 vi.mock('@/components/repo/private-members', () => ({ PrivateMembers: () => <div data-testid="private-members" /> }))
@@ -458,6 +459,7 @@ describe('Add a member on a repo an organization owns: an org member adding them
     viewer.id = ME
     role.value = null
     orgRecord.value = { orgId: 'owner', threshold: 2, members: [{}, {}, {}], label: 'Acme' }
+    orgRecord.solo = false
   })
 
   it('preselects Maintain for themselves and keeps Write for anyone else', async () => {
@@ -476,6 +478,20 @@ describe('Add a member on a repo an organization owns: an org member adding them
     await act(async () => add.click())
     expect(document.body.textContent).toContain('Add with Maintain access')
     expect(document.body.textContent).toContain('once 2 of 3 members of Acme sign')
+    expect(document.body.textContent).toContain('Sign & ask co-signers')
+  })
+
+  it('a 1-of-1 organization adds them at once, with no signer count', async () => {
+    orgRecord.value = { orgId: 'owner', threshold: 1, members: [{}], label: 'Acme' }
+    orgRecord.solo = true
+    await render(repoHome('public'))
+    expect(document.body.textContent).toContain('Acme makes changes here at once and pays the fee.')
+    await type(OTHER)
+    const add = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Add') as HTMLButtonElement
+    await act(async () => add.click())
+    expect(document.body.textContent).toContain('Acme makes the change now and pays the fee.')
+    expect(document.body.textContent).toContain('Sign & add')
+    expect(document.body.textContent).not.toMatch(/1 of 1|co-signers/)
   })
 
   it('keeps the role they pick over the default', async () => {
