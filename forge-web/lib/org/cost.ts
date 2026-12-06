@@ -129,7 +129,7 @@ export interface ChangePart {
 /** What a member's tab writes for the rest of a signer change: an estimate with the usual headroom. */
 export function changePartCost(p: ChangePart): CostPreview {
   const n = p.members
-  return preview([
+  const bounds = [
     ...(p.bind ? [withHeadroom(MEMBER_CREDITS)] : []),
     ...(p.hello ? [messageCredits(CHANGE_BYTES.hello)] : []),
     ...(p.config ? [messageCredits(CHANGE_BYTES.config(n))] : []),
@@ -138,5 +138,6 @@ export function changePartCost(p: ChangePart): CostPreview {
     ...p.approvals.map((i) => messageCredits(CHANGE_BYTES.approvals[i] ?? CHANGE_BYTES.approvals[1])),
     ...Array.from({ length: p.broadcasts }, () => messageCredits(CHANGE_BYTES.broadcast)),
     ...(p.keep ? [withHeadroom(SHARE_CREDITS), withHeadroom(POINTER_CREDITS)] : []),
-  ])
+  ]
+  return preview(bounds.map((bound) => ({ bound, expected: bound })))
 }
