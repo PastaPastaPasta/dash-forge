@@ -1520,11 +1520,15 @@ pub(crate) async fn existing_copies(
     };
     let (owner, name) = crate::publish::parse_dash_url(&url)
         .with_context(|| format!("remote URL {url} is not dash://<owner>/<repo>"))?;
+    let viewer = ctx.identity_id_hint();
     let read = async {
         // Reads only: no identity needed.
         let client = ctx.connect().await?;
         let handle = match &name {
-            Some(n) => forge_core::resolve::resolve_named(&client, &owner, n).await?,
+            Some(n) => {
+                forge_core::resolve::resolve_named_for(&client, &owner, viewer.as_deref(), n)
+                    .await?
+            }
             None => forge_core::resolve::resolve_id(&client, &owner).await?,
         };
         let svc = forge_core::repo::RepoService::reader(&client);
@@ -1706,10 +1710,14 @@ async fn advertised_elsewhere(ctx: &Ctx, policy: &ResolvedPolicy) -> Advertised 
     let named = name
         .as_ref()
         .map_or_else(|| owner.clone(), |n| format!("{owner}/{n}"));
+    let viewer = ctx.identity_id_hint();
     let read = async {
         let client = ctx.connect().await?;
         let handle = match &name {
-            Some(n) => forge_core::resolve::resolve_named(&client, &owner, n).await?,
+            Some(n) => {
+                forge_core::resolve::resolve_named_for(&client, &owner, viewer.as_deref(), n)
+                    .await?
+            }
             None => forge_core::resolve::resolve_id(&client, &owner).await?,
         };
         let config = forge_core::repo::RepoService::reader(&client)

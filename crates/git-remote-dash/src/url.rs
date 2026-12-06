@@ -1,8 +1,9 @@
 //! `dash://` URL parsing — two addressing forms.
 //!
-//! * `dash://<owner>/<repo>` — the human form. `owner` is a base58 Dash identity id or a
-//!   DPNS name (`alice`, `alice.dash`), resolved proof-verified at connect time
-//!   (`forge_core::resolve::resolve_owner`); a trailing `.git` on the repo name is stripped.
+//! * `dash://<owner>/<repo>` — the human form. `owner` is a base58 Dash identity id, a DPNS
+//!   name (`alice`, `alice.dash`), resolved proof-verified at connect time, or the name of an
+//!   organization dg knows on this computer (`forge_core::resolve::resolve_repo_owner`); a
+//!   trailing `.git` on the repo name is stripped.
 //!   Resolved as a forge-v2 `repo` by `(owner, name)`.
 //! * `dash://<id>` — a single segment: a forge-v2 `repo` document id (see
 //!   `forge_core::resolve::resolve_id`). This is how a pull request points at the repo
@@ -20,7 +21,7 @@ pub const SCHEME: &str = "dash";
 pub enum DashUrl {
     /// `dash://<owner>/<repo>`.
     Named {
-        /// The repository owner (a base58 identity id or a DPNS name).
+        /// The repository owner (a base58 identity id, a DPNS name or an organization's name).
         owner: String,
         /// The repository name (any trailing `.git` removed).
         repo: String,
