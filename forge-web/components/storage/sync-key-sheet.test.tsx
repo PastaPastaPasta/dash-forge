@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The sync line's key states (#751): moved (one action, "Add the new key"), a browser without the
+ * The sync line's key states (#751): moved (one action, "Add the sync key"), a browser without the
  * identity's sync key (the same action), synced ("Move sync to a new key", one sheet: why, the
  * phrase, one button, then what to do next), and no key actions anywhere else. A turn-on or an
  * added key closes its sheet once it lands: the line says the rest.
@@ -23,7 +23,7 @@ vi.mock('@/lib/constants', async (orig) => {
   return { ...real, ACTIVE_NETWORK: { ...real.ACTIVE_NETWORK, key: 'testnet', v2: { ...real.ACTIVE_NETWORK.v2, user: 'User111111111111111111111111111111111111111' } } }
 })
 
-import { ADD_ACTION, ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE } from './sync-key-sheet'
+import { ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE } from './sync-key-sheet'
 import { ADD_KEY_LINE, FIRST_KEY_LINE, SyncNote } from './sync-note'
 import { syncSettingsHref } from '@/lib/settings-links'
 
@@ -72,10 +72,10 @@ async function submit(phrase: string): Promise<void> {
 describe('the sync line', () => {
   it('moved: the one line and one action, no error styling', () => {
     show({ kind: 'moved', syncedAt: 1 })
-    expect(byTestId('sync-note')?.textContent).toBe(`${MOVED_LINE} ${ADD_ACTION}`)
+    expect(byTestId('sync-note')?.textContent).toBe(`${MOVED_LINE} ${ADD_SYNC_KEY}`)
     expect(MOVED_LINE).toBe('Your synced settings moved to a new key.')
-    expect(ADD_ACTION).toBe('Add the new key')
-    expect(buttons()).toEqual([ADD_ACTION])
+    expect(ADD_SYNC_KEY).toBe('Add the sync key')
+    expect(buttons()).toEqual([ADD_SYNC_KEY])
     expect(document.querySelector('[role="alert"]')).toBeNull()
     expect(byTestId('sync-note')?.className).not.toMatch(/danger|caution/)
   })
@@ -174,7 +174,7 @@ describe('the sync line', () => {
     show({ kind: 'behind', syncedAt: 1 })
     expect(BEHIND_LINE).toBe("Moving sync to a new key isn't finished.")
     expect(byTestId('sync-note')?.textContent).toBe(`${BEHIND_LINE} ${FINISH_ACTION}`)
-    expect(buttons().filter((b) => b === MOVE_ACTION || b === ADD_ACTION)).toEqual([])
+    expect(buttons().filter((b) => b === MOVE_ACTION || b === ADD_SYNC_KEY)).toEqual([])
     // The sheet that failed stays open with its error across the change of line.
     expect(document.querySelector('[role="alert"]')?.textContent).toBe('the synced storage settings did not read back as written')
     act(() => root.unmount())
@@ -232,7 +232,7 @@ describe('the sheet', () => {
     show({ kind: 'moved', syncedAt: 1 })
     click(byTestId('sync-add-key'))
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.querySelector('h2')?.textContent).toBe(ADD_ACTION)
+    expect(dialog.querySelector('h2')?.textContent).toBe(ADD_SYNC_KEY)
     expect(dialog.textContent).toContain(ADD_WHY)
     expect(byTestId('phrase-warning')).not.toBeNull()
     expect([...dialog.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t !== '')).toEqual(['Add the key'])
@@ -368,6 +368,22 @@ describe('arriving from an organization page (#sync, ?next=)', () => {
     act(() => window.dispatchEvent(new HashChangeEvent('hashchange')))
     expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(true)
     expect(seen).toHaveBeenCalledTimes(2)
+  })
+
+  it('the key alarm’s link to #sync, clicked on the storage page itself, opens the note with its Add the sync key', () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    window.history.pushState(null, '', '/settings/storage/')
+    show({ kind: 'local', syncedAt: null, addKey: true })
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(false)
+    const link = document.createElement('a')
+    link.href = syncSettingsHref()
+    // A router link changes the URL by pushState, with no hashchange.
+    link.addEventListener('click', (e) => e.preventDefault())
+    document.body.appendChild(link)
+    act(() => link.click())
+    link.remove()
+    expect((byTestId('sync-note') as HTMLDetailsElement).open).toBe(true)
+    expect(buttons()).toEqual([ADD_SYNC_KEY])
   })
 
   it('once sync is on, the one next step goes back to the invitation', () => {
