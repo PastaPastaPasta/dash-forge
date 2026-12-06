@@ -2,8 +2,8 @@
 
 /**
  * The recovery-phrase sheet for settings sync's key (#751): "Move sync to a new key" (the owner
- * leaves a key a site they approved may have kept) and "Add the new key" (this browser takes the
- * key sync moved to), and "Turn on sync" (an identity with no sync key registers its first, made
+ * leaves a key a site they approved may have kept) and "Add the sync key" (this browser takes the
+ * key sync moved to, or the identity's key it lacks), and "Turn on sync" (an identity with no sync key registers its first, made
  * from the phrase). One line of why, the phrase, one button; the phrase is dropped after use.
  * A turn-on or an added key closes the sheet once it lands: the sync note shows it syncing, then
  * synced, and its next step (back to the page that sent here). A move ends on what is left to do.
@@ -23,6 +23,7 @@ import { addSyncKeyWithPhrase, moveSyncKeyWithPhrase, turnOnSyncWithPhrase } fro
 import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, previewCreate, previewCredits, sumPreviews, type CostPreview as Cost } from '@/lib/sdk/cost'
+import { ADD_SYNC_KEY } from '@/lib/settings-links'
 import { GUARDED_SLOTS } from '@/lib/user-sync/move-key'
 import { namedAction, spendAction } from '@/lib/spend-toast'
 import { keyStepOf, noteLocalSettingsChange, subscribeUserSync, userSyncStatus } from '@/lib/user-sync/session'
@@ -31,9 +32,7 @@ import { errorMessage } from '@/lib/utils'
 export type SyncKeyMode = 'move' | 'add' | 'first'
 
 export const MOVE_ACTION = 'Move sync to a new key'
-export const ADD_ACTION = 'Add the new key'
-/** The same action where nothing moved: this browser lacks the identity's sync key. */
-export const ADD_SYNC_KEY = 'Add the sync key'
+export { ADD_SYNC_KEY }
 export const MOVED_LINE = 'Your synced settings moved to a new key.'
 export const BEHIND_LINE = "Moving sync to a new key isn't finished."
 export const FINISH_ACTION = 'Finish the move'
@@ -42,7 +41,7 @@ export const MOVE_WHY = 'If a site or device you no longer trust may have your s
 export const ADD_WHY = 'Your settings sync with a key made from your recovery phrase. Enter it once to add that key to this browser.'
 export const MOVED_DONE = 'Done. Your settings sync with a new key.'
 export const ROTATE_NOW = 'Rotate your storage credentials now: the old key saw them. Update each profile here and the change syncs under the new key.'
-export const OTHER_DEVICES = 'Your other devices need the new key once: Settings → Storage → Add the new key, with your recovery phrase.'
+export const OTHER_DEVICES = 'Your other devices need the new key once: Settings → Sync → Add the sync key, with your recovery phrase.'
 export const WALLET_NOTE = 'Wallet sign-ins no longer carry the sync key.'
 export const ALREADY_NEWEST = 'Your synced settings already use your newest key.'
 /** The step for an identity with no sync key yet: the button, the sheet's title, and its one line. */
@@ -60,7 +59,7 @@ export function turnOnSyncCost(): Cost {
 }
 
 const BUTTON: Record<SyncKeyMode, string> = { move: 'Move to a new key', add: 'Add the key', first: TURN_ON_ACTION }
-const TITLE: Record<SyncKeyMode, string> = { move: MOVE_ACTION, add: ADD_ACTION, first: TURN_ON_TITLE }
+const TITLE: Record<SyncKeyMode, string> = { move: MOVE_ACTION, add: ADD_SYNC_KEY, first: TURN_ON_TITLE }
 const WHY: Record<SyncKeyMode, string> = { move: MOVE_WHY, add: ADD_WHY, first: TURN_ON_WHY }
 
 /** How long a turn-on or an added key waits for this tab's sync to take the key before the sheet closes anyway. */

@@ -9,6 +9,7 @@ use anyhow::Result;
 use forge_core::user_error::{codes, UserError};
 use serde_json::json;
 
+use forge_core::network::Network;
 use forge_core::platform::{IdentityKeyInfo, LoadedIdentity, PlatformClient, WriteEngine};
 use forge_core::storage::policy::{run_git_config, GitConfigRun};
 use forge_core::storage::{StoragePolicy, StorageProfiles};
@@ -690,7 +691,7 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
             "storedAt": stored.describe(),
         }),
         || {
-            for line in moved_lines(key.key_id, &moved, wallet_here) {
+            for line in moved_lines(ctx.network(), key.key_id, &moved, wallet_here) {
                 println!("{line}");
             }
         },
@@ -698,18 +699,33 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
     Ok(())
 }
 
+/// Where a browser adds the sync key: the network's Settings → Sync (the storage page's sync
+/// note), or, on a devnet, which has no web app of its own, that place by name.
+fn sync_settings_place(network: &Network) -> String {
+    match network {
+        Network::Devnet { .. } => "Settings → Sync".into(),
+        _ => format!("{}/settings/storage/#sync", network.web_origin()),
+    }
+}
+
 /// What a finished move prints: each line only where it applies (credentials the old key could
 /// read; a wallet key left, on a computer that signs in with a wallet).
-fn moved_lines(key_id: u32, moved: &user_sync::rotate::Moved, wallet_here: bool) -> Vec<String> {
+fn moved_lines(
+    network: &Network,
+    key_id: u32,
+    moved: &user_sync::rotate::Moved,
+    wallet_here: bool,
+) -> Vec<String> {
     let mut lines = vec![format!(
         "✓ Your synced settings moved to a new key (key #{key_id})."
     )];
     if moved.credentials {
         lines.push(format!("  Rotate your storage credentials now: the old key could read them. The new ones sync under the new key ({ROTATE_GUIDE})."));
     }
-    lines.push(
-        "  Your other devices need the new key once: run `dg storage sync add-key` on other computers; in a browser, open Settings → Sync.".into(),
-    );
+    lines.push(format!(
+        "  Your other devices need the new key once: run `dg storage sync add-key` on other computers; in a browser, open {} and press Add the sync key.",
+        sync_settings_place(network)
+    ));
     if moved.wallet_key_left && wallet_here {
         lines.push("  Wallet sign-ins no longer carry the sync key.".into());
     }
@@ -847,6 +863,7 @@ mod tests {
         };
         let wallet = |l: &[String]| l.iter().any(|l| l.contains("Wallet sign-ins"));
         let phrase_only = moved_lines(
+            &Network::Testnet,
             4,
             &Moved {
                 wallet_key_left: true,
@@ -861,11 +878,12 @@ mod tests {
             wallet_key_left: true,
             ..Moved::default()
         };
-        let lines = moved_lines(4, &all, true);
+        let lines = moved_lines(&Network::Testnet, 4, &all, true);
         assert!(rotate(&lines) && wallet(&lines));
         assert!(lines.iter().any(|l| l.contains("https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/guides/rotate-storage-credentials.md")));
         // A wallet computer, but the key left was no wallet's (an earlier move's).
         assert!(!wallet(&moved_lines(
+            &Network::Mainnet,
             4,
             &Moved {
                 credentials: true,
@@ -877,10 +895,25 @@ mod tests {
 
     #[test]
     fn a_move_tells_other_computers_and_browsers_how_to_add_the_key() {
-        let lines = moved_lines(4, &Moved::default(), false);
+        let lines = moved_lines(&Network::Testnet, 4, &Moved::default(), false);
         let other = lines.iter().find(|l| l.contains("other devices")).unwrap();
         assert!(other.contains("`dg storage sync add-key` on other computers"));
-        assert!(other.contains("in a browser, open Settings → Sync"));
+        assert!(other.contains(
+            "in a browser, open https://testnet-forge.dashhq.org/settings/storage/#sync and press Add the sync key."
+        ));
+        let mainnet = moved_lines(&Network::Mainnet, 4, &Moved::default(), false);
+        assert!(mainnet
+            .iter()
+            .any(|l| l.contains("open https://forge.dashhq.org/settings/storage/#sync")));
+        let devnet = moved_lines(
+            &Network::from_key("devnet-sakura"),
+            4,
+            &Moved::default(),
+            false,
+        );
+        assert!(devnet
+            .iter()
+            .any(|l| l.contains("open Settings → Sync and press Add the sync key.")));
     }
 
     #[test]

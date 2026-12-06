@@ -30,6 +30,7 @@ import { useOrgRequester } from '@/components/org/use-org-requester'
 import { useOrgRecords } from '@/hooks/use-orgs'
 import { newRepoRequest } from '@/lib/org/actions'
 import { UnlockMore } from '@/components/auth/unlock-more'
+import { EncryptionKeyPanel } from '@/components/encryption-key-panel'
 import { SignInButton } from '@/components/sign-in-button'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
@@ -186,7 +187,7 @@ export default function NewRepoPage(): JSX.Element {
         : ops.error !== null
           ? `Couldn't read your encryption key: ${ops.error}`
           : noKey
-            ? 'Add your encryption key to this browser first (Settings → Members-only and private content).'
+            ? 'Add your encryption key to this browser first (under Private, above).'
             : ops.data == null
               ? 'Checking your encryption key…'
               : null
@@ -491,15 +492,7 @@ export default function NewRepoPage(): JSX.Element {
                   Couldn&apos;t read your encryption key: {ops.error}
                 </p>
               ) : null}
-              {noKey ? (
-                <p className="text-caution-700 dark:text-caution-400" data-testid="private-no-key">
-                  Private repositories need an encryption key in this browser. Add it in{' '}
-                  <Link href="/settings/" className="text-forge-700 underline dark:text-forge-400">
-                    Settings → Members-only and private content
-                  </Link>
-                  .
-                </p>
-              ) : null}
+              {noKey ? <EncryptionKeyPanel inline={{ title: 'Unlock to create a private repo', testId: 'private-no-key', unlockTestId: 'new-private-unlock' }} /> : null}
             </div>
           ) : null}
 

@@ -16,6 +16,9 @@ export const REPO_DANGER_ANCHOR = 'danger'
 /** The settings sync note's element id on /settings/storage/ (`SyncNote`): it opens itself when linked to. */
 export const SYNC_ANCHOR = 'sync'
 
+/** The sync note's action that gives this browser the identity's current sync key, and every link to it. */
+export const ADD_SYNC_KEY = 'Add the sync key'
+
 const ORIGIN = 'https://forge.invalid'
 
 /**
