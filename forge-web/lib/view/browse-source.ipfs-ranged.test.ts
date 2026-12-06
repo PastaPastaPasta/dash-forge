@@ -142,15 +142,29 @@ describe('a large IPFS index fragment', () => {
     expect(peer.ready).toBe(1)
   })
 
-  it('two full indexes of one history (more rows than objects): read whole at once, no peer wait, no fanout read', async () => {
-    const both = [
-      ...manifests,
-      { $id: 'f1', $createdAt: 120, $ownerId: 'owner', packHash: hashId(bytesToHex(sha256(FRAGMENT2))), kind: 1, sizeBytes: FRAGMENT2.length, chunkCount: 0, objectCount: 0, storage: 1, uris: [`ipfs://${CID2}`], tips: '', supersedes: '' },
-    ]
-    const sdk2 = { documents: { query: async (q: { documentTypeName: string }) => (q.documentTypeName !== DOC.packManifest ? new Map() : new Map([...both].reverse().map((d) => [d.$id, d]))) } } as unknown as EvoSDK
+  const both = [
+    ...manifests,
+    { $id: 'f1', $createdAt: 120, $ownerId: 'owner', packHash: hashId(bytesToHex(sha256(FRAGMENT2))), kind: 1, sizeBytes: FRAGMENT2.length, chunkCount: 0, objectCount: 0, storage: 1, uris: [`ipfs://${CID2}`], tips: '', supersedes: '' },
+  ]
+  const sdk2 = { documents: { query: async (q: { documentTypeName: string }) => (q.documentTypeName !== DOC.packManifest ? new Map() : new Map([...both].reverse().map((d) => [d.$id, d]))) } } as unknown as EvoSDK
+
+  it('two full indexes of one history (a mirror re-indexing on each sync): only the newest is read, a range at a time', async () => {
+    peer.bytes = FRAGMENT2
     const state = await loadBrowseContext(sdk2, { ...REPO, repoId: 'TWICE' })
     expect(state.kind).toBe('ready')
-    expect(peer.ready).toBe(0)
-    expect(peer.reads).toEqual([])
+    if (state.kind !== 'ready') return
+    expect(await state.context.locator.lookup(hexToBytes(oidHex(4321)))).toMatchObject({ packRef: 0, offset: 101 + 4321 })
+    expect(peer.reads.length).toBeGreaterThan(0)
+    expect(gateway).toEqual([])
+  })
+
+  it('two full indexes of one history with no peer: only the newest is downloaded', async () => {
+    peer.connected = false
+    const state = await loadBrowseContext(sdk2, { ...REPO, repoId: 'TWICE2' })
+    expect(state.kind).toBe('ready')
+    if (state.kind !== 'ready') return
+    expect(await state.context.locator.lookup(hexToBytes(oidHex(7)))).toMatchObject({ packRef: 0, offset: 108 })
+    expect(gateway.some((u) => u.includes(CID2))).toBe(true)
+    expect(gateway.some((u) => u.includes(CID))).toBe(false)
   })
 })
