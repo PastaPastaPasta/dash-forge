@@ -55,14 +55,16 @@ export function previewFits(preview: RootPreview | null, home: RepoHome | null):
 }
 
 /**
- * What the resolved repo says of the kept list: gone when the repo is no longer found, is private
- * or is hidden; its owner-and-name address forgotten when that now names another repo.
+ * What the resolved repo says of the kept lists: every ref of a repo that is private or hidden
+ * gone (whether or not this ref had one); the list gone when the repo is no longer found; its
+ * owner-and-name address forgotten when that now names another repo.
  */
 export function settlePreview(preview: RootPreview | null, home: RepoHome | null, addr: RepoAddress): void {
+  if (home !== null && (home.repo.visibility !== 'public' || home.hidden)) dropRootCache(ACTIVE_NETWORK.key, home.repo.repoId)
   if (preview === null) return
   const { repoId } = preview.entry
-  if (home !== null && home.repo.repoId !== repoId) dropRootAlias(ACTIVE_NETWORK.key, addr)
-  else if (home === null || home.repo.visibility !== 'public' || home.hidden) dropRootCache(ACTIVE_NETWORK.key, repoId)
+  if (home === null) dropRootCache(ACTIVE_NETWORK.key, repoId)
+  else if (home.repo.repoId !== repoId) dropRootAlias(ACTIVE_NETWORK.key, addr)
 }
 
 /** How long "Updated to <commit>" stays after the fresh list replaced an older one. */
@@ -121,6 +123,7 @@ export function CachedRootView({ preview, addr, refParam, onRetry }: { preview: 
           <GitBranch className="h-3.5 w-3.5" aria-hidden />
           <span className="max-w-[180px] truncate font-mono">{entry.refName}</span>
         </span>
+        <span aria-hidden className="ml-auto h-8 w-full coarse:h-11 sm:w-56" />
       </div>
       <FileList
         entries={entry.entries}

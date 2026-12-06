@@ -128,6 +128,24 @@ describe('invalidation', () => {
     expect(readRootCache('mainnet', { ...addr, repoId: 'repoB' }, '', store)).toBeDefined()
   })
 
+  it('drops an entry of the repo the index lost track of', () => {
+    const swept = { ...store, key: (i: number) => [...store.map.keys()][i] ?? null, get length() { return store.map.size } }
+    writeRootCache('mainnet', addr, entry(), swept)
+    writeRootCache('mainnet', { ...addr, repoId: 'repoB' }, entry({ repoId: 'repoB' }), swept)
+    store.map.set(rootCacheKey('mainnet', 'repoA', 'dev'), JSON.stringify(entry({ ref: 'dev' })))
+    store.map.set(rootCacheKey('mainnet', 'repoAB', ''), JSON.stringify(entry({ repoId: 'repoAB' })))
+    dropRootCache('mainnet', 'repoA', swept)
+    expect(store.map.has(rootCacheKey('mainnet', 'repoA', ''))).toBe(false)
+    expect(store.map.has(rootCacheKey('mainnet', 'repoA', 'dev'))).toBe(false)
+    expect(store.map.has(rootCacheKey('mainnet', 'repoAB', ''))).toBe(true)
+    expect(readRootCache('mainnet', { ...addr, repoId: 'repoB' }, '', swept)).toBeDefined()
+  })
+
+  it('keeps the description the header showed', () => {
+    writeRootCache('mainnet', addr, entry({ description: 'A forge on Dash Platform' }), store)
+    expect(readRootCache('mainnet', addr, '', store)?.description).toBe('A forge on Dash Platform')
+  })
+
   it("drops a repo's entries when this tab writes to it", async () => {
     await import('./browse-source')
     const local = memoryStore()

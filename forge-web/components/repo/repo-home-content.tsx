@@ -9,7 +9,7 @@
  * {@link BrowseBoundary}.
  */
 
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { FileText, GitBranch, GitCommit, Rocket } from 'lucide-react'
 import { CopyRow } from '@/components/ui/copy-row'
@@ -176,13 +176,19 @@ function RootBody({
   /** The last-seen list, shown until this one is read. */
   cached: JSX.Element | null
 }): JSX.Element {
-  const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [tipOid])
+  const key = repoKey(home.repo)
+  const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [key, tipOid])
   const updated = useUpdatedNote(preview, tipOid, data !== null)
   // `y` pins the home to this commit (README and all), as GitHub's `/tree/<oid>` does.
   usePermalinkKey(pinnedHref(addr, 'home', tipOid, '', home.repo.visibility === 'private'))
   // The README, the commit column and the count load after the list paints and never block it.
   const names = useMemo(() => (data === null ? null : data.entries.map((e) => e.name)), [data])
-  const readme = useAsync(() => loadReadme(reader, data?.entries ?? []), [data?.tree ?? ''], { enabled: data !== null })
+  const readme = useAsync(() => loadReadme(reader, data?.entries ?? []), [key, data?.tree ?? ''], { enabled: data !== null })
+  // The last-seen README stands in while this one is read, only for the very commit it was seen at.
+  const [seenRoot] = useState(() => preview?.entry)
+  const seenReadme = seenRoot?.readme
+  const readmeStandIn =
+    readme.loading && data !== null && seenReadme !== undefined && seenRoot?.commit === data.tip && pickReadme(data.entries)?.name === seenReadme.name ? seenReadme : null
   // One read-ahead walker for both walks of the history, so they share its blocks.
   // Keyed to the tip too: a new tip's walk starts with an empty read-ahead cache.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -197,7 +203,6 @@ function RootBody({
   const readmeRepo = useMemo<MarkdownRepoContext>(() => ({ addr, refParam, dir: '', reader, tipOid }), [addr, refParam, reader, tipOid])
   // The About card's LICENSE and language bar (F-5): worked out only once everything the page
   // shows has settled (list, README, commit count and column), so they never delay it.
-  const key = repoKey(home.repo)
   // The count settles when it fails too (it would never have data): the facts do not wait on it.
   const settled = data !== null && !readme.loading && !commits.loading && lastCommits.done
   // What this page shows of a public repo's branch or tag, kept for the next visit's first paint.
@@ -206,6 +211,7 @@ function RootBody({
   const readmeShown = readme.loading ? undefined : readme.data
   const { owner, name } = addr
   const { repoId, ownerId, name: repoName } = home.repo
+  const { description } = home
   useEffect(() => {
     if (!keep || data === null || readmeShown === undefined) return
     writeRootCache(ACTIVE_NETWORK.key, name === repoName ? { owner, name } : null, {
@@ -216,9 +222,10 @@ function RootBody({
       commit: data.tip,
       entries: data.entries,
       ...(readmeShown === null ? {} : { readme: readmeShown }),
+      ...(description ? { description } : {}),
       at: Date.now(),
     })
-  }, [keep, data, readmeShown, owner, name, repoId, ownerId, repoName, refParam, selected.name])
+  }, [keep, data, readmeShown, owner, name, repoId, ownerId, repoName, refParam, selected.name, description])
   useEffect(() => {
     if (!settled || data === null) return
     const stop = new AbortController()
@@ -272,25 +279,34 @@ function RootBody({
       <PhoneCloneBox home={home} addr={addr} selected={selected} />
 
       {readme.data ? (
-        <section aria-label="README" className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
-          <div className="flex items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense font-medium dark:border-anvil-800 dark:bg-anvil-900">
-            <FileText className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
-            {readme.data.name}
-          </div>
-          <div className="px-5 py-4">
-            {/\.(md|markdown)$/i.test(readme.data.name) ? (
-              <MarkdownView source={readme.data.text} images="auto" repo={readmeRepo} />
-            ) : (
-              <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-anvil-700 dark:text-anvil-200">
-                {readme.data.text}
-              </pre>
-            )}
-          </div>
-        </section>
+        <ReadmeSection readme={readme.data} repo={readmeRepo} />
+      ) : readmeStandIn ? (
+        <ReadmeSection readme={readmeStandIn} repo={readmeRepo} />
       ) : readme.loading ? (
         <LoadingBlock label="Reading README" />
       ) : null}
     </div>
+  )
+}
+
+/** The README under the list; its relative links and images resolve against `repo`. */
+function ReadmeSection({ readme, repo }: { readme: { readonly name: string; readonly text: string }; repo: MarkdownRepoContext }): JSX.Element {
+  return (
+    <section aria-label="README" className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
+      <div className="flex items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense font-medium dark:border-anvil-800 dark:bg-anvil-900">
+        <FileText className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
+        {readme.name}
+      </div>
+      <div className="px-5 py-4">
+        {/\.(md|markdown)$/i.test(readme.name) ? (
+          <MarkdownView source={readme.text} images="auto" repo={repo} />
+        ) : (
+          <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-anvil-700 dark:text-anvil-200">
+            {readme.text}
+          </pre>
+        )}
+      </div>
+    </section>
   )
 }
 

@@ -15,7 +15,7 @@ vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: str
 
 // The browse context: loading until a test says it is ready, then a reader whose root tree is `fresh.entries`.
 const browse = vi.hoisted(() => ({ ready: false }))
-const fresh = vi.hoisted(() => ({ entries: [] as TreeEntry[] }))
+const fresh = vi.hoisted(() => ({ entries: [] as TreeEntry[], fail: false, blob: new Promise<Uint8Array>(() => undefined) }))
 vi.mock('@/components/repo/browse-boundary', () => ({
   BrowseBoundary: ({ loading, children }: { loading?: React.ReactNode; children: (reader: unknown, retry: () => void) => React.ReactNode }) =>
     browse.ready ? <>{children({}, () => undefined)}</> : <>{loading ?? <p>spinner</p>}</>,
@@ -25,9 +25,13 @@ vi.mock('@/components/repo/resolved-tip', () => ({
 }))
 vi.mock('@/lib/view', async (orig) => ({
   ...(await orig<typeof import('@/lib/view')>()),
-  commitRootTree: async () => ({ tree: 't'.repeat(40) }),
+  commitRootTree: async () => {
+    if (fresh.fail) throw new Error('Storage stopped answering')
+    return { tree: 't'.repeat(40) }
+  },
   readTree: async () => fresh.entries,
-  pickReadme: () => undefined,
+  pickReadme: (entries: readonly TreeEntry[]) => entries.find((e) => e.name === 'README.md'),
+  readBlob: () => fresh.blob,
 }))
 vi.mock('@/components/repo/commit-column', async (orig) => ({
   ...(await orig<typeof import('@/components/repo/commit-column')>()),
@@ -47,7 +51,7 @@ vi.mock('@/components/repo/permalink', () => ({ pinnedHref: () => '', usePermali
 
 const { RepoHomeContent } = await import('./repo-home-content')
 const { CachedRootView, settlePreview, UPDATED_NOTE_MS } = await import('./cached-root')
-const { readRootCache, writeRootCache } = await import('@/lib/view/root-cache')
+const { readRootCache, rootCacheKey, writeRootCache } = await import('@/lib/view/root-cache')
 const { ACTIVE_NETWORK } = await import('@/lib/constants')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -81,6 +85,8 @@ let storage: Map<string, string>
 beforeEach(() => {
   browse.ready = false
   fresh.entries = [file('Cargo.toml'), file('NEW.md')]
+  fresh.fail = false
+  fresh.blob = new Promise(() => undefined)
   storage = new Map()
   vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) })
   host = document.createElement('div')
@@ -166,6 +172,53 @@ describe('the last-seen list', () => {
     expect(q('root-cached')).toBeNull()
     settlePreview(p, home(NEW, { visibility: 'private' }), addr)
     expect(readRootCache(ACTIVE_NETWORK.key, addr, '')).toBeUndefined()
+  })
+
+  it('gives way to the error when the fresh read fails, never standing in as the current list', async () => {
+    fresh.fail = true
+    const p = preview(OLD)
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} preview={p} />))
+    browse.ready = true
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} preview={p} />))
+    await flush()
+    expect(q('root-cached')).toBeNull()
+    expect(host.textContent).not.toContain('Cargo.toml')
+    expect(host.textContent).toContain('Storage stopped answering')
+    expect(storage.size).toBe(0)
+  })
+
+  it('drops every kept ref of a repo that resolved private or hidden, with no list for this ref', () => {
+    writeRootCache(ACTIVE_NETWORK.key, addr, { ...preview(OLD).entry, ref: 'dev' })
+    settlePreview(null, home(NEW, { visibility: 'private' }), addr)
+    expect(readRootCache(ACTIVE_NETWORK.key, addr, 'dev')).toBeUndefined()
+
+    writeRootCache(ACTIVE_NETWORK.key, addr, { ...preview(OLD).entry, ref: 'dev' })
+    settlePreview(null, { ...home(NEW), hidden: true }, addr)
+    expect(storage.has(rootCacheKey(ACTIVE_NETWORK.key, 'repoA', 'dev'))).toBe(false)
+  })
+
+  it('keeps the last-seen README while the README of the same commit is read', async () => {
+    fresh.entries = [file('Cargo.toml'), file('README.md')]
+    const p = { ...preview(NEW), entry: { ...preview(NEW).entry, readme: { name: 'README.md', text: 'Kept readme' } } }
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} preview={p} />))
+    browse.ready = true
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} preview={p} />))
+    await flush()
+    expect(q('root-cached')).toBeNull()
+    expect(host.textContent).toContain('Kept readme')
+    expect(host.textContent).not.toContain('Reading README')
+  })
+
+  it('reads the README afresh when the commit moved since it was seen', async () => {
+    fresh.entries = [file('Cargo.toml'), file('README.md')]
+    const p = { ...preview(OLD), entry: { ...preview(OLD).entry, readme: { name: 'README.md', text: 'Kept readme' } } }
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} preview={p} />))
+    browse.ready = true
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} preview={p} />))
+    await flush()
+    expect(q('root-cached')).toBeNull()
+    expect(host.textContent).not.toContain('Kept readme')
+    expect(host.textContent).toContain('Reading README')
   })
 
   it('is never painted again once the fresh list has shown', async () => {

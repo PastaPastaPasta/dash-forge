@@ -20,7 +20,7 @@ export function RepoHomeClient(): JSX.Element {
   )
   const onResolved = useCallback((home: RepoHome | null) => settlePreview(preview, home, { owner, name }), [preview, owner, name])
   return (
-    <RepoScaffold addr={addr} browse refParam={refParam} pending={pending} onResolved={onResolved}>
+    <RepoScaffold addr={addr} browse refParam={refParam} pending={pending} pendingDescription={preview?.entry.description} onResolved={onResolved}>
       {(home, reload) => <RepoHomeContent home={home} addr={addr} refParam={refParam} reload={reload} preview={preview} />}
     </RepoScaffold>
   )

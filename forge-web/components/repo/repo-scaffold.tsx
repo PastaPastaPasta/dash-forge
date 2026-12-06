@@ -48,6 +48,7 @@ export function RepoScaffold({
   browse = false,
   refs = 'all',
   pending,
+  pendingDescription,
   onResolved,
 }: {
   addr: RepoAddress
@@ -79,6 +80,8 @@ export function RepoScaffold({
    * as not yet re-checked. Null: the usual loading state. `retry` re-reads what is loading.
    */
   pending?: (home: RepoHome | null, retry: (() => void) | undefined) => ReactNode
+  /** The description the header shows over the `pending` body until the repo resolves (the one kept with it). */
+  pendingDescription?: string
   /** Told what the address resolved to (null: not found) each time a read of it settles. */
   onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
@@ -92,7 +95,7 @@ export function RepoScaffold({
   }, [browse, backendKind])
   // "View as public" (DESIGN §10): the whole page, the repo's own state included, read signed out.
   const [publicView, setPublicView] = usePublicView(repoHome.data?.repo.repoId ?? '')
-  const body = <ScaffoldBody {...{ addr, children, rail, verification, refParam, sealedOk, repoHome, pending, onResolved }} />
+  const body = <ScaffoldBody {...{ addr, children, rail, verification, refParam, sealedOk, repoHome, pending, pendingDescription, onResolved }} />
   if (!publicView) return body
   return (
     <>
@@ -111,6 +114,7 @@ function ScaffoldBody({
   sealedOk,
   repoHome,
   pending,
+  pendingDescription,
   onResolved,
 }: {
   addr: RepoAddress
@@ -121,6 +125,7 @@ function ScaffoldBody({
   sealedOk: boolean
   repoHome: ReturnType<typeof useRepoHome>
   pending?: (home: RepoHome | null, retry: (() => void) | undefined) => ReactNode
+  pendingDescription?: string
   onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
   const { data, loading, error, cause, settled, ready, reload } = repoHome
@@ -170,7 +175,7 @@ function ScaffoldBody({
   if (offline === null && (!ready || (loading && !settled))) {
     // No retry before the SDK is up: there is nothing to re-read yet (as the loading steps).
     const body = pending?.(null, ready ? () => reload() : undefined)
-    if (body) return <PendingFrame addr={addr} rail={rail}>{body}</PendingFrame>
+    if (body) return <PendingFrame addr={addr} rail={rail} description={pendingDescription}>{body}</PendingFrame>
     // The repo's name and tabs from its address, while the SDK downloads or the repo resolves
     // (L-54): a slow link shows what it is loading, not a bare spinner.
     return <RepoLoading addr={addr} ready={ready} stage={repoHome.stage} sdkStatus={sdkStatus} onRetry={() => reload()} />
@@ -196,7 +201,7 @@ function ScaffoldBody({
   }
   if (privateHome === null || privateHome.pending) {
     const body = pending?.(data, privateHome?.retry ?? (() => reload()))
-    if (body) return <PendingFrame addr={addr} rail={rail}>{body}</PendingFrame>
+    if (body) return <PendingFrame addr={addr} rail={rail} description={data.description}>{body}</PendingFrame>
     return (
       <>
         <RepoShellHeader addr={addr} />
@@ -270,10 +275,10 @@ function ScaffoldBody({
 }
 
 /** The page frame around {@link RepoScaffold}'s `pending` body: the rail's column kept, so the body does not move when it fills. */
-function PendingFrame({ addr, rail, children }: { addr: RepoAddress; rail: boolean; children: ReactNode }): JSX.Element {
+function PendingFrame({ addr, rail, description, children }: { addr: RepoAddress; rail: boolean; description?: string; children: ReactNode }): JSX.Element {
   return (
     <>
-      <RepoShellHeader addr={addr} />
+      <RepoShellHeader addr={addr} description={description} />
       {rail ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_296px]">
           <div className="min-w-0">{children}</div>

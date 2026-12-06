@@ -3,8 +3,8 @@
  * it at once while Platform and storage are read (the page labels it as not yet re-checked and
  * swaps in the fresh list when that lands).
  *
- * Only what the page displayed is kept: the commit, the root tree's entries, the README text and
- * when it was seen. Public content only: never a repo read through a private session or a members
+ * Only what the page displayed is kept: the commit, the root tree's entries, the README text, the
+ * repo's description and when it was seen. Public content only: never a repo read through a private session or a members
  * lane ({@link rootCacheable}), nor one this build hides. Nothing here is
  * secret, so it may outlive the tab (`localStorage`, read synchronously so the first paint can use
  * it). It shares that storage with sign-in and settings state, so it keeps to a small total
@@ -27,6 +27,8 @@ export interface CachedRoot {
   readonly commit: string
   readonly entries: readonly TreeEntry[]
   readonly readme?: { readonly name: string; readonly text: string }
+  /** The repo's description as the header showed it (public, from its `repo` document). */
+  readonly description?: string
   /** When the page showed it (ms). */
   readonly at: number
 }
@@ -116,20 +118,25 @@ function isEntry(e: unknown): e is CachedRoot {
   if (typeof o.repoId !== 'string' || typeof o.ownerId !== 'string' || typeof o.ref !== 'string' || typeof o.refName !== 'string' || typeof o.at !== 'number') return false
   if (typeof o.commit !== 'string' || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(o.commit)) return false
   if (!Array.isArray(o.entries) || !o.entries.every((t) => typeof t?.name === 'string' && t.name !== '' && !t.name.includes('/') && typeof t.mode === 'number' && typeof t.oid === 'string')) return false
+  if (o.description !== undefined && typeof o.description !== 'string') return false
   return o.readme === undefined || (typeof o.readme?.name === 'string' && typeof o.readme.text === 'string')
+}
+
+/** Every stored key starting with `prefix`, the index aside (entries another tab's index write or an unreadable index lost track of). */
+function keysUnder(store: Store, prefix: string): string[] {
+  const keys: string[] = []
+  if (store.key === undefined || store.length === undefined) return keys
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i)
+    if (k !== null && k.startsWith(prefix)) keys.push(k)
+  }
+  return keys
 }
 
 /** Every entry gone (storage full: give the room back to the app's own state). */
 function clearAll(store: Store): void {
   try {
-    const keys = new Set(readIndex(store).map((r) => r.key))
-    // Entries the index lost track of too (another tab's index write, an unreadable index).
-    if (store.key !== undefined && store.length !== undefined) {
-      for (let i = 0; i < store.length; i++) {
-        const k = store.key(i)
-        if (k !== null && k.startsWith(`${PREFIX}:`)) keys.add(k)
-      }
-    }
+    const keys = new Set([...readIndex(store).map((r) => r.key), ...keysUnder(store, `${PREFIX}:`)])
     for (const k of keys) store.removeItem(k)
     store.removeItem(INDEX_KEY)
   } catch {
@@ -217,13 +224,13 @@ export function writeRootCache(network: string, addr: RootCacheAddress | null, e
   }
 }
 
-/** Drop every ref kept for `repoId` on `network`. */
+/** Drop every ref kept for `repoId` on `network`, those the index lost track of too. */
 export function dropRootCache(network: string, repoId: string, store: Store | null = browserStore()): void {
   if (store === null) return
   try {
     const rows = readIndex(store)
     const gone = rows.filter((r) => r.network === network && r.repoId === repoId)
-    for (const r of gone) store.removeItem(r.key)
+    for (const k of new Set([...gone.map((r) => r.key), ...keysUnder(store, `${PREFIX}:${network}:${repoId}:`)])) store.removeItem(k)
     if (gone.length > 0) writeIndex(store, rows.filter((r) => !gone.includes(r)))
   } catch {
     /* best-effort */
