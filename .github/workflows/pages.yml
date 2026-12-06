@@ -161,10 +161,9 @@ jobs:
           # Unset (below) when the variable is: no link to the other network's site.
           NEXT_PUBLIC_MAINNET_SITE_URL: ${{ vars.PAGES_MAINNET_SITE_URL }}
           NEXT_PUBLIC_TESTNET_SITE_URL: ${{ vars.PAGES_TESTNET_SITE_URL }}
-          # Cloudflare Web Analytics (forge-web/lib/cf-beacon.ts, docs/hosting.md §6): the page
-          # carries the beacon so the zone's automatic injection stays off. The site token is
-          # public (it is in every page). A fork's deploy gets none unless it sets the variable.
-          NEXT_PUBLIC_CF_BEACON_TOKEN: ${{ vars.PAGES_CF_BEACON_TOKEN || (github.repository == 'PastaPastaPasta/dash-forge' && '87b4d7fbbb4f476895825bf0e361acb6' || '') }}
+          # Cloudflare Web Analytics (forge-web/lib/cf-beacon.ts, docs/hosting.md §6): off unless
+          # the repository variable holds a site token. The token is public (it is in every page).
+          NEXT_PUBLIC_CF_BEACON_TOKEN: ${{ vars.PAGES_CF_BEACON_TOKEN }}
           # The /mirror wizard pins the Mirror Action and its binaries to the commit deployed.
           FORGE_BUILD_COMMIT: ${{ github.sha }}
         # An unset repository variable arrives as an empty string, which Next would inline as "".
@@ -429,16 +428,16 @@ jobs:
           else
             echo "::warning title=security.txt malformed::$url has no Contact field"
           fi
-      # forge.dashhq.org sits behind Cloudflare. The page carries its own Web Analytics beacon
-      # (forge-web/lib/cf-beacon.ts); while the zone's automatic setup is on, Cloudflare injects a
-      # second one. `dg verify-app` removes that tag only in Cloudflare's exact form and beside the
-      # build's beacon for the same site token. The beacon runs once per page, and the CSP blocks
+      # A build with PAGES_CF_BEACON_TOKEN carries its own Web Analytics beacon
+      # (forge-web/lib/cf-beacon.ts); behind a Cloudflare proxy with the zone's automatic setup on,
+      # Cloudflare injects a second one. `dg verify-app` removes that tag only in Cloudflare's
+      # exact form and beside the build's beacon for the same site token. The beacon runs once per page, and the CSP blocks
       # every other beacon URL (docs/hosting.md §6), so this only reports the count.
       - name: Count the live page's analytics beacons
         continue-on-error: true
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-          BUILT_BEACONS: ${{ (vars.PAGES_CF_BEACON_TOKEN || github.repository == 'PastaPastaPasta/dash-forge') && '1' || '0' }}
+          BUILT_BEACONS: ${{ vars.PAGES_CF_BEACON_TOKEN && '1' || '0' }}
         run: |
           # A fresh deploy can take a moment to answer: retry on any error, not just timeouts.
           if ! html="$(curl -fsSL --max-time 30 --retry 5 --retry-delay 10 --retry-all-errors -H 'Accept: text/html' -H 'User-Agent: Mozilla/5.0' "$PAGE_URL")"; then
