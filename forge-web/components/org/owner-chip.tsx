@@ -79,7 +79,11 @@ export function useOwnerKind(ownerId: string, { read = true }: { read?: boolean 
 
 export function OwnerChip({ ownerId }: { ownerId: string }): JSX.Element | null {
   const { text } = useOwnerKind(ownerId)
-  if (text === null) return null
+  return text === null ? null : <OrgChipLink ownerId={ownerId} text={text} />
+}
+
+/** The chip itself, linking to the organization's page: for a page that knows the text already. */
+export function OrgChipLink({ ownerId, text }: { ownerId: string; text: string }): JSX.Element {
   return (
     <Link
       href={`/org/?id=${encodeURIComponent(ownerId)}`}

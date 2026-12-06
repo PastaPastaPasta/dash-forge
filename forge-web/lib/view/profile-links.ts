@@ -4,7 +4,8 @@
  * DPNS label that happens to look like an id can never stand in for one.
  */
 
-import { isDeclaredLink } from '../org/gate'
+import { DEFAULT_NETWORK } from '../constants'
+import { isDeclaredLink, orgNetworkName, orgsEnabled, parseDeclaredOrg } from '../org/gate'
 
 /** A profile by identity id. */
 export function identityHref(identityId: string, page: '' | 'followers' | 'following' = ''): string {
@@ -22,4 +23,18 @@ export function linkLabel(url: string): string {
  */
 export function shownProfileLinks(links: readonly string[]): string[] {
   return links.filter((l) => !isDeclaredLink(l))
+}
+
+/**
+ * The organization a profile declares itself on this network (its signers, from the declared
+ * link), or null: what the profile page says of it from the profile it reads anyway, no read of
+ * the identity's keys.
+ */
+export function declaredOrg(links: readonly string[]): { threshold: number; size: number } | null {
+  if (!orgsEnabled(DEFAULT_NETWORK)) return null
+  for (const l of links) {
+    const org = parseDeclaredOrg(l, orgNetworkName())
+    if (org !== null) return org
+  }
+  return null
 }

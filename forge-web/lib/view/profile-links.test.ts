@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { identityHref, linkLabel, shownProfileLinks } from './profile-links'
+import { declaredOrgLink, orgNetworkName } from '../org/gate'
+import { declaredOrg, identityHref, linkLabel, shownProfileLinks } from './profile-links'
 
 describe('identityHref', () => {
   it('addresses a profile and its follow lists by identity id', () => {
@@ -17,6 +18,14 @@ describe('linkLabel', () => {
     expect(linkLabel('https://alice.dev/')).toBe('alice.dev')
     expect(linkLabel('https://alice.dev/blog/')).toBe('alice.dev/blog/')
     expect(linkLabel('https://mastodon.social/@alice')).toBe('mastodon.social/@alice')
+  })
+})
+
+describe('declaredOrg', () => {
+  it("reads an organization's signers from its declared link for this network, else null", () => {
+    expect(declaredOrg(['https://acme.dev', declaredOrgLink(orgNetworkName(), 2, 3)])).toEqual({ threshold: 2, size: 3 })
+    expect(declaredOrg(['https://acme.dev', declaredOrgLink('some-other-net', 2, 3)])).toBeNull()
+    expect(declaredOrg([])).toBeNull()
   })
 })
 
