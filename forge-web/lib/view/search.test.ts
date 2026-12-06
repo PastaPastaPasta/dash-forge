@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { DiscoveredRepo } from './discovery'
-import { orgResults, repoResults, searchTerms } from './search'
+import { orgResults, repoResults, searchBoxText, searchTerms } from './search'
 
 const ME = 'HwhCv9N5BHsbGNLzDR4tnZnqJ6VxtwJSLsM4aUWn2Tnr'
 const OTHER = '7Ej2YTftCL23mVwvhviak8ZJMmpqcsVj7CU5KPxzyy4h'
@@ -63,5 +63,14 @@ describe('orgResults', () => {
     expect(orgResults(orgs, searchTerms('guild'))).toEqual([orgs[0]])
     expect(orgResults(orgs, searchTerms(ME))).toEqual([orgs[1]])
     expect(orgResults(orgs, searchTerms('zzz'))).toEqual([])
+  })
+})
+
+describe('searchBoxText', () => {
+  it('mentions organizations in neither the label nor the placeholder where they are off (mainnet)', () => {
+    const off = searchBoxText(false)
+    expect(`${off.label} ${off.placeholder}`).not.toMatch(/organi[sz]ation/i)
+    expect(off).toEqual({ label: 'Search repos and profiles', placeholder: 'Search repos and people…' })
+    expect(searchBoxText(true).label).toBe('Search repos, profiles and organizations')
   })
 })
