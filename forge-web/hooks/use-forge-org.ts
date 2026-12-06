@@ -39,6 +39,11 @@ export function useForgeOrg(orgId: string, room: string, opts: { readonly seeds?
   const [error, setError] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [nudge, setNudge] = useState(0)
+  const wake = useRef<() => void>(() => undefined)
+  // The key opened (an unlock in place): take the next step now, not at the next read.
+  useEffect(() => {
+    if (key.state === 'ready') wake.current()
+  }, [key.state])
   const seeds = (opts.seeds ?? []).join(',')
   const enabled = opts.enabled !== false && orgId !== ''
 
@@ -48,8 +53,22 @@ export function useForgeOrg(orgId: string, room: string, opts: { readonly seeds?
     if (forge === null) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
+    let running = false
+    let woken = false
+    wake.current = () => {
+      if (cancelled) return
+      if (running) {
+        woken = true
+        return
+      }
+      if (timer !== null) clearTimeout(timer)
+      timer = null
+      void run()
+    }
     const run = async (): Promise<void> => {
       if (cancelled) return
+      running = true
+      woken = false
       let again = false
       try {
         const sdk = await ensureSdk(DEFAULT_NETWORK)
@@ -74,9 +93,10 @@ export function useForgeOrg(orgId: string, room: string, opts: { readonly seeds?
       } catch (e) {
         if (!cancelled) setError(errorMessage(e))
       } finally {
+        running = false
         if (!cancelled) {
           setWorking(false)
-          timer = setTimeout(() => void run(), again ? AGAIN_MS : POLL_MS)
+          timer = setTimeout(() => void run(), woken ? 0 : again ? AGAIN_MS : POLL_MS)
         }
       }
     }
