@@ -18,6 +18,13 @@ import { installSamePageLinks } from '@/hooks/use-route'
 installDapiFetchGate(dapiReadAddresses(NETWORKS[DEFAULT_NETWORK]))
 // The nodes this browser read from last time (`node-set.ts`): connect now, while the SDK downloads.
 preconnectNodes(keptNodeSet(NETWORKS[DEFAULT_NETWORK]))
+// A repo page (under any base path) reads Platform first thing: start the SDK (compile, quorum keys, connect) now, beside
+// the page's own code, instead of from the first component's effect after hydration.
+if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'test' && window.location.pathname.includes('/repo/')) {
+  void import('@/lib/sdk')
+    .then(({ evoSdkService, preloadContractIds }) => evoSdkService.initialize({ network: DEFAULT_NETWORK, contractIds: preloadContractIds(DEFAULT_NETWORK), timeoutMs: 15000 }))
+    .catch(() => undefined)
+}
 
 /**
  * App-wide client providers. The theme follows the OS (`prefers-color-scheme`) until the user
