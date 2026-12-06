@@ -84,6 +84,7 @@ import { clearPending, dropMarker, forgetPasskeyRecords, markerFor, ownMarkerFor
 import { vaultEntryDeployed } from './passkey-vault/deployed'
 import { PASSKEYS_NOT_DEPLOYED, passkeyVaultProblem, passkeyVaultRpId } from './passkey-vault/policy'
 import { credentialBytes, credentialName, forgeVaultPort } from './passkey-vault/port'
+import { deferOfferThisLoad } from './passkey-vault/offer'
 import {
   PlatformPasskeyError,
   forgePasskeyVault,
@@ -176,6 +177,14 @@ import {
 /** A chain key as the new-key alert reads it. */
 function watched(k: WasmKey, userContract: string | undefined): WatchedKey {
   return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined, ...(isForgeSyncKey(k, userContract) ? { sync: true } : {}) }
+}
+
+/**
+ * A key just sealed with a passphrase or passkey: the backup offer would stack on that choice and
+ * read as it having failed (F14), so it waits for a later page load.
+ */
+function deferBackupOffer(network: Network, identityId: string, protection: Protection): void {
+  if (protection.passphrase !== undefined || protection.passkey !== undefined) deferOfferThisLoad(network, identityId)
 }
 
 /**
@@ -900,6 +909,7 @@ export class AuthController {
   async protectKey(protection: Protection): Promise<AuthSession> {
     const session = this.state.session
     if (session === null) throw new VaultLockedError('sign in first')
+    deferBackupOffer(this.network, session.identityId, protection)
     return this.run(async () => this.open(await protectVault(this.network, session.identityId, protection), 'vault'))
   }
 
@@ -1001,6 +1011,7 @@ export class AuthController {
    * moved: the key is safe on this device, and the next unlock finishes the move.
    */
   private async commitKey(secret: VaultSecret, protection: Protection, options: Parameters<typeof storeInVault>[3] = {}): Promise<StoreOutcome> {
+    deferBackupOffer(this.network, secret.identityId, protection)
     try {
       return await storeInVault(this.network, secret, protection, options)
     } catch (e) {
@@ -1039,6 +1050,7 @@ export class AuthController {
    * unlocked for the {@link openStored} that follows; a failed run calls {@link logout}.
    */
   async persistKey(secret: VaultSecret, protection: Protection, options: { readonly staged?: boolean } = {}): Promise<void> {
+    deferBackupOffer(this.network, secret.identityId, protection)
     if (options.staged) await stageInVault(this.network, secret, protection)
     else await storeInVault(this.network, secret, protection)
   }
@@ -1395,6 +1407,7 @@ export class AuthController {
     const extra = [...rest.map((k) => toExtraKey(k, forge)), ...kept]
     const secret: VaultSecret = { identityId, keyId: main.keyId, wif: main.wif, ...(extra.length ? { extra } : {}) }
     let stored: StoreOutcome
+    deferBackupOffer(this.network, identityId, protection)
     try {
       stored = await storeInVault(this.network, secret, protection, {
         ...(pending !== null ? { dropStagedKeyId: pending.keyId } : {}),

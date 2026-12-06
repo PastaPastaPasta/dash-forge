@@ -74,7 +74,7 @@ export function PasskeyOffer(): JSX.Element | null {
           </span>
         </p>
         <div className="flex items-center gap-1">
-          <Link href="/settings/keys/#passkeys" onClick={done} className={buttonClass({ size: 'sm', variant: 'primary' })} data-testid="passkey-offer-setup">
+          <Link href="/settings/keys/#passkeys" onClick={done} className={buttonClass({ size: 'sm', variant: 'outline' })} data-testid="passkey-offer-setup">
             Set up backup
           </Link>
           <Button size="sm" variant="ghost" onClick={done} data-testid="passkey-offer-dismiss">
