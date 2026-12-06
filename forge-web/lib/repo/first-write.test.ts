@@ -40,7 +40,7 @@ describe('a 1-of-1 organization creating a repository', () => {
 
   it('shows the member its consent (0.000318 measured on testnet), not a co-signer request', () => {
     const solo = previewSoloRepoCreate({ name: 'w7-anvil' }, known, known)
-    expect(dash(shownCredits(newRequestCost(4)))).toBeCloseTo(0.00444, 6)
+    expect(dash(shownCredits(newRequestCost(4)))).toBeCloseTo(0.00452, 6)
     expect(dash(shownCredits(solo.member))).toBeGreaterThanOrEqual(0.000318)
     expect(dash(shownCredits(solo.member))).toBeLessThan(0.00036)
     // The member's first forge-core write also stores its contract nonce.

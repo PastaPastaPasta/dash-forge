@@ -483,7 +483,8 @@ export interface CostPreview {
   readonly credits: number
   /**
    * What the write is expected to charge, when it is below `credits` (first-write facts not read
-   * yet, writes the bound reserves that will not happen): display only. Absent: `credits`.
+   * yet, writes the bound reserves that will not happen, a measured typical charge under a
+   * headroomed bound): display only. Absent: `credits`.
    */
   readonly expected?: number
   /**

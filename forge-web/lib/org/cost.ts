@@ -18,10 +18,10 @@ const SHARE_CREDITS = 61_000_000
  * fees from Platform Explorer): proposals 56.2M–66.4M (a repository request's three, 56–61M),
  * signatures 43.2M–47.0M (55–59M only on a key change's identity update), send records
  * 39.4M–42.9M, a hello 40–50M, a key change naming two or three members 45–48M. A request's
- * total lands a few percent under these (a key change's, with its larger signature, about 1%);
- * its bound stays the headroomed figure above.
+ * total lands up to 10% under these, a key change's about 2% (its identity update's signature
+ * runs ~10M over a plain one's); its bound stays the headroomed figure above.
  */
-const PROPOSAL_EXPECTED = 64_000_000
+const PROPOSAL_EXPECTED = 66_000_000
 const APPROVE_EXPECTED = 47_000_000
 const BROADCAST_EXPECTED = 43_000_000
 const CHANGE_EXPECTED = 45_000_000
@@ -41,7 +41,7 @@ function write(credits: number, expected?: number): OrgWrite {
 function preview(writes: readonly OrgWrite[]): CostPreview {
   const credits = writes.reduce((a, w) => a + w.bound, 0)
   const largest = Math.max(0, ...writes.map((w) => w.bound))
-  const expected = writes.reduce((a, w) => a + Math.min(w.expected, w.bound), 0)
+  const expected = writes.reduce((a, w) => a + w.expected, 0)
   return previewCredits(credits, { budget: credits + largest, balance: credits + largest * 4 }, expected)
 }
 

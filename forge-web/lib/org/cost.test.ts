@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { HEADROOM, shownCredits } from '../sdk/cost'
 import { inviteCost, newRequestCost, orgWritesCost } from './cost'
 
-/** Charges of real `orgMessage` writes on testnet (2026-12-06, Platform Explorer fees, credits). */
+/** Charges of real `orgMessage` writes on testnet (2026-12-06, Platform Explorer fees, credits); shown estimates stay at or up to 10% above. */
 const CHARGED = {
   // 7X4AP1C… asking for a repository: three proposals, then its signature on each.
   repoRequest: [59_557_720, 56_362_180, 60_860_060, 45_383_340, 45_023_080, 44_522_840],
