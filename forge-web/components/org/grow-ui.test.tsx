@@ -155,7 +155,10 @@ describe('a change of signers', () => {
     const dg = host.querySelector<HTMLDetailsElement>('[data-testid="org-join-dg"]')!
     expect(dg.open).toBe(false)
     expect(dg.querySelector('summary')!.textContent).toBe('Using dg?')
-    expect(dg.querySelector('code')!.textContent).toMatch(/^dg org join Org1 00000000000000b2 --network \S+/)
+    const lines = [...dg.querySelectorAll('code')].map((c) => c.textContent)
+    expect(lines[0]).toMatch(/^dg storage sync add-key --network \S+/)
+    expect(lines[1]).toMatch(/^dg org join Org1 00000000000000b2 --network \S+/)
+    expect(dg.textContent).toContain('turns on settings sync first')
     expect(host.querySelector('[data-testid="org-change-approve"]')).toBeNull()
   })
 

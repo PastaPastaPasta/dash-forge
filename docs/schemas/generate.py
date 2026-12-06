@@ -788,15 +788,25 @@ cmd('org continue', 'An organization\'s creation or change of signers picked up 
     'network': S,
 }, ['status', 'orgId'])
 none('org key backup', 'it shows the organization key only to a person at a terminal')
+# What a request that is on Platform created (dg's `created_json`): only for a repository create.
+ORG_CREATED = {
+    'repoId': D('When the request created a repository: its id.', S),
+    'ownerId': D('With repoId: the organization that owns it.', S),
+    'name': D("With repoId: the repository's name.", S),
+    'remoteUrl': D('With repoId: its dash:// remote URL.', S),
+    'webUrl': D("With repoId: its page in the network's web app.", S),
+}
 cmd('org sign', 'A request signed (and put on Platform when this signature completed it).', {
     'status': E('signed', 'alreadySigned', 'done'), 'org': S, 'id': S, 'collected': I, 'threshold': I,
     'broadcast': D('Parts of the request this run put on Platform.', I),
+    **ORG_CREATED,
 }, ['status', 'id', 'collected', 'threshold'])
 cmd('org decline', 'A request declined.', {
     'status': E('declined'), 'org': S, 'id': S, 'posted': I,
 }, ['status', 'id'])
 cmd('org finish', 'A fully signed request put on Platform. A request that cannot finish yet exits with an error instead.', {
     'status': E('done'), 'org': S, 'id': S, 'broadcast': I, 'collected': I, 'threshold': I,
+    **ORG_CREATED,
 }, ['status', 'id'])
 cmd('org publish', 'The request that publishes the organization on Platform: its roster and the N-of-M link in its profile (`unchanged`: both are already there, nothing posted).', {
     **ORG_REQUESTED, 'status': E('requested', 'unchanged', 'done'),

@@ -51,9 +51,10 @@ async fn member_phrase(
 ) -> Result<(Seed, MemberKeys, Source)> {
     let typed =
         args.phrase_file.is_some() || std::env::var("DG_ORG_PHRASE").is_ok_and(|v| !v.is_empty());
-    if let crate::sync::SyncState::On { key, contract } = crate::sync::state(ctx) {
-        let store = PlatformUserStore::open(client, &contract, None).await?;
-        if let Some(p) = UserSync::new(&key, &store).org_phrase().await? {
+    let sync = crate::sync::state(ctx);
+    if let crate::sync::SyncState::On { key, contract } = &sync {
+        let store = PlatformUserStore::open(client, contract, None).await?;
+        if let Some(p) = UserSync::new(key, &store).org_phrase().await? {
             let seed = Seed::from_phrase(p.expose(), "")?;
             let keys = MemberKeys::derive(&seed);
             return Ok((seed, keys, Source::Synced));
@@ -69,7 +70,7 @@ async fn member_phrase(
         let (seed, keys) = unlock(ctx, args)?;
         return Ok((seed, keys, Source::Typed));
     }
-    Err(no_key_home().into())
+    Err(no_key_home(&sync, &ctx.network_label()).into())
 }
 
 /// Keep a [`Source::Fresh`] phrase in the synced slot (a write, so only after the member agreed
@@ -98,13 +99,55 @@ async fn keep_fresh(
     Ok(Some((seed, keys)))
 }
 
-/// Sync is off and no phrase was typed: the organization key has nowhere to live.
-pub(super) fn no_key_home() -> UserError {
-    UserError::new(
-        codes::USAGE,
-        "your organization key needs a home before you make or join an organization",
-    )
-    .fix("turn on settings sync first: `dg storage sync add-key` (then every device of yours has the key), or pass --phrase-file with a 24-word phrase you keep safe")
+/// No organization key in synced settings (`sync` says why) and none typed: E201 with the one
+/// step that gives it a place, for that state.
+pub(super) fn no_key_home(sync: &crate::sync::SyncState, network: &str) -> UserError {
+    use crate::sync::SyncState;
+    const SAVED: &str = "already saved your organization key in a file (`dg org key backup` shows it where you have it)? pass it with --phrase-file <file>";
+    let u = match sync {
+        SyncState::Off => UserError::new(
+            codes::USAGE,
+            "settings sync is off: dg keeps your organization key in your synced settings",
+        )
+        .fix(format!(
+            "turn on settings sync, then run this command again: {SYNC_ON}"
+        ))
+        .fix(SAVED),
+        SyncState::Locked => UserError::new(
+            codes::USAGE,
+            "your synced settings are locked: their key is in a passphrase-sealed file",
+        )
+        .fix("set DASH_FORGE_PASSPHRASE, then run this command again")
+        .fix(SAVED),
+        SyncState::On { .. } => UserError::new(
+            codes::USAGE,
+            "your synced settings hold no organization key yet",
+        )
+        .fix("run this command in a terminal: it asks for your organization key")
+        .fix(SAVED),
+        SyncState::Unavailable => UserError::new(
+            codes::USAGE,
+            format!("{network} has no settings sync, so dg can't keep your organization key for you"),
+        )
+        .fix("pass your organization key with --phrase-file <file>: your saved key, or a new 24-word recovery phrase you write down and keep safe"),
+    };
+    u.cause("an organization key signs for you in every organization you're in")
+}
+
+/// The command that turns settings sync on (it asks for the recovery phrase once).
+pub(super) const SYNC_ON: &str = "`dg storage sync add-key`";
+
+/// What `dg org add` asks the member to send `who`: joining keeps the new organization key in
+/// synced settings, so sync comes first ([`no_key_home`]).
+pub(super) fn invite_lines(who: &str, org_id: &str, change: &str) -> [String; 3] {
+    [
+        format!("Send this to {who}:"),
+        format!(
+            "  Turn on settings sync first, if it is off: {}",
+            SYNC_ON.trim_matches('`')
+        ),
+        format!("  Then join: dg org join {org_id} {change}"),
+    ]
 }
 
 /// The synced member phrase's keys, when sync is on, the slot holds one and no phrase was typed.
@@ -923,10 +966,7 @@ pub async fn change(
     )
     .await?;
     if let Some(who) = add {
-        say(
-            ctx,
-            &format!("Send this to {who}: dg org join {} {change}", s.org_id),
-        );
+        say(ctx, &invite_lines(who, &s.org_id, &change).join("\n"));
     }
     let status = drive(ctx, &s, &mut log, &change, false).await?;
     conclude(ctx, &s, &mut log, &change, &status).await

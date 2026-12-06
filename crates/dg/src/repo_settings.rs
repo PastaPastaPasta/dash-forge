@@ -240,7 +240,8 @@ async fn moved_target(s: &Session, target: &str) -> Result<Option<forge_core::sc
         .into());
     }
     let target_ref = crate::common::RepoRef::parse(target)?;
-    let to = crate::common::resolve_for(&s.client, None, &target_ref).await?;
+    let me = s.identity.id();
+    let to = crate::common::resolve_viewing(&s.client, None, Some(&me), &target_ref).await?;
     if to.repo_id == s.repo.repo_id {
         return Err(crate::errors::usage("a repository cannot move to itself"));
     }
