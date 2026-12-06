@@ -318,17 +318,11 @@ pub fn require_enabled(ctx: &Ctx) -> Result<()> {
 // --- the local record ------------------------------------------------------------------------
 
 fn store_path() -> Result<PathBuf> {
-    Ok(crate::config::config_dir()?.join("orgs.json"))
+    Ok(crate::config::config_dir()?.join(core_org::local::FILE))
 }
 
 fn load_all_from(path: &Path) -> Result<Vec<OrgRecord>> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("reading {}", path.display()))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
-    }
+    core_org::local::load(path).with_context(|| format!("reading {}", path.display()))
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -352,23 +346,7 @@ pub fn connected(ctx: &Ctx) -> Vec<OrgRecord> {
 /// The organizations `me` sees on `network` in `orgs.json`, read without a [`Ctx`]: those
 /// connected here, and those found through `me`.
 pub fn records_on(network: &str, me: Option<&str>) -> Vec<OrgRecord> {
-    let all = store_path()
-        .and_then(|p| load_all_from(&p))
-        .unwrap_or_default();
-    visible(all, network, me)
-}
-
-/// The records `me` sees on `network`: those connected here, and those found through `me`; one
-/// per organization, a connected one first.
-fn visible(all: Vec<OrgRecord>, network: &str, me: Option<&str>) -> Vec<OrgRecord> {
-    let mut out: Vec<OrgRecord> = all
-        .into_iter()
-        .filter(|r| r.network == network && (r.via.is_none() || r.via.as_deref() == me))
-        .collect();
-    out.sort_by_key(|r| r.via.is_some());
-    let mut seen = std::collections::BTreeSet::new();
-    out.retain(|r| seen.insert(r.org_id.clone()));
-    out
+    core_org::local::records_on(network, me)
 }
 
 fn remember(record: &OrgRecord) -> Result<()> {
@@ -2233,6 +2211,7 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forge_core::org::local::visible;
 
     fn record(network: &str, id: &str, label: &str) -> OrgRecord {
         OrgRecord {

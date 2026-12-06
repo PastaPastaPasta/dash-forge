@@ -122,6 +122,117 @@ pub async fn resolve_named(client: &PlatformClient, owner: &str, name: &str) -> 
         .ok_or(Error::NotFound)
 }
 
+/// [`resolve_named`] where `owner` may also be the name of an organization this computer knows
+/// ([`resolve_repo_owner`]; `viewer`: the signed-in identity, whose organizations count too).
+pub async fn resolve_named_for(
+    client: &PlatformClient,
+    owner: &str,
+    viewer: Option<&str>,
+    name: &str,
+) -> Result<RepoRef> {
+    repo_slug(name)?;
+    let owner = resolve_repo_owner(client, owner, viewer, name).await?;
+    resolve_named(client, &owner, name).await
+}
+
+/// The identity id a repository owner names: an identity id; a DPNS name, which comes first;
+/// else the name of an organization this computer knows (`orgs.json`: connected here, or found
+/// through `viewer`), as dg prints an organization's repositories (`w8org/orgrepo`). Network
+/// failures are never read as "no such name". `name` is the repository, for the messages.
+pub async fn resolve_repo_owner(
+    client: &PlatformClient,
+    owner: &str,
+    viewer: Option<&str>,
+    name: &str,
+) -> Result<String> {
+    let dpns = resolve_owner(client, owner).await;
+    if looks_like_identity_id(owner.strip_prefix('@').unwrap_or(owner)) {
+        return dpns;
+    }
+    let orgs = crate::org::local::records_on(&client.target().network.key(), viewer);
+    match (dpns, org_named(&orgs, owner)) {
+        (Ok(id), OrgName::None) => Ok(id),
+        (Ok(id), OrgName::One(org)) if org == id => Ok(id),
+        (Ok(id), OrgName::One(org)) => {
+            eprintln!("{}", dpns_over_org_note(owner, &id, &[org], name));
+            Ok(id)
+        }
+        (Ok(id), OrgName::Many(orgs)) => {
+            eprintln!("{}", dpns_over_org_note(owner, &id, &orgs, name));
+            Ok(id)
+        }
+        (Err(Error::User(u)), OrgName::One(org)) if u.code == codes::NOT_FOUND => Ok(org),
+        (Err(Error::User(u)), OrgName::Many(orgs)) if u.code == codes::NOT_FOUND => {
+            Err(ambiguous_org(owner, &orgs, name).into())
+        }
+        (Err(e), _) => Err(e),
+    }
+}
+
+/// What an owner name is among the organizations this computer knows.
+#[derive(Debug, PartialEq, Eq)]
+enum OrgName {
+    None,
+    One(String),
+    /// Several organizations carry the name: their ids, sorted.
+    Many(Vec<String>),
+}
+
+/// The organizations named `owner` (as typed, `@` allowed; ASCII case ignored, as `dg org`
+/// commands match names). A name with any other difference (a look-alike letter, a `.dash`
+/// suffix) is not that organization's.
+fn org_named(orgs: &[crate::org::OrgRecord], owner: &str) -> OrgName {
+    let owner = owner.strip_prefix('@').unwrap_or(owner);
+    let mut ids: Vec<String> = orgs
+        .iter()
+        .filter(|r| r.label.trim().eq_ignore_ascii_case(owner))
+        .map(|r| r.org_id.clone())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    match ids.len() {
+        0 => OrgName::None,
+        1 => OrgName::One(ids.remove(0)),
+        _ => OrgName::Many(ids),
+    }
+}
+
+/// `owner/name` with each organization id in `ids`, as a reader types it.
+fn id_forms(ids: &[String], name: &str) -> String {
+    ids.iter()
+        .map(|id| format!("`{id}/{name}`"))
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+/// E203 when `owner` is the name of more than one organization this computer knows and no DPNS
+/// name.
+fn ambiguous_org(owner: &str, ids: &[String], name: &str) -> UserError {
+    UserError::new(
+        codes::INVALID_REPO_REF,
+        format!(
+            "{} is the name of {} of your organizations",
+            crate::org::one_line(owner),
+            ids.len()
+        ),
+    )
+    .fix(format!(
+        "name the organization by its id: {} (`dg org list` shows which is which)",
+        id_forms(ids, name)
+    ))
+    .note("nothing was read or written")
+}
+
+/// The note when `owner` is a DPNS name (of `id`, which is used) and also the name of an
+/// organization of yours.
+fn dpns_over_org_note(owner: &str, id: &str, orgs: &[String], name: &str) -> String {
+    format!(
+        "note: {} is the DPNS name of {id}, which this command uses; for your organization of that name use {}",
+        crate::org::one_line(owner),
+        id_forms(orgs, name)
+    )
+}
+
 /// The repo `owner` named `slug`, if it exists (proved either way).
 pub async fn find_named(
     client: &PlatformClient,
@@ -282,6 +393,65 @@ pub struct RepoSummary {
 #[cfg(test)]
 mod tests {
     use super::{dpns_label, looks_like_identity_id, not_registered, repo_slug};
+
+    fn org(id: &str, label: &str) -> crate::org::OrgRecord {
+        crate::org::OrgRecord {
+            network: "testnet".into(),
+            org_id: id.into(),
+            room: String::new(),
+            relay: String::new(),
+            auth_pub: String::new(),
+            label: label.into(),
+            threshold: 1,
+            members: Vec::new(),
+            dismissed: Vec::new(),
+            via: None,
+        }
+    }
+
+    /// An organization's name, as dg prints its repositories, names it; case is ignored as in
+    /// `dg org`, and a look-alike or a `.dash` name does not.
+    #[test]
+    fn an_owner_name_matches_the_organizations_of_that_name() {
+        use super::{org_named, OrgName};
+        let orgs = [
+            org("OrgA", "w8org"),
+            org("OrgB", "other"),
+            org("OrgA", "w8org"),
+        ];
+        assert_eq!(org_named(&orgs, "w8org"), OrgName::One("OrgA".into()));
+        assert_eq!(org_named(&orgs, "@W8ORG"), OrgName::One("OrgA".into()));
+        assert_eq!(org_named(&orgs, "w8org.dash"), OrgName::None);
+        assert_eq!(org_named(&orgs, "w80rg"), OrgName::None);
+        assert_eq!(org_named(&orgs, "nobody"), OrgName::None);
+        let twins = [org("OrgB", "Team"), org("OrgA", "team")];
+        assert_eq!(
+            org_named(&twins, "team"),
+            OrgName::Many(vec!["OrgA".into(), "OrgB".into()])
+        );
+    }
+
+    /// Two organizations of one name: an error that names the id form of each, not a guess.
+    #[test]
+    fn an_ambiguous_organization_name_asks_for_the_id() {
+        let u = super::ambiguous_org("team", &["OrgA".into(), "OrgB".into()], "app");
+        assert_eq!(u.code, "E203");
+        assert_eq!(u.message, "team is the name of 2 of your organizations");
+        assert_eq!(
+            u.fix[0],
+            "name the organization by its id: `OrgA/app` or `OrgB/app` (`dg org list` shows which is which)"
+        );
+    }
+
+    /// DPNS names come first; the note says which identity was used and how to reach the
+    /// organization instead.
+    #[test]
+    fn a_dpns_name_wins_over_an_organization_name_with_a_note() {
+        assert_eq!(
+            super::dpns_over_org_note("w8org", "Dpns1", &["OrgA".into()], "app"),
+            "note: w8org is the DPNS name of Dpns1, which this command uses; for your organization of that name use `OrgA/app`"
+        );
+    }
 
     /// QW2-082: an unregistered name says which network it was looked up on, and the fix
     /// does not call every identity an owner (it resolves assignees and runners too).
