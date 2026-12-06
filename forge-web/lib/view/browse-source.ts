@@ -21,6 +21,7 @@ import { shortId } from '../utils'
 
 import { ACTIVE_NETWORK, CHUNK_PAYLOAD_MAX, PACK_KIND } from '../constants'
 import { keepIndexRange, loadIndexArtifact, storedIndexArtifact, storedIndexRanges } from './index-cache'
+import { dropRootCache } from './root-cache'
 import { endIndexProgress, noteIndexProgress } from './index-progress'
 import { attachHistory, chainHistory, historySource, type HistorySource } from './history-source'
 import {
@@ -2730,6 +2731,8 @@ onRepoContentWritten((repo) => {
   staleRepoTimelines(repo)
   for (const k of [...browseCache.keys()]) if (k.startsWith(`${repo.repoId}#`)) invalidateBrowseContext(k)
   invalidateBrowseContext(repo.repoId)
+  // The repo home's last-seen list for the next visit (`root-cache.ts`) may no longer be what it holds.
+  dropRootCache(ACTIVE_NETWORK.key, repo.repoId)
 })
 
 function browseEntryLive(entry: BrowseCacheEntry): boolean {

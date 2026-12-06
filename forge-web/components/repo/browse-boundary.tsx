@@ -125,6 +125,7 @@ export function BrowseBoundary({
   repo,
   addr,
   unreachable,
+  loading,
   children,
 }: {
   repo: RepoRef
@@ -135,6 +136,8 @@ export function BrowseBoundary({
    * (a commit's check runs, QW4-031). Absent: the card alone.
    */
   unreachable?: (card: JSX.Element) => JSX.Element
+  /** What shows while the browse context resolves, instead of the spinner. */
+  loading?: ReactNode
   /**
    * The view over a ready reader. `retry` is its "Try again": it drops the repo's browse context,
    * so the view is rebuilt on a freshly resolved reader. Re-running on the same reader fails the
@@ -153,7 +156,7 @@ export function BrowseBoundary({
 
   switch (state.kind) {
     case 'loading':
-      return <BrowseLoading repoKey={key} label={state.label} />
+      return loading ? <>{loading}</> : <BrowseLoading repoKey={key} label={state.label} />
     case 'error':
       if (state.cause instanceof StorageUnreachableError) {
         const card = <StorageUnreachableCard repo={repo} addr={addr} packs={state.cause.packs} retry={state.retry} />
