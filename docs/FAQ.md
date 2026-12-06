@@ -40,7 +40,7 @@ Mostly not. Every Platform read is checked against a proof, and every byte is ch
 
 ## Does the website track me?
 
-No. forge.dashhq.org loads no analytics script. A build can turn on Cloudflare Web Analytics with `NEXT_PUBLIC_CF_BEACON_TOKEN` (cookieless: page views, the referrer, the browser, the country and load times), and the IPFS release never has any. See [Hosting §6](hosting.md#privacy-the-hosted-site-counts-visits).
+No. forge.dashhq.org loads no analytics script. A build can turn on Cloudflare Web Analytics with `NEXT_PUBLIC_CF_BEACON_TOKEN` (cookieless: page views, the referrer, the browser, the country and load times), and the IPFS release never has any. See [Hosting §6](hosting.md#privacy-what-a-build-with-the-beacon-counts).
 
 ## Who pays for it?
 

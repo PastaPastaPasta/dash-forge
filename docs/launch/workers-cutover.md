@@ -32,7 +32,7 @@ In the same run:
 
 The agent's Cloudflare token can't make these changes. Each is needed once, for both hostnames:
 
-1. **Web Analytics injects nothing on these hosts.** Web Analytics → site `dashhq.org` → Manage site → Advanced options → Add rule: host `testnet-forge.dashhq.org`, path `*`, Exclude. Add the same rule for `forge.dashhq.org`. Without it, Cloudflare inserts its beacon into every page, and `dg verify-app` fails (seen on a test hostname, 2026-11-30). The mainnet build carries its own beacon, so mainnet is still counted.
+1. **Web Analytics injects nothing on these hosts.** Web Analytics → site `dashhq.org` → Manage site → Advanced options → Add rule: host `testnet-forge.dashhq.org`, path `*`, Exclude. Add the same rule for `forge.dashhq.org`. Without it, Cloudflare inserts its beacon into every page, and `dg verify-app` fails (seen on a test hostname, 2026-11-30).
 2. **No other HTML rewriting.** Rocket Loader, Email Address Obfuscation (on for the zone today) and Server Side Excludes stay off for these hosts. A Configuration Rule matching both hostnames can turn each one off.
 3. **No zone cache or header rule for `/_next/static/` matches these hosts.** Such a rule would also keep `index.html` under a chunk's name for a year ([hosting.md §9](../hosting.md#9-cloudflare-workers-static-assets)).
 4. **A deploy token.** Create a Cloudflare token with only **Account → Workers Scripts → Edit**. Store it as the `CLOUDFLARE_API_TOKEN` secret of the GitHub environment `cloudflare-workers`. Set the repository variable `CLOUDFLARE_ACCOUNT_ID` to the account id. Then run `pages-testnet.yml` and `pages.yml` from master (workflow_dispatch); for `pages.yml`, set `confirm_network` to `mainnet`.
@@ -109,7 +109,7 @@ Run `set +u` when done, or it stays on in that shell.
    curl -s -o /dev/null -w '%{http_code}\n' $H/4baSDfDa9Bn1uMVTMkqyKHTmKx8ChBiXSQhsWEjN8zNd/hello-forge   # 200
    curl -s -A 'Slackbot-LinkExpanding 1.0' $H/4baSDfDa9Bn1uMVTMkqyKHTmKx8ChBiXSQhsWEjN8zNd/hello-forge | grep -c 'og:image'   # 1: previews unfurl
    curl -s $H/forge-manifest.json | jq -r .commit   # master's head at the last deploy
-   curl -s -H 'Accept: text/html' -A 'Mozilla/5.0' $H/ | grep -o -i '<script[^>]*static\.cloudflareinsights\.com' | wc -l   # 0 on testnet (1 on mainnet)
+   curl -s -H 'Accept: text/html' -A 'Mozilla/5.0' $H/ | grep -o -i '<script[^>]*static\.cloudflareinsights\.com' | wc -l   # 0
    dg verify-app $H --signer-workflow PastaPastaPasta/dash-forge/.github/workflows/pages-testnet.yml
    curl -4 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' $H/   # 200 over IPv4
    (cd forge-web && node scripts/storage-survival.mjs read $H /work/tmp/cutover-$WORKER)   # "ok": true, servedBy cloudflare
@@ -132,7 +132,7 @@ Repeat section 3 with these values:
 | `WORKER` | `forge-web-testnet` | `forge-web-mainnet` |
 | Short URL to check | the one in 3.4 | `/forge/dash-forge` |
 | `dg verify-app` | `--signer-workflow …/pages-testnet.yml` | no `--signer-workflow` (the default is `pages.yml`) |
-| Beacon count | 0 | 1, the build's own |
+| Beacon count | 0 | 0 |
 | Where a deploy's live check runs | the `workers` job | the Pages `deploy` job ("Check the live site serves this build"); it polls forge.dashhq.org, so after the move it reads the Worker |
 
 Before mainnet, its `workers` deploy must also carry the previous builds' chunks: the build job's "Keep the previous builds' static chunks" step logs "kept the live build <sha>'s chunks". From 2026-11-20 until the `[slug]` fix in `pages.yml` (2026-12-04), every mainnet deploy dropped them ("not keeping build gen1's chunks: unexpected name"), on Pages too. Until the live-site fetch (2026-12-04), they were also dropped whenever GitHub had evicted the Actions cache since the last deploy.
