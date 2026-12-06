@@ -243,7 +243,7 @@ export default function NewRepoPage(): JSX.Element {
   }, [branchError])
   // Members-only content is an advanced option, collapsed, unless it holds up the create.
   const membersDetailsRef = useRef<HTMLDetailsElement>(null)
-  const membersNeedAttention = withMembers && (needsUnlock || ops.error !== null)
+  const membersNeedAttention = ops.settled && withMembers && (needsUnlock || ops.error !== null)
   useEffect(() => {
     if (membersNeedAttention && membersDetailsRef.current) membersDetailsRef.current.open = true
   }, [membersNeedAttention])

@@ -177,6 +177,22 @@ describe('/new: members-only content at creation', () => {
     expect(createButton().disabled).toBe(false)
   })
 
+  it('a locked tab that turns out to hold no encryption key: the box it opened while checking closes again', async () => {
+    unlockScope = 'signing'
+    held = null
+    await render()
+    const details = q('new-members-details') as HTMLDetailsElement
+    expect(details.querySelector('summary')?.textContent).toBe('Members-only content (off: needs your encryption key)')
+    expect(details.open).toBe(false)
+  })
+
+  it('a locked tab: unticking inside the box it opened keeps it open', async () => {
+    unlockScope = 'signing'
+    await render()
+    act(() => box().click())
+    expect((q('new-members-details') as HTMLDetailsElement).open).toBe(true)
+  })
+
   it('a locked tab with no encryption key stored: a private create sets the key up in place, not in Settings', async () => {
     unlockScope = 'signing'
     held = null
