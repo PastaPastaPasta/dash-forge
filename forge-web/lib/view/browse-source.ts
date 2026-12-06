@@ -2397,6 +2397,9 @@ function openFragment(sdk: EvoSDK, repo: RepoRef, m: PackManifest): Promise<Obje
  * uploader, and peer blocks are checked against the CID that uploader recorded; an HTTP gateway's
  * or an external mirror's range is anyone's, and only a whole artifact is checked (its sha256).
  * `progressKey`: the repo whose code pages show a whole read's progress (a fork's, for its parent).
+ * Several full indexes of one history (a mirror re-indexing on each sync): the newest full one and
+ * the fragments after it are tried first ({@link newestFullIndex}), every fragment only when they
+ * do not cover `space`.
  */
 async function publishedLocator(
   sdk: EvoSDK,
@@ -2425,10 +2428,12 @@ async function publishedLocator(
   // A mirror that indexes its whole history again on each sync publishes several full indexes
   // of it. The newest full one, with the fragments published after it, answers alone; every
   // fragment is read only when that set does not cover the space after all.
-  const newest = newestFullIndex(fragments, reachOf, space)
+  // Sealed fragments' sizes are not row counts, so only a plain public repo's are compared.
+  const newest = repo.visibility === 'public' && convertedReads(repo) === null ? newestFullIndex(fragments, reachOf, space) : null
   if (newest !== null) {
     const answer = await mergedFragments(newest)
-    if (answer instanceof FragmentedIndex || (answer instanceof ObjectLocator && coversSpace(answer, space))) return answer
+    // `behind` holds for every fragment too: an older one reaches no pack past the newest's.
+    if (answer === 'behind' || answer instanceof FragmentedIndex || (answer instanceof ObjectLocator && coversSpace(answer, space))) return answer
   }
   return mergedFragments(fragments)
 
