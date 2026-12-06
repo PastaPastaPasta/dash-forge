@@ -276,6 +276,8 @@ export function changePartOf(view: KeyChangeView, read: ForgeOrgRead, me: string
   // Each part's kind for its size: the identity update, the roster (only with one), the profile.
   const kind = (i: number): number => (count === 2 && i === 1 ? 2 : i)
   const signed = (i: number): boolean => Object.keys(view.parts[i]?.approvals ?? {}).some((k) => keys.has(k))
+  // Done: only keeping its share of the new keys is left.
+  if (view.stage === 'done') return { members, bind: false, hello: false, config: false, ceremony: false, proposals: [], approvals: [], broadcasts: 0, keep: !recorded }
   return {
     members,
     bind: keys.size === 0,
@@ -284,7 +286,7 @@ export function changePartOf(view: KeyChangeView, read: ForgeOrgRead, me: string
     ceremony: view.ceremony?.status !== 'complete',
     proposals: author && !view.landed ? parts.filter((i) => i >= view.parts.length).map(kind) : [],
     approvals: view.landed ? [] : parts.filter((i) => !signed(i)).map(kind),
-    broadcasts: view.stage === 'done' ? 0 : parts.filter((i) => view.parts[i]?.status !== 'executed').length,
+    broadcasts: parts.filter((i) => view.parts[i]?.status !== 'executed').length,
     keep: !recorded,
   }
 }
@@ -597,6 +599,8 @@ export async function joinChange(ctx: GrowContext, read: ForgeOrgRead, unlocked:
 // --- Client duties (§12.3, §12.4) ---------------------------------------------------------------
 
 export interface AdvanceOptions {
+  /** The changes this member approved in this tab: only their steps are taken (each spends). */
+  readonly approved: (change: string) => boolean
   /** Records the pointer in the `org` slot once a change is done. */
   readonly pointer?: (orgId: string, pointer: { room: string; cid: string; organizer: string; label: string }) => Promise<void>
   readonly onRecord?: (record: OrgRecord) => void
@@ -611,10 +615,11 @@ export interface AdvanceOptions {
  * finishes it; then each member keeps its sealed share and pointer for the new set. Returns
  * whether it posted or sent anything (the caller reads again and repeats).
  */
-export async function advance(ctx: GrowContext, read: ForgeOrgRead, unlocked: Unlocked, opts: AdvanceOptions = {}): Promise<boolean> {
+export async function advance(ctx: GrowContext, read: ForgeOrgRead, unlocked: Unlocked, opts: AdvanceOptions): Promise<boolean> {
   let acted = false
   for (const view of keyChangeViews(read)) {
     const { change } = view
+    if (!opts.approved(change.id)) continue
     const mine = change.body.members.indexOf(ctx.auth.identityId)
     const myHello = mine >= 0 ? (change.hellos[mine] ?? null) : null
     const isAuthor = change.author === unlocked.keys.authPub && change.authorIdentity === ctx.auth.identityId

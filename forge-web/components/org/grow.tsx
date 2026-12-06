@@ -19,9 +19,11 @@ import { CostPreview } from '@/components/ui/cost-preview'
 import { CopyRow } from '@/components/ui/copy-row'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { Field, Input } from '@/components/ui/input'
+import { useOrgWriteGuard } from '@/components/org/use-org-guard'
 import { useAuth } from '@/contexts/auth-context'
 import { useCopy } from '@/hooks/use-copy'
 import { useOrgKey } from '@/hooks/use-org-key'
+import { approveChange, useChangeApproved } from '@/hooks/use-forge-org'
 import { refreshOrgs, useOrgRecords } from '@/hooks/use-orgs'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { useSdk } from '@/hooks/use-sdk'
@@ -33,6 +35,7 @@ import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/fund
 import { orgNetworkName } from '@/lib/org/gate'
 import { changePartOf, createOrganization, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, keyChangeViews, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
 import { orgPortFor } from '@/lib/org/service'
+import type { OrgRecord } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
 import { errorMessage } from '@/lib/utils'
 import { keyStepOf } from '@/lib/user-sync/session'
@@ -312,34 +315,50 @@ export function changeNeedsMyKey(view: KeyChangeView, me: string | null, recorde
   return joined || change.authorIdentity === me
 }
 
-/** One pending change of signers: its steps, the link to send, and Approve for a current member it names. */
+/** Whether this browser's record of the organization is `view`'s new set already. */
+export const isRecorded = (records: readonly OrgRecord[], orgId: string, view: KeyChangeView): boolean =>
+  records.some((r) => r.orgId === orgId && r.threshold === view.threshold && r.members.length === view.size)
+
+/**
+ * One pending change of signers: its steps, the link to send, and, when this member's tab has
+ * steps to take, what they cost and Approve. The tab spends only after that press (or Join).
+ */
 export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: ForgeOrgRead }): JSX.Element {
   const { signer } = useAuth()
   const key = useOrgKey()
+  const guard = useOrgWriteGuard()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const mine = signer ? view.change.body.members.indexOf(signer.identityId) : -1
-  // Approve is a current signer's; an invitee joins from its own card (JoinCard), not here.
-  const currentSigner = signer !== null && (read.current?.config.participants ?? []).some((p) => memberIdentity(read, p.authPub) === signer.identityId)
-  const needsMe = mine >= 0 && view.change.hellos[mine] === null && currentSigner
-  const isAuthor = signer?.identityId === view.change.authorIdentity
-  const recorded = useOrgRecords().some((r) => r.orgId === read.orgId && r.threshold === view.threshold && r.members.length === view.size)
-  // A reloaded tab holds the signing key only: the steps wait for the organization key, so ask for it here.
-  const waitsForKey = key.state === 'no-sync' && changeNeedsMyKey(view, signer?.identityId ?? null, recorded)
+  const me = signer?.identityId ?? null
+  const mine = me !== null ? view.change.body.members.indexOf(me) : -1
+  // Approve with a hello is a current signer's; an invitee joins from its own card (JoinCard), not here.
+  const currentSigner = me !== null && (read.current?.config.participants ?? []).some((p) => memberIdentity(read, p.authPub) === me)
+  const needsHello = mine >= 0 && view.change.hellos[mine] === null && currentSigner
+  const isAuthor = me === view.change.authorIdentity
+  const recorded = isRecorded(useOrgRecords(), read.orgId, view)
+  const approved = useChangeApproved(read.orgId, view.change.id, me)
+  const hasSteps = changeNeedsMyKey(view, me, recorded)
+  const asks = needsHello || (hasSteps && !approved)
+  // A reloaded tab holds the signing key only: its steps wait for the organization key, so ask for it here.
+  const waitsForKey = key.state === 'no-sync' && (needsHello || hasSteps)
+  const cost = asks && me !== null ? changePartCost(changePartOf(view, read, me, recorded)) : null
   const currentIds = new Set((read.current?.config.participants ?? []).map((p) => memberIdentity(read, p.authPub)))
   const incoming = view.change.body.members.filter((id) => !currentIds.has(id))
   const approve = async (): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
-    if (!signer || forge === null) return
+    if (!signer || forge === null || cost === null || !guard(cost, view.stage === 'done' ? 'finish this change' : 'approve this change')) return
     setBusy(true)
     setError(null)
     try {
-      const sdk = await ensureSdk(DEFAULT_NETWORK)
-      const me = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
-      const phrase = openPhrase(await key.phrase())
-      await spendAction(namedAction('Signer change approved'), (tag) =>
-        joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, view.change.id, me),
-      )
+      if (needsHello) {
+        const sdk = await ensureSdk(DEFAULT_NETWORK)
+        const name = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
+        const phrase = openPhrase(await key.phrase())
+        await spendAction(namedAction('Signer change approved'), (tag) =>
+          joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, view.change.id, name),
+        )
+      }
+      approveChange(read.orgId, view.change.id, signer.identityId)
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -357,17 +376,17 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
         </p>
       ) : null}
       <StepList steps={changeSteps(view)} testId="org-change-steps" />
-      {waitsForKey ? <SyncFirst what="continue this change" /> : null}
-      {needsMe ? (
-        key.state === 'no-sync' ? (
-          <SyncFirst what="approve this change" />
-        ) : (
+      {waitsForKey ? (
+        <SyncFirst what={needsHello ? 'approve this change' : 'continue this change'} />
+      ) : cost !== null ? (
+        <div className="space-y-2">
+          <CostPreview cost={cost} />
           <Button variant="primary" loading={busy} onClick={() => void approve()} data-testid="org-change-approve">
-            Approve
+            {view.stage === 'done' ? 'Finish' : 'Approve'}
           </Button>
-        )
+        </div>
       ) : null}
-      {isAuthor && view.stage === 'joining' ? (
+      {isAuthor && view.stage === 'joining' && view.joined < view.size ? (
         <div className="space-y-1">
           <p className="text-dense">Send this link to the new members. Their pages make the keys and sign by themselves.</p>
           <CopyJoinLink path={joinLink(read.orgId, view.change.id, view.change.authorIdentity)} />
@@ -473,10 +492,11 @@ export function memberIdentity(read: ForgeOrgRead, authPub: string): string | nu
   return null
 }
 
-/** The invitee's page (§12.7): "Join <org> as one of M signers" → Join; then the page runs by itself. */
+/** The invitee's page (§12.7): "Join <org> as one of M signers", what joining costs, and Join; then the page runs while it is open. */
 export function JoinCard({ read, change, label }: { read: ForgeOrgRead; change: string; label: string }): JSX.Element {
   const { signer } = useAuth()
   const key = useOrgKey()
+  const guard = useOrgWriteGuard()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const kv = keyChangeViews(read).find((v) => v.change.id === change)
@@ -490,7 +510,7 @@ export function JoinCard({ read, change, label }: { read: ForgeOrgRead; change: 
   const cost = changePartCost(changePartOf(kv, read, signer.identityId, false))
   const join = async (): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
-    if (forge === null) return
+    if (forge === null || !guard(cost, 'join')) return
     setBusy(true)
     setError(null)
     try {
@@ -500,6 +520,7 @@ export function JoinCard({ read, change, label }: { read: ForgeOrgRead; change: 
       await spendAction(namedAction(`Invitation to ${label} accepted`), (tag) =>
         joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, change, me),
       )
+      approveChange(read.orgId, change, signer.identityId)
       refreshOrgs()
     } catch (e) {
       setError(errorMessage(e))

@@ -2,12 +2,13 @@
 
 /**
  * An organization's Forge room while its page is open (docs/design/organizations.md §12.3 client
- * duties): read every few seconds; when the signed-in member holds a phrase that takes part in a
- * pending change, its next step is posted (ceremony, key change, signatures, finishing). Closing
- * the page pauses; opening it again continues from what Platform shows.
+ * duties): read every few seconds; for a pending change this member approved in this tab (Join or
+ * Approve, each shown with its cost), its next step is posted (ceremony, key change, signatures,
+ * finishing). Closing the page pauses; opening it again shows Approve to continue from what
+ * Platform shows. An unlock alone spends nothing.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { useAuth } from '@/contexts/auth-context'
 import { refreshOrgs } from '@/hooks/use-orgs'
@@ -21,6 +22,37 @@ import { errorMessage } from '@/lib/utils'
 
 const POLL_MS = 6_000
 const AGAIN_MS = 1_500
+
+/** The changes this tab's member approved (pressed Join or Approve): in memory, so a reload asks again. */
+const approved = new Set<string>()
+const approvals = new Set<() => void>()
+const approvalKey = (orgId: string, change: string, identityId: string): string => `${orgId}|${change}|${identityId}`
+
+/** This tab's member approved `change`: its tab may now spend on the steps of it. */
+export function approveChange(orgId: string, change: string, identityId: string): void {
+  approved.add(approvalKey(orgId, change, identityId))
+  for (const l of approvals) l()
+}
+
+export const isChangeApproved = (orgId: string, change: string, identityId: string): boolean => approved.has(approvalKey(orgId, change, identityId))
+
+const onApproval = (l: () => void): (() => void) => {
+  approvals.add(l)
+  return () => approvals.delete(l)
+}
+
+export function useChangeApproved(orgId: string, change: string, identityId: string | null): boolean {
+  return useSyncExternalStore(
+    onApproval,
+    () => identityId !== null && isChangeApproved(orgId, change, identityId),
+    () => false,
+  )
+}
+
+/** Forget this tab's approvals (tests). */
+export function resetChangeApprovals(): void {
+  approved.clear()
+}
 
 export interface ForgeOrgState {
   readonly read: ForgeOrgRead | null
@@ -40,10 +72,11 @@ export function useForgeOrg(orgId: string, room: string, opts: { readonly seeds?
   const [working, setWorking] = useState(false)
   const [nudge, setNudge] = useState(0)
   const wake = useRef<() => void>(() => undefined)
-  // The key opened (an unlock in place): take the next step now, not at the next read.
+  // The key opened, or this member approved a change: take the next step now, not at the next read.
   useEffect(() => {
     if (key.state === 'ready') wake.current()
   }, [key.state])
+  useEffect(() => onApproval(() => wake.current()), [])
   const seeds = (opts.seeds ?? []).join(',')
   const enabled = opts.enabled !== false && orgId !== ''
 
@@ -80,14 +113,15 @@ export function useForgeOrg(orgId: string, room: string, opts: { readonly seeds?
         setRead(fresh)
         setError(null)
         const k = keyRef.current
-        const takesPart = signer !== null && fresh.changes.some((c) => c.body.members.includes(signer.identityId) || c.authorIdentity === signer.identityId)
+        const mine = (change: string): boolean => signer !== null && isChangeApproved(orgId, change, signer.identityId)
+        const takesPart = signer !== null && fresh.changes.some((c) => mine(c.id) && (c.body.members.includes(signer.identityId) || c.authorIdentity === signer.identityId))
         if (takesPart && k.state === 'ready' && signer !== null) {
           const phrase = await k.existing()
           if (phrase !== null && !cancelled) {
             const ctx: GrowContext = { ...base, forge, auth: signer }
             setWorking(true)
             const { openPhrase } = await import('@/lib/org/grow-service')
-            again = await advance(ctx, fresh, openPhrase(phrase), { pointer: (id, p) => k.pointer(id, p), onRecord: () => refreshOrgs() })
+            again = await advance(ctx, fresh, openPhrase(phrase), { approved: mine, pointer: (id, p) => k.pointer(id, p), onRecord: () => refreshOrgs() })
           }
         }
       } catch (e) {
