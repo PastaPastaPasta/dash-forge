@@ -1,0 +1,24 @@
+20:53:57 [bob] summary sequence: [{"t":858,"v":"(on)|invisible"},{"t":1190,"v":"(off: needs your encryption key)|visible"}]
+20:53:57 [bob] owner picker: Owner | You | Fix Check 1210 | Grow Final 1130
+20:55:29 [bob] note: Fix Check 1210 creates it now and pays the fee. You also get Maintain access, so you push with your own identity.
+20:55:31 [bob] confirm: Create fx1206-solo? |  | Fix Check 1210 will own it and be its maintainer, and you get Maintain access (your consent comes first). Only maintainers will be able to push to main or move tags. The name is permanent. |  | You pay | ~0.000477 DASH | free test DASH | ≈ $0.01 on mainnet | The organization pays ~0.002403 DASH (≈ $0.07 on mainnet) for the change. | Cancel | Sign & create
+21:07:02 [bob] note: Fix Check 1210 creates it now and pays the fee. You also get Maintain access, so you push with your own identity.
+21:07:04 [bob] confirm: Create fx1206-solo? |  | Fix Check 1210 will own it and be its maintainer, and you get Maintain access (your consent comes first). Only maintainers will be able to push to main or move tags. The name is permanent. |  | You pay | ~0.000477 DASH | free test DASH | ≈ $0.01 on mainnet | The organization pays ~0.002403 DASH (≈ $0.07 on mainnet) for the change. | Cancel | Sign & create
+21:13:49 [bob] note: Fix Check 1210 creates it now and pays the fee. You also get Maintain access, so you push with your own identity.
+21:13:52 [bob] confirm: Create fx1206-solo? |  | Fix Check 1210 will own it and be its maintainer, and you get Maintain access (your consent comes first). Only maintainers will be able to push to main or move tags. The name is permanent. |  | You pay | ~0.000477 DASH | free test DASH | ≈ $0.01 on mainnet | The organization pays ~0.002403 DASH (≈ $0.07 on mainnet) for the change. | Cancel | Sign & create
+21:14:11 [bob] toast: Creating the repository… · 0.000409 DASH (≈ $0.01 on mainnet)
+21:14:13 [bob] toast: Repository created · 0.000409 DASH (≈ $0.01 on mainnet)
+21:14:33 [bob] repo url http://127.0.0.1:4817/FQ5c33YYvweUpBCo3RSzMHmpNiqpghPyP5E2hNjzQExa/fx1206-solo
+21:15:36 [bob] members section: Members |  | Fix Check 1210 makes changes here at once and pays the fee. |  | Members-only content | Off |  | Members can only post what everyone can read. |  | Turn on members-only content | 42EGER4…mgEF9 | MAINTAIN | Fix Check 1210 | FQ5c33Y…zQExa | OWNER | Add a member |  | Only maintainers' and writers' approvals count toward merging. |  | Identity ID or name | Read | Triage | Write | Maintain
+21:16:55 [bob] note: This creates a request. The repository is created once 2 of 3 members of Grow Final 1130 sign; the organization pays the fee.
+21:16:58 [bob] confirm: Create fx1206-req? |  | Grow Final 1130 will own it and be its maintainer. Only maintainers will be able to push to main or move tags. It is created once 2 of 3 members of Grow Final 1130 sign. You sign first. The name is permanent. |  | You pay | ~0.00339 DASH | free test DASH | ≈ $0.10 on mainnet | The organization pays for the change. | Cancel | Sign & ask co-signers
+21:17:10 [bob] toast: Repository request sent to co-signers · 0.000571 DASH (≈ $0.02 on mainnet)
+21:17:12 [bob] toast: Repository request sent to co-signers · 0.001019 DASH (≈ $0.03 on mainnet)
+21:17:15 [bob] toast: Repository request sent to co-signers · 0.001595 DASH (≈ $0.05 on mainnet)
+21:17:17 [bob] toast: Repository request sent to co-signers · 0.002045 DASH (≈ $0.06 on mainnet)
+21:17:21 [bob] toast: Repository request sent to co-signers · 0.002656 DASH (≈ $0.08 on mainnet)
+21:17:22 [bob] url http://127.0.0.1:4817/org/?id=ENQ4JppMir4WiDKiAsEswmdsCasoDyQPhAVLVZtZj2gk&request=536243983f641bcb-562b9a75b652e500&sent=1
+21:17:24 [bob] final toasts: ["Repository request sent to co-signers · 0.002656 DASH (≈ $0.08 on mainnet)"]
+21:18:28 [bob] summary sequence: [{"t":817,"v":"(on)|visible"},{"t":1083,"v":"(off: needs your encryption key)|visible"}]
+21:18:28 [bob] owner picker: Owner | You | Grow Final 1130 | 2 of 3 | Fix Check 1210 | 1 of 1
+21:18:59 [bob] members section: Members |  | Changes are requests: they take effect once 1 of 1 members of Fix Check 1210 sign. |  | Members-only content | Off |  | Members can only post what everyone can read. |  | Turn on members-only content | 42EGER4…mgEF9 | MAINTAIN | Fix Check 1210 | FQ5c33Y…zQExa | OWNER | Add a member |  | Only maintainers' and writers' approvals count toward merging. |  | Identity ID or name | Read | Tr
