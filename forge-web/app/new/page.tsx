@@ -27,6 +27,7 @@ import { Check, Globe, GitBranch, Hammer, Loader2, Lock } from 'lucide-react'
 import Link from 'next/link'
 import { AppShell } from '@/components/app-shell'
 import { useOrgRequester } from '@/components/org/use-org-requester'
+import { onceSigned, requestSigners } from '@/lib/org/requests'
 import { useOrgRecords } from '@/hooks/use-orgs'
 import { newRepoRequest } from '@/lib/org/actions'
 import { UnlockMore } from '@/components/auth/unlock-more'
@@ -74,6 +75,7 @@ import { errorMessage } from '@/lib/utils'
 import { PRIVATE_BROWSER_LIMITS } from '@/lib/view/private-limits'
 import { onRadioGroupKeyDown, radioTabIndex } from '@/components/ui/radio-group'
 import { FiatNote } from '@/components/ui/fiat-note'
+import { namedAction } from '@/lib/spend-toast'
 
 const STEPS: readonly { step: CreateRepoStep; label: string; privateLabel?: string }[] = [
   { step: 'repo', label: 'The repo' },
@@ -362,9 +364,6 @@ export default function NewRepoPage(): JSX.Element {
                 <label key={r.orgId} className={'flex items-center gap-2 rounded-md border px-3 py-2 text-dense ' + (effectiveOwner === r.orgId ? 'border-forge-500 bg-forge-500/10' : 'border-anvil-200 dark:border-anvil-750')}>
                   <input type="radio" name="repo-owner" checked={effectiveOwner === r.orgId} onChange={() => setOwner(r.orgId)} />
                   {r.label}
-                  <span className="text-[12px] text-anvil-500 dark:text-anvil-400">
-                    {r.threshold} of {r.members.length}
-                  </span>
                 </label>
               ))}
             </div>
@@ -575,7 +574,7 @@ export default function NewRepoPage(): JSX.Element {
             <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="new-org-note">
               {org.solo
                 ? `${orgRecord.label} creates it now and pays the fee. You also get Maintain access, so you push with your own identity.`
-                : `This creates a request. The repository is created once ${orgRecord.threshold} of ${orgRecord.members.length} members of ${orgRecord.label} sign; the organization pays the fee.`}
+                : `This creates a request. The repository is created once ${requestSigners(orgRecord)} sign; the organization pays the fee.`}
             </p>
           ) : (
           <div className="space-y-1.5">
@@ -654,7 +653,7 @@ export default function NewRepoPage(): JSX.Element {
           orgRecord
             ? org.solo
               ? `${orgRecord.label} will own it and be its maintainer, and you get Maintain access (your consent comes first). ${confirm ? protectionNote(confirm) : ''}The name is permanent.`
-              : `${orgRecord.label} will own it and be its maintainer. ${confirm ? protectionNote(confirm) : ''}You sign first; it is created once ${orgRecord.threshold} of ${orgRecord.members.length} members sign. The name is permanent.`
+              : `${orgRecord.label} will own it and be its maintainer. ${confirm ? protectionNote(confirm) : ''}It is created ${onceSigned(orgRecord)} The name is permanent.`
             : confirm?.visibility === 'private'
             ? `You'll be its maintainer. ${protectionNote(confirm)}${PRIVATE_FACTS.map((f) => f.charAt(0).toUpperCase() + f.slice(1)).join('. ')}. The name is permanent. It can be made public later, but never private again. Repos can be archived but not deleted.`
             : `You'll be its maintainer. ${confirm ? protectionNote(confirm) : ''}${confirm?.membersOnly === true ? 'Members-only content will be on: members can post things only members can read. ' : ''}The name is permanent, and repos can be archived but not deleted.`
@@ -662,7 +661,9 @@ export default function NewRepoPage(): JSX.Element {
         cost={forOrg ? (soloCost ? showing(org.cost(4), soloCost.member) : org.cost(3)) : confirm ? costOf(confirm) : cost}
         {...(soloCost ? { orgCost: soloCost.org } : {})}
         confirmLabel={forOrg ? (org.solo ? 'Sign & create' : 'Sign & ask co-signers') : 'Sign & create'}
-        {...(forOrg ? {} : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
+        {...(forOrg
+          ? { toast: org.solo ? { ...namedAction('Repository created'), running: 'Creating the repository…' } : namedAction('Repository request sent to co-signers') }
+          : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
         request={forOrg && !org.solo}
         orgPays={forOrg}
         onConfirm={(intent) => (confirm ? create(confirm, intent) : Promise.resolve())}

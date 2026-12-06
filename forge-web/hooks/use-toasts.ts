@@ -20,7 +20,7 @@ export interface Toast {
   readonly detail?: string
   /** One action's toast: a later `show` of the group updates it in place. */
   readonly group?: string
-  /** How many writes the toast totals (1 unless grouped). */
+  /** How many writes the toast totals (1 unless grouped); not shown. */
   readonly writes?: number
   /** The group's action has more writes to come: the toast waits for them. */
   readonly pending?: boolean

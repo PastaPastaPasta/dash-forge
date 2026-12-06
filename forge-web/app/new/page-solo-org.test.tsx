@@ -13,7 +13,7 @@ import type { CostPreview } from '@/lib/sdk'
 
 const ORG = 'O'.repeat(43)
 const record = { orgId: ORG, label: 'Anvil Guild', threshold: 1, members: ['me'], room: 'forge' }
-const dialog = vi.hoisted(() => ({ props: null as null | { cost: CostPreview; orgCost?: CostPreview } }))
+const dialog = vi.hoisted(() => ({ props: null as null | { cost: CostPreview; orgCost?: CostPreview; toast?: unknown } }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }))
@@ -23,7 +23,7 @@ vi.mock('@/components/sign-in-button', () => ({ SignInButton: () => null }))
 vi.mock('@/components/auth/unlock-more', () => ({ UnlockMore: () => null }))
 vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: () => null }))
 vi.mock('@/components/confirm-dialog', () => ({
-  ConfirmDialog: (p: { open: boolean; cost: CostPreview; orgCost?: CostPreview }) => {
+  ConfirmDialog: (p: { open: boolean; cost: CostPreview; orgCost?: CostPreview; toast?: unknown }) => {
     if (p.open) dialog.props = p
     return null
   },
@@ -97,5 +97,7 @@ describe('/new for a 1-of-1 organization', () => {
     expect(dialog.props!.cost.admit).toEqual(newRequestCost(4).admit)
     expect(shownCredits(dialog.props!.cost)).toBe(shownCredits(expected.member))
     expect(shownCredits(dialog.props!.orgCost!)).toBe(shownCredits(expected.org))
+    expect(dialog.props!.toast).toEqual({ done: 'Repository created', title: 'Repository created', running: 'Creating the repository…' })
+    expect(host.querySelector('[data-testid="new-owner"]')!.textContent).not.toMatch(/\d of \d/)
   })
 })
