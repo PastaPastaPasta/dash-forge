@@ -53,6 +53,13 @@ function changes(next: Record<string, unknown>, stored: Record<string, unknown> 
     .join(', ')
 }
 
+/** `; files read from …` when a first config advertises where its files are read (`backend.uris`). */
+function readFrom(backend: unknown): string {
+  const uris = backend !== null && typeof backend === 'object' ? (backend as Record<string, unknown>)['uris'] : undefined
+  const shown = Array.isArray(uris) ? uris.map(text).filter((u) => u !== '') : []
+  return shown.length > 0 ? `; files read from ${shown.map((u) => quote(u)).join(', ')}` : ''
+}
+
 const LIST_SHOWN = 4
 
 const one = (v: unknown): string => {
@@ -123,7 +130,7 @@ export function describeTransition(d: DecodedTransition, names: DescribeNames): 
     case 'config:create': {
       const branch = text(d.data['defaultBranch']) || 'main'
       const protectedPatterns = Array.isArray(d.data['protectedPatterns']) && d.data['protectedPatterns'].length > 0
-      return `Set up ${repoName} with default branch ${branch}${protectedPatterns ? ', protected' : ''}`
+      return `Set up ${repoName} with default branch ${branch}${protectedPatterns ? ', protected' : ''}${readFrom(d.data['backend'])}`
     }
     case 'profile:create':
       return `Create the organization's profile: ${changes(d.data, {}, names.repo)}`

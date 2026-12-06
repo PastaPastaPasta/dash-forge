@@ -2063,9 +2063,14 @@ pub async fn request_repo_create(
             "--push can't be used with --owner: the repository exists once enough members sign the request",
         ));
     }
-    if o.storage.is_some() || o.replicas.is_some() || o.remote.is_some() {
+    if o.remote.is_some() {
         return Err(crate::errors::usage(
-            "--storage, --replicas and --remote can't be used with --owner yet",
+            "--remote only applies with --push, which can't be used with --owner",
+        ));
+    }
+    if o.replicas.is_some() && o.storage.is_none() {
+        return Err(crate::errors::usage(
+            "--replicas needs --storage with --owner: name the profiles the repository advertises",
         ));
     }
     if o.private {
@@ -2075,6 +2080,7 @@ pub async fn request_repo_create(
         )
         .into());
     }
+    let storage = crate::publish::owner_storage(o)?;
     let client = ctx.connect().await?;
     ctx.know_identity()?;
     let orgs = known(ctx, &client).await;
@@ -2095,11 +2101,19 @@ pub async fn request_repo_create(
         description: o.description.clone(),
         default_branch: o.default_branch.clone().unwrap_or_else(|| "main".into()),
         protect: !o.no_protect,
+        backend_mode: storage.as_ref().map_or(0, crate::publish::Storage::mode),
+        backend_uris: storage
+            .as_ref()
+            .map(crate::publish::Storage::uris)
+            .unwrap_or_default(),
         ..forge_core::create::CreateRepoOpts::public(name)
     };
     let label = record.label.clone();
-    let extra =
+    let mut extra =
         json!({ "ownerId": record.org_id, "name": forge_core::resolve::repo_slug(&opts.name)? });
+    if let Some(storage) = &storage {
+        extra["storage"] = storage.json();
+    }
     request_action(
         ctx,
         &client,

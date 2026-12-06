@@ -350,18 +350,36 @@ impl Source {
 }
 
 /// The storage a new repository's pushes use.
-struct Storage {
+pub(crate) struct Storage {
     policy: ResolvedPolicy,
     source: Source,
 }
 
 impl Storage {
+    /// The profiles `spec` names (`replicas`, `fallback`: as git config gives them).
+    fn resolve(
+        profiles: &StorageProfiles,
+        spec: &str,
+        replicas: Option<&str>,
+        fallback: Option<&str>,
+        source: Source,
+    ) -> Result<Self> {
+        let policy =
+            StoragePolicy::from_git_values(Some(spec), replicas, fallback)?.resolve(profiles)?;
+        Ok(Self { policy, source })
+    }
+
+    /// The `config.backend.mode` it advertises.
+    pub(crate) fn mode(&self) -> u8 {
+        self.policy.advertised_mode()
+    }
+
     fn names(&self) -> String {
         self.policy.target_names().join(",")
     }
 
     /// The advertised read bases that fit `config.backend.uris`.
-    fn uris(&self) -> Vec<String> {
+    pub(crate) fn uris(&self) -> Vec<String> {
         let max_len = BACKEND_URIS_V2.max_item_len;
         let mut uris: Vec<String> = self
             .policy
@@ -373,7 +391,7 @@ impl Storage {
         uris
     }
 
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "profiles": self.policy.target_names(),
             "replicas": self.policy.replicas,
@@ -462,20 +480,36 @@ fn no_storage(size: Option<u64>) -> anyhow::Error {
         .into()
 }
 
+/// The storage `--storage` (and `--replicas`) name for a repository an organization creates
+/// (`dg repo create --owner`), checked as `dg repo create` checks it before anything is written.
+/// Its config then advertises it as a repository of your own does. `None` without `--storage`:
+/// only the flag counts with `--owner`, and the repository advertises Platform (mode 0).
+pub(crate) fn owner_storage(opts: &CreateOptions) -> Result<Option<Storage>> {
+    let Some(spec) = &opts.storage else {
+        return Ok(None);
+    };
+    let replicas = opts.replicas.map(|r| r.to_string());
+    let storage = Storage::resolve(
+        &StorageProfiles::load()?,
+        spec,
+        replicas.as_deref(),
+        None,
+        Source::Flag,
+    )?;
+    crate::storage::check_publishable(
+        storage.policy.external.iter().map(|(n, p)| (n.as_str(), p)),
+        Some((crate::storage::ALLOW_FLAG, opts.allow_private_uri)),
+        None,
+        "repository not created",
+    )?;
+    Ok(Some(storage))
+}
+
 /// Decide the storage (see the module docs). `size`: the repository's size, for prices.
 async fn choose_storage(ctx: &Ctx, opts: &CreateOptions, size: Option<u64>) -> Result<Storage> {
     let mut profiles = StorageProfiles::load()?;
     let replicas = opts.replicas.map(|r| r.to_string());
-    let resolve = |profiles: &StorageProfiles,
-                   spec: &str,
-                   replicas: Option<&str>,
-                   fallback: Option<&str>,
-                   source: Source|
-     -> Result<Storage> {
-        let policy =
-            StoragePolicy::from_git_values(Some(spec), replicas, fallback)?.resolve(profiles)?;
-        Ok(Storage { policy, source })
-    };
+    let resolve = Storage::resolve;
     if let Some(spec) = &opts.storage {
         return resolve(&profiles, spec, replicas.as_deref(), None, Source::Flag);
     }
