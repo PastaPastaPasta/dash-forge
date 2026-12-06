@@ -34,4 +34,9 @@ describe('advertised storage in a co-signer description', () => {
     expect(shown).toContain('…')
     expect(quoteUri(`https://a.example/${'c'.repeat(100)}/end`)).toBe(`“https://a.example/${'c'.repeat(30)}…${'c'.repeat(27)}/end”`)
   })
+
+  it('shows a long address whole when its host is not recognized', () => {
+    const odd = `https:/${'a'.repeat(60)}.example/${'p'.repeat(100)}`
+    expect(quoteUri(odd)).toBe(`“${odd}”`)
+  })
 })

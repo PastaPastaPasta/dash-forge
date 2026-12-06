@@ -70,7 +70,8 @@ export function quoteUri(uri: string, max = 80): string {
   const chars = Array.from(uri)
   if (chars.length <= max) return `“${escapeUri(uri)}”`
   const host = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(uri)
-  const head = host ? Array.from(host[0]).length : 0
+  if (host === null) return `“${escapeUri(uri)}”`
+  const head = Array.from(host[0]).length
   const keep = Math.max(max - head - 1, 16)
   if (chars.length - head <= keep) return `“${escapeUri(uri)}”`
   const front = head + Math.ceil(keep / 2)
