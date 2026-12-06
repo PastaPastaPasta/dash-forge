@@ -46,7 +46,6 @@ export const DOC_SECTIONS: readonly DocSection[] = [
       guide('moving-from-github', 'Moving from GitHub or GitLab'),
       guide('mirror-a-github-repo', 'Mirror a GitHub repository'),
       guide('mirror-a-gitlab-project', 'Mirror a GitLab project'),
-      guide('devnet-move', 'The move to testnet'),
     ],
   },
   {
@@ -92,9 +91,16 @@ export const DOC_SECTIONS: readonly DocSection[] = [
       { slug: 'building', path: 'docs/BUILDING.md', title: 'Building from source' },
     ],
   },
+  {
+    title: 'Archive',
+    pages: [guide('devnet-move', 'The move to testnet (2026-10)')],
+  },
 ]
 
 export const DOC_PAGES: readonly DocPage[] = DOC_SECTIONS.flatMap((s) => s.pages)
+
+/** The pages the Previous/Next links walk through: every section but the Archive. */
+export const DOC_READING_ORDER: readonly DocPage[] = DOC_SECTIONS.filter((s) => s.title !== 'Archive').flatMap((s) => s.pages)
 
 const BY_PATH = new Map(DOC_PAGES.map((p) => [p.path, p]))
 const BY_SLUG = new Map(DOC_PAGES.map((p) => [p.slug, p]))

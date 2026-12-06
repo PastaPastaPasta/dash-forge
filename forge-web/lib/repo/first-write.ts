@@ -226,6 +226,51 @@ export function previewRepoCreate(
 }
 
 /**
+ * A 1-of-1 organization's repository (§12.5, `newRepoRequest` with a creator): the organization
+ * signs the public repo's documents and the creator's `maintainer`; the creator pays only the
+ * `consent` that grant needs. `org`: {@link repoCreationFirsts} of the organization; `creator`:
+ * of the signed-in member (its `contract` answers the consent's nonce, its `member` the grant's
+ * `byMember` subtree).
+ */
+export function previewSoloRepoCreate(
+  i: Parameters<typeof previewRepoCreate>[0],
+  org: RepoCreationFirsts,
+  creator: RepoCreationFirsts,
+): { readonly member: CostPreview; readonly org: CostPreview } {
+  return {
+    member: previewCreate('consent', {}, { contract: creator.first.contract }),
+    org: sumPreviews([
+      previewRepoCreate({ ...i, visibility: 'public' }, org),
+      previewCreate('maintainer', {}, { ...org.rest, member: creator.first.member }),
+    ]),
+  }
+}
+
+/**
+ * A new PR in `repo` by `author`: the repo's first (`perRepo`), the author's first anywhere
+ * (`author`), and the author's first forge-collab write. Whether its source branch has a PR yet is
+ * left unknown.
+ */
+export async function patchFirsts(sdk: EvoSDK, repo: RepoRef, author: string): Promise<FirstWrite> {
+  const [repoFirst, authorAny, contract] = await Promise.all([
+    empty(sdk, repoSource(repo).repoQuery(DOC.patch, { orderBy: [['number', 'asc']] })),
+    empty(sdk, {
+      dataContractId: repo.forge.collab,
+      documentTypeName: DOC.patch,
+      where: [['$ownerId', '==', author]],
+      orderBy: [
+        ['repoId', 'asc'],
+        ['number', 'asc'],
+      ],
+    }),
+    contractFirst(sdk, author, repo.forge.collab),
+  ])
+  const first: Partial<Record<keyof FirstWrite, boolean>> = { ...known({ repo: repoFirst, author: authorAny, contract }) }
+  delete first.sourceRef
+  return first
+}
+
+/**
  * A new repo (repo + maintainer + config) by `owner`, per document: the first one pays the
  * contract nonce, the owner's first repo also the owner's subtrees. An owner who has written
  * to forge-core has created a repo (every forge-core write is into a repo they own or

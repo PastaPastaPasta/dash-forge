@@ -5,6 +5,8 @@
  * returns storage shows the refund in green.
  */
 
+import type { ReactNode } from 'react'
+
 import type { CostPreview as Cost } from '@/lib/sdk'
 import { formatDash } from '@/lib/view/format'
 import { FiatNote } from './fiat-note'
@@ -26,7 +28,7 @@ export function CostPreview({
   /** Who pays, before the amount (a charge only). */
   label?: string
   /** A line under the amount (a charge only), e.g. who pays for the rest. */
-  note?: string
+  note?: ReactNode
   className?: string
 }): JSX.Element {
   const isRefund = refund || cost.credits < 0

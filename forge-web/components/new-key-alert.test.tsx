@@ -69,8 +69,8 @@ describe('the new-key alert', () => {
   it('keeps a sync-shaped key red, and says how to prove it is yours', () => {
     render([k(8, { purpose: 1, level: 3, sync: true })])
     expect(q('[data-testid="new-key-notice"]')).toBeNull()
-    expect(q('[data-testid="new-key-alert"]')!.textContent).toContain('Moved settings sync with dg? Add the sync key here with your recovery phrase: a key your move made then leaves this alert.')
-    expect(q('[data-testid="new-key-sync-add"]')!.getAttribute('href')).toBe('/settings/storage/')
+    expect(q('[data-testid="new-key-alert"]')!.textContent).toContain('Moved settings sync with dg? Add the sync key with your recovery phrase: a key your move made then leaves this alert.')
+    expect(q('[data-testid="new-key-sync-add"]')!.getAttribute('href')).toBe('/settings/storage/#sync')
     render([k(8, { purpose: 1, level: 3, sync: true }), k(0, { level: 0 })])
     expect(q('[data-testid="new-key-sync-add"]')).toBeNull()
     render([k(7)])

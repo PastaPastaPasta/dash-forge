@@ -22,7 +22,7 @@ import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
 import { Button } from '@/components/ui/button'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
-import { keyBudgetWords, keyOriginLabel, renewsInWallet } from '@/lib/view/funds'
+import { keyBudgetWords, keyOriginLabel, renewableInWallet, renewsInWallet } from '@/lib/view/funds'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { FORGET_DELETES, topUpStays } from '@/components/top-up-stays'
 import { KeyTopUpDialog } from '@/components/key-top-up-dialog'
@@ -55,14 +55,30 @@ export async function forgetConfirm(identityId: string, { disabled = false }: { 
   return stays === null ? base : { ...base, body: `${base.body} ${stays}` }
 }
 
+/**
+ * Sign out, as Settings → This browser's key and the account menu both do it: a pasted key is
+ * just dropped; a stored one is forgotten after {@link forgetConfirm}. Render the returned dialog.
+ */
+export function useSignOut(): readonly [() => void, JSX.Element | null] {
+  const { identity, storage, logout, forget } = useAuth()
+  const [confirm, confirmDialog] = useConfirmAction()
+  const signOut = (): void => {
+    if (storage === 'session' || identity === null) return void logout()
+    void forgetConfirm(identity)
+      .then(confirm)
+      .then((ok) => (ok ? forget(identity) : undefined))
+  }
+  return [signOut, confirmDialog]
+}
+
 export function KeysPanel(): JSX.Element {
-  const { identity, keyId, heldOnly, keyLimits, storage, funds, balance, logout, forget, isLoading, grants, unlimitedKey, unboundedKey, origin } = useAuth()
+  const { identity, keyId, heldOnly, keyLimits, storage, funds, balance, logout, isLoading, grants, unlimitedKey, unboundedKey, origin } = useAuth()
   // What is left of the key's budget, and when the balance is lower, that it caps it (QW3-033).
   const budget = keyBudgetWords(keyLimits, balance, creditsAsDash)
   // Revoke opens a dialog that explains it and takes the identity file or the recovery phrase
   // (QW2-017): a browser-created identity has no file.
   const [revokeOpen, setRevokeOpen] = useState(false)
-  const [confirm, confirmDialog] = useConfirmAction()
+  const [signOut, signOutDialog] = useSignOut()
   const openLogin = useUiStore((s) => s.openLogin)
   const partial = grants != null && !(grants.core && grants.collab && grants.community && grants.meta)
   const low = funds?.reason === 'key-budget' || funds?.reason === 'key-expiry'
@@ -75,6 +91,9 @@ export function KeysPanel(): JSX.Element {
   // A key a wallet granted through App Connect is renewed in that wallet; one a passkey restored
   // may be a wallet's too, so the wallet renewal is offered beside the identity file's.
   const inWallet = storage === 'vault' && renewsInWallet(origin, ACTIVE_NETWORK.network, unlimitedKey)
+  // A wallet granted (or may have granted) this key: it is renewed there. A key made here from the
+  // recovery phrase or identity file is renewed the same way, and nothing asks for it until due.
+  const walletMade = storage === 'vault' && renewableInWallet(origin)
   const from = keyOriginLabel(storage, origin, unlimitedKey && !keyLimits)
   const replace = storage === 'vault' && (unlimitedKey || partial)
 
@@ -151,12 +170,12 @@ export function KeysPanel(): JSX.Element {
       ) : null}
       {low ? (
         <p className="text-caution-700 dark:text-caution-400">
-          {inWallet ? "This browser's key is nearly used up. Renew it in your wallet." : "This browser's key is nearly used up."}
+          {walletMade ? "This browser's key is nearly used up. Renew it in your wallet." : "This browser's key is nearly used up."}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {inWallet ? (
-          <Button variant="primary" size="sm" onClick={() => openLogin('wallet-renew')} data-testid="key-renew-in-wallet">
+        {inWallet && !replace && (walletMade || low) ? (
+          <Button variant={low && walletMade ? 'primary' : 'outline'} size="sm" onClick={() => openLogin('wallet-renew')} data-testid="key-renew-in-wallet">
             <Wallet className="h-3.5 w-3.5" aria-hidden /> Renew in your wallet
           </Button>
         ) : null}
@@ -175,7 +194,7 @@ export function KeysPanel(): JSX.Element {
             <Button variant="primary" size="sm" onClick={() => openLogin(phraseIsAdvanced() ? 'wallet' : 'import')}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Use a limited key instead
             </Button>
-            <Button variant="danger" size="sm" onClick={() => logout()}>
+            <Button variant="danger" size="sm" onClick={signOut}>
               <LogOut className="h-3.5 w-3.5" aria-hidden /> Sign out
             </Button>
           </>
@@ -184,13 +203,7 @@ export function KeysPanel(): JSX.Element {
             <Button variant="outline" size="sm" onClick={() => logout()}>
               <Lock className="h-3.5 w-3.5" aria-hidden /> Lock
             </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => {
-                if (identity) void forgetConfirm(identity).then(confirm).then((ok) => (ok ? forget(identity) : undefined))
-              }}
-            >
+            <Button variant="danger" size="sm" onClick={signOut}>
               <LogOut className="h-3.5 w-3.5" aria-hidden /> Sign out &amp; forget key
             </Button>
           </>
@@ -205,8 +218,13 @@ export function KeysPanel(): JSX.Element {
               </Button>
             ) : null}
             {replace ? null : (
-              <Button variant={inWallet || phraseIsAdvanced() ? 'outline' : 'primary'} size="sm" onClick={() => openLogin('renew')}>
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden /> {inWallet ? 'Renew with identity file' : 'Renew key'}
+              <Button
+                variant={low && !walletMade && !phraseIsAdvanced() ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => openLogin('renew')}
+                data-testid="key-renew"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden /> {walletMade ? 'Renew with identity file' : 'Renew key'}
               </Button>
             )}
             <Button variant="danger" size="sm" loading={isLoading} onClick={() => setRevokeOpen(true)} data-testid="key-revoke">
@@ -234,7 +252,7 @@ export function KeysPanel(): JSX.Element {
       ) : null}
       {topUpOpen ? <KeyTopUpDialog onClose={() => setTopUpOpen(false)} /> : null}
       {revokeOpen ? <KeyRevokeDialog unlimited={unlimitedKey} onClose={() => setRevokeOpen(false)} /> : null}
-      {confirmDialog}
+      {signOutDialog}
     </div>
   )
 }

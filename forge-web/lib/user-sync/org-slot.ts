@@ -117,7 +117,7 @@ const stateCtx = (ctx: OrgSlotContext): StateContext => ({ E: ctx.E, keyId: ctx.
 export async function readOrgSlot(ctx: OrgSlotContext): Promise<{ stored: Awaited<ReturnType<UserSyncPort['readState']>>; doc: LwwDoc | null }> {
   const stored = await ctx.port.readState(ctx.identityId, ORG_SLOT)
   if (stored === null) return { stored, doc: null }
-  if (stored.fields.keyId !== ctx.keyId) throw new Error(`your organization key is sealed with sync key ${stored.fields.keyId}, and this browser holds key ${ctx.keyId}; open Settings → Storage to add the new key or finish the move`)
+  if (stored.fields.keyId !== ctx.keyId) throw new Error(`your organization key is sealed with sync key ${stored.fields.keyId}, and this browser holds key ${ctx.keyId}; open Settings → Sync to add the sync key or finish the move`)
   return { stored, doc: parseDoc(await openState(stateCtx(ctx), stored.fields), ORG_SLOT) }
 }
 

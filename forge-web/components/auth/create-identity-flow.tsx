@@ -497,7 +497,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         <>
           <p className="text-dense">Fund your identity with free test DASH. Once it arrives, Forge creates the identity.</p>
           {/* Once a deposit is seen, a second one would only stay on the address (fund-once). */}
-          {address && seen === 0 ? <FaucetButton url={quickFaucet} address={address} amountDash={SUGGESTED_DEPOSIT_DASH} /> : null}
+          {address && seen === 0 ? <FaucetButton url={quickFaucet} address={address} /> : null}
         </>
       ) : (
         otherWays

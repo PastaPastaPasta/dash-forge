@@ -29,18 +29,22 @@ export interface Toast {
 interface ToastState {
   readonly toasts: readonly Toast[]
   push: (t: Omit<Toast, 'id' | 'writes' | 'group'>) => void
-  /** Show a group's toast as `t` (its figures as given), in place of the one showing, if any. */
-  show: (t: Omit<Toast, 'id'> & { readonly group: string }) => void
+  /**
+   * Show a group's toast as `t` (its figures as given), in place of the one showing, if any.
+   * `ifShown`: only update the one showing; none showing (dismissed, expired), nothing.
+   */
+  show: (t: Omit<Toast, 'id'> & { readonly group: string }, opts?: { readonly ifShown?: boolean }) => void
   dismiss: (id: number) => void
 }
 
 let next = 1
 const TOAST_MS = 8000
 /**
- * An action's toast waits this long for its next write: one step of a fork (its reads, broadcast,
- * confirmation and charge measurement) takes longer than a plain toast shows.
+ * A pending toast stays while its action runs, however long one step takes (a fork's pack upload,
+ * a slow measurement); its action's end shows it settled. This only keeps a hung action's spinner
+ * from staying for good.
  */
-const GROUP_WAIT_MS = 60_000
+const PENDING_MAX_MS = 10 * 60_000
 const timers = new Map<number, ReturnType<typeof setTimeout>>()
 
 export const useToasts = create<ToastState>((set, get) => {
@@ -59,14 +63,15 @@ export const useToasts = create<ToastState>((set, get) => {
     push: (t) => {
       const id = next++
       set((s) => ({ toasts: [...s.toasts.slice(-3), { ...t, id, writes: 1 }] }))
-      expire(id, t.pending ? GROUP_WAIT_MS : TOAST_MS)
+      expire(id, t.pending ? PENDING_MAX_MS : TOAST_MS)
     },
-    show: (t) => {
+    show: (t, opts = {}) => {
       const prev = get().toasts.find((x) => x.group === t.group)
+      if (prev === undefined && opts.ifShown === true) return
       const id = prev?.id ?? next++
       const shown: Toast = { ...t, id }
       set((s) => (prev ? { toasts: s.toasts.map((x) => (x.id === id ? shown : x)) } : { toasts: [...s.toasts.slice(-3), shown] }))
-      expire(id, t.pending ? GROUP_WAIT_MS : TOAST_MS)
+      expire(id, t.pending ? PENDING_MAX_MS : TOAST_MS)
     },
     dismiss: (id) => {
       clearTimeout(timers.get(id))

@@ -14,7 +14,6 @@
  */
 
 import { useState } from 'react'
-import Link from 'next/link'
 import { AlertTriangle, KeyRound, ShieldAlert, Wrench } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import { plural } from '@/lib/view/format'
@@ -30,7 +29,7 @@ import { usePrivateWrite } from '@/hooks/use-private-write'
 import { Author } from '@/components/author'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { PRIVATE_REPOS_SETTINGS } from '@/lib/settings-links'
+import { EncryptionKeyPanel } from '@/components/encryption-key-panel'
 import { NO_KEY_SHARED_TEXT } from '@/lib/repo/members-writes'
 import { ENCRYPTION_KEY_ELSEWHERE, ENCRYPTION_KEY_OTHER_APPROVAL } from '@/lib/auth/encryption-key'
 
@@ -101,17 +100,15 @@ export function PrivateBanner({ home }: { home: RepoHome }): JSX.Element | null 
   if (access === undefined) return null
   if (access.access === 'no-key') {
     return (
-      <Note tone="caution" icon={<KeyRound className="h-4 w-4 text-caution-700 dark:text-caution-400" aria-hidden />} testId="private-no-key">
-        <p className="font-medium">You&apos;re a member, but this browser has no encryption key to read this repo.</p>
-        <p className="mt-1">
-          Add your identity&apos;s encryption key in{' '}
-          <Link href={PRIVATE_REPOS_SETTINGS} className="text-forge-700 underline dark:text-forge-400">
-            Settings → Members-only and private content
-          </Link>
-          . If your identity has none yet, that page registers one (one master-key signature), or run{' '}
-          <code className="font-mono">dg auth keys add --encryption</code>.
+      <section aria-label="Your encryption key" className="mb-3 space-y-2 rounded-md border border-caution/40 bg-caution/5 px-3 py-2 text-dense text-anvil-700 dark:text-anvil-200">
+        <p className="flex items-center gap-2 font-medium">
+          <KeyRound className="h-4 w-4 shrink-0 text-caution-700 dark:text-caution-400" aria-hidden /> You&apos;re a member, but this browser has no encryption key to read this repo.
         </p>
-      </Note>
+        <EncryptionKeyPanel inline={{ title: 'Unlock to view this private repo', testId: 'private-no-key', unlockTestId: 'private-unlock' }} />
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
+          If your identity has none yet, you can also run <code className="font-mono">dg auth keys add --encryption</code>.
+        </p>
+      </section>
     )
   }
   if (access.access !== 'member') return null

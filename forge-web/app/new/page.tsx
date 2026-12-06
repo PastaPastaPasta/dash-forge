@@ -30,6 +30,7 @@ import { useOrgRequester } from '@/components/org/use-org-requester'
 import { useOrgRecords } from '@/hooks/use-orgs'
 import { newRepoRequest } from '@/lib/org/actions'
 import { UnlockMore } from '@/components/auth/unlock-more'
+import { EncryptionKeyPanel } from '@/components/encryption-key-panel'
 import { SignInButton } from '@/components/sign-in-button'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
@@ -52,6 +53,7 @@ import {
   suggestRepoName,
   pendingRepoCreations,
   previewRepoCreate,
+  previewSoloRepoCreate,
   createStepCount,
   type CreateRepoInput,
   type CreateRepoStep,
@@ -62,7 +64,7 @@ import {
 import { createEpochZero, enableMembersContent } from '@/lib/repo/private-members'
 import { aboutDash, enableEstimate, SET_UP_KEY } from '@/lib/view/audience'
 import { PRIVATE_REPOS_SETTINGS } from '@/lib/settings-links'
-import { creditsToDash, previewCredits, sumPreviews } from '@/lib/sdk/cost'
+import { creditsToDash, previewCredits, showing, sumPreviews } from '@/lib/sdk/cost'
 import { encryptionOps } from '@/lib/auth/encryption-key'
 import { onEncryptionKeyChange } from '@/lib/auth/vault'
 import { useAsync } from '@/hooks/use-async'
@@ -131,6 +133,13 @@ export default function NewRepoPage(): JSX.Element {
     { enabled: ready && sdk !== null && identity !== null && forge !== null },
   )
   const firsts = creation.data ?? { first: {}, rest: {} }
+  // A 1-of-1 organization signs the repo's documents itself: read its own firsts too.
+  const soloOrg = orgRecord !== null && org.solo ? orgRecord.orgId : null
+  const orgCreation = useAsync(
+    () => repoCreationFirsts(sdk!, soloOrg!, forge!.core),
+    [ready, soloOrg ?? '', forge?.core ?? ''],
+    { enabled: ready && sdk !== null && soloOrg !== null && forge !== null },
+  )
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -186,7 +195,7 @@ export default function NewRepoPage(): JSX.Element {
         : ops.error !== null
           ? `Couldn't read your encryption key: ${ops.error}`
           : noKey
-            ? 'Add your encryption key to this browser first (Settings → Members-only and private content).'
+            ? 'Add your encryption key to this browser first (under Private, above).'
             : ops.data == null
               ? 'Checking your encryption key…'
               : null
@@ -255,6 +264,8 @@ export default function NewRepoPage(): JSX.Element {
   const costOf = (i: CreateRepoInput) =>
     createStepCount(i) === 4 ? sumPreviews([previewRepoCreate(i, firsts), previewCredits(MEMBERS_ONLY_CREDITS)]) : previewRepoCreate(i, firsts)
   const cost = costOf(name.trim() && nameError === null && branchError === null ? input() : { name: 'x', ...(withMembers ? { membersOnly: true } : {}) })
+  // What a 1-of-1 organization's create actually charges: the member's consent; the rest the organization pays.
+  const soloCost = soloOrg === null ? null : previewSoloRepoCreate(confirm ?? { name: repoName ?? 'x' }, orgCreation.data ?? { first: {}, rest: { contract: false } }, firsts)
 
   const create = async (i: CreateRepoInput, intent?: string): Promise<void> => {
     if (orgRecord !== null && forge) {
@@ -491,15 +502,7 @@ export default function NewRepoPage(): JSX.Element {
                   Couldn&apos;t read your encryption key: {ops.error}
                 </p>
               ) : null}
-              {noKey ? (
-                <p className="text-caution-700 dark:text-caution-400" data-testid="private-no-key">
-                  Private repositories need an encryption key in this browser. Add it in{' '}
-                  <Link href="/settings/" className="text-forge-700 underline dark:text-forge-400">
-                    Settings → Members-only and private content
-                  </Link>
-                  .
-                </p>
-              ) : null}
+              {noKey ? <EncryptionKeyPanel inline={{ title: 'Unlock to create a private repo', testId: 'private-no-key', unlockTestId: 'new-private-unlock' }} /> : null}
             </div>
           ) : null}
 
@@ -645,7 +648,8 @@ export default function NewRepoPage(): JSX.Element {
             ? `You'll be its maintainer. ${protectionNote(confirm)}${PRIVATE_FACTS.map((f) => f.charAt(0).toUpperCase() + f.slice(1)).join('. ')}. The name is permanent. It can be made public later, but never private again. Repos can be archived but not deleted.`
             : `You'll be its maintainer. ${confirm ? protectionNote(confirm) : ''}${confirm?.membersOnly === true ? 'Members-only content will be on: members can post things only members can read. ' : ''}The name is permanent, and repos can be archived but not deleted.`
         }
-        cost={forOrg ? org.cost(org.solo ? 4 : 3) : confirm ? costOf(confirm) : cost}
+        cost={forOrg ? (soloCost ? showing(org.cost(4), soloCost.member) : org.cost(3)) : confirm ? costOf(confirm) : cost}
+        {...(soloCost ? { orgCost: soloCost.org } : {})}
         confirmLabel={forOrg ? (org.solo ? 'Sign & create' : 'Sign & ask co-signers') : 'Sign & create'}
         {...(forOrg ? {} : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
         request={forOrg && !org.solo}
