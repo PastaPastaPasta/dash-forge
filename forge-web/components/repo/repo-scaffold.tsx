@@ -47,6 +47,8 @@ export function RepoScaffold({
   sealedOk = false,
   browse = false,
   refs = 'all',
+  pending,
+  onResolved,
 }: {
   addr: RepoAddress
   /** The page body; `reload` re-reads the repo home (after a write that changes it). */
@@ -71,6 +73,14 @@ export function RepoScaffold({
    * resolves that branch alone ({@link RepoHomeRefs}).
    */
   refs?: RepoHomeRefs
+  /**
+   * What the page body shows while the repo resolves (`home` null) or its access is worked out,
+   * instead of the loading steps: the repo home's last-seen file list (`cached-root.tsx`), labelled
+   * as not yet re-checked. Null: the usual loading state. `retry` re-reads what is loading.
+   */
+  pending?: (home: RepoHome | null, retry: () => void) => ReactNode
+  /** Told what the address resolved to (null: not found) each time a read of it settles. */
+  onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
   const repoHome = useRepoHome(addr, { browse, totals: rail, refs })
   // A page that reads code dials the IPFS peers at once, so the connection is up by the time its
@@ -82,7 +92,7 @@ export function RepoScaffold({
   }, [browse, backendKind])
   // "View as public" (DESIGN §10): the whole page, the repo's own state included, read signed out.
   const [publicView, setPublicView] = usePublicView(repoHome.data?.repo.repoId ?? '')
-  const body = <ScaffoldBody {...{ addr, children, rail, verification, refParam, sealedOk, repoHome }} />
+  const body = <ScaffoldBody {...{ addr, children, rail, verification, refParam, sealedOk, repoHome, pending, onResolved }} />
   if (!publicView) return body
   return (
     <>
@@ -100,6 +110,8 @@ function ScaffoldBody({
   refParam,
   sealedOk,
   repoHome,
+  pending,
+  onResolved,
 }: {
   addr: RepoAddress
   children: (home: RepoHome, reload: (options?: HomeReloadOptions) => void) => ReactNode
@@ -108,8 +120,14 @@ function ScaffoldBody({
   refParam: string
   sealedOk: boolean
   repoHome: ReturnType<typeof useRepoHome>
+  pending?: (home: RepoHome | null, retry: () => void) => ReactNode
+  onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
   const { data, loading, error, cause, settled, ready, reload } = repoHome
+  const resolved = settled && error === null ? data : undefined
+  useEffect(() => {
+    if (resolved !== undefined) onResolved?.(resolved)
+  }, [resolved, onResolved])
   const { status: sdkStatus, retry: retrySdk } = useSdk()
   // A private repo is re-read through the viewer's decryption session (or shown as sealed).
   // A repo this build hides is never opened: no membership, keys or content are read after it resolved.
@@ -150,6 +168,8 @@ function ScaffoldBody({
   // synchronously from the home cache (`settled`, including a cached not-found) and renders
   // its real state immediately, even while a background revalidation is still loading.
   if (offline === null && (!ready || (loading && !settled))) {
+    const body = pending?.(null, () => reload())
+    if (body) return <PendingFrame addr={addr} rail={rail}>{body}</PendingFrame>
     // The repo's name and tabs from its address, while the SDK downloads or the repo resolves
     // (L-54): a slow link shows what it is loading, not a bare spinner.
     return <RepoLoading addr={addr} ready={ready} stage={repoHome.stage} sdkStatus={sdkStatus} onRetry={() => reload()} />
@@ -174,6 +194,8 @@ function ScaffoldBody({
     )
   }
   if (privateHome === null || privateHome.pending) {
+    const body = pending?.(data, privateHome?.retry ?? (() => reload()))
+    if (body) return <PendingFrame addr={addr} rail={rail}>{body}</PendingFrame>
     return (
       <>
         <RepoShellHeader addr={addr} />
@@ -243,6 +265,23 @@ function ScaffoldBody({
         </div>
       )}
     </MirrorTrustProvider>
+  )
+}
+
+/** The page frame around {@link RepoScaffold}'s `pending` body: the rail's column kept, so the body does not move when it fills. */
+function PendingFrame({ addr, rail, children }: { addr: RepoAddress; rail: boolean; children: ReactNode }): JSX.Element {
+  return (
+    <>
+      <RepoShellHeader addr={addr} />
+      {rail ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_296px]">
+          <div className="min-w-0">{children}</div>
+          <div aria-hidden className="hidden lg:block" />
+        </div>
+      ) : (
+        <div className="min-w-0">{children}</div>
+      )}
+    </>
   )
 }
 

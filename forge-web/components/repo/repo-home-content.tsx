@@ -68,11 +68,15 @@ import { expectCliKey } from '@/lib/auth/key-watch'
 import { useOrgRecords } from '@/hooks/use-orgs'
 import { asksOrgForMaintain, askMaintainHref, branchProtected, orgMemberRequestsApply } from '@/lib/org/repo-access'
 import { buttonClass } from '@/components/ui/button'
+import { CachedRootView, previewFits, UpdatedNote, useUpdatedNote, type RootPreview } from '@/components/repo/cached-root'
+import { rootCacheable, writeRootCache } from '@/lib/view/root-cache'
 
 /** The ref bar counts at most this many commits (one read each), then shows `100+`. */
 const HOME_COMMIT_COUNT_CAP = 100
 
 interface RootView {
+  /** The commit whose root this is. */
+  readonly tip: string
   readonly tree: string
   readonly entries: TreeEntry[]
 }
@@ -80,7 +84,7 @@ interface RootView {
 /** The root listing: the list paints as soon as it is read, before the README and the commit column. */
 async function loadRoot(reader: BrowseReader, tipOid: string): Promise<RootView> {
   const { tree } = await commitRootTree(reader, tipOid)
-  return { tree, entries: await readTree(reader, tree) }
+  return { tip: tipOid, tree, entries: await readTree(reader, tree) }
 }
 
 /** The README shown under the list, or null (none, or unreadable: the list still stands). */
@@ -100,13 +104,19 @@ export function RepoHomeContent({
   addr,
   refParam = '',
   reload,
+  preview = null,
 }: {
   home: RepoHome
   addr: RepoAddress
   refParam?: string
   /** Re-read the repo home (after this page moved a branch: a fork's sync). */
   reload?: () => void
+  /** The list this browser last showed here (`cached-root.tsx`): shown while the fresh one is read. */
+  preview?: RootPreview | null
 }): JSX.Element {
+  // Only this repo's, and only while it is public (the scaffold drops one that no longer fits).
+  const usable = previewFits(preview, home) ? preview : null
+  const cached = usable === null ? null : <CachedRootView preview={usable} addr={addr} refParam={refParam} onRetry={reload} />
 
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, refParam)
   if (refParam && !selected.ref && !selected.pinned) {
@@ -129,12 +139,12 @@ export function RepoHomeContent({
   if (!tipOid) return <BeingMadePublicState home={home} empty={<EmptyRepoState home={home} addr={addr} branch={selected.name} />} loading={<LoadingBlock label="Reading this repo" />} />
 
   return (
-    <BrowseBoundary repo={home.repo} addr={addr}>
+    <BrowseBoundary repo={home.repo} addr={addr} loading={cached}>
       {(reader, retry) => (
         // An annotated tag (a release) is peeled to its commit first (L-01): the listing, the
         // commit count and the commit column all key on the commit.
-        <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading root tree">
-          {(tip) => <RootBody reader={reader} retry={retry} tipOid={tip.oid} home={home} addr={addr} selected={selected} refParam={refParam} reloadHome={reload} />}
+        <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading root tree" loading={cached}>
+          {(tip) => <RootBody reader={reader} retry={retry} tipOid={tip.oid} home={home} addr={addr} selected={selected} refParam={refParam} reloadHome={reload} preview={usable} cached={cached} />}
         </ResolvedTip>
       )}
     </BrowseBoundary>
@@ -150,6 +160,8 @@ function RootBody({
   selected,
   refParam,
   reloadHome,
+  preview,
+  cached,
 }: {
   reader: BrowseReader
   /** Re-resolve the browse context ({@link BrowseBoundary}): a tip newer than the reader (L-09). */
@@ -160,8 +172,12 @@ function RootBody({
   selected: SelectedRef
   refParam: string
   reloadHome?: () => void
+  preview: RootPreview | null
+  /** The last-seen list, shown until this one is read. */
+  cached: JSX.Element | null
 }): JSX.Element {
   const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [tipOid])
+  const updated = useUpdatedNote(preview, tipOid, data !== null)
   // `y` pins the home to this commit (README and all), as GitHub's `/tree/<oid>` does.
   usePermalinkKey(pinnedHref(addr, 'home', tipOid, '', home.repo.visibility === 'private'))
   // The README, the commit column and the count load after the list paints and never block it.
@@ -184,6 +200,25 @@ function RootBody({
   const key = repoKey(home.repo)
   // The count settles when it fails too (it would never have data): the facts do not wait on it.
   const settled = data !== null && !readme.loading && !commits.loading && lastCommits.done
+  // What this page shows of a public repo's branch or tag, kept for the next visit's first paint.
+  // The address's owner and name find it from a link with no `repo=`, while they name this repo.
+  const keep = rootCacheable(home.repo) && selected.pinned === undefined
+  const readmeShown = readme.loading ? undefined : readme.data
+  const { owner, name } = addr
+  const { repoId, ownerId, name: repoName } = home.repo
+  useEffect(() => {
+    if (!keep || data === null || readmeShown === undefined) return
+    writeRootCache(ACTIVE_NETWORK.key, name === repoName ? { owner, name } : null, {
+      repoId,
+      ownerId,
+      ref: refParam,
+      refName: selected.name,
+      commit: data.tip,
+      entries: data.entries,
+      ...(readmeShown === null ? {} : { readme: readmeShown }),
+      at: Date.now(),
+    })
+  }, [keep, data, readmeShown, owner, name, repoId, ownerId, repoName, refParam, selected.name])
   useEffect(() => {
     if (!settled || data === null) return
     const stop = new AbortController()
@@ -191,13 +226,13 @@ function RootBody({
     return () => stop.abort()
   }, [settled, key, tipOid, reader, data])
 
-  if (loading && !data) return <LoadingBlock label="Reading root tree" />
+  if (loading && !data) return cached ?? <LoadingBlock label="Reading root tree" />
   if (cause instanceof PackUnavailableError) {
     // An indexed repo whose storage stopped answering: the same card as the fallback clone's.
     return <StorageUnreachableCard repo={home.repo} addr={addr} packs={[unavailableOf(cause)]} retry={reload} />
   }
   if (error) return <ErrorState message={error} onRetry={retry} />
-  if (!data) return <LoadingBlock />
+  if (!data) return cached ?? <LoadingBlock />
 
   const commitsHref = repoHref('/repo/commits', addr, refParam ? { ref: refParam } : {})
   // The README's relative links and images resolve against the repo root at this commit.
@@ -215,6 +250,7 @@ function RootBody({
           <GitCommit className="h-3.5 w-3.5" aria-hidden />
           {commitCountLabel(commits.data)}
         </Link>
+        <UpdatedNote oid={updated} />
         <GoToFile reader={reader} repoKey={key} tipOid={tipOid} rootTree={rootTreeOf} addr={addr} refParam={refParam} className="ml-auto" />
       </div>
 
