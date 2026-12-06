@@ -14,7 +14,8 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Bell, BookOpen, ChevronDown, Compass, GitFork, GraduationCap, Hammer, Lock, Menu, PenLine, Plus, Search, Settings, Users, Wallet, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Bell, BookOpen, ChevronDown, Compass, GitFork, GraduationCap, Hammer, Lock, LogOut, Menu, PenLine, Plus, Search, Settings, Users, Wallet, X } from 'lucide-react'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { useAuth } from '@/contexts/auth-context'
 import { signInRequestOutcome, useUiStore } from '@/hooks/use-ui-store'
@@ -42,6 +43,7 @@ import { isPageShortcut } from '@/lib/focus'
 import { bareRoute, pageTitle } from '@/lib/page-title'
 import { useDpnsName } from '@/hooks/use-dpns-name'
 import { FiatNote } from '@/components/ui/fiat-note'
+import { useSignOut } from '@/components/keys-panel'
 
 const shown = (el: Element | null): boolean => el !== null && el.getClientRects().length > 0
 
@@ -674,7 +676,7 @@ function NotificationsBell(): JSX.Element {
   )
 }
 
-function AccountMenu({
+export function AccountMenu({
   identity,
   balance,
   pasted,
@@ -692,6 +694,7 @@ function AccountMenu({
   // The account's DPNS name beside its id, once read (one cached lookup); a name registered in
   // this tab shows at once (#452).
   const name = useDpnsName(identity)
+  const [signOut, signOutDialog] = useSignOut()
   const credits = balance ? Number(balance) : 0
   const dash = balanceToDash(balance ?? '0')
 
@@ -713,10 +716,10 @@ function AccountMenu({
             <div className="flex items-center gap-1.5 text-[12px] text-anvil-500 dark:text-anvil-400">
               <Wallet className="h-3.5 w-3.5" aria-hidden /> Balance
             </div>
-            <div className="mt-0.5 font-mono text-prose text-dash-600 dark:text-dash-400">{dash} DASH<FiatNote dash={creditsToDash(credits)} balance /></div>
-            <div className="font-mono text-[12px] text-anvil-500 dark:text-anvil-400">
-              {credits.toLocaleString()} credits{ACTIVE_NETWORK.network !== 'mainnet' ? ' · test DASH, no cash value' : null}
+            <div className="mt-0.5 font-mono text-prose text-dash-600 dark:text-dash-400" data-testid="account-balance" title={`${credits.toLocaleString()} credits`}>
+              {dash} DASH<FiatNote dash={creditsToDash(credits)} balance />
             </div>
+            {ACTIVE_NETWORK.network !== 'mainnet' ? <div className="text-[12px] text-anvil-500 dark:text-anvil-400">Test DASH, no cash value</div> : null}
             {/* The key's budget and expiry, which the pill only shows on hover (QW-048). */}
             <KeyFundsLine className="mt-1.5" />
           </div>
@@ -749,24 +752,43 @@ function AccountMenu({
           <Link href={identityHref(identity)} className={ITEM} onClick={() => setOpen(false)}>
             Your profile
           </Link>
+          {pasted ? null : (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                onLogout(false)
+              }}
+              className="flex w-full items-start gap-2 rounded-md px-3 py-2 text-left text-dense text-anvil-700 hover:bg-anvil-100 dark:text-anvil-200 dark:hover:bg-anvil-800"
+            >
+              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>
+                Lock
+                <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">Locks every tab; your key stays here until you sign out.</span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
               setOpen(false)
-              onLogout(false)
+              signOut()
             }}
             className="flex w-full items-start gap-2 rounded-md px-3 py-2 text-left text-dense text-danger-700 dark:text-danger-400 hover:bg-danger/5"
+            data-testid="account-sign-out"
           >
-            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+            <LogOut className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
             <span>
-              Lock
+              Sign out
               <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">
-                {pasted ? 'Signs you out and forgets this key.' : 'Locks every tab; your key stays here until you forget it in Settings.'}
+                {pasted ? 'Forgets this pasted key.' : "Forgets this browser's key on this device."}
               </span>
             </span>
           </button>
         </div>
       ) : null}
+      {/* Portaled: the header's backdrop blur would make it the box a fixed dialog fills. */}
+      {signOutDialog === null ? null : createPortal(signOutDialog, document.body)}
     </div>
   )
 }

@@ -37,7 +37,7 @@ import { controlsKey } from '../auth/wif'
 import { writesPausedReason } from '../devnet-notice'
 import { previewCreate, previewCredits, previewDelete, previewReplace, STEADY, type CostPreview } from './cost'
 import { base64ToBytes, bytesToBase64, followSdkVersion, noteSdkWrite, refreshStaleContract, retryOnStaleContract, staleContractCause } from './query'
-import { currentSpendAction } from './spend-scope'
+import { currentSpendAction, noteActionReport } from './spend-scope'
 import { setWritePhase, trackWrite } from './write-progress'
 import { isNonceSpent, nonceTip } from './nonce'
 import { sameFields } from '../org/util'
@@ -919,9 +919,8 @@ function lastMeasurement(identityId: string): Promise<void> {
 }
 
 /**
- * Wait (bounded) until every identity's measurements still reading have reported: an action's
- * last write is reported once its charge is measured, after the action itself returned
- * (QW3-039). Never rejects.
+ * Wait (bounded) until every identity's measurements still reading have reported. Never rejects.
+ * (An action's toast waits for its own writes instead: `spend-scope` `actionReportsSettled`.)
  */
 export function measurementsSettled(capMs = MEASUREMENT_WAIT_MS): Promise<void> {
   if (measuring.size === 0) return Promise.resolve()
@@ -1212,9 +1211,11 @@ function reportSpend(
   // The action that made this write: its signer's, else the (modal) one open now. Its
   // measurement may land after the action returned.
   const action = auth.spendAction ?? currentSpendAction()
-  void measureActual(sdk, auth.identityId, event.balanceBefore).then((actualCredits) =>
+  const report = measureActual(sdk, auth.identityId, event.balanceBefore).then((actualCredits) =>
     auth.onSpend?.({ ...event, identityId: auth.identityId, network: auth.network, actualCredits, ...(action !== null ? { action } : {}) }),
   )
+  // The action's one toast waits for this report before it shows its total.
+  if (action !== null) noteActionReport(action, report)
 }
 
 /**

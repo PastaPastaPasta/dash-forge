@@ -75,6 +75,7 @@ import { setHidden } from '@/lib/repo/moderation'
 import { moderationBlocked } from '@/lib/repo/moderation-fold'
 import { isHiddenByHide } from '@/lib/view/issues-view'
 import type { HideReason } from '@/lib/rules/moderation'
+import { namedAction, type TagSigner } from '@/lib/spend-toast'
 import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge } from '@/lib/view/pull-actions'
 import {
   baseRefReaders,
@@ -486,7 +487,7 @@ function PullPage({
    * head. Refused (`deleteBranchProblem`) for the base or default branch, and when the branch
    * moved past the head that was merged.
    */
-  const deleteSourceBranch = async (src: RepoRef, refName: string, headOid: string): Promise<void> => {
+  const deleteSourceBranch = async (src: RepoRef, refName: string, headOid: string, tag?: TagSigner): Promise<void> => {
     if (!sdk || !signer) throw new Error('sign in to continue')
     // Read again now (the config may have changed since the page loaded); a failed read refuses.
     const defaultBranch = await readDefaultBranch(sdk, src).catch(() => null)
@@ -498,7 +499,7 @@ function PullPage({
     if (problem !== null) throw new Error(problem)
     // Already gone (or never recorded): nothing to write, and it is deleted.
     if (tip === null) return
-    await writeRefUpdate(sdk, signer, src, { refName, newOid: '0'.repeat(headOid.length), prevOid: headOid }, { intent: `delete-branch:${src.repoId}:${refName}:${headOid}` })
+    await writeRefUpdate(sdk, tag ? tag(signer) : signer, src, { refName, newOid: '0'.repeat(headOid.length), prevOid: headOid }, { intent: `delete-branch:${src.repoId}:${refName}:${headOid}` })
   }
   /**
    * Restore a deleted source branch at the PR's head (GitHub's "Restore branch", QW3-052): a ref
@@ -1513,10 +1514,10 @@ function PullPage({
     return {
       issues: issues.map((i) => ({ number: i.number, title: i.title })),
       omitted: Math.max(0, linked.length - LINKED_ISSUES_MAX),
-      close: async (n: number) => {
+      close: async (n: number, tag?: TagSigner) => {
         const i = issues.find((x) => x.number === n)
         if (i === undefined) throw new Error(`#${n} is not an open issue here`)
-        await setTargetState(sdk, signer, repo, {
+        await setTargetState(sdk, tag ? tag(signer) : signer, repo, {
           target: { id: i.id, number: i.number, type: 'issue', author: i.author },
           action: 'close',
           isMember: true,
@@ -2227,7 +2228,7 @@ function PullPage({
                     const label = `${sourcePrefix}${name.replace(/^refs\/heads\//, '')}`
                     if (offer.kind === 'explain') return { label, disabled: offer.reason }
                     const head = pull.headOid
-                    return { label, run: () => deleteSourceBranch(src, name, head) }
+                    return { label, run: (tag?: TagSigner) => deleteSourceBranch(src, name, head, tag) }
                   })(),
                 }}
               />
@@ -2673,6 +2674,7 @@ function PullPage({
         confirmLabel={confirm.label}
         toast={pendingToast(pending, pull.number)}
         onConfirm={runPending}
+        {...(pending?.kind === 'define-label' ? { toast: namedAction(`Label "${pending.name}" created and added`) } : {})}
         // The public line is public text: one that repeats members-only text is not posted (H8).
         blocked={
           pending?.kind === 'review' && blockingQuestion(pending) !== null && quotesMembersText(publicLine, membersTexts, { extra: [pending.body] }) ? (

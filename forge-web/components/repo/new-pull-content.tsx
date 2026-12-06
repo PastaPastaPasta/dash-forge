@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
-import { DraftMarkError, createPatch, findForks, postTargetEvent, readRefs, repoKey, type ResolvedRef, type RepoRef } from '@/lib/repo'
+import { DraftMarkError, createPatch, findForks, patchFirsts, postTargetEvent, readRefs, repoKey, type ResolvedRef, type RepoRef } from '@/lib/repo'
 import { ARCHIVED_REASON, branchName, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type RepoHome } from '@/lib/view'
 import { shortIdentity } from '@/lib/view/format'
 import { preferring, type PullComparison } from '@/lib/view/pull-diff'
@@ -42,10 +42,11 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useIntent } from '@/hooks/use-intent'
-import { SupersededWriteError, UnconfirmedWriteError, previewCreate, sumPreviews, withAddressee } from '@/lib/sdk'
+import { SupersededWriteError, UnconfirmedWriteError, previewCreate, showing, sumPreviews, withAddressee, type FirstWrite } from '@/lib/sdk'
 import { memberMayWriteEvent } from '@/lib/rules/roles'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
 import { toast } from '@/hooks/use-toasts'
+import { useFirstWrite } from '@/hooks/use-first-write'
 import { CodeOwnerReviewers, useOwnerRequests } from '@/components/repo/code-owners'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { ComparisonDiff } from '@/components/repo/pull-diff'
@@ -305,7 +306,10 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const ownerRequests = (owners.requests?.request ?? []).filter((id) => !skipOwners.has(id))
   const viewerRole = useViewerRole(repo).role
   const requestAs = memberMayWriteEvent(viewerRole, 13) ? 'event' : 'authorEvent'
-  const cost = sumPreviews([composeCost(repo, 'patch', input ?? { title: title.trim(), body }), ...ownerRequests.map(() => withAddressee(previewCreate(requestAs)))])
+  // A repo's or an author's first PR builds their subtrees: read which, for the estimate shown (the bound counts them all).
+  const first = useFirstWrite(() => patchFirsts(sdk!, repo, identity!), [repoKey(repo), identity ?? ''], ready && sdk !== null && identity !== null)
+  const pricePull = (f: FirstWrite = {}) => sumPreviews([composeCost(repo, 'patch', input ?? { title: title.trim(), body }, f), ...ownerRequests.map(() => withAddressee(previewCreate(requestAs)))])
+  const cost = showing(pricePull(), pricePull(first))
   // An archived repo is read-only (QW3-017): no pull request opens there, from any link.
   const composeBlock = home.config?.archived === true ? ARCHIVED_REASON : privateComposeBlock(home)
   // A description over its field: stored whole by a maintainer or writer (forge-v2.md §6.3).

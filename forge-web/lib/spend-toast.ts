@@ -4,8 +4,8 @@
  */
 
 import { toast, useToasts } from '../hooks/use-toasts'
-import { inSpendScope } from './sdk/spend-scope'
-import { measurementsSettled, type SpendEvent, type WriteAuth } from './sdk/write'
+import { actionReportsSettled, inSpendScope } from './sdk/spend-scope'
+import type { SpendEvent, WriteAuth } from './sdk/write'
 
 /** A write kind (`create:issue`) → the toast title. */
 const SPEND_TITLES: Readonly<Record<string, string>> = {
@@ -95,8 +95,12 @@ export function spendTitle(kind: string): string {
 export interface SpendActionLabels {
   /** While its writes land ("Forking dips…"); absent, the latest write's own title. */
   readonly running?: string
-  /** Once every write landed ("Forked dips"); an action of one write keeps that write's title. */
-  readonly done: string
+  /**
+   * Once every write landed ("Forked dips"); an action of one write keeps that write's title. A
+   * function says what the action turned out to do, read once it ended ("Merged #2 and deleted
+   * the branch"), one write's included.
+   */
+  readonly done: string | (() => string)
   /** When it failed after some of its writes landed; "Stopped part-way" when absent. */
   readonly failed?: string
   /**
@@ -119,6 +123,11 @@ interface ActionState {
 
 const actions = new Map<string, ActionState>()
 let actionSeq = 0
+/**
+ * How long an ended action waits for its writes' charges to be reported. A measurement reads the
+ * balance up to 8 times; past this (DAPI down) the toast ends without the late ones.
+ */
+const REPORT_WAIT_MS = 45_000
 /** How long an ended action still takes a straggling report (a measurement past its wait). */
 const STRAGGLER_MS = 60_000
 
@@ -130,24 +139,35 @@ export function namedAction(title: string): SpendActionLabels {
   return { done: title, title }
 }
 
-/** An action's title for now. */
-function actionTitle(s: ActionState): string {
-  if (s.ended === null) return s.labels.running ?? s.labels.title ?? s.last ?? s.labels.done
-  if (s.ended === 'failed') return s.labels.failed ?? 'Stopped part-way'
-  if (s.labels.title !== undefined) return s.labels.title
-  return s.writes === 1 ? (s.last ?? s.labels.done) : s.labels.done
+function doneTitle(labels: SpendActionLabels): string {
+  return typeof labels.done === 'function' ? labels.done() : labels.done
 }
 
-/** The toast of an action, with every write's charge so far. */
-function showAction(id: string, s: ActionState): void {
-  useToasts.getState().show({
-    group: id,
-    title: actionTitle(s),
-    credits: s.credits,
-    writes: s.writes,
-    pending: s.ended === null,
-    ...(s.ended === 'failed' ? { tone: 'warn' as const, detail: 'Not every write landed; the ones that did are charged.' } : {}),
-  })
+/** An action's title for now. */
+function actionTitle(s: ActionState): string {
+  if (s.ended === null) return s.labels.running ?? s.labels.title ?? s.last ?? doneTitle(s.labels)
+  if (s.ended === 'failed') return s.labels.failed ?? 'Stopped part-way'
+  if (s.labels.title !== undefined) return s.labels.title
+  // A function says what the action did even of one write (a fast-forward merge is one ref update).
+  return s.writes === 1 && typeof s.labels.done !== 'function' ? (s.last ?? s.labels.done) : doneTitle(s.labels)
+}
+
+/**
+ * The toast of an action, with every write's charge so far. `ifShown`: only update the toast
+ * still showing, so a straggler never pops a second toast for an action that already ended.
+ */
+function showAction(id: string, s: ActionState, ifShown = false): void {
+  useToasts.getState().show(
+    {
+      group: id,
+      title: actionTitle(s),
+      credits: s.credits,
+      writes: s.writes,
+      pending: s.ended === null,
+      ...(s.ended === 'failed' ? { tone: 'warn' as const, detail: 'Not every write landed; the ones that did are charged.' } : {}),
+    },
+    { ifShown },
+  )
 }
 
 /**
@@ -156,8 +176,8 @@ function showAction(id: string, s: ActionState): void {
  * "Write confirmed · 0.000671 DASH"). The writes that belong to it are those signed with
  * `tag(signer)`, or, with `scope` (a modal dialog, where nothing else on the page writes
  * meanwhile), every write reported while it runs. The total is kept here, not in the toast, so a
- * toast dismissed or timed out mid-way still ends with the whole sum. Once the action returned
- * and its last charge was measured, the toast reads `labels.done` (or `labels.failed`).
+ * toast dismissed mid-way still ends with the whole sum. Once the action returned and every one of
+ * its writes reported its charge, the toast reads `labels.done` (or `labels.failed`).
  */
 export async function spendAction<T>(labels: SpendActionLabels, run: (tag: TagSigner) => Promise<T>, opts: { scope?: boolean } = {}): Promise<T> {
   const id = `action:${++actionSeq}`
@@ -175,8 +195,8 @@ export async function spendAction<T>(labels: SpendActionLabels, run: (tag: TagSi
 }
 
 async function endAction(id: string, state: ActionState, ok: boolean): Promise<void> {
-  // The action's last write is reported once its charge is measured, after it returned.
-  await measurementsSettled()
+  // Each write reports its charge once measured, which may be well after the action returned.
+  await actionReportsSettled(id, REPORT_WAIT_MS)
   state.ended = ok ? 'ok' : 'failed'
   if (state.writes > 0) showAction(id, state)
   setTimeout(() => actions.delete(id), STRAGGLER_MS)
@@ -200,5 +220,5 @@ export function toastSpend(event: Pick<SpendEvent, 'kind' | 'action'>, credits: 
   state.writes += 1
   state.credits = state.credits === null || credits === null ? null : state.credits + credits
   state.last = spendTitle(event.kind)
-  showAction(id, state)
+  showAction(id, state, state.ended !== null)
 }

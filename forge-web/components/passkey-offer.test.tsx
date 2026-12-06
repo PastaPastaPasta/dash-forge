@@ -117,6 +117,13 @@ describe('the passkey offer', () => {
     expect(offer()!.querySelector('[data-testid="passkey-offer-setup"]')!.textContent).toBe('Set up backup')
   })
 
+  it("is a quiet outline action, never a second primary beside the page's own", async () => {
+    await mount()
+    const setup = offer()!.querySelector('[data-testid="passkey-offer-setup"]')!
+    expect(setup.className).toMatch(/border-anvil-300/)
+    expect(setup.className).not.toMatch(/bg-forge-700/)
+  })
+
   it('waits for a later page load after a fresh sign-up, without spending one of its showings (F14)', async () => {
     // Another identity: the deferral lasts for this module's life, as it does for a page load.
     session.identity = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec'

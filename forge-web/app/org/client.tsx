@@ -13,12 +13,12 @@ import { useDpnsName } from '@/hooks/use-dpns-name'
 import { OrgProfileEditor } from '@/components/org/org-profile-editor'
 import { PublishOrg } from '@/components/org/publish-org'
 import { RepoCard } from '@/components/repo-card'
-import { ErrorState, LoadingBlock } from '@/components/ui/states'
+import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { useAsync } from '@/hooks/use-async'
 import { ORGS_ON, needsViewer, useFinished, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
 import { useParam } from '@/hooks/use-query-param'
 import { useForgeOrg } from '@/hooks/use-forge-org'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK } from '@/lib/constants'
 import { findRequest } from '@/lib/org/requests'
@@ -27,14 +27,39 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { NEW_ORG_PARAM, orgNetworkName } from '@/lib/org/gate'
+import { otherNetworkSite } from '@/lib/network-sites'
 import { listReposByOwner } from '@/lib/view'
 import { shortIdentity } from '@/lib/view/format'
 
 export const NOT_ON_MAINNET = 'Organizations are not available on mainnet yet.'
 
 export function OrgClient(): JSX.Element {
-  if (!ORGS_ON) return <p className="mx-auto max-w-3xl text-dense" data-testid="org-off">{NOT_ON_MAINNET}</p>
+  if (!ORGS_ON) return <OrgsOff />
   return <OrgRoute />
+}
+
+function OrgsOff(): JSX.Element {
+  const testnet = otherNetworkSite()
+  return (
+    <div className="mx-auto max-w-3xl" data-testid="org-off">
+      <EmptyState
+        heading="h1"
+        title="Organizations"
+        body={`${NOT_ON_MAINNET} They work on testnet, where DASH is free test money.`}
+        action={
+          testnet !== null ? (
+            <a href={`${testnet.url}/org/`} className={buttonClass({ variant: 'primary' })} data-testid="org-off-next">
+              Open Organizations on testnet
+            </a>
+          ) : (
+            <Link href="/explore/" className={buttonClass({ variant: 'primary' })} data-testid="org-off-next">
+              Explore repositories
+            </Link>
+          )
+        }
+      />
+    </div>
+  )
 }
 
 function OrgRoute(): JSX.Element {

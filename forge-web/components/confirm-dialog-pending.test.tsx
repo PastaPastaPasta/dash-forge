@@ -12,10 +12,17 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'alice',
 vi.mock('@/hooks/use-ui-store', () => ({ useUiStore: (pick: (s: { openTopUp: () => void }) => unknown) => pick({ openTopUp: () => undefined }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
 vi.mock('@/components/ui/cost-preview', () => ({
-  CostPreview: ({ label = 'Cost', note }: { label?: string; note?: string }) => <span data-testid="cost-preview">{`${label} ~0.01 DASH${note ? ` / ${note}` : ''}`}</span>,
+  CostPreview: ({ label = 'Cost', note }: { label?: string; note?: React.ReactNode }) => (
+    <span data-testid="cost-preview">
+      {`${label} ~0.01 DASH`}
+      {note ? <> / {note}</> : null}
+    </span>
+  ),
 }))
+vi.mock('@/components/ui/fiat-note', () => ({ FiatNote: ({ dash }: { dash: number }) => <span data-testid="fiat-note">{` (fiat of ${dash})`}</span> }))
 
 import { newRequestCost } from '@/lib/org/cost'
+import { previewCredits } from '@/lib/sdk/cost'
 import { ConfirmDialog } from './confirm-dialog'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -67,5 +74,10 @@ describe('an organization request', () => {
   it('a solo organization (not a request) still says the organization pays for the change', () => {
     act(() => root.render(<ConfirmDialog open onClose={() => undefined} title="Create repo?" cost={newRequestCost(2)} orgPays confirmLabel="Sign & create" onConfirm={async () => undefined} />))
     expect(document.querySelector('[data-testid="cost-preview"]')?.textContent).toBe('You pay ~0.01 DASH / The organization pays for the change.')
+  })
+
+  it('names what the organization pays when it is known', () => {
+    act(() => root.render(<ConfirmDialog open onClose={() => undefined} title="Create repo?" cost={newRequestCost(1)} orgPays orgCost={previewCredits(204_400_000)} confirmLabel="Sign & create" onConfirm={async () => undefined} />))
+    expect(document.querySelector('[data-testid="cost-preview"]')?.textContent).toBe('You pay ~0.01 DASH / The organization pays ~0.002044 DASH (fiat of 0.002044) for the change.')
   })
 })

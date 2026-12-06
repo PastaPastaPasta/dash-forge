@@ -603,6 +603,18 @@ export function deleteBranchProblem(i: {
 }
 
 /**
+ * A merge's one toast once it ended, with what else it did: "Merged #2 and deleted the branch",
+ * "Merged #2, deleted the branch and closed #5 and #7".
+ */
+export function mergedTitle(pull: number, deletedBranch: boolean, closed: readonly number[]): string {
+  const issues = closed.map((n) => `#${n}`)
+  const closedText = issues.length === 0 ? null : `closed ${issues.length === 1 ? issues[0] : `${issues.slice(0, -1).join(', ')} and ${issues[issues.length - 1]}`}`
+  const parts = [...(deletedBranch ? ['deleted the branch'] : []), ...(closedText === null ? [] : [closedText])]
+  if (parts.length === 0) return `Merged #${pull}`
+  return parts.length === 1 ? `Merged #${pull} and ${parts[0]}` : `Merged #${pull}, ${parts[0]} and ${parts[1]}`
+}
+
+/**
  * What the merge box shows for "Delete the branch after merging":
  * - `offer`: the checkbox (the merger can write the source branch, and it may be deleted);
  * - `explain`: the checkbox shown disabled, with `reason` (the merger cannot write the source,
