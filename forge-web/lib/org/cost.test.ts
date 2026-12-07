@@ -1,9 +1,16 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { previewRepoEdit } from '../repo/settings'
 import { HEADROOM, previewCreate, previewCredits, previewDelete, previewReplace, shownCredits, sumPreviews } from '../sdk/cost'
 import { formatDash } from '../view/format'
-import { inviteCost, newRequestCost, orgChangeCost, orgWritesCost, soloMemberPart, writesCost } from './cost'
+import { inviteCost, newRequestCost, orgChangeCost, orgWritesCost, soloMemberPart, writesCost, type OrgWriteCount } from './cost'
+
+/** Cases dg checks too (crates/dg/src/org/cost.rs): the same messages show the same charge. */
+const SHARED = JSON.parse(readFileSync(resolve(__dirname, '../../../forge-contracts/fixtures/org/cost-v1.json'), 'utf8')) as {
+  cases: (OrgWriteCount & { name: string; bound: number; expected: number })[]
+}
 
 /** Charges of real `orgMessage` writes on testnet (2026-12-06, Platform Explorer fees, credits); shown estimates stay at or up to 10% above. */
 const CHARGED = {
@@ -40,6 +47,12 @@ describe('org message estimates', () => {
 
   it("shows a member's first write (orgMember and orgShare) at its bound", () => {
     expect(shownCredits(newRequestCost(1, true)) - shownCredits(newRequestCost(1))).toBe(Math.ceil(64_000_000 * HEADROOM) + Math.ceil(61_000_000 * HEADROOM))
+  })
+
+  it.each(SHARED.cases.map((c) => [c.name, c] as const))('agrees with dg on %s', (_, c) => {
+    const cost = orgWritesCost(c)
+    expect(cost.credits).toBe(c.bound)
+    expect(shownCredits(cost)).toBe(c.expected)
   })
 })
 
