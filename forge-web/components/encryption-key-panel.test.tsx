@@ -18,8 +18,19 @@ const m = vi.hoisted(() => ({
 }))
 
 let scope: 'full' | 'signing' = 'full'
+const guardState = { disabledReason: null as string | null, allow: true, checkCalls: 0 }
 vi.mock('@/contexts/auth-context', () => ({
-  useAuth: () => ({ identity: ID, storage: 'vault', unlockScope: scope, controller: { resealPlatformPasskeys: m.reseal } }),
+  useAuth: () => ({ identity: ID, signer: { identityId: ID }, balance: '100000000000', storage: 'vault', unlockScope: scope, controller: { resealPlatformPasskeys: m.reseal } }),
+}))
+vi.mock('@/hooks/use-write-guard', () => ({
+  useWriteGuard: () => ({
+    disabledReason: guardState.disabledReason,
+    check: () => {
+      guardState.checkCalls += 1
+      return guardState.allow
+    },
+    failed: (e: unknown) => String(e),
+  }),
 }))
 vi.mock('@/components/auth/unlock-more', () => ({
   UnlockMore: ({ title, testId }: { title: string; testId: string }) => <div data-testid={testId}>{title}</div>,
@@ -62,6 +73,9 @@ async function importFromPhrase(): Promise<void> {
 
 beforeEach(() => {
   scope = 'full'
+  guardState.disabledReason = null
+  guardState.allow = true
+  guardState.checkCalls = 0
   m.reseal = vi.fn(async () => ({ resealed: 1, needUpdate: 0 }))
   m.importKey = vi.fn(async () => 7)
   host = document.createElement('div')
@@ -136,5 +150,17 @@ describe('inline, where a private action asks for the key (New repo, a private r
     await act(async () => root.render(<EncryptionKeyPanel />))
     expect(host.querySelector('#private-repos')).not.toBeNull()
     expect(host.querySelector('[data-testid="encryption-unlock"]')!.textContent).toBe('Unlock this tab to manage your encryption key')
+  })
+
+  it('guards on-chain encryption key registration with useWriteGuard', async () => {
+    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    await act(async () => root.render(<EncryptionKeyPanel />))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    const registerTab = [...host.querySelectorAll('[role="tab"]')].find((b) => /Register a new key/.test(b.textContent ?? '')) as HTMLButtonElement
+    await act(async () => registerTab.click())
+    const registerBtn = [...host.querySelectorAll('button')].find((b) => /Register and store/.test(b.textContent ?? '')) as HTMLButtonElement
+    expect(registerBtn.disabled).toBe(true)
   })
 })

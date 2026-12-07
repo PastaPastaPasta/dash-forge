@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input'
 import { SidebarSection } from '@/components/repo/target-rail'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { withAddressee } from '@/lib/sdk'
 import { composeCost } from '@/components/repo/private-compose'
 import { setEmbargo } from '@/lib/repo/review-writes'
@@ -179,6 +180,7 @@ export function EmbargoPanel({
 }): JSX.Element | null {
   const { sdk } = useSdk()
   const { signer } = useAuth()
+  const guard = useWriteGuard()
   const [editing, setEditing] = useState<Draft | null>(null)
   const [withdrawing, setWithdrawing] = useState(false)
   const now = Math.floor(Date.now() / 1000)
@@ -187,7 +189,10 @@ export function EmbargoPanel({
   // this reader can read and none they may set.
   if (embargo === undefined || (embargo === null && !(membersOnly && canSet && open))) return null
   const pr = isIssue ? null : target.number
+  const cost = (value: EmbargoValue): ReturnType<typeof composeCost> =>
+    withAddressee(composeCost(repo, 'event', { value: encodeEmbargo(value) }, {}, 'members'))
   const startEdit = (): void => {
+    if (!guard.check(cost({ type: 'cancel' }), 'community', 'set a publication date')) return
     const p = waiting ? embargo.plan : null
     setEditing({
       at: p !== null ? utcInputValue(p.at) : '',
@@ -197,14 +202,15 @@ export function EmbargoPanel({
       message: p?.message ?? '',
     })
   }
+  const startWithdraw = (): void => {
+    if (guard.check(cost({ type: 'cancel' }), 'community', 'withdraw the publication date')) setWithdrawing(true)
+  }
   const write = async (value: EmbargoValue, intent: string): Promise<void> => {
     if (sdk === null || signer === null) throw new Error('sign in to continue')
     await setEmbargo(sdk, signer, repo, { target, value, intent })
     onDone(value)
   }
   const draft = editing === null ? null : draftValue(editing, pr, now)
-  const cost = (value: EmbargoValue): ReturnType<typeof composeCost> =>
-    withAddressee(composeCost(repo, 'event', { value: encodeEmbargo(value) }, {}, 'members'))
   const items = embargo === null ? [] : embargoChecklist(embargo, isIssue, facts)
   return (
     <SidebarSection title="Publication" icon={CalendarClock} badge={<BetaBadge feature="embargo" />}>
@@ -236,13 +242,13 @@ export function EmbargoPanel({
         {canSet && embargo?.state.state !== 'done' && ((membersOnly && open) || waiting) ? (
           <div className="flex flex-wrap gap-2">
             {membersOnly && open ? (
-              <Button size="sm" variant="outline" onClick={startEdit} data-testid="embargo-set">
+              <Button size="sm" variant="outline" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={startEdit} data-testid="embargo-set">
                 {waiting ? 'Change date' : 'Set a date…'}
               </Button>
             ) : null}
             {/* a date stays withdrawable once the thread is public (the release bot stopped part way) */}
             {waiting ? (
-              <Button size="sm" variant="outline" onClick={() => setWithdrawing(true)} data-testid="embargo-withdraw">
+              <Button size="sm" variant="outline" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={startWithdraw} data-testid="embargo-withdraw">
                 Withdraw
               </Button>
             ) : null}
@@ -256,7 +262,7 @@ export function EmbargoPanel({
         description="Only members can see the date and what is published. At that time a release bot makes the issue public, publishes the code squashed into one commit, then tags and releases it. Nothing is published before then."
         cost={draft !== null && 'value' in draft ? cost(draft.value) : 'pending'}
         confirmLabel={waiting ? 'Change date' : 'Set date'}
-        {...(signer === null ? { blocked: 'Sign in to set a publication date.' } : draft !== null && 'problem' in draft && editing?.at !== '' ? { blocked: draft.problem } : {})}
+        {...(signer === null ? { blocked: 'Sign in to set a publication date.' } : guard.disabledReason !== null ? { blocked: guard.disabledReason } : draft !== null && 'problem' in draft && editing?.at !== '' ? { blocked: draft.problem } : {})}
         onConfirm={async (intent) => {
           // checked again with the time now: a dialog left open past its time writes nothing
           const fresh = editing === null ? null : draftValue(editing, pr, Math.floor(Date.now() / 1000))
@@ -305,7 +311,7 @@ export function EmbargoPanel({
         description={waiting ? `Nothing is published on ${whenText(embargo.plan.at)}. Members see that you withdrew it.` : ''}
         cost={cost({ type: 'cancel' })}
         confirmLabel="Withdraw"
-        {...(signer === null ? { blocked: 'Sign in to withdraw the date.' } : {})}
+        {...(signer === null ? { blocked: 'Sign in to withdraw the date.' } : guard.disabledReason !== null ? { blocked: guard.disabledReason } : {})}
         onConfirm={async (intent) => {
           await write({ type: 'cancel' }, intent)
           setWithdrawing(false)

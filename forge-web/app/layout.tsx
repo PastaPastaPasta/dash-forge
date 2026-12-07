@@ -79,6 +79,8 @@ const CSP = [
   "connect-src 'self' https: wss: http://127.0.0.1:* http://localhost:*",
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
+  "object-src 'none'",
+  "form-action 'self'",
   "base-uri 'self'",
 ].join('; ')
 
@@ -91,6 +93,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <head>
         <meta httpEquiv="Content-Security-Policy" content={CSP} />
+        <meta name="referrer" content="no-referrer" />
         <link rel="manifest" href={`${ASSETS}manifest.webmanifest`} />
         <link rel="apple-touch-icon" href={`${ASSETS}icons/apple-touch-icon.png`} />
         {/* Before the body: a tap on a button before the app hydrates is kept and replayed. */}

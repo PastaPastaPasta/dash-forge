@@ -647,10 +647,22 @@ async function fetchBody(
     opts.cancel?.addEventListener('abort', onCancel)
     arm() // the response must begin within the deadline
     try {
-      const resp = await fetch(url, { ...init, signal: controller.signal })
+      const resp = await fetch(url, {
+        ...init,
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
+        signal: controller.signal,
+      })
       if (!resp.ok && resp.status !== 206) throw new FetchFailure(`HTTP ${resp.status}`, false, true)
       opts.onResponse?.()
-      if (resp.body === null) return new Uint8Array(await resp.arrayBuffer())
+      if (resp.body === null) {
+        const out = new Uint8Array(await resp.arrayBuffer())
+        if (opts.maxBytes !== undefined && out.length > opts.maxBytes) {
+          throw new FetchFailure('served more bytes than the manifest records', false, true)
+        }
+        return out
+      }
       const reader = resp.body.getReader()
       const parts: Uint8Array[] = []
       let total = 0
@@ -922,6 +934,9 @@ async function fetchExactRange(
   )
 }
 
+/** Maximum bytes buffered for a ranged mirror read (bounds hosts that ignore Range). */
+const MAX_MIRROR_RANGE_BYTES = 64 * 1024 * 1024
+
 /** {@link fetchExactRange} from the HTTP mirrors alone; `cancel` stops it (an IPFS peer served the range). */
 async function fetchMirrorRange(
   manifest: PackManifest,
@@ -933,10 +948,11 @@ async function fetchMirrorRange(
 ): Promise<Uint8Array> {
   const { urls, live, down } = await mirrorUrls(manifest, gateways, true)
   const failed = [...down]
+  const maxBytes = manifest.sizeBytes > 0 ? Math.min(manifest.sizeBytes, MAX_MIRROR_RANGE_BYTES) : Math.min(Math.max(end, 0), MAX_MIRROR_RANGE_BYTES)
   for (const url of live) {
     if (cancel?.aborted) throw new Error('an IPFS peer served it first')
     try {
-      const buf = await fetchBody(url, { headers: { Range: `bytes=${start}-${end - 1}` } }, { cancel })
+      const buf = await fetchBody(url, { headers: { Range: `bytes=${start}-${end - 1}` } }, { cancel, maxBytes })
       if (!cancel?.aborted) onServed?.(url, preferredFailures(urls, new Set(manifest.uris), url, failed))
       // Some hosts ignore Range and return the whole body — slice defensively.
       // (`slice`, not `subarray`: a span cache must not keep a whole pack alive behind a range.)

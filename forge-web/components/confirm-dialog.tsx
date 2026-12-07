@@ -126,16 +126,36 @@ export function ConfirmDialog({
   const [frozen, setFrozen] = useState<Confirmed | null>(null)
   const frozenRef = useRef<Confirmed | null>(null)
   const runRef = useRef<() => Promise<void>>()
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
   const [intent, setIntent] = useState(newIntent)
   const costPending = costIn === 'pending'
   const cost = costPending ? null : costIn
   const isRefund = refund || (cost !== null && cost.credits < 0)
 
+  const clearCloseTimer = (): void => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }
+
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      clearCloseTimer()
+    }
+  }, [])
+
+  useEffect(() => {
+    clearCloseTimer()
+    setDone(false)
     if (open) setIntent(newIntent())
     setUnconfirmed(null)
     setFrozen(null)
     frozenRef.current = null
+    return clearCloseTimer
   }, [open])
 
   const isBlocked = blocked !== undefined && blocked !== null && blocked !== false
@@ -160,9 +180,12 @@ export function ConfirmDialog({
       // However many writes the action signs, they show one toast with their total (QW3-039).
       // The dialog is modal: every write reported while it runs is this action's.
       await spendAction(toast ?? { done: successNote ?? 'Saved' }, () => action.onConfirm(intent), { scope: true })
+      if (!mountedRef.current) return
       setUnconfirmed(null)
       setDone(true)
-      setTimeout(() => {
+      clearCloseTimer()
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null
         setDone(false)
         onClose()
       }, 900)
@@ -192,6 +215,8 @@ export function ConfirmDialog({
 
   const close = (): void => {
     if (pending) return
+    clearCloseTimer()
+    setDone(false)
     setError(null)
     onClose()
   }

@@ -16,6 +16,7 @@ import { yamux } from '@chainsafe/libp2p-yamux'
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr'
 import type { Connection, Stream } from '@libp2p/interface'
 import { CID } from 'multiformats/cid'
+import { isPrivateHost, isPublicHttpsUrl } from '../../net'
 import { blockKey, CODEC_RAW, decodeMessage, encodeWantlist, frame, FrameReader, MH_SHA2_256, type BlockId } from './wire'
 import { NodeCache, readFileRange } from './dag'
 
@@ -220,9 +221,63 @@ class Link {
   }
 }
 
-/** A browser-dialable multiaddr: WebSockets over TLS, or WebTransport with its certhashes. */
+const HOST_PROTOS = new Set(['ip4', 'ip6', 'dns', 'dns4', 'dns6', 'dnsaddr'])
+const ZERO_ARG_PROTOS = new Set([
+  'ws',
+  'wss',
+  'tls',
+  'quic',
+  'quic-v1',
+  'webtransport',
+  'webrtc',
+  'webrtc-direct',
+  'p2p-circuit',
+  'http',
+  'https',
+  'noise',
+  'plaintextv2',
+  'utp',
+  'udt',
+  'p2p-webrtc-star',
+  'p2p-webrtc-direct',
+  'p2p-stardust',
+])
+
+/** Whether `addr` carries at least one host segment and none names a loopback or private host. */
+function hasPublicMultiaddrHost(addr: string): boolean {
+  if (!addr.startsWith('/')) return false
+  const parts = addr.split('/')
+  let hostCount = 0
+  let i = 1
+  while (i < parts.length) {
+    const proto = parts[i++]!
+    if (proto === '') return false
+    if (ZERO_ARG_PROTOS.has(proto)) continue
+    if (i >= parts.length) return false
+    const val = parts[i++]!
+    if (val === '') return false
+    if (proto === 'ip6zone') return false
+    if (HOST_PROTOS.has(proto)) {
+      hostCount += 1
+      if (proto === 'ip4' && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(val)) return false
+      if (proto !== 'ip6' && (val.includes(':') || val.includes('@'))) return false
+      if (isPrivateHost(val)) return false
+      const probe = proto === 'ip6' ? `https://[${val}]` : `https://${val}`
+      if (!isPublicHttpsUrl(probe)) return false
+    } else if (proto === 'sni') {
+      if (val.includes(':') || val.includes('@') || isPrivateHost(val) || !isPublicHttpsUrl(`https://${val}`)) return false
+    }
+  }
+  return hostCount > 0
+}
+
+/** A browser-dialable multiaddr on a public host: WebSockets over TLS, or WebTransport with its certhashes. */
 export function browserDialable(addr: string): boolean {
-  return addr.includes('/p2p/') && (/\/tls\/(sni\/[^/]+\/)?ws(\/|$)/.test(addr) || /\/wss(\/|$)/.test(addr) || (/\/webtransport\//.test(addr) && addr.includes('/certhash/')))
+  return (
+    hasPublicMultiaddrHost(addr) &&
+    addr.includes('/p2p/') &&
+    (/\/tls\/(sni\/[^/]+\/)?ws(\/|$)/.test(addr) || /\/wss(\/|$)/.test(addr) || (/\/webtransport\//.test(addr) && addr.includes('/certhash/')))
+  )
 }
 
 export class IpfsPeer {
@@ -417,6 +472,9 @@ export class IpfsPeer {
         this.stats.routingLookups += 1
         const resp = await fetch(`${router.replace(/\/+$/, '')}/routing/v1/providers/${root}`, {
           headers: { Accept: 'application/json' },
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          redirect: 'error',
           signal: AbortSignal.timeout(DIAL_TIMEOUT_MS),
         }).catch(() => null)
         if (resp === null || !resp.ok) continue

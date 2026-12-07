@@ -21,7 +21,9 @@ import { FiatNote } from '@/components/ui/fiat-note'
 import { BuildIntegrityNotice } from '@/components/build-integrity-notice'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { NETWORKS } from '@/lib/constants'
+import { CREDITS_PER_DASH, previewCredits } from '@/lib/sdk/cost'
 import {
   ENCRYPTION_KEY_BLAST_RADIUS,
   adoptEncryptionKey,
@@ -55,6 +57,7 @@ function heldKeys(ids: readonly number[]): string {
 /** An identity update adding one key (measured like the limited-key registration). */
 const REGISTER_DASH = 0.0005
 const REGISTER_COST = `~${REGISTER_DASH} DASH`
+const REGISTER_CREDITS = Math.round(REGISTER_DASH * CREDITS_PER_DASH)
 
 /** Where a private action asks for the key (New repo → Private, a private repo's page): `title` heads its unlock or protect prompt. */
 type InlineSetup = { readonly title: string; readonly testId: string; readonly unlockTestId: string }
@@ -66,6 +69,7 @@ type InlineSetup = { readonly title: string; readonly testId: string; readonly u
 export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): JSX.Element | null {
   const { identity, storage, controller, unlockScope } = useAuth()
   const { sdk, ready, network } = useSdk()
+  const guard = useWriteGuard()
   const core = NETWORKS[network].v2?.core ?? null
   /** The key ids this browser holds for the identity (null: none; undefined: not read yet). */
   const [keyIds, setKeyIds] = useState<readonly number[] | null | undefined>(undefined)
@@ -165,6 +169,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
   }
 
   const register = async (): Promise<void> => {
+    if (!guard.check(previewCredits(REGISTER_CREDITS), [], 'register an encryption key')) return
     const ok = await confirm({
       title: 'Register a new encryption key?',
       body: <>This adds an encryption key to your identity ({REGISTER_COST}<FiatNote dash={REGISTER_DASH} />): your recovery phrase signs one identity update and is not stored. If your identity already has an encryption key, it is added here instead and nothing is registered.</>,
@@ -177,11 +182,15 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
     void run(async () => {
       // A paid IdentityUpdate: recorded in the spend ledger like the other key updates.
       let keyId = 0
-      await controller.chargedUpdate(identity, 'key:encryption', async () => {
-        const r = await registerEncryptionKey(sdk!, network, identity, core, { mnemonic })
-        keyId = r.keyId
-        return r.registered
-      })
+      try {
+        await controller.chargedUpdate(identity, 'key:encryption', async () => {
+          const r = await registerEncryptionKey(sdk!, network, identity, core, { mnemonic })
+          keyId = r.keyId
+          return r.registered
+        })
+      } catch (e) {
+        throw new Error(guard.failed(e))
+      }
       // Added here: the new-key alert does not name it on the next sign-in.
       controller.noteOwnKey(identity, keyId)
       return keyId
@@ -307,7 +316,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
               >
                 <Textarea id="enc-phrase" ref={phrase} className="min-h-[64px] font-mono" spellCheck={false} autoComplete="off" />
               </Field>
-              <Button variant="primary" loading={busy} onClick={() => void register()}>
+              <Button variant="primary" loading={busy} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={() => void register()}>
                 Register and store
               </Button>
             </div>

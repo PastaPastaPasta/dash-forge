@@ -1274,4 +1274,30 @@ describe('fork pack via a platform:// locator', () => {
       resetContentChecks()
     }
   })
+
+  it('hardens mirror fetch options and bounds memory on ranged reads that ignore Range', async () => {
+    const { sdk } = parentSdk(bytes)
+    const inits: (RequestInit | undefined)[] = []
+    vi.stubGlobal('fetch', (_url: string, init?: RequestInit) => {
+      inits.push(init)
+      // Host ignores Range and returns more bytes than the manifest claims.
+      return Promise.resolve(new Response(new Uint8Array(total + 1024), { status: 200 }))
+    })
+    const manifest: PackManifest = {
+      ...forkManifest('https://oversize.example/p'),
+      uris: ['https://oversize.example/p'],
+    }
+    try {
+      await expect(artifactRangeFetch(sdk, FORK, manifest)(0, 8)).rejects.toThrow(/served more bytes than the manifest records/)
+      expect(inits[0]).toMatchObject({
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
+      })
+    } finally {
+      vi.unstubAllGlobals()
+      resetExternalFetchState()
+      resetContentChecks()
+    }
+  })
 })

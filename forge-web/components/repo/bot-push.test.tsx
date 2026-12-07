@@ -26,8 +26,16 @@ const m = vi.hoisted(() => ({
   readBotPushAccess: vi.fn(),
 }))
 
+const guardState = { disabledReason: null as string | null, allow: true }
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: ME, signer: null }) }))
+vi.mock('@/hooks/use-write-guard', () => ({
+  useWriteGuard: () => ({
+    disabledReason: guardState.disabledReason,
+    check: () => guardState.allow,
+    failed: (e: unknown) => String(e),
+  }),
+}))
 vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: (id: string) => NAMES[id] }))
 vi.mock('@/components/confirm-dialog', () => ({
   ConfirmDialog: ({ open, title, cost, blocked, children }: { open: boolean; title: string; cost: unknown; blocked?: React.ReactNode; children?: React.ReactNode }) =>
@@ -55,6 +63,8 @@ let root: Root
 let host: HTMLDivElement
 beforeEach(() => {
   vi.clearAllMocks()
+  guardState.disabledReason = null
+  guardState.allow = true
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -143,5 +153,11 @@ describe('renew', () => {
     await open('renew', 'private')
     expect(problem()).toBe("Bots can't push to o/r, a private repository.")
     expect(m.readBotPushAccess).not.toHaveBeenCalled()
+  })
+
+  it('blocks GiveDialog when useWriteGuard reports writes disabled', async () => {
+    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    await open('give')
+    expect(problem()).toBe('Balance is 0 — reading still works.')
   })
 })

@@ -37,6 +37,7 @@ import { Field, Input } from '@/components/ui/input'
 import { Author } from '@/components/author'
 import { useDpnsName } from '@/hooks/use-dpns-name'
 import { useSdk } from '@/hooks/use-sdk'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { shortId } from '@/lib/utils'
 
 /** The help line under the picker, after {@link JOINERS_LINE} (DESIGN §10). */
@@ -528,6 +529,7 @@ function EnvForm({
   onClose: () => void
   onPlan: (p: SavePlan) => void
 }): JSX.Element {
+  const guard = useWriteGuard()
   const env0 = mode.kind === 'create' ? '' : mode.env
   const current = useMemo(() => {
     if (mode.kind === 'create') return null
@@ -555,6 +557,7 @@ function EnvForm({
   const title = mode.kind === 'create' ? 'New environment' : mode.kind === 'values' ? `Edit ${env0}` : `Change who can read ${env0}`
   const submit = (): void => {
     setError(null)
+    if (!guard.check(0, 'core', 'save this environment')) return
     try {
       const base = current?.vars ?? new Map<string, EnvVar>()
       const vars = editsValues ? varsOf(rows, base) : { vars: new Map(base) }
@@ -585,7 +588,7 @@ function EnvForm({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={submit} disabled={!ready} data-testid="env-save">
+          <Button variant="primary" onClick={submit} disabled={!ready || guard.disabledReason !== null} title={guard.disabledReason ?? undefined} data-testid="env-save">
             Save
           </Button>
         </>
@@ -624,6 +627,7 @@ function NoteText({ env, note }: { env: string; note: ReturnType<typeof saveNote
 
 /** The confirmation of one change: sealed first (nothing signed), then stored on Confirm. */
 function SaveConfirm({ plan, ctx, onClose, onSaved }: { plan: SavePlan; ctx: EnvChangeContext; onClose: () => void; onSaved: () => void }): JSX.Element {
+  const guard = useWriteGuard()
   const [prepared, setPrepared] = useState<Prepared | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
@@ -659,6 +663,8 @@ function SaveConfirm({ plan, ctx, onClose, onSaved }: { plan: SavePlan; ctx: Env
       blocked={
         plan.unchanged ? (
           <p className="text-dense text-anvil-600 dark:text-anvil-300">{plan.env} already holds that. Nothing to save.</p>
+        ) : guard.disabledReason !== null ? (
+          <p className="text-dense text-danger-700 dark:text-danger-400">{guard.disabledReason}</p>
         ) : problem !== null ? (
           <p role="alert" className="text-dense text-danger-700 dark:text-danger-400" data-testid="env-save-problem">
             {problem}
@@ -667,6 +673,9 @@ function SaveConfirm({ plan, ctx, onClose, onSaved }: { plan: SavePlan; ctx: Env
       }
       onConfirm={async () => {
         if (prepared === null) throw new Error('not ready')
+        if (!guard.check(previewCredits(prepared.credits), 'core', `save ${plan.env}`)) {
+          throw new Error(guard.disabledReason ?? 'Finish the step that opened, then try again.')
+        }
         await storeSave(ctx.saver, prepared)
         onSaved()
       }}

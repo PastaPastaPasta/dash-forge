@@ -187,6 +187,24 @@ export function hasShortUrl(repo: { readonly owner: string; readonly name: strin
 /** The base path this build is served under (`NEXT_PUBLIC_BASE_PATH`, e.g. `/dash-forge`). */
 export const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? '').replace(/\/+$/, '')
 
+const IPFS_BASE_PREFIX = /^\/ip[fn]s\/[^/]+/
+
+/**
+ * The base path this page runs under: the build's {@link BASE_PATH} (which the IPFS build
+ * resolves at run time), or an `/ipfs/<cid>` / `/ipns/<name>` path-gateway prefix in `pathname`.
+ */
+export function runtimeBasePath(pathname?: string): string {
+  if (BASE_PATH !== '') return BASE_PATH
+  const p = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '')
+  return IPFS_BASE_PREFIX.exec(p)?.[0] ?? ''
+}
+
+/** Prefix an in-app route (`/repo/?...`) with {@link runtimeBasePath}. */
+export function withBasePath(path: string, pathname?: string): string {
+  const base = runtimeBasePath(pathname)
+  return base === '' ? path : `${base}${path.startsWith('/') ? path : `/${path}`}`
+}
+
 /** Whether `s` is an identity id (32 bytes of base58), as the repo pages read an owner. */
 function isIdentifier(s: string): boolean {
   try {

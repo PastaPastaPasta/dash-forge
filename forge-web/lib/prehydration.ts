@@ -51,12 +51,18 @@ interface PrehydrationState {
   stop: () => void
 }
 
+const IPFS_BASE_PATH = /^\/ip[fn]s\/[^/]+/
+
 /** The inline <head> script (a string: it runs before any bundle loads). */
 export function prehydrationScript(basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''): string {
   return `(function(){
-  if(location.hash.indexOf('#kubo=')===0&&(location.pathname===${JSON.stringify(basePath + '/settings/storage')}||location.pathname===${JSON.stringify(basePath + '/settings/storage/')})){
-    Object.defineProperty(window,'__forgeKuboPair',{value:location.hash,configurable:true});
-    history.replaceState(null,'',location.pathname+location.search);
+  if(location.hash.indexOf('#kubo=')===0){
+    var p=location.pathname||'';
+    var b=${JSON.stringify(basePath)}||((/^\\/ip[fn]s\\/[^/]+/.exec(p)||[''])[0]);
+    if(p===b+'/settings/storage'||p===b+'/settings/storage/'){
+      Object.defineProperty(window,'__forgeKuboPair',{value:location.hash,configurable:true});
+      history.replaceState(null,'',p+location.search);
+    }
   }
   var KEY=${JSON.stringify(PREHYDRATION_KEY)};
   if (window[KEY]) return;
@@ -131,7 +137,8 @@ export function consumeKuboPair(win: Window & { __forgeKuboPair?: string } = win
 /** Take a pairing link on Storage, preferring a new URL over a stale initial-load stash. */
 export function takeKuboPair(win: Window & { __forgeKuboPair?: string } = window, basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''): string | null {
   const { pathname, search, hash } = win.location
-  const storage = `${basePath}/settings/storage`
+  const base = basePath || (IPFS_BASE_PATH.exec(pathname)?.[0] ?? '')
+  const storage = `${base}/settings/storage`
   if (pathname !== storage && pathname !== `${storage}/`) return null
   const pending = consumeKuboPair(win)
   if (!hash.startsWith('#kubo=')) return pending

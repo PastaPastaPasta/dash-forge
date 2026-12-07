@@ -14,11 +14,25 @@ function text(v, max) {
 }
 
 function safeUrl(v) {
+  const scope = self.registration.scope
+  if (typeof v !== 'string') return scope
   try {
-    const u = new URL(v, self.registration.scope)
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : self.registration.scope
+    const scopeUrl = new URL(scope)
+    const scopePath = scopeUrl.pathname.endsWith('/') ? scopeUrl.pathname : `${scopeUrl.pathname}/`
+    const u = new URL(v, scopeUrl)
+    const inScope = u.pathname === scopeUrl.pathname || u.pathname.startsWith(scopePath)
+    if (
+      (u.protocol === 'https:' || u.protocol === 'http:') &&
+      u.origin === self.location.origin &&
+      u.username === '' &&
+      u.password === '' &&
+      inScope
+    ) {
+      return u.href
+    }
+    return scope
   } catch {
-    return self.registration.scope
+    return scope
   }
 }
 
@@ -41,6 +55,6 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const url = (event.notification.data && event.notification.data.url) || self.registration.scope
+  const url = safeUrl(event.notification.data && event.notification.data.url)
   event.waitUntil(self.clients.openWindow(url))
 })
