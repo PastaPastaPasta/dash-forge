@@ -1856,6 +1856,10 @@ export function buildPackSource(
   asOf?: AsOf,
 ): PackSource {
   const ordered = locatorPackSpace(manifests, asOf)
+  // A sealed pack's `sizeBytes` is its sealed length, longer than the plaintext the reader's
+  // offsets address: a read-ahead to it would ask past the plaintext's end and fail as corrupt.
+  // Where packs may be sealed, the size stays unknown and the reader asks for exact ranges.
+  const sealedPacks = repo.session !== undefined || convertedReads(repo) !== null
   return {
     async fetchRange(packRef: number, start: number, end: number, copy?: number): Promise<Uint8Array> {
       const manifest = ordered[packRef]
@@ -1863,7 +1867,7 @@ export function buildPackSource(
       return artifactRangeFetch(sdk, repo, manifest)(start, end, copy)
     },
     copyCount: (packRef: number) => ordered[packRef]?.copies?.length ?? 1,
-    sizeOf: (packRef: number) => ordered[packRef]?.sizeBytes,
+    sizeOf: (packRef: number) => (sealedPacks ? undefined : ordered[packRef]?.sizeBytes),
   }
 }
 
