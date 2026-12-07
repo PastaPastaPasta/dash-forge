@@ -168,6 +168,13 @@ describe('Pin on a public repo', () => {
     expect(details.textContent).toContain('dg repo pin owner/repo --follow')
   })
 
+  it('gives small sizes in readable units, not 0.0 MiB', async () => {
+    publicPin({ rows: [{ index: 1, total: 1, packHash: 'a'.repeat(64), sizeBytes: 49457, state: 'done' }] }, { packs: [pack(1, 847)], mine: [], missing: [pack(1, 847)], onPlatform: [], tooLarge: [] })
+    await render(); await open()
+    expect(host.querySelector('[data-testid="pin-plan"]')?.textContent).toBe('1 file · 847 B → r2')
+    expect(host.querySelector('[aria-label="Copy progress"]')?.textContent).toContain('48 KB · done')
+  })
+
   it('shows where a run is, and cancels it', async () => {
     publicPin({ running: 'pin', rows: [{ index: 2, total: 3, packHash: pack(1).packHash, sizeBytes: 1, state: 'copying' }] })
     await render(); await open()
