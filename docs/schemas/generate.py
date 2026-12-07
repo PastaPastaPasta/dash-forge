@@ -280,7 +280,7 @@ cmd('repo fork', 'A fork of a repository.', {
 cmd('repo sync', 'A fork brought up to date with its parent.', {'status': S, 'packsCopied': I}, ['status'])
 cmd('repo pin', 'A repository\'s packs copied to your storage and recorded as pack mirrors, or followed repositories refreshed (`--all`).', {
     'status': E('pinned', 'planned', 'partial', 'refreshed'), 'repo': S, 'repoId': S, 'storage': S,
-    'packsCopied': I, 'packsAlready': I, 'packsPlanned': I, 'bytes': I, 'failed': ANY,
+    'packsCopied': I, 'packsAlready': I, 'packsPlanned': I, 'packsOnPlatform': I, 'bytes': I, 'failed': ANY,
     'estimate': D('What recording the planned packs costs, before it is paid.', COST), 'cost': COST, 'following': B,
     'repos': A(OBJ),
 }, ['status'])

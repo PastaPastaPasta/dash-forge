@@ -109,6 +109,20 @@ pub const PIN_KINDS: [u8; 6] = [
     crate::pack::KIND_LONG_BODY,
 ];
 
+/// Whether a current maintainer or writer keeps this pack on Platform (a copy with `storage` 0):
+/// chunks are immutable and cannot be deleted, so a pin would pay for a record that adds nothing.
+/// Parity: forge-web `pin-copies.ts` `keptOnPlatform`.
+#[must_use]
+pub fn held_on_platform(copies: &[&PackManifestInfo], roles: &RoleMap) -> bool {
+    copies.iter().any(|m| {
+        m.storage == 0
+            && matches!(
+                roles.get(&m.owner_id),
+                Some(crate::rules::v2::Role::Maintainer | crate::rules::v2::Role::Writer)
+            )
+    })
+}
+
 /// The copies of each pinnable pack in `manifests` ([`PIN_KINDS`]) that a current maintainer or
 /// writer lists, grouped by pack hash in the order a reader tries them, oldest pack first.
 #[must_use]
@@ -247,6 +261,30 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|u| (*u).to_string()).collect()
+    }
+
+    #[test]
+    fn a_pin_skips_what_a_member_keeps_on_platform_but_not_a_strangers_claim() {
+        let copy = |owner: &str, storage: u64| PackManifestInfo {
+            document_id: format!("{owner}{storage}"),
+            created_at: 1,
+            owner_id: owner.into(),
+            pack_hash: [1; 32],
+            kind: 0,
+            size_bytes: 10,
+            object_count: 1,
+            chunk_count: u64::from(storage == 0),
+            storage,
+            uris: Vec::new(),
+            supersedes: Vec::new(),
+            tips: Vec::new(),
+            created_at_block_height: 0,
+        };
+        let roles: RoleMap = [("M".to_string(), crate::rules::v2::Role::Maintainer)].into();
+        let (member_chunks, member_ext, stranger_chunks) =
+            (copy("M", 0), copy("M", 1), copy("S", 0));
+        assert!(held_on_platform(&[&member_ext, &member_chunks], &roles));
+        assert!(!held_on_platform(&[&member_ext, &stranger_chunks], &roles));
     }
 
     #[test]
