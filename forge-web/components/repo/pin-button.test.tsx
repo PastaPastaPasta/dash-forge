@@ -108,7 +108,7 @@ describe('Pin on a public repo', () => {
 
   it('shows the plan and price, then pins on one click', async () => {
     await render(); await open()
-    expect(host.querySelector('[data-testid="pin-plan"]')?.textContent).toBe('2 files · 2.0 MiB → r2')
+    expect(host.querySelector('[data-testid="pin-plan"]')?.textContent).toBe('2 files · 2.0 MB → r2')
     expect(Number(host.querySelector('[data-testid="cost"]')?.textContent)).toBeGreaterThan(0)
     expect(host.querySelector('select')).toBeNull()
     await act(async () => buttons('Pin')[1]!.click())
@@ -123,7 +123,7 @@ describe('Pin on a public repo', () => {
   it('updates only the new files, and offers Unpin', async () => {
     publicPin({}, { packs: [pack(1), pack(2)], mine: [mine(1)], missing: [pack(2)], onPlatform: [], tooLarge: [] })
     await render(); await open()
-    expect(host.querySelector('[data-testid="pin-plan"]')?.textContent).toBe('1 file · 1.0 MiB → r2')
+    expect(host.querySelector('[data-testid="pin-plan"]')?.textContent).toBe('1 file · 1.0 MB → r2')
     await act(async () => buttons('Update pin (1 new)')[1]!.click())
     expect(state.pub['start']).toHaveBeenCalledOnce()
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="pin-unpin"]')!.click())
@@ -168,6 +168,13 @@ describe('Pin on a public repo', () => {
     expect(details.textContent).toContain('dg repo pin owner/repo --follow')
   })
 
+  it('gives small sizes in readable units, not 0.0 MiB', async () => {
+    publicPin({ rows: [{ index: 1, total: 1, packHash: 'a'.repeat(64), sizeBytes: 49457, state: 'done' }] }, { packs: [pack(1, 847)], mine: [], missing: [pack(1, 847)], onPlatform: [], tooLarge: [] })
+    await render(); await open()
+    expect(host.querySelector('[data-testid="pin-plan"]')?.textContent).toBe('1 file · 847 B → r2')
+    expect(host.querySelector('[aria-label="Copy progress"]')?.textContent).toContain('48 KB · done')
+  })
+
   it('shows where a run is, and cancels it', async () => {
     publicPin({ running: 'pin', rows: [{ index: 2, total: 3, packHash: pack(1).packHash, sizeBytes: 1, state: 'copying' }] })
     await render(); await open()
@@ -188,7 +195,7 @@ describe('Pin on a private repo (IPFS only, members)', () => {
 
   it('requires explicit consent before pinning', async () => {
     await render(priv, true); await openPrivate()
-    expect(host.textContent).toContain('1 file · 1.0 MiB · cost 0 DASH (uses your disk)')
+    expect(host.textContent).toContain('1 file · 1.0 MB · cost 0 DASH (uses your disk)')
     expect(host.textContent).toContain("My IP address will be listed on IPFS as holding this private repo's encrypted files.")
     expect(buttons('Pin')[1]!.disabled).toBe(true)
     await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())

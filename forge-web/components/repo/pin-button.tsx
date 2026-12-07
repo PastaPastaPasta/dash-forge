@@ -15,28 +15,27 @@ import { pinCost, pinLabel, type CopyRow } from '@/lib/storage/pin-copies'
 import { DOCS } from '@/lib/docs-links'
 import { useRepoPin } from '@/hooks/use-repo-pin'
 import { usePinnable, usePublicPin } from '@/hooks/use-public-pin'
-import { plural } from '@/lib/view/format'
+import { formatBytes, plural } from '@/lib/view/format'
 import { Button, buttonClass } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { CopyBlock } from '@/components/storage/copy-block'
 
-const pinMib = (size: number): string => (size / 1048576).toFixed(1)
 
 function PinProgressList({ rows, summary }: { rows: readonly PinProgress[]; summary: PinSummary | null }): JSX.Element {
   return <div className="space-y-2 text-dense" aria-live="polite">
     <ol aria-label="Pin progress" className="max-h-64 space-y-1 overflow-auto">
-      {rows.map((r) => <li key={r.index}>[{r.index}/{r.total}] {r.what} · {pinMib(r.sizeBytes)} MiB · {r.state}{r.why ? `: ${r.why}` : ''}</li>)}
+      {rows.map((r) => <li key={r.index}>[{r.index}/{r.total}] {r.what} · {formatBytes(r.sizeBytes)} · {r.state}{r.why ? `: ${r.why}` : ''}</li>)}
     </ol>
-    {summary ? <p>{summary.pinned + summary.already + summary.failed} blobs: {summary.pinned} pinned, {summary.already} already, {summary.failed} failed · {pinMib(summary.sizeBytes)} MiB on your node · cost 0 DASH</p> : null}
+    {summary ? <p>{summary.pinned + summary.already + summary.failed} blobs: {summary.pinned} pinned, {summary.already} already, {summary.failed} failed · {formatBytes(summary.sizeBytes)} on your node · cost 0 DASH</p> : null}
   </div>
 }
 
 function CopyProgressList({ rows }: { rows: readonly CopyRow[] }): JSX.Element | null {
   if (rows.length === 0) return null
   return <ol aria-label="Copy progress" aria-live="polite" className="max-h-64 space-y-1 overflow-auto">
-    {rows.map((r) => <li key={r.index}>[{r.index}/{r.total}] pack {r.packHash.slice(0, 12)}… · {pinMib(r.sizeBytes)} MiB · {r.state}{r.why ? `: ${r.why}` : ''}</li>)}
+    {rows.map((r) => <li key={r.index}>[{r.index}/{r.total}] pack {r.packHash.slice(0, 12)}… · {formatBytes(r.sizeBytes)} · {r.state}{r.why ? `: ${r.why}` : ''}</li>)}
   </ol>
 }
 
@@ -119,7 +118,7 @@ function PublicPinDialog({ repo, pin, onClose }: { repo: RepoRef; pin: ReturnTyp
         : pinned ? <p data-testid="pin-state">{onPlatform > 0 ? 'Pinned: every file has a copy on your storage or is kept on Dash Platform.' : 'Pinned: every file has a copy on your storage.'}</p>
         : missing === 0 && onPlatform > 0 ? <p data-testid="pin-state">Dash Platform keeps this repository’s files permanently, so there is nothing to pin.</p>
         : <>
-          <p data-testid="pin-plan">{plural(missing, 'file')} · {pinMib(s.missing.reduce((n, p) => n + p.sizeBytes, 0))} MiB → {pin.profile?.name}</p>
+          <p data-testid="pin-plan">{plural(missing, 'file')} · {formatBytes(s.missing.reduce((n, p) => n + p.sizeBytes, 0))} → {pin.profile?.name}</p>
           {pin.profiles.length > 1 ? <label className="block">Storage<select aria-label="Storage" className="ml-2 rounded border bg-transparent p-1" value={pin.profile?.name ?? ''} disabled={busy} onChange={(e) => pin.setChosen(e.target.value)}>{pin.profiles.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}</select></label> : null}
           {cost ? <CostPreview cost={cost} /> : null}
         </>}
@@ -169,7 +168,7 @@ function PrivatePinDialog({ repo, onClose }: { repo: RepoRef; onClose: () => voi
     <Button variant="ghost" onClick={() => { pin.cancel(); onClose() }}>Close</Button>
   </>}>
     <div className="space-y-3 text-dense">
-      {p ? <p>{plural(p.targets.length, 'file')} · {pinMib(pinPlanBytes(p))} MiB · cost 0 DASH (uses your disk){privateSkipped(p) > 0 ? ` · ${privateSkipped(p)} skipped (see Details)` : ''}</p> : <p>{pin.plan.error ?? 'Reading the repository’s files…'}</p>}
+      {p ? <p>{plural(p.targets.length, 'file')} · {formatBytes(pinPlanBytes(p))} · cost 0 DASH (uses your disk){privateSkipped(p) > 0 ? ` · ${privateSkipped(p)} skipped (see Details)` : ''}</p> : <p>{pin.plan.error ?? 'Reading the repository’s files…'}</p>}
       <label className="flex items-start gap-2"><input type="checkbox" checked={consent} disabled={pin.running} onChange={(e) => setConsent(e.target.checked)} />My IP address will be listed on IPFS as holding this private repo&apos;s encrypted files.</label>
       {pin.storage.needsUnlock ? <UnlockMore title="Unlock this tab to use your IPFS node" /> : pin.storage.error ? <p role="alert">{pin.storage.error}</p> : pin.storage.loading ? <p>Opening your storage profiles…</p> : pin.profiles.length === 0 ? <>
         {setup ? <CopyBlock text={setup} label="Copy the node setup command" /> : <p>Open Forge from its own address to connect a node.</p>}
