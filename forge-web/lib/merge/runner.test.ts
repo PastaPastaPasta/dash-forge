@@ -129,6 +129,27 @@ describe('merge step runner', () => {
     expect(done.stored).toMatchObject({ packHash: sealedHash, sizeBytes: SEALED.length })
   })
 
+  it('resumes a private manifest under the stored seal, or stores again once the key rotated', async () => {
+    const sealedHash = bytesToHex(sha256(SEALED))
+    fail.add('manifest')
+    const d = deps({ repo: PRIVATE, seal: async () => SEALED })
+    const err = (await runMergeSteps(d, newRun({ baseTip: BASE, headOid: HEAD }), () => undefined).catch((e: unknown) => e)) as MergeStepError
+    expect(err).toBeInstanceOf(MergeStepError)
+    expect(err.run.stored?.packHash).toBe(sealedHash)
+    fail.delete('manifest')
+    // Same key: the manifest records the stored bytes, nothing is uploaded again.
+    calls.length = 0
+    await runMergeSteps(d, err.run, () => undefined)
+    expect(calls.filter((c) => c.startsWith('upload:'))).toEqual([])
+    expect(calls).toContain(`manifest:${sealedHash}:1:https://pub/p.pack`)
+    // Rotated: the sealer gives other bytes, so the pack is stored again and those are recorded.
+    const rotated = new Uint8Array([...SEALED, 1])
+    calls.length = 0
+    await runMergeSteps({ ...d, seal: async () => rotated }, err.run, () => undefined)
+    expect(calls.filter((c) => c.startsWith('upload:'))).toEqual([`upload:${rotated.length}:2`])
+    expect(calls).toContain(`manifest:${bytesToHex(sha256(rotated))}:1:https://pub/p.pack`)
+  })
+
   it('refuses a private pack the sealer returned unsealed, before a byte is stored', async () => {
     const err = await runMergeSteps(deps({ repo: PRIVATE, seal: async (plain) => plain }), newRun({ baseTip: BASE, headOid: HEAD }), () => undefined).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(MergeStopped)

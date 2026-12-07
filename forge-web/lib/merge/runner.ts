@@ -303,6 +303,8 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
   const refProblem = mergeRefProblem(deps.pull.baseRefName, deps.input.baseTip, deps.input.headOid)
   if (refProblem !== null) throw new MergeStopped(refProblem)
   let run: MergeRun = from
+  // A private repo's page keeps the refs its session read: it sees the new tip after a reload.
+  const mergeAgain = deps.repo.visibility === 'public' ? 'Merge again' : 'Reload the page and merge again'
   const mark = (step: MergeStepId, patch: Partial<MergeRun> = {}, state: 'done' | 'skipped' = 'done', detail?: string): void => {
     run = { ...run, ...patch, done: [...run.done, step] }
     onStep({ step, state, ...(detail ? { detail } : {}) })
@@ -357,6 +359,19 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
   const result = run.result as NonNullable<MergeRun['result']>
   const empty = result.objectCount === 0
 
+  // A private pack stored but not yet recorded: if the key rotated since, its seal is under a key
+  // a removed member may hold. The sealer gives the same bytes only while they open under the
+  // current key, so other bytes mean a rotation: store the pack again under the new one.
+  const seal = deps.seal
+  if (deps.repo.visibility !== 'public' && seal != null && run.stored !== undefined && run.done.includes('upload') && !run.done.includes('manifest')) {
+    const stored = run.stored
+    const again = await attempt('manifest', async () => bytesToHex(sha256(await seal(result.pack))))
+    if (again !== stored.packHash) {
+      const { stored: _stale, ...rest } = run
+      run = { ...rest, done: run.done.filter((s) => s !== 'upload') }
+    }
+  }
+
   // Before anything is paid for: a base that has diverged, or moved since the merge was built,
   // would be refused at the ref step below, after the pack was stored and recorded for nothing.
   // (A merge that adds no objects pays nothing before the ref step.)
@@ -370,7 +385,7 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
     }
     const tipNow = heads[0] ?? ''
     if (tipNow !== run.baseTip) {
-      throw new MergeStopped(`the base branch moved to ${tipNow.slice(0, 9) || '(deleted)'} since this merge was built; nothing was written. Merge again`)
+      throw new MergeStopped(`the base branch moved to ${tipNow.slice(0, 9) || '(deleted)'} since this merge was built; nothing was written. ${mergeAgain}`)
     }
   }
 
@@ -446,7 +461,7 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
     }
     const tipNow = heads[0] ?? ''
     if (tipNow !== run.baseTip) {
-      throw new MergeStopped(`the base branch moved to ${tipNow.slice(0, 9) || '(deleted)'} since this merge was built; the pack stays stored and unused. Merge again`)
+      throw new MergeStopped(`the base branch moved to ${tipNow.slice(0, 9) || '(deleted)'} since this merge was built; the pack stays stored and unused. ${mergeAgain}`)
     }
     const w = await attempt('ref', () =>
       writeRefUpdate(

@@ -104,8 +104,8 @@ export function useMergeUpload(repo: RepoRef): MergeUpload {
   )
 
   const choiceFor = useCallback(
-    (estimate: PackEstimate | null): StorageChoice | null => (config === null ? null : storageChoice(policy, config.profiles, estimate)),
-    [config, policy],
+    (estimate: PackEstimate | null): StorageChoice | null => (config === null ? null : storageChoice(policy, config.profiles, estimate, repo.visibility === 'private')),
+    [config, policy, repo.visibility],
   )
 
   const question =
