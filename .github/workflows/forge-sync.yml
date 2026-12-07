@@ -15,12 +15,11 @@ name: Forge sync
 # CAR and confirmed pinned, so nothing depends on a third-party pinning service. Platform keeps
 # only the manifest, the ref update and the history index (~0.004 DASH a push).
 
+# Batched: every push to Forge costs about 0.004 DASH whatever it carries, so rather than one per
+# merge, a run every 6 hours pushes all merges and tags since the last one at once.
 on:
-  push:
-    branches: [master]
-    tags: ['**']
   schedule:
-    - cron: '23 4 * * *' # daily reconcile: catches a run that failed or was skipped
+    - cron: '23 */6 * * *'
   pull_request:
     paths:
       - tools/forge-sync/**
@@ -36,8 +35,8 @@ permissions:
   contents: read
 
 # One live sync at a time; a newer pending run replaces an older one, which is fine since each
-# run mirrors whatever master is by then. Runs on any other ref (pull requests, tags, dispatches
-# elsewhere) and dry runs never displace it.
+# run mirrors whatever master is by then. Runs on any other ref (pull requests, dispatches elsewhere)
+# and dry runs never displace it.
 concurrency:
   group: forge-sync-${{ github.ref != 'refs/heads/master' && github.ref || (inputs.dry-run && 'dry-run' || 'live') }}
   cancel-in-progress: false
@@ -61,22 +60,9 @@ jobs:
       - run: shellcheck tools/forge-sync/*.sh
       - run: bash tools/forge-sync/test.sh
 
-  # A tag push runs this workflow as it is at the tag's commit. Rather than let that code near
-  # the key, it asks for a run on master, which pushes every tag Forge lacks.
-  tag:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.repository == 'PastaPastaPasta/dash-forge'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run forge-sync.yml -R "$GITHUB_REPOSITORY" --ref master
-
-  # While "Forge sync key budget spent" is open, a push to master would only rebuild dg to be
-  # refused again; it skips instead. The daily run and a manual run still try, and close the issue
-  # once one passes.
+  # While "Forge sync key budget spent" is open, a scheduled run would only rebuild dg to be
+  # refused again; it skips instead, except the 00:23 run (even if delayed). A manual run always
+  # tries, and a passing run closes the issue.
   budget-gate:
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && github.repository == 'PastaPastaPasta/dash-forge'
     runs-on: ubuntu-latest
@@ -94,7 +80,7 @@ jobs:
           # Fails open: the gate only saves a wasted build.
           open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search '"Forge sync key budget spent" in:title' --json number --jq '.[0].number') ||
             { echo "::warning::could not read the open issues; syncing anyway"; open=; }
-          if [ -n "$open" ] && [ "$EVENT" = push ]; then
+          if [ -n "$open" ] && [ "$EVENT" = schedule ] && [ "$(date -u +%H)" -ge 6 ]; then
             echo "::warning title=Forge sync::skipped: the signing key cannot pay for a push (#$open). Rotate FORGE_MAINNET_KEY or top up the identity, then run this workflow by hand."
             echo "blocked=true" >> "$GITHUB_OUTPUT"
           else
@@ -216,7 +202,7 @@ jobs:
           low=false
           if [ -n "$balance" ]; then
             line="Identity balance: $(dash "$balance") DASH."
-            # 0.1 DASH is about 25 pushes, two or three days of merges.
+            # 0.1 DASH is about 25 pushes, six days of scheduled runs.
             [ "$balance" -ge 10000000000 ] || low=true
           else
             echo "::warning::could not read the identity's balance"
@@ -275,7 +261,7 @@ jobs:
             body="The Forge sync matched $FORGE_REMOTE to GitHub, but the pack audit could not read the pack manifests, so whether every pack is on a durable node is unknown until a run checks again. See $RUN_URL."
           elif [ "$BUDGET" = spent ]; then
             title="Forge sync key budget spent"
-            body="The Forge sync pushed nothing: the signing key's budget or the identity's balance cannot pay for a push (see $RUN_URL). Rotate FORGE_MAINNET_KEY or top up the identity (tools/forge-sync/README.md), then run the workflow by hand; a passing run closes this issue. Until then pushes to master skip the sync."
+            body="The Forge sync pushed nothing: the signing key's budget or the identity's balance cannot pay for a push (see $RUN_URL). Rotate FORGE_MAINNET_KEY or top up the identity (tools/forge-sync/README.md), then run the workflow by hand; a passing run closes this issue. Until then only the first scheduled run of each UTC day tries."
           else
             title="Forge sync failing"
             body="The Forge sync failed before pushing anything, so $FORGE_REMOTE is behind GitHub until a run passes. See $RUN_URL."
