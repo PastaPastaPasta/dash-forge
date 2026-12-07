@@ -29,6 +29,10 @@ pub const MAX_TOTAL_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
 /// The most artifacts one job's report carries (`dg ci report` takes 10).
 pub const MAX_PER_JOB: usize = 10;
 
+/// Maximum artifacts collected across all jobs of one workflow run before packing stops.
+/// Individual jobs still enforce [`MAX_PER_JOB`] when attributing artifacts to each check run.
+pub const MAX_PER_WORKFLOW: usize = 100;
+
 /// Maximum files inside one artifact (v3 directory tree or v4 zip central directory).
 const MAX_FILES_PER_ARTIFACT: usize = 10_000;
 
@@ -137,12 +141,13 @@ fn subdirs(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Collect up to [`MAX_PER_JOB`] artifacts (and at most [`MAX_TOTAL_ARTIFACT_BYTES`] cumulative
+/// Collect every artifact (up to [`MAX_PER_WORKFLOW`] total and [`MAX_TOTAL_ARTIFACT_BYTES`]
 /// bytes) under act's server directory `dir` into `out`.
 pub fn collect(dir: &Path, out: &Path) -> Result<Collected> {
     collect_with_limits(
         dir,
         out,
-        MAX_PER_JOB,
+        MAX_PER_WORKFLOW,
         MAX_ARTIFACT_BYTES,
         MAX_TOTAL_ARTIFACT_BYTES,
     )
@@ -355,6 +360,9 @@ fn stream_bounded(
 fn validate_v4_zip(path: &Path, max_artifact_bytes: u64, remaining_total: u64) -> Result<u64> {
     let file = std::fs::File::open(path)?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| anyhow::anyhow!("not a valid zip"))?;
+    if archive.has_duplicate_names() {
+        bail!("zip contains duplicate entry names");
+    }
     if archive.has_overlapping_entries().unwrap_or(false) {
         bail!("zip has overlapping entries");
     }
@@ -598,14 +606,16 @@ mod tests {
     }
 
     #[test]
-    fn collect_enforces_max_per_job_before_packing_extra_artifacts() {
+    fn collect_enforces_workflow_cap_before_packing_extra_artifacts() {
         let d = tempfile::tempdir().unwrap();
         let srv = d.path().join("srv");
-        for i in 0..(MAX_PER_JOB + 5) {
-            let name = format!("art-{i:02}");
+        // Verify multi-job workflows can collect more than MAX_PER_JOB artifacts.
+        let cap = MAX_PER_JOB + 2;
+        for i in 0..(cap + 3) {
+            let name = format!("art-{i:03}");
             let dir = srv.join("1").join(&name);
             std::fs::create_dir_all(&dir).unwrap();
-            if i < MAX_PER_JOB {
+            if i < cap {
                 std::fs::write(dir.join("ok.txt"), b"ok").unwrap();
             } else {
                 // Invalid v4 zip that would fail if collect() read it; cap must trigger first.
@@ -613,15 +623,34 @@ mod tests {
             }
         }
         let out = d.path().join("out");
-        let got = collect(&srv, &out).unwrap();
-        assert_eq!(got.artifacts.len(), MAX_PER_JOB);
+        let got = collect_with_limits(
+            &srv,
+            &out,
+            cap,
+            MAX_ARTIFACT_BYTES,
+            MAX_TOTAL_ARTIFACT_BYTES,
+        )
+        .unwrap();
+        assert_eq!(got.artifacts.len(), cap);
         assert_eq!(
             got.skipped,
             [format!(
-                "5 more artifact(s) not collected (limit of {MAX_PER_JOB} reached)"
+                "3 more artifact(s) not collected (limit of {cap} reached)"
             )]
         );
-        assert_eq!(std::fs::read_dir(&out).unwrap().count(), MAX_PER_JOB);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), cap);
+
+        // And default collect() accepts > MAX_PER_JOB (up to MAX_PER_WORKFLOW).
+        let out2 = d.path().join("out2");
+        let srv2 = d.path().join("srv2");
+        for i in 0..(MAX_PER_JOB + 3) {
+            let dir = srv2.join("1").join(format!("multi-{i:02}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("ok.txt"), b"ok").unwrap();
+        }
+        let got2 = collect(&srv2, &out2).unwrap();
+        assert_eq!(got2.artifacts.len(), MAX_PER_JOB + 3);
+        assert!(got2.skipped.is_empty());
     }
 
     #[test]
@@ -723,5 +752,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn v4_zip_rejects_duplicate_entry_names_hiding_symlink() {
+        let mut cur = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut cur);
+            w.add_symlink(
+                "linkA",
+                "/etc/passwd",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            // zip's writer refuses duplicate names directly, so write a same-length
+            // placeholder and patch both local and central-directory headers below.
+            w.start_file(
+                "linkB",
+                zip::write::SimpleFileOptions::default().unix_permissions(0o100_644),
+            )
+            .unwrap();
+            w.write_all(b"harmless").unwrap();
+            w.finish().unwrap();
+        }
+        let mut bytes = cur.into_inner();
+        let mut replaced = 0usize;
+        for i in 0..bytes.len().saturating_sub(4) {
+            if &bytes[i..i + 5] == b"linkB" {
+                bytes[i..i + 5].copy_from_slice(b"linkA");
+                replaced += 1;
+            }
+        }
+        assert_eq!(replaced, 2, "expected local and central directory headers");
+        let d = tempfile::tempdir().unwrap();
+        let srv = d.path().join("srv");
+        let adir = srv.join("1/dupsym");
+        std::fs::create_dir_all(&adir).unwrap();
+        std::fs::write(adir.join("dupsym.zip"), bytes).unwrap();
+
+        let got = collect(&srv, &d.path().join("out")).unwrap();
+        assert!(got.artifacts.is_empty());
+        assert_eq!(got.skipped, ["dupsym (zip contains duplicate entry names)"]);
     }
 }

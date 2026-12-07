@@ -278,11 +278,12 @@ fn check_checkout_path(
 
     let canon_root = std::fs::canonicalize(checkout)
         .map_err(|e| format!("cannot canonicalize checkout: {e}"))?;
-    let rel = if path.is_relative() {
+    let rel = if let Ok(stripped) = path.strip_prefix(checkout) {
+        stripped
+    } else if path.is_relative() {
         path
     } else {
-        path.strip_prefix(checkout)
-            .map_err(|_| "path escapes checkout".to_string())?
+        return Err("path escapes checkout".to_string());
     };
 
     let mut segments = Vec::new();
@@ -1224,5 +1225,47 @@ jobs:
 
         // Case 3: relative `..` escape is rejected.
         assert!(check_checkout_dir(co2.path(), Path::new(".forge/..")).is_err());
+    }
+
+    #[test]
+    fn plan_works_with_relative_checkout_dir() {
+        let base = tempfile::tempdir().unwrap();
+        let rel_name = format!(
+            "rel-co-{}",
+            base.path().file_name().unwrap().to_string_lossy()
+        );
+        let co = base.path().join(&rel_name);
+        let wf = co.join(".forge/workflows");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::write(
+            wf.join("ci.yml"),
+            "on: push\njobs:\n  build:\n    runs-on: x\n",
+        )
+        .unwrap();
+        // Relative checkout path passed directly, plus `checkout.join(".forge/workflows")`.
+        let cwd = std::env::current_dir().unwrap();
+        // Build a relative path from `cwd` to `co` by going up from `cwd` to `/`.
+        let depth = cwd.components().count();
+        let mut rel_co = PathBuf::new();
+        for _ in 0..depth {
+            rel_co.push("..");
+        }
+        for comp in co.components() {
+            if let std::path::Component::Normal(s) = comp {
+                rel_co.push(s);
+            }
+        }
+        assert!(rel_co.is_relative());
+        let rel_wf = rel_co.join(".forge/workflows");
+        assert!(check_checkout_dir(&rel_co, &rel_wf).is_ok());
+        let p = plan(
+            &rel_co,
+            &rel_wf,
+            &Facts::Push(facts("refs/heads/main", None)),
+            false,
+            &["x"],
+        );
+        assert_eq!(p.run.len(), 1);
+        assert!(p.broken.is_empty());
     }
 }

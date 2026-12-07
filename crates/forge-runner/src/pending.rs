@@ -120,13 +120,22 @@ fn save(p: &Path, all: &[Pending]) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = p.with_extension(format!("json.{}.tmp", std::process::id()));
-    {
+    let write_res: Result<()> = (|| {
         use std::io::Write as _;
         let mut f = create_private_file(&tmp)?;
         f.write_all(&serde_json::to_vec_pretty(all)?)?;
         f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
-    std::fs::rename(&tmp, p).with_context(|| format!("writing {}", p.display()))
+    if let Err(e) = std::fs::rename(&tmp, p) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("writing {}", p.display()));
+    }
+    Ok(())
 }
 
 /// Keep `r`, a completed report that could not be delivered, for the next polls: its result
@@ -147,7 +156,7 @@ pub fn keep(cfg: &Config, r: &Report<'_>) -> Result<()> {
         let id = hex::encode(Sha256::digest(format!("{}\n{}", r.external_id, r.name)));
         let copy = dir.join(format!("{id}.log"));
         let tmp_copy = dir.join(format!("{id}.{}.tmp", std::process::id()));
-        {
+        let copy_res: Result<()> = (|| {
             let mut src =
                 std::fs::File::open(log).with_context(|| format!("keeping {}", log.display()))?;
             let mut dst = create_private_file(&tmp_copy)
@@ -155,8 +164,16 @@ pub fn keep(cfg: &Config, r: &Report<'_>) -> Result<()> {
             std::io::copy(&mut src, &mut dst)
                 .with_context(|| format!("keeping {}", log.display()))?;
             dst.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = copy_res {
+            let _ = std::fs::remove_file(&tmp_copy);
+            return Err(e);
         }
-        std::fs::rename(&tmp_copy, &copy).with_context(|| format!("keeping {}", log.display()))?;
+        if let Err(e) = std::fs::rename(&tmp_copy, &copy) {
+            let _ = std::fs::remove_file(&tmp_copy);
+            return Err(e).with_context(|| format!("keeping {}", log.display()));
+        }
         bare.log = Some(copy);
     }
     let entry = Pending {

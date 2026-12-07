@@ -2043,10 +2043,10 @@ fn parse_dotenv(text: &str) -> Vec<(String, String)> {
             }
         }
         let key_start = i;
-        while i < b.len() && !matches!(b[i], b'=' | b'\n' | b'\r') {
+        while i < b.len() && !matches!(b[i], b'=' | b':' | b'\n' | b'\r') {
             i += 1;
         }
-        if i >= b.len() || b[i] != b'=' {
+        if i >= b.len() || !matches!(b[i], b'=' | b':') {
             while i < b.len() && b[i] != b'\n' {
                 i += 1;
             }
@@ -3464,6 +3464,7 @@ mod tests {
              DOUBLE=\"esc\\\"quote\\\\slash\\nsecond_line\" # note\n\
              MULTI=\"line_one\nline_two\"\n\
              UNQUOTED=plain_secret_789 # comment\n\
+             COLON_KEY: colon_secret_321 # yaml style\n\
              HASH_VAL=abc#1234\n\
              GITHUB_TOKEN='ghs_single_quoted_token'\n",
         )
@@ -3475,15 +3476,16 @@ mod tests {
         assert_eq!(map["DOUBLE"], "esc\"quote\\slash\nsecond_line");
         assert_eq!(map["MULTI"], "line_one\nline_two");
         assert_eq!(map["UNQUOTED"], "plain_secret_789");
+        assert_eq!(map["COLON_KEY"], "colon_secret_321");
         assert_eq!(map["HASH_VAL"], "abc#1234");
         assert_eq!(github_token(&pairs), "ghs_single_quoted_token");
 
         let m = masks(pairs.iter().map(|(_, v)| v.as_str()));
         let out = redact(
-            "s=single_secret_123 e=exp_secret_456 l=second_line m=line_two g=ghs_single_quoted_token",
+            "s=single_secret_123 e=exp_secret_456 l=second_line m=line_two c=colon_secret_321 g=ghs_single_quoted_token",
             &m,
         );
-        assert_eq!(out, "s=*** e=*** l=*** m=*** g=***");
+        assert_eq!(out, "s=*** e=*** l=*** m=*** c=*** g=***");
     }
 
     #[test]
