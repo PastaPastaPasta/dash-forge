@@ -163,7 +163,12 @@ export interface PinStatus {
  * forge-core `own_copy::held_on_platform`.
  */
 function keptOnPlatform(pack: RepoPack): boolean {
-  return (pack.source.copies ?? []).some((c) => c.storage === 0 && (c.ownerRole === 'maintainer' || c.ownerRole === 'writer'))
+  return (pack.source.copies ?? []).some((c) => c.storage === 0 && c.chunkCount > 0 && (c.ownerRole === 'maintainer' || c.ownerRole === 'writer'))
+}
+
+/** Whether a pin of these packs would keep anything: some pack is not kept on Platform. */
+export function needsPin(packs: readonly RepoPack[]): boolean {
+  return packs.some((p) => !keptOnPlatform(p))
 }
 
 export function pinStatus(packs: readonly RepoPack[], mine: readonly OwnMirror[]): PinStatus {
@@ -178,7 +183,7 @@ export function pinStatus(packs: readonly RepoPack[], mine: readonly OwnMirror[]
   }
 }
 
-/** "Pin", "Pinned", or "Update pin (N new)", counting every pack without a record (any size). */
+/** "Pin", "Pinned", or "Update pin (N new)", counting every pack without a record (any size) that is not kept on Platform. */
 export function pinLabel(status: PinStatus | null): string {
   if (status === null || status.mine.length === 0) return 'Pin'
   const open = status.missing.length + status.tooLarge.length

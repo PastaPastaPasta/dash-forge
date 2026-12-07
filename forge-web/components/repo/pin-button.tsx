@@ -14,7 +14,7 @@ import type { PinProgress, PinSummary } from '@/lib/storage/pin'
 import { pinCost, pinLabel, type CopyRow } from '@/lib/storage/pin-copies'
 import { DOCS } from '@/lib/docs-links'
 import { useRepoPin } from '@/hooks/use-repo-pin'
-import { usePublicPin } from '@/hooks/use-public-pin'
+import { usePinnable, usePublicPin } from '@/hooks/use-public-pin'
 import { plural } from '@/lib/view/format'
 import { Button, buttonClass } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
@@ -42,17 +42,24 @@ function CopyProgressList({ rows }: { rows: readonly CopyRow[] }): JSX.Element |
 
 export function PinButton({ repo, member }: { repo: RepoRef; member: boolean }): JSX.Element | null {
   const { identity } = useAuth()
-  if (repo.visibility === 'public') return identity === null ? <SignedOutPinButton /> : <PublicPinButton repo={repo} />
+  if (repo.visibility === 'public') return <PublicPin repo={repo} signedIn={identity !== null} />
   return identity !== null && member ? <PrivatePinButton repo={repo} /> : null
 }
 
-/** Anyone can pin a public repo: signed out, the button opens the sign-in sheet, as Fork does. */
-function SignedOutPinButton(): JSX.Element {
-  const guard = useWriteGuard()
-  return <Button size="sm" onClick={() => guard.check(0, 'core', 'pin this repo')} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? 'Pin this repository'} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
+/** Pin on a public repo, unless Platform already keeps every pack (held in place, unseen, while that is read). */
+function PublicPin({ repo, signedIn }: { repo: RepoRef; signedIn: boolean }): JSX.Element | null {
+  const pinnable = usePinnable(repo)
+  if (!signedIn) return pinnable === false ? null : <SignedOutPinButton hidden={pinnable === null} />
+  return <PublicPinButton repo={repo} pinnable={pinnable} />
 }
 
-function PublicPinButton({ repo }: { repo: RepoRef }): JSX.Element {
+/** Anyone can pin a public repo: signed out, the button opens the sign-in sheet, as Fork does. */
+function SignedOutPinButton({ hidden }: { hidden: boolean }): JSX.Element {
+  const guard = useWriteGuard()
+  return <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => guard.check(0, 'core', 'pin this repo')} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? 'Pin this repository'} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
+}
+
+function PublicPinButton({ repo, pinnable }: { repo: RepoRef; pinnable: boolean | null }): JSX.Element | null {
   const pin = usePublicPin(repo)
   const [open, setOpen] = useState(false)
   // Back from setting up storage (`storageSetupHref`): carry on where the dialog left off.
@@ -61,8 +68,12 @@ function PublicPinButton({ repo }: { repo: RepoRef }): JSX.Element {
     history.replaceState(history.state, '', `${location.pathname}${location.search}`)
     setOpen(true)
   }, [])
+  // Records from before Platform packs were skipped still show, so they can be unpinned.
+  const hasRecords = (pin.status.data?.mine.length ?? 0) > 0
+  if (pinnable === false && !hasRecords && !open) return null
+  const hidden = pinnable === null && !hasRecords
   return <>
-    <Button size="sm" onClick={() => { pin.refresh(); setOpen(true) }} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> {pinLabel(pin.status.data)}</Button>
+    <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => { pin.refresh(); setOpen(true) }} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> {pinLabel(pin.status.data)}</Button>
     {open ? <PublicPinDialog repo={repo} pin={pin} onClose={() => setOpen(false)} /> : null}
   </>
 }
@@ -105,7 +116,7 @@ function PublicPinDialog({ repo, pin, onClose }: { repo: RepoRef; pin: ReturnTyp
           <p data-testid="pin-state">{hasPin ? `${plural(s.mine.length, 'file')} ${s.mine.length === 1 ? 'has' : 'have'} a copy on your storage. ` : ''}{plural(tooLarge, 'file')} over 512 MiB {tooLarge === 1 ? 'is' : 'are'} too large for the browser; pin {tooLarge === 1 ? 'it' : 'them'} with:</p>
           <CopyBlock text={follow} label="Copy the pin command" />
         </>
-        : pinned ? <p data-testid="pin-state">Pinned: every file has a copy on your storage.</p>
+        : pinned ? <p data-testid="pin-state">{onPlatform > 0 ? 'Pinned: every file has a copy on your storage or is kept on Dash Platform.' : 'Pinned: every file has a copy on your storage.'}</p>
         : missing === 0 && onPlatform > 0 ? <p data-testid="pin-state">Dash Platform keeps this repository’s files permanently, so there is nothing to pin.</p>
         : <>
           <p data-testid="pin-plan">{plural(missing, 'file')} · {pinMib(s.missing.reduce((n, p) => n + p.sizeBytes, 0))} MiB → {pin.profile?.name}</p>
@@ -135,7 +146,7 @@ function PublicPinDialog({ repo, pin, onClose }: { repo: RepoRef; pin: ReturnTyp
 
 /** Files and addresses the private plan leaves out, each listed under Details. */
 function privateSkipped(p: NonNullable<ReturnType<typeof useRepoPin>['plan']['data']>): number {
-  return (p.unreadableSkipped ?? 0) + (p.invalidCidsSkipped ?? 0) + (p.conflictingCidsSkipped ?? 0) + (p.strangerCopiesIgnored ?? 0) + (p.notOnIpfs ?? 0) + (p.unverifiableSkipped ?? 0) + (p.membersOnlySkipped ?? 0)
+  return (p.unreadableSkipped ?? 0) + (p.invalidCidsSkipped ?? 0) + (p.conflictingCidsSkipped ?? 0) + (p.notOnIpfs ?? 0) + (p.unverifiableSkipped ?? 0) + (p.membersOnlySkipped ?? 0)
 }
 
 function PrivatePinButton({ repo }: { repo: RepoRef }): JSX.Element {

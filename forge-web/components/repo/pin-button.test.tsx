@@ -7,7 +7,7 @@ import type { RepoRef } from '@/lib/repo/contract'
 const pack = (n: number, size = 1048576) => ({ packHash: String(n).repeat(64).slice(0, 64), sizeBytes: size, source: {} })
 const state = vi.hoisted(() => ({
   identity: 'me' as string | null, start: vi.fn(), cancel: vi.fn(), requiresConsent: false, profile: true, unavailable: 0, invalid: 0,
-  pub: {} as Record<string, unknown>, check: vi.fn(),
+  pub: {} as Record<string, unknown>, check: vi.fn(), pinnable: true as boolean | null,
 }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: state.identity }) }))
 vi.mock('@/hooks/use-repo-pin', () => ({ useRepoPin: () => ({
@@ -18,7 +18,7 @@ vi.mock('@/hooks/use-repo-pin', () => ({ useRepoPin: () => ({
 }) }))
 vi.mock('@/hooks/use-route', () => ({ usePathname: () => '/repo/', useSearchParams: () => new URLSearchParams('owner=owner&name=repo') }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: state.check, disabledReason: null }) }))
-vi.mock('@/hooks/use-public-pin', () => ({ usePublicPin: () => state.pub }))
+vi.mock('@/hooks/use-public-pin', () => ({ usePublicPin: () => state.pub, usePinnable: () => state.pinnable }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: ({ cost }: { cost: { credits: number } }) => <span data-testid="cost">{cost.credits}</span> }))
 import { PinButton } from './pin-button'
@@ -36,7 +36,7 @@ function publicPin(over: Record<string, unknown> = {}, status: unknown = { packs
 }
 let host: HTMLDivElement; let root: Root
 beforeEach(() => {
-  state.identity = 'me'; state.requiresConsent = false; state.profile = true; state.unavailable = 0; state.invalid = 0; state.start.mockReset(); state.cancel.mockReset()
+  state.pinnable = true; state.identity = 'me'; state.requiresConsent = false; state.profile = true; state.unavailable = 0; state.invalid = 0; state.start.mockReset(); state.cancel.mockReset()
   publicPin()
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
@@ -54,10 +54,26 @@ describe('Pin on a public repo', () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull()
   })
 
+  it('is not offered for a repo Platform keeps whole, unless you have records to unpin', async () => {
+    state.pinnable = false
+    state.identity = null; await render(); expect(host.querySelector('button')).toBeNull()
+    state.identity = 'me'; publicPin({}, { packs: [pack(1)], mine: [], missing: [], onPlatform: [pack(1)], tooLarge: [] }); await render()
+    expect(host.querySelector('button')).toBeNull()
+    publicPin({}, { packs: [pack(1)], mine: [mine(1)], missing: [], onPlatform: [], tooLarge: [] }); await render()
+    expect(header().textContent?.trim()).toBe('Pinned')
+  })
+
+  it('holds its place unseen while it reads whether there is anything to pin', async () => {
+    state.pinnable = null; state.identity = null; await render()
+    expect(header().className).toContain('invisible')
+    expect(header().getAttribute('aria-hidden')).toBe('true')
+  })
+
   it('says plainly that Platform already keeps a repo stored there, with Done as the one action', async () => {
     publicPin({}, { packs: [pack(1)], mine: [], missing: [], onPlatform: [pack(1)], tooLarge: [] }); await render(); await open()
     expect(host.querySelector('[data-testid="pin-state"]')?.textContent).toBe('Dash Platform keeps this repository’s files permanently, so there is nothing to pin.')
-    expect([...host.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim())).toEqual(expect.arrayContaining(['Done']))
+    expect(buttons('Done')).toHaveLength(1)
+    expect(buttons('Close')).toHaveLength(0)
     expect(host.querySelector('[data-testid="cost"]')).toBeNull()
   })
 

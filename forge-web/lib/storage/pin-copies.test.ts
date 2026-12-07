@@ -76,7 +76,7 @@ vi.mock('../repo/packs', async (orig) => ({
 }))
 vi.mock('../repo/members', async (orig) => ({ ...(await orig<typeof import('../repo/members')>()), invalidateMembers: vi.fn() }))
 
-const { COPY_MAX_BYTES, CopyFailed, copyableProfiles, forkCopier, forkCopyProfile, mirrorAddress, pinCost, pinLabel, pinPacks, pinStatus, pricedManifests, readPinStatus, readableByOthers, repoPacks, shareable, storageHolding } = await import('./pin-copies')
+const { COPY_MAX_BYTES, CopyFailed, copyableProfiles, forkCopier, forkCopyProfile, mirrorAddress, needsPin, pinCost, pinLabel, pinPacks, pinStatus, pricedManifests, readPinStatus, readableByOthers, repoPacks, shareable, storageHolding } = await import('./pin-copies')
 const mirrors = await import('../repo/pack-mirrors')
 const members = await import('../repo/members')
 
@@ -194,6 +194,10 @@ describe('pinned state', () => {
     expect(status.onPlatform.map((p) => p.packHash)).toEqual([chunks.packHash])
     expect(status.missing.map((p) => p.packHash)).toEqual([a.packHash])
     expect(pinLabel(pinStatus(repoPacks([chunks]), []))).toBe('Pin')
+    expect(needsPin(repoPacks([chunks]))).toBe(false)
+    expect(needsPin(repoPacks([chunks, a]))).toBe(true)
+    const noChunks = packOf(new Uint8Array([22]), 22, { chunkCount: 0 })
+    expect(needsPin(repoPacks([noChunks]))).toBe(true)
   })
 
   it('copies only what a browser can, and still counts a pack too large for it as new', () => {
