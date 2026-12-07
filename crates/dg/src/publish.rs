@@ -305,13 +305,17 @@ pub fn default_name(dir: &str) -> Option<String> {
 }
 
 /// A `dash://` URL's `(owner, name)`, ignoring a trailing `/` or `.git`; `name` is `None` for
-/// the id form (`dash://<repoId>`).
+/// the id form (`dash://<repoId>`). The owner is percent-decoded as the helper decodes it
+/// ([`forge_core::resolve::url_owner`]).
 pub(crate) fn parse_dash_url(url: &str) -> Option<(String, Option<String>)> {
     let rest = url.strip_prefix("dash://")?.trim_end_matches('/');
     let rest = rest.strip_suffix(".git").unwrap_or(rest);
     match rest.split_once('/') {
         Some((owner, name)) if !owner.is_empty() && !name.is_empty() && !name.contains('/') => {
-            Some((owner.to_string(), Some(name.to_ascii_lowercase())))
+            Some((
+                forge_core::resolve::url_owner(owner),
+                Some(name.to_ascii_lowercase()),
+            ))
         }
         None if !rest.is_empty() => Some((rest.to_string(), None)),
         _ => None,
@@ -1801,6 +1805,13 @@ mod tests {
             Some(("REPOID".into(), None))
         );
         assert_eq!(parse_dash_url("dash://"), None);
+        for url in ["dash://Rewalk 1206/app", "dash://Rewalk%201206/app.git"] {
+            assert_eq!(
+                parse_dash_url(url),
+                Some(("Rewalk 1206".into(), Some("app".into()))),
+                "{url}"
+            );
+        }
     }
 
     /// A remote with two push URLs would run two helpers, and only the first gets the key:

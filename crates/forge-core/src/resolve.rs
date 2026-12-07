@@ -68,6 +68,23 @@ pub fn dpns_label(owner: &str) -> Option<&str> {
     .then_some(label)
 }
 
+/// The owner the first segment of a `dash://<owner>/<name>` URL names: percent-decoded
+/// (`Rewalk%201206` is the organization `Rewalk 1206`, as a copied link may write it), or as
+/// written when it is not valid percent-encoding (an organization's name may hold a `%`).
+pub fn url_owner(segment: &str) -> String {
+    crate::org::owner::percent_decode(segment).unwrap_or_else(|| segment.to_string())
+}
+
+/// Whether `owner` (`@` allowed) could name a repository owner, by what this computer knows
+/// without connecting: an identity id, a DPNS name, or the name of an organization in
+/// `orgs.json` (any network: [`resolve_repo_owner`] then picks the right one).
+pub fn could_name_owner(owner: &str) -> bool {
+    let owner = owner.strip_prefix('@').unwrap_or(owner);
+    looks_like_identity_id(owner)
+        || dpns_label(owner).is_some()
+        || crate::org::local::names_any(owner)
+}
+
 /// The identity id `who` names: `who` itself when it is a base58 identity id, else a DPNS
 /// name (`alice`, `@alice`, `alice.dash`) resolved to the identity its `domain` record points
 /// at (proof-verified). It resolves repository owners, members, assignees, reviewers and
@@ -155,6 +172,9 @@ pub async fn resolve_repo_owner(
         return dpns;
     }
     let orgs = crate::org::local::records_on(&client.target().network.key(), viewer);
+    if orgs.is_empty() {
+        return dpns;
+    }
     choose_owner(owner, dpns, org_named(&orgs, owner), name)
 }
 
@@ -181,8 +201,26 @@ fn choose_owner(
         {
             Err(ambiguous_org(owner, &orgs, name).into())
         }
+        (Err(Error::User(u)), OrgName::None) if u.code == codes::INVALID_REPO_REF => {
+            Err(unknown_owner(owner).into())
+        }
         (Err(e), _) => Err(e),
     }
+}
+
+/// E203 when the repository owner `owner` is neither an identity id nor DPNS-shaped, and no
+/// organization this computer knows has that name.
+fn unknown_owner(owner: &str) -> UserError {
+    UserError::new(
+        codes::INVALID_REPO_REF,
+        format!(
+            "{:?} is not an identity id, a DPNS name or the name of an organization dg knows here",
+            crate::org::one_line(owner)
+        ),
+    )
+    .cause("a DPNS name is letters, digits and '-', optionally ending in .dash")
+    .fix("use the owner's base58 identity id or DPNS username, e.g. `alice/project`")
+    .fix("for an organization, use its name as `dg org list` shows it, or its identity id")
 }
 
 /// Whether an organization `label` is the name `typed` (`@` allowed; surrounding space in the
@@ -580,8 +618,31 @@ mod tests {
         assert_eq!(u.code, "E203");
         assert_eq!(
             u.message,
-            "\"No Such Co\" is neither an identity id nor a DPNS name"
+            "\"No Such Co\" is not an identity id, a DPNS name or the name of an organization dg knows here"
         );
+        assert!(u.fix[1].contains("dg org list"), "{:?}", u.fix);
+        // an unregistered DPNS name with no organization of that name stays E102
+        let u = user(choose_owner(
+            "acme",
+            dpns_unregistered(),
+            OrgName::None,
+            Some("x"),
+        ));
+        assert_eq!(u.code, "E102");
+    }
+
+    /// A `dash://` URL's owner may arrive percent-encoded (`%20` for a space); a `%` that is not
+    /// an escape is part of the name.
+    #[test]
+    fn a_url_owner_is_percent_decoded() {
+        assert_eq!(super::url_owner("Rewalk%201206"), "Rewalk 1206");
+        assert_eq!(super::url_owner("Rewalk 1206"), "Rewalk 1206");
+        assert_eq!(super::url_owner("alice"), "alice");
+        assert_eq!(super::url_owner("100%"), "100%");
+        assert_eq!(super::url_owner("a%zzb"), "a%zzb");
+        assert_eq!(super::url_owner("a%+1b"), "a%+1b");
+        assert_eq!(super::url_owner("%C3%A9quipe"), "équipe");
+        assert_eq!(super::url_owner("%FF"), "%FF");
     }
 
     /// QW2-082: an unregistered name says which network it was looked up on, and the fix

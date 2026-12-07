@@ -39,6 +39,16 @@ pub fn records_on(network: &str, me: Option<&str>) -> Vec<OrgRecord> {
     visible(all, network, me)
 }
 
+/// Whether any organization in this computer's `orgs.json`, on any network, is named `typed`
+/// ([`crate::resolve::org_label_matches`]): a check that needs no connection.
+pub fn names_any(typed: &str) -> bool {
+    path()
+        .and_then(|p| load(&p).ok())
+        .unwrap_or_default()
+        .iter()
+        .any(|r| crate::resolve::org_label_matches(&r.label, typed))
+}
+
 fn path() -> Option<PathBuf> {
     crate::keystore::forge_config_dir().map(|d| d.join(FILE))
 }

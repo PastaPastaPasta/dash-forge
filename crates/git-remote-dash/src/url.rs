@@ -2,7 +2,8 @@
 //!
 //! * `dash://<owner>/<repo>` — the human form. `owner` is a base58 Dash identity id, a DPNS
 //!   name (`alice`, `alice.dash`), resolved proof-verified at connect time, or the name of an
-//!   organization dg knows on this computer (`forge_core::resolve::resolve_repo_owner`); a
+//!   organization dg knows on this computer (`forge_core::resolve::resolve_repo_owner`), which
+//!   may be percent-encoded (`dash://Acme%20Corp/app`, [`forge_core::resolve::url_owner`]); a
 //!   trailing `.git` on the repo name is stripped.
 //!   Resolved as a forge-v2 `repo` by `(owner, name)`.
 //! * `dash://<id>` — a single segment: a forge-v2 `repo` document id (see
@@ -80,7 +81,7 @@ impl DashUrl {
         }
 
         Ok(Self::Named {
-            owner: owner.to_string(),
+            owner: forge_core::resolve::url_owner(owner),
             repo: repo.to_string(),
         })
     }
@@ -113,6 +114,24 @@ mod tests {
     fn parses_owner_and_repo() {
         let u = DashUrl::parse(&format!("dash://{ID}/m1-abcd")).unwrap();
         assert_eq!(named(&u), (ID, "m1-abcd"));
+    }
+
+    /// An organization's name may hold spaces, written as is or as `%20`.
+    #[test]
+    fn an_organization_owner_may_hold_spaces() {
+        for url in [
+            "dash://Rewalk 1206/rw-org-app",
+            "dash://Rewalk%201206/rw-org-app",
+            "dash://Rewalk%201206/rw-org-app.git",
+        ] {
+            let u = DashUrl::parse(url).unwrap();
+            assert_eq!(named(&u), ("Rewalk 1206", "rw-org-app"), "{url}");
+            // the clone's pin is kept under the decoded name, as dg looks it up
+            assert_eq!(
+                forge_core::repo_pin::section(named(&u).0, "rw-org-app", "testnet"),
+                "dash.testnet:dash://Rewalk 1206/rw-org-app"
+            );
+        }
     }
 
     #[test]
