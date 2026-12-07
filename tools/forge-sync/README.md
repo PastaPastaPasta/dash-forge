@@ -3,9 +3,10 @@
 `.github/workflows/forge-sync.yml` keeps the mainnet Forge copy of this repository,
 `dash://CL4UTHLAyjYDvWNSgzmY7cXiBBba6fDt4BarAqt2XT3y/dash-forge` (owner `forg3.dash`), equal to
 GitHub's master and tags. The owner is the identity that registered the mainnet contracts; its
-name `forge.dash` is in a DPNS vote and does not resolve yet. It runs on every push to master, daily at 04:23 UTC, and on demand
-(with an optional dry run). A tag push only asks for a run on master, so the code at a tag never
-gets the key. GitHub is primary: [`mirror.sh`](mirror.sh) never force-pushes.
+name `forge.dash` is in a DPNS vote and does not resolve yet. It runs every 6 hours (00:23, 06:23, 12:23 and 18:23 UTC) and on
+demand (with an optional dry run), pushing every merge and tag since the last run in one push: a
+push costs about the same whatever it carries, so batching keeps the cost to at most four pushes a
+day. Only master's code ever gets the key. GitHub is primary: [`mirror.sh`](mirror.sh) never force-pushes.
 When Forge has a ref GitHub lacks, a master that is not in GitHub's history, or a tag that names
 another object, it pushes nothing, fails, and opens (or comments on) the issue
 "Forge mirror diverged from GitHub".
@@ -23,8 +24,8 @@ Before pushing, [`mirror.sh`](mirror.sh) checks that the signing key's budget an
 balance each hold at least 0.01 DASH (a push is estimated at up to about 0.007), and that the IPFS
 host answers `ready`, so a push never lands while its packs have nowhere durable to go. A key or
 identity that cannot pay stops the run before anything is stored and opens
-"Forge sync key budget spent"; while it is open, pushes to master skip the sync instead of
-rebuilding dg to be refused again. Fix the key or the balance ([below](#rotating-the-key)), then
+"Forge sync key budget spent"; while it is open, the scheduled runs skip instead of rebuilding dg
+to be refused again, except the first of each UTC day (00:23). Fix the key or the balance ([below](#rotating-the-key)), then
 run the workflow by hand: a passing run closes the issue. The helper writes refs one at a time, so
 a failed or cancelled push may still have moved some; [`replicate.sh`](replicate.sh) therefore
 runs as its own step after any push attempt and copies whatever the push pinned. Any CAR the host did not
@@ -58,8 +59,9 @@ Limits:
 Each run's summary shows the key's budget left, its expiry and the identity's balance. Below 20%
 of the budget, two weeks to expiry, or 0.1 DASH of balance, it opens "Forge sync key needs
 rotating". A push costs about 0.004 DASH, paid from the identity's balance (the budget only caps
-what the key may spend), and master takes about 11 merges a day: 0.5 DASH lasted 12 days
-(#900). A 2 DASH budget lasts about 45 days. To replace the key:
+what the key may spend). When every merge was pushed, master's ~11 merges a day spent 0.5 DASH in
+12 days (#900). Batched, it is at most 4 pushes a day, about 0.016 DASH a day or 1.5 DASH in 90
+days, plus manual runs: a 2 DASH budget outlasts a 90-day key. To replace the key:
 
 ```sh
 dg auth export --network mainnet --new-key --scope core --master <owner identity file> \
