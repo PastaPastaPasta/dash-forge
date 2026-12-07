@@ -272,7 +272,7 @@ describe('mergeGate — the merge button against the branch rules (QW-001) and a
 })
 
 describe('mergeButton — a head the base already holds (QW-002)', () => {
-  const base = { canMerge: true, isPublic: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: false, check: 'up-to-date' as const, checkout: '' }
+  const base = { canMerge: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: false, check: 'up-to-date' as const, checkout: '' }
 
   it('points to "Mark as merged (done elsewhere)" only when that control is offered (the head was a base tip)', () => {
     expect(mergeButton({ ...base, headOnBase: true })).toEqual({ kind: 'unavailable', reason: expect.stringContaining('"Mark as merged (done elsewhere)" below') })
@@ -407,10 +407,9 @@ describe('H2: what the browser merge will move', () => {
   })
 
   it('the merge button refuses before checking anything', () => {
-    const ok = { canMerge: true, isPublic: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: false, check: 'fast-forward' as const, checkout: 'dg pr checkout o/r 1' }
+    const ok = { canMerge: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: false, check: 'fast-forward' as const, checkout: 'dg pr checkout o/r 1' }
     expect(mergeButton(ok).kind).toBe('fast-forward')
     expect(mergeButton({ ...ok, refProblem: 'nope' })).toEqual({ kind: 'unavailable', reason: 'nope' })
-    expect(mergeButton({ ...ok, isPublic: false }).kind).toBe('unavailable')
     expect(mergeButton({ ...ok, baseLoaded: false })).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/Load the base repo/) })
     expect(mergeButton({ ...ok, check: 'malformed' }).kind).toBe('unavailable')
   })

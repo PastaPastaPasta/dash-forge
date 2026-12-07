@@ -50,6 +50,7 @@ import { MergeStepError, mergeSteps, retryLabel, runFor, runMergeSteps, type Mer
 import { bypassValue, mergeButton, mergeGate, mergePacksNothing, mergeRefProblem, mergedTitle } from '@/lib/view/pull-actions'
 import { recordPolicyBypass } from '@/lib/repo'
 import { publishMergeIndex } from '@/lib/merge/locator'
+import { sealArtifact } from '@/lib/repo/private-writes'
 import { StorageRow, useMergeUpload } from '@/components/repo/merge-upload'
 import { StepRow, type StepState } from '@/components/repo/step-list'
 import { widenEstimate, type PackEstimate } from '@/lib/storage/merge-choice'
@@ -364,7 +365,7 @@ export function MergePanel({
   const [mergedHere, setMergedHere] = useState(false)
   // Nothing to check once the PR is merged (this panel's own merge included: the base then holds
   // it, and a check against the new tip would only report the merge against itself).
-  const checkable = active && canMerge && !pull.state.merged && !mergedHere && repo.visibility === 'public' && refProblem === null && reader !== null && wide
+  const checkable = active && canMerge && !pull.state.merged && !mergedHere && refProblem === null && reader !== null && wide
   // The check reads the latest input without re-running when only the merger's name changes.
   const inputRef = useRef(input)
   inputRef.current = input
@@ -411,7 +412,6 @@ export function MergePanel({
   }, [checkable, reader, method, sizedMethod])
   const button = mergeButton({
     canMerge,
-    isPublic: repo.visibility === 'public',
     refProblem,
     baseLoaded: baseOnly !== null,
     isMaintainer,
@@ -536,6 +536,8 @@ export function MergePanel({
       const labels = { running: `Merging #${pull.number}…`, done: () => mergedTitle(pull.number, deletedBranch, closedIssues), failed: `Merge of #${pull.number} stopped part-way` }
       await spendAction(labels, async (tag) => {
         const auth = tag(signer)
+        // A private repo's pack and index fragment are stored sealed under its current key.
+        const seal = repo.visibility === 'private' ? (plain: Uint8Array) => sealArtifact(sdk, auth, repo, plain) : null
         const done = await runMergeSteps(
           {
             sdk,
@@ -545,15 +547,17 @@ export function MergePanel({
             input,
             merge: (i, onPhase) => runMergeInWorker(reader, i, (p) => onPhase(p.phase)),
             upload,
+            seal,
             publishIndex: upload === null ? null : async (pack, packHash) => {
-              const r = await publishMergeIndex(sdk, auth, repo, pack, packHash, upload, `${intent}:index`)
+              const r = await publishMergeIndex(sdk, auth, repo, pack, packHash, upload, `${intent}:index`, seal)
               return r.kind === 'published' ? `fragment at packRef ${r.packRef}` : `skipped: ${r.reason}`
             },
             // Published: complete for the public (no members key), never for this member's reader.
             verifyPack: (pack, tip) => missingFromClosure(pack, tip, input.baseTip, publicReader ?? (readers ?? { base: baseOnly }).base),
             readBaseHeads: async () => {
               // The same rule the page's tip came from (resolveRef): its heads, newest first.
-              const ref = await resolveRefByHash(sdk, repo, bytesToBase64(refNameHash(baseRefName)), await readConfigHistory(sdk, repo))
+              // Fresh from the chain: a private repo's session keeps a copy of its refs.
+              const ref = await resolveRefByHash(sdk, repo, bytesToBase64(refNameHash(baseRefName)), await readConfigHistory(sdk, repo), undefined, { fresh: true })
               return headOidsOf(ref ?? undefined)
             },
             // The PR's base now: its newest retarget (any reader's rule, with no merge yet).

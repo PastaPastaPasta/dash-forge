@@ -22,7 +22,7 @@ import { PACK_KIND } from '../constants'
 import { plannedSuperseded, readRepoPackManifests, packsOfKind, type PackManifest, type RepoRef } from '../repo'
 import { writePackManifest } from '../repo/push'
 import type { WriteAuth } from '../sdk'
-import type { UploadPack } from './runner'
+import { manifestIntent, storeSealed, type SealArtifact, type UploadPack } from './runner'
 
 /** Live fragments at which the CLI folds instead of adding one (forge-core `MAX_LOCATOR_FRAGMENTS`). */
 export const MAX_LOCATOR_FRAGMENTS = 16
@@ -75,6 +75,8 @@ export async function publishMergeIndex(
   packHash: string,
   upload: UploadPack,
   intent: string,
+  /** A private repo's sealer: the fragment is stored sealed, as the pack is. */
+  seal: SealArtifact | null = null,
 ): Promise<IndexOutcome> {
   let plan: FragmentPlan = { kind: 'skip', reason: 'not read', retry: true }
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -94,13 +96,13 @@ export async function publishMergeIndex(
     throw e
   }
   const fragmentHash = bytesToHex(sha256(fragment.bytes))
-  const stored = await upload(fragment.bytes, { packHash: fragmentHash, objectCount: fragment.objectCount })
+  const stored = await storeSealed(repo, seal, upload, fragment.bytes, { packHash: fragmentHash, objectCount: fragment.objectCount })
   const w = await writePackManifest(
     sdk,
     auth,
     repo,
-    { packHash: fragmentHash, kind: PACK_KIND.OBJECT_LOCATOR, sizeBytes: fragment.bytes.length, objectCount: fragment.objectCount, ...stored },
-    intent,
+    { ...stored, kind: PACK_KIND.OBJECT_LOCATOR, objectCount: fragment.objectCount },
+    manifestIntent(intent, fragmentHash, stored.packHash),
   )
   return { kind: 'published', manifestId: w.documentId, packRef: plan.packRef }
 }
