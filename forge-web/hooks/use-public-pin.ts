@@ -9,11 +9,25 @@ import { writeContractKind } from '@/lib/layout'
 import { newIntent, type CostPreview } from '@/lib/sdk'
 import { spendAction } from '@/lib/spend-toast'
 import { redactSecrets } from '@/lib/redact'
-import { copyableProfiles, pinPacks, readPinStatus, type CopyRow, type CopySummary } from '@/lib/storage/pin-copies'
+import { copyableProfiles, needsPin, pinPacks, readPinStatus, repoPacks, type CopyRow, type CopySummary } from '@/lib/storage/pin-copies'
+import { readBrowseManifests } from '@/lib/repo/packs'
 import { useAsync } from './use-async'
 import { useSdk } from './use-sdk'
 import { useStorageConfig } from './use-storage-config'
 import { useWriteGuard } from './use-write-guard'
+
+/**
+ * Whether Pin has anything to keep for a public repo, signed in or not (null while reading): false
+ * when every pack is kept on Platform, which stores it permanently.
+ */
+export function usePinnable(repo: RepoRef): boolean | null {
+  const { sdk, ready, network } = useSdk(repoContractIds(repo))
+  const state = useAsync(async () => needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network }))), [ready, network, repo.repoId], {
+    enabled: ready && sdk !== null && repo.visibility === 'public',
+  })
+  // A failed read offers Pin: its dialog reads the repo again and says what it finds.
+  return state.error !== null ? true : (state.data ?? null)
+}
 
 /** A public repo's pin: the signer's records against its packs, and the copy and unpin runs. */
 export function usePublicPin(repo: RepoRef) {

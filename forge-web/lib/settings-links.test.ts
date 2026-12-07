@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { backLabel, safeNext, syncSettingsHref } from './settings-links'
+import { backLabel, isPinReturn, safeNext, storageSetupHref, syncSettingsHref } from './settings-links'
 
 describe('safeNext', () => {
   it('keeps a route of this site, query and fragment included', () => {
@@ -27,5 +27,15 @@ describe('backLabel', () => {
     expect(backLabel('/org/?id=Org1')).toBe('Back to your organization')
     expect(backLabel('/org/')).toBe('Back to Organizations')
     expect(backLabel('/repo/?owner=a&name=b')).toBe('Back to the page you were on')
+    expect(backLabel('/owner/repo?repo=r#pin')).toBe('Back to pinning')
+  })
+})
+
+describe('storageSetupHref', () => {
+  it('carries the way back to the Pin dialog', () => {
+    expect(storageSetupHref('/owner/repo?repo=r#pin')).toBe('/settings/storage/?next=%2Fowner%2Frepo%3Frepo%3Dr%23pin')
+    expect(isPinReturn('/owner/repo?repo=r#pin')).toBe(true)
+    expect(isPinReturn('/org/#sync')).toBe(false)
+    expect(storageSetupHref('//evil.example/')).toBe('/settings/storage/')
   })
 })
