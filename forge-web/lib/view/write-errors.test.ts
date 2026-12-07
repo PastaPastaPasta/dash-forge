@@ -114,14 +114,14 @@ describe('beta.6 coded refusals (platform#5112)', () => {
 describe('writeFailure routes each refusal to its fix, never "sent" (D-007)', () => {
   it('a key-budget refusal opens the key sheet with the shortfall', () => {
     const f = writeFailure(asConsensusRefusal(wasm(BUDGET)))
-    expect(f.sheet).toEqual({ blocker: 'key-budget', shortfall: 47_654_000n })
+    expect(f.sheet).toEqual({ blocker: 'key-budget', shortfall: 47_654_000n, need: 48_654_000n })
     expect(f.message).toMatch(/doesn't have enough budget/)
     expect(f.message).toMatch(/You weren't charged/)
     expect(f.message).not.toMatch(/Sent/)
   })
   it('a balance refusal opens the top-up sheet with the shortfall', () => {
     const f = writeFailure(asConsensusRefusal(wasm(BALANCE)))
-    expect(f.sheet).toEqual({ blocker: 'balance', shortfall: 46_555_720n })
+    expect(f.sheet).toEqual({ blocker: 'balance', shortfall: 46_555_720n, need: 67_706_240n })
     expect(f.message).toMatch(/balance is too low/)
   })
   it('an expired or disabled key opens renew', () => {
@@ -266,7 +266,7 @@ describe('a session on a wallet’s App Connect key reads key refusals as App Co
     expect(writeFailure(refusal(20015), ac).sheet).toEqual({ blocker: 'key-budget' })
     expect(writeFailure(refusal(20016), ac).sheet).toEqual({ blocker: 'key-expiry' })
     const short = writeFailure(refusal(40218, { remaining: 1_000n, required: 5_000n }), ac)
-    expect(short.sheet).toEqual({ blocker: 'key-budget', shortfall: 4_000n })
+    expect(short.sheet).toEqual({ blocker: 'key-budget', shortfall: 4_000n, need: 5_000n })
     expect(short.recheck).toBeUndefined()
   })
 

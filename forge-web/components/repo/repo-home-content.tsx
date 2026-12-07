@@ -9,7 +9,7 @@
  * {@link BrowseBoundary}.
  */
 
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { FileText, GitBranch, GitCommit, Rocket } from 'lucide-react'
 import { CopyRow } from '@/components/ui/copy-row'
@@ -59,16 +59,24 @@ import { pinnedHref, usePermalinkKey } from '@/components/repo/permalink'
 import { ForkSyncBar } from '@/components/repo/fork-sync'
 import { RecentPushBanner } from '@/components/repo/recent-push-banner'
 import { ownerLabel } from '@/lib/page-title'
+import { useOwnerName } from '@/components/org/owner-name'
 import { BeingMadePublicState } from '@/components/repo/conversion-status'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { DOCS } from '@/lib/docs-links'
 import { PhoneCloneBox } from '@/components/repo/phone-clone'
 import { expectCliKey } from '@/lib/auth/key-watch'
+import { useOrgRecords } from '@/hooks/use-orgs'
+import { asksOrgForMaintain, askMaintainHref, branchProtected, orgMemberRequestsApply } from '@/lib/org/repo-access'
+import { buttonClass } from '@/components/ui/button'
+import { CachedRootView, previewFits, UpdatedNote, useUpdatedNote, type RootPreview } from '@/components/repo/cached-root'
+import { rootCacheable, writeRootCache } from '@/lib/view/root-cache'
 
 /** The ref bar counts at most this many commits (one read each), then shows `100+`. */
 const HOME_COMMIT_COUNT_CAP = 100
 
 interface RootView {
+  /** The commit whose root this is. */
+  readonly tip: string
   readonly tree: string
   readonly entries: TreeEntry[]
 }
@@ -76,7 +84,7 @@ interface RootView {
 /** The root listing: the list paints as soon as it is read, before the README and the commit column. */
 async function loadRoot(reader: BrowseReader, tipOid: string): Promise<RootView> {
   const { tree } = await commitRootTree(reader, tipOid)
-  return { tree, entries: await readTree(reader, tree) }
+  return { tip: tipOid, tree, entries: await readTree(reader, tree) }
 }
 
 /** The README shown under the list, or null (none, or unreadable: the list still stands). */
@@ -96,13 +104,19 @@ export function RepoHomeContent({
   addr,
   refParam = '',
   reload,
+  preview = null,
 }: {
   home: RepoHome
   addr: RepoAddress
   refParam?: string
   /** Re-read the repo home (after this page moved a branch: a fork's sync). */
   reload?: () => void
+  /** The list this browser last showed here (`cached-root.tsx`): shown while the fresh one is read. */
+  preview?: RootPreview | null
 }): JSX.Element {
+  // Only this repo's, and only while it is public (the scaffold drops one that no longer fits).
+  const usable = previewFits(preview, home) ? preview : null
+  const cached = usable === null ? null : <CachedRootView preview={usable} addr={addr} refParam={refParam} onRetry={reload} />
 
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, refParam)
   if (refParam && !selected.ref && !selected.pinned) {
@@ -125,12 +139,12 @@ export function RepoHomeContent({
   if (!tipOid) return <BeingMadePublicState home={home} empty={<EmptyRepoState home={home} addr={addr} branch={selected.name} />} loading={<LoadingBlock label="Reading this repo" />} />
 
   return (
-    <BrowseBoundary repo={home.repo} addr={addr}>
+    <BrowseBoundary repo={home.repo} addr={addr} loading={cached}>
       {(reader, retry) => (
         // An annotated tag (a release) is peeled to its commit first (L-01): the listing, the
         // commit count and the commit column all key on the commit.
-        <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading root tree">
-          {(tip) => <RootBody reader={reader} retry={retry} tipOid={tip.oid} home={home} addr={addr} selected={selected} refParam={refParam} reloadHome={reload} />}
+        <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading root tree" loading={cached}>
+          {(tip) => <RootBody reader={reader} retry={retry} tipOid={tip.oid} home={home} addr={addr} selected={selected} refParam={refParam} reloadHome={reload} preview={usable} cached={cached} />}
         </ResolvedTip>
       )}
     </BrowseBoundary>
@@ -146,6 +160,8 @@ function RootBody({
   selected,
   refParam,
   reloadHome,
+  preview,
+  cached,
 }: {
   reader: BrowseReader
   /** Re-resolve the browse context ({@link BrowseBoundary}): a tip newer than the reader (L-09). */
@@ -156,13 +172,23 @@ function RootBody({
   selected: SelectedRef
   refParam: string
   reloadHome?: () => void
+  preview: RootPreview | null
+  /** The last-seen list, shown until this one is read. */
+  cached: JSX.Element | null
 }): JSX.Element {
-  const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [tipOid])
+  const key = repoKey(home.repo)
+  const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [key, tipOid])
+  const updated = useUpdatedNote(preview, tipOid, data !== null)
   // `y` pins the home to this commit (README and all), as GitHub's `/tree/<oid>` does.
   usePermalinkKey(pinnedHref(addr, 'home', tipOid, '', home.repo.visibility === 'private'))
   // The README, the commit column and the count load after the list paints and never block it.
   const names = useMemo(() => (data === null ? null : data.entries.map((e) => e.name)), [data])
-  const readme = useAsync(() => loadReadme(reader, data?.entries ?? []), [data?.tree ?? ''], { enabled: data !== null })
+  const readme = useAsync(() => loadReadme(reader, data?.entries ?? []), [key, data?.tree ?? ''], { enabled: data !== null })
+  // The last-seen README stands in while this one is read, only for the very commit it was seen at.
+  const [seenRoot] = useState(() => preview?.entry)
+  const seenReadme = seenRoot?.readme
+  const readmeStandIn =
+    readme.loading && data !== null && seenReadme !== undefined && seenRoot?.commit === data.tip && pickReadme(data.entries)?.name === seenReadme.name ? seenReadme : null
   // One read-ahead walker for both walks of the history, so they share its blocks.
   // Keyed to the tip too: a new tip's walk starts with an empty read-ahead cache.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -177,9 +203,29 @@ function RootBody({
   const readmeRepo = useMemo<MarkdownRepoContext>(() => ({ addr, refParam, dir: '', reader, tipOid }), [addr, refParam, reader, tipOid])
   // The About card's LICENSE and language bar (F-5): worked out only once everything the page
   // shows has settled (list, README, commit count and column), so they never delay it.
-  const key = repoKey(home.repo)
   // The count settles when it fails too (it would never have data): the facts do not wait on it.
   const settled = data !== null && !readme.loading && !commits.loading && lastCommits.done
+  // What this page shows of a public repo's branch or tag, kept for the next visit's first paint.
+  // The address's owner and name find it from a link with no `repo=`, while they name this repo.
+  const keep = rootCacheable(home.repo) && selected.pinned === undefined
+  const readmeShown = readme.loading ? undefined : readme.data
+  const { owner, name } = addr
+  const { repoId, ownerId, name: repoName } = home.repo
+  const { description } = home
+  useEffect(() => {
+    if (!keep || data === null || readmeShown === undefined) return
+    writeRootCache(ACTIVE_NETWORK.key, name === repoName ? { owner, name } : null, {
+      repoId,
+      ownerId,
+      ref: refParam,
+      refName: selected.name,
+      commit: data.tip,
+      entries: data.entries,
+      ...(readmeShown === null ? {} : { readme: readmeShown }),
+      ...(description ? { description } : {}),
+      at: Date.now(),
+    })
+  }, [keep, data, readmeShown, owner, name, repoId, ownerId, repoName, refParam, selected.name, description])
   useEffect(() => {
     if (!settled || data === null) return
     const stop = new AbortController()
@@ -187,13 +233,13 @@ function RootBody({
     return () => stop.abort()
   }, [settled, key, tipOid, reader, data])
 
-  if (loading && !data) return <LoadingBlock label="Reading root tree" />
+  if (loading && !data) return cached ?? <LoadingBlock label="Reading root tree" />
   if (cause instanceof PackUnavailableError) {
     // An indexed repo whose storage stopped answering: the same card as the fallback clone's.
     return <StorageUnreachableCard repo={home.repo} addr={addr} packs={[unavailableOf(cause)]} retry={reload} />
   }
   if (error) return <ErrorState message={error} onRetry={retry} />
-  if (!data) return <LoadingBlock />
+  if (!data) return cached ?? <LoadingBlock />
 
   const commitsHref = repoHref('/repo/commits', addr, refParam ? { ref: refParam } : {})
   // The README's relative links and images resolve against the repo root at this commit.
@@ -211,6 +257,7 @@ function RootBody({
           <GitCommit className="h-3.5 w-3.5" aria-hidden />
           {commitCountLabel(commits.data)}
         </Link>
+        <UpdatedNote oid={updated} />
         <GoToFile reader={reader} repoKey={key} tipOid={tipOid} rootTree={rootTreeOf} addr={addr} refParam={refParam} className="ml-auto" />
       </div>
 
@@ -232,25 +279,34 @@ function RootBody({
       <PhoneCloneBox home={home} addr={addr} selected={selected} />
 
       {readme.data ? (
-        <section aria-label="README" className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
-          <div className="flex items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense font-medium dark:border-anvil-800 dark:bg-anvil-900">
-            <FileText className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
-            {readme.data.name}
-          </div>
-          <div className="px-5 py-4">
-            {/\.(md|markdown)$/i.test(readme.data.name) ? (
-              <MarkdownView source={readme.data.text} images="auto" repo={readmeRepo} />
-            ) : (
-              <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-anvil-700 dark:text-anvil-200">
-                {readme.data.text}
-              </pre>
-            )}
-          </div>
-        </section>
+        <ReadmeSection readme={readme.data} repo={readmeRepo} />
+      ) : readmeStandIn ? (
+        <ReadmeSection readme={readmeStandIn} repo={readmeRepo} />
       ) : readme.loading ? (
         <LoadingBlock label="Reading README" />
       ) : null}
     </div>
+  )
+}
+
+/** The README under the list; its relative links and images resolve against `repo`. */
+function ReadmeSection({ readme, repo }: { readme: { readonly name: string; readonly text: string }; repo: MarkdownRepoContext }): JSX.Element {
+  return (
+    <section aria-label="README" className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
+      <div className="flex items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense font-medium dark:border-anvil-800 dark:bg-anvil-900">
+        <FileText className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
+        {readme.name}
+      </div>
+      <div className="px-5 py-4">
+        {/\.(md|markdown)$/i.test(readme.name) ? (
+          <MarkdownView source={readme.text} images="auto" repo={repo} />
+        ) : (
+          <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-anvil-700 dark:text-anvil-200">
+            {readme.text}
+          </pre>
+        )}
+      </div>
+    </section>
   )
 }
 
@@ -325,8 +381,25 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
   const { identity } = useAuth()
   // Copying a `dg auth login` here tells the new-key alert that a dg key may follow (TS-07).
   const expectDgKey = (): void => expectCliKey(ACTIVE_NETWORK.network, identity)
-  const branchName = shellWord(branch.replace(/^refs\/heads\//, ''))
+  const shortBranch = branch.replace(/^refs\/heads\//, '')
+  const branchName = shellWord(shortBranch)
   const repoName = home.repo.name || addr.name
+  const ownerName = useOwnerName(home.repo.ownerId).name
+  const { role, known, failed } = useViewerRole(home.repo)
+  const orgMember = useOrgRecords().some((r) => r.orgId === home.repo.ownerId)
+  // The organization is the repo's only maintainer, and only a maintainer pushes to its protected default branch.
+  const orgAsk = asksOrgForMaintain({
+    orgMember,
+    requestsApply: orgMemberRequestsApply(home),
+    viewer: identity,
+    ownerId: home.repo.ownerId,
+    role,
+    roleKnown: known,
+    roleFailed: failed,
+    protectedBranch: branchProtected(home, shortBranch),
+  })
+  // While an org member's role is read, neither the push steps nor the ask: one of them would jump away.
+  const askOrg = orgAsk !== null
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'
   return (
     <section
@@ -337,24 +410,37 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         <div className="flex items-center gap-2">
           <Rocket className="h-5 w-5 text-fg-muted" aria-hidden />
           <h2 className="text-prose">
-            <span className="font-mono">
-              {ownerLabel(addr.owner)}/{repoName}
+            <span className="break-words font-mono">
+              {ownerLabel(addr.owner, ownerName)}/{repoName}
             </span>{' '}
             is empty.
           </h2>
         </div>
-        <p className={`mt-1 ${note}`}>
-          {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
-        </p>
+        {orgAsk === 'ask' && identity !== null ? (
+          <div className="mt-1 space-y-3" data-testid="empty-repo-ask-org">
+            <p className={note}>
+              {ownerLabel(addr.owner, ownerName)} maintains this repo. Ask it to make you a maintainer to push to {shortBranch}.
+            </p>
+            <Link href={askMaintainHref(addr, identity)} className={buttonClass({ variant: 'primary', size: 'sm' })}>
+              Ask to be a maintainer
+            </Link>
+          </div>
+        ) : orgAsk === 'pending' ? null : (
+          <p className={`mt-1 ${note}`}>
+            {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
+          </p>
+        )}
       </div>
 
-      <div className="space-y-1.5">
-        <h3 className="text-dense font-medium">Push an existing repository</h3>
-        <CopyRow text={cmd.remoteAdd} label="Copy the remote add command" />
-        <CopyRow text={cmd.setNetwork} label="Copy the network setting" />
-        <CopyRow text={`git branch -m ${branchName}`} label="Copy the branch rename command" />
-        <CopyRow text={`git push -u origin ${branchName}`} label="Copy the push command" />
-      </div>
+      {askOrg ? null : (
+        <div className="space-y-1.5">
+          <h3 className="text-dense font-medium">Push an existing repository</h3>
+          <CopyRow text={cmd.remoteAdd} label="Copy the remote add command" />
+          <CopyRow text={cmd.setNetwork} label="Copy the network setting" />
+          <CopyRow text={`git branch -m ${branchName}`} label="Copy the branch rename command" />
+          <CopyRow text={`git push -u origin ${branchName}`} label="Copy the push command" />
+        </div>
+      )}
 
       <div className="space-y-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
         <details className="text-dense">
@@ -419,7 +505,7 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         </details>
       </div>
 
-      {!configured && canConfigure ? (
+      {!configured && canConfigure && !askOrg ? (
         <p className={note}>
           No storage configured (~{PUSH_COST_DASH.perMib} DASH/MiB on Platform<FiatNote dash={PUSH_COST_DASH.perMib} />).{' '}
           <Link href="/settings/storage/" className="hit-area font-medium text-forge-700 underline dark:text-forge-400">

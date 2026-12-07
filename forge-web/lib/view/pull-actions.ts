@@ -315,6 +315,22 @@ export interface MergeButtonInputs {
   readonly checkout: string
 }
 
+/**
+ * Whether a browser merge stores nothing new: a same-repo PR fast-forwarded (or rebased onto a
+ * base it already sits on) packs none of the head's history, which the repo's packs hold, so the
+ * run skips the upload, the pack manifest and the browse index (`lib/merge/runner.ts`). Only the
+ * base's ref update and the merge's record are written.
+ */
+export function mergePacksNothing(i: {
+  readonly sameRepo: boolean
+  readonly check: MergeButtonInputs['check']
+  readonly method: 'merge' | 'no-ff' | 'squash' | 'rebase'
+  readonly rebaseCheck: string | null
+}): boolean {
+  if (!i.sameRepo || i.check !== 'fast-forward') return false
+  return i.method === 'merge' || (i.method === 'rebase' && i.rebaseCheck === 'fast-forward')
+}
+
 export function mergeButton(i: MergeButtonInputs): MergeButton {
   if (!i.canMerge) return { kind: 'hidden' }
   if (!i.isPublic) return { kind: 'unavailable', reason: PRIVATE_MERGE_REASON }
@@ -584,6 +600,18 @@ export function deleteBranchProblem(i: {
   if (i.tip === undefined || i.tip === null) return null
   if (i.tip.toLowerCase() !== i.headOid.toLowerCase()) return `${name} moved to ${i.tip.slice(0, 9)} after the merged head; not deleted, so those commits are kept`
   return null
+}
+
+/**
+ * A merge's one toast once it ended, with what else it did: "Merged #2 and deleted the branch",
+ * "Merged #2, deleted the branch and closed #5 and #7".
+ */
+export function mergedTitle(pull: number, deletedBranch: boolean, closed: readonly number[]): string {
+  const issues = closed.map((n) => `#${n}`)
+  const closedText = issues.length === 0 ? null : `closed ${issues.length === 1 ? issues[0] : `${issues.slice(0, -1).join(', ')} and ${issues[issues.length - 1]}`}`
+  const parts = [...(deletedBranch ? ['deleted the branch'] : []), ...(closedText === null ? [] : [closedText])]
+  if (parts.length === 0) return `Merged #${pull}`
+  return parts.length === 1 ? `Merged #${pull} and ${parts[0]}` : `Merged #${pull}, ${parts[0]} and ${parts[1]}`
 }
 
 /**

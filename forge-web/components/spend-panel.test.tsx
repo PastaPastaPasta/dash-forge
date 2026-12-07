@@ -99,7 +99,7 @@ describe('the spend reconciliation after a reload', () => {
     expect(q('spend-reconcile-pending')).not.toBeNull()
     await flush()
     expect(refreshBalance).toHaveBeenCalledTimes(1)
-    expect(q('spend-reconcile')?.textContent).toMatch(/all of it in the ledger/)
+    expect(q('spend-reconcile')?.textContent).toMatch(/all of it recorded here/)
     expect(q('spend-reconcile-pending')).toBeNull()
     // Settled: no further reads.
     await flush(60_000)
@@ -174,7 +174,7 @@ describe('the spend reconciliation after a reload', () => {
       await act(async () => release())
       await flush()
       expect(unexplained()).toBe('0')
-      expect(q('spend-reconcile')?.textContent).toMatch(/Since the ledger began/)
+      expect(q('spend-reconcile')?.textContent).toMatch(/Since this browser began recording/)
     } finally {
       ledger.rows = rowsBefore
       slow.mockRestore()
@@ -185,7 +185,7 @@ describe('the spend reconciliation after a reload', () => {
     auth.balance = '850'
     auth.balanceReadAt = 250
     await render()
-    expect(q('spend-reconcile')?.textContent).toMatch(/all of it in the ledger/)
+    expect(q('spend-reconcile')?.textContent).toMatch(/all of it recorded here/)
     await flush(60_000)
     expect(refreshBalance).not.toHaveBeenCalled()
   })
@@ -203,9 +203,9 @@ describe('the spend reconciliation after a reload', () => {
       auth.balanceReadAt = 250
       await render()
       const line = q('spend-reconcile')?.textContent ?? ''
-      expect(line).toMatch(/Since the ledger began: 0\.000274 DASH spent, \+9\.9997 DASH topped up here/)
-      expect(line).toMatch(/balance \+9\.99\d* DASH ·/)
-      expect(line).toMatch(/all of it in the ledger/)
+      expect(line).toMatch(/Since this browser began recording: spent 0\.000274 DASH here, topped up 9\.9997 DASH here/)
+      expect(line).toMatch(/balance up 9\.99\d* DASH ·/)
+      expect(line).toMatch(/all of it recorded here/)
       expect(line).not.toMatch(/−9\.99/)
       expect(host.textContent).toMatch(/All time \(1 write\)/)
       expect(q('spend-rows')?.textContent).toMatch(/Top up identity.*\+9\.9997 DASH.*credited/)
@@ -214,7 +214,15 @@ describe('the spend reconciliation after a reload', () => {
       auth.balanceReadAt = 260
       await act(async () => rerender())
       await flush()
-      expect(q('spend-reconcile')?.textContent).toMatch(/\+0\.5 DASH not in the ledger \(top-ups made elsewhere\)/)
+      expect(q('spend-reconcile')?.textContent).toMatch(/0\.5 DASH added elsewhere \(a top-up not made here\)/)
+      // Spent elsewhere (dg, another device): the balance fell by more than this browser spent.
+      auth.balance = String(100_000_000_000 - 27_400_000 + 999_970_000_000 - 1_262_300_000)
+      auth.balanceReadAt = 270
+      await act(async () => rerender())
+      await flush()
+      const spentElsewhere = q('spend-reconcile')?.textContent ?? ''
+      expect(spentElsewhere).toMatch(/0\.012623 DASH spent outside this browser \(dg, other devices or apps\)/)
+      expect(spentElsewhere).not.toMatch(/−|not in the ledger/)
     } finally {
       ledger.rows = rowsBefore
       ledger.baseline = baselineBefore

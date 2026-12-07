@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/contexts/auth-context'
+import { useUiStore } from '@/hooks/use-ui-store'
 import { Button } from '@/components/ui/button'
 import { Field, Textarea } from '@/components/ui/input'
 import { CopyBlock } from '@/components/storage/copy-block'
@@ -37,7 +38,8 @@ export interface HandoffTarget {
  * user picks the one to replace, or none (another identity).
  */
 export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDone: () => void; readonly renew?: boolean; readonly target?: HandoffTarget }): JSX.Element {
-  const { adoptHandoffKey, isLoading, step, keyId, vaults, identity, unlockScope, controller } = useAuth()
+  const { adoptHandoffKey, isLoading, step, keyId, vaults, identity, unlockScope, controller, logout } = useAuth()
+  const lockFirst = useUiStore((s) => s.loginLockFirst)
   const requestRef = useRef<HandoffRequest | null>(null)
   const [requestText, setRequestText] = useState<string | null>(null)
   const fresh = useCallback(() => {
@@ -99,7 +101,7 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
         })
       : null
   const ready = protection !== null && hasReply && !isLoading && requestRef.current !== null
-  const submit = async (): Promise<void> => {
+  const submit = async (locked = false): Promise<void> => {
     const request = requestRef.current
     if (!ready || request === null || protection === null) return
     setError(null)
@@ -110,6 +112,11 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
     } catch (e) {
       // A reloaded tab holds the signing key only: replacing the vault must carry over what it
       // seals, so unlock it here first, then carry on.
+      if (e instanceof UnlockNeededError && lockFirst && !locked) {
+        // Opened from "Lost the passkey?": the unlock it asks for is the one that is lost.
+        logout()
+        return submit(true)
+      }
       if (e instanceof UnlockNeededError) setUnlockFirst(true)
       else setError(errorMessage(e))
     }

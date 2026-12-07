@@ -4,7 +4,7 @@
  * The one line Settings → Storage shows about settings that follow the identity
  * (docs/design/identity-synced-state.md §5), collapsed. Nothing where forge-user is not deployed.
  * Synced: it also holds "Move sync to a new key". Moved (this browser holds a key the identity left):
- * one action, "Add the new key"; a browser that lacks the identity's sync key: "Add the sync key";
+ * one action, "Add the sync key", as for a browser that lacks the identity's sync key;
  * an identity with no sync key yet: "Turn on sync" (its recovery phrase registers one).
  * A move that stopped part-way (a slot, share or grant still on an older key, or a key this browser
  * registered and doesn't hold yet): "Finish the move", the same sheet as a move (a turn-on's where this
@@ -16,48 +16,79 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 
-import { ADD_ACTION, ADD_SYNC_KEY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, MOVED_LINE, MOVE_ACTION, SyncKeySheet, TURN_ON_ACTION, TURN_ON_TITLE, type SyncKeyMode } from '@/components/storage/sync-key-sheet'
+import { BEHIND_LINE, FINISH_ACTION, FINISH_WHY, MOVED_LINE, MOVE_ACTION, SyncKeySheet, TURN_ON_ACTION, TURN_ON_TITLE, type SyncKeyMode } from '@/components/storage/sync-key-sheet'
 import { buttonClass } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
-import { SYNC_ANCHOR, backLabel, safeNext } from '@/lib/settings-links'
+import { ADD_SYNC_KEY, SYNC_ANCHOR, backLabel, safeNext } from '@/lib/settings-links'
 import { keyStepOf, type UserSyncStatus } from '@/lib/user-sync/session'
 import { formatDate } from '@/lib/view/format'
 
 export const ADD_KEY_LINE = "Your identity syncs its settings with a key this browser doesn't have yet."
 export const FIRST_KEY_LINE = "Your identity doesn't sync its settings yet. Turn it on with your recovery phrase, and they follow you to every device."
-export const UNLOCK_LINE = 'To share these settings with your other devices, unlock this browser.'
+/** A locked tab can't read the sync key or ask the identity: it knows only whether this device synced before. */
+export const UNLOCK_LINE = 'Unlock this browser to see your synced settings.'
+export const UNLOCK_UNKNOWN_LINE = 'Unlock this browser to see whether your settings sync.'
+export const LOCKED_SUMMARY = 'Settings sync'
 export const SYNCING_LINE = 'Syncing your settings with your identity…'
 export const FOR_NOW_LINE = 'These settings stay on this device for now.'
 
+function lastSynced(status: UserSyncStatus): string {
+  return 'syncedAt' in status && status.syncedAt !== null ? ` Last synced ${formatDate(status.syncedAt)}.` : ''
+}
+
+/** A tab holding only the signing key, with no key step to offer: whether sync is on is not known here, only whether this device synced. */
+function lockedOut(status: UserSyncStatus, unlocked: boolean): { readonly syncedHere: boolean } | null {
+  return !unlocked && status.kind === 'local' && keyStepOf(status) === null ? { syncedHere: status.syncedAt !== null } : null
+}
+
 function noteText(status: UserSyncStatus, synced: boolean, unlocked: boolean): string {
-  if (synced) {
-    const last = 'syncedAt' in status && status.syncedAt !== null ? ` Last synced ${formatDate(status.syncedAt)}.` : ''
-    return `Your storage and display settings follow your identity to your other devices.${last}`
-  }
+  const locked = lockedOut(status, unlocked)
+  if (locked) return locked.syncedHere ? `${UNLOCK_LINE}${lastSynced(status)}` : UNLOCK_UNKNOWN_LINE
+  if (synced) return `Your storage and display settings follow your identity to your other devices.${lastSynced(status)}`
   if (status.kind === 'error') return `Your settings could not sync just now (${status.message}). They stay on this device and sync again later.`
   if (keyStepOf(status) === 'add') return ADD_KEY_LINE
   if (keyStepOf(status) === 'first') return FIRST_KEY_LINE
   if (status.kind === 'syncing') return SYNCING_LINE
-  return unlocked ? FOR_NOW_LINE : UNLOCK_LINE
+  return FOR_NOW_LINE
 }
 
-function summaryText(status: UserSyncStatus, synced: boolean): string {
+function summaryText(status: UserSyncStatus, synced: boolean, unlocked: boolean): string {
+  const locked = lockedOut(status, unlocked)
+  if (locked) return locked.syncedHere ? 'Synced with your identity' : LOCKED_SUMMARY
   if (synced) return 'Synced with your identity'
   return status.kind === 'syncing' ? 'Syncing with your identity' : 'On this device only'
 }
 
 const ACTION = 'text-forge-700 underline hover:no-underline dark:text-forge-400 coarse:py-2'
 
-/** How this page was reached: linked to the note (`#sync`), and where to go back to once sync is on. */
+/**
+ * How this page was reached: linked to the note (`#sync`), and where to go back to once sync is on.
+ * The page stays mounted when only the hash changes: a hash typed in fires `hashchange`, Back
+ * `popstate`, and a router link to this same page (the key alarm's) changes the URL by `pushState`
+ * (no event), so a click on such a link is read from the link itself.
+ */
 function useArrival(): { readonly open: boolean; readonly next: string | null } {
   const [arrival, setArrival] = useState<{ readonly open: boolean; readonly next: string | null }>({ open: false, next: null })
   useEffect(() => {
-    const read = (): void => setArrival({ open: window.location.hash === `#${SYNC_ANCHOR}`, next: safeNext(new URLSearchParams(window.location.search).get('next')) })
+    const apply = (hash: string, search: string): void => setArrival({ open: hash === `#${SYNC_ANCHOR}`, next: safeNext(new URLSearchParams(search).get('next')) })
+    const read = (): void => apply(window.location.hash, window.location.search)
+    const afterClick = (e: MouseEvent): void => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href*="#"]') : null
+      if (link === null || (link.target !== '' && link.target !== '_self')) return
+      const to = new URL(link.href, window.location.href)
+      if (to.origin === window.location.origin && to.pathname.replace(/\/$/, '') === window.location.pathname.replace(/\/$/, '')) apply(to.hash, to.search)
+    }
     read()
-    // The page stays mounted when only the hash changes (back, forward, or the hash typed in).
     window.addEventListener('hashchange', read)
-    return () => window.removeEventListener('hashchange', read)
+    window.addEventListener('popstate', read)
+    document.addEventListener('click', afterClick)
+    return () => {
+      window.removeEventListener('hashchange', read)
+      window.removeEventListener('popstate', read)
+      document.removeEventListener('click', afterClick)
+    }
   }, [])
   return arrival
 }
@@ -106,17 +137,18 @@ export function SyncNote(): JSX.Element | null {
     return wrap(
       <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
         {MOVED_LINE}{' '}
-        <button type="button" className={ACTION} onClick={() => setSheet({ mode: 'add', title: ADD_ACTION })} data-testid="sync-add-key">
-          {ADD_ACTION}
+        <button type="button" className={ACTION} onClick={() => setSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
+          {ADD_SYNC_KEY}
         </button>
       </p>,
     )
   }
   const step = keyStepOf(status)
+  const unlocked = unlockScope === 'full'
   return wrap(
     <details open={arrival.open || undefined} className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
-      <summary className="cursor-pointer coarse:py-2">{summaryText(status, synced)}</summary>
-      <p className="max-w-2xl pt-1">{noteText(status, synced, unlockScope === 'full')}</p>
+      <summary className="cursor-pointer coarse:py-2">{summaryText(status, synced, unlocked)}</summary>
+      <p className="max-w-2xl pt-1">{noteText(status, synced, unlocked)}</p>
       {step === 'add' ? (
         <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
           {ADD_SYNC_KEY}

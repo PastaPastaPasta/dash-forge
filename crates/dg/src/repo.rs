@@ -1243,9 +1243,12 @@ async fn list(ctx: &Ctx, owner: Option<&str>) -> Result<()> {
     // Another owner's list is public: no key is opened for it (L-12).
     let client = ctx.connect().await?;
     let owner_id = match owner {
-        Some(o) => forge_core::resolve::resolve_owner(&client, o)
-            .await
-            .with_context(|| format!("resolving owner {o}"))?,
+        Some(o) => {
+            let viewer = ctx.identity_id_hint();
+            forge_core::resolve::resolve_repo_owner(&client, o, viewer.as_deref(), None)
+                .await
+                .with_context(|| format!("resolving owner {o}"))?
+        }
         None => match ctx.identity_id_hint() {
             Some(id) => id,
             None => ctx.signer_on(&client).await?.1.id(),

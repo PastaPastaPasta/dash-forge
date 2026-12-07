@@ -6,7 +6,7 @@
  * in as a maintainer (QW4-035: a locked owner read "Sign in as one of its maintainers").
  */
 
-import { Lock } from 'lucide-react'
+import { Lock, Users } from 'lucide-react'
 
 import type { Role } from '@/lib/rules/v2'
 import { ROLE_NOUN } from '@/lib/rules/roles'
@@ -20,8 +20,15 @@ export type SettingsViewer =
   | { readonly kind: 'locked'; readonly owner: boolean }
   | { readonly kind: 'signedOut' }
 
+/** What a signed-in member of the organization that owns the repo reads instead: their changes are requests. */
+export const ORG_REQUESTS_TEXT = 'Changes you make here become requests the organization signs.'
+
+/** A signed-in member of the owning organization (`org`) who isn't a maintainer asks for changes rather than reading them. */
+const asksOrg = (viewer: SettingsViewer, org: boolean): boolean => org && viewer.kind === 'signedIn' && viewer.role !== 'maintainer'
+
 /** The note's text, or null for a maintainer (who can change them). */
-export function settingsReadOnlyText(viewer: SettingsViewer): string | null {
+export function settingsReadOnlyText(viewer: SettingsViewer, org = false): string | null {
+  if (asksOrg(viewer, org)) return ORG_REQUESTS_TEXT
   switch (viewer.kind) {
     case 'locked':
       return viewer.owner
@@ -45,15 +52,24 @@ export function settingsReadOnlyText(viewer: SettingsViewer): string | null {
   }
 }
 
-export function SettingsReadOnly({ ownerId, role }: { ownerId: string; role: Role | null }): JSX.Element | null {
+/** `org`: the viewer may be a member of the organization that owns the repo, on a pane that takes its requests. */
+export function SettingsReadOnly({ ownerId, role, org = false }: { ownerId: string; role: Role | null; org?: boolean }): JSX.Element | null {
   const { identity, locked, lockedIdentity, resuming } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
   // A session still resuming is neither signed out nor locked yet: no Sign in to flash.
   if (resuming) return null
   const viewer: SettingsViewer =
     identity !== null ? { kind: 'signedIn', role } : locked ? { kind: 'locked', owner: lockedIdentity === ownerId } : { kind: 'signedOut' }
-  const text = settingsReadOnlyText(viewer)
+  const text = settingsReadOnlyText(viewer, org)
   if (text === null) return null
+  if (asksOrg(viewer, org)) {
+    return (
+      <p role="note" className="flex items-center gap-2 text-dense text-anvil-700 dark:text-anvil-200" data-testid="settings-org-requests">
+        <Users className="h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
+        {text}
+      </p>
+    )
+  }
   return (
     <div
       role="note"

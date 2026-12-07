@@ -20,7 +20,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AlreadyStoredError } from '@/lib/auth/controller'
+import { AlreadyStoredError, UnlockNeededError } from '@/lib/auth/controller'
 import { PlatformPasskeyError } from '@/lib/auth/passkey-vault/service'
 import type { VaultInfo } from '@/lib/auth/vault'
 import { useUiStore } from '@/hooks/use-ui-store'
@@ -39,6 +39,7 @@ const auth = {
   lastIdentity: null as string | null,
   importIdentity: vi.fn(),
   forget: vi.fn(async () => undefined),
+  logout: vi.fn(),
   unlock: vi.fn(),
   /** Why passkeys for other devices are hidden; null shows the tile (the default is hidden). */
   passkeyProblem: 'Checking whether passkeys work on this page.' as string | null,
@@ -118,6 +119,7 @@ vi.mock('@/contexts/auth-context', () => ({
     importIdentity: auth.importIdentity,
     unlock: auth.unlock,
     forget: auth.forget,
+    logout: auth.logout,
     isLoading: auth.isLoading,
     step: auth.step,
     platformPasskeyProblem: auth.passkeyProblem,
@@ -198,6 +200,7 @@ beforeEach(() => {
   network.override = null
   auth.importIdentity.mockReset()
   auth.forget.mockClear()
+  auth.logout.mockClear()
   auth.passkeyProblem = 'Checking whether passkeys work on this page.'
   auth.signInWithPasskey.mockReset()
   auth.isLoading = false
@@ -280,6 +283,52 @@ describe('QW-010: the words find a key this browser already holds', () => {
     await click(byText(/Replace this key with your recovery phrase/))
     expect(q('#import-mnemonic, [role="tablist"]')).not.toBeNull()
     expect(q('#unlock-passphrase')).toBeNull()
+    expect(auth.logout).not.toHaveBeenCalled()
+  })
+
+  it('from a tab holding only the signing key, the recovery route never asks for the lost unlock: the tab locks on submit', async () => {
+    auth.identity = ID
+    auth.unlockScope = 'signing'
+    auth.importIdentity.mockRejectedValueOnce(new UnlockNeededError()).mockResolvedValueOnce({})
+    act(() => useUiStore.getState().openLogin('unlock'))
+    await flush()
+    await click(byText(/Replace this key with your recovery phrase/))
+    // Choosing the route signs nothing out: closing the sheet here keeps the tab as it was.
+    expect(auth.logout).not.toHaveBeenCalled()
+    expect(useUiStore.getState().loginLockFirst).toBe(true)
+    await click(byText('Recovery phrase'))
+    act(() => type(q<HTMLTextAreaElement>('#import-mnemonic')!, Array(12).fill('abandon').join(' ')))
+    act(() => type(q<HTMLInputElement>('#vault-passphrase')!, 'a new passphrase'))
+    await flush()
+    act(() => type(q<HTMLInputElement>('#vault-passphrase-2')!, 'a new passphrase'))
+    await flush()
+    await click(byText("Create this browser's key"))
+    expect(auth.logout).toHaveBeenCalledTimes(1)
+    expect(auth.importIdentity).toHaveBeenCalledTimes(2)
+    expect(q('[data-testid="renew-unlock"]')).toBeNull()
+  })
+
+  it('a tab that holds the whole vault is not signed out by the recovery route', async () => {
+    auth.identity = ID
+    auth.unlockScope = 'full'
+    act(() => useUiStore.getState().openLogin('unlock'))
+    await flush()
+    await click(byText(/Replace this key with your recovery phrase/))
+    expect(useUiStore.getState().loginLockFirst).toBe(false)
+  })
+
+  it('a replacement that asks for the unlock shows it in view, with a way on when it is lost', async () => {
+    auth.identity = ID
+    auth.unlockScope = 'signing'
+    auth.importIdentity.mockRejectedValueOnce(new UnlockNeededError())
+    await openImportWithWords()
+    const scrolled = vi.mocked(Element.prototype.scrollIntoView).mock.calls.length
+    await click(byText("Create this browser's key"))
+    expect(q('[data-testid="renew-unlock"]')).not.toBeNull()
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.calls.length).toBeGreaterThan(scrolled)
+    await click(byText('Sign out of this tab, then replace the key'))
+    expect(auth.logout).toHaveBeenCalledTimes(1)
+    expect(q('[data-testid="renew-unlock"]')).toBeNull()
   })
 })
 

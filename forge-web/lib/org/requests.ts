@@ -1,4 +1,5 @@
 import type { Proposal, RoomState } from './state'
+import type { OrgRecord } from './store'
 import { isObject, sameFields } from './util'
 
 export interface ForgeNote {
@@ -7,6 +8,14 @@ export interface ForgeNote {
   readonly of: number
   readonly title: string
 }
+
+/** Who has to sign an organization request before it takes effect: "you", or "2 of 3 members of Acme". */
+export const requestSigners = (record: Pick<OrgRecord, 'threshold' | 'members' | 'label'>): string =>
+  record.threshold <= 1 ? 'you' : `${record.threshold} of ${record.members.length} members of ${record.label}`
+
+/** When a request a member asks for takes effect: "once you sign.", or "once 2 of 3 members of Acme sign. You sign first." */
+export const onceSigned = (record: Pick<OrgRecord, 'threshold' | 'members' | 'label'>): string =>
+  record.threshold <= 1 ? 'once you sign.' : `once ${requestSigners(record)} sign. You sign first.`
 
 export const NOTE_GROUP = /^[0-9a-f]{16}$/
 

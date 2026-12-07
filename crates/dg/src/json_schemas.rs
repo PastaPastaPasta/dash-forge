@@ -239,6 +239,22 @@ fn builders_match_their_commands_schemas() {
         "label list",
         &json!({ "count": 1, "labels": [{ "name": "bug", "color": "#d73a4a", "description": "", "retired": false }] }),
     );
+    // A request that created a repository says where it is.
+    let mut made = json!({ "status": "done", "org": "w8org", "id": "R", "collected": 2, "threshold": 2, "broadcast": 3 });
+    if let (Some(v), Some(c)) = (
+        made.as_object_mut(),
+        crate::org::created_json(
+            &forge_core::network::Network::Testnet,
+            "Org1",
+            "app",
+            "Repo1",
+        )
+        .as_object(),
+    ) {
+        v.extend(c.clone());
+    }
+    assert_valid("org sign", &made);
+    assert_valid("org finish", &made);
 }
 
 // Review round 1 of the schemas: each of the commands below printed a shape its schema did not

@@ -613,10 +613,29 @@ pub fn configured_default_source() -> Result<Option<String>> {
 }
 
 fn configured_default_source_in(path: &Path) -> Result<Option<String>> {
+    config_text_in(path, "default_identity")
+}
+
+/// The id of the identity `dg` recorded as the default (`default_identity_id` in
+/// `config.toml`) when `DASH_FORGE_KEY` names no other key source: who is signed in, for tools
+/// without an `--identity` of their own. `None` when it is not known or the config can't be read.
+pub fn configured_default_identity_id() -> Option<String> {
+    if std::env::var_os("DASH_FORGE_KEY").is_some() {
+        return None;
+    }
+    let path = crate::config_file::dg_config_path()?;
+    config_text_in(&path, "default_identity_id")
+        .ok()
+        .flatten()
+        .filter(|id| crate::resolve::looks_like_identity_id(id))
+}
+
+/// The non-empty string `key` of the `config.toml` at `path`.
+fn config_text_in(path: &Path, key: &str) -> Result<Option<String>> {
     let Some(v) = crate::config_file::read_config_toml(path)? else {
         return Ok(None);
     };
-    Ok(v.get("default_identity")
+    Ok(v.get(key)
         .and_then(toml::Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string))

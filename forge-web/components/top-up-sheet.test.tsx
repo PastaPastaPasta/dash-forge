@@ -136,13 +136,13 @@ describe('FaucetLinks', () => {
     expect(q('[data-testid="faucet-links"]')).toBeNull()
   })
 
-  it('FaucetButton opens the faucet with the address and amount filled in, in a new tab', () => {
-    act(() => root.render(<FaucetButton url="https://faucet.thepasta.org" address="yYE5jRbZwfgLGJCL8AdWjDrRwJTEsFBcxa" amountDash={0.05} />))
+  it('FaucetButton opens the faucet with the address and enough for a whole walk (0.2) filled in, in a new tab', () => {
+    act(() => root.render(<FaucetButton url="https://faucet.thepasta.org" address="yYE5jRbZwfgLGJCL8AdWjDrRwJTEsFBcxa" />))
     const a = document.querySelector<HTMLAnchorElement>('[data-testid="faucet-button"] a')!
-    expect(a.href).toBe('https://faucet.thepasta.org/?address=yYE5jRbZwfgLGJCL8AdWjDrRwJTEsFBcxa&amount=0.05')
+    expect(a.href).toBe('https://faucet.thepasta.org/?address=yYE5jRbZwfgLGJCL8AdWjDrRwJTEsFBcxa&amount=0.2')
     expect(a.target).toBe('_blank')
     expect(a.rel).toBe('noreferrer noopener')
-    expect(q('[data-testid="faucet-button"]')!.textContent).toBe('Get free test DASH  (opens faucet.thepasta.org in a new tab)Opens faucet.thepasta.org with your deposit address filled in.')
+    expect(q('[data-testid="faucet-button"]')!.textContent).toBe('Get free test DASH  (opens faucet.thepasta.org in a new tab)Opens faucet.thepasta.org with your deposit address and 0.2 test DASH filled in.')
   })
 })
 

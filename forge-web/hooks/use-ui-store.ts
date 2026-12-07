@@ -43,6 +43,12 @@ interface UiState {
   openLogin: (view?: LoginView, intent?: SignInIntent) => void
   closeLogin: () => void
   /**
+   * The sheet is replacing a key whose unlock is lost, from a tab that holds only its signing key:
+   * a replacement that asks for that unlock locks the tab and goes on, as from a fresh visit.
+   */
+  readonly loginLockFirst: boolean
+  lockBeforeReplace: () => void
+  /**
    * "Sign in" was asked for while it was not yet known whether this browser's session resumes
    * (a tap before hydration, or on the session-check placeholder). AppHeader opens the sheet once
    * that settles, if nobody is signed in, and clears this.
@@ -69,8 +75,10 @@ export const useUiStore = create<UiState>((set) => ({
   loginOpen: false,
   loginView: null,
   loginIntent: null,
-  openLogin: (view, intent) => set({ loginOpen: true, loginView: view ?? null, loginIntent: intent ?? null }),
-  closeLogin: () => set({ loginOpen: false, loginView: null, loginIntent: null }),
+  openLogin: (view, intent) => set({ loginOpen: true, loginView: view ?? null, loginIntent: intent ?? null, loginLockFirst: false }),
+  closeLogin: () => set({ loginOpen: false, loginView: null, loginIntent: null, loginLockFirst: false }),
+  loginLockFirst: false,
+  lockBeforeReplace: () => set({ loginLockFirst: true }),
   signInPending: false,
   requestSignIn: () => set({ signInPending: true }),
   clearSignInRequest: () => set({ signInPending: false }),

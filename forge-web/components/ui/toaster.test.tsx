@@ -30,6 +30,16 @@ afterEach(() => {
 })
 
 describe('Toaster', () => {
+  it("shows one action's total without counting its writes", () => {
+    act(() => {
+      root.render(<Toaster />)
+      useToasts.getState().show({ group: 'action:1', title: 'Repository request sent to co-signers', credits: 311_709_620, writes: 6 })
+    })
+    const status = host.querySelector('[role="status"]')!
+    expect(status.textContent).toContain('Repository request sent to co-signers · 0.003117 DASH')
+    expect(status.textContent).not.toMatch(/writes?\b/)
+  })
+
   it('never line-clamps error toast details', () => {
     const detail = 'Operator note: this write failed because the quorum is rotating. Retry in 30 seconds or check status.'
     act(() => {

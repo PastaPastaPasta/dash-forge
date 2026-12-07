@@ -10,17 +10,21 @@
 
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
+import { onceSigned, requestSigners } from '@/lib/org/requests'
+import { useOwnerName } from '@/components/org/owner-name'
 import { changeRoleRequest, grantRequest, revokeRequest } from '@/lib/org/actions'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { repoHref, useParam } from '@/hooks/use-query-param'
+import { ADD_SELF_PARAM, defaultAddRole } from '@/lib/org/repo-access'
 import { Fingerprint } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import type { RepoRef } from '@/lib/repo'
 import type { PrivateSession } from '@/lib/repo/private-session'
 import { ConsentMissingError, changeMemberRole, findConsent, grantMember, invalidateMembers, memberDocOf, precheckMemberChange, readMembershipsCached, repoContractIds, revokeMember } from '@/lib/repo'
-import { addMemberCost, keyedRoleChangeCost, planRotation, removalCost, removalEffect } from '@/lib/repo/private-members'
+import { addMemberCost, keyedRoleChangeCost, planRotation, removalCost, removalEffect, roleChangeCost } from '@/lib/repo/private-members'
 import { usePrivateWrite } from '@/hooks/use-private-write'
 import { ResolvedPerson } from '@/components/repo/resolved-person'
-import { ConsentCheck, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
+import { ConsentCheck, INVITE_PARAM, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
 import { MembersContentSetting, RemovalReads, useMembersKeyBlock } from '@/components/repo/audience'
 import type { Membership, Role as MemberRole } from '@/lib/rules/v2'
 import { NetworkBadge } from '@/components/ui/network-badge'
@@ -123,6 +127,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   const org = useOrgRequester(repo.ownerId)
   const orgOwned = org.record !== null && repo.visibility === 'public'
   const orgKind = useOwnerKind(repo.ownerId)
+  // The owner's row names an organization as the header does, from the same cached reads.
+  const ownerName = useOwnerName(repo.ownerId).orgName
   const isOwner = identity === repo.ownerId || orgOwned
   const blockedByGuard = !orgOwned && guard.disabledReason !== null
   const viewer = useViewerRole(repo)
@@ -157,7 +163,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   // A member added to a repo with members-only content before they have an encryption key.
   const [noKeyYet, setNoKeyYet] = useState<string | null>(null)
   const [memberId, setMemberId] = useState('')
-  const [role, setRole] = useState<MemberRole>('writer')
+  // The role picked in the add form, or null for its default (Maintain for an org member adding themselves).
+  const [pickedRole, setRole] = useState<MemberRole | null>(null)
   const [action, setAction] = useState<MemberAction | null>(null)
   // The member row whose role picker is open (`role:identity`).
   const [changing, setChanging] = useState<string | null>(null)
@@ -166,6 +173,15 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   const idError = person.error
   // Whether the typed identity accepted, read before Add prices anything (QW4-036).
   const typed = person.id
+  const role = pickedRole ?? defaultAddRole(orgOwned, typed, identity)
+  // "Ask to be a maintainer" on an empty org-owned repo: the form starts on the signed-in member themselves.
+  const addSelf = useParam(ADD_SELF_PARAM)
+  const prefilled = useRef(false)
+  useEffect(() => {
+    if (prefilled.current || addSelf === '' || identity === null || addSelf !== identity) return
+    prefilled.current = true
+    setMemberId(addSelf)
+  }, [addSelf, identity])
   const consent = useInviteAccepted(repo, isOwner && repo.visibility !== 'private' ? typed : null)
   // A key-aware change needs this tab's encryption key: offer the unlock instead of failing on it.
   const keyBlock = useMembersKeyBlock(keyed && action !== null, network)
@@ -177,12 +193,19 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   // A role change to or from Bot moves the key to members-only content: priced with it.
   const changeCost = (member: string, from: MemberRole, to: MemberRole): ReturnType<typeof keyedRoleChangeCost> =>
     keyedRoleChangeCost(keyed ? laneSession : null, identity, member, from, to, repo.forge.core, ops?.keyId ?? null)
+  // The organization signs the membership documents an owner would; it changes no keyed repo's members.
+  const orgCost = (a: MemberAction | null) =>
+    org.cost(
+      a?.kind === 'change' ? 2 : 1,
+      a === null ? previewCreate('writer') : a.kind === 'change' ? roleChangeCost(a.role, a.to) : a.kind === 'grant' ? previewCreate(memberDocOf(a.role)) : previewDelete(memberDocOf(a.role)),
+    )
   const runOrgAction = async (intent: string): Promise<void> => {
     if (!action) return
     const a = action
     await org.submit(
       (s) => (a.kind === 'change' ? changeRoleRequest(s, repo, a.member, a.role, a.to) : a.kind === 'grant' ? grantRequest(s, repo, a.member, a.role) : revokeRequest(s, repo, a.member, a.role)),
       intent,
+      orgCost(a),
     )
   }
   const runAction = async (intent: string): Promise<void> => {
@@ -254,11 +277,14 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   const section = useSettingsSection(viewerRole !== null && !maintainer && !isOwner ? 'collaborators' : 'general', (s) => s !== 'danger' || showDanger)
   const stopLine = useStoppedShareNotice(repo, section === 'storage')
   const memberManager = isOwner && repo.visibility !== 'private'
+  // A member of the owning organization asks for changes to the details (General) and the members,
+  // whose own description says so; every other pane stays a maintainer's.
+  const orgMembersPane = orgOwned && identity !== null && !maintainer && section === 'collaborators'
   return (
     <SettingsShell addr={{ owner: repo.ownerId, name: repo.name }} active={section} showDanger={showDanger}>
-      {viewer.known || viewer.failed ? (
+      {(viewer.known || viewer.failed) && !orgMembersPane ? (
         <div className="mb-6">
-          <SettingsReadOnly ownerId={repo.ownerId} role={viewerRole} />
+          <SettingsReadOnly ownerId={repo.ownerId} role={viewerRole} org={orgOwned && section === 'general'} />
         </div>
       ) : null}
 
@@ -278,7 +304,9 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
         title="Members"
         description={
           orgOwned && org.record
-            ? `Changes are requests: they take effect once ${org.record.threshold} of ${org.record.members.length} members of ${org.record.label} sign.`
+            ? org.solo
+              ? `${org.record.label} makes changes here at once and pays the fee.`
+              : `Changes are requests: they take effect once ${requestSigners(org.record)} sign.`
             : 'People who can push, review or triage here. They join only after accepting an invitation.'
         }
       >
@@ -304,7 +332,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                   <div key={rowKey} className="border-b border-anvil-100 px-4 py-2.5 last:border-b-0 dark:border-anvil-850" data-testid="member-row">
                     <div className="flex items-center gap-3">
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                        <Author identityId={m.identity} link={false} />
+                        <Author identityId={m.identity} link={false} fallbackName={m.identity === repo.ownerId ? ownerName : null} />
                         <RoleBadge role={m.role} owner={m.identity === repo.ownerId} />
                       </div>
                       {m.identity !== repo.ownerId && memberManager ? (
@@ -384,7 +412,13 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
             <RoleSummary role={role} />
             {idError ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">{idError}</p> : null}
             <ResolvedPerson person={person} />
-            {awaiting !== typed ? <ConsentCheck identity={typed} check={consent} /> : null}
+            {awaiting !== typed ? <ConsentCheck
+                identity={typed}
+                check={consent}
+                {...(typed !== null && typed === identity
+                  ? { acceptHref: `${repoHref('/repo/settings', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role, [ADD_SELF_PARAM]: typed })}#collaborators` }
+                  : {})}
+              /> : null}
             <Invitations
               repo={repo}
               members={members.data === null ? null : memberRows.map((m) => m.identity)}
@@ -405,7 +439,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
         ) : null}
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-anvil-500 dark:text-anvil-400">
           <span>
-            Removing someone takes effect immediately.
+            {orgOwned ? null : 'Removing someone takes effect immediately.'}
             {!isOwner && !orgKind.isOrg ? ' Only the owner can add or remove members.' : ''}
           </span>
           <EnforcedBy by="platform" />
@@ -425,10 +459,10 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                   : 'Remove member'
           }
           // The toast says the role granted, not the document type (QW4-033: triage was "Writer added").
-          toast={action === null || orgOwned ? undefined : namedAction(membershipTitle(action.kind, action.kind === 'change' ? action.to : action.role))}
+          toast={action === null ? undefined : orgOwned && !org.solo ? namedAction('Access change sent to co-signers') : namedAction(membershipTitle(action.kind, action.kind === 'change' ? action.to : action.role))}
           description={
             orgOwned && org.record
-              ? `${action?.kind === 'grant' ? `Gives ${shortId(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${shortId(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${shortId(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''} once ${org.record.threshold} of ${org.record.members.length} members of ${org.record.label} sign. You sign first; the organization pays the fee.`
+              ? `${action?.kind === 'grant' ? `Gives ${shortId(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${shortId(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${shortId(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''}${org.solo ? `. ${org.record.label} makes the change now and pays the fee.` : ` ${onceSigned(org.record)}`}`
               : action?.kind === 'grant'
               ? action.role === 'bot'
                 ? addBotText(shortId(action.member))
@@ -441,7 +475,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                     ? 'Removes them from this repo and changes the key to its members-only content.'
                     : 'Removes them from this repo. Their past pushes and comments stay. Anything new they try is refused.'
           }
-          cost={orgOwned ? org.cost(action?.kind === 'change' ? 2 : 1) : envFlow.cost(
+          orgCost={orgOwned ? orgCost(action).org : null}
+          cost={orgOwned ? orgCost(action).member : envFlow.cost(
             action === null
               ? previewCreate('writer')
               : action.kind === 'revoke'
@@ -455,7 +490,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                     : previewCreate(memberDocOf(action.role)),
           )}
           confirmLabel={
-            orgOwned ? 'Sign & ask co-signers' : action?.kind === 'grant' ? envFlow.confirmLabel('Sign & add', 'add') : action?.kind === 'change' ? envFlow.confirmLabel('Sign & change', 'change') : envFlow.confirmLabel('Sign & remove', 'remove')
+            orgOwned && !org.solo ? 'Sign & ask co-signers' : orgOwned ? (action?.kind === 'grant' ? 'Sign & add' : action?.kind === 'change' ? 'Sign & change' : 'Sign & remove') : action?.kind === 'grant' ? envFlow.confirmLabel('Sign & add', 'add') : action?.kind === 'change' ? envFlow.confirmLabel('Sign & change', 'change') : envFlow.confirmLabel('Sign & remove', 'remove')
           }
           blocked={orgOwned ? undefined : (envFlow.blocked ?? keyBlock)}
           request={orgOwned}

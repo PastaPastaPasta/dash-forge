@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { affordability, fundsNotice, fundsState, issueCoverage, keyOriginLabel, LOW_BALANCE_CREDITS, nextFundsChange, renewableInWallet, renewFix, renewsInWallet } from './funds'
+import { affordability, fundsNotice, fundsState, issueCoverage, keyOriginLabel, LOW_BALANCE_CREDITS, nextFundsChange, renewableInWallet, renewFix, renewsInWallet, sheetFunds } from './funds'
 import { previewCreate } from '../sdk/cost'
 import { balanceSettled, estimateMissed, reconcile, summarize, type SpendRow } from '../spend'
 
@@ -39,10 +39,11 @@ describe('affordability names the blocking budget', () => {
       ok: false,
       blocker: 'key-budget',
       shortfall: 500n,
+      need: 1000n,
     })
   })
   it('blames the balance otherwise', () => {
-    expect(affordability(1000, 400n)).toEqual({ ok: false, blocker: 'balance', shortfall: 600n })
+    expect(affordability(1000, 400n)).toEqual({ ok: false, blocker: 'balance', shortfall: 600n, need: 1000n })
   })
   it('never blocks a refund', () => {
     expect(affordability(-2000, 0n)).toEqual({ ok: true })
@@ -244,5 +245,40 @@ describe('the top-up sheet\'s coverage line (QW2-035)', () => {
     expect(issueCoverage(100_000_000n, 121_200_000, dash)).toMatch(/does not cover one\.$/)
     expect(issueCoverage(130_000_000n, 121_200_000, dash)).toMatch(/covers about one\.$/)
     expect(issueCoverage(null, 121_200_000, dash)).toBe('About 0.001212 DASH covers an issue.')
+  })
+})
+
+describe('sheetFunds: the top-up sheet recomputed once the funds change', () => {
+  // The re-walk's sheet: opened at 0.009823 DASH, short by 0.001746 (the write needs 0.011569).
+  const opened = 982_300_000n
+  const shortfall = 174_600_000n
+  const need = 1_156_900_000n
+
+  it('before a top-up or a fresh read: what it opened with, even if the session balance moved', () => {
+    expect(sheetFunds({ shortfall, need, balance: opened, toppedUp: null, fresh: null })).toEqual({ balance: opened, shortfall, after: null })
+    // A refusal measured on Platform's balance while the session's read is stale-high: still short.
+    expect(sheetFunds({ shortfall, need, balance: 5_000_000_000n, toppedUp: null, fresh: null }).after).toBeNull()
+  })
+
+  it("a top-up that covers it: covered, no shortfall, the top-up's balance while the session's read is behind", () => {
+    expect(sheetFunds({ shortfall, need, balance: opened, toppedUp: 2_173_000_000n, fresh: 'landed' })).toEqual({ balance: 2_173_000_000n, shortfall: undefined, after: 'covered' })
+  })
+
+  it('a top-up that falls short: what the write still needs', () => {
+    expect(sheetFunds({ shortfall, need, balance: 1_000_000_000n, toppedUp: null, fresh: 'landed' })).toEqual({ balance: 1_000_000_000n, shortfall: 156_900_000n, after: null })
+  })
+
+  it('the larger of the session balance and the top-up answer', () => {
+    expect(sheetFunds({ shortfall, need, balance: 3_000_000_000n, toppedUp: 2_173_000_000n, fresh: 'landed' }).balance).toBe(3_000_000_000n)
+  })
+
+  it("no known requirement (an empty balance, a refusal without figures): the new balance and a retry", () => {
+    expect(sheetFunds({ balance: 0n, toppedUp: 2_173_000_000n, fresh: 'landed' })).toEqual({ balance: 2_173_000_000n, shortfall: undefined, after: 'read' })
+    expect(sheetFunds({ balance: 0n, toppedUp: null, fresh: null })).toEqual({ balance: 0n, shortfall: undefined, after: null })
+  })
+
+  it('a fresh read alone moves the sheet on only when it knows the requirement', () => {
+    expect(sheetFunds({ balance: 0n, toppedUp: null, fresh: 'reread' })).toEqual({ balance: 0n, shortfall: undefined, after: null })
+    expect(sheetFunds({ shortfall, need, balance: 2_173_000_000n, toppedUp: null, fresh: 'reread' }).after).toBe('covered')
   })
 })

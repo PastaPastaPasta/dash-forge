@@ -16,7 +16,7 @@ It is **not protocol moderation**:
 
 For a hidden repository id, or any repository owned by a hidden identity id, the dashhq web build:
 
-- leaves it out of the landing page (featured, recent), Explore (recent, search, topics, Trending, Most starred, Most forked and Recently updated), the jump box, and the `/github.com/<owner>/<repo>` mirror lookup;
+- leaves it out of the landing page (featured, recent), Explore (recent, search, topics, Trending, Most starred, Most forked and Recently updated; the header search opens its search), and the `/github.com/<owner>/<repo>` mirror lookup;
 - shows "Not shown on this site" instead of any page of the repository. The notice gives a clone line that addresses the repository by its id (`dash://<repo id>`, with this build's network set) and says the repository still exists on Dash Platform. To know the owner, the build reads the repository like any other page (its name lookup and one request that includes its counts and ref list), then renders none of it. It does not open its code, issues or other content;
 - on a hidden identity's profile page, shows the same notice in place of its repository list and does not read or show its profile details (bio, links, bot info). Its name, follow counts and id still show.
 

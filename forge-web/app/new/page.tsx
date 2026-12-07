@@ -27,9 +27,11 @@ import { Check, Globe, GitBranch, Hammer, Loader2, Lock } from 'lucide-react'
 import Link from 'next/link'
 import { AppShell } from '@/components/app-shell'
 import { useOrgRequester } from '@/components/org/use-org-requester'
+import { onceSigned, requestSigners } from '@/lib/org/requests'
 import { useOrgRecords } from '@/hooks/use-orgs'
 import { newRepoRequest } from '@/lib/org/actions'
 import { UnlockMore } from '@/components/auth/unlock-more'
+import { EncryptionKeyPanel } from '@/components/encryption-key-panel'
 import { SignInButton } from '@/components/sign-in-button'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
@@ -52,6 +54,7 @@ import {
   suggestRepoName,
   pendingRepoCreations,
   previewRepoCreate,
+  previewSoloRepoCreate,
   createStepCount,
   type CreateRepoInput,
   type CreateRepoStep,
@@ -72,6 +75,7 @@ import { errorMessage } from '@/lib/utils'
 import { PRIVATE_BROWSER_LIMITS } from '@/lib/view/private-limits'
 import { onRadioGroupKeyDown, radioTabIndex } from '@/components/ui/radio-group'
 import { FiatNote } from '@/components/ui/fiat-note'
+import { namedAction } from '@/lib/spend-toast'
 
 const STEPS: readonly { step: CreateRepoStep; label: string; privateLabel?: string }[] = [
   { step: 'repo', label: 'The repo' },
@@ -131,6 +135,13 @@ export default function NewRepoPage(): JSX.Element {
     { enabled: ready && sdk !== null && identity !== null && forge !== null },
   )
   const firsts = creation.data ?? { first: {}, rest: {} }
+  // A 1-of-1 organization signs the repo's documents itself: read its own firsts too.
+  const soloOrg = orgRecord !== null && org.solo ? orgRecord.orgId : null
+  const orgCreation = useAsync(
+    () => repoCreationFirsts(sdk!, soloOrg!, forge!.core),
+    [ready, soloOrg ?? '', forge?.core ?? ''],
+    { enabled: ready && sdk !== null && soloOrg !== null && forge !== null },
+  )
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -186,7 +197,7 @@ export default function NewRepoPage(): JSX.Element {
         : ops.error !== null
           ? `Couldn't read your encryption key: ${ops.error}`
           : noKey
-            ? 'Add your encryption key to this browser first (Settings → Members-only and private content).'
+            ? 'Add your encryption key to this browser first (under Private, above).'
             : ops.data == null
               ? 'Checking your encryption key…'
               : null
@@ -232,6 +243,13 @@ export default function NewRepoPage(): JSX.Element {
     }
     prevBranchError.current = branchError
   }, [branchError])
+  // Members-only content is an advanced option, collapsed, unless it holds up the create.
+  const membersDetailsRef = useRef<HTMLDetailsElement>(null)
+  const membersPending = withMembers && !ops.settled
+  const membersNeedAttention = !membersPending && withMembers && (needsUnlock || ops.error !== null)
+  useEffect(() => {
+    if (membersNeedAttention && membersDetailsRef.current) membersDetailsRef.current.open = true
+  }, [membersNeedAttention])
   // An unfinished creation of this name resumes with the values it started with.
   const resuming = useMemo(() => {
     if (forOrg || nameError !== null || repoName === null) return null
@@ -255,10 +273,12 @@ export default function NewRepoPage(): JSX.Element {
   const costOf = (i: CreateRepoInput) =>
     createStepCount(i) === 4 ? sumPreviews([previewRepoCreate(i, firsts), previewCredits(MEMBERS_ONLY_CREDITS)]) : previewRepoCreate(i, firsts)
   const cost = costOf(name.trim() && nameError === null && branchError === null ? input() : { name: 'x', ...(withMembers ? { membersOnly: true } : {}) })
+  // What a 1-of-1 organization's create actually charges: the member's consent; the rest the organization pays.
+  const soloCost = soloOrg === null ? null : previewSoloRepoCreate(confirm ?? { name: repoName ?? 'x' }, orgCreation.data ?? { first: {}, rest: { contract: false } }, firsts)
 
   const create = async (i: CreateRepoInput, intent?: string): Promise<void> => {
     if (orgRecord !== null && forge) {
-      await org.submit((s) => newRepoRequest(s, forge, orgRecord.orgId, orgRecord.label, i, org.solo ? signer?.identityId : undefined), intent)
+      await org.submit((s) => newRepoRequest(s, forge, orgRecord.orgId, orgRecord.label, i, org.solo ? signer?.identityId : undefined), intent, soloCost ?? undefined)
       return
     }
     if (!signer || !forge) throw new Error('sign in first')
@@ -345,9 +365,6 @@ export default function NewRepoPage(): JSX.Element {
                 <label key={r.orgId} className={'flex items-center gap-2 rounded-md border px-3 py-2 text-dense ' + (effectiveOwner === r.orgId ? 'border-forge-500 bg-forge-500/10' : 'border-anvil-200 dark:border-anvil-750')}>
                   <input type="radio" name="repo-owner" checked={effectiveOwner === r.orgId} onChange={() => setOwner(r.orgId)} />
                   {r.label}
-                  <span className="text-[12px] text-anvil-500 dark:text-anvil-400">
-                    {r.threshold} of {r.members.length}
-                  </span>
                 </label>
               ))}
             </div>
@@ -377,7 +394,7 @@ export default function NewRepoPage(): JSX.Element {
 
         <div className="space-y-4">
           <Field label="Repository name" htmlFor="repo-name" hint="Lowercase letters, digits, . _ - (permanent).">
-            <Input id="repo-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="forge-core" className="font-mono" spellCheck={false} autoFocus />
+            <Input id="repo-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="my-project" className="font-mono" spellCheck={false} autoFocus />
           </Field>
           {nameError ? (
             <p className="-mt-2 text-[12px] text-danger-700 dark:text-danger-400">{nameError}</p>
@@ -425,47 +442,55 @@ export default function NewRepoPage(): JSX.Element {
           </fieldset>
           )}
           {!isPrivate && !forOrg ? (
-            <div className="flex items-start gap-2.5 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="members-only-create">
-              <input
-                id="repo-members-only"
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700"
-                checked={withMembers}
-                disabled={keyMissing}
-                onChange={(e) => setMembersOnly(e.target.checked)}
-                aria-describedby="repo-members-only-hint"
-                data-testid="repo-members-only"
-              />
-              <div className="min-w-0">
-                <label htmlFor="repo-members-only" className="text-dense font-medium">
-                  Turn on members-only content now <span className="font-normal text-anvil-500 dark:text-anvil-400">(about {aboutDash(MEMBERS_ONLY_CREDITS)}<FiatNote dash={creditsToDash(MEMBERS_ONLY_CREDITS)} variant="bare" prefix=", " />)</span>
-                </label>
-                <p id="repo-members-only-hint" className="text-[12px] text-anvil-500 dark:text-anvil-400">
-                  {keyMissing ? (
-                    <>
-                      Needs your encryption key in this browser.{' '}
-                      <Link href={PRIVATE_REPOS_SETTINGS} className="hit-area font-medium text-forge-700 underline dark:text-forge-400">
-                        {SET_UP_KEY}
-                      </Link>
-                      , or turn on later.
-                    </>
-                  ) : withMembers ? (
-                    'Members can post comments, reviews and issues only members can read. Everyone can still see that something was posted, by whom and when.'
-                  ) : (
-                    'Off: can be turned on later in Settings.'
-                  )}
-                </p>
-                {withMembers && needsUnlock ? (
-                  <div className="mt-2">
-                    <UnlockMore title="Unlock to turn on members-only content" testId="new-members-unlock" />
-                  </div>
-                ) : withMembers && ops.error !== null ? (
-                  <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400" data-testid="members-key-error">
-                    Couldn&apos;t read your encryption key: {ops.error}
+            <details ref={membersDetailsRef} data-testid="new-members-details" className="rounded-md border border-anvil-200 px-3 py-2 dark:border-anvil-750">
+              <summary className="cursor-pointer text-dense font-medium text-anvil-700 coarse:flex coarse:min-h-11 coarse:items-center dark:text-anvil-200">
+                Members-only content{' '}
+                <span className={'ml-1 font-normal text-anvil-500 dark:text-anvil-400' + (membersPending ? ' invisible' : '')} aria-hidden={membersPending || undefined}>
+                  ({withMembers ? 'on' : keyMissing ? 'off: needs your encryption key' : 'off'})
+                </span>
+              </summary>
+              <div className="mt-3 flex items-start gap-2.5 pb-1" data-testid="members-only-create">
+                <input
+                  id="repo-members-only"
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700"
+                  checked={withMembers}
+                  disabled={keyMissing}
+                  onChange={(e) => setMembersOnly(e.target.checked)}
+                  aria-describedby="repo-members-only-hint"
+                  data-testid="repo-members-only"
+                />
+                <div className="min-w-0">
+                  <label htmlFor="repo-members-only" className="text-dense font-medium">
+                    Turn on members-only content now <span className="font-normal text-anvil-500 dark:text-anvil-400">(about {aboutDash(MEMBERS_ONLY_CREDITS)}<FiatNote dash={creditsToDash(MEMBERS_ONLY_CREDITS)} variant="bare" prefix=", " />)</span>
+                  </label>
+                  <p id="repo-members-only-hint" className="text-[12px] text-anvil-500 dark:text-anvil-400">
+                    {keyMissing ? (
+                      <>
+                        Needs your encryption key in this browser.{' '}
+                        <Link href={PRIVATE_REPOS_SETTINGS} className="hit-area font-medium text-forge-700 underline dark:text-forge-400">
+                          {SET_UP_KEY}
+                        </Link>
+                        , or turn on later.
+                      </>
+                    ) : withMembers ? (
+                      'Members can post comments, reviews and issues only members can read. Everyone can still see that something was posted, by whom and when.'
+                    ) : (
+                      'Off: can be turned on later in Settings.'
+                    )}
                   </p>
-                ) : null}
+                  {withMembers && needsUnlock ? (
+                    <div className="mt-2">
+                      <UnlockMore title="Unlock to turn on members-only content" testId="new-members-unlock" />
+                    </div>
+                  ) : withMembers && ops.error !== null ? (
+                    <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400" data-testid="members-key-error">
+                      Couldn&apos;t read your encryption key: {ops.error}
+                    </p>
+                  ) : null}
+                </div>
               </div>
-            </div>
+            </details>
           ) : null}
           {isPrivate ? (
             <div className="space-y-2 rounded-md border border-anvil-200 p-3 text-[12px] text-anvil-600 dark:border-anvil-750 dark:text-anvil-300" data-testid="private-facts">
@@ -491,15 +516,7 @@ export default function NewRepoPage(): JSX.Element {
                   Couldn&apos;t read your encryption key: {ops.error}
                 </p>
               ) : null}
-              {noKey ? (
-                <p className="text-caution-700 dark:text-caution-400" data-testid="private-no-key">
-                  Private repositories need an encryption key in this browser. Add it in{' '}
-                  <Link href="/settings/" className="text-forge-700 underline dark:text-forge-400">
-                    Settings → Members-only and private content
-                  </Link>
-                  .
-                </p>
-              ) : null}
+              {noKey ? <EncryptionKeyPanel inline={{ title: 'Unlock to create a private repo', testId: 'private-no-key', unlockTestId: 'new-private-unlock' }} /> : null}
             </div>
           ) : null}
 
@@ -561,7 +578,7 @@ export default function NewRepoPage(): JSX.Element {
             <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="new-org-note">
               {org.solo
                 ? `${orgRecord.label} creates it now and pays the fee. You also get Maintain access, so you push with your own identity.`
-                : `This creates a request. The repository is created once ${orgRecord.threshold} of ${orgRecord.members.length} members of ${orgRecord.label} sign; the organization pays the fee.`}
+                : `This creates a request. The repository is created once ${requestSigners(orgRecord)} sign; the organization pays the fee.`}
             </p>
           ) : (
           <div className="space-y-1.5">
@@ -640,15 +657,19 @@ export default function NewRepoPage(): JSX.Element {
           orgRecord
             ? org.solo
               ? `${orgRecord.label} will own it and be its maintainer, and you get Maintain access (your consent comes first). ${confirm ? protectionNote(confirm) : ''}The name is permanent.`
-              : `${orgRecord.label} will own it and be its maintainer. ${confirm ? protectionNote(confirm) : ''}You sign first; it is created once ${orgRecord.threshold} of ${orgRecord.members.length} members sign. The name is permanent.`
+              : `${orgRecord.label} will own it and be its maintainer. ${confirm ? protectionNote(confirm) : ''}It is created ${onceSigned(orgRecord)} The name is permanent.`
             : confirm?.visibility === 'private'
             ? `You'll be its maintainer. ${protectionNote(confirm)}${PRIVATE_FACTS.map((f) => f.charAt(0).toUpperCase() + f.slice(1)).join('. ')}. The name is permanent. It can be made public later, but never private again. Repos can be archived but not deleted.`
             : `You'll be its maintainer. ${confirm ? protectionNote(confirm) : ''}${confirm?.membersOnly === true ? 'Members-only content will be on: members can post things only members can read. ' : ''}The name is permanent, and repos can be archived but not deleted.`
         }
-        cost={forOrg ? org.cost(org.solo ? 4 : 3) : confirm ? costOf(confirm) : cost}
+        cost={forOrg ? (soloCost ? soloCost.member : org.cost(3, cost).member) : confirm ? costOf(confirm) : cost}
+        {...(soloCost ? { orgCost: soloCost.org } : {})}
         confirmLabel={forOrg ? (org.solo ? 'Sign & create' : 'Sign & ask co-signers') : 'Sign & create'}
-        {...(forOrg ? {} : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
+        {...(forOrg
+          ? { toast: org.solo ? { ...namedAction('Repository created'), running: 'Creating the repository…' } : namedAction('Repository request sent to co-signers') }
+          : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
         request={forOrg && !org.solo}
+        orgPays={forOrg}
         onConfirm={(intent) => (confirm ? create(confirm, intent) : Promise.resolve())}
       />
       {org.dialog}

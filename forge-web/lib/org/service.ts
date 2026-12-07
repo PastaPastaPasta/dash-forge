@@ -352,6 +352,8 @@ export interface RequestView {
   readonly collected: number
   readonly needed: number
   readonly proposer: string
+  /** One of the viewer's own member keys asked for it ("Asked by you"). */
+  readonly viewerAsked: boolean
   readonly signers: readonly string[]
   readonly decliners: readonly string[]
   readonly viewerSigned: boolean
@@ -391,6 +393,11 @@ export function memberName(given: string | undefined, dpns: string | undefined, 
 /** A key ceremony name as shown in a member list: an identity id given as a name shortened. */
 export function givenName(name: string): string {
   return isIdentityId(name) ? shortIdentity(name) : name
+}
+
+/** The identities whose DPNS names name members: each binding's, and each identity id dg gave as a name (a key with no binding still finds its name). */
+export function namedIdentities(members: readonly Pick<MemberRow, 'ownerId'>[], names: readonly string[]): string[] {
+  return [...new Set([...members.map((m) => m.ownerId), ...names.filter(isIdentityId)])]
 }
 
 function nameOf(roster: Roster, members: readonly MemberRow[], authPub: string): string {
@@ -531,7 +538,7 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     const problems = d === null ? ['its transition cannot be read'] : [...(reviews.get(p.id) ?? []), ...(reused ? ['it uses the same nonce as another part of this request'] : [])]
     facts.set(p.id, { reviewProblems: problems, nonceProblem: d && current !== undefined && !spent ? nonceProblem(d, current) : null, nonceUnread, nonce: d?.nonce ?? null, contractId: d?.contractId ?? null, spent: spent || takenByOther, onChain, gone, superseded })
   }
-  await resolveMemberNames(sdk, members, opts.network)
+  await resolveMemberNames(sdk, namedIdentities(members, roster.names), opts.network)
   const enriched: OrgRecord = {
     ...record,
     authPub: viewerKey ?? record.authPub,
@@ -541,6 +548,9 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
     members: roster.members.map((a, i) => ({ index: i + 1, name: nameOf(roster, members, a), authPub: a })),
   }
   const memberSet = new Set(roster.members)
+  const viewerKeys = new Set([enriched.authPub, record.authPub, ...(record.boundKeys ?? [])])
+  const askedByViewer = (from: string): boolean =>
+    viewerKeys.has(from) || (record.identityId !== undefined && members.some((m) => m.ownerId === record.identityId && hex(m.authPub) === from))
   const names = new Map<string, string>()
   const repoNames = new Map<string, string | null>()
   const views: RequestView[] = []
@@ -583,6 +593,7 @@ export async function loadOrg(sdk: EvoSDK, record: OrgRecord, opts: LoadOptions)
       collected,
       needed: roster.threshold,
       proposer: nameOf(roster, members, r.from),
+      viewerAsked: askedByViewer(r.from),
       signers: [...signerKeys].map((k) => nameOf(roster, members, k)),
       decliners: [...declinerKeys].map((k) => nameOf(roster, members, k)),
       viewerSigned,
@@ -599,13 +610,13 @@ async function orgLabel(sdk: EvoSDK, record: OrgRecord, roster: Roster, network:
   return (await resolveDpnsName(sdk, record.orgId, network).catch(() => null)) || roster.label || short
 }
 
-async function resolveMemberNames(sdk: EvoSDK, members: readonly MemberRow[], network: Network): Promise<void> {
+async function resolveMemberNames(sdk: EvoSDK, ids: readonly string[], network: Network): Promise<void> {
   await Promise.all(
-    members
-      .filter((m) => !memberNames.has(m.ownerId))
-      .map(async (m) => {
-        const name = await resolveDpnsName(sdk, m.ownerId, network).catch(() => null)
-        if (name) memberNames.set(m.ownerId, name)
+    ids
+      .filter((id) => !memberNames.has(id))
+      .map(async (id) => {
+        const name = await resolveDpnsName(sdk, id, network).catch(() => null)
+        if (name) memberNames.set(id, name)
       }),
   )
 }

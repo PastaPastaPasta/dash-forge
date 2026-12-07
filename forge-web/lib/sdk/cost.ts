@@ -65,6 +65,11 @@
  *
  * The post-write actual (the balance change) is recorded next to each estimate in the spend
  * ledger, so drift shows up there (`ux-dx-spec.md` §4 rule 2).
+ *
+ * What a preview shows is not that bound: {@link CostPreview.expected} prices the same model with
+ * every first-write fact not read yet taken as steady (except {@link LIKELY_FIRST}), which is what
+ * the write is usually charged. The bound (`credits`) and what Platform must have available
+ * (`admit`) are unchanged: every check, cap and ledger entry reads those.
  */
 
 import { isRoleGated } from '../rules/roles'
@@ -245,6 +250,23 @@ export const CONTRACT_FIRST_CREDITS = 12_000_000
  */
 export function firstWriteRead(first: FirstWrite): boolean {
   return (Object.keys(STEADY) as (keyof FirstWrite)[]).every((k) => first[k] !== undefined)
+}
+
+/**
+ * The first-write facts a write usually has when they were not read, for the shown estimate: a new
+ * PR comes from a branch with no PR yet, and most reviews are a PR's first. Every other fact not
+ * read is shown as steady.
+ */
+export const LIKELY_FIRST: Readonly<Record<string, FirstWrite>> = {
+  patch: { sourceRef: true },
+  review: { target: true },
+}
+
+/** `first` with each fact not read taken as the usual one ({@link LIKELY_FIRST}, else steady). */
+export function likelyFirst(documentType: string, first: FirstWrite = {}): FirstWrite {
+  const out: Record<string, boolean | undefined> = { ...STEADY, ...LIKELY_FIRST[documentType] }
+  for (const [k, v] of Object.entries(first)) if (v !== undefined) out[k] = v
+  return out as FirstWrite
 }
 
 /** Nothing is a first write: every subtree exists. */
@@ -454,13 +476,23 @@ export function dashRange({ min, max }: { readonly min: number; readonly max: nu
 
 /** A pre-sign cost preview for the confirm UI. */
 export interface CostPreview {
-  /** Charge upper bound, or negative approximate refund for a delete soon after creation. */
+  /**
+   * Charge upper bound, or negative approximate refund for a delete soon after creation. Checks,
+   * caps and the spend ledger read this (and {@link admit}); the preview shows {@link expected}.
+   */
   readonly credits: number
+  /**
+   * What the write is expected to charge, when it is below `credits` (first-write facts not read
+   * yet, writes the bound reserves that will not happen, a measured typical charge under a
+   * headroomed bound): display only. Absent: `credits`.
+   */
+  readonly expected?: number
   /**
    * The low end, when the charge is known to range far below `credits` (an edit pays only for
    * the text it adds): the preview then shows `min–max`, as Settings → Spend does (QW3-037).
    */
   readonly minCredits?: number
+  /** The shown charge ({@link shownCredits}) in DASH. */
   readonly dash: number
   /** What Platform needs available to accept it (see {@link Admission}). */
   readonly admit: Admission
@@ -471,13 +503,41 @@ export function creditsToDash(credits: number): number {
   return credits / CREDITS_PER_DASH
 }
 
+/** What a preview shows as the charge: its {@link CostPreview.expected} estimate, else its bound. */
+export function shownCredits(preview: Pick<CostPreview, 'credits' | 'expected'>): number {
+  return preview.expected ?? preview.credits
+}
+
 /**
  * A preview for a plain credit amount. `admit` defaults to the amount itself (a master-key
- * update, say, where no key budget is involved).
+ * update, say, where no key budget is involved). `expected`: the charge shown, when below it.
  */
-export function previewCredits(credits: number, admit?: Admission): CostPreview {
+export function previewCredits(credits: number, admit?: Admission, expected?: number): CostPreview {
   const need = Math.max(0, credits)
-  return { credits, dash: creditsToDash(credits), admit: admit ?? { budget: need, balance: need } }
+  // A charge shows its expected part; a refund, or a sum whose expected part would flip it to a
+  // refund, shows its bound.
+  const shown = expected !== undefined && expected >= 0 && expected < credits ? expected : credits
+  return { credits, ...(shown !== credits ? { expected: shown } : {}), dash: creditsToDash(shown), admit: admit ?? { budget: need, balance: need } }
+}
+
+/**
+ * Several writes' plain sum: their bounds added, admitted as that sum (as {@link previewCredits}
+ * admits a plain amount), showing their expected charges added.
+ */
+export function addCosts(...parts: readonly CostPreview[]): CostPreview {
+  return previewCredits(
+    parts.reduce((n, p) => n + p.credits, 0),
+    undefined,
+    parts.reduce((n, p) => n + shownCredits(p), 0),
+  )
+}
+
+/**
+ * `bound`'s bound and admission, showing `shown`'s charge: for a flow whose bound reserves a write
+ * that is known not to happen (a merge that packs nothing writes no pack manifest).
+ */
+export function showing(bound: CostPreview, shown: CostPreview): CostPreview {
+  return previewCredits(bound.credits, bound.admit, shownCredits(shown))
 }
 
 /** UTF-8 bytes of every string in `data` (the text a document stores beyond its fixed shape). */
@@ -539,7 +599,8 @@ export function previewCreate(
   first: FirstWrite = {},
 ): CostPreview {
   const credits = estimateCreateCredits(documentType, data, first)
-  return previewCredits(credits, admissionFor(documentType, textBytes(data), credits))
+  const expected = estimateCreateCredits(documentType, data, likelyFirst(documentType, first))
+  return previewCredits(credits, admissionFor(documentType, textBytes(data), credits), expected)
 }
 
 /**
@@ -555,10 +616,11 @@ export const ADDRESSEE_CREDITS = 16_000_000
 /** `preview` of an event that also names an addressee in `refId` ({@link ADDRESSEE_CREDITS}). */
 export function withAddressee(preview: CostPreview): CostPreview {
   const extra = Math.ceil(ADDRESSEE_CREDITS * HEADROOM)
-  return previewCredits(preview.credits + extra, {
-    budget: preview.admit.budget + extra,
-    balance: preview.admit.balance + extra,
-  })
+  return previewCredits(
+    preview.credits + extra,
+    { budget: preview.admit.budget + extra, balance: preview.admit.balance + extra },
+    shownCredits(preview) + extra,
+  )
 }
 
 /** Estimated credits for a document that also stores `byteLen` bytes of byte-array fields. */
@@ -686,6 +748,7 @@ export function previewDelete(documentType: string): CostPreview {
  */
 export function sumPreviews(parts: readonly CostPreview[]): CostPreview {
   let credits = 0
+  let shown = 0
   let spent = 0
   let budget = 0
   let balance = 0
@@ -693,7 +756,8 @@ export function sumPreviews(parts: readonly CostPreview[]): CostPreview {
     budget = Math.max(budget, spent + p.admit.budget)
     balance = Math.max(balance, spent + p.admit.balance)
     credits += p.credits
+    shown += shownCredits(p)
     spent += Math.max(0, p.credits)
   }
-  return previewCredits(credits, { budget, balance })
+  return previewCredits(credits, { budget, balance }, shown)
 }

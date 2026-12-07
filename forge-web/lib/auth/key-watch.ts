@@ -18,10 +18,16 @@ export interface WatchedKey {
   readonly disabled: boolean
   /**
    * This device was told to expect it: the user copied a `dg auth login` command here lately
-   * ({@link expectCliKey}), it is the only new key, and it has a sign-in key's shape
-   * ({@link isForgeSignInKey}). The alert then reads as "your dg sign-in?", not as an alarm.
+   * ({@link expectCliKey}), and it is the one new key with a sign-in key's shape
+   * ({@link isForgeSignInKey}). The alert then reads as "your dg sign-in?", not as an alarm; any
+   * other new key stays an alarm beside it.
    */
   readonly expected?: boolean
+  /**
+   * It has the settings-sync key's shape ({@link isForgeSyncKey}). Shape only, so it never calms
+   * the alert: the alarm says how to prove it (add the sync key here with the recovery phrase).
+   */
+  readonly sync?: boolean
 }
 
 /** What {@link isForgeSignInKey} reads of a chain key. */
@@ -51,6 +57,23 @@ export function isForgeSignInKey(k: SignInKeyShape, forgeGroup: string | undefin
   if (k.expiresAt === undefined || Number(k.expiresAt) <= now || Number(k.expiresAt) > now + SIGN_IN_MAX_LIFETIME_MS) return false
   const b = k.contractBounds?.toJSON()
   return b?.$type === 'contractGroup' && b.id === forgeGroup
+}
+
+/** What {@link isForgeSyncKey} reads of a chain key. */
+export interface SyncKeyShape {
+  readonly purposeNumber: number
+  readonly contractBounds?: { toJSON(): { $type: string; id: string } }
+}
+
+/** Whether a chain key has the shape of a settings-sync key (`dg storage sync move-key`): ENCRYPTION, bound to forge-user alone. */
+export function isForgeSyncKey(k: SyncKeyShape, userContract: string | undefined): boolean {
+  if (userContract === undefined || k.purposeNumber !== 1) return false
+  try {
+    const b = k.contractBounds?.toJSON()
+    return b?.$type === 'singleContract' && b.id === userContract
+  } catch {
+    return false
+  }
 }
 
 /** How long a copied `dg auth login` command makes this device expect a new key. */
@@ -104,18 +127,19 @@ export function clearCliKeyExpected(network: Network): void {
 /**
  * Mark the one expected key (see {@link WatchedKey.expected}). It needs a `dg auth login` copied
  * here in the last 6 hours, by this identity (or while no one was signed in), and exactly one new
- * key, of a sign-in key's shape. The first key matched is bound to the mark: later, only that key
- * can be the expected one. Two or more new keys are never marked.
+ * key of a sign-in key's shape. The first key matched is bound to the mark: later, only that key
+ * can be the expected one. Other new keys are returned unmarked (the alarm names them); two new
+ * sign-in-shaped keys with no bound mark are both left unmarked.
  */
 export function markExpected(network: Network, identityId: string, added: readonly WatchedKey[], shapes: ReadonlyMap<number, boolean>, now = Date.now()): WatchedKey[] {
   const mark = readMark(network)
-  const one = added.length === 1 ? added[0]! : null
-  if (mark === null || one === null || shapes.get(one.keyId) !== true) return [...added]
-  if (mark.at > now || now - mark.at >= EXPECT_CLI_KEY_MS) return [...added]
+  if (mark === null || mark.at > now || now - mark.at >= EXPECT_CLI_KEY_MS) return [...added]
   if (mark.identityId !== null && mark.identityId !== identityId) return [...added]
-  if (mark.keyId !== undefined && mark.keyId !== one.keyId) return [...added]
+  const shaped = added.filter((k) => shapes.get(k.keyId) === true)
+  const one = mark.keyId !== undefined ? shaped.find((k) => k.keyId === mark.keyId) : shaped.length === 1 ? shaped[0] : undefined
+  if (one === undefined) return [...added]
   if (mark.keyId === undefined) writeMark(network, { ...mark, identityId, keyId: one.keyId })
-  return [{ ...one, expected: true }]
+  return added.map((k) => (k === one ? { ...k, expected: true } : k))
 }
 
 /** The ids the device knew when it last looked. */

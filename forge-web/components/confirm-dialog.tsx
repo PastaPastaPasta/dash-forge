@@ -35,13 +35,22 @@ import { Button } from '@/components/ui/button'
 import { affordability } from '@/lib/view/funds'
 import { creditsAsDash } from '@/lib/view/format'
 import { spendAction, type SpendActionLabels } from '@/lib/spend-toast'
-import { creditsToDash } from '@/lib/sdk/cost'
+import { creditsToDash, shownCredits } from '@/lib/sdk/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { WriteProgressSteps } from '@/components/write-progress'
 
 /** How long after an unconfirmed write the dialog checks again by itself, and how often. */
 export const RECHECK_MS = 15_000
 export const RECHECKS = 3
+
+/** Under an organization write's cost: the member pays for its part, the organization for the change. */
+const ORG_PAYS = 'The organization pays for the change.'
+const orgPaysAbout = (cost: Cost): JSX.Element => (
+  <>
+    The organization pays ~{creditsAsDash(shownCredits(cost))} DASH
+    <FiatNote dash={creditsToDash(shownCredits(cost))} /> for the change.
+  </>
+)
 
 /** The action as the user confirmed it: what the dialog showed and the write it runs. */
 interface Confirmed {
@@ -79,8 +88,12 @@ export interface ConfirmDialogProps {
    * an action of one write ends under that write's own title.
    */
   toast?: SpendActionLabels
-  /** An organization request: the member pays only for posting it; the organization pays for its writes when it finishes. */
+  /** An organization request: the member pays only for its part; the organization pays for the change. */
   request?: boolean
+  /** The organization pays for the change, so the cost shown is only the member's part. Defaults to `request`. */
+  orgPays?: boolean
+  /** What the organization pays, when known: named in the note under the member's part, or shown alone when the member pays nothing. */
+  orgCost?: Cost | null
 }
 
 export function ConfirmDialog({
@@ -98,6 +111,8 @@ export function ConfirmDialog({
   successNote,
   toast,
   request = false,
+  orgPays = request,
+  orgCost,
 }: ConfirmDialogProps): JSX.Element {
   const { identity, balance, keyLimits } = useAuth()
   const openTopUp = useUiStore((s) => s.openTopUp)
@@ -134,7 +149,7 @@ export function ConfirmDialog({
     if (pending || costPending || isBlocked) return
     // A check of a write already sent: its spend was admitted when it was sent.
     if (unconfirmed === null && !check.ok) {
-      openTopUp({ blocker: check.blocker, shortfall: check.shortfall })
+      openTopUp({ blocker: check.blocker, shortfall: check.shortfall, need: check.need })
       return
     }
     setPending(true)
@@ -206,11 +221,20 @@ export function ConfirmDialog({
           {children}
         </fieldset>
         {costPending ? null : cost ? (
-          <CostPreview cost={cost} refund={isRefund} />
+          orgPays && orgCost && cost.credits <= 0 ? (
+            orgCost.credits < 0 ? (
+              <p className="text-dense text-anvil-500 dark:text-anvil-400">You pay nothing; the organization may get a small refund.</p>
+            ) : (
+              <CostPreview cost={orgCost} label="The organization pays" note="You pay nothing." />
+            )
+          ) : orgPays ? (
+            <CostPreview cost={cost} label="You pay" note={orgCost ? orgPaysAbout(orgCost) : ORG_PAYS} />
+          ) : (
+            <CostPreview cost={cost} refund={isRefund} />
+          )
         ) : request ? null : (
           <p className="text-dense text-anvil-500 dark:text-anvil-400">This action is free: no credits are spent.</p>
         )}
-        {request ? <p className="text-dense text-anvil-500 dark:text-anvil-400">The organization pays for its own writes when the last co-signer finishes it.</p> : null}
 
         <div role="status" aria-live="polite" className="empty:absolute">
           {pending && !request ? <WriteProgressSteps /> : null}
@@ -233,7 +257,7 @@ export function ConfirmDialog({
         {!check.ok && unconfirmed === null && !done ? (
           <div className="rounded-md border border-caution/40 bg-caution/5 px-3 py-2 text-dense text-caution-700 dark:text-caution-400">
             {check.blocker === 'key-budget'
-              ? <>This browser&apos;s key has {creditsAsDash(Number(keyLimits?.remaining ?? 0n))} DASH<FiatNote dash={creditsToDash(Number(keyLimits?.remaining ?? 0n))} /> of budget left; Platform needs {creditsAsDash(cost?.admit.budget ?? 0)} DASH<FiatNote dash={creditsToDash(cost?.admit.budget ?? 0)} /> available to accept this write (it then charges about {creditsAsDash(cost?.credits ?? 0)}<FiatNote dash={creditsToDash(cost?.credits ?? 0)} />). Top up or renew the key to continue.</>
+              ? <>This browser&apos;s key has {creditsAsDash(Number(keyLimits?.remaining ?? 0n))} DASH<FiatNote dash={creditsToDash(Number(keyLimits?.remaining ?? 0n))} /> of budget left; Platform needs {creditsAsDash(cost?.admit.budget ?? 0)} DASH<FiatNote dash={creditsToDash(cost?.admit.budget ?? 0)} /> available to accept this write (it then charges about {creditsAsDash(cost ? shownCredits(cost) : 0)}<FiatNote dash={creditsToDash(cost ? shownCredits(cost) : 0)} />). Top up or renew the key to continue.</>
               : <>Not enough credits: Platform needs {creditsAsDash(cost?.admit.balance ?? 0)} DASH<FiatNote dash={creditsToDash(cost?.admit.balance ?? 0)} /> available to accept this write, {creditsAsDash(Number(check.shortfall))} DASH<FiatNote dash={creditsToDash(Number(check.shortfall))} /> more than your balance.</>}
           </div>
         ) : null}

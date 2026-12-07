@@ -84,12 +84,14 @@ export function useWriteGuard(): WriteGuard {
         return false
       }
       if (funds?.level === 'empty') {
-        openTopUp({ blocker: funds.reason ?? 'balance' })
+        // An empty balance names what this write needs, so the sheet can tell once a top-up covers it.
+        const short = (funds.reason ?? 'balance') === 'balance' ? affordability(need, BigInt(balance ?? '0')) : null
+        openTopUp(short !== null && !short.ok ? { blocker: 'balance', shortfall: short.shortfall, need: short.need } : { blocker: funds.reason ?? 'balance' })
         return false
       }
       const a = affordability(need, BigInt(balance ?? '0'), keyLimits)
       if (!a.ok) {
-        openTopUp({ blocker: a.blocker, shortfall: a.shortfall })
+        openTopUp({ blocker: a.blocker, shortfall: a.shortfall, need: a.need })
         return false
       }
       return true

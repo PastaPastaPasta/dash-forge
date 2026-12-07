@@ -199,6 +199,8 @@ describe('readRefs keyset scan', () => {
     const refEq = (q: QueryLike) => q.where?.find((w) => w[0] === 'refNameHash' && w[1] === '==')
     const eqReads = seen.filter((q) => refEq(q) !== undefined && q.documentTypeName === DOC.refUpdate)
     expect(eqReads.map((q) => base64ToHex(refEq(q)?.[2] as string))).toContain(refHashHex(7))
+    // It reads on from the keyset page that ref filled (the same index): that page is not read twice.
+    expect(eqReads.every((q) => q.startAfter !== undefined)).toBe(true)
   })
 
   it('falls back to the reflog read alone when a prevOid has no parent', async () => {
