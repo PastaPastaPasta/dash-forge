@@ -2,9 +2,13 @@
 //! on mainnet asked first, as dg's other writes that spend real DASH are.
 //!
 //! A member's own `forge-org` messages are paid by the member's signed-in identity; the
-//! organization pays for its own writes when a request lands. Figures are the testnet charges in
-//! `forge-contracts/evidence/testnet/forge-org-2026-11-28.md` and `org-grow-dg-2026-11-30.md`,
-//! the same per-message figures as `forge-web/lib/org/cost.ts`, with its headroom.
+//! organization pays for its own writes when a request lands. A member's messages are shown at
+//! the charge they are expected to make, the same per-message figures as
+//! `forge-web/lib/org/cost.ts` (both checked against `forge-contracts/fixtures/org/cost-v1.json`);
+//! the organization's own writes are priced by document type from
+//! `forge-contracts/evidence/testnet/org-fees-2026-12-07.md`; the creation and key change
+//! figures are the testnet charges in `forge-org-2026-11-28.md` and `org-grow-dg-2026-11-30.md`
+//! (the member's part with the web's headroom).
 
 use forge_core::network::Network;
 use forge_core::org::request::Request;
@@ -14,12 +18,16 @@ use forge_core::org::Org;
 use crate::context::Ctx;
 use crate::fmt::{cost_line, Price};
 
-/// A proposal message (one part of a request).
-const PROPOSAL: u64 = 70_000_000;
-/// A signature (approve), a decline, or a broadcast record.
-const MESSAGE: u64 = 45_000_000;
-/// A member's first forge-org write for an organization: its `orgMember` and `orgShare`.
-const FIRST_WRITE: u64 = 64_000_000 + 61_000_000;
+/// What each `orgMessage` is shown to charge, from 250 of them on testnet (2026-12-05/06, Platform
+/// Explorer fees): a proposal (one part of a request) 56.2M-66.4M; a signature or a decline
+/// 43.2M-47.0M; a broadcast (send) record 39.4M-42.9M. As `forge-web/lib/org/cost.ts`'s
+/// `*_EXPECTED`.
+const PROPOSAL: u64 = 66_000_000;
+const APPROVE: u64 = 47_000_000;
+const BROADCAST: u64 = 43_000_000;
+/// A member's first forge-org write for an organization: its `orgMember` and `orgShare`, at the
+/// web's headroomed figure (64M and 61M measured).
+const FIRST_WRITE: u64 = with_headroom(64_000_000 + 61_000_000);
 /// The creator's messages for a 1-of-1 organization (`orgMember`, change, hello, config, the
 /// ceremony's steps, `orgShare`): 12 writes, 0.0053 DASH measured, with a margin, and a new
 /// synced member phrase (one forge-user write).
@@ -34,10 +42,19 @@ const CHANGE_MESSAGES: u64 = 1_200_000_000;
 const CHANGE_MEASURED_MEMBERS: usize = 3;
 /// The organization's key change: identity update (0.0007 DASH), roster (0.0004), profile.
 const KEY_CHANGE: u64 = 112_000_000;
-/// One of the organization's own document creates: a repository 0.0008 DASH at most measured.
-const ORG_CREATE: u64 = 80_000_000;
-/// One of its replaces or deletes: a roster or profile replace 0.00006 DASH at most.
-const ORG_OTHER: u64 = 6_000_000;
+/// The organization's own document writes, by what they are, as testnet charged an organization
+/// that already has a repository (`org-fees-2026-12-07.md`): a `repo` 62.0M-62.2M, its
+/// `maintainer` 41.8M-42.0M (a creator's grant 42.3M), its first `config` 39.9M-41.0M, a roster
+/// (`org`) 40.9M; a profile replace 6.5M-6.7M; a `runner` 55.9M (`org-dg-e2e-2026-11-28.md`).
+/// The organization's first repository pays about 26M more (its `repo` 80.7M, `maintainer`
+/// 49.7M).
+const ORG_REPO: u64 = 62_000_000;
+const ORG_MAINTAINER: u64 = 42_000_000;
+const ORG_RUNNER: u64 = 56_000_000;
+/// Any other document it creates (a `config`, a roster, a writer grant).
+const ORG_CREATE: u64 = 41_000_000;
+/// One of its replaces or deletes.
+const ORG_OTHER: u64 = 7_000_000;
 
 const fn with_headroom(credits: u64) -> u64 {
     credits.div_ceil(100) * 106
@@ -57,32 +74,40 @@ pub struct Quote {
     pub deposit: Option<u64>,
 }
 
-/// A member's messages: `proposals` parts, `others` signatures, declines or broadcast records,
-/// and, when `first`, its `orgMember` and `orgShare`.
-fn messages(proposals: usize, others: usize, first: bool) -> (u64, usize) {
+/// A member's messages: `proposals` parts, `approvals` signatures or declines, `broadcasts` send
+/// records, and, when `first`, its `orgMember` and `orgShare`. The expected charge and the count.
+fn messages(proposals: usize, approvals: usize, broadcasts: usize, first: bool) -> (u64, usize) {
     let n = |k: usize| u64::try_from(k).unwrap_or(u64::MAX);
-    let credits = with_headroom(PROPOSAL) * n(proposals)
-        + with_headroom(MESSAGE) * n(others)
-        + if first { with_headroom(FIRST_WRITE) } else { 0 };
-    (credits, proposals + others + if first { 2 } else { 0 })
+    let credits = PROPOSAL * n(proposals)
+        + APPROVE * n(approvals)
+        + BROADCAST * n(broadcasts)
+        + if first { FIRST_WRITE } else { 0 };
+    (
+        credits,
+        proposals + approvals + broadcasts + if first { 2 } else { 0 },
+    )
 }
 
-/// What the organization pays to broadcast a write of `action` (`create`, `replace`, `delete`).
-fn org_write(action: &str) -> u64 {
-    if action == "create" {
-        ORG_CREATE
-    } else {
-        ORG_OTHER
+/// What the organization pays to broadcast a write of `action` (`create`, `replace`, `delete`)
+/// on a `document_type`.
+fn org_write(document_type: &str, action: &str) -> u64 {
+    match (action, document_type) {
+        ("create", "repo") => ORG_REPO,
+        ("create", "maintainer") => ORG_MAINTAINER,
+        ("create", "runner") => ORG_RUNNER,
+        ("create", _) => ORG_CREATE,
+        _ => ORG_OTHER,
     }
 }
 
-/// The organization's own writes `unsigned` (serialized transitions), priced by their action.
+/// The organization's own document writes `unsigned` (serialized transitions), priced by what
+/// they write; one that does not decode, as a `repo` create, the dearest.
 fn org_writes<'a>(unsigned: impl IntoIterator<Item = &'a [u8]>) -> u64 {
     unsigned
         .into_iter()
         .map(|u| {
             forge_core::platform::org::decode_unsigned(u)
-                .map_or(ORG_CREATE, |d| org_write(&d.action))
+                .map_or(ORG_REPO, |d| org_write(&d.document_type, &d.action))
         })
         .sum()
 }
@@ -115,7 +140,7 @@ impl Quote {
 
     /// `dg org connect`: the member's `orgMember` and `orgShare`.
     pub fn connect() -> Self {
-        let (member, messages) = messages(0, 0, true);
+        let (member, messages) = messages(0, 0, 0, true);
         Self {
             member,
             messages,
@@ -126,7 +151,7 @@ impl Quote {
     /// A new request of `writes` (the organization's unsigned transitions): a proposal and this
     /// member's signature for each; the organization pays once enough members sign.
     pub fn request(writes: &[forge_core::platform::org::UnsignedWrite], first: bool) -> Self {
-        let (member, messages) = messages(writes.len(), writes.len(), first);
+        let (member, messages) = messages(writes.len(), writes.len(), 0, first);
         Self {
             member,
             messages,
@@ -145,7 +170,7 @@ impl Quote {
             messages: 0,
             detail: " for your consent to maintain the new repository",
             org: org_writes(writes.iter().map(|w| w.unsigned.as_slice()))
-                + if new_repo { ORG_CREATE } else { 0 },
+                + if new_repo { ORG_MAINTAINER } else { 0 },
             org_when: "now",
             deposit: None,
         }
@@ -167,7 +192,7 @@ impl Quote {
                     || (!p.approvals.contains_key(auth) && p.approvals.len() + 1 >= threshold)
             });
         let broadcasts = if completes { open.len() } else { 0 };
-        let (member, messages) = messages(0, unsigned + broadcasts, !org.is_bound(auth, me));
+        let (member, messages) = messages(0, unsigned, broadcasts, !org.is_bound(auth, me));
         Self {
             member,
             messages,
@@ -187,7 +212,7 @@ impl Quote {
             .filter_map(|id| org.state.proposals.get(id))
             .filter(|p| !p.rejections.contains_key(auth))
             .count();
-        let (member, messages) = messages(0, parts, !org.is_bound(auth, me));
+        let (member, messages) = messages(0, parts, 0, !org.is_bound(auth, me));
         Self {
             member,
             messages,
@@ -202,7 +227,7 @@ impl Quote {
         if open.is_empty() || !open.iter().all(|p| p.status.is_signed()) {
             return Self::default();
         }
-        let (member, messages) = messages(0, open.len(), false);
+        let (member, messages) = messages(0, 0, open.len(), false);
         Self {
             member,
             messages,
@@ -214,9 +239,9 @@ impl Quote {
     }
 
     /// `dg org migrate`: `proposals` proposal messages and `others` signatures, declines and
-    /// broadcast records copied from the relay.
+    /// broadcast records copied from the relay (each priced as a signature, the dearer).
     pub fn migrate(proposals: usize, others: usize, first: bool) -> Self {
-        let (member, messages) = messages(proposals, others, first);
+        let (member, messages) = messages(proposals, others, 0, first);
         Self {
             member,
             messages,
@@ -422,15 +447,52 @@ mod tests {
         assert_eq!(Quote::change(16).member, Quote::change(3).member * 6);
     }
 
+    /// The web and dg show the same expected charge for the same messages: the cases both check
+    /// (`forge-web/lib/org/cost.test.ts` reads the file too).
     #[test]
-    fn member_messages_follow_the_measured_fees_with_headroom() {
-        // forge-web/lib/org/cost.ts: a new request of one part is a proposal and a signature
-        assert_eq!(messages(1, 1, false), (74_200_000 + 47_700_000, 2));
-        assert_eq!(messages(0, 0, true), (132_500_000, 2));
+    fn member_messages_match_the_web_on_the_shared_vectors() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../forge-contracts/fixtures/org/cost-v1.json");
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = v["cases"].as_array().unwrap();
+        assert!(cases.len() >= 5);
+        for c in cases {
+            let n = |k: &str| usize::try_from(c[k].as_u64().unwrap_or(0)).unwrap();
+            let first = c["member"].as_bool().unwrap_or(false);
+            let (credits, _) = messages(n("proposals"), n("approvals"), n("broadcasts"), first);
+            assert_eq!(credits, c["expected"].as_u64().unwrap(), "{}", c["name"]);
+            if c["member"] == true && n("proposals") + n("approvals") + n("broadcasts") == 0 {
+                assert_eq!(Quote::connect().member, credits, "dg org connect");
+            }
+        }
+    }
+
+    /// Re-walk 2026-12-07 on testnet (Platform Explorer fees): dg's request for a repository in
+    /// Rewalk 1206 (2 of 2) charged its member 316.3M for six messages and, once signed, the
+    /// organization 145.2M for the `repo`, `maintainer` and `config`. dg showed 365.7M (+16%) and
+    /// 240M (+65%); both now land within 5% under to 10% over.
+    #[test]
+    fn a_repository_request_is_shown_near_its_testnet_charge() {
+        let (member, count) = messages(3, 3, 0, false);
+        assert_eq!(count, 6);
+        let near = |shown: u64, charged: u64| {
+            shown >= charged * 95 / 100 && shown <= charged * 110 / 100
+        };
+        assert!(near(member, 316_300_000), "{member}");
+        let org = ["repo", "maintainer", "config"]
+            .iter()
+            .map(|t| org_write(t, "create"))
+            .sum::<u64>();
+        assert!(near(org, 145_242_260), "{org}");
+        // the 1-of-1 path adds the creator's grant (42.3M charged)
+        assert!(near(org + ORG_MAINTAINER, 145_242_260 + 42_340_400));
+        // a runner grant charged 55.9M (org-dg-e2e-2026-11-28.md)
+        assert!(near(org_write("runner", "create"), 55_920_000));
+        assert_eq!(org_write("org", "replace"), ORG_OTHER);
+        assert_eq!(org_write("profile", "delete"), ORG_OTHER);
+        assert_eq!(org_writes([&b"not a transition"[..]]), ORG_REPO);
         assert_eq!(Quote::migrate(2, 3, false).messages, 5);
-        assert_eq!(org_write("create"), ORG_CREATE);
-        assert_eq!(org_write("replace"), ORG_OTHER);
-        assert_eq!(org_writes([&b"not a transition"[..]]), ORG_CREATE);
     }
 
     /// `dg org create` on mainnet stops at its question: the deposit and the costs are said,
