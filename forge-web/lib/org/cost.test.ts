@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { HEADROOM, shownCredits } from '../sdk/cost'
-import { inviteCost, newRequestCost, orgWritesCost } from './cost'
+import { previewRepoEdit } from '../repo/settings'
+import { HEADROOM, previewCreate, previewCredits, previewDelete, previewReplace, shownCredits, sumPreviews } from '../sdk/cost'
+import { formatDash } from '../view/format'
+import { inviteCost, newRequestCost, orgChangeCost, orgWritesCost, soloMemberPart, writesCost } from './cost'
 
 /** Charges of real `orgMessage` writes on testnet (2026-12-06, Platform Explorer fees, credits); shown estimates stay at or up to 10% above. */
 const CHARGED = {
@@ -38,5 +40,47 @@ describe('org message estimates', () => {
 
   it("shows a member's first write (orgMember and orgShare) at its bound", () => {
     expect(shownCredits(newRequestCost(1, true)) - shownCredits(newRequestCost(1))).toBe(Math.ceil(64_000_000 * HEADROOM) + Math.ceil(61_000_000 * HEADROOM))
+  })
+})
+
+describe('who pays for an organization change', () => {
+  // The re-walk's description edit (2026-12-06): the 1-of-1 organization paid 6,720,000 credits, its member nothing.
+  const description = previewRepoEdit({ description: 'fx1206 rewalk 1-of-1 org repo, edited' })
+  const shownDash = (credits: number): string => formatDash(credits / 1e11)
+
+  it('a 1-of-1 organization: the member pays nothing and the organization pays the edit itself', () => {
+    const c = orgChangeCost(true, 1, description)
+    expect(c.member.credits).toBe(0)
+    expect(c.member.admit).toEqual({ budget: 0, balance: 0 })
+    expect(c.org).toBe(description)
+    expect(shownCredits(c.org!)).toBeGreaterThanOrEqual(6_720_000)
+    expect(shownDash(shownCredits(c.org!))).not.toBe(shownDash(shownCredits(newRequestCost(1))))
+  })
+
+  it("a 1-of-1 organization: the member's own write (a consent) is its part, checked with the margin", () => {
+    const consent = previewCreate('consent')
+    expect(orgChangeCost(true, 3, description, { own: consent }).member).toEqual(soloMemberPart(consent))
+  })
+
+  it('a 2-of-2 organization: the member pays the request (~0.00113 DASH for one part), the organization nothing yet', () => {
+    const c = orgChangeCost(false, 1, description)
+    expect(c.member).toEqual(newRequestCost(1))
+    expect(shownDash(shownCredits(c.member))).toBe('0.00113')
+    expect(c.org).toBeNull()
+    expect(orgChangeCost(false, 1, description, { member: true }).member).toEqual(newRequestCost(1, true))
+  })
+})
+
+describe("a 1-of-1 organization's writes as built", () => {
+  it('prices each write by what it states: a create with every first-write subtree, a whole replace, a delete', () => {
+    const repo = { name: 'acme', description: 'A repo', topics: ['rust'] }
+    expect(writesCost([])).toEqual(previewCredits(0))
+    expect(
+      writesCost([
+        { action: 'replace', contractId: 'c', documentType: 'repo', documentId: 'r', revision: 2n, data: repo },
+        { action: 'delete', contractId: 't', documentType: 'topic', documentId: 'old' },
+        { action: 'create', contractId: 't', documentType: 'topic', data: { name: 'rust' } },
+      ]),
+    ).toEqual(sumPreviews([previewReplace('repo', repo), previewDelete('topic'), previewCreate('topic', { name: 'rust' })]))
   })
 })

@@ -33,7 +33,7 @@ vi.mock('@/lib/repo/profile', async (orig) => ({
 vi.mock('./use-org-guard', () => ({ useOrgWriteGuard: () => () => true }))
 vi.mock('./use-org-requester', async () => {
   const { newRequestCost } = await import('@/lib/org/cost')
-  return { useOrgRequester: () => ({ record, dialog: null, submit: org.submit, cost: (parts: number) => newRequestCost(parts, false) }) }
+  return { useOrgRequester: () => ({ record, dialog: null, submit: org.submit, cost: (parts: number) => ({ member: newRequestCost(parts, false), org: null }) }) }
 })
 
 const { OrgProfileEditor, NOTHING_TO_SEND } = await import('./org-profile-editor')

@@ -21,7 +21,7 @@ import type { RepoHome } from '@/lib/view'
 import type { RepoRef } from '@/lib/repo'
 import type { PrivateSession } from '@/lib/repo/private-session'
 import { ConsentMissingError, changeMemberRole, findConsent, grantMember, invalidateMembers, memberDocOf, precheckMemberChange, readMembershipsCached, repoContractIds, revokeMember } from '@/lib/repo'
-import { addMemberCost, keyedRoleChangeCost, planRotation, removalCost, removalEffect } from '@/lib/repo/private-members'
+import { addMemberCost, keyedRoleChangeCost, planRotation, removalCost, removalEffect, roleChangeCost } from '@/lib/repo/private-members'
 import { usePrivateWrite } from '@/hooks/use-private-write'
 import { ResolvedPerson } from '@/components/repo/resolved-person'
 import { ConsentCheck, INVITE_PARAM, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
@@ -193,12 +193,19 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   // A role change to or from Bot moves the key to members-only content: priced with it.
   const changeCost = (member: string, from: MemberRole, to: MemberRole): ReturnType<typeof keyedRoleChangeCost> =>
     keyedRoleChangeCost(keyed ? laneSession : null, identity, member, from, to, repo.forge.core, ops?.keyId ?? null)
+  // The organization signs the membership documents an owner would; it changes no keyed repo's members.
+  const orgCost = (a: MemberAction | null) =>
+    org.cost(
+      a?.kind === 'change' ? 2 : 1,
+      a === null ? previewCreate('writer') : a.kind === 'change' ? roleChangeCost(a.role, a.to) : a.kind === 'grant' ? previewCreate(memberDocOf(a.role)) : previewDelete(memberDocOf(a.role)),
+    )
   const runOrgAction = async (intent: string): Promise<void> => {
     if (!action) return
     const a = action
     await org.submit(
       (s) => (a.kind === 'change' ? changeRoleRequest(s, repo, a.member, a.role, a.to) : a.kind === 'grant' ? grantRequest(s, repo, a.member, a.role) : revokeRequest(s, repo, a.member, a.role)),
       intent,
+      orgCost(a),
     )
   }
   const runAction = async (intent: string): Promise<void> => {
@@ -468,7 +475,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                     ? 'Removes them from this repo and changes the key to its members-only content.'
                     : 'Removes them from this repo. Their past pushes and comments stay. Anything new they try is refused.'
           }
-          cost={orgOwned ? org.cost(action?.kind === 'change' ? 2 : 1) : envFlow.cost(
+          orgCost={orgOwned ? orgCost(action).org : null}
+          cost={orgOwned ? orgCost(action).member : envFlow.cost(
             action === null
               ? previewCreate('writer')
               : action.kind === 'revoke'

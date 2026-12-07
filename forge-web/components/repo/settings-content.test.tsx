@@ -17,6 +17,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: viewer.id,
     signer: viewer.id === null ? null : { identityId: viewer.id },
+    balance: String(10n ** 10n),
     locked: viewer.locked !== null,
     lockedIdentity: viewer.locked,
     vaults: [{ identityId: viewer.id, methods: ['passphrase'] }],
@@ -70,9 +71,19 @@ vi.mock('@/hooks/use-query-param', async (orig) => ({
 }))
 // The organization that owns the repo, when the signed-in member connected it (null: a person owns it).
 const orgRecord = vi.hoisted(() => ({ value: null as { orgId: string; threshold: number; members: unknown[]; label: string } | null, solo: false }))
-vi.mock('@/components/org/use-org-requester', () => ({
-  useOrgRequester: () => ({ record: orgRecord.value, dialog: null, solo: orgRecord.solo, submit: async () => true, cost: () => ({ credits: 0, dash: 0, admit: { budget: 0, balance: 0 } }) }),
-}))
+const orgSubmit = vi.hoisted(() => vi.fn(async () => true))
+vi.mock('@/components/org/use-org-requester', async () => {
+  const { orgChangeCost } = await import('@/lib/org/cost')
+  return {
+    useOrgRequester: () => ({
+      record: orgRecord.value,
+      dialog: null,
+      solo: orgRecord.solo,
+      submit: orgSubmit,
+      cost: (parts: number, writes: import('@/lib/sdk').CostPreview) => orgChangeCost(orgRecord.solo, parts, writes),
+    }),
+  }
+})
 vi.mock('@/components/repo/webhook-settings', () => ({ WebhookSettings: () => null }))
 vi.mock('@/components/repo/private-members', () => ({ PrivateMembers: () => <div data-testid="private-members" /> }))
 vi.mock('@/components/author', () => ({
@@ -479,6 +490,8 @@ describe('Add a member on a repo an organization owns: an org member adding them
     expect(document.body.textContent).toContain('Add with Maintain access')
     expect(document.body.textContent).toContain('once 2 of 3 members of Acme sign')
     expect(document.body.textContent).toContain('Sign & ask co-signers')
+    // A request: the member pays its proposal and signature.
+    expect(host.ownerDocument.querySelector('[data-testid="cost-preview"]')!.textContent).toMatch(/^You pay~0\.00113 DASH.*The organization pays for the change\.$/)
   })
 
   it('a 1-of-1 organization adds them at once, with no signer count', async () => {
@@ -492,6 +505,15 @@ describe('Add a member on a repo an organization owns: an org member adding them
     expect(document.body.textContent).toContain('Acme makes the change now and pays the fee.')
     expect(document.body.textContent).toContain('Sign & add')
     expect(document.body.textContent).not.toMatch(/1 of 1|co-signers/)
+    // The organization pays the grant itself; the member nothing (2026-12-06 re-walk: "You pay ~0.00113").
+    const box = host.ownerDocument.querySelector('[data-testid="cost-preview"]')!.textContent
+    expect(box).toMatch(/^The organization pays~0\.000\d+ DASH.*You pay nothing\.$/)
+    expect(box).not.toContain('0.00113')
+    const sign = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign & add') as HTMLButtonElement
+    await act(async () => sign.click())
+    const passed = orgSubmit.mock.calls.at(-1) as unknown as [unknown, string, { member: { credits: number }; org: { credits: number } | null }]
+    expect(passed[2].member.credits).toBe(0)
+    expect(passed[2].org!.credits).toBeGreaterThan(0)
   })
 
   it('keeps the role they pick over the default', async () => {

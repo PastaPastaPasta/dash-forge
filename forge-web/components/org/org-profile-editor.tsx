@@ -11,12 +11,14 @@ import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { declaredLinks, editableFields, profileRequest } from '@/lib/org/actions'
 import type { OrgView } from '@/lib/org/service'
-import { normalizeProfile, readProfile, sameProfile } from '@/lib/repo/profile'
+import { normalizeProfile, profileCost, readProfile, sameProfile } from '@/lib/repo/profile'
+import { previewCredits } from '@/lib/sdk/cost'
 import { MAX_LINKS, profileProblems, type ProfileFields } from '@/lib/rules/profile'
 import { namedAction } from '@/lib/spend-toast'
 import { onceSigned } from '@/lib/org/requests'
 import { useOrgWriteGuard } from './use-org-guard'
 import { useOrgRequester } from './use-org-requester'
+import { inlineOrgCost } from '@/lib/org/cost'
 
 const ORG_PROFILE: ProfileCopy = {
   nameHint: "Shown above the organization's username.",
@@ -34,11 +36,13 @@ const isOpen = (r: OrgView['requests'][number]): boolean => r.status === 'collec
 interface Editable {
   readonly fields: ProfileFields
   readonly maxLinks: number
+  /** Whether a profile is stored: a save replaces it, else creates one. */
+  readonly exists: boolean
 }
 
 /** The fields a member edits: the stored profile without its declared link, which an edit keeps. */
-function editableOf(stored: ProfileFields): Editable {
-  return { fields: editableFields(stored), maxLinks: MAX_LINKS - declaredLinks(stored.links ?? []).length }
+function editableOf(stored: ProfileFields | null): Editable {
+  return { fields: editableFields(stored ?? {}), maxLinks: MAX_LINKS - declaredLinks(stored?.links ?? []).length, exists: stored !== null }
 }
 
 /**
@@ -90,7 +94,7 @@ export function OrgProfileEditor({ view }: { view: OrgView }): JSX.Element | nul
   if (!profile.settled) return null
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button ref={editButton} size="sm" variant="outline" disabled={pending} onClick={() => setEditing(editableOf(profile.data?.fields ?? {}))} data-testid="org-profile-edit">
+      <Button ref={editButton} size="sm" variant="outline" disabled={pending} onClick={() => setEditing(editableOf(profile.data?.fields ?? null))} data-testid="org-profile-edit">
         Edit profile
       </Button>
       {pending ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">A profile change is waiting for signatures.</span> : null}
@@ -112,7 +116,8 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
   const valid = Object.keys(problems).length === 0
   const next = useMemo(() => (valid ? normalizeProfile(input) : null), [valid, input])
   const changed = next !== null && !sameProfile(editable.fields, next)
-  const cost = org.cost(1)
+  const cost = org.cost(1, (next && profileCost(editable.exists ? editable : null, next)) ?? previewCredits(0))
+  const inline = inlineOrgCost(cost)
   useEffect(() => heading.current?.focus(), [])
   return (
     <section aria-labelledby="org-profile-title" className="space-y-4 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-profile-form">
@@ -123,7 +128,7 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
-          if (changed && guard(cost, org.solo ? "change the organization's profile" : "ask the co-signers to change the organization's profile")) setConfirming(true)
+          if (changed && guard(cost.member, org.solo ? "change the organization's profile" : "ask the co-signers to change the organization's profile")) setConfirming(true)
         }}
       >
         <ProfileFieldsEditor draft={draft} set={set} problems={problems} name={record.label} copy={ORG_PROFILE} maxLinks={editable.maxLinks} />
@@ -131,7 +136,7 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
           <Button type="submit" variant="primary" disabled={!changed} data-testid="org-profile-save">
             {org.solo ? 'Save profile' : 'Ask co-signers'}
           </Button>
-          {changed ? <CostPreview cost={cost} /> : null}
+          {changed ? <CostPreview cost={inline.cost} label={inline.costLabel} /> : null}
           {!changed && valid ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">No changes.</span> : null}
           <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => onClose(false)}>
             Cancel
@@ -147,13 +152,14 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
             ? `Saves the profile with these fields; its organization link and signing keys stay as they are. ${record.label} makes the change now and pays the fee.`
             : `This asks the members to sign the profile with these fields; its organization link and signing keys stay as they are. The profile shows the change ${onceSigned(record)}`
         }
-        cost={cost}
+        cost={cost.member}
+        orgCost={cost.org}
         confirmLabel={org.solo ? 'Sign & save' : 'Sign & ask co-signers'}
         toast={namedAction(org.solo ? `${record.label}'s profile saved` : 'Profile change sent to co-signers')}
         request
         onConfirm={async (intent) => {
           if (next === null) throw new Error('Fix the fields marked above first.')
-          if (!(await org.submit((s) => profileRequest(s, forge, record.orgId, record.label, next, editable.fields), intent))) throw new Error(NOTHING_TO_SEND)
+          if (!(await org.submit((s) => profileRequest(s, forge, record.orgId, record.label, next, editable.fields), intent, cost))) throw new Error(NOTHING_TO_SEND)
           onClose(true)
         }}
       />

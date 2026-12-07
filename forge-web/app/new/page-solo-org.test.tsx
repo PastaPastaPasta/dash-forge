@@ -44,7 +44,7 @@ vi.mock('@/lib/auth/vault', () => ({ onEncryptionKeyChange: () => () => undefine
 vi.mock('@/hooks/use-orgs', () => ({ useOrgRecords: () => [record] }))
 vi.mock('@/components/org/use-org-requester', async () => {
   const { newRequestCost } = await import('@/lib/org/cost')
-  return { useOrgRequester: (owner: string | null) => (owner === ORG ? { record, dialog: null, submit: requester.submit, solo: true, cost: (n: number) => newRequestCost(n) } : { record: null, dialog: null, submit: vi.fn(), solo: false, cost: (n: number) => newRequestCost(n) }) }
+  return { useOrgRequester: (owner: string | null) => (owner === ORG ? { record, dialog: null, submit: requester.submit, solo: true, cost: (n: number) => ({ member: newRequestCost(n), org: null }) } : { record: null, dialog: null, submit: vi.fn(), solo: false, cost: (n: number) => ({ member: newRequestCost(n), org: null }) }) }
 })
 const steady = { contract: false, author: false, member: false }
 vi.mock('@/lib/repo', async (orig) => ({
@@ -101,6 +101,6 @@ describe('/new for a 1-of-1 organization', () => {
     expect(dialog.props!.toast).toEqual({ done: 'Repository created', title: 'Repository created', running: 'Creating the repository…' })
     expect(host.querySelector('[data-testid="new-owner"]')!.textContent).not.toMatch(/\d of \d/)
     await act(async () => dialog.props!.onConfirm('intent-1'))
-    expect(requester.submit).toHaveBeenCalledWith(expect.any(Function), 'intent-1', expected.member)
+    expect(requester.submit).toHaveBeenCalledWith(expect.any(Function), 'intent-1', expected)
   })
 })
