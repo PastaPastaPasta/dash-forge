@@ -149,7 +149,7 @@ export function ConfirmDialog({
     if (pending || costPending || isBlocked) return
     // A check of a write already sent: its spend was admitted when it was sent.
     if (unconfirmed === null && !check.ok) {
-      openTopUp({ blocker: check.blocker, shortfall: check.shortfall })
+      openTopUp({ blocker: check.blocker, shortfall: check.shortfall, need: check.need })
       return
     }
     setPending(true)
