@@ -8,13 +8,18 @@
 #      an ancestor of GitHub's master, or a Forge tag that names another object is a divergence.
 #      Then nothing is pushed, the run fails, and `diverged=true` goes to $GITHUB_OUTPUT. GitHub
 #      never overwrites Forge: pushes are never forced.
-#   2. Preflight: with $PIN_CMD set, the IPFS host must answer an empty CAR with `ready`, so a
+#   2. Preflight: the key's budget and the identity's balance must cover a push
+#      ($FORGE_MIN_BUDGET), or nothing is pushed and `budget=spent` goes to $GITHUB_OUTPUT. With
+#      $PIN_CMD set, the IPFS host must answer an empty CAR with `ready`, so a
 #      push never lands while its packs have nowhere durable to go.
 #   3. Push master (fast-forward only) and the tags Forge lacks, packs to $FORGE_STORAGE. Just
 #      before, $STATE_DIR gets the job kubo's pins (`pins-before`) and a `pushed` marker naming
 #      the refspecs, for replicate.sh, which copies the new packs to the IPFS host and must run
 #      after this script whatever its outcome (the helper writes refs one by one, so even a
 #      failed or cancelled push may have moved some).
+#      When the push fails, `budget=spent` goes to $GITHUB_OUTPUT if the key's budget or the
+#      identity's balance refused it (E402, E401), and $STATE_DIR gets an `unmoved` marker if Forge's refs are provably unchanged, so
+#      the workflow does not report packs that Forge never named.
 #   4. Verify: list the Forge refs again; they must equal GitHub's.
 #
 # Environment:
@@ -23,6 +28,8 @@
 #   DASH_FORGE_KEY the dfk1: signing key                  (required to push)
 #   FORGE_STORAGE  storage profile name for packs         (default: ci-kubo)
 #   FORGE_COST_CAP DASH a single push may cost            (default: 0.05)
+#   FORGE_MIN_BUDGET DASH the key's budget and the identity's balance must each still hold
+#                  before a push (default: 0.01, above a push's ~0.007 estimate; 0: no check)
 #   KUBO_API       the job's kubo RPC API                 (default: http://127.0.0.1:5001)
 #   PIN_CMD        command that reads one CAR on stdin and pins it on the IPFS host (empty: no
 #                  preflight, and replicate.sh does nothing)
@@ -33,6 +40,7 @@ set -euo pipefail
 : "${FORGE_REMOTE:?FORGE_REMOTE is required}" "${FORGE_NETWORK:?FORGE_NETWORK is required}"
 FORGE_STORAGE=${FORGE_STORAGE:-ci-kubo}
 FORGE_COST_CAP=${FORGE_COST_CAP:-0.05}
+FORGE_MIN_BUDGET=${FORGE_MIN_BUDGET:-0.01}
 KUBO_API=${KUBO_API:-http://127.0.0.1:5001}
 PIN_CMD=${PIN_CMD:-}
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
@@ -130,6 +138,33 @@ if [ "${DRY_RUN:-}" = 1 ]; then
 fi
 : "${DASH_FORGE_KEY:?DASH_FORGE_KEY is required to push}"
 
+# The helper refuses a push the key cannot afford (E402) only once it is running; stop here first,
+# loudly, so a spent key never reads as a failed push.
+if [ "$FORGE_MIN_BUDGET" != 0 ]; then
+    status=$(dg auth status --network "$FORGE_NETWORK" --json </dev/null) ||
+        fail "could not read the signing key's budget, so nothing was pushed"
+    floor=$(awk -v d="$FORGE_MIN_BUDGET" 'BEGIN { printf "%.0f", d * 1e11 }')
+    dash() { awk -v c="$1" 'BEGIN { printf "%.4f", c / 1e11 }'; }
+    left=$(jq -r '.budgetRemainingCredits // empty' <<<"$status")
+    balance=$(jq -r '.balanceCredits // empty' <<<"$status")
+    # A key with a budget whose remainder did not read is not an uncapped key.
+    [ -n "$left" ] || [ -z "$(jq -r '.budgetCredits // empty' <<<"$status")" ] ||
+        fail "could not read what is left of the signing key's budget, so nothing was pushed"
+    short=()
+    [ -z "$left" ] || [ "$left" -ge "$floor" ] ||
+        short+=("the signing key has $(dash "$left") DASH of budget left: rotate FORGE_MAINNET_KEY")
+    [ -n "$balance" ] || fail "could not read the identity's balance, so nothing was pushed"
+    [ "$balance" -ge "$floor" ] ||
+        short+=("the identity has $(dash "$balance") DASH left: top it up")
+    if [ ${#short[@]} -gt 0 ]; then
+        echo "budget=spent" >>"$OUTPUT"
+        say ""
+        say "**Nothing was pushed: a push needs up to $FORGE_MIN_BUDGET DASH.**"
+        for s in "${short[@]}"; do say "- $s (tools/forge-sync/README.md)"; done
+        fail "the push cannot be paid for: ${short[*]}"
+    fi
+fi
+
 if [ -n "$PIN_CMD" ]; then
     : "${STATE_DIR:?STATE_DIR is required with PIN_CMD}"
     ready=$(env -u DASH_FORGE_KEY bash -c "$PIN_CMD" </dev/null 2>&1) || true
@@ -144,9 +179,21 @@ echo "pushed=true" >>"$OUTPUT"
 
 # Never forced (no leading +): git and the helper refuse anything but a fast-forward of master
 # and a tag that is new, should Forge have moved since the comparison above.
-git -c dash.storage="$FORGE_STORAGE" -c dash.confirm=refuse -c dash.costWarnThreshold="$FORGE_COST_CAP" \
-    push forge "${refspecs[@]}" </dev/null ||
+if ! git -c dash.storage="$FORGE_STORAGE" -c dash.confirm=refuse -c dash.costWarnThreshold="$FORGE_COST_CAP" \
+    push forge "${refspecs[@]}" </dev/null 2>&1 | tee "$work/push.log"; then
+    if grep -qE '\[E40[12]\]' "$work/push.log"; then
+        echo "budget=spent" >>"$OUTPUT"
+        say ""
+        say "**The signing key's budget is spent.** Rotate FORGE_MAINNET_KEY (tools/forge-sync/README.md)."
+    fi
+    # Only a push that moved no ref may say nothing landed; an unreadable Forge counts as moved.
+    if [ -d "${STATE_DIR:-/nonexistent}" ] && git ls-remote forge </dev/null >"$work/ls-after" 2>/dev/null &&
+        [ "$(awk '$2 != "HEAD" && $2 !~ /\^\{\}$/' "$work/ls-after" | sort)" = "$(sort "$work/forge")" ]; then
+        touch "$STATE_DIR/unmoved"
+        say "No ref on Forge moved."
+    fi
     fail "git push to Forge failed (the log above has the helper's error); replication still runs"
+fi
 
 forge_refs "$work/after"
 after_master=$(lookup "$work/after" refs/heads/master)

@@ -74,8 +74,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run forge-sync.yml -R "$GITHUB_REPOSITORY" --ref master
 
-  sync:
+  # While "Forge sync key budget spent" is open, a push to master would only rebuild dg to be
+  # refused again; it skips instead. The daily run and a manual run still try, and close the issue
+  # once one passes.
+  budget-gate:
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && github.repository == 'PastaPastaPasta/dash-forge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    outputs:
+      blocked: ${{ steps.gate.outputs.blocked }}
+    steps:
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # Fails open: the gate only saves a wasted build.
+          open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search '"Forge sync key budget spent" in:title' --json number --jq '.[0].number') ||
+            { echo "::warning::could not read the open issues; syncing anyway"; open=; }
+          if [ -n "$open" ] && [ "$EVENT" = push ]; then
+            echo "::warning title=Forge sync::skipped: the signing key cannot pay for a push (#$open). Rotate FORGE_MAINNET_KEY or top up the identity, then run this workflow by hand."
+            echo "blocked=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "blocked=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  sync:
+    needs: budget-gate
+    if: needs.budget-gate.outputs.blocked == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: forge-mainnet
@@ -157,27 +185,58 @@ jobs:
       # Also after a failed or cancelled push: the helper writes refs one by one, so some may
       # have landed, and their packs are only on this job's kubo until they are copied.
       - name: Copy the new packs to the IPFS host
+        id: replicate
         if: always() && steps.configure.outcome == 'success'
         timeout-minutes: 30
         run: bash tools/forge-sync/replicate.sh
 
+      # Read-only: every pack Forge names must be on Platform or the IPFS host, whatever this run
+      # pushed, so a pack lost earlier is caught on the next run.
+      - name: Audit the packs Forge names
+        id: audit
+        if: always() && steps.configure.outcome == 'success' && !inputs.dry-run
+        timeout-minutes: 20
+        run: bash tools/forge-sync/audit.sh
+
+      # A warning on the run went unseen for a week (#900); a low key or identity opens an issue.
       - name: Check the key's budget
         if: always() && steps.configure.outcome == 'success'
         continue-on-error: true
         env:
           DASH_FORGE_KEY: ${{ secrets.FORGE_MAINNET_KEY }}
           DASH_FORGE_NO_KEYCHAIN: '1'
+          GH_TOKEN: ${{ github.token }}
         run: |
           s=$(dg auth status --network "$FORGE_NETWORK" --json </dev/null)
           left=$(jq -r '.budgetRemainingCredits // empty' <<<"$s")
           total=$(jq -r '.budgetCredits // empty' <<<"$s")
           expires=$(jq -r '.expiresAt // empty' <<<"$s")
-          [ -n "$left" ] && [ -n "$total" ] && [ -n "$expires" ] || { echo "::warning::could not read the key's budget"; exit 0; }
-          days=$(( (expires / 1000 - $(date +%s)) / 86400 ))
-          line="Key budget: $(awk -v l="$left" 'BEGIN { printf "%.4f", l / 1e11 }') of $(awk -v t="$total" 'BEGIN { printf "%.4f", t / 1e11 }') DASH left, expires in $days days."
+          balance=$(jq -r '.balanceCredits // empty' <<<"$s")
+          dash() { awk -v c="$1" 'BEGIN { printf "%.4f", c / 1e11 }'; }
+          low=false
+          if [ -n "$balance" ]; then
+            line="Identity balance: $(dash "$balance") DASH."
+            # 0.1 DASH is about 25 pushes, two or three days of merges.
+            [ "$balance" -ge 10000000000 ] || low=true
+          else
+            echo "::warning::could not read the identity's balance"
+            line="Identity balance: unknown."
+          fi
+          if [ -n "$left" ] && [ -n "$total" ]; then
+            line="Key budget: $(dash "$left") of $(dash "$total") DASH left. $line"
+            [ $((left * 5)) -ge "$total" ] || low=true
+          fi
+          if [ -n "$expires" ]; then
+            days=$(( (expires / 1000 - $(date +%s)) / 86400 ))
+            line="$line The key expires in $days days."
+            [ "$days" -ge 14 ] || low=true
+          fi
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          if [ $((left * 5)) -lt "$total" ] || [ "$days" -lt 14 ]; then
-            echo "::warning title=Forge sync::$line Rotate FORGE_MAINNET_KEY (tools/forge-sync/README.md)."
+          if [ "$low" = true ]; then
+            echo "::warning title=Forge sync::$line Rotate FORGE_MAINNET_KEY or top up the identity (tools/forge-sync/README.md)."
+            title="Forge sync key needs rotating"
+            existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+            [ -n "$existing" ] || gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$line The sync stops once either is below a push's cost. Rotate FORGE_MAINNET_KEY (budget) or top up the identity (balance) as tools/forge-sync/README.md says, then close this issue."
           fi
 
       # replicate.sh removes the CARs it copied, so anything left reached no durable node.
@@ -195,14 +254,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DIVERGED: ${{ steps.sync.outputs.diverged }}
+          BUDGET: ${{ steps.sync.outputs.budget }}
+          SYNC: ${{ steps.sync.outcome }}
+          MISSING: ${{ steps.audit.outputs.missing }}
+          AUDIT: ${{ steps.audit.outcome }}
+          REPLICATE: ${{ steps.replicate.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ "$DIVERGED" = true ]; then
             title="Forge mirror diverged from GitHub"
             body="The Forge sync found a change on $FORGE_REMOTE that GitHub's master or tags do not have, so it pushed nothing (GitHub never overwrites Forge). The job summary of $RUN_URL lists the refs. Bring the change into GitHub, or remove it on Forge, then re-run the workflow."
-          elif [ -e "${STATE_DIR:-/nonexistent}/pushed" ]; then
+          elif [ -e "${STATE_DIR:-/nonexistent}/pushed" ] && { [ "$REPLICATE" != success ] ||
+               { [ "$SYNC" != success ] && [ ! -e "$STATE_DIR/unmoved" ]; }; }; then
             title="Forge mirror push or replication failed"
             body="The Forge sync pushed to $FORGE_REMOTE, but the push or the copy of its packs to the IPFS host failed or was cancelled, so Forge may name packs no durable node holds. A later run will not notice. The job summary of $RUN_URL says what failed; any unreplicated CARs are in the run's artifact. Import them on the IPFS host (tools/forge-sync/README.md), then close this issue."
+          elif [ "$SYNC" = success ] && [ "${MISSING:-0}" != 0 ]; then
+            exit 0 # only the audit failed, and it has its own issue
+          elif [ "$SYNC" = success ] && [ "$AUDIT" = failure ]; then
+            title="Forge pack audit could not run"
+            body="The Forge sync matched $FORGE_REMOTE to GitHub, but the pack audit could not read the pack manifests, so whether every pack is on a durable node is unknown until a run checks again. See $RUN_URL."
+          elif [ "$BUDGET" = spent ]; then
+            title="Forge sync key budget spent"
+            body="The Forge sync pushed nothing: the signing key's budget or the identity's balance cannot pay for a push (see $RUN_URL). Rotate FORGE_MAINNET_KEY or top up the identity (tools/forge-sync/README.md), then run the workflow by hand; a passing run closes this issue. Until then pushes to master skip the sync."
           else
             title="Forge sync failing"
             body="The Forge sync failed before pushing anything, so $FORGE_REMOTE is behind GitHub until a run passes. See $RUN_URL."
@@ -213,6 +286,32 @@ jobs:
           else
             gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
           fi
+
+      # Its own issue, so a loss the audit finds is never folded into another failure's.
+      - name: Open the pack audit issue
+        if: always() && steps.audit.outputs.missing != '' && steps.audit.outputs.missing != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISSING: ${{ steps.audit.outputs.missing }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Forge names packs no durable node holds"
+          existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" -R "$GITHUB_REPOSITORY" --body "Again ($MISSING pack(s)): $RUN_URL"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "The pack audit found $MISSING pack(s) that $FORGE_REMOTE names but neither Platform nor the IPFS host holds; the job summary of $RUN_URL lists them. Import their CARs on the IPFS host, or push them again with \`dg reseed --from-local\` (tools/forge-sync/README.md), then close this issue."
+          fi
+
+      - name: Close the budget issue
+        if: success() && !inputs.dry-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for n in $(gh issue list -R "$GITHUB_REPOSITORY" --state open --search '"Forge sync key budget spent" in:title' --json number --jq '.[].number'); do
+            gh issue close "$n" -R "$GITHUB_REPOSITORY" --comment "Fixed: $RUN_URL synced Forge."
+          done
 
       - name: Clean up the ssh key
         if: always()
