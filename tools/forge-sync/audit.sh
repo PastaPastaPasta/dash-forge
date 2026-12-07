@@ -20,12 +20,22 @@ DURABLE_GATEWAY=${DURABLE_GATEWAY:-https://ipfs.dashhq.org}
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 OUTPUT=${GITHUB_OUTPUT:-/dev/null}
 
+wf_escape() {
+    local s=$1
+    s=${s//'%'/%25}
+    s=${s//$'\r'/%0D}
+    s=${s//$'\n'/%0A}
+    printf '%s' "$s"
+}
 say() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
 fail() {
-    printf '::error title=Forge sync::%s\n' "$1"
+    printf '::error title=Forge sync::%s\n' "$(wf_escape "$1")"
     printf '\n**Failed:** %s\n' "$1" >>"$SUMMARY"
     exit 1
 }
+
+CID_RE='^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,})$'
+valid_cid() { [[ "$1" =~ $CID_RE ]]; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -50,7 +60,7 @@ jq -r --arg gw "$DURABLE_GATEWAY/ipfs/" '
     .[0].packHash,
     (any(.[]; any(.mirrors[]?; .ok == true and (.scheme == "platform" or (.uri | https_copy)))
         or (.packMirror.serving.uri? | https_copy))),
-    (any(.[].mirrors[]?; .ok == true and (.uri | startswith($gw + "bafkr")))),
+    (any(.[].mirrors[]?; .ok == true and (.uri | startswith($gw + "bafkr")) and ((.uri | ltrimstr($gw) | split("?")[0] | split("#")[0] | split("/")[0]) | test("^b[a-z2-7]{50,}$")))),
     ([.[].mirrors[]?.uri | capture("/ipfs/(?<c>[^/?#]+)").c] | unique | join(","))
   ] | @tsv' "$work/status" >"$work/packs"
 
@@ -58,9 +68,10 @@ jq -r --arg gw "$DURABLE_GATEWAY/ipfs/" '
 # the host. A multi-block pack is read in full and must hash to its packHash: a failed import can
 # leave some of its blocks behind, and with NoFetch a missing one cuts the read short.
 held_on_host() {
-    case $2 in
-    bafkr*) curl -fsS -o /dev/null -m 60 -r 0-0 "$DURABLE_GATEWAY/ipfs/$2" 2>/dev/null ;;
-    *) [ "$(curl -fsS -m 600 "$DURABLE_GATEWAY/ipfs/$2" 2>/dev/null | sha256sum | cut -c1-64)" = "$1" ] ;;
+    valid_cid "$2" || return 1
+    case "$2" in
+    bafkr*) curl -fsS -o /dev/null -m 60 -r 0-0 -- "$DURABLE_GATEWAY/ipfs/$2" 2>/dev/null ;;
+    *) [ "$(curl -fsS -m 600 -- "$DURABLE_GATEWAY/ipfs/$2" 2>/dev/null | sha256sum | cut -c1-64)" = "$1" ] ;;
     esac
 }
 
@@ -69,13 +80,26 @@ missing=()
 while IFS=$'\t' read -r hash held raw_held cids; do
     total=$((total + 1))
     [ "$held" = true ] || [ "$raw_held" = true ] && continue
-    for cid in ${cids//,/ }; do
+    valid_cids=()
+    while IFS= read -r cid; do
+        [ -n "$cid" ] || continue
+        if ! valid_cid "$cid"; then
+            printf '::warning title=Forge sync::ignoring invalid CID in pack manifest %s\n' "$(wf_escape "${hash:0:12}")"
+            continue
+        fi
+        valid_cids+=("$cid")
         if held_on_host "$hash" "$cid"; then
             held=true
             break
         fi
-    done
-    [ "$held" = true ] || missing+=("${hash:0:12} (${cids:-no CID})")
+    done < <(printf '%s\n' "$cids" | tr ',' '\n')
+    if [ "$held" != true ]; then
+        if [ ${#valid_cids[@]} -gt 0 ]; then
+            missing+=("${hash:0:12} ($(IFS=,; printf '%s' "${valid_cids[*]}"))")
+        else
+            missing+=("${hash:0:12} (no valid CID)")
+        fi
+    fi
 done <"$work/packs"
 
 echo "missing=${#missing[@]}" >>"$OUTPUT"

@@ -31,10 +31,11 @@ To run code that is not in a release, pin a commit you have reviewed in the URL 
 | `FORGE_FAIL_ON_PARTIAL` | `"false"` | `"true"` fails the import job when it ends partial (exit 4). By default a partial run is a warning. |
 | `FORGE_INCLUDE_MEMBERS_ONLY` | `"false"` | `"true"` publishes issues or merge requests that are members-only on GitLab. They become public and permanent. |
 | `FORGE_GITLAB_ALLOW_HTTP` | `"false"` | `"true"` allows an `http://` GitLab. |
+| `FORGE_ALLOW_UNLIMITED_KEY` | `"false"` | `"true"` accepts an identity JSON file as `DASH_FORGE_KEY` (no key spending budget). Default `"false"`: only a `dfk1:` runner key. |
 
 Secrets, all Protected (the jobs run only on protected branches and tags):
 
-- `DASH_FORGE_KEY`: a **File** variable holding the CI identity or a `dfk1:` key. Any other type is refused, and its value is never printed.
+- `DASH_FORGE_KEY`: a **File** variable holding a `dfk1:` runner key (or an identity JSON file with `FORGE_ALLOW_UNLIMITED_KEY: "true"`). Any other type is refused, and its value is never printed.
 - `GITLAB_TOKEN`: masked, a project access token with `read_api`.
 - The S3 keys, masked.
 

@@ -6,8 +6,15 @@
 set -euo pipefail
 
 errors=0
+wf_escape() {
+    local s=$1
+    s=${s//'%'/%25}
+    s=${s//$'\r'/%0D}
+    s=${s//$'\n'/%0A}
+    printf '%s' "$s"
+}
 fail() {
-    printf '::error title=Invalid input %s::%s\n' "$1" "$2"
+    printf '::error title=Invalid input %s::%s\n' "$(wf_escape "$1")" "$(wf_escape "$2")"
     errors=$((errors + 1))
 }
 # match <input-name> <value> <ERE> <message>
@@ -17,13 +24,79 @@ match() {
 bool() {
     case "$2" in true | false) ;; *) fail "$1" "must be 'true' or 'false'" ;; esac
 }
+# Reject private, loopback, link-local, metadata, CGNAT, multicast, reserved, or malformed hosts.
+valid_url_host() {
+    local host=$1 allow_loopback=${2:-0}
+    host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+    [ -n "$host" ] && [ "${#host}" -le 253 ] || return 1
+    [[ "$host" != .* && "$host" != *. && "$host" != *..* ]] || return 1
+
+    local IFS=. labels=() lbl all_num_or_hex=1
+    read -r -a labels <<<"$host"
+    [ "${#labels[@]}" -ge 1 ] || return 1
+    for lbl in "${labels[@]}"; do
+        [[ "$lbl" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || return 1
+        [[ "$lbl" =~ ^([0-9]+|0x[0-9a-f]+)$ ]] || all_num_or_hex=0
+    done
+
+    if [ "$allow_loopback" -eq 1 ] && { [ "$host" = localhost ] || [ "$host" = 127.0.0.1 ]; }; then
+        return 0
+    fi
+
+    case "$host" in
+        localhost | *.localhost | metadata.google.internal) return 1 ;;
+    esac
+
+    if [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        local a=${labels[0]} b=${labels[1]} c=${labels[2]} d=${labels[3]} o
+        for o in "$a" "$b" "$c" "$d"; do
+            [[ "$o" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+            [ "$o" -le 255 ] || return 1
+        done
+        if [ "$a" -eq 0 ] || [ "$a" -eq 10 ] || [ "$a" -eq 127 ] || [ "$a" -ge 224 ]; then return 1; fi
+        if [ "$a" -eq 100 ] && [ "$b" -ge 64 ] && [ "$b" -le 127 ]; then return 1; fi
+        if [ "$a" -eq 169 ] && [ "$b" -eq 254 ]; then return 1; fi
+        if [ "$a" -eq 172 ] && [ "$b" -ge 16 ] && [ "$b" -le 31 ]; then return 1; fi
+        if [ "$a" -eq 192 ] && [ "$b" -eq 168 ]; then return 1; fi
+        if [ "$a" -eq 192 ] && [ "$b" -eq 0 ] && { [ "$c" -eq 0 ] || [ "$c" -eq 2 ]; }; then return 1; fi
+        if [ "$a" -eq 198 ] && { [ "$b" -eq 18 ] || [ "$b" -eq 19 ]; }; then return 1; fi
+        return 0
+    fi
+
+    [ "${#labels[@]}" -ge 2 ] || return 1
+    [ "$all_num_or_hex" -eq 0 ] || return 1
+    local tld=${labels[${#labels[@]}-1]}
+    [[ ! "$tld" =~ ^[0-9]+$ ]] || return 1
+    return 0
+}
 # An https:// origin with an optional plain path. http:// only for loopback when $3 = loopback.
 url() {
-    local re='^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
-    if [ "${3:-}" = loopback ]; then
-        re='^(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost))(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
+    local name=$1 val=$2 allow_loopback=0
+    [ "${3:-}" != loopback ] || allow_loopback=1
+    local re='^(https?)://([A-Za-z0-9.-]+)(:([0-9]{1,5}))?(/[A-Za-z0-9._~/-]*)?$'
+    if [[ "$val" == *$'\n'* || "$val" == *$'\r'* || ! "$val" =~ $re ]]; then
+        fail "$name" "must be an https:// URL (letters, digits and . _ ~ / - only), got an invalid value"
+        return 0
     fi
-    match "$1" "$2" "$re" "must be an https:// URL (letters, digits and . _ ~ / - only), got an invalid value"
+    local scheme=${BASH_REMATCH[1]} host=${BASH_REMATCH[2]} port=${BASH_REMATCH[4]}
+    local host_lc
+    host_lc=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+    if [ "$scheme" = http ]; then
+        if [ "$allow_loopback" -ne 1 ] || { [ "$host_lc" != 127.0.0.1 ] && [ "$host_lc" != localhost ]; }; then
+            fail "$name" "must be an https:// URL (http:// is allowed only for loopback), got an invalid value"
+            return 0
+        fi
+    fi
+    if [ -n "$port" ]; then
+        if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$port" -gt 65535 ]; then
+            fail "$name" "URL port must be between 1 and 65535"
+            return 0
+        fi
+    fi
+    if ! valid_url_host "$host" "$allow_loopback"; then
+        fail "$name" "URL host must be a valid public hostname (private/metadata IPs and malformed hosts are refused)"
+        return 0
+    fi
 }
 
 name='[A-Za-z0-9][A-Za-z0-9._-]{0,99}'

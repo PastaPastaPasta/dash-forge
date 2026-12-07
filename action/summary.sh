@@ -8,6 +8,7 @@
 # FORGE_MIRROR_NOW_MS overrides the clock (tests). Always exits 0: the import step's own
 # exit code decides whether the job fails; this step only reports.
 set -Eeuo pipefail
+shopt -u patsub_replacement 2>/dev/null || true
 # A rendering bug or an unexpected summary shape must not fail a job whose import worked.
 trap 'printf "::warning title=Forge mirror::could not render the run summary (line %s)\n" "$LINENO"; exit 0' ERR
 
@@ -28,10 +29,16 @@ annotate() { printf '::%s title=%s::%s\n' "$1" "$2" "$(esc "$3")"; }
 output() {
     if [ -n "${GITHUB_OUTPUT:-}" ]; then printf '%s=%s\n' "$1" "$2" >>"$GITHUB_OUTPUT"; fi
 }
-# One Markdown table cell: no newlines, no column breaks.
+# One Markdown table cell / summary value: no newlines, no column breaks, no raw HTML.
 cell() {
-    local s=${1//$'\n'/ }
-    printf '%s' "${s//|/\\|}"
+    local s=$1
+    s=${s//$'\r'/ }
+    s=${s//$'\n'/ }
+    s=${s//&/&amp;}
+    s=${s//</&lt;}
+    s=${s//>/&gt;}
+    s=${s//|/\\|}
+    printf '%s' "$s"
 }
 
 if ! jq -e 'type == "object"' "$json" >/dev/null 2>&1; then

@@ -31,8 +31,11 @@
 #   FORGE_MIN_BUDGET DASH the key's budget and the identity's balance must each still hold
 #                  before a push (default: 0.01, above a push's ~0.007 estimate; 0: no check)
 #   KUBO_API       the job's kubo RPC API                 (default: http://127.0.0.1:5001)
-#   PIN_CMD        command that reads one CAR on stdin and pins it on the IPFS host (empty: no
+#   PIN_CMD        executable path or whitespace-separated argv that reads one CAR on stdin
+#                  and pins it on the IPFS host (executed directly without a shell; empty: no
 #                  preflight, and replicate.sh does nothing)
+#   FORGE_KEY_NAME secret name shown in rotation hints (default: FORGE_MAINNET_KEY on mainnet,
+#                  DASH_FORGE_KEY otherwise)
 #   STATE_DIR      where steps 3 and replicate.sh share state (required with PIN_CMD)
 #   DRY_RUN=1      compare only
 set -euo pipefail
@@ -43,12 +46,20 @@ FORGE_COST_CAP=${FORGE_COST_CAP:-0.05}
 FORGE_MIN_BUDGET=${FORGE_MIN_BUDGET:-0.01}
 KUBO_API=${KUBO_API:-http://127.0.0.1:5001}
 PIN_CMD=${PIN_CMD:-}
+FORGE_KEY_NAME=${FORGE_KEY_NAME:-$([ "$FORGE_NETWORK" = mainnet ] && echo FORGE_MAINNET_KEY || echo DASH_FORGE_KEY)}
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 OUTPUT=${GITHUB_OUTPUT:-/dev/null}
 
+wf_escape() {
+    local s=$1
+    s=${s//'%'/%25}
+    s=${s//$'\r'/%0D}
+    s=${s//$'\n'/%0A}
+    printf '%s' "$s"
+}
 say() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
 fail() {
-    printf '::error title=Forge sync::%s\n' "$1"
+    printf '::error title=Forge sync::%s\n' "$(wf_escape "$1")"
     printf '\n**Failed:** %s\n' "$1" >>"$SUMMARY"
     exit 1
 }
@@ -152,7 +163,7 @@ if [ "$FORGE_MIN_BUDGET" != 0 ]; then
         fail "could not read what is left of the signing key's budget, so nothing was pushed"
     short=()
     [ -z "$left" ] || [ "$left" -ge "$floor" ] ||
-        short+=("the signing key has $(dash "$left") DASH of budget left: rotate FORGE_MAINNET_KEY")
+        short+=("the signing key has $(dash "$left") DASH of budget left: rotate $FORGE_KEY_NAME")
     [ -n "$balance" ] || fail "could not read the identity's balance, so nothing was pushed"
     [ "$balance" -ge "$floor" ] ||
         short+=("the identity has $(dash "$balance") DASH left: top it up")
@@ -167,7 +178,16 @@ fi
 
 if [ -n "$PIN_CMD" ]; then
     : "${STATE_DIR:?STATE_DIR is required with PIN_CMD}"
-    ready=$(env -u DASH_FORGE_KEY bash -c "$PIN_CMD" </dev/null 2>&1) || true
+    [[ "$PIN_CMD" != *$'\n'* && "$PIN_CMD" != *$'\r'* ]] || fail "PIN_CMD must be a single line"
+    pin_cmd=()
+    if [ -f "$PIN_CMD" ] && [ -x "$PIN_CMD" ]; then
+        pin_cmd=("$PIN_CMD")
+    else
+        IFS=$' \t' read -r -a pin_cmd <<<"$PIN_CMD"
+    fi
+    [ "${#pin_cmd[@]}" -gt 0 ] || fail "PIN_CMD is empty"
+    [[ "${pin_cmd[0]}" != -* ]] || fail "PIN_CMD must not start with '-'"
+    ready=$(env -u DASH_FORGE_KEY -- "${pin_cmd[@]}" </dev/null 2>&1) || true
     [ "$ready" = ready ] || fail "the IPFS host is not ready to take packs, so nothing was pushed: $ready"
     mkdir -p "$STATE_DIR"
     curl -fsS -m 60 -X POST "$KUBO_API/api/v0/pin/ls?type=recursive&quiet=true" |
@@ -184,7 +204,7 @@ if ! git -c dash.storage="$FORGE_STORAGE" -c dash.confirm=refuse -c dash.costWar
     if grep -qE '\[E40[12]\]' "$work/push.log"; then
         echo "budget=spent" >>"$OUTPUT"
         say ""
-        say "**The signing key's budget is spent.** Rotate FORGE_MAINNET_KEY (tools/forge-sync/README.md)."
+        say "**The signing key's budget is spent.** Rotate $FORGE_KEY_NAME (tools/forge-sync/README.md)."
     fi
     # Only a push that moved no ref may say nothing landed; an unreadable Forge counts as moved.
     if [ -d "${STATE_DIR:-/nonexistent}" ] && git ls-remote forge </dev/null >"$work/ls-after" 2>/dev/null &&

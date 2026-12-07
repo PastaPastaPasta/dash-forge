@@ -9,9 +9,21 @@ set -eu
 max=$((512 * 1024 * 1024))
 umask 077
 tmp=$(mktemp /tmp/forge-ci-XXXXXXXX)
+cids_file=$(mktemp /tmp/forge-ci-cids-XXXXXXXX)
 name="${tmp##*/}.car"
-cleanup() { rm -f "$tmp"; docker exec forge-ipfs rm -f "/tmp/$name" >/dev/null 2>&1 || true; }
+cleanup() {
+  rm -f -- "$tmp" "$cids_file"
+  docker exec forge-ipfs rm -f -- "/tmp/$name" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+valid_cid() {
+  [ "$(printf '%s\n' "$1" | wc -l | tr -d ' ')" -eq 1 ] &&
+    printf '%s\n' "$1" | grep -Eq '^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,})$'
+}
+
 head -c $((max + 1)) > "$tmp"
 size=$(stat -c %s "$tmp")
 if [ "$size" -eq 0 ]; then
@@ -21,10 +33,16 @@ if [ "$size" -eq 0 ]; then
 fi
 [ "$size" -le "$max" ] || { echo "refused: CAR over 512 MiB" >&2; exit 3; }
 docker cp "$tmp" "forge-ipfs:/tmp/$name"
-out=$(docker exec forge-ipfs ipfs dag import --pin-roots "/tmp/$name")
+out=$(docker exec forge-ipfs ipfs dag import --pin-roots -- "/tmp/$name")
 printf '%s\n' "$out"
-for cid in $(printf '%s\n' "$out" | awk -F'\t' '$1 == "Pinned root" && $3 == "success" {print $2}'); do
-  docker exec forge-ipfs ipfs pin ls --type=recursive "$cid" >/dev/null
+printf '%s\n' "$out" | awk -F'\t' '$1 == "Pinned root" && $3 == "success" && $2 != "" {print $2}' >"$cids_file"
+while IFS= read -r cid; do
+  [ -n "$cid" ] || continue
+  valid_cid "$cid" || { echo "refused: invalid CID in ipfs dag import output" >&2; exit 3; }
+  docker exec forge-ipfs ipfs pin ls --type=recursive -- "$cid" >/dev/null
   printf 'confirmed\t%s\n' "$cid"
-  (docker exec forge-ipfs ipfs routing provide "$cid" >/dev/null 2>&1 &)
-done
+done <"$cids_file"
+if [ -s "$cids_file" ]; then
+  # shellcheck disable=SC2016 # $1 is expanded by the inner sh invoked by xargs
+  xargs -n 1 -P 4 sh -c 'docker exec forge-ipfs ipfs routing provide -- "$1" >/dev/null 2>&1 || true' sh <"$cids_file" || true
+fi

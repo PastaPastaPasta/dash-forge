@@ -10,6 +10,7 @@
 # Literal $VARS in single quotes below are GitLab rule expressions.
 # shellcheck disable=SC2016
 set -euo pipefail
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 
 here=$(cd "$(dirname "$0")" && pwd)
 tpl="$here/dash-forge-mirror.yml"
@@ -55,7 +56,7 @@ else
 fi
 
 # 2. shellcheck every script block (GitLab runs them with sh in this image).
-for key in .dash-forge/before_script/0 forge-mirror-code/script/0 forge-import/script/0; do
+for key in .dash-forge/before_script/0 .dash-forge/after_script/0 forge-mirror-code/script/0 forge-import/script/0; do
     yq "$key" "$tpl" >"$tmp/block.sh"
     [ -s "$tmp/block.sh" ] || fail "no script at $key"
     # SC2016: single-quoted refspecs are literal on purpose.
@@ -122,7 +123,12 @@ for job_name in forge-mirror-code forge-import; do
 done
 [ "$(yq 'forge-import/allow_failure/exit_codes/0' "$tpl")" = 4 ] || fail "partial (4) is not a warning"
 
-# 5. before_script: the key must be a file; nothing installs without a pinned version.
+# 5. before_script: the key must be a file (and dfk1: unless opted in); pins are validated;
+# nothing installs without a pinned version; binaries are never cached.
+yq '.dash-forge/cache/paths/[]' "$tpl" | grep -q '\.forge/bin' && fail ".forge/bin/ must not be cached"
+yq '.dash-forge/after_script/0' "$tpl" | grep -q '\.forge/work' || fail "after_script does not clean .forge/work"
+[ "$(yq variables/FORGE_ALLOW_UNLIMITED_KEY "$tpl")" = false ] || fail "FORGE_ALLOW_UNLIMITED_KEY must default to false"
+
 yq .dash-forge/before_script/0 "$tpl" >"$tmp/before.sh"
 # Stop the script right after the key checks and the install decision: replace the rest
 # with a marker (the lines up to "Network and storage" are what is tested here).
@@ -133,25 +139,89 @@ for b in git-remote-dash forge-import dg; do printf '#!/bin/sh\necho "%s 0.0.0"\
 chmod +x "$tmp/fakebin"/*
 before() {
     env -i PATH="$tmp/fakebin:/usr/bin:/bin" CI_PROJECT_DIR="$tmp/proj" FORGE_VERSION="" FORGE_SOURCE_REF="" \
+        FORGE_SOURCE_REPO="https://github.com/PastaPastaPasta/dash-forge" FORGE_ALLOW_UNLIMITED_KEY="false" \
         "$@" sh "$tmp/before-head.sh" >"$tmp/before.out" 2>&1
 }
 mkdir -p "$tmp/proj"
 secret='{"identityId":"X","identityKeys":[{"privateKeyWif":"cSECRETwif"}]}'
+dfk1='dfk1:testnet:X:3:cSECRETwif'
 if before DASH_FORGE_KEY="$secret"; then fail "a non-file DASH_FORGE_KEY was accepted"; fi
 grep -q 'must be a File variable' "$tmp/before.out" || fail "no File-variable message"
 grep -q cSECRET "$tmp/before.out" && fail "the key was printed"
-if before DASH_FORGE_KEY=dfk1:devnet:X:3:cSECRETwif; then fail "an inline dfk1 key was accepted"; fi
+if before DASH_FORGE_KEY="$dfk1"; then fail "an inline dfk1 key was accepted"; fi
 grep -q cSECRET "$tmp/before.out" && fail "the dfk1 key was printed"
+printf '%s\n' "$dfk1" >"$tmp/key.dfk1"
+before DASH_FORGE_KEY="$tmp/key.dfk1" || fail "a dfk1 File variable was refused: $(cat "$tmp/before.out")"
+grep -q REACHED-END "$tmp/before.out" || fail "before_script stopped early with a dfk1 key file"
+# Unlimited identity JSON file is refused unless FORGE_ALLOW_UNLIMITED_KEY=true.
 printf '%s' "$secret" >"$tmp/key.json"
-before DASH_FORGE_KEY="$tmp/key.json" || fail "a File variable was refused: $(cat "$tmp/before.out")"
-grep -q REACHED-END "$tmp/before.out" || fail "before_script stopped early with a key file"
+if before DASH_FORGE_KEY="$tmp/key.json"; then fail "an identity JSON file was accepted without FORGE_ALLOW_UNLIMITED_KEY=true"; fi
+grep -q 'FORGE_ALLOW_UNLIMITED_KEY' "$tmp/before.out" || fail "no unlimited-key message"
+grep -q cSECRET "$tmp/before.out" && fail "the identity key was printed"
+before DASH_FORGE_KEY="$tmp/key.json" FORGE_ALLOW_UNLIMITED_KEY=true || fail "identity JSON with opt-in was refused: $(cat "$tmp/before.out")"
+grep -q REACHED-END "$tmp/before.out" || fail "before_script stopped early with opt-in identity JSON"
+# Strict validation of FORGE_VERSION and FORGE_SOURCE_REF.
+before DASH_FORGE_KEY="$tmp/key.dfk1" FORGE_VERSION="0.3.2" || fail "valid FORGE_VERSION 0.3.2 refused"
+before DASH_FORGE_KEY="$tmp/key.dfk1" FORGE_VERSION="v0.3.2-rc.1" || fail "valid FORGE_VERSION v0.3.2-rc.1 refused"
+for bad_ver in "master" "vv0.3.2" "0.3.2/../../evil" "0.3.2;id" $'0.3.2\nevil'; do
+    if before DASH_FORGE_KEY="$tmp/key.dfk1" FORGE_VERSION="$bad_ver"; then fail "bad FORGE_VERSION '$bad_ver' accepted"; fi
+done
+before DASH_FORGE_KEY="$tmp/key.dfk1" FORGE_SOURCE_REF="0123456789abcdef0123456789abcdef01234567" || fail "valid FORGE_SOURCE_REF refused"
+for bad_ref in "master" "0123456" "0123456789ABCDEF0123456789ABCDEF01234567" "0123456789abcdef0123456789abcdef01234567;id" $'0123456789abcdef0123456789abcdef01234567\nevil'; do
+    if before DASH_FORGE_KEY="$tmp/key.dfk1" FORGE_SOURCE_REF="$bad_ref"; then fail "bad FORGE_SOURCE_REF '$bad_ref' accepted"; fi
+done
 # Nothing on PATH and nothing pinned: refuse to install.
 rm -rf "$tmp/fakebin"
-if before DASH_FORGE_KEY="$tmp/key.json"; then fail "installed with neither FORGE_VERSION nor FORGE_SOURCE_REF"; fi
+if before DASH_FORGE_KEY="$tmp/key.dfk1"; then fail "installed with neither FORGE_VERSION nor FORGE_SOURCE_REF"; fi
 grep -q 'FORGE_VERSION' "$tmp/before.out" || fail "no pinning message"
-# Installers run without secrets; protoc is checksummed.
+# Release download verifies SHA256SUMS directly and refuses a checksum mismatch.
+mkdir -p "$tmp/rel/dash-forge-0.3.2-x86_64-unknown-linux-gnu" "$tmp/dlbin"
+for b in dg git-remote-dash forge-import; do
+    printf '#!/bin/sh\necho "%s 0.3.2"\n' "$b" >"$tmp/rel/dash-forge-0.3.2-x86_64-unknown-linux-gnu/$b"
+done
+tar -czf "$tmp/rel/dash-forge-0.3.2-x86_64-unknown-linux-gnu.tar.gz" -C "$tmp/rel" dash-forge-0.3.2-x86_64-unknown-linux-gnu
+good_sha=$(sha256sum "$tmp/rel/dash-forge-0.3.2-x86_64-unknown-linux-gnu.tar.gz" | awk '{print $1}')
+printf '%s  dash-forge-0.3.2-x86_64-unknown-linux-gnu.tar.gz\n' "$good_sha" >"$tmp/rel/SHA256SUMS"
+printf '#!/bin/sh\necho x86_64\n' >"$tmp/dlbin/uname"
+cat >"$tmp/dlbin/curl" <<EOF
+#!/bin/sh
+[ -z "\${DASH_FORGE_KEY:-}" ] || { echo "secret leaked to curl" >&2; exit 9; }
+out=""
+url=""
+while [ \$# -gt 0 ]; do
+    case "\$1" in
+        -o) out=\$2; shift ;;
+        https://*) url=\$1 ;;
+    esac
+    shift
+done
+case "\$url" in
+    */SHA256SUMS) cp "$tmp/rel/SHA256SUMS" "\$out" ;;
+    *.tar.gz)
+        if [ -n "\${TAMPER:-}" ]; then printf 'tampered' >"\$out"; else cp "$tmp/rel/dash-forge-0.3.2-x86_64-unknown-linux-gnu.tar.gz" "\$out"; fi
+        ;;
+    *) exit 22 ;;
+esac
+EOF
+chmod +x "$tmp/dlbin/uname" "$tmp/dlbin/curl"
+env -i PATH="$tmp/dlbin:/usr/bin:/bin" CI_PROJECT_DIR="$tmp/proj-dl" FORGE_VERSION="0.3.2" FORGE_SOURCE_REF="" \
+    FORGE_SOURCE_REPO="https://github.com/PastaPastaPasta/dash-forge" FORGE_ALLOW_UNLIMITED_KEY="false" \
+    DASH_FORGE_KEY="$tmp/key.dfk1" sh "$tmp/before-head.sh" >"$tmp/before.out" 2>&1 || fail "verified release install failed: $(cat "$tmp/before.out")"
+grep -q REACHED-END "$tmp/before.out" || fail "release install did not complete"
+[ -x "$tmp/proj-dl/.forge/bin/dg" ] || fail "release install did not install dg"
+if env -i PATH="$tmp/dlbin:/usr/bin:/bin" CI_PROJECT_DIR="$tmp/proj-bad" FORGE_VERSION="0.3.2" FORGE_SOURCE_REF="" \
+    FORGE_SOURCE_REPO="https://github.com/PastaPastaPasta/dash-forge" FORGE_ALLOW_UNLIMITED_KEY="false" \
+    DASH_FORGE_KEY="$tmp/key.dfk1" TAMPER=1 sh "$tmp/before-head.sh" >"$tmp/before.out" 2>&1; then
+    fail "tampered release archive was accepted"
+fi
+[ ! -e "$tmp/proj-bad/.forge/bin/dg" ] || fail "tampered release installed dg"
+# Installers run without secrets, enforce HTTPS+TLS1.2, use mktemp, never fetch raw install.sh, and verify SHA256.
 grep -q 'env -u DASH_FORGE_KEY -u GITLAB_TOKEN' "$tmp/before.sh" || fail "an installer sees the secrets"
-grep -q 'sha256sum -c' "$tmp/before.sh" || fail "protoc is not checksummed"
+grep -q -- "--proto '=https'" "$tmp/before.sh" || fail "curl does not enforce --proto '=https'"
+grep -q -- '--tlsv1.2' "$tmp/before.sh" || fail "curl does not enforce --tlsv1.2"
+grep -q 'sha256sum -c' "$tmp/before.sh" || fail "downloads are not checksummed"
+grep -q '/tmp/protoc\.zip' "$tmp/before.sh" && fail "predictable /tmp/protoc.zip path still used"
+grep -q 'raw\.githubusercontent\.com' "$tmp/before.sh" && fail "still fetches unverified raw install.sh"
 grep -q 'dash.replicas' "$tmp/before.sh" || fail "s3 storage does not set dash.replicas"
 
 if [ "$fails" -ne 0 ]; then

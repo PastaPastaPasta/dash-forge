@@ -47,8 +47,8 @@ variables:
   FORGE_NETWORK: testnet
   FORGE_DEVNET_NAME: ""
   # What to install. One of the two is required:
-  #   FORGE_VERSION     a published Dash Forge release (e.g. 0.3.2), checked against its
-  #                     SHA256SUMS by the install.sh of that release's tag;
+  #   FORGE_VERSION     a published Dash Forge release (e.g. 0.3.2), verified directly against
+  #                     its release SHA256SUMS;
   #   FORGE_SOURCE_REF  a full dash-forge commit id you have reviewed, built from source
   #                     (for code that is not in a release). The helper runs with your key,
   #                     so never a branch name.
@@ -85,6 +85,10 @@ variables:
   # "true": fail the import job when some items were skipped or could not be read
   # (status partial, exit 4). Default: a warning, since the next run retries them.
   FORGE_FAIL_ON_PARTIAL: "false"
+  # "true": accept an identity JSON file as DASH_FORGE_KEY. Its keys have no spending budget,
+  # so repeated runs could spend the identity's whole balance. Default "false": only a dfk1:
+  # runner key, whose budget Platform enforces.
+  FORGE_ALLOW_UNLIMITED_KEY: "false"
 
 .dash-forge:
   image: rust:1-bookworm
@@ -97,17 +101,21 @@ variables:
     # The whole history (new projects clone 20 commits deep; a shallow push is refused).
     GIT_DEPTH: "0"
     GIT_STRATEGY: clone
+  # Cache only incremental sync state (non-executable JSON). Never cache .forge/bin/ so an
+  # untrusted ref cannot poison executables used by protected DASH_FORGE_KEY jobs.
   cache:
-    key: dash-forge-$FORGE_VERSION-$FORGE_SOURCE_REF
+    key: dash-forge-state
     paths:
-      - .forge/bin/
       - .forge/state/
   before_script:
     - |
       set -eu
-      FORGE_DIR="$CI_PROJECT_DIR/.forge"
+      FORGE_DIR="${CI_PROJECT_DIR:?}/.forge"
+      rm -rf "${FORGE_DIR:?}/bin"
       mkdir -p "$FORGE_DIR/bin" "$FORGE_DIR/state"
       export PATH="$FORGE_DIR/bin:$PATH"
+      dl_tmp=""
+      trap '[ -z "$dl_tmp" ] || rm -rf "$dl_tmp"' EXIT
       # --- The signing key: a File variable only ---------------------------------------
       # A File variable is a path. Anything else is the key itself in the job's
       # environment, one `echo` away from the log: refuse it, and never print it.
@@ -116,8 +124,46 @@ variables:
         exit 1
       fi
       if [ ! -f "$DASH_FORGE_KEY" ]; then
-        echo "DASH_FORGE_KEY must be a File variable (Settings > CI/CD > Variables > Type: File), holding the identity file or a dfk1: key. Its value is not shown." >&2
+        echo "DASH_FORGE_KEY must be a File variable (Settings > CI/CD > Variables > Type: File), holding a dfk1: key (or an identity file with FORGE_ALLOW_UNLIMITED_KEY=true). Its value is not shown." >&2
         exit 1
+      fi
+      key_kind=$(awk 'NF { sub(/^[[:space:]]+/, ""); if (/^dfk1:[^:]+:[^:]+:[^:]+:[^[:space:]]+/) print "dfk1"; else if (/^\{/) print "json"; else print "other"; exit }' "$DASH_FORGE_KEY")
+      case "$key_kind" in
+        dfk1) ;;
+        json)
+          if [ "${FORGE_ALLOW_UNLIMITED_KEY:-false}" != true ]; then
+            echo "DASH_FORGE_KEY is an identity file, whose keys have no spending budget: repeated runs could spend the identity's whole balance. Use a limited dfk1: runner key, or set FORGE_ALLOW_UNLIMITED_KEY: \"true\" to accept the risk." >&2
+            exit 1
+          fi
+          ;;
+        *)
+          echo "DASH_FORGE_KEY file must hold a dfk1:... runner key or (with FORGE_ALLOW_UNLIMITED_KEY=true) an identity JSON file. Its contents are not shown." >&2
+          exit 1
+          ;;
+      esac
+      # --- Validate version / source pin before use -------------------------------------
+      tag=""
+      if [ -n "$FORGE_VERSION" ]; then
+        tag="v${FORGE_VERSION#v}"
+        if [ "$(printf '%s\n' "$tag" | wc -l | tr -d ' ')" -ne 1 ] \
+          || ! printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$'; then
+          echo "FORGE_VERSION must be a release version like 0.3.2 or v0.3.2." >&2
+          exit 1
+        fi
+      fi
+      if [ -n "$FORGE_SOURCE_REF" ]; then
+        if [ "$(printf '%s\n' "$FORGE_SOURCE_REF" | wc -l | tr -d ' ')" -ne 1 ] \
+          || ! printf '%s\n' "$FORGE_SOURCE_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+          echo "FORGE_SOURCE_REF must be a full 40-character lowercase hex commit SHA." >&2
+          exit 1
+        fi
+      fi
+      if [ -n "${FORGE_SOURCE_REPO:-}" ]; then
+        if [ "$(printf '%s\n' "$FORGE_SOURCE_REPO" | wc -l | tr -d ' ')" -ne 1 ] \
+          || ! printf '%s\n' "$FORGE_SOURCE_REPO" | grep -Eq '^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+(\.git)?$'; then
+          echo "FORGE_SOURCE_REPO must be an https:// repository URL." >&2
+          exit 1
+        fi
       fi
       # --- Install dg, git-remote-dash and forge-import into .forge/bin -------------------
       # Installers run without any secret in their environment.
@@ -128,13 +174,43 @@ variables:
         fi
         installed=false
         if [ -n "$FORGE_VERSION" ]; then
-          # The install.sh of the release's own tag checks the archive against SHA256SUMS.
-          tag="v${FORGE_VERSION#v}"
-          if curl -fsSL "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/$tag/install.sh" -o "$FORGE_DIR/install.sh" \
-            && env -u DASH_FORGE_KEY -u GITLAB_TOKEN -u S3_ACCESS_KEY_ID -u S3_SECRET_ACCESS_KEY -u CI_JOB_TOKEN \
-              DASH_FORGE_VERSION="$FORGE_VERSION" DASH_FORGE_INSTALL_DIR="$FORGE_DIR/bin" \
-              DASH_FORGE_BINARIES="dg git-remote-dash forge-import" sh "$FORGE_DIR/install.sh"; then
-            installed=true
+          ver="${tag#v}"
+          case "$(uname -m)" in
+            x86_64) target=x86_64-unknown-linux-gnu ;;
+            aarch64 | arm64) target=aarch64-unknown-linux-gnu ;;
+            *) target="" ;;
+          esac
+          if [ -n "$target" ]; then
+            asset="dash-forge-${ver}-${target}.tar.gz"
+            dl_tmp=$(mktemp -d)
+            base="https://github.com/PastaPastaPasta/dash-forge/releases/download/$tag"
+            if env -u DASH_FORGE_KEY -u GITLAB_TOKEN -u S3_ACCESS_KEY_ID -u S3_SECRET_ACCESS_KEY -u CI_JOB_TOKEN \
+              curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
+                -o "$dl_tmp/SHA256SUMS" "$base/SHA256SUMS"; then
+              expected=$(awk -v f="$asset" '{ n = $2; sub(/^\*/, "", n) } n == f { print $1 }' "$dl_tmp/SHA256SUMS")
+              if [ "$(printf '%s\n' "$expected" | wc -l | tr -d ' ')" -ne 1 ] \
+                || ! printf '%s\n' "$expected" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+                echo "Release $tag SHA256SUMS has no valid digest for $asset." >&2
+                exit 1
+              fi
+              env -u DASH_FORGE_KEY -u GITLAB_TOKEN -u S3_ACCESS_KEY_ID -u S3_SECRET_ACCESS_KEY -u CI_JOB_TOKEN \
+                curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
+                  -o "$dl_tmp/$asset" "$base/$asset"
+              printf '%s  %s\n' "$expected" "$dl_tmp/$asset" | sha256sum -c - >/dev/null
+              mkdir -p "$dl_tmp/x"
+              tar -xzf "$dl_tmp/$asset" -C "$dl_tmp/x"
+              src_dir="$dl_tmp/x/dash-forge-${ver}-${target}"
+              for b in dg git-remote-dash forge-import; do
+                if [ ! -f "$src_dir/$b" ]; then
+                  echo "Release archive $asset does not contain $b." >&2
+                  exit 1
+                fi
+              done
+              install -m 0755 "$src_dir/dg" "$src_dir/git-remote-dash" "$src_dir/forge-import" "$FORGE_DIR/bin/"
+              installed=true
+            fi
+            rm -rf "$dl_tmp"
+            dl_tmp=""
           fi
         fi
         if [ "$installed" != true ]; then
@@ -142,18 +218,23 @@ variables:
             echo "Release $FORGE_VERSION could not be installed, and FORGE_SOURCE_REF is empty." >&2
             exit 1
           fi
-          # Build the pinned commit (the first run takes several minutes; the cache keeps the
-          # binaries). The Platform SDK's build needs protoc >= 22: v28.3, checked by the
-          # sha256 of the release asset (taken 2026-09-27; GitHub lists no digest for it).
+          # Build the pinned commit. The Platform SDK's build needs protoc >= 22: v28.3,
+          # checked by the sha256 of the release asset (taken 2026-09-27).
           case "$(uname -m)" in
             x86_64) pa=x86_64 sum=0ad949f04a6a174da83cdcbdb36dee0a4925272a5b6d83f79a6bf9852076d53f ;;
             aarch64) pa=aarch_64 sum=1de522032a8b194002fe35cab86d747848238b5e4de4f99648372079f5b46f9a ;;
             *) echo "no pinned protoc for $(uname -m)" >&2; exit 1 ;;
           esac
           apt-get update -qq && apt-get install -y -qq unzip >/dev/null
-          curl -fsSLo /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v28.3/protoc-28.3-linux-$pa.zip"
-          echo "$sum  /tmp/protoc.zip" | sha256sum -c -
-          unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
+          dl_tmp=$(mktemp -d)
+          protoc_zip="$dl_tmp/protoc.zip"
+          env -u DASH_FORGE_KEY -u GITLAB_TOKEN -u S3_ACCESS_KEY_ID -u S3_SECRET_ACCESS_KEY -u CI_JOB_TOKEN \
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
+              -o "$protoc_zip" "https://github.com/protocolbuffers/protobuf/releases/download/v28.3/protoc-28.3-linux-$pa.zip"
+          printf '%s  %s\n' "$sum" "$protoc_zip" | sha256sum -c -
+          unzip -q -o "$protoc_zip" -d /usr/local bin/protoc 'include/*'
+          rm -rf "$dl_tmp"
+          dl_tmp=""
           env -u DASH_FORGE_KEY -u GITLAB_TOKEN -u S3_ACCESS_KEY_ID -u S3_SECRET_ACCESS_KEY -u CI_JOB_TOKEN \
             cargo install --locked --root "$FORGE_DIR" --git "$FORGE_SOURCE_REPO" --rev "$FORGE_SOURCE_REF" \
             dg git-remote-dash forge-import
@@ -191,7 +272,7 @@ variables:
       esac
       export GIT_CONFIG_COUNT="$n"
   after_script:
-    - rm -f "$CI_PROJECT_DIR/.forge/storage.toml" "$CI_PROJECT_DIR/.forge/install.sh"
+    - rm -rf "${CI_PROJECT_DIR:?}/.forge/work" "${CI_PROJECT_DIR:?}/.forge/bin" "${CI_PROJECT_DIR:?}/.forge/storage.toml" "${CI_PROJECT_DIR:?}/.forge/install.sh"
 
 forge-mirror-code:
   extends: .dash-forge

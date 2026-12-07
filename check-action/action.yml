@@ -146,7 +146,7 @@ runs:
         DASH_FORGE_VERSION: ${{ inputs.version }}
         DASH_FORGE_INSTALL_DIR: ${{ steps.plan.outputs.dir }}
         DASH_FORGE_BINARIES: dg
-        DASH_FORGE_ATTESTATION: auto
+        DASH_FORGE_ATTESTATION: require
         GH_TOKEN: ${{ github.token }}
       # A failed install is reported by the report step, which honours fail-on-error.
       run: |
@@ -154,8 +154,8 @@ runs:
           echo "failed=dg $DASH_FORGE_VERSION could not be installed (if that release is not published, set install: 'source')" >>"$GITHUB_OUTPUT"
         fi
 
-    # A source build. Its compiled dependencies are cached across runs (build-cache), shared
-    # with the Mirror Action's.
+    # A source build. Its compiled dependencies are cached across runs (build-cache) by exact
+    # key match only (no broad prefix restore-keys), shared with the Mirror Action's.
     - name: Restore the Dash Forge build cache
       id: build-cache
       if: steps.plan.outputs.method == 'source' && inputs.build-cache == 'true'
@@ -167,8 +167,6 @@ runs:
           ~/.cargo/git/db/
           ${{ runner.temp }}/dash-forge-build
         key: ${{ steps.plan.outputs.cache-key }}
-        restore-keys: |
-          dash-forge-build@${{ runner.os }}-${{ runner.arch }}@
 
     - name: Build dg from the action's source
       id: build

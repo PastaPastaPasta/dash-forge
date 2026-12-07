@@ -137,6 +137,19 @@ expect out 'status=ok'
 expect out 'spent-dash=0'
 reject ann 'expires soon'
 
+# HTML escaping in GITHUB_STEP_SUMMARY: <, >, & are escaped in all untrusted summary fields.
+case=summary-html-escape
+printf '{"status":"error","source":"a<script>&b","repo":{"url":"dash://o/r><img>"},"sourceLicense":"MIT & <custom>","error":"fail <img src=x> & boom","counts":{}}' \
+    >"$here/testdata/.xss.json"
+run_summary .xss.json || fail "exited non-zero"
+rm -f "$here/testdata/.xss.json"
+expect md 'a&lt;script&gt;&amp;b'
+expect md 'dash://o/r&gt;&lt;img&gt;'
+expect md 'Source licence: MIT &amp; &lt;custom&gt;'
+expect md '**Error:** fail &lt;img src=x&gt; &amp; boom'
+reject md '<script>'
+reject md '<img'
+
 # validate.sh: every INPUT_* is set explicitly; one override per case.
 validate() {
     : >"$tmp/vout"
@@ -213,6 +226,41 @@ good INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://s3.us-east-1.amazonaws.com 
     INPUT_S3_VIRTUAL_HOSTED=true
 bad INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://x.example INPUT_S3_BUCKET=forge INPUT_S3_VIRTUAL_HOSTED=yes
 bad INPUT_S3_VIRTUAL_HOSTED=true
+# Tightened URL host validation: reject private/metadata IPs, non-canonical IPs, bad ports, and malformed hosts.
+for bad_u in \
+    https://169.254.169.254/latest/meta-data \
+    https://10.0.0.1/bucket \
+    https://172.16.0.1 \
+    https://172.31.255.255 \
+    https://192.168.1.1 \
+    https://127.0.0.1 \
+    https://100.100.100.200 \
+    https://0.0.0.0 \
+    https://224.0.0.1 \
+    https://localhost \
+    https://sub.localhost \
+    https://metadata.google.internal \
+    https://2852039166 \
+    https://0xa9fea9fe \
+    https://127.1 \
+    https://0251.0376.0251.0376 \
+    https://0xa9.0xfe.0xa9.0xfe \
+    https://a..b.example.com \
+    https://.example.com \
+    https://example.com. \
+    https://-bad.example.com \
+    https://singlelabel \
+    https://x.example:0 \
+    https://x.example:99999; do
+    bad INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT="$bad_u" INPUT_S3_BUCKET=forge
+done
+good INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://93.184.216.34 INPUT_S3_BUCKET=forge
+good INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://172.32.0.1:8443/v1 INPUT_S3_BUCKET=forge
+good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://127.0.0.1:5001
+good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://localhost:5001
+good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=https://127.0.0.1:5001
+bad INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=https://169.254.169.254:5001
+bad INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://10.0.0.1:5001
 
 # mirror.sh with stub binaries that record their arguments and environment.
 mkdir -p "$tmp/bin"
@@ -330,6 +378,15 @@ case="mirror s3 without secrets"
 if mirror DASH_FORGE_KEY=dfk1:a:b:1:w INPUT_STORAGE_KIND=s3; then fail "accepted"; fi
 expect log 'S3_SECRET_ACCESS_KEY'
 
+case="mirror die escapes workflow command chars"
+if mirror DASH_FORGE_KEY=dfk1:a:b:1:w INPUT_DRY_RUN=false GITHUB_REPOSITORY_OWNER=bob \
+    INPUT_GITHUB_REPO=$'alice/proj%0A\n::add-mask::injected'; then
+    fail "accepted"
+fi
+! grep -q '^::add-mask::injected' "$tmp/log" || fail "mirror.sh ::error:: allowed workflow command injection: $(cat "$tmp/log")"
+[ "$(grep -c '^::' "$tmp/log")" = 2 ] || fail "mirror.sh emitted unexpected workflow commands: $(cat "$tmp/log")"
+expect log '%250A%0A::add-mask::injected'
+
 # action.yml's defaults: a network Forge is deployed on (testnet, dg's default), and the
 # release cut from this commit (the workspace version), which install 'true' downloads.
 case="action.yml defaults"
@@ -347,6 +404,9 @@ workspace_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/
 [[ -n "$workspace_version" && "$(default_of version)" == "$workspace_version" ]] ||
     fail "version defaults to '$(default_of version)', not the workspace version '$workspace_version' (bump both when cutting a release)"
 [ "$(default_of build-cache)" = true ] || fail "build-cache defaults to '$(default_of build-cache)'"
+grep -q 'DASH_FORGE_ATTESTATION: require' "$here/action.yml" || fail "DASH_FORGE_ATTESTATION must default to require"
+grep -q 'DASH_FORGE_ATTESTATION: auto' "$here/action.yml" && fail "DASH_FORGE_ATTESTATION must not be auto"
+grep -q 'dash-forge-build@' "$here/action.yml" && fail "action.yml must not have broad dash-forge-build@ restore-keys"
 # The defaults pass validation as they are.
 good INPUT_NETWORK="$(default_of network)" INPUT_DEVNET_NAME="$devnet_default" INPUT_VERSION="$(default_of version)"
 expect vout "devnet-name="
@@ -503,6 +563,11 @@ case="install build: protoc for arm64 Linux"
 if install_forge build STUB_PROTOC=3.21.12 STUB_ARCH=aarch64; then fail "succeeded"; fi
 expect curl 'protoc-28.3-linux-aarch_64.zip'
 expect ilog 'protoc 28.3 checksum mismatch'
+
+case="install die escapes workflow command chars"
+if install_forge plan INPUT_INSTALL=$'bad%0A\n::add-mask::injected'; then fail "succeeded"; fi
+[ "$(grep -c '^::' "$tmp/ilog")" = 1 ] || fail "install-forge.sh ::error:: allowed workflow command injection: $(cat "$tmp/ilog")"
+expect ilog '%250A%0A::add-mask::injected'
 
 if [ "$fails" -ne 0 ]; then
     echo "$fails check(s) failed"

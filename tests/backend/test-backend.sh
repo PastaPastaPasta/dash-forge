@@ -69,10 +69,71 @@ mkdir -p "$WORK/shared" && : >"$WORK/shared/unrelated"
 if sh "$SCRIPT" --no-start --dir "$WORK/shared" >/dev/null 2>&1; then bad "refuses a directory with other files"; else ok "refuses a directory with other files"; fi
 mkdir -p "$WORK/linked" && ln -s /etc/passwd "$WORK/linked/forge-auth" && : >"$WORK/linked/settings.env"
 if sh "$SCRIPT" --no-start --dir "$WORK/linked" >/dev/null 2>&1; then bad "refuses to write through a symlink"; else ok "refuses to write through a symlink"; fi
+mkdir -p "$WORK/linked-initd" && ln -s /tmp "$WORK/linked-initd/init.d" && : >"$WORK/linked-initd/settings.env"
+if sh "$SCRIPT" --no-start --dir "$WORK/linked-initd" >/dev/null 2>&1; then bad "refuses symlink init.d"; else ok "refuses symlink init.d"; fi
+mkdir -p "$WORK/linked-initsh/init.d" && ln -s /etc/passwd "$WORK/linked-initsh/init.d/001-forge.sh" && : >"$WORK/linked-initsh/settings.env"
+if sh "$SCRIPT" --no-start --dir "$WORK/linked-initsh" >/dev/null 2>&1; then bad "refuses symlink init.d/001-forge.sh"; else ok "refuses symlink init.d/001-forge.sh"; fi
+ln -s "$WORK/linked-dir-target" "$WORK/linked-dir"
+if sh "$SCRIPT" --no-start --dir "$WORK/linked-dir" >/dev/null 2>&1; then bad "refuses symlink dir"; else ok "refuses symlink dir"; fi
+mkdir -p "$WORK/extra-init/init.d" && : >"$WORK/extra-init/settings.env" && : >"$WORK/extra-init/init.d/002-evil.sh"
+if sh "$SCRIPT" --no-start --dir "$WORK/extra-init" >/dev/null 2>&1; then bad "refuses unexpected file in init.d"; else ok "refuses unexpected file in init.d"; fi
+
+# SEC-H12: --origin glob expansion is rejected immediately and settings.env ORIGINS cannot glob.
+mkdir -p "$WORK/globcwd" && : >"$WORK/globcwd/sentinel-file"
+if (cd "$WORK/globcwd" && sh "$SCRIPT" --no-start --dir "$WORK/globtest" --origin '*') >"$WORK/out" 2>"$WORK/err"; then
+    bad "refuses --origin '*'"
+else
+    check "refuses --origin '*' without globbing" 'grep -qF "not *" "$WORK/err" && ! grep -qF "sentinel-file" "$WORK/err"'
+fi
+mkdir -p "$WORK/globsettings"
+printf 'ORIGINS=*\nAPI_PORT=5001\nGATEWAY_PORT=8080\nSWARM_PORT=4001\nLISTEN=all\n' >"$WORK/globsettings/settings.env"
+if (cd "$WORK/globcwd" && sh "$SCRIPT" --no-start --dir "$WORK/globsettings") >"$WORK/out" 2>"$WORK/err"; then
+    bad "refuses ORIGINS=* from settings.env"
+else
+    check "refuses ORIGINS=* from settings.env without globbing" 'grep -qF "not *" "$WORK/err" && ! grep -qF "sentinel-file" "$WORK/err"'
+fi
+
+# SEC-H12: missing Docker refuses instead of piping get.docker.com to sh (even as root).
+mkdir -p "$WORK/nodocker-bin"
+for cmd in uname printf cat sed awk grep tr od mktemp chmod mv rm mkdir ls stat dirname head cut find; do
+    p=$(command -v "$cmd" 2>/dev/null || true)
+    [ -n "$p" ] && ln -sf "$p" "$WORK/nodocker-bin/$cmd"
+done
+printf '#!/bin/sh\necho 0\n' >"$WORK/nodocker-bin/id"
+printf '#!/bin/sh\necho called >"%s/curl-called"\nexit 0\n' "$WORK" >"$WORK/nodocker-bin/curl"
+chmod +x "$WORK/nodocker-bin/id" "$WORK/nodocker-bin/curl"
+real_sh=$(command -v sh)
+if PATH="$WORK/nodocker-bin" "$real_sh" "$SCRIPT" --dir "$WORK/nodocker" >"$WORK/out" 2>"$WORK/err"; then
+    bad "refuses to auto-install Docker when missing"
+else
+    check "missing Docker prints package manager instructions without calling curl" '[ ! -e "$WORK/curl-called" ] && grep -q "docker.io" "$WORK/err" && grep -q "docs.docker.com" "$WORK/err"'
+fi
+check "script never curls get.docker.com" '! grep -q "get\.docker\.com" "$SCRIPT"'
+check "script never chowns DIR to OWNER_USER" '! grep -qE "chown.*OWNER_USER" "$SCRIPT"'
+check "script does not pass ipfs --api-auth on argv" '! grep -q "ipfs --api-auth" "$SCRIPT"'
+
+# SEC-H12: partial secrets.env.XXXXXX temp file is cleaned up on failure/exit.
+mkdir -p "$WORK/trap-bin" "$WORK/trap-dir"
+real_chmod=$(command -v chmod)
+cat >"$WORK/trap-bin/chmod" <<EOF
+#!/bin/sh
+case "\$2" in
+    */secrets.env.*) exit 1 ;;
+esac
+exec "$real_chmod" "\$@"
+EOF
+chmod +x "$WORK/trap-bin/chmod"
+if PATH="$WORK/trap-bin:$PATH" sh "$SCRIPT" --no-start --dir "$WORK/trap-dir" >"$WORK/out" 2>"$WORK/err"; then
+    bad "write_file failure exits non-zero"
+else
+    leftover=$(find "$WORK/trap-dir" -name 'secrets.env.*' 2>/dev/null || true)
+    check "trap cleans up partial secrets.env temp file" '[ -z "$leftover" ]'
+fi
 
 refused() {
     if sh "$SCRIPT" --no-start --dir "$WORK/refused" "$@" >/dev/null 2>&1; then bad "refuses $*"; else ok "refuses $*"; fi
 }
+refused --origin 'https://*.example.org'
 refused --origin http://forge.example.org
 refused --origin https://forge.example.org/path
 refused --domain 'bad name'
