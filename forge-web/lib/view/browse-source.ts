@@ -948,7 +948,8 @@ async function fetchMirrorRange(
 ): Promise<Uint8Array> {
   const { urls, live, down } = await mirrorUrls(manifest, gateways, true)
   const failed = [...down]
-  const maxBytes = manifest.sizeBytes > 0 ? Math.min(manifest.sizeBytes, MAX_MIRROR_RANGE_BYTES) : Math.min(Math.max(end, 0), MAX_MIRROR_RANGE_BYTES)
+  const cap = Math.max(Math.max(0, end - start), MAX_MIRROR_RANGE_BYTES)
+  const maxBytes = manifest.sizeBytes > 0 ? Math.min(manifest.sizeBytes, cap) : Math.min(Math.max(end, 0), cap)
   for (const url of live) {
     if (cancel?.aborted) throw new Error('an IPFS peer served it first')
     try {

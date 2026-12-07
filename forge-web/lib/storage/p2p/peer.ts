@@ -243,6 +243,25 @@ const ZERO_ARG_PROTOS = new Set([
   'p2p-stardust',
 ])
 
+/**
+ * Whether `val` is a Kubo AutoTLS `*.libp2p.direct` hostname whose first label encodes a
+ * loopback or private IPv4 (`192-168-1-5.<peer>.libp2p.direct`) or IPv6 (`fe80--1.<peer>.libp2p.direct`).
+ */
+function isPrivateAutoTlsHost(val: string): boolean {
+  const h = val.toLowerCase().replace(/\.+$/, '')
+  if (!h.endsWith('.libp2p.direct')) return false
+  const dot = h.indexOf('.')
+  if (dot <= 0) return false
+  const label = h.slice(0, dot)
+  if (/^\d{1,3}(?:-\d{1,3}){3}$/.test(label)) {
+    return isPrivateHost(label.replaceAll('-', '.'))
+  }
+  if (label.includes('-') && /^[0-9a-f-]+$/.test(label)) {
+    return isPrivateHost(label.replaceAll('-', ':'))
+  }
+  return false
+}
+
 /** Whether `addr` carries at least one host segment and none names a loopback or private host. */
 function hasPublicMultiaddrHost(addr: string): boolean {
   if (!addr.startsWith('/')) return false
@@ -261,11 +280,11 @@ function hasPublicMultiaddrHost(addr: string): boolean {
       hostCount += 1
       if (proto === 'ip4' && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(val)) return false
       if (proto !== 'ip6' && (val.includes(':') || val.includes('@'))) return false
-      if (isPrivateHost(val)) return false
+      if (isPrivateHost(val) || isPrivateAutoTlsHost(val)) return false
       const probe = proto === 'ip6' ? `https://[${val}]` : `https://${val}`
       if (!isPublicHttpsUrl(probe)) return false
     } else if (proto === 'sni') {
-      if (val.includes(':') || val.includes('@') || isPrivateHost(val) || !isPublicHttpsUrl(`https://${val}`)) return false
+      if (val.includes(':') || val.includes('@') || isPrivateHost(val) || isPrivateAutoTlsHost(val) || !isPublicHttpsUrl(`https://${val}`)) return false
     }
   }
   return hostCount > 0

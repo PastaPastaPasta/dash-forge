@@ -115,10 +115,10 @@ function exportedPages(dir: string, rel = ''): string[] {
 
 describe('layout CSP and referrer hardening', () => {
   const layout = readFileSync(join(WEB, 'app', 'layout.tsx'), 'utf8')
-  it('sets object-src none, form-action self, and a no-referrer meta tag', () => {
+  it('sets object-src none, form-action self, and a conditional referrer meta tag', () => {
     expect(layout).toContain(`"object-src 'none'"`)
     expect(layout).toContain(`"form-action 'self'"`)
-    expect(layout).toContain('<meta name="referrer" content="no-referrer" />')
+    expect(layout).toContain(`<meta name="referrer" content={CF_BEACON ? 'strict-origin' : 'no-referrer'} />`)
   })
 })
 
@@ -127,13 +127,14 @@ describe.runIf(existsSync(join(WEB, 'out/index.html')))('the built export', () =
   it("allows every page's own inline scripts and no others", () => {
     const out = join(WEB, 'out')
     const found = exportedPages(out)
+    const expectedReferrer = process.env.NEXT_PUBLIC_CF_BEACON_TOKEN?.trim() ? 'strict-origin' : 'no-referrer'
     expect(found.length).toBeGreaterThan(10)
     for (const rel of found) {
       const html = readFileSync(join(out, rel), 'utf8')
       expect(cspProblem(html, rel)).toBeNull()
       expect(html).toContain('object-src &#x27;none&#x27;')
       expect(html).toContain('form-action &#x27;self&#x27;')
-      expect(html).toContain('<meta name="referrer" content="no-referrer"/>')
+      expect(html).toContain(`<meta name="referrer" content="${expectedReferrer}"/>`)
     }
   })
 })

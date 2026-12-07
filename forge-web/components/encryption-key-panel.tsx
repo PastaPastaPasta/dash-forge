@@ -21,9 +21,12 @@ import { FiatNote } from '@/components/ui/fiat-note'
 import { BuildIntegrityNotice } from '@/components/build-integrity-notice'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
-import { useWriteGuard } from '@/hooks/use-write-guard'
+import { toast } from '@/hooks/use-toasts'
+import { useUiStore } from '@/hooks/use-ui-store'
 import { NETWORKS } from '@/lib/constants'
+import { writesPausedReason } from '@/lib/devnet-notice'
 import { CREDITS_PER_DASH, previewCredits } from '@/lib/sdk/cost'
+import { affordability } from '@/lib/view/funds'
 import {
   ENCRYPTION_KEY_BLAST_RADIUS,
   adoptEncryptionKey,
@@ -67,9 +70,11 @@ type InlineSetup = { readonly title: string; readonly testId: string; readonly u
  * shared protect prompt, a resumed tab the unlock, then the ways to add the key.
  */
 export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): JSX.Element | null {
-  const { identity, storage, controller, unlockScope } = useAuth()
+  const { identity, storage, controller, unlockScope, balance, funds } = useAuth()
   const { sdk, ready, network } = useSdk()
-  const guard = useWriteGuard()
+  const openTopUp = useUiStore((s) => s.openTopUp)
+  const paused = writesPausedReason()
+  const registerDisabledReason = paused ?? (funds?.level === 'empty' && (funds.reason ?? 'balance') === 'balance' ? 'Balance is 0 — reading still works.' : null)
   const core = NETWORKS[network].v2?.core ?? null
   /** The key ids this browser holds for the identity (null: none; undefined: not read yet). */
   const [keyIds, setKeyIds] = useState<readonly number[] | null | undefined>(undefined)
@@ -169,7 +174,20 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
   }
 
   const register = async (): Promise<void> => {
-    if (!guard.check(previewCredits(REGISTER_CREDITS), [], 'register an encryption key')) return
+    // Signed by the recovery phrase (master key), not this browser's spend-capped limited key:
+    // check only the global pause state and the identity's own balance.
+    const pausedNow = writesPausedReason()
+    if (pausedNow !== null) {
+      toast({ title: 'Writing is paused', detail: pausedNow })
+      return
+    }
+    if (balance !== null) {
+      const a = affordability(previewCredits(REGISTER_CREDITS), BigInt(balance))
+      if (!a.ok) {
+        openTopUp({ blocker: 'balance', shortfall: a.shortfall, need: a.need })
+        return
+      }
+    }
     const ok = await confirm({
       title: 'Register a new encryption key?',
       body: <>This adds an encryption key to your identity ({REGISTER_COST}<FiatNote dash={REGISTER_DASH} />): your recovery phrase signs one identity update and is not stored. If your identity already has an encryption key, it is added here instead and nothing is registered.</>,
@@ -182,15 +200,11 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
     void run(async () => {
       // A paid IdentityUpdate: recorded in the spend ledger like the other key updates.
       let keyId = 0
-      try {
-        await controller.chargedUpdate(identity, 'key:encryption', async () => {
-          const r = await registerEncryptionKey(sdk!, network, identity, core, { mnemonic })
-          keyId = r.keyId
-          return r.registered
-        })
-      } catch (e) {
-        throw new Error(guard.failed(e))
-      }
+      await controller.chargedUpdate(identity, 'key:encryption', async () => {
+        const r = await registerEncryptionKey(sdk!, network, identity, core, { mnemonic })
+        keyId = r.keyId
+        return r.registered
+      })
       // Added here: the new-key alert does not name it on the next sign-in.
       controller.noteOwnKey(identity, keyId)
       return keyId
@@ -316,7 +330,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
               >
                 <Textarea id="enc-phrase" ref={phrase} className="min-h-[64px] font-mono" spellCheck={false} autoComplete="off" />
               </Field>
-              <Button variant="primary" loading={busy} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={() => void register()}>
+              <Button variant="primary" loading={busy} disabled={registerDisabledReason !== null} title={registerDisabledReason ?? undefined} onClick={() => void register()}>
                 Register and store
               </Button>
             </div>

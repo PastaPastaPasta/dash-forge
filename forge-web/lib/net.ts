@@ -9,14 +9,6 @@
  * up storage (a local kubo API, a local MinIO endpoint), never for what gets published.
  */
 
-/**
- * Whether `hostname` names this machine or a private / link-local network.
- *
- * Literal addresses and reserved names only: a page cannot resolve DNS, so a public name that
- * resolves to a private address (`127.0.0.1.nip.io`, DNS rebinding) passes. That residual is
- * bounded by the rest of the design: every byte read is hash-checked, requests carry no
- * credentials, and responses are opaque to other origins.
- */
 function parseIpv4(h: string): readonly [number, number, number, number] | null {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
   if (m === null) return null
@@ -98,6 +90,14 @@ function isPrivateIpv6(s: readonly number[]): boolean {
   return (s0 & 0xfe00) === 0xfc00 || (s0 & 0xffc0) === 0xfe80 || (s0 & 0xffc0) === 0xfec0 || (s0 & 0xff00) === 0xff00
 }
 
+/**
+ * Whether `hostname` names this machine or a private / link-local / special-use network.
+ *
+ * Literal addresses and reserved names only: a page cannot resolve DNS, so a public name that
+ * resolves to a private address (`127.0.0.1.nip.io`, DNS rebinding) passes. IPv4-mapped,
+ * IPv4-compatible, NAT64, and 6to4 IPv6 literals are blocked unconditionally (stricter than
+ * `forge-core/src/storage/egress.rs`, which inspects embedded IPv4 addresses).
+ */
 export function isPrivateHost(hostname: string): boolean {
   // A fully qualified name (`nas.local.`) is the same host: drop trailing dots.
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')

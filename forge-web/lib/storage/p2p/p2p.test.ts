@@ -583,6 +583,10 @@ describe('IpfsPeer against a kubo stand-in', () => {
                   '/ip4/127.0.0.1/tcp/4001/wss',
                   '/ip6/::1/tcp/4001/wss',
                   '/dns4/internal.local/tcp/4001/tls/ws',
+                  `/dns4/192-168-1-5.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws`,
+                  `/ip4/1.2.3.4/tcp/4001/tls/sni/10-0-0-5.k51qzi5uqu5dl.libp2p.direct/ws`,
+                  `/dns6/fe80--1.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws`,
+                  `/dns6/--1.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws`,
                 ],
               },
             ],
@@ -592,6 +596,11 @@ describe('IpfsPeer against a kubo stand-in', () => {
       )
     })
     try {
+      // Public dashhq AutoTLS peer remains dialable while private AutoTLS names are dropped.
+      expect(browserDialable(`/dns4/178-128-228-195.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws/p2p/${otherPeer}`)).toBe(true)
+      expect(browserDialable(`/dns4/192-168-1-5.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws/p2p/${otherPeer}`)).toBe(false)
+      expect(browserDialable(`/ip4/1.2.3.4/tcp/4001/tls/sni/10-0-0-5.k51qzi5uqu5dl.libp2p.direct/ws/p2p/${otherPeer}`)).toBe(false)
+      expect(browserDialable(`/dns6/fe80--1.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws/p2p/${otherPeer}`)).toBe(false)
       const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: ['https://r.example'] }, kubo.node)
       await expect(peer.readRange(root, 0, 10)).rejects.toThrow(/no IPFS peer served/)
       expect(fetchInit).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })

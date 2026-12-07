@@ -93,7 +93,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <head>
         <meta httpEquiv="Content-Security-Policy" content={CSP} />
-        <meta name="referrer" content="no-referrer" />
+        <meta name="referrer" content={CF_BEACON ? 'strict-origin' : 'no-referrer'} />
         <link rel="manifest" href={`${ASSETS}manifest.webmanifest`} />
         <link rel="apple-touch-icon" href={`${ASSETS}icons/apple-touch-icon.png`} />
         {/* Before the body: a tap on a button before the app hydrates is kept and replayed. */}
