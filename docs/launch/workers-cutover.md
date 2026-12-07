@@ -38,6 +38,20 @@ The agent's Cloudflare token can't make these changes. Each is needed once, for 
 4. **A deploy token.** Create a Cloudflare token with only **Account → Workers Scripts → Edit**. Store it as the `CLOUDFLARE_API_TOKEN` secret of the GitHub environment `cloudflare-workers`. Set the repository variable `CLOUDFLARE_ACCOUNT_ID` to the account id. Then run `pages-testnet.yml` and `pages.yml` from master (workflow_dispatch); for `pages.yml`, set `confirm_network` to `mainnet`.
    - In each run, the `workers` job's "Deploy to Cloudflare Workers" step must show `Deployed forge-web-…` and no "Not deployed to Workers" warning.
    - A warning means a kept build still uses the whole wasm. Wait for the next deploy. Testnet's kept builds were all split on 2026-12-04.
+5. **Security headers (Response Header Transform Rule).** Add the rule defined in [`infra/workers-site/security-headers-rule.json`](../../infra/workers-site/security-headers-rule.json) to the `dashhq.org` zone's `http_response_headers_transform` phase (Rules → Transform Rules → Modify Response Header). It matches only `forge.dashhq.org` and `testnet-forge.dashhq.org`, sets the six headers from [hosting.md §7](../hosting.md#7-security-headers) (`Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), and leaves `Cache-Control` untouched. It sets `Referrer-Policy: no-referrer` because neither site carries the Web Analytics beacon; change that value to `strict-origin` if `PAGES_CF_BEACON_TOKEN` is turned on ([hosting.md §6](../hosting.md#6-cloudflare-web-analytics-off-unless-the-build-carries-the-beacon)).
+   - To add it through the Rulesets API (using `API`, `ZONE`, and `cf` from section 3, with a token that has **Zone → Transform Rules → Edit**), fetch the phase entrypoint ruleset id and `POST` the rule so existing `dashhq.org` rules stay intact:
+
+     ```sh
+     RULESET_ID=$(cf "$API/zones/$ZONE/rulesets/phases/http_response_headers_transform/entrypoint" | jq -r '.result.id // empty')
+     if [ -n "$RULESET_ID" ]; then
+       cf -X POST "$API/zones/$ZONE/rulesets/$RULESET_ID/rules" --data @infra/workers-site/security-headers-rule.json | jq -e .success
+     else
+       jq -n --slurpfile r infra/workers-site/security-headers-rule.json '{name:"default",kind:"zone",phase:"http_response_headers_transform",rules:$r}' \
+         | cf -X POST "$API/zones/$ZONE/rulesets" -d @- | jq -e .success
+     fi
+     ```
+
+   - Never use `PUT` on the phase entrypoint without merging existing rules first: `PUT` replaces the whole ruleset.
 
 ## 2. Rehearse on a preview hostname (owner OK needed: a zone change)
 
@@ -45,7 +59,7 @@ The Workers are deployed with `workers_dev` and preview URLs off, so nothing sho
 
 1. Add the Web Analytics exclusion of section 1 for this hostname too.
 2. Create `CNAME testnet-forge-preview → pastapastapasta.github.io`, DNS only. This mirrors the real record, so step 3 is the same call the move uses.
-3. Swap it to the Worker as in 3.2 (with `HOST=testnet-forge-preview.dashhq.org`, `WORKER=forge-web-testnet`). Then run every check in 3.4 against it except the storage check, which belongs to the real origin.
+3. Swap it to the Worker as in 3.2 (with `HOST=testnet-forge-preview.dashhq.org`, `WORKER=forge-web-testnet`). Then run every check in 3.4 against it except the storage check (which belongs to the real origin) and `check-headers.mjs` (the rule in [`security-headers-rule.json`](../../infra/workers-site/security-headers-rule.json) matches only `forge.dashhq.org` and `testnet-forge.dashhq.org`).
 4. Remove it: run section 5 with this `HOST`, then delete the CNAME and the Analytics rule.
 
 If anything fails here, fix it before the real move: a failure here costs nothing.
@@ -111,10 +125,12 @@ Run `set +u` when done, or it stays on in that shell.
    curl -s $H/forge-manifest.json | jq -r .commit   # master's head at the last deploy
    curl -s -H 'Accept: text/html' -A 'Mozilla/5.0' $H/ | grep -o -i '<script[^>]*static\.cloudflareinsights\.com' | wc -l   # 0
    dg verify-app $H --signer-workflow PastaPastaPasta/dash-forge/.github/workflows/pages-testnet.yml
+   node infra/workers-site/check-headers.mjs $H   # all 6 security headers and non-immutable fallback Cache-Control
    curl -4 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' $H/   # 200 over IPv4
    (cd forge-web && node scripts/storage-survival.mjs read $H /work/tmp/cutover-$WORKER)   # "ok": true, servedBy cloudflare
    ```
 
+   - **Security headers:** [`check-headers.mjs`](../../infra/workers-site/check-headers.mjs) checks `/`, `/nope/x/y/z`, and `/_next/static/chunks/missing-0000.js` against [`security-headers-rule.json`](../../infra/workers-site/security-headers-rule.json) and fails when any required header is missing or mismatched or when an HTML fallback route returns `Cache-Control: immutable` or a `max-age` over 600 s.
    - **IPv6:** if the machine running these checks has no IPv6, run `curl -6 -s -o /dev/null -w '%{http_code} %{remote_ip}\n' $H/` from a host that has IPv6 (a boat.dev sandbox). Expect 200 from a Cloudflare IPv6 address.
    - **Browser:** open a short repo URL, a repo's files, and sign-in, and check that the SDK download view completes.
    - **Next deploy:** run or wait for the next `pages-testnet.yml`. Its `workers` job's "Check the live site serves this build" step must log `live: … serves <sha>`.
