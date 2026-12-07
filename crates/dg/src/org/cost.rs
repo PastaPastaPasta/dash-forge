@@ -476,9 +476,8 @@ mod tests {
     fn a_repository_request_is_shown_near_its_testnet_charge() {
         let (member, count) = messages(3, 3, 0, false);
         assert_eq!(count, 6);
-        let near = |shown: u64, charged: u64| {
-            shown >= charged * 95 / 100 && shown <= charged * 110 / 100
-        };
+        let near =
+            |shown: u64, charged: u64| shown >= charged * 95 / 100 && shown <= charged * 110 / 100;
         assert!(near(member, 316_300_000), "{member}");
         let org = ["repo", "maintainer", "config"]
             .iter()
