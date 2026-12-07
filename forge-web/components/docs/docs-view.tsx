@@ -12,7 +12,7 @@ import { ArrowLeft, ArrowRight, BookOpen, ExternalLink } from 'lucide-react'
 import { useCallback, useEffect, useMemo } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { MarkdownView } from '@/components/markdown-view'
-import { DOC_PAGES, DOC_SECTIONS, docBySlug, docRoute, docSourceUrl, resolveDocHref } from '@/lib/docs/catalog'
+import { DOC_READING_ORDER, DOC_SECTIONS, docBySlug, docRoute, docSourceUrl, resolveDocHref } from '@/lib/docs/catalog'
 import { cn } from '@/lib/utils'
 import { outline } from './outline'
 
@@ -82,9 +82,9 @@ export function DocsView({ slug, title, body }: { slug: string; title: string; b
   const resolve = useCallback((href: string) => resolveDocHref(page, href), [page])
   const toc = useMemo(() => outline(body), [body])
   const section = DOC_SECTIONS.find((s) => s.pages.includes(page))
-  const i = DOC_PAGES.indexOf(page)
-  const prev = i > 0 ? DOC_PAGES[i - 1] : undefined
-  const next = DOC_PAGES[i + 1]
+  const i = DOC_READING_ORDER.indexOf(page)
+  const prev = i > 0 ? DOC_READING_ORDER[i - 1] : undefined
+  const next = i >= 0 ? DOC_READING_ORDER[i + 1] : undefined
   useUserContentHash()
 
   return (

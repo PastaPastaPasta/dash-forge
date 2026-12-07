@@ -56,7 +56,14 @@ function heldKeys(ids: readonly number[]): string {
 const REGISTER_DASH = 0.0005
 const REGISTER_COST = `~${REGISTER_DASH} DASH`
 
-export function EncryptionKeyPanel(): JSX.Element | null {
+/** Where a private action asks for the key (New repo → Private, a private repo's page): `title` heads its unlock or protect prompt. */
+type InlineSetup = { readonly title: string; readonly testId: string; readonly unlockTestId: string }
+
+/**
+ * `inline`: the same setup in place, instead of a detour to Settings: a browser-only key gets the
+ * shared protect prompt, a resumed tab the unlock, then the ways to add the key.
+ */
+export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): JSX.Element | null {
   const { identity, storage, controller, unlockScope } = useAuth()
   const { sdk, ready, network } = useSdk()
   const core = NETWORKS[network].v2?.core ?? null
@@ -181,24 +188,15 @@ export function EncryptionKeyPanel(): JSX.Element | null {
     })
   }
 
-  return (
-    <section
-      ref={sectionRef}
-      id={PRIVATE_REPOS_ANCHOR}
-      aria-labelledby="enc-key-title"
-      className="scroll-mt-20 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800"
-      data-testid="encryption-key-panel"
-    >
-      <h2 id="enc-key-title" className="mb-2 flex items-center gap-2 text-dense font-medium text-anvil-500 dark:text-anvil-400">
-        <KeyRound className="h-3.5 w-3.5" aria-hidden /> Members-only and private content
-      </h2>
-      <p className="text-[12px] text-anvil-600 dark:text-anvil-300">{ENCRYPTION_KEY_BLAST_RADIUS}</p>
+  const body = (
+    <>
+      {inline && unlockScope === 'signing' ? null : <p className="text-[12px] text-anvil-600 dark:text-anvil-300">{ENCRYPTION_KEY_BLAST_RADIUS}</p>}
       <BuildIntegrityNotice className="mt-2" />
       {unlockScope === 'signing' ? (
-        <div className="mt-3">
-          <UnlockMore title="Unlock this tab to manage your encryption key" testId="encryption-unlock" />
+        <div className={inline ? undefined : 'mt-3'}>
+          <UnlockMore title={inline?.title ?? 'Unlock this tab to manage your encryption key'} testId={inline?.unlockTestId ?? 'encryption-unlock'} />
         </div>
-      ) : keyIds !== null && keyIds !== undefined ? (
+      ) : inline ? null : keyIds !== null && keyIds !== undefined ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <span className="text-dense" data-testid="encryption-key-stored">
             {storage === 'session'
@@ -324,6 +322,27 @@ export function EncryptionKeyPanel(): JSX.Element | null {
         </p>
       ) : null}
       {confirmDialog}
+    </>
+  )
+  if (inline) {
+    return (
+      <div data-testid={inline.testId} className="space-y-2">
+        {body}
+      </div>
+    )
+  }
+  return (
+    <section
+      ref={sectionRef}
+      id={PRIVATE_REPOS_ANCHOR}
+      aria-labelledby="enc-key-title"
+      className="scroll-mt-20 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800"
+      data-testid="encryption-key-panel"
+    >
+      <h2 id="enc-key-title" className="mb-2 flex items-center gap-2 text-dense font-medium text-anvil-500 dark:text-anvil-400">
+        <KeyRound className="h-3.5 w-3.5" aria-hidden /> Members-only and private content
+      </h2>
+      {body}
     </section>
   )
 }

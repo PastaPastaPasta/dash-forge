@@ -936,18 +936,10 @@ pub(crate) async fn login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
     // so this computer adds it from the recovery phrase.
     let syncs_elsewhere = sync_label == "off"
         && !args.no_sync
-        && forge.user.as_ref().is_some_and(|contract| {
-            let bound = Some(forge_core::platform::KeyBounds::Contract {
-                id: contract.clone(),
-                document_type: None,
-            });
-            identity.public_keys().iter().any(|k| {
-                !k.disabled
-                    && k.purpose == "ENCRYPTION"
-                    && k.key_type == "ECDSA_SECP256K1"
-                    && k.bounds == bound
-            })
-        });
+        && forge
+            .user
+            .as_ref()
+            .is_some_and(|contract| crate::sync::has_sync_key(&identity.public_keys(), contract));
     let balance = identity.balance();
     ctx.emit(
         super::group::with_group_fields(

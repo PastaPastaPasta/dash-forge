@@ -18,6 +18,11 @@ vi.mock('@/components/app-shell', () => ({ AppShell: ({ children }: { children: 
 vi.mock('@/components/ui/network-badge', () => ({ isForgeDeployed: () => true, NotDeployedState: () => null }))
 vi.mock('@/components/sign-in-button', () => ({ SignInButton: () => null }))
 vi.mock('@/components/auth/unlock-more', () => ({ UnlockMore: ({ title, testId }: { title: string; testId: string }) => <div data-testid={testId}>{title}</div> }))
+vi.mock('@/components/encryption-key-panel', () => ({
+  EncryptionKeyPanel: ({ inline }: { inline: { title: string; testId: string; unlockTestId: string } }) => (
+    <div data-testid={inline.testId} data-inline-title={inline.title} data-unlock-testid={inline.unlockTestId} />
+  ),
+}))
 vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: ({ cost }: { cost: { credits: number } }) => <div data-testid="cost">{cost.credits}</div> }))
 vi.mock('@/components/confirm-dialog', () => ({
   ConfirmDialog: ({ open, description, onConfirm }: { open: boolean; description: string; onConfirm: () => Promise<void> }) =>
@@ -41,7 +46,7 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'me', si
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ disabledReason: null, check: () => true }) }))
 const ops = { keyId: 4, keyIds: [4] }
-let held: typeof ops | null | Error = ops
+let held: typeof ops | null | Error | Promise<typeof ops | null> = ops
 vi.mock('@/lib/auth/encryption-key', () => ({
   encryptionOps: async () => {
     if (held instanceof Error) throw held
@@ -114,6 +119,10 @@ describe('/new: members-only content at creation', () => {
     await render()
     expect(box().checked).toBe(true)
     expect(box().disabled).toBe(false)
+    const details = q('new-members-details') as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    expect(details.querySelector('summary')?.textContent).toBe('Members-only content (on)')
+    expect((host.querySelector('#repo-name') as HTMLInputElement).placeholder).toBe('my-project')
     expect(q('members-only-create')?.textContent).toContain(`Turn on members-only content now (about ${aboutDash(enableEstimate(1))})`)
     const withIt = Number(q('cost')?.textContent)
     act(() => box().click())
@@ -134,6 +143,7 @@ describe('/new: members-only content at creation', () => {
   it('unticked: the create leaves it off', async () => {
     await render()
     act(() => box().click())
+    expect(q('new-members-details')?.querySelector('summary')?.textContent).toBe('Members-only content (off)')
     await createIt()
     const input = createRepo.mock.calls[0]?.[3] as Record<string, unknown>
     expect(input['membersOnly']).toBeUndefined()
@@ -151,6 +161,7 @@ describe('/new: members-only content at creation', () => {
     await render()
     expect(box().checked).toBe(false)
     expect(box().disabled).toBe(true)
+    expect(q('new-members-details')?.querySelector('summary')?.textContent).toBe('Members-only content (off: needs your encryption key)')
     expect(q('members-only-create')?.querySelector('a')?.textContent).toBe('Set up your encryption key')
     expect(createButton().disabled).toBe(false)
   })
@@ -159,21 +170,69 @@ describe('/new: members-only content at creation', () => {
     unlockScope = 'signing'
     await render()
     expect(q('new-members-unlock')).not.toBeNull()
+    // It holds up the create, so it opens by itself.
+    expect((q('new-members-details') as HTMLDetailsElement).open).toBe(true)
     expect(createButton().disabled).toBe(true)
     act(() => box().click())
     expect(createButton().disabled).toBe(false)
   })
 
-  it('a locked tab with no encryption key stored: a private create points to Settings, not to an unlock', async () => {
+  it('a locked tab that turns out to hold no encryption key: the box it opened while checking closes again', async () => {
+    unlockScope = 'signing'
+    held = null
+    await render()
+    const details = q('new-members-details') as HTMLDetailsElement
+    expect(details.querySelector('summary')?.textContent).toBe('Members-only content (off: needs your encryption key)')
+    expect(details.open).toBe(false)
+  })
+
+  it('shows no "(on)" while the key check runs: the label keeps its place unseen until it settles', async () => {
+    let settle: (v: typeof ops | null) => void = () => undefined
+    held = new Promise<typeof ops | null>((r) => (settle = r))
+    await render()
+    const label = (q('new-members-details') as HTMLDetailsElement).querySelector('summary span')!
+    expect(label.className).toContain('invisible')
+    expect(label.getAttribute('aria-hidden')).toBe('true')
+    await act(async () => settle(null))
+    await flush()
+    expect(label.className).not.toContain('invisible')
+    expect(label.hasAttribute('aria-hidden')).toBe(false)
+    expect(label.textContent).toBe('(off: needs your encryption key)')
+  })
+
+  it('shows "(on)" once a pending key check finds the key', async () => {
+    let settle: (v: typeof ops | null) => void = () => undefined
+    held = new Promise<typeof ops | null>((r) => (settle = r))
+    await render()
+    const label = (q('new-members-details') as HTMLDetailsElement).querySelector('summary span')!
+    expect(label.className).toContain('invisible')
+    await act(async () => settle(ops))
+    await flush()
+    expect(label.className).not.toContain('invisible')
+    expect(label.textContent).toBe('(on)')
+  })
+
+  it('a locked tab: unticking inside the box it opened keeps it open', async () => {
+    unlockScope = 'signing'
+    await render()
+    act(() => box().click())
+    expect((q('new-members-details') as HTMLDetailsElement).open).toBe(true)
+  })
+
+  it('a locked tab with no encryption key stored: a private create sets the key up in place, not in Settings', async () => {
     unlockScope = 'signing'
     held = null
     await render()
     act(() => q('visibility-private')!.click())
     await flush()
-    expect(q('new-private-unlock')).toBeNull()
-    expect(q('private-no-key')).not.toBeNull()
+    const setup = q('private-no-key')!
+    expect(setup.dataset.inlineTitle).toBe('Unlock to create a private repo')
+    expect(setup.dataset.unlockTestid).toBe('new-private-unlock')
+    expect(q('private-facts')!.textContent).not.toMatch(/Settings/)
+    expect(q('private-facts')!.querySelector('a[href^="/settings"]')).toBeNull()
     expect(createButton().disabled).toBe(true)
     expect(createButton().title).toMatch(/Add your encryption key/)
+    expect(createButton().title).not.toMatch(/Settings/)
   })
 
   it('a failed members-only step says why and opens the repo with the notice', async () => {

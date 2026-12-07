@@ -1,0 +1,12 @@
+{
+  "about": "A member's forge-org messages: the bound a write is admitted against (`bound`, the web's headroomed figures) and the charge shown (`expected`), in credits. forge-web/lib/org/cost.test.ts checks both; dg (crates/dg/src/org/cost.rs) shows `expected`.",
+  "cases": [
+    { "name": "a new request of 3 parts", "proposals": 3, "approvals": 3, "bound": 365700000, "expected": 339000000 },
+    { "name": "a new request of 1 part, the member's first write here", "proposals": 1, "approvals": 1, "member": true, "bound": 254400000, "expected": 245500000 },
+    { "name": "a signature that completes a 3-part request", "approvals": 3, "broadcasts": 3, "bound": 286200000, "expected": 270000000 },
+    { "name": "a signature on 2 parts that does not complete them", "approvals": 2, "bound": 95400000, "expected": 94000000 },
+    { "name": "declining 2 parts, the member's first write here", "approvals": 2, "member": true, "bound": 227900000, "expected": 226500000 },
+    { "name": "finishing 3 signed parts", "broadcasts": 3, "bound": 143100000, "expected": 129000000 },
+    { "name": "connecting: the orgMember and orgShare", "member": true, "bound": 132500000, "expected": 132500000 }
+  ]
+}

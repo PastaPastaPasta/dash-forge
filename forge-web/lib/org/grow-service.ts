@@ -18,6 +18,7 @@ import { asConsensusRefusal, broadcastPresigned, type WriteAuth } from '../sdk/w
 import { assertWritesAllowed } from '../sdk/write'
 import { errorMessage } from '../utils'
 import { dgNetworkFlags, shellWord } from '../view/repo-commands'
+import type { ChangePart } from './cost'
 import { signShare } from './bls'
 import { ceremonyId, keySlots, publicShareOf } from './ceremony'
 import { participantKeys, seedFromMnemonic, type MemberKeys } from './derive'
@@ -254,6 +255,40 @@ export function keyChangeViews(read: ForgeOrgRead): KeyChangeView[] {
     const stage: ChangeStage = landed ? (docsDone ? 'done' : 'finishing') : stale ? 'stale' : ceremony?.status === 'complete' ? (ready ? 'finishing' : 'signing') : change.config ? 'keys' : 'joining'
     return { change, ceremony, parts, stage, joined, size: change.body.members.length, threshold: change.body.threshold, ready: ready && parts.length >= expectedParts, landed, problems: [], expectedParts }
   })
+}
+
+/**
+ * What is left of `me`'s part in a change, for its cost (§12.3 duties): what `joinChange` and
+ * `advance` would still write from this member's tab. `recorded`: this browser's record of the
+ * organization is the new set already. An upper bound where the read can't tell: its ceremony
+ * messages count whole until the ceremony completes, and any member's tab may be the one that
+ * finishes the change.
+ */
+export function changePartOf(view: KeyChangeView, read: ForgeOrgRead, me: string, recorded: boolean): ChangePart {
+  const { change } = view
+  const members = change.body.members.length
+  const mine = change.body.members.indexOf(me)
+  const author = change.authorIdentity === me
+  const keys = read.bindings.get(me) ?? new Set<string>()
+  // Before part 1 is posted, the view's own count is a placeholder: the parts follow from the new set.
+  const count = view.parts.length > 0 ? view.expectedParts : change.body.threshold >= 2 && members >= 2 ? 3 : 2
+  const parts = Array.from({ length: count }, (_, i) => i)
+  // Each part's kind for its size: the identity update, the roster (only with one), the profile.
+  const kind = (i: number): number => (count === 2 && i === 1 ? 2 : i)
+  const signed = (i: number): boolean => Object.keys(view.parts[i]?.approvals ?? {}).some((k) => keys.has(k))
+  // Done: only keeping its share of the new keys is left.
+  if (view.stage === 'done') return { members, bind: false, hello: false, config: false, ceremony: false, proposals: [], approvals: [], broadcasts: 0, keep: !recorded }
+  return {
+    members,
+    bind: keys.size === 0,
+    hello: mine >= 0 && change.hellos[mine] === null,
+    config: author && change.config === null,
+    ceremony: view.ceremony?.status !== 'complete',
+    proposals: author && !view.landed ? parts.filter((i) => i >= view.parts.length).map(kind) : [],
+    approvals: view.landed ? [] : parts.filter((i) => !signed(i)).map(kind),
+    broadcasts: parts.filter((i) => view.parts[i]?.status !== 'executed').length,
+    keep: !recorded,
+  }
 }
 
 // --- Posting -------------------------------------------------------------------------------------
@@ -523,6 +558,11 @@ export function dgJoinCommand(orgId: string, change: string, config: NetworkConf
   return `dg org join ${shellWord(orgId)} ${shellWord(change)} ${dgNetworkFlags(config)}`
 }
 
+/** The dg line that turns settings sync on, which `dg org join` needs first: it keeps the new organization key there. */
+export function dgSyncOnCommand(config: NetworkConfig = ACTIVE_NETWORK): string {
+  return `dg storage sync add-key ${dgNetworkFlags(config)}`
+}
+
 /**
  * Start a change (§12.3): the new set is the current members plus `add`, minus `remove`, with
  * threshold `threshold`; the author posts the change and its own hello. Returns the change id.
@@ -559,6 +599,8 @@ export async function joinChange(ctx: GrowContext, read: ForgeOrgRead, unlocked:
 // --- Client duties (§12.3, §12.4) ---------------------------------------------------------------
 
 export interface AdvanceOptions {
+  /** The changes this member approved in this tab: only their steps are taken (each spends). */
+  readonly approved: (change: string) => boolean
   /** Records the pointer in the `org` slot once a change is done. */
   readonly pointer?: (orgId: string, pointer: { room: string; cid: string; organizer: string; label: string }) => Promise<void>
   readonly onRecord?: (record: OrgRecord) => void
@@ -573,10 +615,11 @@ export interface AdvanceOptions {
  * finishes it; then each member keeps its sealed share and pointer for the new set. Returns
  * whether it posted or sent anything (the caller reads again and repeats).
  */
-export async function advance(ctx: GrowContext, read: ForgeOrgRead, unlocked: Unlocked, opts: AdvanceOptions = {}): Promise<boolean> {
+export async function advance(ctx: GrowContext, read: ForgeOrgRead, unlocked: Unlocked, opts: AdvanceOptions): Promise<boolean> {
   let acted = false
   for (const view of keyChangeViews(read)) {
     const { change } = view
+    if (!opts.approved(change.id)) continue
     const mine = change.body.members.indexOf(ctx.auth.identityId)
     const myHello = mine >= 0 ? (change.hellos[mine] ?? null) : null
     const isAuthor = change.author === unlocked.keys.authPub && change.authorIdentity === ctx.auth.identityId

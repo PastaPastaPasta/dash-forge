@@ -416,6 +416,17 @@ describe('an issue or PR list reads the default branch alone, not every ref', ()
     expect(home?.branches[0]?.state).toEqual(full?.branches.find((b) => b.refName === 'refs/heads/main')?.state)
   })
 
+  it('a list page and its browse context leave the store a base: the next read asks for the delta only', async () => {
+    const { sdk, calls } = fakeSdk(fixture(250))
+    await listHome(sdk)
+    expect(await readBrowseManifests(sdk, REF, { network: 'devnet' })).toHaveLength(1)
+    // The pack list does not wait for the other timelines, but it starts them.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    calls.length = 0
+    expect((await readRepoChrome(sdk, FORGE, OWNER, 'demo', 'devnet'))?.read?.whole).toBe(true)
+    expect(calls).toEqual(['composite:repo'])
+  })
+
   it("the PR list's base refs: the default branch costs nothing more, another base one read, each once", async () => {
     const store = fixture(250)
     store.CORE!.refUpdate!.push(branch('refs/heads/dev'))

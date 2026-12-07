@@ -8,7 +8,7 @@
  */
 
 import type { AnchorInput, DraftComment, ReviewDraft, VerdictInput } from '../repo'
-import { previewCreate, previewCredits, type CostPreview } from '../sdk'
+import { previewCreate, previewCredits, shownCredits, type CostPreview } from '../sdk'
 import { plural } from './format'
 import { quoteIndex, quotesMembersText, type MembersTexts } from './quote-check'
 import type { LetterAsk } from './audience'
@@ -254,8 +254,9 @@ export function draftCost(d: ReviewDraft): { documents: number; cost: CostPrevie
   const review = previewCreate('review', { body: d.summary })
   const comments = d.comments.filter((c) => c.landedId === undefined).map((c) => previewCreate('comment', { body: c.body, path: c.anchor.path }))
   const docs = (d.reviewId === undefined ? 1 : 0) + comments.length
-  const credits = (d.reviewId === undefined ? review.credits : 0) + comments.reduce((n, c) => n + c.credits, 0)
-  return { documents: docs, cost: previewCredits(credits) }
+  const parts = d.reviewId === undefined ? [review, ...comments] : comments
+  const credits = parts.reduce((n, c) => n + c.credits, 0)
+  return { documents: docs, cost: previewCredits(credits, undefined, parts.reduce((n, c) => n + shownCredits(c), 0)) }
 }
 
 /** "Your Request changes is recorded with 2 of 6 comments; 4 are still pending in this browser." */

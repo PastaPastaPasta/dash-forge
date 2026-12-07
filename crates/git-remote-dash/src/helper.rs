@@ -594,7 +594,13 @@ impl Helper {
             }
             let repo = match &self.url {
                 DashUrl::Named { owner, repo } => {
-                    forge_core::resolve::resolve_named(&client, owner, repo)
+                    let viewer = match HANDED_KEY.get() {
+                        Some(key) => BridgeIdentity::from_source_text(key.expose())
+                            .ok()
+                            .map(|b| b.identity_id),
+                        None => forge_core::keystore::configured_default_identity_id(),
+                    };
+                    forge_core::resolve::resolve_named_for(&client, owner, viewer.as_deref(), repo)
                         .await
                         .with_context(|| format!("resolving repo {owner}/{repo}"))?
                 }

@@ -216,7 +216,7 @@ describe('move sync to a new key', () => {
     await expect(
       moveSyncKey(moveCtx(w.platform, { replace: async (add, disable) => { await lost(add, disable); throw new Error('no answer') } })),
     ).rejects.toThrow('no answer')
-    expect(await moveSyncKey(moveCtx(w.platform))).toMatchObject({ created: false, credentials: true, walletKeyLeft: true })
+    expect(await moveSyncKey(moveCtx(w.platform))).toMatchObject({ created: false, credentials: true, walletKeyLeft: true, ownerAdded: true })
     await expectMoved(w)
   })
 
@@ -272,8 +272,11 @@ describe('which key a move goes to', () => {
     const port = w.platform.port(OWNER)
     const sealedWith: number[] = []
     const watched: UserSyncPort = { ...port, writeState: async (f, e) => { sealedWith.push(f.keyId); await port.writeState(f, e) }, writeShare: async (r, f, e) => { sealedWith.push(f.keyId); await port.writeShare(r, f, e) } }
+    // Adding the key added back with the phrase stores it, but no move registered it: the new-key alert keeps it.
+    const stored: { keyId: number; secret: Uint8Array }[] = []
+    expect(await addSyncKey({ port, networkKey: NET, identityId: OWNER, derive: phrase('owner'), store: async (keyId, secret) => void stored.push({ keyId, secret: secret.slice() }) })).toEqual({ keyId: OLD_ID + 2, ownerAdded: false })
     const out = await moveSyncKey(moveCtx(w.platform, { port: watched }))
-    expect(out).toMatchObject({ keyId: OLD_ID + 3, created: true })
+    expect(out).toMatchObject({ keyId: OLD_ID + 3, created: true, ownerAdded: true })
     expect(w.platform.keys.get(OWNER)).toEqual({ keyId: OLD_ID + 3, pub: await pubOf(2) })
     expect(w.platform.olderKeys.get(OWNER)).toEqual([])
     expect(w.platform.disabledKeys.get(OWNER)?.map((k) => k.keyId).sort()).toEqual([OLD_ID, OLD_ID + 1, OLD_ID + 2])
@@ -304,7 +307,7 @@ describe('which key a move goes to', () => {
     const plain = encodePlain(SLOTS['storage'])
     await platform.port(OWNER).writeState(await sealStateBytes(ctxOf(legacy, OLD_ID), 'storage', plain), null)
     const stored: { keyId: number; secret: Uint8Array }[] = []
-    expect(await addSyncKey({ port: platform.port(OWNER), networkKey: NET, identityId: OWNER, derive: phrase('owner'), store: async (keyId, secret) => void stored.push({ keyId, secret: secret.slice() }) })).toEqual({ keyId: OLD_ID })
+    expect(await addSyncKey({ port: platform.port(OWNER), networkKey: NET, identityId: OWNER, derive: phrase('owner'), store: async (keyId, secret) => void stored.push({ keyId, secret: secret.slice() }) })).toEqual({ keyId: OLD_ID, ownerAdded: false })
     expect(stored[0]!.secret).toEqual(legacy)
     const out = await moveSyncKey(moveCtx(platform))
     expect(out).toMatchObject({ keyId: OLD_ID + 1, created: true })
@@ -639,7 +642,7 @@ describe('add the new key on another device', () => {
     const writes = w.platform.writes
     const stored: { keyId: number; secret: Uint8Array }[] = []
     const ctx = { port: w.platform.port(OWNER), networkKey: NET, identityId: OWNER, derive: phrase('owner'), store: async (keyId: number, secret: Uint8Array) => void stored.push({ keyId, secret: secret.slice() }) }
-    expect(await addSyncKey(ctx)).toEqual({ keyId: OLD_ID + 1 })
+    expect(await addSyncKey(ctx)).toEqual({ keyId: OLD_ID + 1, ownerAdded: true })
     expect(stored).toEqual([{ keyId: OLD_ID + 1, secret: await E('owner', 1) }])
     expect(w.platform.writes).toBe(writes)
     await expect(addSyncKey({ ...ctx, derive: phrase('someone else') })).rejects.toBeInstanceOf(WrongSyncPhraseError)
@@ -756,7 +759,7 @@ describe('turn sync on (an identity with no live sync key)', () => {
     const writes = w.platform.writes
     const replace = vi.fn()
     const ctx = moveCtx(w.platform, { replace })
-    expect(await turnOnSync(ctx)).toMatchObject({ keyId: OLD_ID, created: false, written: 0 })
+    expect(await turnOnSync(ctx)).toMatchObject({ keyId: OLD_ID, created: false, written: 0, ownerAdded: false })
     expect(replace).not.toHaveBeenCalled()
     expect(w.platform.writes).toBe(writes)
     expect(ctx.stored.map((s) => s.keyId)).toEqual([OLD_ID])

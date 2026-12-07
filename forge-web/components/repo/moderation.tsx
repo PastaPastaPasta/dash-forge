@@ -21,7 +21,7 @@ import { useAsync } from '@/hooks/use-async'
 import { hiddenRowIds, hiddenThreadIds, type HideableRow } from '@/lib/repo/moderation'
 import { repoKey, type RepoRef } from '@/lib/repo'
 import type { Network } from '@/lib/constants'
-import { previewCredits, withAddressee, type CostPreview, type FirstWrite } from '@/lib/sdk'
+import { previewCredits, shownCredits, withAddressee, type CostPreview, type FirstWrite } from '@/lib/sdk'
 import { estimateBytesCredits } from '@/lib/sdk/cost'
 import { composeCost } from '@/components/repo/private-compose'
 
@@ -326,7 +326,7 @@ export function hideConfirm(
 ): { title: string; description: string; label: string } {
   const what = p.what === 'issue' || p.what === 'pull request' ? thread : `this ${p.what}`
   if (!p.hide) {
-    return { title: `Unhide ${what}`, description: 'Appends an unhide event: readers see it in full again. The hide stays in the timeline as the record of what happened.', label: 'Sign & unhide' }
+    return { title: `Unhide ${what}`, description: 'Readers see it in full again. The hide stays in the timeline as the record of what happened.', label: 'Sign & unhide' }
   }
   const why = p.reason === null ? '' : ` as ${HIDE_REASON_LABEL[p.reason].toLowerCase()}`
   const shown = p.what === 'issue' || p.what === 'pull request' ? 'Lists leave it out, and its page opens behind a banner' : 'Readers see a collapsed "hidden by a maintainer" row they can expand'
@@ -334,7 +334,7 @@ export function hideConfirm(
   const review = p.what === 'review' ? ' A hidden review\'s verdict still counts: dismiss it to stop it counting.' : ''
   return {
     title: `Hide ${what}${why}`,
-    description: `Appends a hide event, signed by you as a maintainer. ${shown}. Nothing is deleted: it stays on Platform, and anyone can still read it.${review}${also}`,
+    description: `Signed by you as a maintainer. ${shown}. Nothing is deleted: it stays on Platform, and anyone can still read it.${review}${also}`,
     label: 'Sign & hide',
   }
 }
@@ -423,7 +423,8 @@ export function HiddenThreadsToggle({ count, shown, onToggle, noun }: { count: n
  */
 export function hideCost(repo: RepoRef, input: { readonly item: string | null; readonly reason: HideReason | null; readonly hide: boolean }, first: FirstWrite = {}): CostPreview {
   const event = composeCost(repo, 'event', input.hide && input.reason ? { value: input.reason } : {}, first)
-  const hide = previewCredits(event.credits + estimateBytesCredits('event', 32) - estimateBytesCredits('event', 0))
+  const id = estimateBytesCredits('event', 32) - estimateBytesCredits('event', 0)
+  const hide = previewCredits(event.credits + id, undefined, shownCredits(event) + id)
   // The item's `refId` also writes its `addressee` index entry (QW4-039).
   return input.item === null ? hide : withAddressee(hide)
 }

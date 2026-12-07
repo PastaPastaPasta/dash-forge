@@ -120,6 +120,7 @@ export function ResolvedTip({
   refParam,
   accepts,
   label,
+  loading,
   children,
 }: {
   reader: BrowseReader
@@ -135,6 +136,8 @@ export function ResolvedTip({
   refParam: string
   accepts: TipAccepts
   label: string
+  /** What shows while the tip is peeled, instead of the spinner. */
+  loading?: ReactNode
   children: (peeled: PeeledTip) => ReactNode
 }): JSX.Element {
   const key = repoKey(repo)
@@ -142,7 +145,7 @@ export function ResolvedTip({
     initial: () => peekTip(reader, tip),
   })
   if (error !== null) return <ReadErrorState cause={cause} retry={retry} addr={addr} repo={repo} />
-  if (data === null) return <LoadingBlock label={label} />
+  if (data === null) return loading ? <>{loading}</> : <LoadingBlock label={label} />
   if (!ACCEPTED[accepts].includes(data.type)) return <TagTargetState peeled={data} name={name} addr={addr} refParam={refParam} />
   return <>{children(data)}</>
 }

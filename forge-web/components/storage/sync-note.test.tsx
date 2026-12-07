@@ -3,7 +3,8 @@
  * The sync line right after "Turn on sync" in an unlocked tab: once the key is stored the first
  * sync runs (`syncing` with no earlier sync, then `synced`, the last step through the real session
  * store), and the line never asks for an unlock on the way. An unlocked tab whose sync key is not
- * read yet doesn't either; a tab that holds the signing key alone, or none, still does.
+ * read yet doesn't either; a tab that holds the signing key alone, or none, still does, without
+ * claiming the settings stay on this device: it can't read whether sync is on.
  */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -14,10 +15,12 @@ import type { SyncOutcome } from '@/lib/user-sync/service'
 const auth = vi.hoisted(() => ({ unlockScope: 'full' as 'full' | 'signing' | null }))
 const ID = vi.hoisted(() => 'Owner11111111111111111111111111111111111111')
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: ID, signer: {}, origin: null, unlockScope: auth.unlockScope, controller: {} }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: ID, signer: {}, origin: null, unlockScope: auth.unlockScope, controller: { noteOwnKey: vi.fn() } }) }))
 vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: vi.fn(), addSyncKeyWithPhrase: vi.fn(), turnOnSyncWithPhrase: vi.fn() }))
 
-import { FOR_NOW_LINE, SYNCING_LINE, SyncNote, UNLOCK_LINE } from './sync-note'
+import { FOR_NOW_LINE, LOCKED_SUMMARY, SYNCING_LINE, SyncNote, UNLOCK_LINE, UNLOCK_UNKNOWN_LINE } from './sync-note'
+import { turnOnSyncWithPhrase } from '@/lib/auth/sync-key-move'
+import { formatDate } from '@/lib/view/format'
 import { requestUserSync, setSyncSubject, type UserSyncStatus } from '@/lib/user-sync/session'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -78,10 +81,35 @@ describe('the sync line after turning sync on', () => {
     expect(note()).toBe(`On this device only${FOR_NOW_LINE}`)
   })
 
-  it.each(['signing', null] as const)('a tab unlocked %s still says to unlock it', (scope) => {
+  it.each(['signing', null] as const)('a tab unlocked %s that never synced here: unlock, in words true whether sync is on or off', (scope) => {
     auth.unlockScope = scope
     show({ kind: 'local', syncedAt: null })
-    expect(note()).toBe(`On this device only${UNLOCK_LINE}`)
+    expect(note()).toBe(`${LOCKED_SUMMARY}${UNLOCK_UNKNOWN_LINE}`)
+    expect(note()).not.toMatch(/this device only|stay on this device|other devices/i)
+  })
+
+  it('a reloaded tab (signing key only) on a device that synced: synced with your identity, and unlock to see them', () => {
+    auth.unlockScope = 'signing'
+    show({ kind: 'local', syncedAt: 1_700_000_000_000 })
+    expect(note()).toBe(`Synced with your identity${UNLOCK_LINE} Last synced ${formatDate(1_700_000_000_000)}.`)
+    expect(note()).not.toMatch(/this device only/i)
+    expect(document.querySelectorAll('[data-testid="sync-note"] button')).toHaveLength(0)
+  })
+
+  it('the turn-on sheet stays until the tab takes the key, so "Turn on sync" never shows again under it', async () => {
+    vi.mocked(turnOnSyncWithPhrase).mockResolvedValue({ keyId: 5, created: false, slots: 0, shares: 0, startedSlots: [], written: 0, credentials: false, walletKeyLeft: false, ownerAdded: false })
+    show({ kind: 'local', syncedAt: null, firstKey: true })
+    act(() => (document.querySelector('[data-testid="sync-turn-on"]') as HTMLButtonElement).click())
+    ;(document.getElementById('sync-key-phrase') as HTMLTextAreaElement).value = 'words'
+    await act(async () => (document.querySelector('[data-testid="sync-key-submit"]') as HTMLButtonElement).click())
+    expect(turnOnSyncWithPhrase).toHaveBeenCalledTimes(1)
+    // Landed, but the tab has not taken the key yet: the sheet still covers the old step.
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    act(() => setSyncSubject(ID, { kind: 'syncing', syncedAt: null }))
+    await act(async () => {})
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('[data-testid="sync-turn-on"]')).toBeNull()
+    expect(note()).toContain(SYNCING_LINE)
   })
 
   it('a first sync that failed still says so', () => {

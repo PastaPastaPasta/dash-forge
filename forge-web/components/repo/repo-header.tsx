@@ -6,16 +6,19 @@
  * `(owner, name)` address.
  */
 
-import { OrgConnectNote, OwnerChip, orgOwnerName, useOwnerKind } from '@/components/org/owner-chip'
+import { OrgConnectNote, OwnerChip } from '@/components/org/owner-chip'
+import { useOwnerName } from '@/components/org/owner-name'
+import { useOrgMember } from '@/hooks/use-orgs'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Archive, Code2, GitFork, GitPullRequest, KanbanSquare, Lock, MessageSquare, MoreHorizontal, Settings, ShieldCheck, Tag, Users } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import { CopyLinkButton } from '@/components/ui/copy-link'
 import { Author } from '@/components/author'
+import { OwnerAuthor } from '@/components/org/owner-author'
 import { StarButton } from '@/components/repo/star-button'
 import { WatchButton } from '@/components/repo/watch-button'
-import { useTargetCounts, useViewerRole } from '@/hooks/use-repo-chrome'
+import { useTargetCounts, useViewerRole, type ViewerRole } from '@/hooks/use-repo-chrome'
 import { useBoardsDeployed } from '@/hooks/use-board'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { usePathname, useShortAddressBar } from '@/hooks/use-route'
@@ -23,7 +26,6 @@ import { cn, shortId } from '@/lib/utils'
 import { TabStrip } from '@/components/ui/tab-strip'
 import { bareRoute, ownerLabel } from '@/lib/page-title'
 import { LookalikeNote } from '@/components/lookalike-note'
-import { useSettledDpnsName } from '@/hooks/use-dpns-name'
 import { PinButton } from '@/components/repo/pin-button'
 import { ForkButton } from '@/components/repo/fork-button'
 import { contributeHref, forkHeadBranch, useForkParent } from '@/components/repo/fork-contribute'
@@ -85,7 +87,8 @@ function ForkedFrom({ home }: { home: RepoHome }): JSX.Element {
  * The tabs (`ux-dx-spec.md` §5.2): Code · Issues (n) · Pull requests (n) · Boards · Releases ·
  * Settings. Commits live under Code (the ref bar's `n commits`). Boards (`docs/design/boards.md`)
  * sit where GitHub puts Projects, on a network whose forge-meta has them (`useBoardsDeployed`).
- * Settings is a maintainer's tab; a writer sees the same page as a read-only Members list.
+ * Settings is a maintainer's tab, and an owning organization's members'; a writer sees the same page
+ * as a read-only Members list.
  */
 export const CODE_ROUTES = ['/repo', '/repo/tree', '/repo/blob', '/repo/blame', '/repo/branches', '/repo/tags', '/repo/activity', '/repo/commits', '/repo/commit', '/repo/compare', '/repo/search']
 
@@ -102,6 +105,16 @@ export function activeRepoTab(pathname: string): 'code' | 'issues' | 'pulls' | '
   return null
 }
 
+/**
+ * The Settings tab for a viewer: Settings for a maintainer and for a member of the organization
+ * that owns the repo (who asks for changes), Members for another member, none for an outsider,
+ * who alone gets Fork as the primary button.
+ */
+export function settingsTabFor(role: ViewerRole, orgMember: boolean): 'settings' | 'members' | null {
+  if (role === 'maintainer' || orgMember) return 'settings'
+  return role === null ? null : 'members'
+}
+
 /** Routes whose view renders its own h1 (an issue's title, a commit's subject): the repo name is not the page's heading there. */
 const VIEWS_WITH_OWN_H1 = ['/repo/issue', '/repo/pull', '/repo/pulls/new', '/repo/commit', '/repo/compare', '/repo/releases', '/repo/stargazers', '/repo/security']
 
@@ -113,16 +126,14 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
   const counts = useTargetCounts(home.repo)
   const membersOnly = useMembersOnlyOpen(home.repo)
   const { role } = useViewerRole(home.repo)
+  // A member of the organization that owns this public repo asks for changes the organization signs.
+  const settingsTab = settingsTabFor(role, useOrgMember(home.repo.ownerId) && home.repo.visibility === 'public')
   const boards = useBoardsDeployed(home.repo.forge)
   const TitleTag = VIEWS_WITH_OWN_H1.includes(pathname) ? 'div' : 'h1'
   // The owner pill reads the same name: no extra request. Look-alikes of known names (TS-24).
-  const ownerLookup = useSettledDpnsName(home.repo.ownerId)
-  const ownerName = ownerLookup ?? undefined
-  // An organization with no DPNS name shows the name it chose, read once with the owner chip, and
-  // only once DPNS has none: it never stands in for a DPNS name still being read.
-  const chosen = orgOwnerName(useOwnerKind(home.repo.ownerId).name, home.repo.ownerId)
-  const orgName = ownerLookup === null ? chosen : null
-  const shownOwner = ownerName ?? orgName ?? undefined
+  // An organization with no DPNS name shows the name it chose, read once with the owner chip.
+  const { dpns: ownerLookup, name } = useOwnerName(home.repo.ownerId)
+  const shownOwner = name ?? undefined
   // The address bar shows the page's short URL, by the owner's name once read (CJ-6).
   useShortAddressBar(home.repo.visibility, ownerLookup)
   const repoName = home.repo.name || addr.name
@@ -137,9 +148,9 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
     { key: 'pulls', label: 'Pull requests', path: '/repo/pulls', icon: GitPullRequest, refAware: false, count: counts.pulls, membersOnly: membersOnly.pulls, letters: membersOnly.pullLetters },
     ...(boards === true ? [{ key: 'boards', label: 'Boards', path: '/repo/boards', icon: KanbanSquare, refAware: false, count: null }] : []),
     { key: 'releases', label: 'Releases', path: '/repo/releases', icon: Tag, refAware: false, count: null },
-    ...(role === 'maintainer'
+    ...(settingsTab === 'settings'
       ? [{ key: 'settings', label: 'Settings', path: '/repo/settings', icon: Settings, refAware: false, count: null }]
-      : role !== null
+      : settingsTab === 'members'
         ? [{ key: 'settings', label: 'Members', path: '/repo/settings', icon: Users, refAware: false, count: null }]
         : []),
   ]
@@ -156,7 +167,7 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
                 45vw it cut a DPNS name to three letters on a phone. "/ name" goes under it when the
                 two do not fit one line, and the name truncates. */}
             <span className="flex min-w-0 max-w-full shrink-0">
-              <Author identityId={home.repo.ownerId} fallbackName={orgName} link className="min-w-0 max-w-full" />
+              <OwnerAuthor ownerId={home.repo.ownerId} className="min-w-0 max-w-full" />
             </span>
             <span className="flex min-w-0 max-w-full items-center gap-2">
               <span className="text-anvil-300 dark:text-anvil-600" aria-hidden>/</span>
@@ -178,7 +189,7 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
             className="border-transparent bg-transparent text-anvil-500 hover:bg-anvil-100 hover:text-anvil-800 dark:border-transparent dark:text-anvil-400 dark:hover:bg-anvil-800 dark:hover:text-anvil-100"
           />
           <div role="group" aria-label="Fork or pin" className="inline-flex items-center [&>button:not(:first-of-type)]:-ml-px [&>button:not(:first-of-type)]:rounded-l-none [&>button:not(:last-of-type)]:rounded-r-none">
-            {home.repo.visibility === 'public' ? <ForkButton parent={home.repo} defaults={{ defaultBranch: home.defaultBranch, description: home.description }} primary={role === null} /> : null}
+            {home.repo.visibility === 'public' ? <ForkButton parent={home.repo} defaults={{ defaultBranch: home.defaultBranch, description: home.description }} primary={settingsTab === null} /> : null}
             <PinButton repo={home.repo} member={role !== null} />
           </div>
           <WatchButton repo={home.repo} />

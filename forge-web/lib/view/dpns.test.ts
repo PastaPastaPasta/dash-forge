@@ -166,6 +166,16 @@ describe('a failed reverse read is not a name that does not exist', () => {
   })
 })
 
+describe('per-id reads in flight', () => {
+  // The empty repo's heading and the header's owner pill mount in one commit: their reads join.
+  it('reads an id once when two callers ask at the same time', async () => {
+    const query = vi.fn(async (_q: unknown) => new Map([['d', domainDoc(A, 'alice')]]))
+    const sdk = fakeSdk(query)
+    expect(await Promise.all([resolveDpnsName(sdk, A, 'devnet'), resolveDpnsName(sdk, A, 'devnet')])).toEqual(['alice.dash', 'alice.dash'])
+    expect(query).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('a username registered in this tab (#452)', () => {
   it('reads as the identity’s name both ways and tells subscribers', async () => {
     const seen = vi.fn()

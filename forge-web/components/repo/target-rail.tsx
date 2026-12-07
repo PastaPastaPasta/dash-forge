@@ -335,15 +335,21 @@ export function LabelPicker({
   const picker = useDraftPicker(applied, onApply)
   const { open, draft } = picker
   const [filter, setFilter] = useState('')
+  const [creating, setCreating] = useState(false)
   // Each opening starts unfiltered, as GitHub's does (a label just created is not the only one listed).
   useEffect(() => {
-    if (!open) setFilter('')
+    if (!open) {
+      setFilter('')
+      setCreating(false)
+    }
   }, [open])
   const [color, setColor] = useState(LABEL_COLORS[5] ?? '#1d76db')
   const [description, setDescription] = useState('')
   const names = [...new Set([...defs.filter((d) => !d.retired).map((d) => d.name), ...applied])]
   const shown = names.filter((n) => n.toLowerCase().includes(filter.trim().toLowerCase()))
   const newName = filter.trim()
+  // Retired labels still count: the Labels page is where they are restored.
+  const empty = defs.length === 0 && applied.length === 0
   const canCreate = newName !== '' && [...newName].length <= LABEL_LIMITS.name && !names.some((n) => n.toLowerCase() === newName.toLowerCase())
   return (
     <div ref={picker.ref}>
@@ -366,27 +372,42 @@ export function LabelPicker({
           </button>
           {open ? (
             <div className="mt-2 space-y-2 rounded-md border border-anvil-200 p-2 dark:border-anvil-750">
-              <Input aria-label="Filter or create a label" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter or new label" className="h-7 py-0 text-[12px]" maxLength={LABEL_LIMITS.name} />
-              <div className="max-h-56 space-y-0.5 overflow-auto" role="group" aria-label="Choose labels">
-                {shown.map((n) => {
-                  const on = draft.has(n)
-                  const def = byName.get(n)
-                  return (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => picker.toggle(n)}
-                      className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
-                      data-testid="label-option"
-                    >
-                      <CheckMark on={on} />
-                      <LabelChip name={n} def={def} />
-                      {def?.description ? <span className="truncate text-[11px] text-anvil-500 dark:text-anvil-400">{def.description}</span> : null}
-                    </button>
-                  )
-                })}
-              </div>
+              {empty ? (
+                <>
+                  <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="labels-empty">No labels in this repo yet</p>
+                  {creating ? (
+                    <Input aria-label="Label name" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Label name" className="h-7 py-0 text-[12px]" maxLength={LABEL_LIMITS.name} autoFocus />
+                  ) : (
+                    <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
+                      <Plus className="h-3.5 w-3.5" aria-hidden /> Create a label
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Input aria-label="Filter or create a label" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter or new label" className="h-7 py-0 text-[12px]" maxLength={LABEL_LIMITS.name} />
+                  <div className="max-h-56 space-y-0.5 overflow-auto" role="group" aria-label="Choose labels">
+                    {shown.map((n) => {
+                      const on = draft.has(n)
+                      const def = byName.get(n)
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => picker.toggle(n)}
+                          className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
+                          data-testid="label-option"
+                        >
+                          <CheckMark on={on} />
+                          <LabelChip name={n} def={def} />
+                          {def?.description ? <span className="truncate text-[11px] text-anvil-500 dark:text-anvil-400">{def.description}</span> : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
               {canCreate ? (
                 <div className="space-y-2 border-t border-anvil-200 pt-2 dark:border-anvil-750">
                   <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Create “{newName}” for this repo:</p>
@@ -422,9 +443,9 @@ export function LabelPicker({
                   </div>
                 </div>
               ) : null}
-              {manageHref ? (
+              {manageHref && !empty ? (
                 <Link href={manageHref} className="hit-area mt-2 inline-flex text-[12px] text-forge-700 hover:underline dark:text-forge-400" data-testid="manage-labels">
-                  Edit labels
+                  Manage labels
                 </Link>
               ) : null}
               <DraftFooter change={picker.change} onApply={picker.close} onCancel={picker.cancel} />

@@ -51,6 +51,7 @@ function request(status: RequestView['status'], viewerSigned: boolean, collected
     collected,
     needed: 2,
     proposer: 'p2',
+    viewerAsked: false,
     signers: viewerSigned ? ['p2', 'p1'] : ['p2'],
     decliners: [],
     viewerSigned,
@@ -91,6 +92,13 @@ describe('request card', () => {
     const details = host.querySelector('details')!
     expect(details.open).toBe(false)
     expect(details.textContent).toContain('Signed by: p2')
+  })
+
+  it("says 'Asked by you' on the viewer's own request", () => {
+    const v = view([{ ...request('collecting', true), viewerAsked: true }])
+    render(<RequestCard view={v} request={v.requests[0]!} />)
+    expect(host.textContent).toContain('Asked by you')
+    expect(host.textContent).not.toContain('Asked by p2')
   })
 
   it('signed: says who it waits for and offers the link', () => {

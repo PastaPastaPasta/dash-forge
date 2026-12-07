@@ -14,6 +14,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useSearchParams } from '@/hooks/use-route'
 import { UserPlus } from 'lucide-react'
 import { CONSENT_LAG_RETRIES, acceptInvite, findConsent, readConsents, readMembershipsCached, repoContractIds, type RepoRef } from '@/lib/repo'
@@ -29,6 +30,7 @@ import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Author } from '@/components/author'
+import { OwnerAuthor } from '@/components/org/owner-author'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { shortId } from '@/lib/utils'
@@ -100,7 +102,7 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
         <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-forge-700 dark:text-forge-400" aria-hidden />
         <div className="min-w-0 flex-1">
           <p>
-            <Author identityId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. {locked ? 'Unlock' : 'Sign in'} to accept
+            <OwnerAuthor ownerId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. {locked ? 'Unlock' : 'Sign in'} to accept
             the invitation.
           </p>
           <Button
@@ -138,13 +140,13 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
       <div className="min-w-0 flex-1">
         {shown === 'accepted' ? (
           <p data-testid="invite-accepted">
-            You accepted the invitation to collaborate on this repo. <Author identityId={repo.ownerId} link={false} /> can now add you as a member;
+            You accepted the invitation to collaborate on this repo. <OwnerAuthor ownerId={repo.ownerId} link={false} /> can now add you as a member;
             they choose the role{suggested}.
           </p>
         ) : (
           <>
             <p>
-              <Author identityId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. Accepting lets them add you as a member
+              <OwnerAuthor ownerId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. Accepting lets them add you as a member
               (they choose the role: maintainer, writer, triage or reader); nobody can be made a member without it.
             </p>
             {offered !== null ? <RoleWhat role={offered} /> : null}
@@ -381,7 +383,16 @@ export function mayAdd(check: { readonly accepted: boolean | null; readonly erro
 }
 
 /** What the add form knows of the typed identity's acceptance: checking, not accepted (with Check again), or a failed read. */
-export function ConsentCheck({ identity, check }: { identity: string | null; check: ReturnType<typeof useInviteAccepted> }): JSX.Element | null {
+export function ConsentCheck({
+  identity,
+  check,
+  acceptHref,
+}: {
+  identity: string | null
+  check: ReturnType<typeof useInviteAccepted>
+  /** The typed identity is the signed-in member's own: where they accept the invitation themselves. */
+  acceptHref?: string
+}): JSX.Element | null {
   if (identity === null) return null
   if (check.error !== null) {
     return (
@@ -401,6 +412,21 @@ export function ConsentCheck({ identity, check }: { identity: string | null; che
     )
   }
   if (check.accepted) return null
+  if (acceptHref !== undefined) {
+    return (
+      <p role="status" className="mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="consent-missing-self">
+        You need to accept the invitation before you can be added.{' '}
+        <Link href={acceptHref} className="font-medium underline">
+          Accept it
+        </Link>
+        , then{' '}
+        <button type="button" className="underline" disabled={check.checking} onClick={check.recheck}>
+          check again
+        </button>
+        .
+      </p>
+    )
+  }
   return (
     <p role="status" className="mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="consent-missing">
       <Author identityId={identity} link={false} /> hasn&apos;t accepted your invitation yet, so they can&apos;t be added. Send them the invite link
