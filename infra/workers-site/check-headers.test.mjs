@@ -38,14 +38,17 @@ describe('security-headers-rule.json', () => {
 
     assert.equal(rule.action, 'rewrite')
     assert.equal(rule.enabled, true)
-    assert.equal(rule.expression, '(http.host in {"forge.dashhq.org" "testnet-forge.dashhq.org"})')
+    assert.equal(
+      rule.expression,
+      '(http.host in {"forge.dashhq.org" "testnet-forge.dashhq.org" "testnet-forge-preview.dashhq.org"})',
+    )
 
     assert.deepEqual(map, {
       'Strict-Transport-Security': 'max-age=31536000',
       'Content-Security-Policy': "frame-ancestors 'none'",
       'X-Frame-Options': 'DENY',
       'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer',
+      'Referrer-Policy': 'strict-origin',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()',
     })
 

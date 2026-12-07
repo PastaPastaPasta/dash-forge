@@ -2,7 +2,7 @@
   "ref": "forge_security_headers",
   "description": "Forge security headers",
   "enabled": true,
-  "expression": "(http.host in {\"forge.dashhq.org\" \"testnet-forge.dashhq.org\"})",
+  "expression": "(http.host in {\"forge.dashhq.org\" \"testnet-forge.dashhq.org\" \"testnet-forge-preview.dashhq.org\"})",
   "action": "rewrite",
   "action_parameters": {
     "headers": {
@@ -24,7 +24,7 @@
       },
       "Referrer-Policy": {
         "operation": "set",
-        "value": "no-referrer"
+        "value": "strict-origin"
       },
       "Permissions-Policy": {
         "operation": "set",

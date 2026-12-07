@@ -106,16 +106,16 @@ forge.dashhq.org carries no analytics today (see above). A build with `NEXT_PUBL
 
 The app keeps keys in the browser, so the page that holds them must not be framed, downgraded to plain HTTP, or reinterpreted. GitHub Pages sends none of these headers today (`curl -sI https://forge.dashhq.org/`, 2026-10-04). The app's `<meta>` CSP cannot carry `frame-ancestors`: browsers ignore it there.
 
-Every setting below is scoped to the host `forge.dashhq.org`. Cloudflare's HSTS and **Always Use HTTPS** switches under SSL/TLS → Edge Certificates apply to the whole `dashhq.org` zone, so leave them alone unless the zone's owner wants that for every subdomain.
+Every setting below is scoped to `forge.dashhq.org` and `testnet-forge.dashhq.org` (plus `testnet-forge-preview.dashhq.org` during rehearsal). Cloudflare's HSTS and **Always Use HTTPS** switches under SSL/TLS → Edge Certificates apply to the whole `dashhq.org` zone, so leave them alone unless the zone's owner wants that for every subdomain.
 
 **Redirect plain HTTP.** Rules → **Redirect Rules** → Create rule:
 - **Rule name:** Forge HTTPS
-- **When:** custom filter expression `(http.host eq "forge.dashhq.org" and not ssl)`
+- **When:** custom filter expression `(http.host in {"forge.dashhq.org" "testnet-forge.dashhq.org"} and not ssl)`
 - **Then:** Dynamic, expression `concat("https://", http.host, http.request.uri.path)`, status code 301, **Preserve query string** on
 
-**Headers.** Rules → **Transform Rules** → **Modify Response Header** → Create rule:
+**Headers.** Rules → **Transform Rules** → **Modify Response Header** → Create rule (checked in as [`infra/workers-site/security-headers-rule.json`](../infra/workers-site/security-headers-rule.json)):
 - **Rule name:** Forge security headers
-- **When:** Hostname equals `forge.dashhq.org`
+- **When:** Hostname is in `forge.dashhq.org`, `testnet-forge.dashhq.org`, `testnet-forge-preview.dashhq.org`
 - **Then**, one **Set static** row per header:
 
 | Header | Value | What it stops |
@@ -164,7 +164,7 @@ Expect your records and Cloudflare's. Then confirm Universal SSL still shows **A
 
 ### 9. Cloudflare Workers static assets
 
-The Workers `forge-web-mainnet` and `forge-web-testnet` serve the export as static assets, with no Worker code ([`infra/workers-site/`](../infra/workers-site/wrangler.jsonc)). The `workers` jobs of `pages.yml` and `pages-testnet.yml` deploy them with [`deploy.sh`](../infra/workers-site/deploy.sh), so the attestation that `dg verify-app` checks covers both hosts. wrangler is pinned by `infra/workers-site/package-lock.json` and installed without install scripts. Each deploy carries the previous builds' chunks too (the Pages artifact for mainnet, the site repository's `gh-pages` tree for testnet), less any file over 25 MiB, the most a Workers asset may be. The jobs run in the `cloudflare-workers` environment (master only), and skip the deploy while it has no `CLOUDFLARE_API_TOKEN` secret or the repository has no `CLOUDFLARE_ACCOUNT_ID` variable. The token needs **Account → Workers Scripts → Edit** and nothing else.
+The Workers `forge-web-mainnet` and `forge-web-testnet` serve the export as static assets, with no Worker code ([`infra/workers-site/`](../infra/workers-site/wrangler.jsonc)). The `workers` jobs of `pages.yml` and `pages-testnet.yml` deploy them with [`deploy.sh`](../infra/workers-site/deploy.sh), so the attestation that `dg verify-app` checks covers both hosts. wrangler is pinned by `infra/workers-site/package-lock.json` and installed without install scripts. Each deploy carries the previous builds' chunks too (the Pages artifact for mainnet, the site repository's `gh-pages` tree for testnet): any file listed in `forge-manifest.json` over 25 MiB (the Workers asset limit) fails the deploy, and only non-manifest kept files over 25 MiB are omitted. The jobs run in the `cloudflare-workers` environment (master only), and skip the deploy while it has no `CLOUDFLARE_API_TOKEN` secret or the repository has no `CLOUDFLARE_ACCOUNT_ID` variable. The token needs **Account → Workers Scripts → Edit** and nothing else.
 
 How it answers:
 
