@@ -30,7 +30,9 @@ A pin of a **public** repository:
    - **IPFS without a public gateway:** `ipfs://<cid>` (kind 2). Readers' gateways find it on
      the IPFS network.
    - **S3 without a public URL, or Platform:** not offered. Nobody else can read a private
-     bucket. Platform chunks are already permanent and non-deletable, so they need no pin.
+     bucket. Platform chunks are already permanent and non-deletable, so they need no pin: a pack a
+     current maintainer or writer keeps on Platform (a manifest with `storage` 0 and chunks) is
+     skipped, and a repository kept wholly on Platform is not offered a pin.
 
    The record is written even when its address equals one in the manifest (an `ipfs://` CID).
    It is the durable "I pin this" record: the web app shows Pinned from it on any device, and

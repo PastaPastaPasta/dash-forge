@@ -35,6 +35,9 @@
     "packsPlanned": {
       "type": "integer"
     },
+    "packsOnPlatform": {
+      "type": "integer"
+    },
     "bytes": {
       "type": "integer"
     },
