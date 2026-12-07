@@ -7,7 +7,7 @@ import type { RepoRef } from '@/lib/repo/contract'
 const pack = (n: number, size = 1048576) => ({ packHash: String(n).repeat(64).slice(0, 64), sizeBytes: size, source: {} })
 const state = vi.hoisted(() => ({
   identity: 'me' as string | null, start: vi.fn(), cancel: vi.fn(), requiresConsent: false, profile: true, unavailable: 0, invalid: 0,
-  pub: {} as Record<string, unknown>,
+  pub: {} as Record<string, unknown>, check: vi.fn(),
 }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: state.identity }) }))
 vi.mock('@/hooks/use-repo-pin', () => ({ useRepoPin: () => ({
@@ -16,6 +16,7 @@ vi.mock('@/hooks/use-repo-pin', () => ({ useRepoPin: () => ({
   profiles: state.profile ? [{ name: 'kubo' }] : [], profile: state.profile ? { name: 'kubo' } : null, rows: [], summary: null, error: null, running: false,
   start: state.start, cancel: state.cancel, setChosen: vi.fn(),
 }) }))
+vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: state.check }) }))
 vi.mock('@/hooks/use-public-pin', () => ({ usePublicPin: () => state.pub }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: ({ cost }: { cost: { credits: number } }) => <span data-testid="cost">{cost.credits}</span> }))
@@ -45,8 +46,18 @@ const header = () => host.querySelector<HTMLButtonElement>('[data-testid="pin-bu
 const open = async () => { await act(async () => header().click()) }
 
 describe('Pin on a public repo', () => {
-  it('is shown only to signed-in readers', async () => {
-    state.identity = null; await render(); expect(host.querySelector('button')).toBeNull()
+  it('is shown signed out too, and asks to sign in like Fork', async () => {
+    state.identity = null; state.check.mockReset(); await render(); await open()
+    expect(header().textContent?.trim()).toBe('Pin')
+    expect(state.check).toHaveBeenCalledWith(0, 'core', 'pin this repo')
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('reopens after storage setup sends you back', async () => {
+    history.replaceState(null, '', '/owner/repo?repo=r#pin'); await render()
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(location.hash).toBe('')
+    expect(location.search).toBe('?repo=r')
   })
 
   it('labels the header button from your records', async () => {
@@ -115,9 +126,10 @@ describe('Pin on a public repo', () => {
   })
 
   it('leads to storage setup and the self-host guide when there is no usable storage', async () => {
+    history.replaceState(null, '', '/owner/repo?repo=r')
     publicPin({ profiles: [], profile: null }); await render(); await open()
     const setup = [...host.querySelectorAll('a')].find((a) => a.textContent === 'Set up storage')
-    expect(setup?.getAttribute('href')).toBe('/settings/storage/')
+    expect(setup?.getAttribute('href')).toBe(`/settings/storage/?next=${encodeURIComponent('/owner/repo?repo=r#pin')}`)
     expect([...host.querySelectorAll('a')].find((a) => a.textContent === 'Self-host guide')?.getAttribute('href')).toBe('/docs/self-host-backend/')
     expect([...host.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim())).not.toContain('Pin')
   })
@@ -176,10 +188,12 @@ describe('Pin on a private repo (IPFS only, members)', () => {
     expect(host.textContent).toContain(expected)
   })
 
-  it('shows unreachable-pack and invalid-CID skip counts', async () => {
+  it('keeps unreachable-pack and invalid-CID skip counts in the collapsed details', async () => {
     state.unavailable = 2; state.invalid = 3
     await render(priv, true); await openPrivate()
-    expect(host.textContent).toContain('2 files skipped: no reachable copy to check.')
-    expect(host.textContent).toContain('3 IPFS addresses skipped: invalid CID.')
+    const details = host.querySelector('[role="dialog"] details')!
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(details.textContent).toContain('2 files skipped: no reachable copy to check.')
+    expect(details.textContent).toContain('3 IPFS addresses skipped: invalid CID.')
   })
 })

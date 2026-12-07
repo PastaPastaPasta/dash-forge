@@ -20,7 +20,7 @@ import { BEHIND_LINE, FINISH_ACTION, FINISH_WHY, MOVED_LINE, MOVE_ACTION, SyncKe
 import { buttonClass } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
-import { ADD_SYNC_KEY, SYNC_ANCHOR, backLabel, safeNext } from '@/lib/settings-links'
+import { ADD_SYNC_KEY, SYNC_ANCHOR, backLabel, isPinReturn, safeNext } from '@/lib/settings-links'
 import { keyStepOf, type UserSyncStatus } from '@/lib/user-sync/session'
 import { formatDate } from '@/lib/view/format'
 
@@ -108,7 +108,7 @@ export function SyncNote(): JSX.Element | null {
   const sheetEl = sheet === null ? null : <SyncKeySheet mode={sheet.mode} title={sheet.title} why={sheet.why} finish={sheet.finish} open onClose={() => setSheet(null)} />
   // Sync is on in this tab (the key is held, even if its last run failed): the page that sent here can carry on.
   const back =
-    arrival.next !== null && (status.kind === 'synced' || status.kind === 'syncing' || status.kind === 'error') ? (
+    arrival.next !== null && !isPinReturn(arrival.next) && (status.kind === 'synced' || status.kind === 'syncing' || status.kind === 'error') ? (
       <p className="text-dense" data-testid="sync-back">
         Settings sync is on.{' '}
         <Link href={arrival.next} className={`ml-1 ${buttonClass({ variant: 'primary', size: 'sm' })}`} data-testid="sync-back-link">

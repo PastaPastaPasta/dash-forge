@@ -44,9 +44,24 @@ export function syncSettingsHref(next?: string): string {
   return `/settings/storage/${back === null ? '' : `?next=${encodeURIComponent(back)}`}#${SYNC_ANCHOR}`
 }
 
+/** The fragment a repo page reads to reopen its Pin dialog, once storage is set up. */
+export const PIN_ANCHOR = 'pin'
+
+/** Settings → Storage, and a way back to `next` (a route of this site) once a profile others can read is saved. */
+export function storageSetupHref(next: string): string {
+  const back = safeNext(next)
+  return `/settings/storage/${back === null ? '' : `?next=${encodeURIComponent(back)}`}`
+}
+
+/** Whether `next` returns to a repo's Pin dialog (the storage page's own note offers that way back). */
+export function isPinReturn(next: string): boolean {
+  return new URL(next, ORIGIN).hash === `#${PIN_ANCHOR}`
+}
+
 /** The "Back to …" step for a {@link safeNext} route: the invitation, the organization, or the page. */
 export function backLabel(next: string): string {
   const url = new URL(next, ORIGIN)
+  if (isPinReturn(next)) return 'Back to pinning'
   if (url.pathname.replace(/\/+$/, '') !== '/org') return 'Back to the page you were on'
   if (url.searchParams.has('join')) return 'Back to the invitation'
   return url.searchParams.has('id') ? 'Back to your organization' : 'Back to Organizations'

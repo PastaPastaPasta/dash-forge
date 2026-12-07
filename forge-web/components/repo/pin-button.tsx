@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Pin } from 'lucide-react'
 import { useAuth } from '@/contexts/auth-context'
+import { useWriteGuard } from '@/hooks/use-write-guard'
+import { PIN_ANCHOR, storageSetupHref } from '@/lib/settings-links'
 import { pinPlanBytes } from '@/lib/storage/pin-targets'
 import type { RepoRef } from '@/lib/repo/contract'
 import { kuboUpCommand } from '@/lib/storage/kubo-connect'
@@ -39,14 +41,25 @@ function CopyProgressList({ rows }: { rows: readonly CopyRow[] }): JSX.Element |
 
 export function PinButton({ repo, member }: { repo: RepoRef; member: boolean }): JSX.Element | null {
   const { identity } = useAuth()
-  if (identity === null) return null
-  if (repo.visibility === 'public') return <PublicPinButton repo={repo} />
-  return member ? <PrivatePinButton repo={repo} /> : null
+  if (repo.visibility === 'public') return identity === null ? <SignedOutPinButton /> : <PublicPinButton repo={repo} />
+  return identity !== null && member ? <PrivatePinButton repo={repo} /> : null
+}
+
+/** Anyone can pin a public repo: signed out, the button opens the sign-in sheet, as Fork does. */
+function SignedOutPinButton(): JSX.Element {
+  const guard = useWriteGuard()
+  return <Button size="sm" onClick={() => guard.check(0, 'core', 'pin this repo')} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
 }
 
 function PublicPinButton({ repo }: { repo: RepoRef }): JSX.Element {
   const pin = usePublicPin(repo)
   const [open, setOpen] = useState(false)
+  // Back from setting up storage (`storageSetupHref`): carry on where the dialog left off.
+  useEffect(() => {
+    if (location.hash !== `#${PIN_ANCHOR}`) return
+    history.replaceState(history.state, '', `${location.pathname}${location.search}`)
+    setOpen(true)
+  }, [])
   return <>
     <Button size="sm" onClick={() => { pin.refresh(); setOpen(true) }} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> {pinLabel(pin.status.data)}</Button>
     {open ? <PublicPinDialog repo={repo} pin={pin} onClose={() => setOpen(false)} /> : null}
@@ -69,7 +82,7 @@ function PublicPinDialog({ repo, pin, onClose }: { repo: RepoRef; pin: ReturnTyp
 
   let primary: JSX.Element | null = null
   if (pin.running === 'pin') primary = <Button onClick={pin.cancel}>Cancel</Button>
-  else if (noStorage) primary = <Link href="/settings/storage/" className={buttonClass({ variant: 'primary', size: 'md' })}>Set up storage</Link>
+  else if (noStorage) primary = <Link href={storageSetupHref(`${location.pathname}${location.search}#${PIN_ANCHOR}`)} className={buttonClass({ variant: 'primary', size: 'md' })}>Set up storage</Link>
   else if (cost) primary = <Button variant="primary" loading={busy} onClick={() => void pin.start(cost)}>{pinLabel(s)}</Button>
   else if (pinned || nothingToCopy) primary = <Button variant="primary" onClick={close}>Done</Button>
 
@@ -134,16 +147,7 @@ function PrivatePinDialog({ repo, onClose }: { repo: RepoRef; onClose: () => voi
     <Button variant="ghost" onClick={() => { pin.cancel(); onClose() }}>Close</Button>
   </>}>
     <div className="space-y-3 text-dense">
-      {p ? <>
-        <p>{plural(p.targets.length, 'file')} · {pinMib(pinPlanBytes(p))} MiB · cost 0 DASH (uses your disk)</p>
-        {p.unreadableSkipped ? <p>{plural(p.unreadableSkipped, 'file')} skipped: no reachable copy to check.</p> : null}
-        {p.invalidCidsSkipped ? <p>{plural(p.invalidCidsSkipped, 'IPFS address', 'IPFS addresses')} skipped: invalid CID.</p> : null}
-        {p.conflictingCidsSkipped ? <p>{plural(p.conflictingCidsSkipped, 'IPFS address', 'IPFS addresses')} skipped: conflicting file metadata.</p> : null}
-        {p.strangerCopiesIgnored ? <p>{plural(p.strangerCopiesIgnored, 'copy', 'copies')} ignored: no authorized pack.</p> : null}
-        {p.notOnIpfs ? <p>{plural(p.notOnIpfs, 'file')} {p.notOnIpfs === 1 ? 'is' : 'are'} not on IPFS.</p> : null}
-        {p.unverifiableSkipped ? <p>{plural(p.unverifiableSkipped, 'release file')} skipped: no recorded size or SHA-256.</p> : null}
-        {p.membersOnlySkipped ? <p>{plural(p.membersOnlySkipped, 'members-only file')} skipped (key not held).</p> : null}
-      </> : <p>{pin.plan.error ?? 'Reading the repository’s files…'}</p>}
+      {p ? <p>{plural(p.targets.length, 'file')} · {pinMib(pinPlanBytes(p))} MiB · cost 0 DASH (uses your disk)</p> : <p>{pin.plan.error ?? 'Reading the repository’s files…'}</p>}
       <label className="flex items-start gap-2"><input type="checkbox" checked={consent} disabled={pin.running} onChange={(e) => setConsent(e.target.checked)} />My IP address will be listed on IPFS as holding this private repo&apos;s encrypted files.</label>
       {pin.storage.needsUnlock ? <UnlockMore title="Unlock this tab to use your IPFS node" /> : pin.storage.error ? <p role="alert">{pin.storage.error}</p> : pin.storage.loading ? <p>Opening your storage profiles…</p> : pin.profiles.length === 0 ? <>
         {setup ? <CopyBlock text={setup} label="Copy the node setup command" /> : <p>Open Forge from its own address to connect a node.</p>}
@@ -151,8 +155,20 @@ function PrivatePinDialog({ repo, onClose }: { repo: RepoRef; onClose: () => voi
       </> : <label className="block">IPFS node<select aria-label="IPFS node" className="ml-2 rounded border bg-transparent p-1" value={pin.profile?.name ?? ''} disabled={pin.running} onChange={(e) => pin.setChosen(e.target.value)}>{pin.profiles.map((profile) => <option key={profile.name} value={profile.name}>{profile.name}</option>)}</select></label>}
       {pin.error ? <p role="alert" className="text-danger-700 dark:text-danger-400">{pin.error}</p> : null}
       <PinProgressList rows={pin.rows} summary={pin.summary} />
-      <p>Keep it up to date:</p>
-      <CopyBlock text={`dg ipfs pin ${repo.ownerId}/${repo.name} --follow`} label="Copy the follow command" />
+      <details className="rounded-md border border-anvil-200 px-3 py-2 dark:border-anvil-800">
+        <summary className="cursor-pointer">Details</summary>
+        <div className="mt-2 space-y-2">
+          {p?.unreadableSkipped ? <p>{plural(p.unreadableSkipped, 'file')} skipped: no reachable copy to check.</p> : null}
+          {p?.invalidCidsSkipped ? <p>{plural(p.invalidCidsSkipped, 'IPFS address', 'IPFS addresses')} skipped: invalid CID.</p> : null}
+          {p?.conflictingCidsSkipped ? <p>{plural(p.conflictingCidsSkipped, 'IPFS address', 'IPFS addresses')} skipped: conflicting file metadata.</p> : null}
+          {p?.strangerCopiesIgnored ? <p>{plural(p.strangerCopiesIgnored, 'copy', 'copies')} ignored: no authorized pack.</p> : null}
+          {p?.notOnIpfs ? <p>{plural(p.notOnIpfs, 'file')} {p.notOnIpfs === 1 ? 'is' : 'are'} not on IPFS.</p> : null}
+          {p?.unverifiableSkipped ? <p>{plural(p.unverifiableSkipped, 'release file')} skipped: no recorded size or SHA-256.</p> : null}
+          {p?.membersOnlySkipped ? <p>{plural(p.membersOnlySkipped, 'members-only file')} skipped (key not held).</p> : null}
+          <p>Keep it up to date:</p>
+          <CopyBlock text={`dg ipfs pin ${repo.ownerId}/${repo.name} --follow`} label="Copy the follow command" />
+        </div>
+      </details>
     </div>
   </Dialog>
 }

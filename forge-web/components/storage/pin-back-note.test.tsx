@@ -1,0 +1,37 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { StorageConfigState } from '@/hooks/use-storage-config'
+
+vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
+import { PinBackNote } from './pin-back-note'
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const PUBLIC = { name: 'r2', settings: { kind: 's3', bucket: 'b', region: 'auto', endpoint: 'https://acct.r2.cloudflarestorage.com', publicUrl: 'https://cdn.example', prefix: '' }, secrets: { accessKeyId: 'a', secretAccessKey: 's' } }
+const storage = (profiles: unknown[]) => ({ config: { profiles, defaultPolicy: null } }) as unknown as StorageConfigState
+let host: HTMLDivElement; let root: Root
+beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
+afterEach(() => { act(() => root.unmount()); host.remove() })
+const render = async (url: string, profiles: unknown[]) => {
+  history.replaceState(null, '', url)
+  act(() => root.unmount()); root = createRoot(host)
+  await act(async () => root.render(<PinBackNote storage={storage(profiles)} />))
+}
+
+describe('PinBackNote', () => {
+  it('offers the way back to pinning once a profile others can read is saved', async () => {
+    await render(`/settings/storage/?next=${encodeURIComponent('/owner/repo?repo=r#pin')}`, [PUBLIC])
+    const back = host.querySelector('a')
+    expect(back?.textContent).toBe('Back to pinning')
+    expect(back?.getAttribute('href')).toBe('/owner/repo?repo=r#pin')
+  })
+
+  it('stays hidden before such a profile exists, and for other arrivals', async () => {
+    await render(`/settings/storage/?next=${encodeURIComponent('/owner/repo?repo=r#pin')}`, [])
+    expect(host.textContent).toBe('')
+    await render(`/settings/storage/?next=${encodeURIComponent('/org/?id=Org1')}#sync`, [PUBLIC])
+    expect(host.textContent).toBe('')
+  })
+})

@@ -11,6 +11,7 @@ import { KuboConnectView } from '@/components/storage/kubo-connect'
 import { useStorageConfig } from '@/hooks/use-storage-config'
 import { StorageWizardView } from '@/components/storage/storage-wizard'
 import { SyncNote } from '@/components/storage/sync-note'
+import { PinBackNote } from '@/components/storage/pin-back-note'
 import { useAuth } from '@/contexts/auth-context'
 import { dashRange, PUSH_COST_DASH } from '@/lib/sdk/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
@@ -37,6 +38,7 @@ export default function StorageSettingsPage(): JSX.Element {
         <KuboConnectView storage={storage} fragmentOnly showUnlock={false} />
         {identity ? (
           <>
+            <PinBackNote storage={storage} />
             <StorageWizardView storage={storage} />
             <SyncNote />
           </>
