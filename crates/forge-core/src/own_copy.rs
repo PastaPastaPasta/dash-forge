@@ -266,6 +266,7 @@ mod tests {
 
     #[test]
     fn a_pin_skips_what_a_member_keeps_on_platform_but_not_a_strangers_claim() {
+        use crate::rules::v2::Role;
         let copy = |owner: &str, storage: u64| PackManifestInfo {
             document_id: format!("{owner}{storage}"),
             created_at: 1,
@@ -281,7 +282,6 @@ mod tests {
             tips: Vec::new(),
             created_at_block_height: 0,
         };
-        use crate::rules::v2::Role;
         let roles: RoleMap = [
             ("M".to_string(), Role::Maintainer),
             ("W".to_string(), Role::Writer),
