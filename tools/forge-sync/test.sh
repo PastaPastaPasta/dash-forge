@@ -120,6 +120,9 @@ grep -qx "pushed=true" "$root/out" && { echo "FAIL: a spent key must push nothin
 echo '{"budgetRemainingCredits": null, "balanceCredits": 100000000}' >"$root/status"
 expect fail "identity balance spent"
 grep -qx "budget=spent" "$root/out" || { echo "FAIL: budget=spent expected for a low balance"; exit 1; }
+echo '{"budgetCredits": 50000000000, "budgetRemainingCredits": null, "balanceCredits": 40000000000}' >"$root/status"
+expect fail "a budget that did not read"
+grep -qx "pushed=true" "$root/out" && { echo "FAIL: an unread budget must push nothing"; exit 1; }
 echo '{"budgetRemainingCredits": null, "balanceCredits": 40000000000}' >"$root/status"
 expect ok "a key with no budget pays from the balance"
 check "$(forge_ref refs/heads/master)" "$(git -C "$root/github" rev-parse master)" "pushed with a key that has no budget"
@@ -236,22 +239,28 @@ audit() {
 }
 pack() { printf '{"packHash":"%s","mirrors":[%s]}' "$1" "$2"; }
 gw() { printf '{"uri":"https://dweb.example/ipfs/%s","scheme":"https","ok":%s}' "$1" "$2"; }
+# The stub gateway serves "x" for every CID in $root/pins; a multi-block pack must hash to it.
+x=$(printf x | sha256sum | cut -c1-64)
+echo bafkr-a >>"$root/pins"
 cat >"$root/status.json" <<JSON
 {"packs":[
  $(pack aaaa '{"uri":"platform://x","scheme":"platform","ok":true}'),
  $(pack bbbb '{"uri":"https://r2.example/p","scheme":"https","ok":true}'),
- $(pack cccc "$(gw bafy-a false)"),
- $(pack dddd "$(gw bafy-gone false),$(gw bafy-b false)")
+ $(pack cccc "$(gw bafkr-a false)"),
+ $(pack "$x" "$(gw bafy-gone false),$(gw bafy-b false)"),
+ $(pack gggg "$(gw bafy-gone false)"), $(pack gggg '{"uri":"https://r2.example/g","scheme":"https","ok":true}'),
+ {"packHash":"hhhh","mirrors":[$(gw bafy-gone false)],"packMirror":{"serving":{"uri":"https://m.example/h"}}}
 ]}
 JSON
 audit ok "every pack held"
 echo '{"packCount":0,"packs":[]}' >"$root/status.json"
 audit fail "no manifests read is not a pass"
 cat >"$root/status.json" <<JSON
-{"packs":[$(pack eeee "$(gw bafy-gone true)"), $(pack ffff '{"uri":"platform://x","scheme":"platform","ok":false}')]}
+{"packs":[$(pack eeee "$(gw bafy-gone true)"), $(pack ffff '{"uri":"platform://x","scheme":"platform","ok":false}'),
+ $(pack iiii "$(gw bafy-b false)")]}
 JSON
-audit fail "a public gateway's cache and a broken Platform copy do not count"
-for h in eeee ffff; do
+audit fail "a public gateway's cache, a broken Platform copy and a partial pack do not count"
+for h in eeee ffff iiii; do
     grep -q "missing: $h" "$root/log" || { echo "FAIL: audit must name missing pack $h"; cat "$root/log"; exit 1; }
 done
 

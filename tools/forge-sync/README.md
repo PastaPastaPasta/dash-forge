@@ -38,9 +38,10 @@ Forge names must be on Platform, at a recorded https copy, or served by the IPFS
 `https://ipfs.dashhq.org`, which runs with NoFetch and so answers only for what the host holds.
 A pack on none of them opens "Forge names packs no durable node holds", so a pack lost in an
 earlier run is caught on the next one, the daily run included. An audit that could not read the
-manifests fails the run as "Forge sync failing" instead, never as a pass. The gateway answering
-shows a pack's first block is on the host; the rest is there because the host takes packs only by
-`ipfs dag import --pin-roots`, which pins the whole DAG or fails. Import the CARs on the IPFS host with
+manifests fails the run as "Forge sync failing" instead, never as a pass. A single-block pack (a
+`bafkr…` CID) counts when the gateway answers; a larger one is read in full and must hash to its
+manifest's `packHash`, since a failed import can leave some of its blocks on the host. A pack with
+several uploaders' copies counts when any copy does. Import the CARs on the IPFS host with
 `docker exec forge-ipfs ipfs dag import --pin-roots <file>`; if a pack is lost for good, push it
 again from a clone with `dg reseed --from-local`.
 

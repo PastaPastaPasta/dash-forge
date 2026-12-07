@@ -147,6 +147,9 @@ if [ "$FORGE_MIN_BUDGET" != 0 ]; then
     dash() { awk -v c="$1" 'BEGIN { printf "%.4f", c / 1e11 }'; }
     left=$(jq -r '.budgetRemainingCredits // empty' <<<"$status")
     balance=$(jq -r '.balanceCredits // empty' <<<"$status")
+    # A key with a budget whose remainder did not read is not an uncapped key.
+    [ -n "$left" ] || [ -z "$(jq -r '.budgetCredits // empty' <<<"$status")" ] ||
+        fail "could not read what is left of the signing key's budget, so nothing was pushed"
     short=()
     [ -z "$left" ] || [ "$left" -ge "$floor" ] ||
         short+=("the signing key has $(dash "$left") DASH of budget left: rotate FORGE_MAINNET_KEY")

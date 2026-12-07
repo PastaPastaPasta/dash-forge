@@ -212,12 +212,16 @@ jobs:
           total=$(jq -r '.budgetCredits // empty' <<<"$s")
           expires=$(jq -r '.expiresAt // empty' <<<"$s")
           balance=$(jq -r '.balanceCredits // empty' <<<"$s")
-          if [ -z "$balance" ]; then echo "::warning::could not read the key's budget"; exit 0; fi
           dash() { awk -v c="$1" 'BEGIN { printf "%.4f", c / 1e11 }'; }
           low=false
-          line="Identity balance: $(dash "$balance") DASH."
-          # 0.1 DASH is about 25 pushes, two or three days of merges.
-          [ "$balance" -ge 10000000000 ] || low=true
+          if [ -n "$balance" ]; then
+            line="Identity balance: $(dash "$balance") DASH."
+            # 0.1 DASH is about 25 pushes, two or three days of merges.
+            [ "$balance" -ge 10000000000 ] || low=true
+          else
+            echo "::warning::could not read the identity's balance"
+            line="Identity balance: unknown."
+          fi
           if [ -n "$left" ] && [ -n "$total" ]; then
             line="Key budget: $(dash "$left") of $(dash "$total") DASH left. $line"
             [ $((left * 5)) -ge "$total" ] || low=true
@@ -253,6 +257,7 @@ jobs:
           BUDGET: ${{ steps.sync.outputs.budget }}
           SYNC: ${{ steps.sync.outcome }}
           MISSING: ${{ steps.audit.outputs.missing }}
+          AUDIT: ${{ steps.audit.outcome }}
           REPLICATE: ${{ steps.replicate.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -265,6 +270,9 @@ jobs:
             body="The Forge sync pushed to $FORGE_REMOTE, but the push or the copy of its packs to the IPFS host failed or was cancelled, so Forge may name packs no durable node holds. A later run will not notice. The job summary of $RUN_URL says what failed; any unreplicated CARs are in the run's artifact. Import them on the IPFS host (tools/forge-sync/README.md), then close this issue."
           elif [ "$SYNC" = success ] && [ "${MISSING:-0}" != 0 ]; then
             exit 0 # only the audit failed, and it has its own issue
+          elif [ "$SYNC" = success ] && [ "$AUDIT" = failure ]; then
+            title="Forge pack audit could not run"
+            body="The Forge sync matched $FORGE_REMOTE to GitHub, but the pack audit could not read the pack manifests, so whether every pack is on a durable node is unknown until a run checks again. See $RUN_URL."
           elif [ "$BUDGET" = spent ]; then
             title="Forge sync key budget spent"
             body="The Forge sync pushed nothing: the signing key's budget or the identity's balance cannot pay for a push (see $RUN_URL). Rotate FORGE_MAINNET_KEY or top up the identity (tools/forge-sync/README.md), then run the workflow by hand; a passing run closes this issue. Until then pushes to master skip the sync."

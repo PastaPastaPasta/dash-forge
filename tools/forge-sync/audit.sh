@@ -13,8 +13,6 @@
 #
 # Writes `missing=<n>` to $GITHUB_OUTPUT once it has checked; a run that could not check (no
 # manifests read) fails without it, so it is never taken for a pack loss, nor for a pass.
-# A gateway answer shows the pack's first block is on the host; the rest is there because the host
-# takes packs only by `ipfs dag import --pin-roots`, which pins the whole DAG or fails.
 set -euo pipefail
 
 : "${FORGE_REMOTE:?FORGE_REMOTE is required}" "${FORGE_NETWORK:?FORGE_NETWORK is required}"
@@ -43,23 +41,36 @@ fi
 jq -e '.packs | type == "array" and length > 0' "$work/status" >/dev/null ||
     fail "could not audit: dg storage status listed no packs for $FORGE_REMOTE"
 
-# One line per pack: hash, whether Platform, the IPFS host or a recorded https copy answered dg's
-# probe, then its CIDs (checked again here when none did).
-# dg's own probe of the IPFS host's gateway counts; any other gateway does not.
-jq -r --arg gw "$DURABLE_GATEWAY/ipfs/" '.packs[] | [
-    .packHash,
-    (any(.mirrors[]?; .ok == true and (.scheme == "platform" or (.uri | startswith($gw)) or
-        (.scheme == "https" and (.uri | contains("/ipfs/") | not))))),
-    ([.mirrors[]?.uri | capture("/ipfs/(?<c>[^/?#]+)").c] | unique | join(","))
+# One line per pack hash (a pack may have several uploaders' manifests): whether Platform or a
+# recorded https copy (its own or a pack mirror) answered dg's probe, whether dg found one of its
+# single-block CIDs on the IPFS host, then all its CIDs.
+jq -r --arg gw "$DURABLE_GATEWAY/ipfs/" '
+  def https_copy: type == "string" and startswith("https://") and (contains("/ipfs/") | not);
+  .packs | group_by(.packHash)[] | [
+    .[0].packHash,
+    (any(.[]; any(.mirrors[]?; .ok == true and (.scheme == "platform" or (.uri | https_copy)))
+        or (.packMirror.serving.uri? | https_copy))),
+    (any(.[].mirrors[]?; .ok == true and (.uri | startswith($gw + "bafkr")))),
+    ([.[].mirrors[]?.uri | capture("/ipfs/(?<c>[^/?#]+)").c] | unique | join(","))
   ] | @tsv' "$work/status" >"$work/packs"
+
+# A raw CID (bafkr...) is one block, so the gateway answering at all proves the whole pack is on
+# the host. A multi-block pack is read in full and must hash to its packHash: a failed import can
+# leave some of its blocks behind, and with NoFetch a missing one cuts the read short.
+held_on_host() {
+    case $2 in
+    bafkr*) curl -fsS -o /dev/null -m 60 -r 0-0 "$DURABLE_GATEWAY/ipfs/$2" 2>/dev/null ;;
+    *) [ "$(curl -fsS -m 600 "$DURABLE_GATEWAY/ipfs/$2" 2>/dev/null | sha256sum | cut -c1-64)" = "$1" ] ;;
+    esac
+}
 
 total=0
 missing=()
-while IFS=$'\t' read -r hash held cids; do
+while IFS=$'\t' read -r hash held raw_held cids; do
     total=$((total + 1))
-    [ "$held" = true ] && continue
+    [ "$held" = true ] || [ "$raw_held" = true ] && continue
     for cid in ${cids//,/ }; do
-        if curl -fsS -o /dev/null -m 60 -r 0-0 "$DURABLE_GATEWAY/ipfs/$cid" 2>/dev/null; then
+        if held_on_host "$hash" "$cid"; then
             held=true
             break
         fi
