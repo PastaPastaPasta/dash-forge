@@ -12,6 +12,7 @@ pub mod derive;
 pub mod envelope;
 pub mod grow;
 pub mod grow_session;
+pub mod local;
 pub mod member;
 pub mod owner;
 pub mod relay;

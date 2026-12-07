@@ -46,6 +46,9 @@ const hashId = (hex: string): string => base58Encode(hexToBytes(hex))
 const FRAGMENT2 = serializeLocator(rows.map((r) => ({ ...r, offset: r.offset + 1 })))
 const CID2 = 'bafybeie463hnppoy4qtuwjprvwxxmd3vef6abyok227xoud4h3symhd57q'
 
+/** More fragments the gateway serves, by CID. */
+const EXTRA = new Map<string, Uint8Array>()
+
 const manifests = [
   { $id: 'p0', $createdAt: 100, $ownerId: 'owner', packHash: hashId('a0'.repeat(32)), kind: 0, sizeBytes: 1000, chunkCount: 1, objectCount: OBJECTS, storage: 0, uris: [], tips: '', supersedes: '' },
   { $id: 'f0', $createdAt: 110, $ownerId: 'owner', packHash: hashId(bytesToHex(sha256(FRAGMENT))), kind: 1, sizeBytes: FRAGMENT.length, chunkCount: 0, objectCount: 0, storage: 1, uris: [`ipfs://${CID}`], tips: '', supersedes: '' },
@@ -72,7 +75,8 @@ beforeEach(() => {
   overrideDefaultGateways(['https://gw.test/ipfs/'])
   vi.stubGlobal('fetch', async (url: string) => {
     gateway.push(String(url))
-    return new Response((String(url).includes(CID2) ? FRAGMENT2 : FRAGMENT).slice())
+    const extra = [...EXTRA].find(([cid]) => String(url).includes(cid))
+    return new Response((extra?.[1] ?? (String(url).includes(CID2) ? FRAGMENT2 : FRAGMENT)).slice())
   })
 })
 afterEach(() => {
@@ -142,15 +146,60 @@ describe('a large IPFS index fragment', () => {
     expect(peer.ready).toBe(1)
   })
 
-  it('two full indexes of one history (more rows than objects): read whole at once, no peer wait, no fanout read', async () => {
-    const both = [
-      ...manifests,
-      { $id: 'f1', $createdAt: 120, $ownerId: 'owner', packHash: hashId(bytesToHex(sha256(FRAGMENT2))), kind: 1, sizeBytes: FRAGMENT2.length, chunkCount: 0, objectCount: 0, storage: 1, uris: [`ipfs://${CID2}`], tips: '', supersedes: '' },
-    ]
-    const sdk2 = { documents: { query: async (q: { documentTypeName: string }) => (q.documentTypeName !== DOC.packManifest ? new Map() : new Map([...both].reverse().map((d) => [d.$id, d]))) } } as unknown as EvoSDK
+  const both = [
+    ...manifests,
+    { $id: 'f1', $createdAt: 120, $ownerId: 'owner', packHash: hashId(bytesToHex(sha256(FRAGMENT2))), kind: 1, sizeBytes: FRAGMENT2.length, chunkCount: 0, objectCount: 0, storage: 1, uris: [`ipfs://${CID2}`], tips: '', supersedes: '' },
+  ]
+  const sdk2 = { documents: { query: async (q: { documentTypeName: string }) => (q.documentTypeName !== DOC.packManifest ? new Map() : new Map([...both].reverse().map((d) => [d.$id, d]))) } } as unknown as EvoSDK
+
+  it('two full indexes of one history (a mirror re-indexing on each sync): only the newest is read, a range at a time', async () => {
+    peer.bytes = FRAGMENT2
     const state = await loadBrowseContext(sdk2, { ...REPO, repoId: 'TWICE' })
     expect(state.kind).toBe('ready')
-    expect(peer.ready).toBe(0)
-    expect(peer.reads).toEqual([])
+    if (state.kind !== 'ready') return
+    expect(await state.context.locator.lookup(hexToBytes(oidHex(4321)))).toMatchObject({ packRef: 0, offset: 101 + 4321 })
+    expect(peer.reads.length).toBeGreaterThan(0)
+    expect(gateway).toEqual([])
+  })
+
+  it('two full indexes of one history with no peer: only the newest is downloaded', async () => {
+    peer.connected = false
+    const state = await loadBrowseContext(sdk2, { ...REPO, repoId: 'TWICE2' })
+    expect(state.kind).toBe('ready')
+    if (state.kind !== 'ready') return
+    expect(await state.context.locator.lookup(hexToBytes(oidHex(7)))).toMatchObject({ packRef: 0, offset: 108 })
+    expect(gateway.some((u) => u.includes(CID2))).toBe(true)
+    expect(gateway.some((u) => u.includes(CID))).toBe(false)
+  })
+
+  it('a newest index full by its size that does not cover the packs: every fragment is read, and they answer', async () => {
+    peer.connected = false
+    // A second pack of 10 objects with its own fragment, then a "full" fragment whose 40,010 rows all name pack 0.
+    const late: IndexedObject[] = Array.from({ length: 10 }, (_, n) => ({ oidHex: oidHex(OBJECTS + n), packRef: 1, offset: 100 + n, length: 10, deltaDepth: 0 }))
+    const lateFragment = serializeLocator(late)
+    const wrong = serializeLocator([...rows, ...late.map((r) => ({ ...r, packRef: 0, offset: 900_000 + r.offset }))])
+    const CID3 = 'bafybeihotuue5jknhz7uo3bbkwhotxnnaxjfynozqbccqgooflbf52hyzi'
+    const CID4 = 'bafybeifgjxotrmkhuuzscok5vkhpgv62yekiul2y2yscytfhyf7krqk6ly'
+    EXTRA.set(CID3, lateFragment)
+    EXTRA.set(CID4, wrong)
+    const fragmentDoc = (id: string, at: number, bytes: Uint8Array, cid: string) => ({ $id: id, $createdAt: at, $ownerId: 'owner', packHash: hashId(bytesToHex(sha256(bytes))), kind: 1, sizeBytes: bytes.length, chunkCount: 0, objectCount: 0, storage: 1, uris: [`ipfs://${cid}`], tips: '', supersedes: '' })
+    const docs = [
+      ...manifests,
+      { $id: 'p1', $createdAt: 120, $ownerId: 'owner', packHash: hashId('a1'.repeat(32)), kind: 0, sizeBytes: 1000, chunkCount: 1, objectCount: 10, storage: 0, uris: [], tips: '', supersedes: '' },
+      fragmentDoc('f1', 130, lateFragment, CID3),
+      fragmentDoc('f2', 140, wrong, CID4),
+    ]
+    const sdk3 = { documents: { query: async (q: { documentTypeName: string }) => (q.documentTypeName !== DOC.packManifest ? new Map() : new Map([...docs].reverse().map((d) => [d.$id, d]))) } } as unknown as EvoSDK
+    try {
+      const state = await loadBrowseContext(sdk3, { ...REPO, repoId: 'NOTFULL' })
+      expect(state.kind).toBe('ready')
+      if (state.kind !== 'ready') return
+      // The fallback read the older fragments too (pack 0's own, and pack 1's beside the wrong rows).
+      expect(gateway.some((u) => u.includes(CID))).toBe(true)
+      expect(gateway.some((u) => u.includes(CID3))).toBe(true)
+      expect(await state.context.locator.lookup(hexToBytes(oidHex(7)))).toMatchObject({ packRef: 0, offset: 107 })
+    } finally {
+      EXTRA.clear()
+    }
   })
 })

@@ -45,3 +45,20 @@ it('shows a fallback name, styled as chosen rather than DPNS, only when the iden
     expect(shown()).toEqual({ name: null, kind: null })
   }
 })
+
+it('moves the short id into the title once a name shows, in a narrow list (nameOnly)', () => {
+  act(() => root.render(<Author identityId={ORG} link={false} fallbackName="w7 Anvil Guild" nameOnly />))
+  expect(shown()).toEqual({ name: 'w7 Anvil Guild', kind: 'chosen' })
+  expect(host.querySelector('[data-testid="identity-id"]')).toBeNull()
+  expect(host.querySelector('[data-name]')?.getAttribute('title')).toBe(`w7 Anvil Guild · ${ORG}`)
+
+  s.dpns = 'acme.dash'
+  act(() => root.render(<Author key="dpns" identityId={ORG} link={false} nameOnly />))
+  expect(shown()).toEqual({ name: 'acme.dash', kind: 'dpns' })
+  expect(host.querySelector('[data-testid="identity-id"]')).toBeNull()
+
+  s.dpns = undefined
+  act(() => root.render(<Author key="none" identityId={ORG} link={false} nameOnly />))
+  expect(shown()).toEqual({ name: null, kind: null })
+  expect(host.querySelector('[data-testid="identity-id"]')?.getAttribute('title')).toBe(ORG)
+})

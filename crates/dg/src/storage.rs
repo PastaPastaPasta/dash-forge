@@ -645,6 +645,10 @@ async fn list(ctx: &Ctx) -> Result<()> {
         },
         _ => false,
     };
+    let off_line = match &sync {
+        crate::sync::SyncState::Off if !ctx.json => crate::sync::off_reason(ctx).await.line(),
+        _ => "",
+    };
     ctx.emit(
         json!({
             "path": path.display().to_string(),
@@ -685,7 +689,7 @@ async fn list(ctx: &Ctx) -> Result<()> {
                 crate::sync::SyncState::On { .. } => {
                     println!("Synced with your identity: profiles marked synced come from another device.");
                 }
-                crate::sync::SyncState::Off => println!("{}", crate::sync::off_hint(ctx)),
+                crate::sync::SyncState::Off => println!("{off_line}"),
                 crate::sync::SyncState::Locked => println!(
                     "Settings sync is off for this run: its key is in a passphrase-sealed file; set DASH_FORGE_PASSPHRASE to use it"
                 ),
@@ -1516,11 +1520,15 @@ pub(crate) async fn existing_copies(
     };
     let (owner, name) = crate::publish::parse_dash_url(&url)
         .with_context(|| format!("remote URL {url} is not dash://<owner>/<repo>"))?;
+    let viewer = ctx.identity_id_hint();
     let read = async {
         // Reads only: no identity needed.
         let client = ctx.connect().await?;
         let handle = match &name {
-            Some(n) => forge_core::resolve::resolve_named(&client, &owner, n).await?,
+            Some(n) => {
+                forge_core::resolve::resolve_named_for(&client, &owner, viewer.as_deref(), n)
+                    .await?
+            }
             None => forge_core::resolve::resolve_id(&client, &owner).await?,
         };
         let svc = forge_core::repo::RepoService::reader(&client);
@@ -1702,10 +1710,14 @@ async fn advertised_elsewhere(ctx: &Ctx, policy: &ResolvedPolicy) -> Advertised 
     let named = name
         .as_ref()
         .map_or_else(|| owner.clone(), |n| format!("{owner}/{n}"));
+    let viewer = ctx.identity_id_hint();
     let read = async {
         let client = ctx.connect().await?;
         let handle = match &name {
-            Some(n) => forge_core::resolve::resolve_named(&client, &owner, n).await?,
+            Some(n) => {
+                forge_core::resolve::resolve_named_for(&client, &owner, viewer.as_deref(), n)
+                    .await?
+            }
             None => forge_core::resolve::resolve_id(&client, &owner).await?,
         };
         let config = forge_core::repo::RepoService::reader(&client)

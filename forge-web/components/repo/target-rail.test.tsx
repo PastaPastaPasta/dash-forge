@@ -134,3 +134,64 @@ describe('MilestonePicker (QW2-060)', () => {
     expect(setButton()).toBeDefined()
   })
 })
+
+describe('label picker with and without labels', () => {
+  const controlNames = (): string[] =>
+    [...host.querySelectorAll('button, a, input')].map((el) => (el.getAttribute('aria-label') ?? el.textContent ?? '').trim())
+
+  it('in a repo with no labels: says so, and offers one way forward, "Create a label", inline', () => {
+    const onDefine = vi.fn()
+    render(<LabelPicker applied={[]} defs={[]} byName={new Map()} canEdit onApply={() => undefined} onDefine={onDefine} manageHref="/repo/labels?r=x" />)
+    click(button('Edit labels'))
+    expect(host.querySelector('[data-testid="labels-empty"]')?.textContent).toBe('No labels in this repo yet')
+    expect(controlNames()).toEqual(['Edit labels', 'Create a label'])
+    expect(host.querySelector('[data-testid="manage-labels"]')).toBeNull()
+    expect(host.querySelector('[role="group"][aria-label="Choose labels"]')).toBeNull()
+
+    click(button('Create a label'))
+    expect(button('Create a label')).toBeUndefined()
+    const input = host.querySelector('input[aria-label="Label name"]') as HTMLInputElement
+    expect(document.activeElement).toBe(input)
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'triage')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    click(button('Create label'))
+    expect(onDefine).toHaveBeenCalledWith('triage', expect.any(String), '')
+  })
+
+  it('reopening a repo with no labels starts on "Create a label" again', () => {
+    render(<LabelPicker applied={[]} defs={[]} byName={new Map()} canEdit onApply={() => undefined} onDefine={() => undefined} />)
+    click(button('Edit labels'))
+    click(button('Create a label'))
+    click(button('Edit labels'))
+    click(button('Edit labels'))
+    expect(button('Create a label')).toBeDefined()
+    expect(host.querySelector('input[aria-label="Label name"]')).toBeNull()
+  })
+
+  it('with labels: the link to the Labels page is "Manage labels", so no two controls share a name', () => {
+    render(<LabelPicker applied={['bug']} defs={labels} byName={new Map(labels.map((l) => [l.name, l]))} canEdit onApply={() => undefined} onDefine={() => undefined} manageHref="/repo/labels?r=x" />)
+    click(button('Edit labels'))
+    const manage = host.querySelector('[data-testid="manage-labels"]')
+    expect(manage?.textContent).toBe('Manage labels')
+    expect(manage?.getAttribute('href')).toBe('/repo/labels?r=x')
+    expect(host.querySelector('[data-testid="labels-empty"]')).toBeNull()
+    expectCleanButtons()
+    const names = controlNames()
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  it('a repo whose labels are all retired, or a label applied without a definition, is not "no labels"', () => {
+    const retired = labels.map((l) => ({ ...l, retired: true }))
+    render(<LabelPicker applied={[]} defs={retired} byName={new Map()} canEdit onApply={() => undefined} onDefine={() => undefined} manageHref="/repo/labels?r=x" />)
+    click(button('Edit labels'))
+    expect(host.querySelector('[data-testid="labels-empty"]')).toBeNull()
+    expect(host.querySelector('[data-testid="manage-labels"]')?.textContent).toBe('Manage labels')
+    click(button('Edit labels'))
+    render(<LabelPicker applied={['bug']} defs={[]} byName={new Map()} canEdit onApply={() => undefined} onDefine={() => undefined} />)
+    click(button('Edit labels'))
+    expect(host.querySelector('[data-testid="labels-empty"]')).toBeNull()
+    expect(host.querySelectorAll('[data-testid="label-option"]')).toHaveLength(1)
+  })
+})

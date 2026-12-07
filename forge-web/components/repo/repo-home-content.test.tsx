@@ -5,6 +5,7 @@
  */
 
 import { ACTIVE_NETWORK } from '@/lib/constants'
+import { shortId } from '@/lib/utils'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,10 +15,22 @@ import type { RepoHome } from '@/lib/view'
 
 let identity: string | null = null
 let role: string | null = null
+let roleKnown = true
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity, signer: null }) }))
-vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: true, failed: false, retry: () => undefined }) }))
+vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: roleKnown, failed: false, retry: () => undefined }) }))
 vi.mock('@/components/repo/conversion-status', () => ({ BeingMadePublicState: ({ empty }: { empty: JSX.Element }) => empty }))
+// The owner's names, as the header's cached reads answer them: DPNS (undefined while read), the organization's own.
+const names = vi.hoisted(() => ({ dpns: null as string | null | undefined, org: null as string | null }))
+vi.mock('@/hooks/use-dpns-name', async (orig) => ({ ...(await orig<typeof import('@/hooks/use-dpns-name')>()), useSettledDpnsName: () => names.dpns }))
+vi.mock('@/components/org/owner-chip', async (orig) => ({
+  ...(await orig<typeof import('@/components/org/owner-chip')>()),
+  useOwnerKind: () => ({ text: null, connected: false, isOrg: names.org !== null, name: names.org, forgeMade: null }),
+}))
+
+// The organizations this browser connected for the signed-in identity (an org member's own record).
+const orgs = vi.hoisted(() => ({ records: [] as { orgId: string }[] }))
+vi.mock('@/hooks/use-orgs', async (orig) => ({ ...(await orig<typeof import('@/hooks/use-orgs')>()), useOrgRecords: () => orgs.records }))
 
 const { RepoHomeContent } = await import('./repo-home-content')
 
@@ -46,6 +59,10 @@ let root: Root
 beforeEach(() => {
   identity = null
   role = null
+  roleKnown = true
+  names.dpns = null
+  names.org = null
+  orgs.records = []
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -129,5 +146,116 @@ describe('the empty repo’s first-push steps', () => {
     render(home([]))
     expect(host.textContent).toContain('Nothing has been pushed yet.')
     expect(host.textContent).not.toContain('Push your code to get started.')
+  })
+})
+
+describe('the empty repo’s heading names its owner as the header does', () => {
+  const heading = (): string => host.querySelector('section[aria-label="Empty repository"] h2')?.textContent ?? ''
+
+  it('names an organization by the name it chose, as plain text', () => {
+    names.org = 'Acme Labs'
+    render(home([]))
+    expect(heading()).toBe('Acme Labs/e2e-cli is empty.')
+    expect(host.querySelector('section[aria-label="Empty repository"] h2 a')).toBeNull()
+  })
+
+  it('names an owner with a DPNS name by it, over an organization’s own name', () => {
+    names.dpns = 'alice.dash'
+    names.org = 'Acme Labs'
+    render(home([]))
+    expect(heading()).toBe('alice.dash/e2e-cli is empty.')
+  })
+
+  it('keeps the short id while DPNS is read, and for an owner with no name', () => {
+    names.dpns = undefined
+    names.org = 'Acme Labs'
+    render(home([]))
+    expect(heading()).toBe(`${shortId(OWNER)}/e2e-cli is empty.`)
+    names.dpns = null
+    names.org = null
+    render(home([]))
+    expect(heading()).toBe(`${shortId(OWNER)}/e2e-cli is empty.`)
+  })
+
+  it('keeps the short id for an organization whose name is only its id', () => {
+    names.org = shortId(OWNER)
+    render(home([]))
+    expect(heading()).toBe(`${shortId(OWNER)}/e2e-cli is empty.`)
+  })
+})
+
+describe('an empty repo an organization owns, for a member of it who cannot push to main', () => {
+  const MEMBER = 'CJao2MVHL4x3f2Ko2xTUibnZ8G1t9exTPtvJnCbHAgDH'
+  const ask = (): Element | null => q('empty-repo-ask-org')
+  const pushLines = (): (string | null)[] => [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
+  const summaries = (): (string | null)[] => [...host.querySelectorAll('section[aria-label="Empty repository"] details > summary')].map((s) => s.textContent)
+  beforeEach(() => {
+    names.org = 'Acme Labs'
+    orgs.records = [{ orgId: OWNER }]
+    identity = MEMBER
+  })
+
+  it('asks them to have the organization make them a maintainer, in place of the push steps', () => {
+    for (const r of [null, 'writer']) {
+      role = r
+      render(home([]))
+      expect(host.querySelector('section[aria-label="Empty repository"] h2')?.textContent).toBe('Acme Labs/e2e-cli is empty.')
+      expect(ask()?.textContent).toContain('Acme Labs maintains this repo. Ask it to make you a maintainer to push to main.')
+      const link = ask()?.querySelector('a')
+      expect(link?.textContent).toBe('Ask to be a maintainer')
+      const url = new URL(link?.getAttribute('href') ?? '', 'https://forge.example')
+      expect(url.pathname).toBe('/repo/settings/')
+      expect(url.searchParams.get('add')).toBe(MEMBER)
+      expect(url.hash).toBe('#collaborators')
+      expect(host.textContent).not.toContain('Push an existing repository')
+      expect(pushLines()).not.toContain('git push -u origin main')
+      expect(host.textContent).not.toContain('No storage configured')
+      // Clone, setup and cost stay where they were, folded.
+      expect(summaries()).toEqual(['Start from scratch', 'First time? Install tools & sign in', 'Storage & push cost'])
+    }
+  })
+
+  it('shows neither the push steps nor the ask while their role is read', () => {
+    roleKnown = false
+    render(home([]))
+    expect(ask()).toBeNull()
+    expect(pushLines()).not.toContain('git push -u origin main')
+    expect(host.textContent).not.toContain('Nothing has been pushed yet.')
+    expect(host.textContent).toContain('is empty.')
+  })
+
+  it('leaves a writer the push steps when main is not protected', () => {
+    role = 'writer'
+    const h = home([])
+    render({ ...h, config: { protectedPatterns: ['refs/tags/**'] } } as unknown as RepoHome)
+    expect(ask()).toBeNull()
+    expect(pushLines()).toContain('git push -u origin main')
+  })
+
+  it('shows the push steps once they maintain it', () => {
+    role = 'maintainer'
+    render(home([]))
+    expect(ask()).toBeNull()
+    expect(pushLines()).toContain('git push -u origin main')
+    expect(host.textContent).toContain('Push your code to get started.')
+  })
+
+  it('leaves the steps alone for someone outside the organization, and on a repo a person owns', () => {
+    orgs.records = []
+    role = 'writer'
+    render(home([]))
+    expect(ask()).toBeNull()
+    expect(pushLines()).toContain('git push -u origin main')
+    orgs.records = [{ orgId: 'another-org' }]
+    names.org = null
+    render(home([]))
+    expect(ask()).toBeNull()
+    expect(pushLines()).toContain('git push -u origin main')
+  })
+
+  it('does not ask on a private repo, where the organization takes no member requests', () => {
+    const h = home([])
+    render({ ...h, repo: { ...h.repo, visibility: 'private' } } as RepoHome)
+    expect(ask()).toBeNull()
   })
 })

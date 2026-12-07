@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUiStore } from '@/hooks/use-ui-store'
 
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
-const session = vi.hoisted(() => ({ origin: null as 'app-connect' | null, refreshed: 0 }))
+const session = vi.hoisted(() => ({ origin: null as 'app-connect' | null, refreshed: 0, balance: '19312430240', afterRefresh: null as string | null }))
 
 vi.mock('@/lib/constants', async (orig) => {
   const real = await orig<typeof import('@/lib/constants')>()
@@ -22,11 +22,12 @@ vi.mock('@/contexts/auth-context', () => ({
     identity: ID,
     storage: 'vault',
     origin: session.origin,
-    balance: String(19_312_430_240),
+    balance: session.balance,
     keyLimits: { remaining: 4_000_000_000n, total: 5_000_000_000n, expiresAt: Date.UTC(2027, 0, 1) },
     funds: { level: 'comfortable', reason: null, spendable: 4_000_000_000n },
     refreshBalance: async () => {
       session.refreshed++
+      if (session.afterRefresh !== null) session.balance = session.afterRefresh
     },
   }),
 }))
@@ -44,6 +45,8 @@ const closedDisclosure = (testId: string): boolean => (q(`[data-testid="${testId
 beforeEach(() => {
   session.origin = null
   session.refreshed = 0
+  session.balance = '19312430240'
+  session.afterRefresh = null
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -66,6 +69,48 @@ describe('the top-up sheet on mainnet', () => {
     expect(q('[data-testid="top-up-checked"]')!.textContent).toMatch(/Your balance is 0\.193124 DASH/)
     expect(closedDisclosure('top-up-other-ways')).toBe(true)
     expect(q('[data-testid="top-up-phrase"] [data-testid="identity-top-up"]')).not.toBeNull()
+  })
+
+  it('a write that did not fit: once Check again reads a balance that covers it, Continue replaces the old shortfall', async () => {
+    session.origin = 'app-connect'
+    session.balance = '982300000'
+    act(() => root.render(<TopUpSheet />))
+    act(() => useUiStore.getState().openTopUp({ blocker: 'balance', shortfall: 174_600_000n, need: 1_156_900_000n }))
+    expect(document.body.textContent).toContain('short by 0.001746 DASH')
+    session.afterRefresh = '2173000000'
+    await act(async () => q('[data-testid="top-up-check-again"]')!.click())
+    act(() => root.render(<TopUpSheet />))
+    expect(document.body.textContent).toContain("Your identity's balance (0.02173 DASH) now covers this write.")
+    expect(document.body.textContent).not.toContain('short by')
+    expect(q('[data-testid="top-up-in-dashpay"]')).toBeNull()
+    expect(q('[data-testid="top-up-check-again"]')).toBeNull()
+    expect(q('[data-testid="top-up-next"]')!.textContent).toBe('Continue')
+    expect(q('[data-testid="top-up-checked"]')).toBeNull()
+    expect(q('[data-testid="top-up-other-ways"]')).toBeNull()
+    expect(q('[data-testid="top-up-coverage"]')).toBeNull()
+  })
+
+  it('a sheet that knows no requirement keeps Check again and its steps when a read finds nothing new', async () => {
+    session.origin = 'app-connect'
+    session.balance = '0'
+    act(() => root.render(<TopUpSheet />))
+    act(() => useUiStore.getState().openTopUp({ blocker: 'balance' }))
+    await act(async () => q('[data-testid="top-up-check-again"]')!.click())
+    expect(q('[data-testid="top-up-next"]')).toBeNull()
+    expect(q('[data-testid="top-up-check-again"]')).not.toBeNull()
+    expect(q('[data-testid="top-up-in-dashpay"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('does not cover this write')
+  })
+
+  it('a check from an earlier sheet is not shown in the next one', async () => {
+    session.origin = 'app-connect'
+    act(() => root.render(<TopUpSheet />))
+    act(() => useUiStore.getState().openTopUp())
+    await act(async () => q('[data-testid="top-up-check-again"]')!.click())
+    expect(q('[data-testid="top-up-checked"]')).not.toBeNull()
+    act(() => useUiStore.getState().closeTopUp())
+    act(() => useUiStore.getState().openTopUp())
+    expect(q('[data-testid="top-up-checked"]')).toBeNull()
   })
 
   it('an identity no wallet holds: leads with its ID to top up from, never the phrase', () => {

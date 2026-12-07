@@ -2,7 +2,21 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { activeRepoTab } from './repo-header'
+import { activeRepoTab, settingsTabFor } from './repo-header'
+
+describe('settingsTabFor', () => {
+  it('gives a member of the owning organization Settings, as a maintainer, so Fork is not their primary button', () => {
+    expect(settingsTabFor(null, true)).toBe('settings')
+    expect(settingsTabFor('writer', true)).toBe('settings')
+    expect(settingsTabFor('maintainer', false)).toBe('settings')
+  })
+
+  it('gives another member Members and an outsider no tab', () => {
+    expect(settingsTabFor('writer', false)).toBe('members')
+    expect(settingsTabFor('reader', false)).toBe('members')
+    expect(settingsTabFor(null, false)).toBeNull()
+  })
+})
 
 describe('activeRepoTab', () => {
   it.each([

@@ -21,6 +21,7 @@ import { shortId } from '../utils'
 
 import { ACTIVE_NETWORK, CHUNK_PAYLOAD_MAX, PACK_KIND } from '../constants'
 import { keepIndexRange, loadIndexArtifact, storedIndexArtifact, storedIndexRanges } from './index-cache'
+import { dropRootCache } from './root-cache'
 import { endIndexProgress, noteIndexProgress } from './index-progress'
 import { attachHistory, chainHistory, historySource, type HistorySource } from './history-source'
 import {
@@ -2253,6 +2254,21 @@ function rangedCoverage(parts: readonly (ObjectLocator | RangedLocator)[], reach
   return rangedRows === objects ? 'covered' : 'unknown'
 }
 
+/** The rows an index fragment of this size holds (36 bytes each after the fanout). */
+function fragmentRows(f: PackManifest): number {
+  return Math.max(0, Math.floor((f.sizeBytes - FANOUT_LEN) / LOCATOR_ROW_LEN))
+}
+
+/**
+ * The newest fragment of `fragments` (newest first) whose rows number the objects of every pack
+ * in its reach, with the fragments published after it; null when none is, or it is the oldest.
+ */
+function newestFullIndex(fragments: readonly PackManifest[], reachOf: ReadonlyMap<PackManifest, number>, space: readonly PackManifest[]): PackManifest[] | null {
+  const objectsTo = (n: number): number => space.slice(0, n).reduce((sum, m) => sum + m.objectCount, 0)
+  const at = fragments.findIndex((f) => fragmentRows(f) > 0 && fragmentRows(f) === objectsTo(reachOf.get(f) ?? 0))
+  return at < 0 || at === fragments.length - 1 ? null : fragments.slice(0, at + 1)
+}
+
 /**
  * Ranged fragments opened this session, per SDK (an artifact never changes): a revalidation, or
  * the next resolve after a push, reads nothing of them again and keeps the slices already read.
@@ -2382,6 +2398,9 @@ function openFragment(sdk: EvoSDK, repo: RepoRef, m: PackManifest): Promise<Obje
  * uploader, and peer blocks are checked against the CID that uploader recorded; an HTTP gateway's
  * or an external mirror's range is anyone's, and only a whole artifact is checked (its sha256).
  * `progressKey`: the repo whose code pages show a whole read's progress (a fork's, for its parent).
+ * Several full indexes of one history (a mirror re-indexing on each sync): the newest full one and
+ * the fragments after it are tried first ({@link newestFullIndex}), every fragment only when they
+ * do not cover `space`.
  */
 async function publishedLocator(
   sdk: EvoSDK,
@@ -2407,73 +2426,87 @@ async function publishedLocator(
     reachOf.set(f, asOf.length)
   }
 
-  // Oldest-first for a stable row order. Rows are keyed by `(oid, packRef)`, so the merge
-  // result does not actually depend on it — `ObjectLocator.merge` explains why.
-  const ordered = [...fragments].reverse()
-  // A fragment that will not load or parse leaves an index that cannot answer for the
-  // packs it was supposed to cover — the same situation as a missing one, and the same
-  // honest answer: the raw packs are still readable, so route to the fallback clone. It
-  // must not become a browse ERROR, which is what a rejection here would produce
-  // (`loadBrowseContextCached` evicts the entry and `BrowseBoundary` renders `ErrorState`),
-  // because that hides a repo the reader could perfectly well have served. Up to
-  // MAX_LOCATOR_FRAGMENTS artifacts are fetched per resolve, so one transient `chunk`
-  // query failure is enough to reach this.
-  // A repository made public keeps its private era's fragments, sealed under keys the owner may
-  // not have published (Code only): such a fragment is skipped (§18.2), set aside as if it had
-  // never been published, in such a repo only (anywhere else a skip still fails the index). The
-  // packs it indexed are sealed alike, and `coversReadable` lets the ones this reader skips go
-  // unindexed; any other gap still sends the repo to the fallback clone.
-  const inConvertedRepo = convertedReads(repo) !== null
-  // Only the IPFS fragments a peer would range wait for it, and only when one of them is not held
-  // already (opened this session, or stored whole): the rest start at once.
-  // Ranged fragments answer only when their rows add up to the objects of the packs left to them
-  // ({@link rangedCoverage}); else every one is read whole after all. A fragment's row count is
-  // known from its size, so a set that already holds more rows than every object its reach could
-  // index (several full indexes of one history: a mirror re-indexing on each sync) is read whole at
-  // once, with no fanout reads and no wait for a peer.
-  const eligible = ranged ? fragments.filter((f) => f.sizeBytes >= RANGED_INDEX_MIN_BYTES && (f.storage === 0 || peerRangedCandidate(f))) : []
-  const rows = eligible.reduce((n, f) => n + Math.max(0, Math.floor((f.sizeBytes - FANOUT_LEN) / LOCATOR_ROW_LEN)), 0)
-  const reach = Math.max(0, ...eligible.map((f) => reachOf.get(f) ?? 0))
-  const objects = space.slice(0, reach).reduce((n, m) => n + m.objectCount, 0)
-  const ranges = ranged && !(eligible.length > 0 && rows > objects)
-  const candidates = ranges ? fragments.filter(peerRangedCandidate) : []
-  const peerUp: Promise<boolean> =
-    candidates.length === 0
-      ? Promise.resolve(false)
-      : Promise.all(candidates.map((f) => fragmentHeld(sdk, repo, f))).then((held) => (held.every(Boolean) ? false : peerReady(PEER_READY_MS)))
-  const load = async (m: PackManifest): Promise<ObjectLocator | RangedLocator> =>
-    ranges && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m, peerRangedCandidate(m) && (await peerUp)) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)
-  let locator: ObjectLocator
-  try {
-    const loaded = await Promise.all(
-      ordered.map((m) =>
-        load(m).catch((e: unknown) => {
-          if (e instanceof PackSkippedError && inConvertedRepo) return null
-          throw e
-        }),
-      ),
-    )
-    const kept = ordered.filter((_, i) => loaded[i] !== null)
-    let parts = loaded.filter((p): p is ObjectLocator | RangedLocator => p !== null)
-    if (parts.length === 0) return null
-    if (parts.some((p) => p instanceof RangedLocator)) {
-      // Answered a chunk at a time. A ranged row naming a pack past the space fails its read
-      // (`buildPackSource`); the whole parts' bounds are checked by `rangedCoverage`.
-      const coverage = rangedCoverage(parts, kept.map((f) => reachOf.get(f) ?? 0), space)
-      if (coverage === 'covered') return new FragmentedIndex(parts)
-      if (coverage === 'uncovered') return 'behind'
-      parts = await Promise.all(parts.map((p) => (p instanceof RangedLocator ? p.loadWhole() : p)))
+  // A mirror that indexes its whole history again on each sync publishes several full indexes
+  // of it. The newest full one, with the fragments published after it, answers alone; every
+  // fragment is read only when that set does not cover the space after all.
+  // Sealed fragments' sizes are not row counts, so only a plain public repo's are compared.
+  const newest = repo.visibility === 'public' && convertedReads(repo) === null ? newestFullIndex(fragments, reachOf, space) : null
+  if (newest !== null) {
+    const answer = await mergedFragments(newest)
+    // `behind` holds for every fragment too: an older one reaches no pack past the newest's.
+    if (answer === 'behind' || answer instanceof FragmentedIndex || (answer instanceof ObjectLocator && coversSpace(answer, space))) return answer
+  }
+  return mergedFragments(fragments)
+
+  async function mergedFragments(fragments: readonly PackManifest[]): Promise<ObjectLocator | ObjectIndex | null | 'behind' | 'unreachable'> {
+    // Oldest-first for a stable row order. Rows are keyed by `(oid, packRef)`, so the merge
+    // result does not actually depend on it — `ObjectLocator.merge` explains why.
+    const ordered = [...fragments].reverse()
+    // A fragment that will not load or parse leaves an index that cannot answer for the
+    // packs it was supposed to cover — the same situation as a missing one, and the same
+    // honest answer: the raw packs are still readable, so route to the fallback clone. It
+    // must not become a browse ERROR, which is what a rejection here would produce
+    // (`loadBrowseContextCached` evicts the entry and `BrowseBoundary` renders `ErrorState`),
+    // because that hides a repo the reader could perfectly well have served. Up to
+    // MAX_LOCATOR_FRAGMENTS artifacts are fetched per resolve, so one transient `chunk`
+    // query failure is enough to reach this.
+    // A repository made public keeps its private era's fragments, sealed under keys the owner may
+    // not have published (Code only): such a fragment is skipped (§18.2), set aside as if it had
+    // never been published, in such a repo only (anywhere else a skip still fails the index). The
+    // packs it indexed are sealed alike, and `coversReadable` lets the ones this reader skips go
+    // unindexed; any other gap still sends the repo to the fallback clone.
+    const inConvertedRepo = convertedReads(repo) !== null
+    // Only the IPFS fragments a peer would range wait for it, and only when one of them is not held
+    // already (opened this session, or stored whole): the rest start at once.
+    // Ranged fragments answer only when their rows add up to the objects of the packs left to them
+    // ({@link rangedCoverage}); else every one is read whole after all. A fragment's row count is
+    // known from its size, so a set that already holds more rows than every object its reach could
+    // index (several full indexes of one history: a mirror re-indexing on each sync) is read whole at
+    // once, with no fanout reads and no wait for a peer.
+    const eligible = ranged ? fragments.filter((f) => f.sizeBytes >= RANGED_INDEX_MIN_BYTES && (f.storage === 0 || peerRangedCandidate(f))) : []
+    const rows = eligible.reduce((n, f) => n + fragmentRows(f), 0)
+    const reach = Math.max(0, ...eligible.map((f) => reachOf.get(f) ?? 0))
+    const objects = space.slice(0, reach).reduce((n, m) => n + m.objectCount, 0)
+    const ranges = ranged && !(eligible.length > 0 && rows > objects)
+    const candidates = ranges ? fragments.filter(peerRangedCandidate) : []
+    const peerUp: Promise<boolean> =
+      candidates.length === 0
+        ? Promise.resolve(false)
+        : Promise.all(candidates.map((f) => fragmentHeld(sdk, repo, f))).then((held) => (held.every(Boolean) ? false : peerReady(PEER_READY_MS)))
+    const load = async (m: PackManifest): Promise<ObjectLocator | RangedLocator> =>
+      ranges && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m, peerRangedCandidate(m) && (await peerUp)) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)
+    let locator: ObjectLocator
+    try {
+      const loaded = await Promise.all(
+        ordered.map((m) =>
+          load(m).catch((e: unknown) => {
+            if (e instanceof PackSkippedError && inConvertedRepo) return null
+            throw e
+          }),
+        ),
+      )
+      const kept = ordered.filter((_, i) => loaded[i] !== null)
+      let parts = loaded.filter((p): p is ObjectLocator | RangedLocator => p !== null)
+      if (parts.length === 0) return null
+      if (parts.some((p) => p instanceof RangedLocator)) {
+        // Answered a chunk at a time. A ranged row naming a pack past the space fails its read
+        // (`buildPackSource`); the whole parts' bounds are checked by `rangedCoverage`.
+        const coverage = rangedCoverage(parts, kept.map((f) => reachOf.get(f) ?? 0), space)
+        if (coverage === 'covered') return new FragmentedIndex(parts)
+        if (coverage === 'uncovered') return 'behind'
+        parts = await Promise.all(parts.map((p) => (p instanceof RangedLocator ? p.loadWhole() : p)))
+      }
+      locator = ObjectLocator.merge(parts as ObjectLocator[])
+    } catch {
+      return 'unreachable'
     }
-    locator = ObjectLocator.merge(parts as ObjectLocator[])
-  } catch {
-    return 'unreachable'
+    // Out-of-range refs mean the fragments were built over a different pack space than the
+    // one derived here — a prefix check cannot see this, a bounds check can.
+    for (const r of locator.packRefsCovered()) {
+      if (r >= space.length) return 'behind'
+    }
+    return locator
   }
-  // Out-of-range refs mean the fragments were built over a different pack space than the
-  // one derived here — a prefix check cannot see this, a bounds check can.
-  for (const r of locator.packRefsCovered()) {
-    if (r >= space.length) return 'behind'
-  }
-  return locator
 }
 
 /** An ancestor of a fork whose pack list its resolve read: its history indexes serve the fork too. */
@@ -2698,6 +2731,8 @@ onRepoContentWritten((repo) => {
   staleRepoTimelines(repo)
   for (const k of [...browseCache.keys()]) if (k.startsWith(`${repo.repoId}#`)) invalidateBrowseContext(k)
   invalidateBrowseContext(repo.repoId)
+  // The repo home's last-seen list for the next visit (`root-cache.ts`) may no longer be what it holds.
+  dropRootCache(ACTIVE_NETWORK.key, repo.repoId)
 })
 
 function browseEntryLive(entry: BrowseCacheEntry): boolean {

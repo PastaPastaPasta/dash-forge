@@ -59,6 +59,7 @@ import {
   MessageSquareDashed,
 } from 'lucide-react'
 import { STATE_FILL, STATE_TEXT } from '@/lib/design/state'
+import { namedAction, stateChangeTitle, type SpendActionLabels, type TagSigner } from '@/lib/spend-toast'
 
 import type { PullThread, RepoHome, TimelineItem } from '@/lib/view'
 import type { HomeReloadOptions } from '@/hooks/use-repo'
@@ -119,7 +120,7 @@ import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { isApprover, linkedIssues, RoleOracle, type ChecksState, type CodeOwnerStatus, type Policy, type PolicyStatus } from '@/lib/rules/v2'
 import { checksState } from '@/lib/rules/parity'
 import { pendingReruns, rerunCounts } from '@/lib/rules/ci-rerun'
-import { SupersededWriteError, UnconfirmedWriteError, previewCreate, previewCredits, previewDelete, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
+import { SupersededWriteError, UnconfirmedWriteError, addCosts, previewCreate, previewCredits, previewDelete, shownCredits, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
 import { commentEditDrops, pullSinceYourReview } from '@/lib/view/issues-view'
 import { totalHidden } from '@/lib/repo/private-content'
 import { ForwardButton } from '@/components/repo/letter-picker'
@@ -485,7 +486,7 @@ function PullPage({
    * head. Refused (`deleteBranchProblem`) for the base or default branch, and when the branch
    * moved past the head that was merged.
    */
-  const deleteSourceBranch = async (src: RepoRef, refName: string, headOid: string): Promise<void> => {
+  const deleteSourceBranch = async (src: RepoRef, refName: string, headOid: string, tag?: TagSigner): Promise<void> => {
     if (!sdk || !signer) throw new Error('sign in to continue')
     // Read again now (the config may have changed since the page loaded); a failed read refuses.
     const defaultBranch = await readDefaultBranch(sdk, src).catch(() => null)
@@ -497,7 +498,7 @@ function PullPage({
     if (problem !== null) throw new Error(problem)
     // Already gone (or never recorded): nothing to write, and it is deleted.
     if (tip === null) return
-    await writeRefUpdate(sdk, signer, src, { refName, newOid: '0'.repeat(headOid.length), prevOid: headOid }, { intent: `delete-branch:${src.repoId}:${refName}:${headOid}` })
+    await writeRefUpdate(sdk, tag ? tag(signer) : signer, src, { refName, newOid: '0'.repeat(headOid.length), prevOid: headOid }, { intent: `delete-branch:${src.repoId}:${refName}:${headOid}` })
   }
   /**
    * Restore a deleted source branch at the PR's head (GitHub's "Restore branch", QW3-052): a ref
@@ -1401,17 +1402,17 @@ function PullPage({
       }
       case 'mark-merged':
         return pending.bypass.length > 0
-          ? previewCredits(transitionCost.credits + previewCreate('event', { value: bypassValue(pending.bypass) }).credits)
+          ? addCosts(transitionCost, previewCreate('event', { value: bypassValue(pending.bypass) }))
           : transitionCost
       case 'state':
-        return pending.comment === undefined ? transitionCost : previewCredits(transitionCost.credits + composeCost(repo, 'comment', { body: pending.comment }, commentFirst, audience.audience, audience.preview?.recipients?.length).credits)
+        return pending.comment === undefined ? transitionCost : addCosts(transitionCost, composeCost(repo, 'comment', { body: pending.comment }, commentFirst, audience.audience, audience.preview?.recipients?.length))
       case 'draft':
       case 'lock':
         return transitionCost
       case 'hide': {
         const hide = hideCost(repo, pending)
         const extra = pending.closeAndLock ? (open ? 1 : 0) + (thread.locked ? 0 : 1) : 0
-        return previewCredits(hide.credits + extra * transitionCost.credits)
+        return previewCredits(hide.credits + extra * transitionCost.credits, undefined, shownCredits(hide) + extra * shownCredits(transitionCost))
       }
       case 'labels':
         return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => previewCreate('event', { value })))
@@ -1433,9 +1434,7 @@ function PullPage({
       case 'dismiss':
         return withAddressee(previewCreate('event', { value: pending.reason }, eventFirst))
       case 'define-label':
-        return previewCredits(
-          previewCreate('label', { name: pending.name, color: pending.color, description: pending.description }).credits + previewCreate('event', { value: pending.name }).credits,
-        )
+        return addCosts(previewCreate('label', { name: pending.name, color: pending.color, description: pending.description }), previewCreate('event', { value: pending.name }))
       case 'edit-pull':
         return editCost(repo, 'patch', { title: pending.title, body: pending.body })
       case 'edit-comment':
@@ -1514,10 +1513,10 @@ function PullPage({
     return {
       issues: issues.map((i) => ({ number: i.number, title: i.title })),
       omitted: Math.max(0, linked.length - LINKED_ISSUES_MAX),
-      close: async (n: number) => {
+      close: async (n: number, tag?: TagSigner) => {
         const i = issues.find((x) => x.number === n)
         if (i === undefined) throw new Error(`#${n} is not an open issue here`)
-        await setTargetState(sdk, signer, repo, {
+        await setTargetState(sdk, tag ? tag(signer) : signer, repo, {
           target: { id: i.id, number: i.number, type: 'issue', author: i.author },
           action: 'close',
           isMember: true,
@@ -2228,7 +2227,7 @@ function PullPage({
                     const label = `${sourcePrefix}${name.replace(/^refs\/heads\//, '')}`
                     if (offer.kind === 'explain') return { label, disabled: offer.reason }
                     const head = pull.headOid
-                    return { label, run: () => deleteSourceBranch(src, name, head) }
+                    return { label, run: (tag?: TagSigner) => deleteSourceBranch(src, name, head, tag) }
                   })(),
                 }}
               />
@@ -2672,6 +2671,7 @@ function PullPage({
         description={confirm.description}
         cost={pendingCost}
         confirmLabel={confirm.label}
+        toast={pendingToast(pending, pull.number)}
         onConfirm={runPending}
         // The public line is public text: one that repeats members-only text is not posted (H8).
         blocked={
@@ -2779,9 +2779,16 @@ function ChecksRow({ summary, headOid, onOpen }: { summary: ChecksSummary | null
   )
 }
 
+/** The toast of a close, reopen, draft, ready or new label, saying which it was; other writes keep their own titles. */
+function pendingToast(pending: Pending | null, number: number): SpendActionLabels | undefined {
+  if (pending?.kind === 'state' || pending?.kind === 'draft') return namedAction(stateChangeTitle('Pull request', number, pending.to))
+  if (pending?.kind === 'define-label') return namedAction(`Label "${pending.name}" created and added`)
+  return undefined
+}
+
 /** The confirm dialog's words for each pending write. */
 function confirmText(pending: Pending | null, number: number, isMember: boolean, head: string, base: string, madePublic: boolean): { title: string; description: string; label: string } {
-  const via = isMember ? 'a member event' : 'an author event (you opened this PR)'
+  const as = isMember ? 'as a member of this repo' : 'as its author'
   const move = isMember ? 'a state change as a member' : 'a state change as the PR author'
   switch (pending?.kind) {
     case 'state': {
@@ -2823,21 +2830,21 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
     case 'head':
       return {
         title: `Update PR #${number}'s head`,
-        description: `Appends a head update naming ${pending.oid.slice(0, 9)}, ${via}. The diff, the commits and the approvals then follow the new head; approvals on the old head become stale.`,
+        description: `Points the PR at ${pending.oid.slice(0, 9)}, ${as}. The diff, the commits and the approvals then follow the new head; approvals on the old head become stale.`,
         label: 'Sign & update head',
       }
     case 'request':
       return pending.remove
-        ? { title: 'Remove the review request', description: `Appends ${via} naming ${shortId(pending.who)}.`, label: 'Sign & remove' }
+        ? { title: 'Remove the review request', description: `Takes ${shortId(pending.who)} off the requested reviewers, ${as}.`, label: 'Sign & remove' }
         : {
             title: 'Request a review',
-            description: `Appends ${via} naming ${shortId(pending.who)} as a requested reviewer. They see it under "review requested"; nothing notifies them otherwise.`,
+            description: `Asks ${shortId(pending.who)} for a review, ${as}. They see it under "review requested"; nothing notifies them otherwise.`,
             label: 'Sign & request',
           }
     case 'dismiss':
       return {
         title: 'Dismiss this review',
-        description: `Appends a member event: the review no longer counts for or against the PR.${pending.reason ? ` The reason "${pending.reason}" is public, even in a private repo.` : ''}`,
+        description: `The review no longer counts for or against the PR.${pending.reason ? ` The reason "${pending.reason}" is public, even in a private repo.` : ''}`,
         label: 'Sign & dismiss',
       }
     case 'labels':
@@ -2846,8 +2853,8 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
       return assigneesConfirm(pending.change)
     case 'milestone':
       return pending.title === null
-        ? { title: 'Clear the milestone', description: 'Appends a milestone-clear event.', label: 'Sign & clear' }
-        : { title: `Set milestone "${pending.title}"`, description: 'Appends a milestone event naming it.', label: 'Sign & set' }
+        ? { title: 'Clear the milestone', description: 'Takes the PR out of its milestone.', label: 'Sign & clear' }
+        : { title: `Set milestone "${pending.title}"`, description: 'Puts the PR in this milestone.', label: 'Sign & set' }
     case 'restore-branch':
       return {
         title: `Restore branch ${pending.label}`,
@@ -2890,8 +2897,8 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
       return makePublicWords('pull request', pending.quoted, false, pending.letter)
     case 'resolve':
       return pending.resolve
-        ? { title: 'Resolve conversation', description: `Appends ${via} naming the thread. It collapses for everyone; anyone who can resolve it can unresolve it.`, label: 'Sign & resolve' }
-        : { title: 'Unresolve conversation', description: `Appends ${via} naming the thread.`, label: 'Sign & unresolve' }
+        ? { title: 'Resolve conversation', description: `Resolves the thread ${as}. It collapses for everyone; anyone who can resolve it can unresolve it.`, label: 'Sign & resolve' }
+        : { title: 'Unresolve conversation', description: `Opens the thread again ${as}.`, label: 'Sign & unresolve' }
     case 'rerun':
       return {
         title: pending.check === null ? `Re-run all checks on PR #${number}` : `Re-run ${pending.check}`,

@@ -40,31 +40,37 @@ function cardLink(page: Page, scope: string, owner: string, name: string) {
   return page.getByTestId(scope).locator(`a[href*="owner=${owner}"][href*="name=${name}"]`).first()
 }
 
-test('g1. Explore search finds the fixture repo by a name prefix, in one request per page', async ({ page }) => {
+test('g1. Explore search finds the fixture repo by a name prefix, in one composite per page', async ({ page }) => {
   const { errors } = collectPageErrors(page)
   const dapi = countDapi(page)
   // Only the search composite's page names the `repo` type with a `name` range; count it.
   const repoReads = countDocumentQueries(page, 'forge-v2-')
   await page.goto('/explore/?q=forge-v2-dem', { waitUntil: 'domcontentloaded' })
   const results = page.getByTestId('explore-search-results')
-  await expect(results.getByRole('heading', { name: /Repos starting with “forge-v2-dem”/ })).toBeVisible()
+  await expect(results.getByRole('heading', { name: /Results for “forge-v2-dem”/ })).toBeVisible()
   await expect(cardLink(page, 'explore-search-results', DEMO.owner, DEMO.name)).toBeVisible({ timeout: 60_000 })
   // The fixture has one star, read in the same composite (the card shows the proven count).
   await expect(results.locator('[title="Stars (provable count)"]').first()).toBeVisible()
+  // The profile side's DPNS lookup names the homograph-safe label (f0rge-…), so it is not counted here.
   expect(repoReads.count(), 'the search is one composite (no per-repo reads)').toBe(1)
   await shot(page, 'g14-explore-search')
   test.info().annotations.push({ type: 'dapi', description: JSON.stringify(Object.fromEntries(dapi)) })
 
-  // The box submits into ?q=: a new term replaces the results; an impossible one says so.
-  const box = page.getByRole('searchbox', { name: /search repositories by the start of their name/i })
+  // The box submits into ?q=: a new term replaces the results; nothing found says so, with one next step.
+  const box = page.getByRole('searchbox', { name: /search repos, profiles and organizations/i })
   await expect(box).toHaveValue('forge-v2-dem')
   await box.fill('no such repo!')
   await box.press('Enter')
   await expect(page).toHaveURL(/\/explore\/?\?q=no\+such\+repo/)
-  await expect(page.getByTestId('explore-search-invalid')).toContainText('no repo name starts with')
+  await expect(results.getByRole('status')).toContainText('No results for “no such repo!”', { timeout: 60_000 })
   await box.fill('zz-no-repo-starts-with-this')
   await box.press('Enter')
-  await expect(page.getByTestId('explore-search-results').locator('[data-empty]')).toContainText('No repo name starts with', { timeout: 60_000 })
+  const none = results.getByRole('status')
+  await expect(none).toContainText('No results for “zz-no-repo-starts-with-this”', { timeout: 60_000 })
+  await none.getByRole('button', { name: 'Clear search' }).click()
+  await expect(page).toHaveURL(/\/explore\/?$/)
+  await page.goto('/explore/?q=zz-no-repo-starts-with-this', { waitUntil: 'domcontentloaded' })
+  await expect(results.getByRole('status')).toContainText('No results for', { timeout: 60_000 })
 
   const serious = await runAxe(page, 'explore-search')
   expect(serious, serious.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([])
@@ -153,44 +159,38 @@ async function ownersOf(name: string): Promise<string[]> {
   return [...r.values()].filter((d) => d !== undefined).map((d) => String(d!.toJSON(14)['$ownerId']))
 }
 
-test('g3. the jump box: a bare repo name opens the repo, not "No such identity"', async ({ page }) => {
+test('g3. the jump box: Enter on a bare word opens the search results, never a guessed profile or repo', async ({ page }) => {
   const { errors } = collectPageErrors(page)
   await page.goto('/', { waitUntil: 'domcontentloaded' })
   const jump = page.getByLabel(/jump to a repo/i).first()
+  const results = page.getByTestId('explore-search-results')
 
-  // A name several owners use: a choice listing each, the fixture's among them.
-  const demoOwners = await ownersOf(DEMO.name)
-  expect(demoOwners).toContain(DEMO.owner)
+  // A repo name: the results list it, and a pick opens it.
+  expect(await ownersOf(DEMO.name)).toContain(DEMO.owner)
   await jump.fill(DEMO.name)
   await jump.press('Enter')
-  if (demoOwners.length > 1) {
-    const choices = page.getByTestId('jump-choices')
-    await expect(choices.getByRole('link', { name: `repo ${DEMO.name}`, exact: true })).toHaveCount(demoOwners.length, { timeout: 60_000 })
-    await expect(page.getByRole('status').filter({ hasText: `${demoOwners.length} matches for ${DEMO.name}` })).toBeVisible()
-    await shot(page, 'g14-jump-choices')
-    await choices.locator(`a[data-owner="${DEMO.owner}"]`).click()
-    // A pick closes the popover.
-    await expect(choices).toHaveCount(0)
-  }
+  await expect(page).toHaveURL(new RegExp(`/explore/?\\?q=${DEMO.name}$`))
+  await expect(results.getByRole('heading', { name: `Results for “${DEMO.name}”` })).toBeVisible()
+  await expect(cardLink(page, 'explore-search-results', DEMO.owner, DEMO.name)).toBeVisible({ timeout: 60_000 })
+  await shot(page, 'g14-jump-results')
+  await cardLink(page, 'explore-search-results', DEMO.owner, DEMO.name).click()
   await expect(page).toHaveURL(atRoute(new RegExp(`/repo/?\\?${await ownerIs(DEMO.owner)}&name=${DEMO.name}`)), { timeout: 60_000 })
   await expect(page.getByText('No such identity')).toHaveCount(0)
 
-  // A name one owner uses (the paging fixture): straight there.
-  const [pagingOwner, ...others] = await ownersOf('issues-paging')
-  test.skip(pagingOwner === undefined || others.length > 0, 'issues-paging is not a unique repo name on this devnet')
-  await jump.fill('issues-paging')
-  await jump.press('Enter')
-  await expect(page).toHaveURL(atRoute(new RegExp(`/repo/?\\?${await ownerIs(pagingOwner!)}&name=issues-paging`)), { timeout: 60_000 })
-
-  // A word that is neither: says so, and offers the Explore search.
+  // A word that names nothing: "No results", with one next step.
   await jump.fill('zz-nothing-called-this')
   await jump.press('Enter')
-  const note = page.getByRole('status').filter({ hasText: 'No repo or profile named zz-nothing-called-this' })
-  await expect(note).toBeVisible({ timeout: 60_000 })
-  await note.getByRole('link', { name: /Search repos for/ }).click()
   await expect(page).toHaveURL(/\/explore\/?\?q=zz-nothing-called-this/)
+  await expect(results.getByRole('status')).toContainText('No results for “zz-nothing-called-this”', { timeout: 60_000 })
+  await expect(results.getByRole('button', { name: 'Clear search' })).toBeVisible()
 
-  // @name stays a profile, owner/name a repo (unchanged).
+  // Free text (an organization's name has spaces): searched, never silently ignored.
+  await jump.fill('Zz Nothing Guild')
+  await jump.press('Enter')
+  await expect(page).toHaveURL(/\/explore\/?\?q=Zz(%20|\+)Nothing(%20|\+)Guild/)
+  await expect(results.getByRole('status')).toContainText('No results for “Zz Nothing Guild”', { timeout: 60_000 })
+
+  // owner/name still goes straight to the repo (unchanged).
   await jump.fill(`${DEMO.owner}/${DEMO.name}`)
   await jump.press('Enter')
   await expect(page).toHaveURL(atRoute(new RegExp(`/repo/?\\?${await ownerIs(DEMO.owner)}&name=${DEMO.name}(&|$)`)))
@@ -257,7 +257,9 @@ test('g6. showcase repos are discoverable: search, jump box and short URL (showc
   const jump = page.getByLabel(/jump to a repo/i).first()
   await jump.fill('ripgrep')
   await jump.press('Enter')
-  // One ripgrep and no DPNS name "ripgrep": the repo opens (D-034: it used to open /u/?name=ripgrep).
+  // The results list the repo (D-034: a bare word used to open /u/?name=ripgrep); a pick opens it.
+  await expect(page).toHaveURL(/\/explore\/?\?q=ripgrep$/)
+  await cardLink(page, 'explore-search-results', id, 'ripgrep').click({ timeout: 60_000 })
   await expect(page).toHaveURL(atRoute(new RegExp(`/repo/?\\?${await ownerIs(id)}&name=ripgrep`)), { timeout: 60_000 })
 
   await page.goto(`/${id}/ripgrep/tags`, { waitUntil: 'domcontentloaded' })

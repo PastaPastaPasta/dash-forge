@@ -29,9 +29,15 @@ vi.mock('@/hooks/use-org-key', () => ({
   useOrgKey: () => ({ state: key.state, phrase: async () => 'words', existing: async () => 'words', unlocked: async () => ({}), pointer: async () => undefined }),
 }))
 vi.mock('@/components/ui/fiat-note', () => ({ FiatNote: ({ dash }: { dash: number }) => <span data-testid="fiat-note">{` (~${dash})`}</span> }))
+const guard = vi.hoisted(() => ({ allow: true, calls: [] as unknown[][] }))
+vi.mock('@/components/org/use-org-guard', () => ({ useOrgWriteGuard: () => (...a: unknown[]) => (guard.calls.push(a), guard.allow) }))
 vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
 
-const { NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeSteps, createSteps } = await import('./grow')
+const { AddMember, NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeNeedsMyKey, changeSteps, createSteps } = await import('./grow')
+const { changePartCost, inviteCost } = await import('@/lib/org/cost')
+const { approveChange, isChangeApproved, resetChangeApprovals } = await import('@/hooks/use-forge-org')
+const { changePartOf, keyChangeViews } = await import('@/lib/org/grow-service')
+const { formatDash } = await import('@/lib/view/format')
 const { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS } = await import('@/lib/org/funding')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -45,6 +51,7 @@ beforeEach(() => {
   key.state = 'ready'
   sync.status = { kind: 'local', syncedAt: null }
   auth.value = { identity: ALICE, signer: { identityId: ALICE } }
+  resetChangeApprovals()
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -57,7 +64,7 @@ const change = (hellos: (string | null)[]): ForgeChange => ({
   author: 'a'.repeat(64),
   authorIdentity: ALICE,
   createdAt: 1,
-  body: { forge: 1, change: '00000000000000b2', network: 'testnet', label: 'Acme', threshold: 2, members: [ALICE, BOB], keys: [] },
+  body: { forge: 1, change: '00000000000000b2', network: 'testnet', label: 'Acme', threshold: 2, members: [ALICE, BOB], keys: [{ slot: 'master', keyId: 4, purpose: 'AUTHENTICATION', securityLevel: 'MASTER' }] } as ForgeChange['body'],
   hellos: hellos.map((h, i) => (h === null ? null : { identity: [ALICE, BOB][i]!, authPub: h, name: h, transportPub: h, envelope: h })),
   config: null,
   cid: null,
@@ -153,7 +160,10 @@ describe('a change of signers', () => {
     const dg = host.querySelector<HTMLDetailsElement>('[data-testid="org-join-dg"]')!
     expect(dg.open).toBe(false)
     expect(dg.querySelector('summary')!.textContent).toBe('Using dg?')
-    expect(dg.querySelector('code')!.textContent).toMatch(/^dg org join Org1 00000000000000b2 --network \S+/)
+    const lines = [...dg.querySelectorAll('code')].map((c) => c.textContent)
+    expect(lines[0]).toMatch(/^dg storage sync add-key --network \S+/)
+    expect(lines[1]).toMatch(/^dg org join Org1 00000000000000b2 --network \S+/)
+    expect(dg.textContent).toContain('turns on settings sync first')
     expect(host.querySelector('[data-testid="org-change-approve"]')).toBeNull()
   })
 
@@ -169,6 +179,9 @@ describe('a change of signers', () => {
     const c = change(['a'.repeat(64), null])
     await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'joining')} read={readOf(c)} />))
     expect(host.querySelector('[data-testid="org-change-approve"]')!.textContent).toBe('Approve')
+    const part = changePartOf(viewOf(c, 'joining'), readOf(c), BOB, false)
+    expect(part.hello).toBe(true)
+    expect(host.querySelector('[data-testid="org-change"] [data-testid="cost-preview"]')!.textContent).toContain(`~${formatDash(changePartCost(part).dash)} DASH`)
     expect(changeSteps(viewOf(c, 'signing')).map((s) => s.state)).toEqual(['done', 'done', 'now', 'later'])
     expect(changeSteps(viewOf(c, 'done')).every((s) => s.state === 'done')).toBe(true)
   })
@@ -184,5 +197,121 @@ describe('a change of signers', () => {
     auth.value = { identity: 'C'.repeat(43), signer: { identityId: 'C'.repeat(43) } }
     await act(async () => root.render(<JoinCard key="x" read={readOf(c)} change={c.id} label="Acme" />))
     expect(host.querySelector('[data-testid="org-join-not-you"]')).not.toBeNull()
+  })
+
+  it('shows what joining costs before Join is pressed: the whole part its tab then writes', async () => {
+    auth.value = { identity: BOB, signer: { identityId: BOB } }
+    const c = change(['a'.repeat(64), null])
+    const read = { ...readOf(c), bindings: new Map([[ALICE, new Set(['a'.repeat(64)])]]) }
+    await act(async () => root.render(<JoinCard read={read} change={c.id} label="Acme" />))
+    const part = changePartOf(keyChangeViews(read)[0]!, read, BOB, false)
+    expect(part).toMatchObject({ bind: true, hello: true, config: false, ceremony: true, proposals: [], approvals: [0, 1, 2], keep: true })
+    const cost = host.querySelector('[data-testid="org-join"] [data-testid="cost-preview"]')!
+    expect(cost.textContent).toContain(`~${formatDash(changePartCost(part).dash)} DASH`)
+    const text = host.querySelector('[data-testid="org-join"]')!.textContent!
+    expect(text.indexOf('~')).toBeLessThan(text.indexOf('Join', text.indexOf('~')))
+  })
+
+  it('a reloaded tab whose steps wait for the organization key asks to unlock in place, then the prompt goes', async () => {
+    key.state = 'no-sync'
+    auth.value = { identity: ALICE, signer: { identityId: ALICE }, unlockScope: 'signing' }
+    const c = { ...change(['a'.repeat(64), 'b'.repeat(64)]), config: 'cfg', cid: 'cid' }
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'signing')} read={readOf(c)} />))
+    expect(host.querySelector('[data-testid="org-change-steps"] [data-state="now"]')!.textContent).toBe('Signing')
+    expect(host.querySelector('[data-testid="org-sync-unlock-continue-this-change"]')!.textContent).toBe('Unlock this tab to continue this change')
+    expect(host.querySelectorAll('[data-testid="org-sync-first"]')).toHaveLength(1)
+    key.state = 'ready'
+    auth.value = { identity: ALICE, signer: { identityId: ALICE }, unlockScope: 'full' }
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'signing')} read={readOf(c)} />))
+    expect(host.querySelector('[data-testid="org-sync-first"]')).toBeNull()
+    // The unlock alone spends nothing: the tab waits for Approve.
+    expect(host.querySelector('[data-testid="org-change-approve"]')!.textContent).toBe('Approve')
+  })
+
+  it("a member's tab with steps to take waits for Approve, shown with their cost; pressing it is the only way it spends", async () => {
+    const c = change(['a'.repeat(64), 'b'.repeat(64)])
+    const view = viewOf(c, 'joining')
+    await act(async () => root.render(<KeyChangeCard view={view} read={readOf(c)} />))
+    const part = changePartOf(view, readOf(c), ALICE, false)
+    expect(part).toMatchObject({ config: true, ceremony: true, proposals: [0, 1, 2] })
+    expect(host.querySelector('[data-testid="org-change"] [data-testid="cost-preview"]')!.textContent).toContain(`~${formatDash(changePartCost(part).dash)} DASH`)
+    expect(host.querySelector('[data-testid="org-change-approve"]')!.textContent).toBe('Approve')
+    // Everyone joined: no invite link left to send.
+    expect(host.querySelector('[data-testid="org-join-link"]')).toBeNull()
+    await act(async () => approveChange('Org1', c.id, ALICE))
+    expect(host.querySelector('[data-testid="org-change-approve"]')).toBeNull()
+    expect(host.querySelector('[data-testid="cost-preview"]')).toBeNull()
+  })
+
+  it('pressing Approve checks the cost with the write guard, then lets the tab go on', async () => {
+    const c = change(['a'.repeat(64), 'b'.repeat(64)])
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'joining')} read={readOf(c)} />))
+    guard.allow = false
+    await act(async () => (host.querySelector('[data-testid="org-change-approve"]') as HTMLButtonElement).click())
+    expect(guard.calls.at(-1)).toEqual([changePartCost(changePartOf(viewOf(c, 'joining'), readOf(c), ALICE, false)), 'approve this change'])
+    expect(isChangeApproved('Org1', c.id, ALICE)).toBe(false)
+    guard.allow = true
+    await act(async () => (host.querySelector('[data-testid="org-change-approve"]') as HTMLButtonElement).click())
+    expect(isChangeApproved('Org1', c.id, ALICE)).toBe(true)
+    expect(host.querySelector('[data-testid="org-change-approve"]')).toBeNull()
+  })
+
+  it('a done change this browser has not recorded asks to Finish (its share), with the cost', async () => {
+    auth.value = { identity: BOB, signer: { identityId: BOB } }
+    const c = { ...change(['a'.repeat(64), 'b'.repeat(64)]), config: 'cfg', cid: 'cid' }
+    await act(async () => root.render(<KeyChangeCard view={viewOf(c, 'done')} read={readOf(c)} />))
+    expect(host.querySelector('[data-testid="org-change-approve"]')!.textContent).toBe('Finish')
+    expect(host.querySelector('[data-testid="org-change"] [data-testid="cost-preview"]')).not.toBeNull()
+    expect(changePartOf(viewOf(c, 'done'), readOf(c), BOB, false)).toMatchObject({ hello: false, approvals: [], broadcasts: 0, keep: true })
+  })
+
+  it('asks for the key only when this member has a step to take', () => {
+    const waiting = change(['a'.repeat(64), null])
+    const everyone = change(['a'.repeat(64), 'b'.repeat(64)])
+    // Joining: only the author, once everyone joined, posts the config.
+    expect(changeNeedsMyKey(viewOf(waiting, 'joining'), ALICE, true)).toBe(false)
+    expect(changeNeedsMyKey(viewOf(everyone, 'joining'), ALICE, true)).toBe(true)
+    expect(changeNeedsMyKey(viewOf(everyone, 'joining'), BOB, true)).toBe(false)
+    // Later steps: everyone who joined; not someone who has yet to join (Join or Approve asks them).
+    expect(changeNeedsMyKey(viewOf(everyone, 'keys'), BOB, true)).toBe(true)
+    expect(changeNeedsMyKey(viewOf(waiting, 'signing'), BOB, true)).toBe(false)
+    expect(changeNeedsMyKey(viewOf(everyone, 'finishing'), 'C'.repeat(43), true)).toBe(false)
+    // Done: keeping the share, until this browser records the organization.
+    expect(changeNeedsMyKey(viewOf(everyone, 'done'), BOB, false)).toBe(true)
+    expect(changeNeedsMyKey(viewOf(everyone, 'done'), BOB, true)).toBe(false)
+    expect(changeNeedsMyKey(viewOf(everyone, 'stale'), ALICE, false)).toBe(false)
+    expect(changeNeedsMyKey(viewOf(everyone, 'signing'), null, false)).toBe(false)
+  })
+
+  it('an invitee who has not joined yet is asked once, by the Join card', async () => {
+    key.state = 'no-sync'
+    auth.value = { identity: BOB, signer: { identityId: BOB }, unlockScope: 'signing' }
+    const c = change(['a'.repeat(64), null])
+    const read = { ...readOf(c), bindings: new Map([[ALICE, new Set(['a'.repeat(64)])]]) }
+    await act(async () =>
+      root.render(
+        <>
+          <JoinCard read={read} change={c.id} label="Acme" />
+          <KeyChangeCard view={viewOf(c, 'joining')} read={read} />
+        </>,
+      ),
+    )
+    expect(host.querySelectorAll('[data-testid="org-sync-first"]')).toHaveLength(1)
+    expect(host.querySelector('[data-testid="org-join"] [data-testid="org-sync-first"]')).not.toBeNull()
+  })
+})
+
+describe('adding a member', () => {
+  it('shows what Invite costs before it is pressed', async () => {
+    await act(async () => root.render(<AddMember read={readOf(change([null, null]))} label="Acme" />))
+    const cost = host.querySelector('[data-testid="cost-preview"]')
+    expect(cost?.textContent).toContain(`~${formatDash(inviteCost(3).dash)} DASH`)
+    expect(host.querySelector('[data-testid="org-invite"]')).not.toBeNull()
+  })
+
+  it("adds the inviter's orgMember when this identity has none here yet", async () => {
+    auth.value = { identity: 'C'.repeat(43), signer: { identityId: 'C'.repeat(43) } }
+    await act(async () => root.render(<AddMember read={readOf(change([null, null]))} label="Acme" />))
+    expect(host.querySelector('[data-testid="cost-preview"]')?.textContent).toContain(`~${formatDash(inviteCost(3, true).dash)} DASH`)
   })
 })

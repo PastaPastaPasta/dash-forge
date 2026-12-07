@@ -18,6 +18,9 @@
 
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
+import { inlineOrgCost } from '@/lib/org/cost'
+import { onceSigned } from '@/lib/org/requests'
+import { namedAction } from '@/lib/spend-toast'
 import { listingRequest } from '@/lib/org/actions'
 import { useEffect, useState } from 'react'
 import { Archive, Globe, Info, Lock, Plus, ShieldCheck, Trash2 } from 'lucide-react'
@@ -173,12 +176,15 @@ export function SaveBar({
   label = 'Save',
   disabled = false,
   cost,
+  costLabel,
   onSave,
   onCancel,
 }: {
   label?: string
   disabled?: boolean
   cost?: Cost | null
+  /** Who pays, when not the signed-in user. */
+  costLabel?: string
   onSave: () => void
   onCancel: () => void
 }): JSX.Element {
@@ -190,7 +196,7 @@ export function SaveBar({
       <Button variant="ghost" size="sm" onClick={onCancel}>
         Cancel
       </Button>
-      {cost ? <CostPreview cost={cost} /> : null}
+      {cost ? <CostPreview cost={cost} label={costLabel} /> : null}
     </div>
   )
 }
@@ -218,7 +224,7 @@ function privateConfigNote(home: RepoHome): string | null {
   if (home.repo.visibility !== 'private') return null
   const p = home.private
   if (p?.access === 'member') return writeBlockReason(p.session.resolution)
-  if (p?.access === 'no-key') return 'Add your encryption key to this browser (Settings → Members-only and private content) to change it.'
+  if (p?.access === 'no-key') return 'Add your encryption key to this browser (above) to change it.'
   return 'Unlock this tab to change it.'
 }
 
@@ -409,7 +415,7 @@ export function VisibilityRow({ home }: { home: RepoHome }): JSX.Element {
         <p className="mt-0.5 text-[12px] text-anvil-500 dark:text-anvil-400">
           {isPrivate
             ? 'Code, ref names, issues, pull requests, comments and reviews are encrypted to members. That the repo exists, its name, owner, description, members and how many issues and pull requests it has are public.'
-            : "Public items are readable by everyone. Members-only items, letters and members-only branches keep their audience. A public repo can't become private again."}
+            : "Public items are readable by everyone. Members-only items, items sent to specific people and members-only branches keep their audience. A public repo can't become private again."}
         </p>
       </div>
     </div>
@@ -442,10 +448,12 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
     const { added, removed } = topicChanges(held.data ?? home.v2.topics, e.topics)
     return 1 + added.length + removed.length
   }
+  // The organization signs the same documents its owner would: priced as an owner's edit.
+  const orgCost = (e: RepoDocEdit) => org.cost(orgParts(e), previewRepoEdit(e, held.data, home.repo.visibility, home.repo.forge))
   const run = async (intent?: string): Promise<void> => {
     if (orgOwned && pending !== null) {
       const edit = pending
-      await org.submit((s) => listingRequest(s, home.repo, edit), intent)
+      await org.submit((s) => listingRequest(s, home.repo, edit), intent, orgCost(edit))
       return
     }
     if (!sdk || !signer || pending === null) throw new Error('sign in to continue')
@@ -485,7 +493,7 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
         {owner && changed ? (
           <SaveBar
             disabled={problem !== null || (!orgOwned && guard.disabledReason !== null)}
-            cost={orgOwned ? org.cost(orgParts(edit)) : cost}
+            {...(orgOwned ? inlineOrgCost(orgCost(edit)) : { cost })}
             onCancel={reset}
             onSave={() => {
               if (orgOwned) {
@@ -506,14 +514,17 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
         title="Edit the repo details"
         description={
           orgOwned && org.record
-            ? `Replaces the description and topics once ${org.record.threshold} of ${org.record.members.length} members of ${org.record.label} sign. You sign first; the organization pays the fee.`
+            ? org.solo
+              ? `Replaces the description and topics. ${org.record.label} makes the change now and pays the fee.`
+              : `Replaces the description and topics ${onceSigned(org.record)}`
             : home.repo.visibility === 'private'
             ? "Replaces the description and topics. The repo's name can't change."
             : "Replaces the description and topics. Each topic added or removed costs a little extra so Explore can count it. The repo's name and visibility can't change."
         }
-        cost={pending === null ? null : orgOwned ? org.cost(orgParts(pending)) : previewRepoEdit(pending, held.data, home.repo.visibility, home.repo.forge)}
-        confirmLabel={orgOwned ? 'Sign & ask co-signers' : 'Sign & save'}
-        {...(orgOwned ? {} : { toast: { running: 'Saving the repo details…', done: 'Repository details saved' } })}
+        cost={pending === null ? null : orgOwned ? orgCost(pending).member : previewRepoEdit(pending, held.data, home.repo.visibility, home.repo.forge)}
+        orgCost={pending !== null && orgOwned ? orgCost(pending).org : null}
+        confirmLabel={orgOwned && !org.solo ? 'Sign & ask co-signers' : 'Sign & save'}
+        toast={!orgOwned ? { running: 'Saving the repo details…', done: 'Repository details saved' } : namedAction(org.solo ? 'Repository details saved' : 'Details change sent to co-signers')}
         request={orgOwned}
         onConfirm={run}
       />

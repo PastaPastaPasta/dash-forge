@@ -89,6 +89,48 @@ export function issueCoverage(spendable: bigint | null, issueCredits: number, da
   return `${cost.before}${dash(cost.credits)} DASH${cost.after}`
 }
 
+/** The top-up sheet's funds as they stand now (see {@link sheetFunds}). */
+export interface SheetFunds {
+  /** The balance to show: the session's, or a top-up's own answer while the session's read is behind it. */
+  readonly balance: bigint | null
+  /** What the blocked write still lacks; undefined when nothing (or nothing known). */
+  readonly shortfall: bigint | undefined
+  /**
+   * Once the funds changed: `covered`, the write fits now; `read`, a top-up landed but nothing
+   * says what the write needs, so the new balance and a retry (the write checks again). Null
+   * before, while the write is still short, or after a read that can't tell.
+   */
+  readonly after: 'covered' | 'read' | null
+}
+
+/**
+ * The top-up sheet recomputed once the funds changed (`fresh`: `landed`, a top-up from the sheet
+ * landed; `reread`, the balance was read again). Before that it keeps what it opened with:
+ * `balance` and `shortfall` as measured. After, the balance is the larger of the session's and
+ * the top-up's answer (a top-up only adds credits; the session's read may lag it), and the
+ * shortfall what `need`, the write's requirement, still lacks. Without a `need`, only a landed
+ * top-up moves the sheet on: a read alone can't tell whether anything arrived.
+ */
+export function sheetFunds({
+  shortfall,
+  need,
+  balance,
+  toppedUp,
+  fresh,
+}: {
+  readonly shortfall?: bigint
+  readonly need?: bigint
+  readonly balance: bigint | null
+  readonly toppedUp: bigint | null
+  readonly fresh: 'landed' | 'reread' | null
+}): SheetFunds {
+  if (fresh === null) return { balance, shortfall: shortfall !== undefined && shortfall > 0n ? shortfall : undefined, after: null }
+  const now = balance === null ? toppedUp : toppedUp === null || balance > toppedUp ? balance : toppedUp
+  if (need === undefined || now === null) return { balance: now, shortfall: undefined, after: fresh === 'landed' ? 'read' : null }
+  const left = need - now
+  return left > 0n ? { balance: now, shortfall: left, after: null } : { balance: now, shortfall: undefined, after: 'covered' }
+}
+
 /**
  * The one fix a low or empty state needs (`ux-dx-spec.md` §4: top up / renew key).
  * `renew-in-wallet`: the key came from a wallet's App Connect grant (session origin
@@ -212,7 +254,7 @@ export function affordability(
   need: WriteNeed,
   balance: bigint,
   key: KeyLimits | null = null,
-): { ok: true } | { ok: false; blocker: 'balance' | 'key-budget'; shortfall: bigint } {
+): { ok: true } | { ok: false; blocker: 'balance' | 'key-budget'; shortfall: bigint; need: bigint } {
   const credits = typeof need === 'number' ? need : need.credits
   if (credits <= 0) return { ok: true }
   const admit = typeof need === 'number' ? { budget: credits, balance: credits } : need.admit
@@ -222,7 +264,7 @@ export function affordability(
   const keyShort = keyLeft !== null && keyLeft < budgetNeed
   const balanceShort = balance < balanceNeed
   // Both short: name the one that leaves less (topping up the other alone would not help).
-  if (keyShort && (!balanceShort || keyLeft <= balance)) return { ok: false, blocker: 'key-budget', shortfall: budgetNeed - keyLeft }
-  if (balanceShort) return { ok: false, blocker: 'balance', shortfall: balanceNeed - balance }
+  if (keyShort && (!balanceShort || keyLeft <= balance)) return { ok: false, blocker: 'key-budget', shortfall: budgetNeed - keyLeft, need: budgetNeed }
+  if (balanceShort) return { ok: false, blocker: 'balance', shortfall: balanceNeed - balance, need: balanceNeed }
   return { ok: true }
 }

@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   origin: null as 'app-connect' | null,
   grants: null as { core: boolean; collab: boolean; community: boolean; meta: boolean } | null,
   unlockScope: null as 'full' | 'signing' | null,
+  balance: '1000000000',
+  funds: null as null | { level: 'empty'; reason: 'balance' | 'key-budget'; spendable: bigint },
 }))
 const toast = vi.hoisted(() => vi.fn())
 const openLogin = vi.hoisted(() => vi.fn())
@@ -28,8 +30,8 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: 'id1',
     signer: {},
-    balance: '1000000000',
-    funds: null,
+    balance: state.balance,
+    funds: state.funds,
     keyLimits: null,
     grants: state.grants,
     refreshBalance: vi.fn(async () => undefined),
@@ -39,7 +41,11 @@ vi.mock('@/contexts/auth-context', () => ({
     unlockScope: state.unlockScope,
   }),
 }))
-vi.mock('@/lib/view/funds', () => ({ affordability: () => ({ ok: true }) }))
+vi.mock('@/lib/view/funds', async (orig) => {
+  const real = await orig<typeof import('@/lib/view/funds')>()
+  // Funded writes fit; an empty balance is judged for real.
+  return { affordability: (need: number, balance: bigint, key: unknown) => (state.funds === null ? { ok: true } : real.affordability(need, balance, key as never)) }
+})
 
 import { ConsensusRefusal } from '@/lib/sdk/write'
 import { useWriteGuard, type WriteGuard } from './use-write-guard'
@@ -58,6 +64,8 @@ beforeEach(() => {
   state.origin = null
   state.grants = null
   state.unlockScope = null
+  state.balance = '1000000000'
+  state.funds = null
   openTopUp.mockClear()
   recheckSession.mockReset().mockResolvedValue(undefined)
   toast.mockClear()
@@ -131,5 +139,22 @@ describe('useWriteGuard with a key from the older wallet code (one contract only
     act(() => root.render(<Probe />))
     expect(guard.check(1000, 'collab')).toBe(false)
     expect(openLogin).toHaveBeenCalledWith('unlock')
+  })
+})
+
+describe('useWriteGuard with an empty balance', () => {
+  it("opens the top-up sheet with what the write needs, so it can tell once a top-up covers it", () => {
+    state.balance = '0'
+    state.funds = { level: 'empty', reason: 'balance', spendable: 0n }
+    act(() => root.render(<Probe />))
+    expect(guard.check(1000)).toBe(false)
+    expect(openTopUp).toHaveBeenCalledWith({ blocker: 'balance', shortfall: 1000n, need: 1000n })
+  })
+
+  it('an empty key budget opens its sheet as before', () => {
+    state.funds = { level: 'empty', reason: 'key-budget', spendable: 0n }
+    act(() => root.render(<Probe />))
+    expect(guard.check(1000)).toBe(false)
+    expect(openTopUp).toHaveBeenCalledWith({ blocker: 'key-budget' })
   })
 })

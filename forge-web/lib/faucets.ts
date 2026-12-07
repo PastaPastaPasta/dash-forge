@@ -26,6 +26,14 @@ export function fillsAddress(url: string): boolean {
   return FILLS_ADDRESS.has(url)
 }
 
+/**
+ * What the one-tap faucet button asks for (DASH): enough for a new identity's whole walk (repos,
+ * pushes, settings sync, an organization's deposit and joins), where 0.05 ran out before orgs.
+ * faucet.thepasta.org pays up to 10 per request with its light check (`/api/status`
+ * `amountLimits.turnstileAbove`; 100 with a full captcha).
+ */
+export const FAUCET_REQUEST_DASH = 0.2
+
 /** `url` with `address` and `amountDash` in the query, for a faucet that {@link fillsAddress}. */
 export function faucetFillUrl(url: string, address: string, amountDash: number): string {
   const u = new URL(url)

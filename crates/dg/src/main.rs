@@ -405,6 +405,7 @@ pub struct CreateOptions {
     /// Where pushes store packs: comma-separated storage profile names (`platform` is built
     /// in). Default: git config `dash.storage`, else your only profile (a saved Platform profile
     /// counts when you have no other); with neither, the command stops before spending (E508).
+    /// With `--owner`, only this flag counts (default: Platform).
     #[arg(long, value_name = "PROFILES")]
     pub storage: Option<String>,
     /// Confirmations a push needs (default: every listed profile).
@@ -620,8 +621,8 @@ pub enum RepoCommand {
     },
     /// List an owner's repositories.
     List {
-        /// The owner (identity id or DPNS name); defaults to the signing identity. `--owner`
-        /// works too.
+        /// The owner (identity id, DPNS name, or the name of an organization you connected);
+        /// defaults to the signing identity. `--owner` works too.
         #[arg(value_name = "OWNER", conflicts_with = "owner")]
         owner_arg: Option<String>,
         /// The owner, as an option.
@@ -899,7 +900,7 @@ pub struct SearchReposArgs {
     /// A name (or its start), and qualifiers topic:<name> and owner:<name>.
     #[arg(num_args = 0..)]
     pub query: Vec<String>,
-    /// Only this owner's repositories (an identity id or DPNS name).
+    /// Only this owner's repositories (an identity id, DPNS name or organization name).
     #[arg(long)]
     pub owner: Option<String>,
     /// Only repositories tagged with this topic.

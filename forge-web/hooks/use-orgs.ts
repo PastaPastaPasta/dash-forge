@@ -63,6 +63,16 @@ export function useOrgRecords(): readonly OrgRecord[] {
   return useMemo(() => recordsFor(all, identity), [all, identity])
 }
 
+/**
+ * Whether the signed-in viewer is a member of the organization `ownerId`, from the organizations
+ * remembered here (connected, or joined and saved by the poller): no read of its own.
+ */
+export function useOrgMember(ownerId: string): boolean {
+  const { identity } = useAuth()
+  const records = useOrgRecords()
+  return ORGS_ON && identity !== null && records.some((r) => r.orgId === ownerId)
+}
+
 export function useUnlocked(authPub: string | undefined): Unlocked | null {
   useSyncExternalStore(subscribeUnlock, unlockGeneration, () => 0)
   return authPub ? unlockedFor(authPub) : null

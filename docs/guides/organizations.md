@@ -36,7 +36,7 @@ The header shows how many requests wait for your signature, and the Notification
 
 Owner actions need *N* of *M* signatures. In dg these are:
 
-- `dg repo create <name> --owner <org>`: the repository, the organization's own Maintain access and the first settings, as one request;
+- `dg repo create <name> --owner <org>`: the repository, the organization's own Maintain access and the first settings, as one request. `--storage <profiles>` makes those settings say where the repository's files are read from, as for a repository of your own, and signers see the addresses; without it, Platform;
 - `dg collab add` and `dg collab remove` on a repository the organization owns;
 - `dg ci runner add` and `dg ci runner revoke` on a repository the organization owns;
 - `dg profile set --owner <org> …`: the organization's profile (the same fields and limits as yours);
@@ -71,7 +71,7 @@ Request 3f2a9c1e0b7d4a55-e40009bfc871bc5c: Create acme/widgets
   or on the web: https://testnet-forge.dashhq.org/org/?id=<organization id>&request=3f2a9c1e0b7d4a55-e40009bfc871bc5c
 ```
 
-A request id names the member who made it. The first part alone also works while no one else used it. Each message is a small Platform write by your identity (about 0.001 DASH for a request, 0.0003 DASH for a signature); the organization pays only for its own writes when a request finishes.
+A request id names the member who made it. The first part alone also works while no one else used it. Each message is a small Platform write by your identity; the organization pays only for its own writes when a request finishes ([what each command costs](#what-dg-org-commands-cost)).
 
 An organization's repositories are public for now. A member added with `dg collab add` must accept first (`dg collab accept`), as on any repository. A repository with members-only content refuses member changes by an organization for now.
 
@@ -95,7 +95,7 @@ The signature that completes a request also puts it on Platform. If that stops p
 dg org publish acme
 ```
 
-This makes one request with up to two writes, each left out when it is already there (and nothing at all when both are): the organization's roster (its members, threshold and signing key, from the key ceremony) and the "N of M" link in its profile, so every visitor sees "Organization · N of M". Its other profile fields are kept. Before signing, each member's dg checks that the roster is exactly the organization's key ceremony and that the link names its real N of M. Once it is published, members sign from their phrase and Platform alone, on any computer. After the organization re-runs its key ceremony in multisig.dashhq.org, publish it again.
+This makes one request with up to two writes, each left out when it is already there (and nothing at all when both are): the organization's roster (its members, threshold and signing key, from the key ceremony) and the "N of M" link in its profile, so every visitor sees it as an organization (Forge shows, for example, "Organization · 2 of 3 signers needed"). Its other profile fields are kept. Before signing, each member's dg checks that the roster is exactly the organization's key ceremony and that the link names its real N of M. Once it is published, members sign from their phrase and Platform alone, on any computer. After the organization re-runs its key ceremony in multisig.dashhq.org, publish it again.
 
 ### Requests made before the move to Platform
 
@@ -108,3 +108,19 @@ dg org migrate acme
 It copies only your own messages in the relay's open requests (your requests, signatures, declines and broadcast records), so nobody can drop or re-time another member's. Requests nobody copies stay on the relay. multisig.dashhq.org checks each write of a request on its own, and signs, sends or declines only the writes that pass its review. Of the requests Forge made there, only access removals pass whole. It refuses a new repository's maintainer and first settings, granting or changing access, and listing edits (Forge made those without `newRevision`, #787), so copy those with `dg org migrate`. Don't sign the parts it does accept from such a request, such as a new repository's own record, the removal half of a role change, or a listing edit's topic removals: that leaves the request half done.
 
 `dg auth status` prints one line when requests wait for your signature (only when an organization is connected).
+
+### What `dg org` commands cost
+
+Before it writes, every `dg org` command that spends prints what it expects to spend, in DASH with the fiat equivalent, split by who pays: your identity for your own messages, the organization for its own writes, and for `dg org create` the deposit from your wallet. The figures come from testnet charges ([design §10.3](../design/organizations.md#103-writing)): a request's messages and the organization's writes are shown at what they are expected to charge, the same as Forge on the web shows them; the key ceremony's figures are upper bounds:
+
+| Command | Your identity | The organization |
+|---|---|---|
+| `dg org create` | about 0.006 DASH (the key ceremony's messages), plus the deposit (`--amount`, default 0.05 DASH) from your wallet | about 0.0016 DASH from its deposit (its identity and first profile) |
+| `dg org add`, `threshold`, `join`, `continue` | at most about 0.013 DASH for up to three signers, 0.013 more per three more (your part of the key ceremony and the key change) | about 0.0011 DASH for the key change, once |
+| `dg org connect` | about 0.0013 DASH (your membership and sealed share; nothing when they are there) | none |
+| A new request (`dg repo create --owner`, `dg collab add\|remove`, `dg ci runner add\|revoke`, `dg profile set --owner`, `dg org publish`) | about 0.0011 DASH per write it asks for (the proposal and your signature) | about 0.0004 to 0.0006 DASH per new document (a new repository about 0.00145 DASH for its three; the organization's first repository about 0.0003 more), much less for an edit, once enough members sign |
+| The same commands on a 1-of-1 organization (signed and sent at once) | nothing, or about 0.00045 DASH for your consent to maintain a new repository | about 0.0004 to 0.0006 DASH per new document now (a new repository adds your Maintain access), much less for an edit |
+| `dg org sign` | about 0.0005 DASH per part you sign, and a broadcast record per part when your signature completes it | its writes, when your signature completes the request |
+| `dg org decline`, `dg org finish`, `dg org migrate` | about 0.0005 DASH per message (0.0007 for a copied proposal); `finish` asks nothing while a part still needs signatures | `finish`: its writes still to land |
+
+A member's first write for an organization also writes its membership and sealed share (about 0.0013 DASH), and a first `dg org create` or `dg org join` keeps a new organization key in your synced settings, only after the cost is shown (and, on mainnet, confirmed). On mainnet each of these commands asks before it writes; `--yes` (`-y`) answers for scripts, and without it a script or `--json` run stops with [E802](../errors.md#e802) and writes nothing (`dg org` commands stop before they read anything). On testnet and devnets they print the cost and go on, as before, except where they already asked (a new request, a 1-of-1 action, joining a change, `dg org migrate`).

@@ -45,7 +45,7 @@ import { previewCredits } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { useAuth } from '@/contexts/auth-context'
-import { useDpnsName } from '@/hooks/use-dpns-name'
+import { useOwnerName } from '@/components/org/owner-name'
 import type { RepoAddress } from '@/hooks/use-query-param'
 import { Author } from '@/components/author'
 import { BetaBadge } from '@/components/ui/beta-badge'
@@ -435,9 +435,9 @@ export function noticeOfDraft(bot: string, d: AccessDraft, previous: NoticeEntry
   return notice
 }
 
-/** The repo as the copy names it (`o/r`): its owner's DPNS name, else short id, and its name. */
+/** The repo as the copy names it (`o/r`): its owner as the header names it, else short id, and its name. */
 export function useRepoDisplay(home: RepoHome): string {
-  const owner = useDpnsName(home.repo.ownerId)
+  const owner = useOwnerName(home.repo.ownerId).name
   return `${owner ?? shortId(home.repo.ownerId)}/${home.repo.name}`
 }
 

@@ -4,21 +4,21 @@ import Link from 'next/link'
 import { useSyncExternalStore } from 'react'
 
 import { ConnectFlow } from '@/components/org/connect-flow'
-import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, memberIdentity } from '@/components/org/grow'
+import { AddMember, JoinCard, KeyChangeCard, NewOrganization, OrgKeyBackup, changeNeedsMyKey, isRecorded, memberIdentity } from '@/components/org/grow'
 import { CopyRequestLink, FinishedNotes, RequestCard } from '@/components/org/request-card'
-import { OwnerChip, useOwnerKind } from '@/components/org/owner-chip'
+import { OwnerChip, signersText, useOwnerKind } from '@/components/org/owner-chip'
 import { SignInButton } from '@/components/sign-in-button'
 import { useAuth } from '@/contexts/auth-context'
 import { useDpnsName } from '@/hooks/use-dpns-name'
 import { OrgProfileEditor } from '@/components/org/org-profile-editor'
 import { PublishOrg } from '@/components/org/publish-org'
 import { RepoCard } from '@/components/repo-card'
-import { ErrorState, LoadingBlock } from '@/components/ui/states'
+import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { useAsync } from '@/hooks/use-async'
 import { ORGS_ON, needsViewer, useFinished, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
 import { useParam } from '@/hooks/use-query-param'
 import { useForgeOrg } from '@/hooks/use-forge-org'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK } from '@/lib/constants'
 import { findRequest } from '@/lib/org/requests'
@@ -27,14 +27,39 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org/store'
 import { NEW_ORG_PARAM, orgNetworkName } from '@/lib/org/gate'
+import { otherNetworkSite } from '@/lib/network-sites'
 import { listReposByOwner } from '@/lib/view'
 import { shortIdentity } from '@/lib/view/format'
 
 export const NOT_ON_MAINNET = 'Organizations are not available on mainnet yet.'
 
 export function OrgClient(): JSX.Element {
-  if (!ORGS_ON) return <p className="mx-auto max-w-3xl text-dense" data-testid="org-off">{NOT_ON_MAINNET}</p>
+  if (!ORGS_ON) return <OrgsOff />
   return <OrgRoute />
+}
+
+function OrgsOff(): JSX.Element {
+  const testnet = otherNetworkSite()
+  return (
+    <div className="mx-auto max-w-3xl" data-testid="org-off">
+      <EmptyState
+        heading="h1"
+        title="Organizations"
+        body={`${NOT_ON_MAINNET} They work on testnet, where DASH is free test money.`}
+        action={
+          testnet !== null ? (
+            <a href={`${testnet.url}/org/`} className={buttonClass({ variant: 'primary' })} data-testid="org-off-next">
+              Open Organizations on testnet
+            </a>
+          ) : (
+            <Link href="/explore/" className={buttonClass({ variant: 'primary' })} data-testid="org-off-next">
+              Explore repositories
+            </Link>
+          )
+        }
+      />
+    </div>
+  )
 }
 
 function OrgRoute(): JSX.Element {
@@ -104,11 +129,15 @@ function OrgHub({ invite, fresh }: { invite: string; fresh: boolean }): JSX.Elem
   )
 }
 
-/** The invitee's page (§12.7): Join, then the ceremony and signing run by themselves while it is open. */
+/** The invitee's page (§12.7): Join (shown with its cost), then the ceremony and signing run while it is open; a reload asks to Approve again. */
 function JoinPage({ orgId, change, from }: { orgId: string; change: string; from: string }): JSX.Element {
+  const { signer } = useAuth()
+  const records = useOrgRecords()
   const forge = useForgeOrg(orgId, orgId, { seeds: from ? [from] : [] })
   const read = forge.read
   const view = forge.changes.find((c) => c.change.id === change) ?? null
+  // Done, and nothing left for this tab (Finish keeps the share first): the organization opens.
+  const finished = view?.stage === 'done' && !changeNeedsMyKey(view, signer?.identityId ?? null, isRecorded(records, orgId, view))
   const label = view?.change.body.label ?? 'the organization'
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -120,7 +149,7 @@ function JoinPage({ orgId, change, from }: { orgId: string; change: string; from
       {read !== null && view === null ? <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="org-join-missing">This invitation isn&apos;t there, or it is no longer valid. Ask for a new link.</p> : null}
       {read !== null && view !== null ? <JoinCard read={read} change={change} label={label} /> : null}
       {read !== null && view !== null ? <KeyChangeCard view={view} read={read} /> : null}
-      {view?.stage === 'done' ? (
+      {finished ? (
         <Link href={`/org/?id=${encodeURIComponent(orgId)}`} className="text-dense font-medium text-forge-700 underline dark:text-forge-400" data-testid="org-join-done">
           Open {label}
         </Link>
@@ -150,7 +179,7 @@ function OrgRow({ record: stored }: { record: OrgRecord }): JSX.Element {
       </Link>
       <span className="text-[12px] text-anvil-500 dark:text-anvil-400">
         {view?.reconnect ? 'Connect again · ' : waiting > 0 ? `${waiting} waiting for your signature · ` : ''}
-        {record.threshold} of {record.members.length}
+        {signersText(record.threshold, record.members.length)}
       </span>
     </li>
   )
@@ -178,7 +207,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
-        {shownRecord.label} · Organization · {shownRecord.threshold} of {shownRecord.members.length}
+        {shownRecord.label} · Organization · {signersText(shownRecord.threshold, shownRecord.members.length)}
       </h1>
 
       {view?.reconnect ? (
@@ -328,7 +357,10 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
   const label = view?.record.label || record.label
   const threshold = current?.config.threshold ?? view?.roster.threshold ?? record.threshold
   const size = current?.config.participants.length ?? view?.roster.members.length ?? record.members.length
-  const active = forge.changes.filter((c) => c.stage !== 'done' && c.stage !== 'stale')
+  const { signer } = useAuth()
+  const records = useOrgRecords()
+  // A done change stays while this member's tab still has its share to keep (Finish).
+  const active = forge.changes.filter((c) => (c.stage !== 'done' && c.stage !== 'stale') || (c.stage === 'done' && changeNeedsMyKey(c, signer?.identityId ?? null, isRecorded(records, orgId, c))))
   const noRepos = repos.data !== null && repos.data.owned.length === 0
   const finished = useFinishedIds(orgId)
   const open = (view?.requests ?? []).filter((r) => (r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid') && !finished.has(r.request.id))
@@ -337,7 +369,7 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
-        {label} · Organization · {threshold} of {size}
+        {label} · Organization · {signersText(threshold, size)}
       </h1>
       {read === null && forge.error === null ? <LoadingBlock label="Reading the organization" /> : null}
       {forge.error !== null && read === null ? <ErrorState message={forge.error} onRetry={forge.reload} /> : null}
@@ -366,7 +398,7 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
       <ReposSection orgId={orgId} canCreate={!noRepos} repos={repos} />
       <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-signers">
         <summary className="cursor-pointer text-prose">
-          Signers ({size}) · {threshold} of {size} sign
+          Signers ({size}){size > 1 ? ` · ${threshold} must sign` : ''}
         </summary>
         <ul className="mt-2 space-y-1 text-dense">
           {(current?.config.participants ?? []).map((p) => (

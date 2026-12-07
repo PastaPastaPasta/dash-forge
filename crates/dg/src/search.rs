@@ -598,7 +598,11 @@ async fn repos(ctx: &Ctx, a: &crate::SearchReposArgs) -> Result<()> {
     let topic = topic.map(|t| t.trim().to_lowercase());
     let owner_id = match &owner {
         Some(o) => {
-            Some(forge_core::resolve::resolve_owner(&client, o.trim_start_matches('@')).await?)
+            let viewer = ctx.identity_id_hint();
+            Some(
+                forge_core::resolve::resolve_repo_owner(&client, o, viewer.as_deref(), None)
+                    .await?,
+            )
         }
         None => None,
     };

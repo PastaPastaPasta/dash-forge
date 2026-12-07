@@ -64,6 +64,15 @@ describe('FiatNote and CostPreview', () => {
     await render(<FiatNote dash={1} />)
     expect(host.textContent).toBe('')
   })
+  it('CostPreview says who pays before the amount and adds a note under a charge, never under a refund', async () => {
+    await render(<CostPreview cost={cost(48_000_000)} label="You pay" note="The organization pays for the change." />)
+    expect(host.textContent).toMatch(/^You pay~/)
+    expect(host.querySelector('[data-testid="cost-note"]')?.textContent).toBe('The organization pays for the change.')
+    await render(<CostPreview cost={cost(-48_000_000)} label="You pay" note="The organization pays for the change." />)
+    expect(host.textContent).toMatch(/^Refund about/)
+    expect(host.querySelector('[data-testid="cost-note"]')).toBeNull()
+  })
+
   it('CostPreview prices its range and absolute refund without changing the DASH figure', async () => {
     await render(<CostPreview cost={cost(75_000_000, 25_000_000)} />)
     expect(host.textContent).toContain('0.00025–0.00075 DASH')

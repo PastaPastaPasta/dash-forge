@@ -22,7 +22,7 @@ use forge_core::user_sync::org::Pointer;
 use forge_core::user_sync::platform::PlatformUserStore;
 use forge_core::user_sync::UserSync;
 
-use super::{line, org_contract, pick, remember, unlock, Member, PhraseArgs};
+use super::{cost, line, org_contract, pick, remember, unlock, Member, PhraseArgs};
 use crate::context::Ctx;
 
 /// How long a command waits for the other members before it pauses.
@@ -36,52 +36,118 @@ enum Source {
     Synced,
     /// Typed (`--phrase-file`, DG_ORG_PHRASE or a prompt).
     Typed,
+    /// New, for the synced slot, which [`keep_fresh`] writes once the member agreed to spend.
+    Fresh(Secret),
 }
 
 /// The member phrase: the synced slot's when there is one, else a typed phrase (kept in the slot
-/// when sync is on and it holds none), else, when `create`, a new one kept in the slot.
+/// when sync is on and it holds none), else, when `create`, a new one for the slot
+/// ([`Source::Fresh`], written by [`keep_fresh`]).
 async fn member_phrase(
     ctx: &Ctx,
-    member: &Member,
     client: &PlatformClient,
     args: &PhraseArgs,
     create: bool,
 ) -> Result<(Seed, MemberKeys, Source)> {
     let typed =
         args.phrase_file.is_some() || std::env::var("DG_ORG_PHRASE").is_ok_and(|v| !v.is_empty());
-    if let crate::sync::SyncState::On { key, contract } = crate::sync::state(ctx) {
-        let store = PlatformUserStore::open(client, &contract, None).await?;
-        if let Some(p) = UserSync::new(&key, &store).org_phrase().await? {
+    let sync = crate::sync::state(ctx);
+    if let crate::sync::SyncState::On { key, contract } = &sync {
+        let store = PlatformUserStore::open(client, contract, None).await?;
+        if let Some(p) = UserSync::new(key, &store).org_phrase().await? {
             let seed = Seed::from_phrase(p.expose(), "")?;
             let keys = MemberKeys::derive(&seed);
             return Ok((seed, keys, Source::Synced));
         }
         if create && !typed {
-            let writer = crate::sync::Writer::new(client, &member.bridge, &member.identity);
-            let p = writer
-                .with_store(&contract, async |store| {
-                    Ok(UserSync::new(&key, store).org_phrase_or_create().await?.0)
-                })
-                .await?;
+            let p = forge_core::user_sync::org::new_phrase()?;
             let seed = Seed::from_phrase(p.expose(), "")?;
             let keys = MemberKeys::derive(&seed);
-            return Ok((seed, keys, Source::Synced));
+            return Ok((seed, keys, Source::Fresh(p)));
         }
     }
     if typed || ctx.stdin_tty && !create {
         let (seed, keys) = unlock(ctx, args)?;
         return Ok((seed, keys, Source::Typed));
     }
-    Err(no_key_home().into())
+    Err(no_key_home(&sync, &ctx.network_label()).into())
 }
 
-/// Sync is off and no phrase was typed: the organization key has nowhere to live.
-pub(super) fn no_key_home() -> UserError {
-    UserError::new(
-        codes::USAGE,
-        "your organization key needs a home before you make or join an organization",
-    )
-    .fix("turn on settings sync first: `dg storage sync add-key` (then every device of yours has the key), or pass --phrase-file with a 24-word phrase you keep safe")
+/// Keep a [`Source::Fresh`] phrase in the synced slot (a write, so only after the member agreed
+/// to spend). Returns the keys of the phrase the slot holds instead, when a concurrent writer kept
+/// another first.
+async fn keep_fresh(
+    ctx: &Ctx,
+    member: &Member,
+    client: &PlatformClient,
+    fresh: &Secret,
+) -> Result<Option<(Seed, MemberKeys)>> {
+    let crate::sync::SyncState::On { key, contract } = crate::sync::state(ctx) else {
+        return Ok(None);
+    };
+    let writer = crate::sync::Writer::new(client, &member.bridge, &member.identity);
+    let kept = writer
+        .with_store(&contract, async |store| {
+            Ok(UserSync::new(&key, store).keep_org_phrase(fresh).await?.0)
+        })
+        .await?;
+    if kept.expose() == fresh.expose() {
+        return Ok(None);
+    }
+    let seed = Seed::from_phrase(kept.expose(), "")?;
+    let keys = MemberKeys::derive(&seed);
+    Ok(Some((seed, keys)))
+}
+
+/// No organization key in synced settings (`sync` says why) and none typed: E201 with the one
+/// step that gives it a place, for that state.
+pub(super) fn no_key_home(sync: &crate::sync::SyncState, network: &str) -> UserError {
+    use crate::sync::SyncState;
+    const SAVED: &str = "already saved your organization key in a file (`dg org key backup` shows it where you have it)? pass it with --phrase-file <file>";
+    let u = match sync {
+        SyncState::Off => UserError::new(
+            codes::USAGE,
+            "settings sync is off: dg keeps your organization key in your synced settings",
+        )
+        .fix(format!(
+            "turn on settings sync, then run this command again: {SYNC_ON}"
+        ))
+        .fix(SAVED),
+        SyncState::Locked => UserError::new(
+            codes::USAGE,
+            "your synced settings are locked: their key is in a passphrase-sealed file",
+        )
+        .fix("set DASH_FORGE_PASSPHRASE, then run this command again")
+        .fix(SAVED),
+        SyncState::On { .. } => UserError::new(
+            codes::USAGE,
+            "your synced settings hold no organization key yet",
+        )
+        .fix("run this command in a terminal: it asks for your organization key")
+        .fix(SAVED),
+        SyncState::Unavailable => UserError::new(
+            codes::USAGE,
+            format!("{network} has no settings sync, so dg can't keep your organization key for you"),
+        )
+        .fix("pass your organization key with --phrase-file <file>: your saved key, or a new 24-word recovery phrase you write down and keep safe"),
+    };
+    u.cause("an organization key signs for you in every organization you're in")
+}
+
+/// The command that turns settings sync on (it asks for the recovery phrase once).
+pub(super) const SYNC_ON: &str = "`dg storage sync add-key`";
+
+/// What `dg org add` asks the member to send `who`: joining keeps the new organization key in
+/// synced settings, so sync comes first ([`no_key_home`]).
+pub(super) fn invite_lines(who: &str, org_id: &str, change: &str) -> [String; 3] {
+    [
+        format!("Send this to {who}:"),
+        format!(
+            "  Turn on settings sync first, if it is off: {}",
+            SYNC_ON.trim_matches('`')
+        ),
+        format!("  Then join: dg org join {org_id} {change}"),
+    ]
 }
 
 /// The synced member phrase's keys, when sync is on, the slot holds one and no phrase was typed.
@@ -206,10 +272,24 @@ pub async fn create(ctx: &Ctx, name: &str, amount: f64, phrase: &PhraseArgs) -> 
         },
     };
     let contract = org_contract(ctx)?;
+    let deposit = match j.lock_txid {
+        Some(_) => None,
+        None => Some(crate::auth::new::deposit_duffs(amount)?),
+    };
+    cost::confirm(
+        ctx,
+        &cost::Quote::create(deposit),
+        &format!("Create {}?", line(label)),
+    )?;
     let client = ctx.connect().await?;
     let member = Member::of(ctx, &client).await?;
     let engine = member.engine(&client)?;
-    let (seed, keys, source) = member_phrase(ctx, &member, &client, phrase, true).await?;
+    let (mut seed, mut keys, source) = member_phrase(ctx, &client, phrase, true).await?;
+    if let Source::Fresh(fresh) = &source {
+        if let Some(kept) = keep_fresh(ctx, &member, &client, fresh).await? {
+            (seed, keys) = kept;
+        }
+    }
     let me = member.identity.id();
     let forge = ctx.target.require_v2()?.clone();
     let actor = Actor {
@@ -440,6 +520,8 @@ struct Session {
     member: Member,
     seed: Seed,
     keys: MemberKeys,
+    /// A new member phrase not kept yet ([`Session::keep_phrase`]).
+    fresh: Option<Secret>,
     record: Option<OrgRecord>,
     org_id: String,
     room: String,
@@ -461,12 +543,17 @@ async fn open(ctx: &Ctx, which: &str, phrase: &PhraseArgs, create_phrase: bool) 
         }
         None => return Err(super::not_connected(which)),
     };
-    let (seed, keys, _) = member_phrase(ctx, &member, &client, phrase, create_phrase).await?;
+    let (seed, keys, source) = member_phrase(ctx, &client, phrase, create_phrase).await?;
+    let fresh = match source {
+        Source::Fresh(p) => Some(p),
+        Source::Synced | Source::Typed => None,
+    };
     Ok(Session {
         client,
         member,
         seed,
         keys,
+        fresh,
         record,
         org_id,
         room,
@@ -476,6 +563,17 @@ async fn open(ctx: &Ctx, which: &str, phrase: &PhraseArgs, create_phrase: bool) 
 }
 
 impl Session {
+    /// Keep a new member phrase in the synced slot, once the member agreed to spend.
+    async fn keep_phrase(&mut self, ctx: &Ctx) -> Result<()> {
+        if let Some(fresh) = self.fresh.take() {
+            if let Some((seed, keys)) = keep_fresh(ctx, &self.member, &self.client, &fresh).await? {
+                self.seed = seed;
+                self.keys = keys;
+            }
+        }
+        Ok(())
+    }
+
     async fn log(&self, ctx: &Ctx) -> Result<OrgLog> {
         let relay = match (&self.record, crate::config::config_dir().ok()) {
             (Some(r), Some(dir)) => super::load_ceremony_in(&dir, r),
@@ -510,6 +608,7 @@ async fn consent(
     s: &Session,
     log: &OrgLog,
     ch: &core_org::grow::Change,
+    quote: &cost::Quote,
 ) -> Result<bool> {
     let me = s.member.identity.id();
     let named = ch.body.members.contains(&me);
@@ -562,8 +661,27 @@ async fn consent(
     } else {
         format!("Approve this change to {t} of {n}?")
     };
+    cost::show(ctx, quote);
     ctx.confirm_or_cancel(&question)?;
     Ok(true)
+}
+
+/// Say what taking part in change `ch` costs, then ask for consent when it is due ([`consent`]),
+/// and on mainnet ask before going on when it was not.
+async fn agree(ctx: &Ctx, s: &Session, log: &OrgLog, ch: &core_org::grow::Change) -> Result<bool> {
+    let quote = cost::Quote::change(ch.body.members.len());
+    let yes = consent(ctx, s, log, ch, &quote).await?;
+    if !yes {
+        cost::confirm(
+            ctx,
+            &quote,
+            &format!(
+                "Go on with the change of {}'s signers?",
+                line(&ch.body.label)
+            ),
+        )?;
+    }
+    Ok(yes)
 }
 
 async fn drive(
@@ -584,24 +702,108 @@ async fn drive(
         name: hello_name(&s.client, &me).await,
         forge: &forge,
     };
-    let start = Instant::now();
-    let mut last = String::new();
-    loop {
-        let status = grow_session::advance(log, &actor, change, consent).await?;
-        let text = step_line(&s.client, &status).await;
-        if text != last {
-            say(ctx, &format!("  {text}"));
-            last = text;
-        }
-        if status.finished()
-            || matches!(status, Status::SignByHand(_) | Status::NeedsConsent)
-            || start.elapsed() > WAIT
-        {
-            return Ok(status);
-        }
-        tokio::time::sleep(POLL).await;
-        log.refresh(&s.client).await?;
+    let mut driver = Driver {
+        ctx,
+        client: &s.client,
+        log,
+        actor: &actor,
+        change,
+        consent,
+        start: Instant::now(),
+        last: String::new(),
+        auth_pub: &s.keys.auth_pub,
+        me: &me,
+    };
+    let (status, by_another) = finish(&mut driver).await?;
+    if by_another {
+        say(
+            ctx,
+            "  done: another member finished this change at the same moment",
+        );
+    } else if let Status::Failed(_) = &status {
+        say(ctx, &format!("  {}", step_line(&s.client, &status).await));
     }
+    Ok(status)
+}
+
+/// What [`finish`] drives: rounds of the change, and a proved re-read after one stopped.
+trait Finish {
+    /// Do what is due round after round until the change is done, stopped, waits on this member,
+    /// or [`WAIT`] passes.
+    async fn rounds(&mut self) -> Result<Status>;
+    /// Read the organization again: whether the change's new key set is on its identity, with
+    /// this member in it when the change names it.
+    async fn landed(&mut self) -> Result<bool>;
+}
+
+struct Driver<'a, 'b> {
+    ctx: &'a Ctx,
+    client: &'a PlatformClient,
+    log: &'a mut OrgLog,
+    actor: &'a Actor<'b>,
+    change: &'a str,
+    consent: bool,
+    start: Instant,
+    last: String,
+    auth_pub: &'a str,
+    me: &'a str,
+}
+
+impl Finish for Driver<'_, '_> {
+    async fn rounds(&mut self) -> Result<Status> {
+        loop {
+            let status =
+                grow_session::advance(self.log, self.actor, self.change, self.consent).await?;
+            if matches!(status, Status::Failed(_)) {
+                return Ok(status);
+            }
+            let text = step_line(self.client, &status).await;
+            if text != self.last {
+                say(self.ctx, &format!("  {text}"));
+                self.last = text;
+            }
+            if status.finished()
+                || matches!(status, Status::SignByHand(_) | Status::NeedsConsent)
+                || self.start.elapsed() > WAIT
+            {
+                return Ok(status);
+            }
+            tokio::time::sleep(POLL).await;
+            self.log.refresh(self.client).await?;
+        }
+    }
+
+    async fn landed(&mut self) -> Result<bool> {
+        self.log.refresh(self.client).await?;
+        let Some(ch) = self.log.state.changes.get(self.change) else {
+            return Ok(false);
+        };
+        let Some(next) = ch
+            .cid
+            .as_ref()
+            .and_then(|cid| self.log.state.ceremonies.get(cid))
+        else {
+            return Ok(false);
+        };
+        let named = ch.body.members.iter().any(|m| m == self.me);
+        Ok(self.log.holds(next) && (!named || next.config.index_of(self.auth_pub).is_some()))
+    }
+}
+
+/// Two members can finish the same key change at once (both sign and broadcast it): the later one
+/// finds the identity's nonce spent and is refused (E613), or its broadcast fails, though the
+/// change landed. On a refusal or error, read the organization again: when the change landed,
+/// do the rounds once more (they finish what is left, as for a change this member landed) and
+/// their outcome stands; otherwise the refusal or error does. `true`: a refusal turned out to be
+/// another member finishing the change.
+async fn finish(f: &mut impl Finish) -> Result<(Status, bool)> {
+    let outcome = f.rounds().await;
+    if !matches!(outcome, Ok(Status::Failed(_)) | Err(_)) || !f.landed().await.unwrap_or(false) {
+        return outcome.map(|s| (s, false));
+    }
+    let again = f.rounds().await?;
+    let by_another = again == Status::Done && matches!(outcome, Ok(Status::Failed(_)));
+    Ok((again, by_another))
 }
 
 async fn step_line(client: &PlatformClient, status: &Status) -> String {
@@ -734,6 +936,15 @@ pub async fn change(
         )));
     }
     let facts = log.identity_facts(&s.client).await?;
+    cost::confirm(
+        ctx,
+        &cost::Quote::change(members.len()),
+        &format!(
+            "Change {}'s signers to {t} of {}?",
+            line(&s.label),
+            members.len()
+        ),
+    )?;
     let engine = s.member.engine(&s.client)?;
     let forge = ctx.target.require_v2()?.clone();
     let me = s.member.identity.id();
@@ -755,10 +966,7 @@ pub async fn change(
     )
     .await?;
     if let Some(who) = add {
-        say(
-            ctx,
-            &format!("Send this to {who}: dg org join {} {change}", s.org_id),
-        );
+        say(ctx, &invite_lines(who, &s.org_id, &change).join("\n"));
     }
     let status = drive(ctx, &s, &mut log, &change, false).await?;
     conclude(ctx, &s, &mut log, &change, &status).await
@@ -790,7 +998,8 @@ pub async fn join(ctx: &Ctx, which: &str, change: Option<&str>, phrase: &PhraseA
     }
     let mut s = s;
     s.label.clone_from(&ch.body.label);
-    let yes = consent(ctx, &s, &log, &ch).await?;
+    let yes = agree(ctx, &s, &log, &ch).await?;
+    s.keep_phrase(ctx).await?;
     let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await
 }
@@ -828,7 +1037,7 @@ pub async fn resume(ctx: &Ctx, which: &str, phrase: &PhraseArgs) -> Result<()> {
     if s.record.is_none() {
         s.label.clone_from(&ch.body.label);
     }
-    let yes = consent(ctx, &s, &log, &ch).await?;
+    let yes = agree(ctx, &s, &log, &ch).await?;
     let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await
 }
@@ -873,7 +1082,7 @@ pub async fn sign_key_change(
     else {
         return Ok(false);
     };
-    let yes = consent(ctx, &s, &log, &ch).await?;
+    let yes = agree(ctx, &s, &log, &ch).await?;
     let status = drive(ctx, &s, &mut log, &ch.body.change, yes).await?;
     conclude(ctx, &s, &mut log, &ch.body.change, &status).await?;
     Ok(true)
@@ -906,4 +1115,140 @@ pub async fn key_backup(ctx: &Ctx, reveal: bool) -> Result<()> {
     println!();
     println!("  {}", phrase.expose());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    /// Rounds that end with the queued outcomes in turn (`Err` as its message), and a re-read
+    /// that answers `landed` (`None`: the read fails). Counts both.
+    struct Fake {
+        outcomes: VecDeque<std::result::Result<Status, &'static str>>,
+        landed: Option<bool>,
+        rounds: usize,
+        reads: usize,
+    }
+
+    impl Fake {
+        fn new(
+            outcomes: impl IntoIterator<Item = std::result::Result<Status, &'static str>>,
+            landed: Option<bool>,
+        ) -> Self {
+            Self {
+                outcomes: outcomes.into_iter().collect(),
+                landed,
+                rounds: 0,
+                reads: 0,
+            }
+        }
+    }
+
+    impl Finish for Fake {
+        async fn rounds(&mut self) -> Result<Status> {
+            tokio::task::yield_now().await;
+            self.rounds += 1;
+            let next = self.outcomes.pop_front().expect("no more rounds queued");
+            next.map_err(|e| anyhow::anyhow!(e))
+        }
+
+        async fn landed(&mut self) -> Result<bool> {
+            tokio::task::yield_now().await;
+            self.reads += 1;
+            self.landed.ok_or_else(|| anyhow::anyhow!("no quorum"))
+        }
+    }
+
+    fn spent_nonce() -> Status {
+        Status::Failed("Forge won't sign this: its nonce is not the identity's next.".into())
+    }
+
+    #[tokio::test]
+    async fn a_join_another_member_finished_first_is_done() {
+        let mut fake = Fake::new([Ok(spent_nonce()), Ok(Status::Done)], Some(true));
+        let (status, by_another) = finish(&mut fake).await.unwrap();
+        assert_eq!(status, Status::Done);
+        assert!(by_another);
+        assert_eq!((fake.rounds, fake.reads), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn a_spent_nonce_without_membership_keeps_the_refusal() {
+        let mut fake = Fake::new([Ok(spent_nonce())], Some(false));
+        let (status, by_another) = finish(&mut fake).await.unwrap();
+        assert_eq!(status, spent_nonce());
+        assert!(!by_another);
+        assert_eq!((fake.rounds, fake.reads), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn a_re_read_that_fails_keeps_the_refusal() {
+        let mut fake = Fake::new([Ok(spent_nonce())], None);
+        let (status, by_another) = finish(&mut fake).await.unwrap();
+        assert_eq!(status, spent_nonce());
+        assert!(!by_another);
+    }
+
+    #[tokio::test]
+    async fn a_landed_change_still_finishes_its_later_parts() {
+        let signing = Status::Signing {
+            have: 2,
+            need: 2,
+            request: "r".into(),
+        };
+        let mut fake = Fake::new([Ok(spent_nonce()), Ok(signing.clone())], Some(true));
+        let (status, by_another) = finish(&mut fake).await.unwrap();
+        assert_eq!(status, signing);
+        assert!(!by_another);
+    }
+
+    #[tokio::test]
+    async fn an_error_after_the_change_landed_still_surfaces() {
+        let mut fake = Fake::new(
+            [
+                Err("broadcast failed"),
+                Err("another write used the nonce of its profile part"),
+            ],
+            Some(true),
+        );
+        let e = finish(&mut fake).await.unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "another write used the nonce of its profile part"
+        );
+        assert_eq!(fake.rounds, 2);
+    }
+
+    #[tokio::test]
+    async fn an_error_whose_change_landed_finishes_without_crediting_another() {
+        let mut fake = Fake::new([Err("broadcast failed"), Ok(Status::Done)], Some(true));
+        let (status, by_another) = finish(&mut fake).await.unwrap();
+        assert_eq!(status, Status::Done);
+        assert!(!by_another);
+    }
+
+    #[tokio::test]
+    async fn an_error_whose_change_did_not_land_stands() {
+        let mut fake = Fake::new([Err("broadcast failed")], Some(false));
+        let e = finish(&mut fake).await.unwrap_err();
+        assert_eq!(e.to_string(), "broadcast failed");
+        assert_eq!(fake.rounds, 1);
+    }
+
+    #[tokio::test]
+    async fn other_outcomes_are_not_re_read() {
+        for status in [
+            Status::Done,
+            Status::NeedsConsent,
+            Status::SignByHand("r".into()),
+            Status::Joining(vec!["m".into()]),
+        ] {
+            let mut fake = Fake::new([Ok(status.clone())], Some(true));
+            let (got, by_another) = finish(&mut fake).await.unwrap();
+            assert_eq!(got, status);
+            assert!(!by_another);
+            assert_eq!((fake.rounds, fake.reads), (1, 0));
+        }
+    }
 }

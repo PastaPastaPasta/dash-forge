@@ -76,7 +76,8 @@ export function LoginModal(): JSX.Element {
   const requested = useUiStore((s) => s.loginView)
   const intent = useUiStore((s) => s.loginIntent)
   const close = useUiStore((s) => s.closeLogin)
-  const { vaults, vaultsLoaded, vaultsError, reloadVaults, limitedKeys, origin } = useAuth()
+  const { vaults, vaultsLoaded, vaultsError, reloadVaults, limitedKeys, origin, identity, unlockScope } = useAuth()
+  const lockBeforeReplace = useUiStore((s) => s.lockBeforeReplace)
   const [view, setView] = useState<View | null>(null)
   const [unlockFor, setUnlockFor] = useState<string | null>(null)
   // The locked key a dg handoff replaces (Unlock → "Replace this key with dg").
@@ -160,6 +161,9 @@ export function LoginModal(): JSX.Element {
           onDone={close}
           onOther={() => setView('choose')}
           onRenew={(v) => {
+            // This tab holds only the signing key of the key being replaced: the replacement must not
+            // ask for the very unlock that is lost (the tab is locked only when it is submitted).
+            if (v !== undefined && v.identityId === identity && unlockScope === 'signing') lockBeforeReplace()
             // A key that came from dg is replaced with dg: the recovery phrase is not asked for.
             setDgReplace(v?.fromDg === true ? { identityId: v.identityId, keyId: v.keyId } : null)
             setView(v?.fromDg === true ? 'dg' : 'import')
@@ -896,8 +900,9 @@ function RenewView({ onDone, onStored }: { onDone: () => void; onStored: (identi
 }
 
 function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; onStored: (identityId: string) => void; renew?: boolean }): JSX.Element {
-  const { importIdentity, isLoading, step, vaults, identity, controller, unlockScope, storage, keyId } = useAuth()
+  const { importIdentity, isLoading, step, vaults, identity, controller, unlockScope, storage, keyId, logout } = useAuth()
   const wantsPrivate = useUiStore((s) => s.loginIntent?.privateRepo === true)
+  const lockFirst = useUiStore((s) => s.loginLockFirst)
   const [mode, setMode] = useState<'file' | 'mnemonic'>('file')
   // The identity file holds every private key: a ref (not React state), dropped on unmount
   // and after use; state only records that one was chosen.
@@ -997,7 +1002,7 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
   }
 
   const ready = protection !== null && !isLoading && !otherFile && (mode === 'file' ? fileChosen : mnemonic.trim() !== '')
-  const submit = async (): Promise<void> => {
+  const submit = async (locked = false): Promise<void> => {
     if (!protection || isLoading || otherFile) return
     setError(null)
     try {
@@ -1024,6 +1029,11 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
       // A reloaded tab holds the signing key only: a renewal must carry over (or disable) every
       // key and setting this vault holds, so unlock it here first, then carry on.
       if (e instanceof UnlockNeededError) {
+        // Opened from "Lost the passkey?": the unlock it asks for is the one that is lost.
+        if (lockFirst && !locked) {
+          logout()
+          return submit(true)
+        }
         setUnlockFirst(true)
         return
       }
@@ -1031,6 +1041,13 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
     }
   }
   const [unlockFirst, setUnlockFirst] = useState(false)
+  // Below the button, often past a phone's fold: brought into view, or the click seems to do nothing.
+  const unlockFirstRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!unlockFirst) return
+    unlockFirstRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    unlockFirstRef.current?.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true })
+  }, [unlockFirst])
   submitRef.current = () => {
     if (ready) void submit()
   }
@@ -1173,20 +1190,36 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
       <div ref={errorRef} hidden={error === null}>
         <ErrorBox error={error} className="mt-0" />
       </div>
-      <Button variant="primary" className="w-full" onClick={submit} loading={isLoading} disabled={!ready}>
+      <Button variant="primary" className="w-full" onClick={() => void submit()} loading={isLoading} disabled={!ready}>
         {isLoading && step ? `${step}…` : renew ? <>Renew this browser&apos;s key</> : alreadyStored ? <>Replace this browser&apos;s key</> : <>Create this browser&apos;s key</>}
       </Button>
       {problem && (fileChosen || mnemonic !== '') ? <p className="text-[12px] text-anvil-500 dark:text-anvil-400">{problem}</p> : null}
       {unlockFirst ? (
-        <UnlockMore
-          forgot={false}
-          title="Unlock this tab to renew its key"
-          testId="renew-unlock"
-          then={() => {
-            setUnlockFirst(false)
-            void submit()
-          }}
-        />
+        <div ref={unlockFirstRef} className="space-y-2">
+          <UnlockMore
+            forgot={false}
+            title="Unlock this tab to renew its key"
+            testId="renew-unlock"
+            then={() => {
+              setUnlockFirst(false)
+              void submit()
+            }}
+          />
+          <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="renew-unlock-lost">
+            Can&apos;t unlock it?{' '}
+            <button
+              type="button"
+              onClick={() => {
+                logout()
+                setUnlockFirst(false)
+              }}
+              className="hit-area text-forge-700 underline dark:text-forge-400"
+            >
+              Sign out of this tab, then replace the key
+            </button>{' '}
+            Storage settings saved with the old key are not carried over.
+          </p>
+        </div>
       ) : null}
     </div>
   )

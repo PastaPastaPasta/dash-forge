@@ -42,12 +42,12 @@ import { GitMerge, Loader2 } from 'lucide-react'
 import { readConfigHistory, readTargetLog, refNameHash, resolveRefByHash, type PullView, type RepoRef } from '@/lib/repo'
 import { matchesProtected } from '@/lib/rules'
 import { prMergeBase } from '@/lib/rules/v2'
-import { EXISTING, bytesToBase64, previewCreate, sumPreviews } from '@/lib/sdk'
+import { EXISTING, bytesToBase64, previewCreate, showing, sumPreviews } from '@/lib/sdk'
 import { mergeReaders, missingFromClosure } from '@/lib/merge/verify'
 import { MEMBERS_MESSAGE_WARNING, mergeMessage, mergeSourceLabel, squashDraft, type MergeCheck, type MergeInput, type SquashAuthors } from '@/lib/merge/engine'
 import { checkMergeInWorker, runMergeInWorker } from '@/lib/merge/client'
 import { MergeStepError, mergeSteps, retryLabel, runFor, runMergeSteps, type MergeRun, type MergeStepId } from '@/lib/merge/runner'
-import { bypassValue, mergeButton, mergeGate, mergeRefProblem } from '@/lib/view/pull-actions'
+import { bypassValue, mergeButton, mergeGate, mergePacksNothing, mergeRefProblem, mergedTitle } from '@/lib/view/pull-actions'
 import { recordPolicyBypass } from '@/lib/repo'
 import { publishMergeIndex } from '@/lib/merge/locator'
 import { StorageRow, useMergeUpload } from '@/components/repo/merge-upload'
@@ -74,7 +74,7 @@ import { Oid } from '@/components/ui/oid'
 import { Textarea } from '@/components/ui/input'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { spendAction } from '@/lib/spend-toast'
+import { spendAction, type TagSigner } from '@/lib/spend-toast'
 
 /**
  * A members-only PR from a members-only branch into a public base: the merge box publishes it
@@ -111,7 +111,8 @@ async function publishScan(reader: ObjectReader, sides: DiffSides, publish: Publ
 }
 
 /** "Delete the branch after merging": runnable, or shown disabled with why. */
-export type DeleteBranchOption = { readonly label: string; readonly run: () => Promise<void> } | { readonly label: string; readonly disabled: string }
+/** `run(tag)`: the delete's write joins the merge's action ({@link TagSigner}). */
+export type DeleteBranchOption = { readonly label: string; readonly run: (tag?: TagSigner) => Promise<void> } | { readonly label: string; readonly disabled: string }
 
 /** A fast-forward's pack estimate grown by the merge commit a --no-ff adds (about 1 KiB; the estimate's slack covers a longer title). */
 function withMergeCommit(e: PackEstimate | null): PackEstimate | null {
@@ -131,7 +132,8 @@ type Method = 'merge' | 'no-ff' | 'squash' | 'rebase'
  */
 export interface CloseIssuesOption {
   readonly issues: readonly { readonly number: number; readonly title: string }[]
-  readonly close: (number: number) => Promise<void>
+  /** `tag`: the close's write joins the merge's action. */
+  readonly close: (number: number, tag?: TagSigner) => Promise<void>
   /** Linked issues past the most a merge offers (`LINKED_ISSUES_MAX`): said, not silently dropped. */
   readonly omitted?: number
 }
@@ -454,18 +456,22 @@ export function MergePanel({
   // deletion's ref update when it is ticked).
   const deletable = deleteBranch !== null && 'run' in deleteBranch ? deleteBranch : null
   const deleting = deletable !== null && alsoDelete
-  const cost = sumPreviews([
-    // The repo has packs and the base branch has updates: neither builds a subtree (QW3-037).
-    previewCreate('packManifest', {}, EXISTING),
+  // The rebase's own verdict, once its check is in (null meanwhile).
+  const rebaseCheck = method === 'rebase' && sized?.method === 'rebase' ? (sized.check ?? null) : null
+  const packsNothing = mergePacksNothing({ sameRepo, check, method, rebaseCheck })
+  const writes = [
     // A base only lately protected may hold no protectedRefUpdate yet: its subtrees stay unknown.
     baseProtected ? previewCreate('protectedRefUpdate') : previewCreate('refUpdate', {}, EXISTING),
     previewCreate('event'),
     ...(deleting ? [previewCreate('refUpdate', {}, EXISTING)] : []),
     ...closing.map(() => previewCreate('transition')),
     ...(gate.bypassing || bypassed !== null ? [previewCreate('event', { value: bypassValue(bypassed ?? unmetRules) })] : []),
-  ])
-  // The rebase's own verdict, once its check is in (null meanwhile).
-  const rebaseCheck = method === 'rebase' && sized?.method === 'rebase' ? (sized.check ?? null) : null
+  ]
+  // The repo has packs and the base branch has updates: neither builds a subtree (QW3-037). The
+  // manifest stays in the bound the guard checks; a merge that packs nothing writes none, so its
+  // shown charge leaves it out.
+  const bound = sumPreviews([previewCreate('packManifest', {}, EXISTING), ...writes])
+  const cost = packsNothing ? showing(bound, sumPreviews(writes)) : bound
   // Why a rebase cannot run here: still checking, or where and why it stops (null: it can).
   const rebaseProblem =
     method !== 'rebase'
@@ -523,9 +529,12 @@ export function MergePanel({
     const digest = (text: string): string => bytesToHex(sha256(new TextEncoder().encode(text))).slice(0, 16)
     const intent = `merge:${repo.repoId}:${pull.number}:${head}:${baseTipOid}${input.squash ? `:squash:${digest(input.squash.message)}` : input.rebase ? ':rebase' : input.noFastForward ? ':no-ff' : ''}${input.message !== undefined ? `:msg:${digest(input.message)}` : ''}`
     try {
-      // The merge's writes are one action: one toast with their total (QW3-039). The merge panel is
-      // not modal, so its own signer marks them; a branch delete or issue close after it is its own.
-      await spendAction({ running: `Merging #${pull.number}…`, done: `Merged #${pull.number}`, failed: `Merge of #${pull.number} stopped part-way` }, async (tag) => {
+      // The merge's writes, with the branch delete and issue closes after it, are one action: one
+      // toast with their total (QW3-039). The merge panel is not modal, so its own signer marks them.
+      let deletedBranch = false
+      const closedIssues: number[] = []
+      const labels = { running: `Merging #${pull.number}…`, done: () => mergedTitle(pull.number, deletedBranch, closedIssues), failed: `Merge of #${pull.number} stopped part-way` }
+      await spendAction(labels, async (tag) => {
         const auth = tag(signer)
         const done = await runMergeSteps(
           {
@@ -569,7 +578,8 @@ export function MergePanel({
         setPublished(publish !== undefined)
         if (deletable !== null && alsoDelete) {
           try {
-            await deletable.run()
+            await deletable.run(tag)
+            deletedBranch = true
             setDeleted({ label: deletable.label, error: null })
             onBranchDeleted?.()
           } catch (e) {
@@ -585,7 +595,8 @@ export function MergePanel({
           const outcome: { number: number; error: string | null }[] = []
           for (const n of closing) {
             try {
-              await closeIssues.close(n)
+              await closeIssues.close(n, tag)
+              closedIssues.push(n)
               outcome.push({ number: n, error: null })
             } catch (e) {
               outcome.push({ number: n, error: e instanceof Error ? e.message : String(e) })
@@ -894,9 +905,9 @@ export function MergePanel({
         <div className="mt-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-400">
             <CostPreview cost={cost} />
-            <span>plus the pack&apos;s storage (below)</span>
+            {packsNothing ? <span data-testid="merge-no-storage">nothing new to store: this repo already holds these commits</span> : <span>plus the pack&apos;s storage (below)</span>}
           </div>
-          <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} />
+          {packsNothing ? null : <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} />}
         </div>
       ) : null}
 

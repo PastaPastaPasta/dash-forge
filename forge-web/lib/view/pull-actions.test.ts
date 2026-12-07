@@ -22,7 +22,9 @@ import {
   mergeBoxSlot,
   mergeButton,
   mergeGate,
+  mergePacksNothing,
   mergeRefProblem,
+  mergedTitle,
   nobodyElseReviews,
   policyOf,
   prLinkedIssues,
@@ -634,5 +636,34 @@ describe('nobodyElseReviews: a PR whose approvals card has nothing for anyone to
     expect(nobodyElseReviews({ ...solo, reviews: 1 })).toBe(false)
     expect(nobodyElseReviews({ ...solo, policy: { requiredApprovals: 1 } })).toBe(false)
     expect(nobodyElseReviews({ ...solo, policy: 'unknown' })).toBe(false)
+  })
+})
+
+describe('mergePacksNothing: when a browser merge stores no pack (live QA wave 6)', () => {
+  it.each([
+    [true, 'fast-forward', 'merge', null, true],
+    [true, 'fast-forward', 'rebase', 'fast-forward', true],
+    [true, 'fast-forward', 'rebase', null, false],
+    [true, 'fast-forward', 'rebase', 'merge', false],
+    [true, 'fast-forward', 'no-ff', null, false],
+    [true, 'fast-forward', 'squash', null, false],
+    [true, 'merge', 'merge', null, false],
+    [true, null, 'merge', null, false],
+    [false, 'fast-forward', 'merge', null, false],
+  ] as const)('same repo %s, check %s, method %s, rebase check %s: %s', (sameRepo, check, method, rebaseCheck, nothing) => {
+    expect(mergePacksNothing({ sameRepo, check, method, rebaseCheck })).toBe(nothing)
+  })
+})
+
+describe('mergedTitle: the merge\'s one toast says everything it did', () => {
+  it.each([
+    [false, [], 'Merged #2'],
+    [true, [], 'Merged #2 and deleted the branch'],
+    [false, [5], 'Merged #2 and closed #5'],
+    [true, [5], 'Merged #2, deleted the branch and closed #5'],
+    [true, [5, 7], 'Merged #2, deleted the branch and closed #5 and #7'],
+    [false, [5, 7, 9], 'Merged #2 and closed #5, #7 and #9'],
+  ] as const)('deleted %s, closed %j: %s', (deleted, closed, title) => {
+    expect(mergedTitle(2, deleted, closed)).toBe(title)
   })
 })

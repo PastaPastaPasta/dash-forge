@@ -40,7 +40,7 @@ describe('VisibilityRow', () => {
   const row = (): HTMLElement => el.querySelector('[data-testid="settings-visibility"]') as HTMLElement
   const expectPublicAudience = (): void => {
     expect(row().textContent).toContain('Public items are readable by everyone.')
-    expect(row().textContent).toContain('Members-only items, letters and members-only branches keep their audience.')
+    expect(row().textContent).toContain('Members-only items, items sent to specific people and members-only branches keep their audience.')
     expect(row().textContent).toContain("A public repo can't become private again.")
     expect(row().textContent).not.toContain('Anyone can read its code, issues and pull requests.')
     expect(row().querySelector('input, select, button')).toBeNull()

@@ -63,7 +63,7 @@ import { forgetLastIdentity, readLastIdentity, rememberLastIdentity } from './la
 import { checkWalletKey, coversGroup, hasNoLimits, isSigningContract, keyScope, scopeCovers, type KeyScope, type WalletKey } from './wallet-key'
 import { PRIVATE_REPOS_FLOW, adoptEncryptionKey, encryptionMaterialFromFile, importEncryptionKey, wipeMaterial, type EncryptionMaterial } from './encryption-key'
 import { openHandoffReply, parseHandoffPayload, type HandoffRequest } from './key-handoff'
-import { acknowledgeKeys, checkKeys, clearCliKeyExpected, forgetKeySnapshot, isForgeSignInKey, markExpected, type WatchedKey } from './key-watch'
+import { acknowledgeKeys, checkKeys, clearCliKeyExpected, forgetKeySnapshot, isForgeSignInKey, isForgeSyncKey, markExpected, type WatchedKey } from './key-watch'
 import { DISABLEABLE, chunkKeyIds, keyRole, keyRows, otherKeysToDisable, type KeyRow } from './devices'
 import { hexToBytes } from '@noble/hashes/utils.js'
 import {
@@ -84,6 +84,7 @@ import { clearPending, dropMarker, forgetPasskeyRecords, markerFor, ownMarkerFor
 import { vaultEntryDeployed } from './passkey-vault/deployed'
 import { PASSKEYS_NOT_DEPLOYED, passkeyVaultProblem, passkeyVaultRpId } from './passkey-vault/policy'
 import { credentialBytes, credentialName, forgeVaultPort } from './passkey-vault/port'
+import { deferOfferThisLoad } from './passkey-vault/offer'
 import {
   PlatformPasskeyError,
   forgePasskeyVault,
@@ -174,8 +175,16 @@ import {
 } from './vault'
 
 /** A chain key as the new-key alert reads it. */
-function watched(k: WasmKey): WatchedKey {
-  return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined }
+function watched(k: WasmKey, userContract: string | undefined): WatchedKey {
+  return { keyId: k.keyId, purpose: k.purposeNumber, level: k.securityLevelNumber, disabled: k.disabledAt !== undefined, ...(isForgeSyncKey(k, userContract) ? { sync: true } : {}) }
+}
+
+/**
+ * A key just sealed with a passphrase or passkey: the backup offer would stack on that choice and
+ * read as it having failed (F14), so it waits for a later page load.
+ */
+function deferBackupOffer(network: Network, identityId: string, protection: Protection): void {
+  if (protection.passphrase !== undefined || protection.passkey !== undefined) deferOfferThisLoad(network, identityId)
 }
 
 /**
@@ -522,7 +531,7 @@ export class AuthController {
    * key) and is not recorded; a failed one is recorded only if the balance moved (it landed,
    * or paid a fee).
    */
-  private async charged<T>(identityId: string, kind: KeySpendKind, keyIdOf: (result: T | null) => number | null, update: () => Promise<T>): Promise<T> {
+  private async charged<T>(identityId: string, kind: KeySpendKind, keyIdOf: (result: T | null) => number | null, update: () => Promise<T>, action?: string): Promise<T> {
     // Every paid identity update goes through here: none is sent while the devnet is moving.
     assertWritesAllowed()
     const sdk = await this.getSdk()
@@ -542,19 +551,19 @@ export class AuthController {
         // should not wait on a balance that will not move.
         if (listening) {
           const now = await readBalance()
-          if (now !== null && now !== before) this.emitSpend(identityId, { kind, keyId: keyIdOf(null), balanceBefore: before }, Number(before! - now))
+          if (now !== null && now !== before) this.emitSpend(identityId, { kind, keyId: keyIdOf(null), balanceBefore: before }, Number(before! - now), action)
         }
         throw e
       }
       if (listening && result !== false) {
         const actualCredits = await measureActual(sdk, identityId, before).catch(() => null)
-        this.emitSpend(identityId, { kind, keyId: keyIdOf(result), balanceBefore: before }, actualCredits)
+        this.emitSpend(identityId, { kind, keyId: keyIdOf(result), balanceBefore: before }, actualCredits, action)
       }
       return result
     })
   }
 
-  private emitSpend(identityId: string, { kind, keyId, balanceBefore }: KeyCharge, actualCredits: number | null): void {
+  private emitSpend(identityId: string, { kind, keyId, balanceBefore }: KeyCharge, actualCredits: number | null, action?: string): void {
     this.spendListener?.({
       identityId,
       network: this.network,
@@ -565,6 +574,7 @@ export class AuthController {
       ...(KEY_SPEND_FLOORS[kind] !== undefined ? { estimateMinCredits: KEY_SPEND_FLOORS[kind] } : {}),
       actualCredits,
       balanceBefore,
+      ...(action !== undefined ? { action } : {}),
     })
   }
 
@@ -786,7 +796,8 @@ export class AuthController {
       if (generation !== vaultLockGeneration()) throw new VaultLockedError('this browser locked while signing in — unlock to continue')
       // The identity just read is compared with what this device saw last: no read of its own.
       const own = [match.keyId, ...(secret.extra ?? []).map((e) => e.keyId)]
-      const added = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map(watched), own) : []
+      const user = NETWORKS[this.network].v2?.user
+      const added = storage === 'vault' ? checkKeys(this.network, secret.identityId, identity.publicKeys.map((k) => watched(k, user)), own) : []
       const group = NETWORKS[this.network].v2?.group
       const shapes = new Map(identity.publicKeys.map((k) => [k.keyId, isForgeSignInKey(k, group)]))
       const newKeys = markExpected(this.network, secret.identityId, added, shapes)
@@ -898,6 +909,7 @@ export class AuthController {
   async protectKey(protection: Protection): Promise<AuthSession> {
     const session = this.state.session
     if (session === null) throw new VaultLockedError('sign in first')
+    deferBackupOffer(this.network, session.identityId, protection)
     return this.run(async () => this.open(await protectVault(this.network, session.identityId, protection), 'vault'))
   }
 
@@ -999,6 +1011,7 @@ export class AuthController {
    * moved: the key is safe on this device, and the next unlock finishes the move.
    */
   private async commitKey(secret: VaultSecret, protection: Protection, options: Parameters<typeof storeInVault>[3] = {}): Promise<StoreOutcome> {
+    deferBackupOffer(this.network, secret.identityId, protection)
     try {
       return await storeInVault(this.network, secret, protection, options)
     } catch (e) {
@@ -1037,6 +1050,7 @@ export class AuthController {
    * unlocked for the {@link openStored} that follows; a failed run calls {@link logout}.
    */
   async persistKey(secret: VaultSecret, protection: Protection, options: { readonly staged?: boolean } = {}): Promise<void> {
+    deferBackupOffer(this.network, secret.identityId, protection)
     if (options.staged) await stageInVault(this.network, secret, protection)
     else await storeInVault(this.network, secret, protection)
   }
@@ -1185,10 +1199,11 @@ export class AuthController {
   /**
    * Run a paid identity update made elsewhere (Settings → Keys registering an encryption key)
    * through the ledger: as this identity's only writer, with its cost measured and recorded.
-   * `update` resolves with whether it sent anything.
+   * `update` resolves with whether it sent anything. `action`: the user action it belongs to
+   * (`lib/spend-toast.ts` `spendAction`), whose one toast then carries its charge.
    */
-  chargedUpdate(identityId: string, kind: KeySpendKind, update: () => Promise<boolean>): Promise<boolean> {
-    return this.charged(identityId, kind, () => null, update)
+  chargedUpdate(identityId: string, kind: KeySpendKind, update: () => Promise<boolean>, action?: string): Promise<boolean> {
+    return this.charged(identityId, kind, () => null, update, action)
   }
 
   /** Refuse an identity file made for another network (a testnet key on a devnet build). */
@@ -1392,6 +1407,7 @@ export class AuthController {
     const extra = [...rest.map((k) => toExtraKey(k, forge)), ...kept]
     const secret: VaultSecret = { identityId, keyId: main.keyId, wif: main.wif, ...(extra.length ? { extra } : {}) }
     let stored: StoreOutcome
+    deferBackupOffer(this.network, identityId, protection)
     try {
       stored = await storeInVault(this.network, secret, protection, {
         ...(pending !== null ? { dropStagedKeyId: pending.keyId } : {}),
@@ -2068,18 +2084,29 @@ export class AuthController {
     })
   }
 
-  /** The user saw the keys the new-key alert named (or disabled them): it stops naming them. */
-  acknowledgeNewKeys(): void {
+  /** The user saw the keys the new-key alert named (all, or those in `keyIds`): it stops naming them. */
+  acknowledgeNewKeys(keyIds?: readonly number[]): void {
     const session = this.state.session
     if (session === null || !this.state.newKeys?.length) return
-    acknowledgeKeys(this.network, session.identityId, this.state.newKeys.map((k) => k.keyId))
-    if (this.state.newKeys.some((k) => k.expected === true)) clearCliKeyExpected(this.network)
-    this.setState({ newKeys: [] })
+    const seen = this.state.newKeys.filter((k) => keyIds === undefined || keyIds.includes(k.keyId))
+    if (seen.length === 0) return
+    acknowledgeKeys(this.network, session.identityId, seen.map((k) => k.keyId))
+    if (seen.some((k) => k.expected === true)) clearCliKeyExpected(this.network)
+    this.setState({ newKeys: this.state.newKeys.filter((k) => !seen.includes(k)) })
   }
 
-  /** A key this browser registered itself (a CI runner key, an encryption key): no alert for it. */
+  /**
+   * A key this browser registered itself (a CI runner key, an encryption key), or a sync key only
+   * the owner could have registered (`ownerAdded`, made here from the phrase): no alert for it, and
+   * an alert already naming it stops.
+   */
   noteOwnKey(identityId: string, keyId: number): void {
     acknowledgeKeys(this.network, identityId, [keyId])
+    const newKeys = this.state.newKeys
+    if (this.state.session?.identityId === identityId && newKeys?.some((k) => k.keyId === keyId)) {
+      if (newKeys.some((k) => k.keyId === keyId && k.expected === true)) clearCliKeyExpected(this.network)
+      this.setState({ newKeys: newKeys.filter((k) => k.keyId !== keyId) })
+    }
   }
 
   /**

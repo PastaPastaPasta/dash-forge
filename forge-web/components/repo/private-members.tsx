@@ -58,6 +58,7 @@ import { writeContractKind } from '@/lib/layout'
 import { DOC } from '@/lib/repo'
 import { previewDelete } from '@/lib/sdk'
 import { Author } from '@/components/author'
+import { OwnerAuthor } from '@/components/org/owner-author'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -199,7 +200,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
       <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
         {session.members.map((m) => (
           <div key={`${m.role}:${m.identity}`} className="flex items-center gap-3 border-b border-anvil-100 px-4 py-2.5 last:border-b-0 dark:border-anvil-850">
-            <Author identityId={m.identity} link={false} />
+            {m.identity === repo.ownerId ? <OwnerAuthor ownerId={m.identity} link={false} /> : <Author identityId={m.identity} link={false} />}
             <RoleBadge role={m.role} owner={m.identity === repo.ownerId} />
             {m.identity !== repo.ownerId && isOwner ? (
               <Button

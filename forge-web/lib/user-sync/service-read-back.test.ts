@@ -7,8 +7,9 @@ import { fakePlatform, fakeReplaceKey, lagging, memoryStorage } from './fake-por
 import { parseDoc } from './lww'
 import { openState, sealState } from './crypto'
 import { decodeIdentifier } from '../auth/base58'
-import { turnOnSync } from './move-key'
-import type { UserSyncPort } from './platform'
+import { moveSyncKey, turnOnSync } from './move-key'
+import type { Stored, UserSyncPort } from './platform'
+import type { StateFields } from './crypto'
 import { SyncReadBackError, syncUserSettings, type LocalStorageConfig, type SyncContext } from './service'
 
 const ID = '4hUrroaDe281iaMpW6KL5yR2V6LFsUiY6tFFFnMY5c2t'
@@ -40,20 +41,24 @@ async function turnedOn() {
     return { secret, pub: secp.getPublicKey(secret, true) }
   }
   const held: { keyId: number; E: Uint8Array }[] = []
-  const out = await turnOnSync({
+  const moveCtx = {
     port: p.port(ID),
     networkKey: NETWORK,
     identityId: ID,
     derive,
     replace: fakeReplaceKey(p, ID),
-    store: async (keyId, E) => void held.push({ keyId, E: E.slice() }),
+    store: async (keyId: number, E: Uint8Array) => void held.push({ keyId, E: E.slice() }),
     maintainers: async () => [],
     sleep: async () => {},
-  })
+  }
+  const out = await turnOnSync(moveCtx)
   expect(out.startedSlots).toEqual(expect.arrayContaining(['storage', 'prefs']))
-  const { keyId, E } = held[0]!
   const waits: number[] = []
-  const ctx = (port: UserSyncPort): SyncContext => ({
+  /** Moves sync to a new key with the same phrase; later contexts use it. */
+  const move = async () => moveSyncKey({ ...moveCtx, held: held.at(-1)!.keyId })
+  const ctx = (port: UserSyncPort): SyncContext => {
+    const { keyId, E } = held.at(-1)!
+    return {
     port,
     networkKey: NETWORK,
     network: NETWORK,
@@ -65,7 +70,9 @@ async function turnedOn() {
     localStore: memoryStorage(),
     now: () => 1764100000000,
     sleep: async (ms) => void waits.push(ms),
-  })
+    }
+  }
+  const { keyId, E } = held[0]!
   const state = { E, keyId, identityId: decodeIdentifier(ID), network: NETWORK }
   const storedDoc = async () => parseDoc(await openState(state, p.states.get(`${ID}/storage`)!.fields), 'storage')
   const storedEntries = async () => (await storedDoc()).entries
@@ -74,7 +81,23 @@ async function turnedOn() {
     const doc = await storedDoc()
     await p.port(ID).writeState(await sealState(state, 'storage', { ...doc, entries: { ...doc.entries, [key]: { at: 1764100000500, v } } }), p.states.get(`${ID}/storage`)!)
   }
-  return { p, ctx, waits, storedEntries, otherDevice }
+  return { p, ctx, waits, storedEntries, otherDevice, move }
+}
+
+/** `port`, where the first `reads` reads of each slot in `copies` return that copy (a node a block behind a create or a move). */
+function stale(port: UserSyncPort, copies: ReadonlyMap<string, Stored<StateFields> | null>, reads: number): UserSyncPort {
+  const left = new Map([...copies.keys()].map((slot) => [slot, reads]))
+  return {
+    ...port,
+    async readState(ownerId, slot) {
+      const n = left.get(slot) ?? 0
+      if (n > 0) {
+        left.set(slot, n - 1)
+        return copies.get(slot)!
+      }
+      return port.readState(ownerId, slot)
+    },
+  }
 }
 
 describe('first settings sync right after sync is turned on', () => {
@@ -116,5 +139,34 @@ describe('first settings sync right after sync is turned on', () => {
     const lost: UserSyncPort = { ...p.port(ID), writeState: async () => {} }
     await expect(syncUserSettings(ctx(lost))).rejects.toBeInstanceOf(SyncReadBackError)
     expect(waits).toEqual([1500, 3000, 4500, 1500, 3000, 4500])
+  })
+
+  it('a node that does not show the slots turn-on just created yet is waited for, not answered with a create that fails', async () => {
+    const { p, ctx, waits, storedEntries } = await turnedOn()
+    const writes = p.writes
+    const out = await syncUserSettings(ctx(stale(p.port(ID), new Map([['storage', null], ['prefs', null]]), 2)))
+    expect(p.writes - writes).toBe(1)
+    expect(waits).toEqual([1500])
+    expect(Object.keys(out.synced ?? {}).sort()).toEqual(['default', 'profile:home-kubo'])
+    expect(Object.keys(await storedEntries()).sort()).toEqual(['default', 'profile:home-kubo'])
+  })
+})
+
+describe('first settings sync right after sync moved to a new key', () => {
+  beforeEach(() => vi.stubGlobal('localStorage', memoryStorage()))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('a node that still shows the slots under the key they moved from is waited for, not taken for an unfinished move', async () => {
+    const { p, ctx, waits, move } = await turnedOn()
+    await syncUserSettings(ctx(p.port(ID)))
+    const before = new Map(['storage', 'prefs'].map((slot) => [slot, p.states.get(`${ID}/${slot}`)!]))
+    const moved = await move()
+    expect(moved.keyId).toBeGreaterThan(before.get('storage')!.fields.keyId)
+    waits.length = 0
+    const writes = p.writes
+    const out = await syncUserSettings(ctx(stale(p.port(ID), before, 2)))
+    expect(p.writes - writes).toBe(0)
+    expect(waits).toEqual([1500, 1500])
+    expect(Object.keys(out.synced ?? {}).sort()).toEqual(['default', 'profile:home-kubo'])
   })
 })
