@@ -36,7 +36,7 @@ The header shows how many requests wait for your signature, and the Notification
 
 Owner actions need *N* of *M* signatures. In dg these are:
 
-- `dg repo create <name> --owner <org>`: the repository, the organization's own Maintain access and the first settings, as one request;
+- `dg repo create <name> --owner <org>`: the repository, the organization's own Maintain access and the first settings, as one request. `--storage <profiles>` makes those settings say where the repository's files are read from, as for a repository of your own, and signers see the addresses; without it, Platform;
 - `dg collab add` and `dg collab remove` on a repository the organization owns;
 - `dg ci runner add` and `dg ci runner revoke` on a repository the organization owns;
 - `dg profile set --owner <org> …`: the organization's profile (the same fields and limits as yours);

@@ -405,6 +405,7 @@ pub struct CreateOptions {
     /// Where pushes store packs: comma-separated storage profile names (`platform` is built
     /// in). Default: git config `dash.storage`, else your only profile (a saved Platform profile
     /// counts when you have no other); with neither, the command stops before spending (E508).
+    /// With `--owner`, only this flag counts (default: Platform).
     #[arg(long, value_name = "PROFILES")]
     pub storage: Option<String>,
     /// Confirmations a push needs (default: every listed profile).
