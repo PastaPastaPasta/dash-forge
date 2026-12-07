@@ -120,6 +120,7 @@ export function TopUpSheet(): JSX.Element | null {
   const [topUpKey, setTopUpKey] = useState(false)
   // What a top-up from this sheet answered, for the sheet it landed in.
   const [toppedUp, setToppedUp] = useState<{ reason: TopUpReason; balance: bigint | null } | null>(null)
+  const [leaving, setLeaving] = useState(false)
   if (identity === null) return null
   if (topUpKey) return <KeyTopUpDialog onClose={() => setTopUpKey(false)} />
   if (reason === null) return null
@@ -141,8 +142,22 @@ export function TopUpSheet(): JSX.Element | null {
   // Covered now (or nothing says what the write needs): back to the write, which checks again.
   // Topped up ahead of any write: done.
   const next = reason.proactive ? (landed !== null ? 'Done' : null) : now.after !== null ? 'Continue' : null
+  // The write checks the session's balance again: read it first when it is behind the top-up.
+  const goOn = async (): Promise<void> => {
+    if (landed?.balance != null && (balance === null || BigInt(balance) < landed.balance)) {
+      setLeaving(true)
+      try {
+        await refreshBalance()
+      } catch {
+        // The write's own check still guards it.
+      } finally {
+        setLeaving(false)
+      }
+    }
+    close()
+  }
   const nextButton = next === null ? null : (
-    <Button variant="primary" className="w-full" onClick={close} data-testid="top-up-next">
+    <Button variant="primary" className="w-full" onClick={() => void goOn()} disabled={leaving} data-testid="top-up-next">
       {next}
     </Button>
   )

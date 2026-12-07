@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useUiStore } from '@/hooks/use-ui-store'
 
-const auth = vi.hoisted(() => ({ balance: '982300000', remaining: 4_000_000_000n as bigint }))
+const auth = vi.hoisted(() => ({ balance: '982300000', remaining: 4_000_000_000n as bigint, refreshBalance: vi.fn(async () => undefined) }))
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD',
@@ -22,7 +22,7 @@ vi.mock('@/contexts/auth-context', () => ({
     balance: auth.balance,
     keyLimits: { remaining: auth.remaining, total: 5_000_000_000n, expiresAt: null },
     funds: { level: 'low', reason: 'balance', spendable: BigInt(auth.balance) },
-    refreshBalance: async () => undefined,
+    refreshBalance: auth.refreshBalance,
   }),
 }))
 // The flow is covered in lib/auth/identity-top-up.test.ts; here it only reports the balance a top-up answered.
@@ -52,6 +52,7 @@ beforeEach(() => {
   landed.balance = 0n
   auth.balance = '982300000'
   auth.remaining = 4_000_000_000n
+  auth.refreshBalance.mockClear()
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -71,7 +72,7 @@ describe('the top-up sheet after a top-up', () => {
     expect(q('top-up-coverage')).not.toBeNull()
   })
 
-  it('a top-up that covers the write: no shortfall or old balance, and Continue closes the sheet', () => {
+  it('a top-up that covers the write: no shortfall or old balance, and Continue reads the balance then closes the sheet', async () => {
     act(() => useUiStore.getState().openTopUp(SHORT))
     // The session's read is still behind the top-up: the top-up's own answer stands.
     landed.balance = 2_173_000_000n
@@ -81,7 +82,9 @@ describe('the top-up sheet after a top-up', () => {
     expect(q('top-up-coverage')).toBeNull()
     expect(text()).not.toContain('Other ways to add credits')
     expect(q('top-up-next')!.textContent).toBe('Continue')
-    act(() => q('top-up-next')!.click())
+    // The write checks the session's balance again, so Continue reads it first.
+    await act(async () => q('top-up-next')!.click())
+    expect(auth.refreshBalance).toHaveBeenCalledTimes(1)
     expect(useUiStore.getState().topUp).toBeNull()
   })
 
