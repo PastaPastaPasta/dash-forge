@@ -208,6 +208,9 @@ pub struct GlProject {
     /// The namespace (user or group) that owns the project.
     #[serde(default)]
     pub namespace: Option<GlNamespace>,
+    /// Project visibility (`public`, `internal`, `private`).
+    #[serde(default)]
+    pub visibility: Option<String>,
 }
 
 /// A project's detected licence.
@@ -230,6 +233,13 @@ pub struct GlNamespace {
 }
 
 impl GlProject {
+    /// Whether the project is private or internal (anything other than `public`).
+    pub fn is_private(&self) -> bool {
+        self.visibility
+            .as_deref()
+            .is_some_and(|v| !v.eq_ignore_ascii_case("public"))
+    }
+
     /// The licence GitLab reports, as a run shows it.
     pub fn licence(&self) -> crate::source::License {
         use crate::source::{License, Reported};

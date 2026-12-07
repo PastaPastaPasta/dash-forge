@@ -157,24 +157,52 @@ describe('GithubStep: the command line and URL prefill', () => {
   })
 })
 
-describe('GithubStep: informational hints', () => {
-  it('links private sources to the private import guide', async () => {
+describe('GithubStep: informational hints and private sources', () => {
+  it('offers to switch to private mode when GitHub hides a repository', async () => {
     const { GithubCheckError } = await import('@/lib/mirror/wizard')
-    answers.next = new GithubCheckError('not-found', 'not found, or it is private. The wizard mirrors public repositories only.')
-    await act(async () => root.render(<GithubStep initial={null} way="cli" prefill="alice/private" onDone={() => undefined} />))
-    expect(host.textContent).toContain("This page can't check private GitHub repositories.")
-    expect(host.querySelector('a[href$="#into-a-private-repository"]')).not.toBeNull()
-    expect(host.textContent).not.toContain('The wizard mirrors public repositories')
-    // A 404 can also be a typo: the person is told to check the name.
+    answers.next = new GithubCheckError('not-found', 'not found publicly')
+    const done = vi.fn()
+    await act(async () => root.render(<GithubStep initial={null} way="cli" prefill="alice/private" onDone={done} />))
+    expect(host.textContent).toContain('GitHub hides private repositories from anonymous browser checks.')
     expect(host.textContent).toContain('Check its owner and name.')
+    const btn = host.querySelector<HTMLButtonElement>('[data-testid="mirror-github-as-private"]')!
+    expect(btn).not.toBeNull()
+    await act(async () => btn.click())
+    expect(host.querySelector('[data-testid="mirror-github-private"]')).not.toBeNull()
+    const cont = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Continue')!
+    await act(async () => cont.click())
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ owner: 'alice', name: 'private', private: true, defaultBranch: 'main' }))
   })
 
   it('does not suggest a typo when GitHub says the repository is private', async () => {
     const { GithubCheckError } = await import('@/lib/mirror/wizard')
-    answers.next = new GithubCheckError('private', 'is not public. The wizard mirrors public repositories only.')
+    answers.next = new GithubCheckError('private', 'is not public')
     await act(async () => root.render(<GithubStep initial={null} way="cli" prefill="alice/private" onDone={() => undefined} />))
-    expect(host.textContent).toContain("This page can't check private GitHub repositories.")
+    expect(host.querySelector('[data-testid="mirror-github-as-private"]')).not.toBeNull()
     expect(host.textContent).not.toContain('Check its owner and name.')
+  })
+
+  it('lets a user enter a private GitHub repository without calling GitHub anonymously', async () => {
+    const done = vi.fn()
+    await act(async () => root.render(<GithubStep initial={null} way="action" onDone={done} />))
+    const radios = host.querySelectorAll<HTMLInputElement>('input[name="mirror-github-vis"]')
+    await act(async () => radios[1]!.click())
+    const input = host.querySelector<HTMLInputElement>('#mirror-github')!
+    const branch = host.querySelector<HTMLInputElement>('#mirror-github-branch')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'acme/secret-app')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(branch, 'develop')
+      branch.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(answers.checks).toBe(0)
+    const submit = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Mirror acme/secret-app (private)'))!
+    expect(submit.disabled).toBe(true)
+    const box = host.querySelector<HTMLInputElement>('[data-testid="mirror-rights"] input[type="checkbox"]')!
+    await act(async () => box.click())
+    expect(submit.disabled).toBe(false)
+    await act(async () => submit.click())
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ owner: 'acme', name: 'secret-app', private: true, defaultBranch: 'develop' }))
   })
 
   it.each([[1, false], [1, true], [2, false], [2, true]] as const)('shows %s mirror claims without blocking, partial=%s', async (count, more) => {

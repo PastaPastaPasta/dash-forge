@@ -367,6 +367,83 @@ impl EpochResolution {
         all.sort_by_key(Alert::sort_key);
         self.alerts = all;
     }
+
+    /// Add one externally supplied epoch key (e.g. `DASH_FORGE_REPO_KEY`, scoped to this single
+    /// repository for CI runners that must not hold an identity `ENCRYPTION` key).
+    ///
+    /// Verified against the proved on-chain anchor's commitment (`COMMIT_e`): a missing anchor or
+    /// mismatched commitment is refused. When verified, the key is added, its `prevEpochKey` chain
+    /// is walked backwards, and `write_epoch` is recomputed under the exact same rules as a wrapped
+    /// key (never writing under a superseded, burned, or non-member-held epoch).
+    pub fn apply_supplied(
+        &mut self,
+        repo_id: &[u8; 32],
+        configs: &[ConfigRow],
+        epoch: u32,
+        key: EpochKey,
+    ) -> Result<(), SuppliedKeyError> {
+        let Some(anchor) = self.anchors.get(&epoch) else {
+            return Err(SuppliedKeyError::UnknownEpoch {
+                epoch,
+                current: self.current_epoch,
+            });
+        };
+        let commits = anchor
+            .commit
+            .is_some_and(|c| EpochKeys::derive(repo_id, epoch, &key).commits_to(&c));
+        if !commits {
+            return Err(SuppliedKeyError::CommitMismatch { epoch });
+        }
+        let first: BTreeMap<u32, &ConfigRow> = self
+            .anchors
+            .iter()
+            .filter_map(|(&e, a)| Some((e, configs.iter().find(|c| c.id == a.id)?)))
+            .collect();
+        let anchors = &self.anchors;
+        let commits_to = |e: u32, k: &EpochKey| {
+            anchors
+                .get(&e)
+                .and_then(|a| a.commit)
+                .is_some_and(|c| EpochKeys::derive(repo_id, e, k).commits_to(&c))
+        };
+        let mut all: BTreeSet<Alert> = self.alerts.drain(..).collect();
+        let mut keys = std::mem::take(&mut self.keys);
+        if first.contains_key(&epoch) {
+            keys.entry(epoch).or_insert(key);
+            walk_chain(repo_id, epoch, &first, &commits_to, &mut keys, &mut all);
+        }
+        self.burned = burned_epochs(repo_id, &first, &keys);
+        let leaked = self
+            .repair
+            .as_ref()
+            .is_some_and(|r| !r.non_members.is_empty());
+        self.write_epoch = self
+            .current_epoch
+            .filter(|n| keys.contains_key(n) && !self.burned.contains(n) && !leaked);
+        self.keys = keys;
+        let mut all: Vec<Alert> = all.into_iter().collect();
+        all.sort_by_key(Alert::sort_key);
+        self.alerts = all;
+        Ok(())
+    }
+}
+
+/// Why an externally supplied repo epoch key (`DASH_FORGE_REPO_KEY`) was refused by
+/// [`EpochResolution::apply_supplied`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuppliedKeyError {
+    /// The epoch named by the key has no proved anchor on chain.
+    UnknownEpoch {
+        /// Epoch in the supplied key.
+        epoch: u32,
+        /// Current epoch on chain, if any.
+        current: Option<u32>,
+    },
+    /// The key does not match the on-chain anchor's `COMMIT_e`.
+    CommitMismatch {
+        /// Epoch whose commitment failed.
+        epoch: u32,
+    },
 }
 
 /// anchor(e) for every epoch (§5.3): the first config for `e` by `($createdAtBlockHeight, $id)`

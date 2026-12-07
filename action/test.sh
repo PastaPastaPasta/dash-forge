@@ -244,6 +244,26 @@ expect args '--devnet-name'
 expect args '--dry-run'
 reject args 'dash.storage'
 
+case="mirror dfk1 + dfrk1 repo key for private destination"
+rk_hex='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' \
+    DASH_FORGE_REPO_KEY=" dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:$rk_hex " || fail "exited $?"
+expect log "::add-mask::$rk_hex"
+expect env "DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:$rk_hex"
+
+case="mirror malformed dfrk1 repo key refused without leaking it"
+if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY="dfrk1:Repo1:0:not64hex"; then
+    fail "malformed dfrk1 was accepted"
+fi
+expect log 'DASH_FORGE_REPO_KEY is malformed'
+reject log 'not64hex'
+[ ! -e "$tmp/args" ] || fail "forge-import ran with malformed DASH_FORGE_REPO_KEY"
+if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY="rawsecretvalue"; then
+    fail "non-dfrk1 DASH_FORGE_REPO_KEY was accepted"
+fi
+expect log 'DASH_FORGE_REPO_KEY must start with dfrk1:'
+[ ! -e "$tmp/args" ] || fail "forge-import ran with non-dfrk1 DASH_FORGE_REPO_KEY"
+
 case="mirror json refused without the opt-in"
 if mirror DASH_FORGE_KEY='{"identityId":"Id1","identityKeys":[{"privateKeyWif":"cJSONsecret"}]}'; then
     fail "an identity file (no key budget) was accepted"

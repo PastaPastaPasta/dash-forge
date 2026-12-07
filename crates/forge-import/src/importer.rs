@@ -125,14 +125,29 @@ async fn run_inner<'a>(
     let meta = src
         .meta()
         .with_context(|| format!("reading {}", src.display()))?;
-    let rights = crate::rights::assess(&summary.source, &meta, src.account().as_deref());
-    eprint!("{}", rights.notice());
-    summary.source_license = Some(rights.licence.clone());
-    summary.warnings.extend(rights.warnings.iter().cloned());
     let signer_id = signer.map(Signer::id);
     let spec = cfg.dest.clone().unwrap_or_else(|| src.default_name());
     let mut dest = dest::resolve(client, signer_id.as_deref(), &spec).await?;
     summary.repo = dest.info(false);
+    dest::check_visibility(
+        &summary.source,
+        meta.private,
+        &dest,
+        &cfg.network.network.key(),
+    )?;
+    let private_dest = dest
+        .existing
+        .as_ref()
+        .is_some_and(|r| r.visibility == forge_core::rules::v2::Visibility::Private);
+    let rights = crate::rights::assess_for(
+        &summary.source,
+        &meta,
+        src.account().as_deref(),
+        private_dest,
+    );
+    eprint!("{}", rights.notice());
+    summary.source_license = Some(rights.licence.clone());
+    summary.warnings.extend(rights.warnings.iter().cloned());
 
     // Collaboration data (diffed on chain; `since` narrows what the source is asked for).
     let scope = state::scope(&summary.source, cfg.classes, cfg.limit);

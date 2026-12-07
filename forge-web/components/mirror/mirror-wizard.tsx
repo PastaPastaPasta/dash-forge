@@ -20,7 +20,9 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useStorageConfig } from '@/hooks/use-storage-config'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
-import { previewRepoCreate, readRefs, repoCreationFirsts, resolveAnyRepoWith } from '@/lib/repo'
+import { previewRepoCreate, repoCreationFirsts, resolveAnyRepoWith } from '@/lib/repo'
+import { exportPrivateRepoKey, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
+import { errorMessage } from '@/lib/utils'
 import { KEY_REGISTER_CREDITS, PUSH_COST_DASH, previewCredits, sumPreviews } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { PLATFORM_PROFILE } from '@/lib/storage'
@@ -83,8 +85,8 @@ function summariesOf(p: MirrorProgress): Partial<Record<StepId, React.ReactNode>
   return {
     way: p.way === 'action' ? 'Automatic, with a GitHub Action' : 'From the command line',
     action: p.actionLater ? 'Not set up yet' : 'Setting it up',
-    github: p.github ? <span className="font-mono">github.com/{p.github.owner}/{p.github.name}</span> : null,
-    repo: p.repo ? <span className="font-mono">{p.repo.name}</span> : null,
+    github: p.github ? <span className="font-mono">github.com/{p.github.owner}/{p.github.name}{p.github.private ? ' (private)' : ''}</span> : null,
+    repo: p.repo ? <span className="font-mono">{p.repo.name}{p.repo.visibility === 'private' ? ' (private)' : ''}</span> : null,
     storage: storageSummary(p.storage),
     key: keySummary(p.runnerKey),
     workflow: p.workflowAdded ? '.github/workflows/forge-mirror.yml' : null,
@@ -115,7 +117,7 @@ async function saveRunnerKeyFor(identityId: string, runnerKey: RunnerKeyRecord):
 }
 
 export function MirrorWizard(): JSX.Element {
-  const { identity, resuming } = useAuth()
+  const { identity, resuming, signer, unlockScope } = useAuth()
   const { sdk } = useSdk()
   const storage = useStorageConfig()
   const forge = ACTIVE_NETWORK.v2
@@ -135,13 +137,17 @@ export function MirrorWizard(): JSX.Element {
   // and only for the identity it was made on.
   const [makingKey, setMakingKey] = useState(true)
   const [made, setMade] = useState<{ identity: string; value: string } | null>(null)
+  const [repoKeyState, setRepoKeyState] = useState<{ identity: string; repoId: string; result: ExportedRepoKey } | null>(null)
   const secret = made !== null && made.identity === identity ? made.value : null
   // A sign-out or switch drops the value itself, not only from view: switching back must not
   // bring the last identity's key back. The value of a key that finishes after a switch is
   // never kept (see onCreated).
   const identityRef = useRef(identity)
   identityRef.current = identity
-  useEffect(() => setMade(null), [identity])
+  useEffect(() => {
+    setMade(null)
+    setRepoKeyState(null)
+  }, [identity])
 
   const show = useCallback((next: MirrorProgress): void => {
     progressRef.current = next
@@ -207,7 +213,7 @@ export function MirrorWizard(): JSX.Element {
     // No way chosen yet: a `?repo=` from a GitHub address stays until one is (sign-out clears it).
     if (!settled || query === null || progress.way === null) return
     // The Action path resumes from this identity's saved progress, never from the address.
-    if (progress.way === 'action') {
+    if (progress.way === 'action' || progress.github?.private === true) {
       clearMirrorUrl()
       return
     }
@@ -246,14 +252,39 @@ export function MirrorWizard(): JSX.Element {
   const current = reopened ?? order.find((s) => !done[s]) ?? (progress.actionLater === true ? null : 'wait')
   const signedIn = identity !== null && loaded === identity
 
+  // For a private destination, unwrap this repository's current write-epoch key in memory when
+  // the workflow step is open (never persisted; dropped on identity switch or leaving the step).
+  const exportFor = current === 'workflow' && signedIn && progress.repo && (progress.repo.visibility === 'private' || progress.github?.private === true) ? progress.repo : null
+  useEffect(() => {
+    if (exportFor === null || sdk === null || forge === null || signer === null || identity === null) {
+      setRepoKeyState(null)
+      return
+    }
+    let live = true
+    void (async () => {
+      try {
+        const resolved = await resolveAnyRepoWith(sdk, forge, { owner: identity, name: exportFor.name, repoId: exportFor.repoId })
+        if (!live || !resolved) return
+        const result = await exportPrivateRepoKey(sdk, signer, resolved.repo, ACTIVE_NETWORK.network)
+        if (live && identityRef.current === identity) setRepoKeyState({ identity, repoId: exportFor.repoId, result })
+      } catch (e) {
+        if (live && identityRef.current === identity) setRepoKeyState({ identity, repoId: exportFor.repoId, result: { status: 'error', reason: errorMessage(e) } })
+      }
+    })()
+    return () => {
+      live = false
+      setRepoKeyState(null)
+    }
+  }, [exportFor, sdk, forge, signer, identity, unlockScope])
+
   // The repository's refs before the workflow can run: the wait step watches for a change.
   const baselineFor = current === 'workflow' && signedIn && progress.refsBefore === null ? progress.repo : null
   useEffect(() => {
     if (baselineFor === null || sdk === null || forge === null || identity === null) return
     let live = true
     void (async () => {
-      const resolved = await resolveAnyRepoWith(sdk, forge, { owner: identity, name: baselineFor.name, repoId: baselineFor.repoId })
-      const fp = resolved ? refsFingerprint(await readRefs(sdk, resolved.repo)) : null
+      const result = await readMirrorRefs(sdk, forge, ACTIVE_NETWORK.network, identity, baselineFor)
+      const fp = result?.refs ? refsFingerprint(result.refs) : null
       if (live && fp !== null && progressRef.current.repo?.repoId === baselineFor.repoId) update({ refsBefore: fp }, true)
     })().catch(() => undefined)
     return () => {
@@ -334,7 +365,22 @@ export function MirrorWizard(): JSX.Element {
           if (storage.config === null) return <LoadingBlock label="Opening your storage settings" />
         }
         if (!choice.ok) return <p className="text-dense text-caution-700 dark:text-caution-400">{choice.reason}</p>
-        return <WorkflowStep identity={identity} github={gh} repoName={progress.repo.name} storage={choice} profile={profile} secret={secret} runnerKey={progress.runnerKey} onDone={() => update({ workflowAdded: true })} />
+        const isPrivate = progress.repo.visibility === 'private' || gh.private === true
+        const repoKeyResult = repoKeyState !== null && repoKeyState.identity === identity && repoKeyState.repoId === progress.repo.repoId ? repoKeyState.result : null
+        return (
+          <WorkflowStep
+            identity={identity}
+            github={gh}
+            repoName={progress.repo.name}
+            privateRepo={isPrivate}
+            repoKeyResult={repoKeyResult}
+            storage={choice}
+            profile={profile}
+            secret={secret}
+            runnerKey={progress.runnerKey}
+            onDone={() => update({ workflowAdded: true })}
+          />
+        )
       case 'wait':
         if (progress.repo === null) return null
         return (

@@ -383,6 +383,180 @@ pub struct PrivateConfig {
     pub archived: bool,
 }
 
+/// The environment variable carrying a single-repository epoch key for CI runners
+/// (`dfrk1:<repoId>:<epoch>:<64-hex>`). Scoped to one private repository and epochs `<= epoch`,
+/// so a CI runner never needs an identity's `ENCRYPTION` key.
+pub const REPO_KEY_ENV: &str = "DASH_FORGE_REPO_KEY";
+
+/// Prefix of an inline single-repository epoch key (`dfrk1:<repoId>:<epoch>:<64-hex>`).
+pub const DFRK1_PREFIX: &str = "dfrk1:";
+
+/// A single-repository epoch key parsed from `dfrk1:<repoId>:<epoch>:<64-hex>`.
+///
+/// The raw key bytes live in [`EpochKey`] (zeroized on drop, redacted `Debug`).
+#[derive(Clone)]
+pub struct RepoEpochKey {
+    /// Repository id this key belongs to (32 bytes).
+    pub repo_id: [u8; 32],
+    /// Epoch number this key is for.
+    pub epoch: u32,
+    /// The 32-byte epoch key `K_e`.
+    pub key: EpochKey,
+}
+
+impl std::fmt::Debug for RepoEpochKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RepoEpochKey")
+            .field("repo_id", &platform::encode_identifier(self.repo_id))
+            .field("epoch", &self.epoch)
+            .field("key", &"<redacted>")
+            .finish()
+    }
+}
+
+impl RepoEpochKey {
+    /// Format as `dfrk1:<repoId>:<epoch>:<64-hex>`. Handle the returned [`crate::keystore::Secret`]
+    /// as a secret.
+    #[must_use]
+    pub fn format(&self) -> crate::keystore::Secret {
+        let hex = zeroize::Zeroizing::new(hex::encode(self.key.expose()));
+        crate::keystore::Secret::new(format!(
+            "{DFRK1_PREFIX}{}:{}:{}",
+            platform::encode_identifier(self.repo_id),
+            self.epoch,
+            hex.as_str()
+        ))
+    }
+
+    /// Parse `dfrk1:<repoId>:<epoch>:<64-hex>`. Errors never echo the key material.
+    pub fn parse(value: &str) -> Result<Self> {
+        let bad = |why: &str| -> Error {
+            UserError::new(
+                codes::INVALID_CONFIG,
+                format!("could not read {REPO_KEY_ENV}"),
+            )
+            .cause(format!(
+                "{REPO_KEY_ENV} is not a valid dfrk1 key ({why}); expected \
+                 dfrk1:<repoId>:<epoch>:<hex>"
+            ))
+            .fix("export one with `dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1`")
+            .into()
+        };
+        let rest = value
+            .trim()
+            .strip_prefix(DFRK1_PREFIX)
+            .ok_or_else(|| bad("missing dfrk1: prefix"))?;
+        let parts: Vec<&str> = rest.splitn(3, ':').collect();
+        let [repo_str, epoch_str, key_hex] = parts[..] else {
+            return Err(bad("expected three fields after dfrk1:"));
+        };
+        if repo_str.is_empty() || epoch_str.is_empty() || key_hex.is_empty() {
+            return Err(bad("an empty field"));
+        }
+        let repo_id = platform::decode_identifier(repo_str)
+            .map_err(|_| bad("the repository id is not a valid base58 identifier"))?;
+        let epoch: u32 = epoch_str
+            .parse()
+            .map_err(|_| bad("the epoch is not a number"))?;
+        if key_hex.len() != 64 || !key_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(bad("the key must be 64 hex characters (32 bytes)"));
+        }
+        let raw = zeroize::Zeroizing::new(
+            hex::decode(key_hex).map_err(|_| bad("the key is not valid hex"))?,
+        );
+        let key = EpochKey::from_slice(&raw).ok_or_else(|| bad("the key must be 32 bytes"))?;
+        Ok(Self {
+            repo_id,
+            epoch,
+            key,
+        })
+    }
+
+    /// Read [`REPO_KEY_ENV`] from the environment, if set and non-empty.
+    pub fn from_env() -> Result<Option<Self>> {
+        let Ok(raw) = std::env::var(REPO_KEY_ENV) else {
+            return Ok(None);
+        };
+        let raw = zeroize::Zeroizing::new(raw);
+        if raw.trim().is_empty() {
+            return Ok(None);
+        }
+        Self::parse(&raw).map(Some)
+    }
+}
+
+fn wrong_repo_key_error(repo: &RepoRef, got_repo_id: &[u8; 32]) -> Error {
+    UserError::new(
+        codes::INVALID_CONFIG,
+        format!(
+            "private repo {}: {REPO_KEY_ENV} is for another repository",
+            repo.display()
+        ),
+    )
+    .cause(format!(
+        "{REPO_KEY_ENV} is for repository {}, but {} has id {}",
+        platform::encode_identifier(*got_repo_id),
+        repo.display(),
+        repo.id()
+    ))
+    .fix(format!(
+        "export the key for this repository: `dg repo keys export {} --reveal-secrets -o repo.dfrk1`",
+        repo.display()
+    ))
+    .into()
+}
+
+async fn fetch_party_keys(
+    client: &PlatformClient,
+    parties: BTreeSet<[u8; 32]>,
+) -> Result<BTreeMap<[u8; 32], Vec<IdentityKeyInfo>>> {
+    let fetched: Vec<Option<([u8; 32], Vec<IdentityKeyInfo>)>> =
+        futures::stream::iter(parties.into_iter().map(|p| async move {
+            match client.fetch_identity(&platform::encode_identifier(p)).await {
+                Ok(identity) => Ok(Some((p, identity.public_keys()))),
+                Err(Error::NotFound) => Ok(None),
+                Err(e) => Err(e),
+            }
+        }))
+        .buffered(IDENTITY_FETCH_WINDOW)
+        .try_collect()
+        .await?;
+    Ok(fetched.into_iter().flatten().collect())
+}
+
+fn supplied_key_error(repo: &RepoRef, err: crate::private::epoch::SuppliedKeyError) -> Error {
+    match err {
+        crate::private::epoch::SuppliedKeyError::UnknownEpoch { epoch, current } => UserError::new(
+            codes::KEY_MISMATCH,
+            format!(
+                "{}: {REPO_KEY_ENV} names epoch {epoch}, which does not exist on chain",
+                repo.display()
+            ),
+        )
+        .cause(format!("the current epoch on chain is {current:?}"))
+        .fix(format!(
+            "export the current key: `dg repo keys export {} --reveal-secrets -o repo.dfrk1`",
+            repo.display()
+        ))
+        .into(),
+        crate::private::epoch::SuppliedKeyError::CommitMismatch { epoch } => UserError::new(
+            codes::KEY_MISMATCH,
+            format!(
+                "{}: {REPO_KEY_ENV} does not match this repository's key (epoch {epoch})",
+                repo.display()
+            ),
+        )
+        .cause(format!(
+            "the key in {REPO_KEY_ENV} does not commit to epoch {epoch}'s on-chain anchor"
+        ))
+        .fix(format!(
+            "export the key again: `dg repo keys export {} --reveal-secrets -o repo.dfrk1`",
+            repo.display()
+        ))
+        .into(),
+    }
+}
+
 /// A private repository's keys, as one reader sees them now.
 pub struct Keyring {
     repo_id: [u8; 32],
@@ -407,6 +581,8 @@ pub struct Keyring {
     conversion: Option<crate::private::convert::Conversion>,
     /// Loaded with no identity ([`Self::load_anonymous`]): no wraps, no identity keys.
     anonymous: bool,
+    /// Epoch supplied via `DASH_FORGE_REPO_KEY`, if any (for clear rotation messages).
+    supplied_epoch: Option<u32>,
     /// The narrower branches this reader holds keys for (phase 3F, [`Self::set_branch_ring`]):
     /// what opens an `enc` v0x06 ref update.
     branches: std::sync::RwLock<Option<std::sync::Arc<crate::private::branch_key::BranchRing>>>,
@@ -473,6 +649,7 @@ impl Keyring {
             unreadable_wraps: Vec::new(),
             conversion: None,
             anonymous: false,
+            supplied_epoch: None,
             branches: std::sync::RwLock::default(),
         }
     }
@@ -567,6 +744,20 @@ impl Keyring {
                 .filter_map(WrapDoc::from_doc)
                 .collect()
         };
+        let supplied = if anonymous {
+            None
+        } else {
+            RepoEpochKey::from_env()?
+        };
+        if let Some(rk) = &supplied {
+            if rk.repo_id != io.scope.repo_id
+                && enc.is_empty()
+                && repo.visibility == Visibility::Private
+            {
+                return Err(wrong_repo_key_error(repo, &rk.repo_id));
+            }
+        }
+        let matching_supplied = supplied.filter(|rk| rk.repo_id == io.scope.repo_id);
         let mut keyring = Self {
             repo_id: io.scope.repo_id,
             visibility: repo.visibility,
@@ -581,9 +772,10 @@ impl Keyring {
             unreadable_wraps: Vec::new(),
             conversion: None,
             anonymous,
+            supplied_epoch: matching_supplied.as_ref().map(|rk| rk.epoch),
             branches: std::sync::RwLock::default(),
         };
-        keyring.resolve(io, enc).await?;
+        keyring.resolve(io, repo, enc, matching_supplied).await?;
         Box::pin(keyring.resolve_conversion(io, repo)).await;
         Ok(keyring)
     }
@@ -628,7 +820,13 @@ impl Keyring {
         self.config = self.decrypt_config();
     }
 
-    async fn resolve(&mut self, io: &KeyringIo<'_>, enc: &EncryptionKeys) -> Result<()> {
+    async fn resolve(
+        &mut self,
+        io: &KeyringIo<'_>,
+        repo: &RepoRef,
+        enc: &EncryptionKeys,
+        supplied: Option<RepoEpochKey>,
+    ) -> Result<()> {
         // Identity keys are read only where a decision needs them, so wraps nobody may delete
         // (a removed maintainer's, to arbitrary identities) cannot inflate every load: current
         // members (§5.6's "wrap to an enabled key") and the authors of the reader's own wraps
@@ -655,23 +853,7 @@ impl Keyring {
                 .filter(|w| w.member == self.reader && maintainers.contains(&w.owner))
                 .map(|w| w.owner),
         );
-        let fetched: Vec<Option<([u8; 32], Vec<IdentityKeyInfo>)>> =
-            futures::stream::iter(parties.into_iter().map(|p| async move {
-                match io
-                    .client
-                    .fetch_identity(&platform::encode_identifier(p))
-                    .await
-                {
-                    Ok(identity) => Ok(Some((p, identity.public_keys()))),
-                    Err(Error::NotFound) => Ok(None),
-                    Err(e) => Err(e),
-                }
-            }))
-            .buffered(IDENTITY_FETCH_WINDOW)
-            .try_collect()
-            .await?;
-        let keys_of: BTreeMap<[u8; 32], Vec<IdentityKeyInfo>> =
-            fetched.into_iter().flatten().collect();
+        let keys_of = fetch_party_keys(io.client, parties).await?;
         let enabled = |who: &[u8; 32], id: u32| {
             keys_of
                 .get(who)
@@ -719,6 +901,11 @@ impl Keyring {
         let configs: Vec<ConfigRow> = self.configs.iter().filter_map(config_row).collect();
         self.resolution =
             resolve_epochs(&self.repo_id, &self.reader, &memberships, &configs, &rows);
+        if let Some(rk) = supplied {
+            self.resolution
+                .apply_supplied(&self.repo_id, &configs, rk.epoch, rk.key)
+                .map_err(|err| supplied_key_error(repo, err))?;
+        }
         self.rows = Rows {
             members: memberships,
             configs,
@@ -834,6 +1021,12 @@ impl Keyring {
     /// The epochs the reader can read.
     pub fn readable_epochs(&self) -> Vec<u32> {
         self.resolution.keys.keys().copied().collect()
+    }
+
+    /// The raw 32-byte key for `epoch`, when this keyring holds it (`dg repo keys export`).
+    #[must_use]
+    pub fn raw_epoch_key(&self, epoch: u32) -> Option<&EpochKey> {
+        self.resolution.keys.get(&epoch)
     }
 
     /// The first epoch whose anchor would change (commitment, or which epoch is current) if
@@ -1040,6 +1233,28 @@ impl Keyring {
             .fix(fix_repair(repo))
             .note("nothing was written")
             .into();
+        }
+        if let (Some(supplied), Some(current)) =
+            (self.supplied_epoch, self.resolution.current_epoch)
+        {
+            if supplied < current && !self.resolution.keys.contains_key(&current) {
+                return UserError::new(
+                    codes::ROTATION_PENDING,
+                    format!(
+                        "private repo {}: {REPO_KEY_ENV} is for epoch {supplied}, but the repo rotated to epoch {current}",
+                        repo.display()
+                    ),
+                )
+                .cause(format!(
+                    "a rotation to epoch {current} landed; {REPO_KEY_ENV} only covers epochs up to {supplied}"
+                ))
+                .fix(format!(
+                    "export the new key: `dg repo keys export {} --reveal-secrets -o repo.dfrk1`, update the {REPO_KEY_ENV} secret, then delete repo.dfrk1",
+                    repo.display()
+                ))
+                .note("nothing was written")
+                .into();
+            }
         }
         UserError::new(
             codes::ROTATION_PENDING,
@@ -1753,6 +1968,23 @@ impl<'a> PrivateSigner<'a> {
             &repo.forge().core,
             self.client.network(),
         )
+    }
+
+    /// Whether this signer holds key material that can open private `repo`: either an identity
+    /// `ENCRYPTION` key, or a matching `DASH_FORGE_REPO_KEY` (`dfrk1:`) scoped to this repo.
+    /// Returns an error if `DASH_FORGE_REPO_KEY` is malformed or targets a different repository
+    /// when no identity encryption key is held.
+    pub fn can_open_private(&self, repo: &RepoRef) -> Result<bool> {
+        if !self.encryption_keys(repo).is_empty() {
+            return Ok(true);
+        }
+        let Some(rk) = RepoEpochKey::from_env()? else {
+            return Ok(false);
+        };
+        if rk.repo_id != repo.scope()?.repo_id {
+            return Err(wrong_repo_key_error(repo, &rk.repo_id));
+        }
+        Ok(true)
     }
 
     /// [`Keyring::load`] as this signer.
@@ -3807,6 +4039,7 @@ mod tests {
                 unreadable_wraps: Vec::new(),
                 conversion: None,
                 anonymous: false,
+                supplied_epoch: None,
                 branches: std::sync::RwLock::default(),
             }
         }
@@ -4733,5 +4966,133 @@ mod tests {
             Some("not encrypted for this repo")
         );
         assert_eq!(hidden_bucket(&Opened::Readable(Box::default())), None);
+    }
+
+    #[test]
+    fn repo_epoch_key_parse_format_and_redaction() {
+        let repo_id = [0x42u8; 32];
+        let key = EpochKey::from_bytes([0xab; 32]);
+        let rk = RepoEpochKey {
+            repo_id,
+            epoch: 3,
+            key: key.clone(),
+        };
+        let formatted = rk.format();
+        let expected_repo = platform::encode_identifier(repo_id);
+        assert!(formatted
+            .expose()
+            .starts_with(&format!("dfrk1:{expected_repo}:3:")));
+        let parsed = RepoEpochKey::parse(formatted.expose()).expect("valid dfrk1");
+        assert_eq!(parsed.repo_id, repo_id);
+        assert_eq!(parsed.epoch, 3);
+        assert_eq!(parsed.key, key);
+        // Debug never exposes the hex key.
+        let dbg = format!("{parsed:?}");
+        assert!(!dbg.contains("abababab"), "debug leaked key: {dbg}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+
+        // Malformed inputs fail without echoing the secret.
+        let bad_secret = "deadbeef".repeat(8);
+        for bad in [
+            format!("dfrk1:notbase58!:0:{bad_secret}"),
+            format!("dfrk1:{expected_repo}:notanum:{bad_secret}"),
+            format!("dfrk1:{expected_repo}:0:short"),
+            format!("wrong:{expected_repo}:0:{bad_secret}"),
+        ] {
+            let err = RepoEpochKey::parse(&bad).unwrap_err().to_string();
+            assert!(!err.contains(&bad_secret), "error leaked secret: {err}");
+        }
+    }
+
+    #[test]
+    fn apply_supplied_verifies_commitment_walks_chain_and_stops_on_rotation() {
+        use crate::private::doc::{seal, DocHeader};
+        use crate::private::epoch::SuppliedKeyError;
+        use crate::private::{resolve_epochs, DocKind, EpochKeys, Fields};
+
+        let repo_id = [7u8; 32];
+        let owner = [1u8; 32];
+        let k0 = EpochKey::from_bytes([0x11; 32]);
+        let k1 = EpochKey::from_bytes([0x22; 32]);
+        let wrong = EpochKey::from_bytes([0x99; 32]);
+
+        let c0_enc = seal(
+            &EpochKeys::derive(&repo_id, 0, &k0),
+            &DocHeader::new(DocKind::Config, owner, 0),
+            &Fields {
+                default_branch: Some("main".into()),
+                ..Fields::default()
+            },
+        )
+        .unwrap();
+        let c1_enc = seal(
+            &EpochKeys::derive(&repo_id, 1, &k1),
+            &DocHeader::new(DocKind::Config, owner, 1),
+            &Fields {
+                default_branch: Some("main".into()),
+                prev_epoch: Some(0),
+                prev_epoch_key: Some(k0.clone()),
+                ..Fields::default()
+            },
+        )
+        .unwrap();
+
+        let members = vec![MemberRow {
+            identity: owner,
+            role: Role::Maintainer,
+            created_at: 1,
+        }];
+        let configs = vec![
+            ConfigRow {
+                id: [10u8; 32],
+                owner,
+                epoch: 0,
+                created_at_block_height: 100,
+                created_at: 100,
+                enc: c0_enc,
+            },
+            ConfigRow {
+                id: [11u8; 32],
+                owner,
+                epoch: 1,
+                created_at_block_height: 200,
+                created_at: 200,
+                enc: c1_enc,
+            },
+        ];
+
+        // 1. Supplying epoch 1 key opens epoch 1 AND walks chain to epoch 0, enabling writes.
+        let mut res = resolve_epochs(&repo_id, &owner, &members, &configs, &[]);
+        assert_eq!(res.write_epoch, None);
+        res.apply_supplied(&repo_id, &configs, 1, k1.clone())
+            .unwrap();
+        assert_eq!(res.write_epoch, Some(1));
+        assert!(res.keys.contains_key(&0) && res.keys.contains_key(&1));
+
+        // 2. Supplying old epoch 0 key after rotation to epoch 1 opens epoch 0 ONLY, write_epoch = None!
+        let mut stale = resolve_epochs(&repo_id, &owner, &members, &configs, &[]);
+        stale
+            .apply_supplied(&repo_id, &configs, 0, k0.clone())
+            .unwrap();
+        assert!(stale.keys.contains_key(&0));
+        assert!(!stale.keys.contains_key(&1));
+        assert_eq!(stale.write_epoch, None);
+
+        // 3. Wrong key fails commitment check.
+        let mut bad = resolve_epochs(&repo_id, &owner, &members, &configs, &[]);
+        assert_eq!(
+            bad.apply_supplied(&repo_id, &configs, 1, wrong),
+            Err(SuppliedKeyError::CommitMismatch { epoch: 1 })
+        );
+
+        // 4. Unknown epoch fails.
+        let mut unknown = resolve_epochs(&repo_id, &owner, &members, &configs, &[]);
+        assert_eq!(
+            unknown.apply_supplied(&repo_id, &configs, 9, k1),
+            Err(SuppliedKeyError::UnknownEpoch {
+                epoch: 9,
+                current: Some(1)
+            })
+        );
     }
 }

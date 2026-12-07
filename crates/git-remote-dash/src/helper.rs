@@ -7126,8 +7126,7 @@ async fn require_private_key(
         identity,
         bridge,
     };
-    let enc = signer.encryption_keys(repo);
-    if enc.is_empty() {
+    if !signer.can_open_private(repo)? {
         return Err(forge_core::keyring::no_encryption_key_held(&format!(
             "private repo {}",
             repo.display()

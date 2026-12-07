@@ -192,6 +192,34 @@ pub async fn resolve(
     })
 }
 
+/// Enforce that a private source never lands in a public Forge destination (nor auto-creates
+/// a new public repository).
+pub fn check_visibility(
+    source: &str,
+    source_private: bool,
+    dest: &DestRepo,
+    network: &str,
+) -> Result<()> {
+    if !source_private {
+        return Ok(());
+    }
+    match &dest.existing {
+        None => bail!(
+            "{source} is private and cannot be mirrored into a new public Forge repository. \
+             Create a private Forge repository first (`dg repo create {} --private --network {network}`) \
+             and pass `--repo {}`.",
+            dest.name,
+            dest.name
+        ),
+        Some(r) if r.visibility != Visibility::Private => bail!(
+            "{source} is private, but {} is public. A private source cannot be mirrored into a \
+             public Forge repository.",
+            dest.url()
+        ),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Create `dest` (the signer must be its owner). Resumable: an interrupted create finishes
 /// without paying twice. Returns whether this call created anything.
 pub async fn create(
@@ -645,5 +673,48 @@ mod tests {
         assert_eq!(d.url(), "dash://O/n");
         let i = d.info(false);
         assert!(i.id.is_empty() && !i.created);
+    }
+
+    #[test]
+    fn private_source_is_refused_unless_destination_is_existing_private() {
+        let missing = DestRepo {
+            owner: "O".into(),
+            name: "secret".into(),
+            existing: None,
+        };
+        // Public source may create a new public destination.
+        assert!(check_visibility("github.com/a/pub", false, &missing, "testnet").is_ok());
+        // Private source is refused when destination does not exist.
+        let err = check_visibility("github.com/a/secret", true, &missing, "testnet")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is private"), "{err}");
+        assert!(err.contains("--private"), "{err}");
+
+        let make_repo = |vis| DestRepo {
+            owner: "O".into(),
+            name: "secret".into(),
+            existing: Some(RepoRef {
+                forge: forge_core::network::NetworkTarget::for_network(
+                    forge_core::platform::Network::Testnet,
+                )
+                .unwrap()
+                .v2
+                .expect("testnet v2 ids"),
+                repo_id: "R".into(),
+                owner_id: "O".into(),
+                name: "secret".into(),
+                visibility: vis,
+            }),
+        };
+        let pub_dest = make_repo(Visibility::Public);
+        let err = check_visibility("github.com/a/secret", true, &pub_dest, "testnet")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is public"), "{err}");
+        assert!(check_visibility("github.com/a/pub", false, &pub_dest, "testnet").is_ok());
+
+        let priv_dest = make_repo(Visibility::Private);
+        assert!(check_visibility("github.com/a/secret", true, &priv_dest, "testnet").is_ok());
     }
 }

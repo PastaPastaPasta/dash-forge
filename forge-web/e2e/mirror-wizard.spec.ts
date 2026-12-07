@@ -129,11 +129,10 @@ test('m1. signed out: choose a path, copy CLI commands and resume their settings
   expect(asked.filter((path) => path === `/repos/${GH.owner}/${GH.name}`)).toHaveLength(1)
 
   await checkGithub(page, 'someone/private-thing')
-  // A 404 may be a typo or a private repo: path B says both, without GitHub's public-only message.
+  // A 404 may be a typo or a private repo: offers to switch directly into private mode.
   await expect(step(page, 'github').getByRole('alert')).toHaveText("GitHub doesn't show this repo publicly. Check its owner and name.")
-  await expect(step(page, 'github')).not.toContainText('The wizard mirrors public repositories')
-  await expect(step(page, 'github')).toContainText("This page can't check private GitHub repositories.")
-  await expect(step(page, 'github').getByRole('link', { name: /The guide shows/ })).toHaveAttribute('href', /#into-a-private-repository$/)
+  await expect(step(page, 'github')).toContainText('GitHub hides private repositories from anonymous browser checks.')
+  await expect(step(page, 'github').getByTestId('mirror-github-as-private')).toBeVisible()
   await checkGithub(page, 'not a repo')
   await expect(step(page, 'github').getByRole('alert')).toContainText('owner/name')
   await checkGithub(page, `https://github.com/${GH.owner}/${GH.name}/tree/main`)

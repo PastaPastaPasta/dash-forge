@@ -77,6 +77,12 @@ pub struct RepoMeta {
     /// Its owner.
     #[serde(default)]
     pub owner: Option<GhOwner>,
+    /// Whether the repository is private (`GET /repos/{owner}/{repo}` `private`).
+    #[serde(default)]
+    pub private: bool,
+    /// Repository visibility (`public`, `private`, `internal`), when returned.
+    #[serde(default)]
+    pub visibility: Option<String>,
 }
 
 /// The licence GitHub detected (`GET /repos/{owner}/{repo}`).
@@ -99,6 +105,15 @@ pub struct GhOwner {
 }
 
 impl RepoMeta {
+    /// Whether the repository is private (or internal — anything not public).
+    pub fn is_private(&self) -> bool {
+        self.private
+            || self
+                .visibility
+                .as_deref()
+                .is_some_and(|v| !v.eq_ignore_ascii_case("public"))
+    }
+
     /// The licence GitHub reports, as a run shows it: the SPDX id when it has one, else the name
     /// (`Other` for a licence file GitHub could not match).
     pub fn licence(&self) -> crate::source::License {

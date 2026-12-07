@@ -81,4 +81,30 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(copy.className).not.toMatch(/\babsolute\b/)
     expect(pre.contains(copy)).toBe(false)
   })
+
+  it('includes DASH_FORGE_REPO_KEY secret and env for a private destination', async () => {
+    const dfrk1 = `dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:${'ab'.repeat(32)}`
+    await act(async () => {
+      root.render(
+        <WorkflowStep
+          identity="IdentityAAA"
+          github={{ ...GITHUB, private: true }}
+          repoName="project"
+          privateRepo
+          repoKeyResult={{ status: 'ok', value: dfrk1, epoch: 0 }}
+          storage={S3}
+          profile={null}
+          secret={null}
+          runnerKey={{ keyId: 1, budgetCredits: '1', expiresAt: 1, saved: true }}
+          onDone={() => undefined}
+        />,
+      )
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(host.textContent).toContain('DASH_FORGE_REPO_KEY')
+    expect(host.textContent).toContain('Scoped to this repository only')
+    expect(yaml()).toContain('DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}')
+  })
 })

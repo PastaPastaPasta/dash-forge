@@ -27,20 +27,39 @@ export interface GithubName {
   readonly name: string
 }
 
-/** What GitHub's REST API says about a public repository (the fields the wizard uses). */
+/** What GitHub's REST API says about a repository, or the user's private-source entry. */
 export interface GithubRepo extends GithubName {
   readonly description: string
   readonly defaultBranch: string
-  /** GitHub's `size`, in KiB. */
+  /** GitHub's `size`, in KiB (0 when unknown, e.g. a private repo not checked anonymously). */
   readonly sizeKib: number
   readonly archived: boolean
   readonly fork: boolean
   readonly htmlUrl: string
+  /** True when the user chose a private GitHub repository (never checked anonymously). */
+  readonly private?: boolean
   /**
    * The licence GitHub detected: its SPDX id (`MIT`), or its name when it is not a standard one
    * (`Other`); null when GitHub detected none. Absent in progress saved before this was read.
    */
   readonly license?: string | null
+}
+
+/** Build a {@link GithubRepo} entry for a private GitHub repository (no anonymous API check). */
+export function privateGithubRepo(repo: GithubName, defaultBranch = 'main'): GithubRepo {
+  const branch = defaultBranch.trim() || 'main'
+  return {
+    owner: repo.owner,
+    name: repo.name,
+    description: '',
+    defaultBranch: branch,
+    sizeKib: 0,
+    archived: false,
+    fork: false,
+    htmlUrl: githubUrl(repo),
+    private: true,
+    license: null,
+  }
 }
 
 /** `action/validate.sh` `github-repo`: owner (GitHub's rules) and repository name. */
@@ -99,7 +118,7 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
   if (res.status === 404) {
     throw new GithubCheckError(
       'not-found',
-      `github.com/${repo.owner}/${repo.name} was not found, or it is private. The wizard mirrors public repositories: GitHub answers a private one only with a token, and Forge runs no server to hold one.`,
+      `github.com/${repo.owner}/${repo.name} was not found publicly. Check the name, or continue below if it is a private repository.`,
     )
   }
   if ((res.status === 403 || res.status === 429) && res.headers.get('x-ratelimit-remaining') === '0') {
@@ -164,6 +183,10 @@ export function licenseNotice(repo: Pick<GithubRepo, 'license'>): LicenseNotice 
 export const RIGHTS_ACKNOWLEDGEMENT =
   "I have the right to copy this repository's code and its issues, pull requests and comments, and I understand the copy on Dash Platform is public and cannot be deleted."
 
+/** The rights acknowledgement for a private GitHub repository mirrored into a private Forge repo. */
+export const RIGHTS_ACKNOWLEDGEMENT_PRIVATE =
+  "I have the right to mirror this repository into my private Forge repository, and I understand the encrypted copy on Dash Platform cannot be deleted."
+
 /** Git LFS is not part of the mirror (FEAT-18); the wizard fetches no repo contents to see whether a repo uses it. */
 export const LFS_NOTE = 'Git LFS files are not mirrored: a file stored in LFS appears as its small pointer file, not its content.'
 
@@ -214,9 +237,16 @@ export function mirrorDescription(repo: Pick<GithubRepo, 'owner' | 'name' | 'des
   return `${head}${suffix}`
 }
 
-/** The `createRepo` input of a mirror named `name`: the mirror description and GitHub's default branch. */
-export function mirrorRepoInput(github: GithubRepo, name: string): { name: string; description: string; defaultBranch?: string } {
-  return { name, description: mirrorDescription(github), ...(github.defaultBranch !== 'main' ? { defaultBranch: github.defaultBranch } : {}) }
+/** The `createRepo` input of a mirror named `name`. A private source always creates a private repo without leaking the GitHub URL in the plaintext description. */
+export function mirrorRepoInput(
+  github: GithubRepo,
+  name: string,
+): { name: string; description?: string; defaultBranch?: string; visibility?: 'private' } {
+  const branch = github.defaultBranch !== 'main' ? { defaultBranch: github.defaultBranch } : {}
+  if (github.private === true) {
+    return { name, visibility: 'private', ...branch }
+  }
+  return { name, description: mirrorDescription(github), ...branch }
 }
 
 // ---------------------------------------------------------------------------
@@ -231,6 +261,15 @@ export function dfk1(networkKey: string, identityId: string, keyId: number, wif:
   if (!/^[A-Za-z0-9-]+$/.test(networkKey)) throw new Error(`not a network name: ${networkKey}`)
   if (!Number.isInteger(keyId) || keyId < 0) throw new Error(`not a key id: ${keyId}`)
   return `dfk1:${networkKey}:${identityId}:${keyId}:${wif}`
+}
+
+/** The `dfrk1:` value of a single-repository epoch key (`DASH_FORGE_REPO_KEY`): scoped to one private repo. */
+export function dfrk1(repoId: string, epoch: number, rawKey: Uint8Array): string {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{40,44}$/.test(repoId)) throw new Error(`not a repository id: ${repoId}`)
+  if (!Number.isInteger(epoch) || epoch < 0) throw new Error(`not an epoch: ${epoch}`)
+  if (rawKey.length !== 32) throw new Error('an epoch key is 32 bytes')
+  const hex = Array.from(rawKey, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `dfrk1:${repoId}:${epoch}:${hex}`
 }
 
 // ---------------------------------------------------------------------------
@@ -332,6 +371,8 @@ export interface WorkflowOptions {
   readonly costCap: string
   /** The Dash Forge commit the Action, and so the binaries it builds, are pinned to (40 hex). */
   readonly commit: string
+  /** True when the destination Forge repository is private (adds `DASH_FORGE_REPO_KEY`). */
+  readonly privateRepo?: boolean
 }
 
 const COST_CAP = /^[0-9]{1,6}(\.[0-9]{1,8})?$/
@@ -373,6 +414,7 @@ export function workflowYaml(o: WorkflowOptions): string {
   ]
   const envLines: Line[] = [
     ['DASH_FORGE_KEY', '${{ secrets.DASH_FORGE_KEY }}'],
+    ...(o.privateRepo === true ? ([['DASH_FORGE_REPO_KEY', '${{ secrets.DASH_FORGE_REPO_KEY }}']] as Line[]) : []),
     ...o.storage.secrets.map((s): Line => [s.name, `\${{ secrets.${s.name} }}`]),
     ['GITHUB_TOKEN', '${{ secrets.GITHUB_TOKEN }}'],
   ]
@@ -414,8 +456,12 @@ export function workflowYaml(o: WorkflowOptions): string {
 }
 
 /** The secrets the workflow reads, in the order to add them. `DASH_FORGE_KEY` first. */
-export function workflowSecrets(storage: UsableMirrorStorage): readonly SecretSpec[] {
-  return [{ name: 'DASH_FORGE_KEY', what: 'your runner key (starts with dfk1:)' }, ...storage.secrets]
+export function workflowSecrets(storage: UsableMirrorStorage, privateRepo = false): readonly SecretSpec[] {
+  return [
+    { name: 'DASH_FORGE_KEY', what: 'your runner key (starts with dfk1:)' },
+    ...(privateRepo ? [{ name: 'DASH_FORGE_REPO_KEY', what: "this repository's encryption key (starts with dfrk1:)" }] : []),
+    ...storage.secrets,
+  ]
 }
 
 /** GitHub's "new file" page with the workflow filled in. */
@@ -478,10 +524,10 @@ export function cliCostCapProblem(cap: string): string | null {
 
 /** Commands for dg's own identity, or the existing repo named by the ready card. */
 export function mirrorCliCommands({ github, name, collab, cap, config = ACTIVE_NETWORK, ownerId }: MirrorCliSettings & {
-  readonly github: GithubName
+  readonly github: GithubName & { readonly private?: boolean }
   readonly config?: NetworkConfig
   readonly ownerId?: string
-}): { login: string; newIdentity: string; githubLogin: string; copy: string; storage: string } {
+}): { login: string; newIdentity: string; githubLogin: string; createPrivate?: string; copy: string; storage: string } {
   const normalized = normalizeV2RepoName(name.trim())
   if (normalized === null) throw new Error('Enter a repo name starting with a letter or digit, using a–z, 0–9, . _ - (up to 63 characters).')
   const problem = cliCostCapProblem(cap)
@@ -492,6 +538,7 @@ export function mirrorCliCommands({ github, name, collab, cap, config = ACTIVE_N
     login: `dg auth login${budget} ${flags}`,
     newIdentity: `dg auth new${budget} ${flags}`,
     githubLogin: 'gh auth login',
+    ...(github.private === true && !ownerId ? { createPrivate: `dg repo create ${shellWord(normalized)} --private ${flags}` } : {}),
     copy: [
       'dg import', shellWord(`github.com/${github.owner}/${github.name}`),
       '--repo', shellWord(ownerId ? `${ownerId}/${normalized}` : normalized),
