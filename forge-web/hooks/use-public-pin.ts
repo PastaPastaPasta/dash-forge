@@ -22,10 +22,11 @@ import { useWriteGuard } from './use-write-guard'
  */
 export function usePinnable(repo: RepoRef): boolean | null {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
-  const state = useAsync(async () => needsPin(repoPacks(await readBrowseManifests(sdk!, repo))), [ready, network, repo.repoId], {
+  const state = useAsync(async () => needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network }))), [ready, network, repo.repoId], {
     enabled: ready && sdk !== null && repo.visibility === 'public',
   })
-  return state.data ?? null
+  // A failed read offers Pin: its dialog reads the repo again and says what it finds.
+  return state.error !== null ? true : (state.data ?? null)
 }
 
 /** A public repo's pin: the signer's records against its packs, and the copy and unpin runs. */

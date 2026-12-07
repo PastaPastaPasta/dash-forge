@@ -6,16 +6,16 @@ import type { RepoRef } from '@/lib/repo/contract'
 
 const KUBO = { name: 'node', settings: { kind: 'ipfs-kubo', provider: 'kubo', api: 'http://127.0.0.1:5001', gateway: '', publicGateway: '', pinningEndpoint: '' }, secrets: {} }
 const PLATFORM = { name: 'platform', settings: { kind: 'platform', provider: 'platform' }, secrets: {} }
-const state = vi.hoisted(() => ({ pin: vi.fn(), del: vi.fn(), reload: vi.fn(), check: vi.fn(), read: vi.fn(), status: null as unknown }))
+const state = vi.hoisted(() => ({ pin: vi.fn(), del: vi.fn(), reload: vi.fn(), check: vi.fn(), read: vi.fn(), status: null as unknown, asyncError: null as string | null }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'me', signer: { identityId: 'me' } }) }))
 vi.mock('./use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet' }) }))
 vi.mock('./use-write-guard', () => ({ useWriteGuard: () => ({ check: state.check, failed: (e: unknown) => `failed: ${String(e)}` }) }))
 vi.mock('./use-storage-config', () => ({ useStorageConfig: () => ({ config: { profiles: [PLATFORM, KUBO] }, needsUnlock: false }) }))
-vi.mock('./use-async', () => ({ useAsync: () => ({ data: state.status, error: null, reload: state.reload }) }))
+vi.mock('./use-async', () => ({ useAsync: () => ({ data: state.status, error: state.asyncError, reload: state.reload }) }))
 vi.mock('@/lib/spend-toast', () => ({ spendAction: async (_: unknown, work: (tag: (v: unknown) => unknown) => Promise<unknown>) => work((v) => v) }))
 vi.mock('@/lib/repo/pack-mirrors', async (load) => ({ ...await load<object>(), deleteMirror: state.del }))
 vi.mock('@/lib/storage/pin-copies', async (load) => ({ ...await load<object>(), pinPacks: state.pin, readPinStatus: state.read }))
-import { usePublicPin } from './use-public-pin'
+import { usePinnable, usePublicPin } from './use-public-pin'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const repo = { forge: { core: 'core' }, repoId: 'r', ownerId: 'owner', name: 'repo', visibility: 'public' } as RepoRef
 const COST = { credits: 1, dash: 0.00001 } as never
@@ -25,6 +25,7 @@ function Probe() { view = usePublicPin(repo); return <span>{view.error}</span> }
 const render = async () => { await act(async () => root.render(<Probe />)) }
 beforeEach(() => {
   state.status = { packs: missing, mine: [{ id: 'm1' }, { id: 'm2' }], missing, onPlatform: [], tooLarge: [] }
+  state.asyncError = null
   state.read.mockReset().mockImplementation(async () => state.status)
   state.pin.mockReset().mockResolvedValue({ recorded: 1, failed: 0, sizeBytes: 1 }); state.del.mockReset().mockResolvedValue({ deleted: true }); state.reload.mockReset(); state.check.mockReset().mockReturnValue(true)
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
@@ -110,5 +111,20 @@ describe('a public pin', () => {
     expect(state.check).toHaveBeenCalledWith(0, 'core', 'unpin this repo')
     expect(state.del.mock.calls.map((c) => c[3])).toEqual(['m1', 'm2'])
     expect(state.reload).toHaveBeenCalled()
+  })
+})
+
+describe('usePinnable', () => {
+  let seen: boolean | null | undefined
+  function Pinnable() { seen = usePinnable(repo); return null }
+  it('offers Pin when the read failed: the dialog reads again and says what it finds', async () => {
+    state.status = null; state.asyncError = 'DAPI timeout'
+    await act(async () => root.render(<Pinnable />))
+    expect(seen).toBe(true)
+  })
+  it('is unknown while reading', async () => {
+    state.status = null
+    await act(async () => root.render(<Pinnable />))
+    expect(seen).toBeNull()
   })
 })
