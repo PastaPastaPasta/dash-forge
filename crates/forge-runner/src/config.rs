@@ -32,6 +32,18 @@ pub const MIN_INTERVAL_SECS: u64 = 30;
 /// The default job image: small, and it has bash (act runs `run:` steps with `bash -e`).
 pub const DEFAULT_IMAGE: &str = "node:20-bookworm-slim";
 
+/// The default agent egress relay image (pinned release tag, never mutable `:latest`).
+pub const DEFAULT_RELAY_IMAGE: &str = "alpine/socat:1.8.0.3";
+
+/// Maximum byte length of a ref or workflow filter glob pattern.
+pub const MAX_GLOB_PATTERN_BYTES: usize = 512;
+
+/// Maximum wildcard tokens (`*`, `**`, `?`) in a ref or workflow filter glob pattern.
+pub const MAX_GLOB_WILDCARDS: usize = 64;
+
+/// Maximum input length matched by a glob (prevents excessive CPU on pathological inputs).
+const MAX_GLOB_INPUT_BYTES: usize = 65_536;
+
 /// The whole runner configuration.
 // Its flags are independent operator switches, as runner.toml spells them.
 #[allow(clippy::struct_excessive_bools)]
@@ -70,10 +82,17 @@ pub struct Config {
     pub container_options: Option<String>,
     /// The runner owns its Docker daemon (a rootless or sysbox daemon, or a DinD sidecar used by
     /// nothing else): after a timed-out or crashed run it removes every `act-*` container,
-    /// volume and network there, and it removes act's shared `act-toolcache` volume before
-    /// every run. Leave it off on a daemon anything else uses.
+    /// volume and network there (and `forge-agent-*` on start). Leave it off on a daemon
+    /// anything else uses.
     #[serde(default)]
     pub sweep_after_timeout: bool,
+    /// Remove act's shared `act-toolcache` Docker volume before and after every run so an
+    /// untrusted PR or branch job cannot poison binaries executed by later `trusted_refs` jobs.
+    /// On by default (independent of `sweep_after_timeout`). Turn off only on a shared Docker
+    /// daemon where another workload owns `act-toolcache` and this runner never mixes untrusted
+    /// runs with secrets or `members_branches`.
+    #[serde(default = "default_true")]
+    pub reset_toolcache: bool,
     /// How many polls retry a push whose checkout or run could not start (a network error).
     #[serde(default = "default_attempts")]
     pub attempts: u32,
@@ -197,6 +216,9 @@ pub struct Bins {
     /// nektos/act.
     #[serde(default = "default_act")]
     pub act: String,
+    /// `docker` (used to reset `act-toolcache` and sweep timed-out `act-*` containers).
+    #[serde(default = "default_docker")]
+    pub docker: String,
 }
 
 impl Default for Bins {
@@ -205,6 +227,7 @@ impl Default for Bins {
             dg: default_dg(),
             git: default_git(),
             act: default_act(),
+            docker: default_docker(),
         }
     }
 }
@@ -340,7 +363,7 @@ fn default_proxy_host() -> String {
     "host.docker.internal".into()
 }
 fn default_relay_image() -> String {
-    "alpine/socat:latest".into()
+    DEFAULT_RELAY_IMAGE.into()
 }
 fn default_docker() -> String {
     "docker".into()
@@ -394,6 +417,11 @@ impl Config {
                 if !g.starts_with("refs/") {
                     bail!("ref pattern {g:?} must start with refs/");
                 }
+                if !valid_glob_pattern(g, false) {
+                    bail!(
+                        "ref pattern {g:?} exceeds limits (at most {MAX_GLOB_PATTERN_BYTES} bytes and {MAX_GLOB_WILDCARDS} wildcards)"
+                    );
+                }
             }
             // act resolves a relative --secret-file against the checkout (-C), which the pushed
             // repository controls; the runner would read another file from its own directory.
@@ -412,6 +440,7 @@ impl Config {
                 bail!("state_dir must not contain a comma when [agents] is set");
             }
         }
+        check_workflow_dirs(&c.workflow_dirs)?;
         for (label, image) in &c.platforms {
             // `-self-hosted` makes act run the job directly on the runner's host, outside
             // Docker.
@@ -460,6 +489,29 @@ impl Config {
     }
 }
 
+/// Every configured workflow directory must be a non-empty relative path inside the checkout
+/// (no leading `/`, no `..`, no prefix).
+fn check_workflow_dirs(dirs: &[String]) -> Result<()> {
+    for d in dirs {
+        let p = std::path::Path::new(d);
+        let mut has_normal = false;
+        let safe = !p.is_absolute()
+            && p.components().all(|comp| match comp {
+                std::path::Component::Normal(_) => {
+                    has_normal = true;
+                    true
+                }
+                std::path::Component::CurDir => true,
+                _ => false,
+            })
+            && has_normal;
+        if !safe {
+            bail!("workflow_dirs entry {d:?} must be a relative path inside the checkout");
+        }
+    }
+    Ok(())
+}
+
 /// `members_branches = true` (DESIGN §4.3): refused with what would let a stranger's code or a job
 /// reach the Docker daemon, since this runner's identity reads members-only content, and without
 /// `log_storage`, where members read the names and logs.
@@ -482,6 +534,9 @@ fn check_members_branches(c: &Config, r: &RepoConfig) -> Result<()> {
         if c.mount_docker_socket {
             bail!(why("mount_docker_socket = true"));
         }
+        if !c.reset_toolcache {
+            bail!(why("reset_toolcache = false"));
+        }
         if c.log_storage.is_none() {
             bail!(
                 "{}: members_branches = true needs log_storage: members read a \
@@ -493,11 +548,36 @@ fn check_members_branches(c: &Config, r: &RepoConfig) -> Result<()> {
     Ok(())
 }
 
+/// Whether `image` is pinned to a specific release tag or digest (not empty, no whitespace,
+/// not starting with `-`, and neither untagged nor `:latest`).
+fn is_pinned_image(image: &str) -> bool {
+    if image.is_empty() || image.starts_with('-') || image.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if let Some((name, digest)) = image.split_once('@') {
+        return !name.is_empty()
+            && digest
+                .strip_prefix("sha256:")
+                .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    let last = image.rsplit('/').next().unwrap_or(image);
+    let Some((name, tag)) = last.split_once(':') else {
+        return false;
+    };
+    !name.is_empty() && !tag.is_empty() && !tag.eq_ignore_ascii_case("latest")
+}
+
 /// `[agents]`: endpoints are `host:port`, a reply has room, and credentials come from absolute
 /// paths.
 fn check_agents(a: &Agents) -> Result<()> {
     if a.image.trim().is_empty() {
         bail!("agents.image is empty");
+    }
+    if !is_pinned_image(&a.relay_image) {
+        bail!(
+            "agents.relay_image {:?} must pin a version tag or @sha256 digest (not untagged or :latest)",
+            a.relay_image
+        );
     }
     if !(64..=crate::agents::MAX_REPLY_BYTES).contains(&a.max_reply_bytes) {
         bail!(
@@ -568,23 +648,153 @@ fn shown_url(url: &str) -> String {
     format!("{scheme}{sep}{user}{rest}")
 }
 
+/// Whether `pattern` respects [`MAX_GLOB_PATTERN_BYTES`] and [`MAX_GLOB_WILDCARDS`].
+pub(crate) fn valid_glob_pattern(pattern: &str, allow_qmark: bool) -> bool {
+    if pattern.len() > MAX_GLOB_PATTERN_BYTES {
+        return false;
+    }
+    let b = pattern.as_bytes();
+    let mut i = 0;
+    let mut wildcards = 0usize;
+    while i < b.len() {
+        if b[i] == b'*' {
+            wildcards += 1;
+            if wildcards > MAX_GLOB_WILDCARDS {
+                return false;
+            }
+            i += if b.get(i + 1) == Some(&b'*') { 2 } else { 1 };
+        } else if allow_qmark && b[i] == b'?' {
+            wildcards += 1;
+            if wildcards > MAX_GLOB_WILDCARDS {
+                return false;
+            }
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    true
+}
+
+/// Non-backtracking linear-time DP glob matcher:
+///
+/// * `**` matches zero or more bytes (including `/`).
+/// * `*` matches zero or more bytes except `/`.
+/// * `?` (only when `allow_qmark` is true) matches one byte except `/`.
+/// * Patterns exceeding [`MAX_GLOB_PATTERN_BYTES`] or [`MAX_GLOB_WILDCARDS`], or inputs
+///   exceeding [`MAX_GLOB_INPUT_BYTES`], fail closed (`false`).
+pub(crate) fn glob_match_impl(pattern: &str, name: &str, allow_qmark: bool) -> bool {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Tok {
+        AnyStar,
+        SegStar,
+        SegAny,
+        Lit(u8),
+    }
+
+    if pattern.len() > MAX_GLOB_PATTERN_BYTES || name.len() > MAX_GLOB_INPUT_BYTES {
+        return false;
+    }
+
+    let p = pattern.as_bytes();
+    let mut toks: Vec<Tok> = Vec::with_capacity(p.len());
+    let mut i = 0;
+    let mut wildcards = 0usize;
+    while i < p.len() {
+        if p[i] == b'*' {
+            wildcards += 1;
+            if wildcards > MAX_GLOB_WILDCARDS {
+                return false;
+            }
+            let tok = if p.get(i + 1) == Some(&b'*') {
+                i += 2;
+                Tok::AnyStar
+            } else {
+                i += 1;
+                Tok::SegStar
+            };
+            match (toks.last_mut(), tok) {
+                (Some(prev @ Tok::AnyStar), Tok::AnyStar | Tok::SegStar)
+                | (Some(prev @ Tok::SegStar), Tok::AnyStar) => {
+                    *prev = Tok::AnyStar;
+                }
+                (Some(Tok::SegStar), Tok::SegStar) => {}
+                _ => toks.push(tok),
+            }
+        } else if allow_qmark && p[i] == b'?' {
+            wildcards += 1;
+            if wildcards > MAX_GLOB_WILDCARDS {
+                return false;
+            }
+            toks.push(Tok::SegAny);
+            i += 1;
+        } else {
+            toks.push(Tok::Lit(p[i]));
+            i += 1;
+        }
+    }
+
+    let m = toks.len();
+    let mut cur = [false; MAX_GLOB_PATTERN_BYTES + 1];
+    let mut next = [false; MAX_GLOB_PATTERN_BYTES + 1];
+    cur[0] = true;
+    for k in 0..m {
+        if cur[k] && matches!(toks[k], Tok::AnyStar | Tok::SegStar) {
+            cur[k + 1] = true;
+        }
+    }
+
+    for &c in name.as_bytes() {
+        next[..=m].fill(false);
+        for k in 0..m {
+            if !cur[k] {
+                continue;
+            }
+            match toks[k] {
+                Tok::AnyStar => next[k] = true,
+                Tok::SegStar => {
+                    if c != b'/' {
+                        next[k] = true;
+                    }
+                }
+                Tok::SegAny => {
+                    if c != b'/' {
+                        next[k + 1] = true;
+                    }
+                }
+                Tok::Lit(b) => {
+                    if c == b {
+                        next[k + 1] = true;
+                    }
+                }
+            }
+        }
+        let mut any = false;
+        for k in 0..m {
+            if next[k] {
+                any = true;
+                if matches!(toks[k], Tok::AnyStar | Tok::SegStar) {
+                    next[k + 1] = true;
+                }
+            }
+        }
+        any |= next[m];
+        if !any {
+            return false;
+        }
+        std::mem::swap(&mut cur, &mut next);
+    }
+
+    cur[m]
+}
+
 /// A ref glob: `*` matches any run of characters within one path segment (never a `/`), and
 /// `**` matches anything, slashes included. So `refs/heads/*` covers `refs/heads/main` but not
 /// `refs/heads/feat/x`, `refs/heads/**` covers both, and `refs/heads/release-*` does not reach
 /// into `refs/heads/release-1/hotfix`: a trusted-ref pattern never grows to cover more than it
 /// says.
 pub fn glob_match(pattern: &str, name: &str) -> bool {
-    fn go(p: &[u8], n: &[u8]) -> bool {
-        match p {
-            [] => n.is_empty(),
-            [b'*', b'*', rest @ ..] => (0..=n.len()).any(|i| go(rest, &n[i..])),
-            [b'*', rest @ ..] => (0..=n.len())
-                .take_while(|&i| i == 0 || n[i - 1] != b'/')
-                .any(|i| go(rest, &n[i..])),
-            [c, rest @ ..] => n.first() == Some(c) && go(rest, &n[1..]),
-        }
-    }
-    go(pattern.as_bytes(), name.as_bytes())
+    glob_match_impl(pattern, name, false)
 }
 
 #[cfg(test)]
@@ -614,6 +824,11 @@ mod tests {
                 "log_storage = \"l\"\nmount_docker_socket = true",
                 "",
                 "mount_docker_socket",
+            ),
+            (
+                "log_storage = \"l\"\nreset_toolcache = false",
+                "",
+                "reset_toolcache",
             ),
             ("", "", "log_storage"),
         ] {
@@ -653,6 +868,10 @@ repo = "alice/project"
         assert!(
             !c.sweep_after_timeout,
             "no daemon-wide sweep unless the daemon is the runner's"
+        );
+        assert!(
+            c.reset_toolcache,
+            "act-toolcache is cleared between runs by default"
         );
         assert_eq!(
             r.pull_requests,
@@ -761,5 +980,86 @@ repo = "alice/project"
         assert!(!glob_match("refs/*/main", "refs/a/b/main"));
         assert!(glob_match("refs/heads/main", "refs/heads/main"));
         assert!(!glob_match("refs/heads/main", "refs/heads/main2"));
+        assert!(!glob_match("refs/heads/a?b", "refs/heads/axb"));
+        assert!(glob_match("refs/heads/a?b", "refs/heads/a?b"));
+    }
+
+    #[test]
+    fn globs_are_linear_time_and_enforce_limits() {
+        let pat = format!("{}b", "a*".repeat(30));
+        let input = "a".repeat(80);
+        let t0 = std::time::Instant::now();
+        assert!(!glob_match(&pat, &input));
+        assert!(
+            t0.elapsed() < std::time::Duration::from_millis(200),
+            "pathological glob took {:?}",
+            t0.elapsed()
+        );
+        assert!(glob_match(&pat, &format!("{}b", "a".repeat(30))));
+
+        let pat_star2 = format!("{}b", "a**".repeat(30));
+        let input_slash = "a/".repeat(40);
+        let t1 = std::time::Instant::now();
+        assert!(!glob_match(&pat_star2, &input_slash));
+        assert!(
+            t1.elapsed() < std::time::Duration::from_millis(200),
+            "pathological ** glob took {:?}",
+            t1.elapsed()
+        );
+
+        let too_many_wildcards = format!("refs/heads/{}", "a*".repeat(MAX_GLOB_WILDCARDS + 1));
+        assert!(!glob_match(&too_many_wildcards, "refs/heads/aaaa"));
+        assert!(Config::parse(&format!(
+            "state_dir = \"/x\"\n[[repo]]\nrepo = \"a/b\"\nrefs = [\"{too_many_wildcards}\"]"
+        ))
+        .is_err());
+
+        let too_long = format!("refs/heads/{}", "a".repeat(MAX_GLOB_PATTERN_BYTES));
+        assert!(!glob_match(&too_long, &too_long));
+    }
+
+    #[test]
+    fn relay_image_is_pinned_by_default_and_rejects_mutable_latest() {
+        let base = |extra: &str| {
+            Config::parse(&format!(
+                "state_dir = \"/s\"\n[agents]\nimage = \"agent:1\"\n{extra}\n[[repo]]\nrepo = \"a/b\"\nagents = true"
+            ))
+        };
+        let default = base("").unwrap();
+        let relay = &default.agents.unwrap().relay_image;
+        assert_eq!(relay, DEFAULT_RELAY_IMAGE);
+        assert!(!relay.ends_with(":latest"));
+        assert!(base("relay_image = \"registry:5000/alpine/socat:1.8.0.3\"").is_ok());
+        assert!(base(&format!(
+            "relay_image = \"alpine/socat@sha256:{}\"",
+            "a".repeat(64)
+        ))
+        .is_ok());
+        for bad in [
+            "alpine/socat:latest",
+            "alpine/socat:LATEST",
+            "alpine/socat",
+            "registry:5000/alpine/socat",
+            "",
+            "-evil:1",
+            "alpine/socat:1.8 bad",
+            "alpine/socat@sha256:short",
+        ] {
+            assert!(base(&format!("relay_image = \"{bad}\"")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn workflow_dirs_reject_traversal_and_absolute_paths() {
+        for bad in ["/etc", "../outside", ".forge/../../etc", "", "."] {
+            let err = Config::parse(&format!(
+                "state_dir = \"/s\"\nworkflow_dirs = [\"{bad}\"]\n[[repo]]\nrepo = \"a/b\""
+            ));
+            assert!(err.is_err(), "{bad}");
+        }
+        assert!(Config::parse(
+            "state_dir = \"/s\"\nworkflow_dirs = [\".forge/workflows\", \".github/workflows\"]\n[[repo]]\nrepo = \"a/b\""
+        )
+        .is_ok());
     }
 }

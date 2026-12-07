@@ -14,11 +14,12 @@ use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
+use base64::Engine as _;
 
 /// How long the proxy waits for a request's head, and for the upstream connection.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
@@ -61,6 +62,13 @@ impl std::fmt::Display for Endpoint {
 /// How many connections the proxy serves at once; more are refused (and logged).
 const MAX_CONNECTIONS: usize = 64;
 
+/// Maximum attempts kept in RAM and written to `egress.log` per job; additional attempts
+/// increment an overflow counter instead of growing RAM or disk unboundedly.
+pub const MAX_LOG_ENTRIES: usize = 10_000;
+
+/// Username embedded in the per-job `Proxy-Authorization: Basic` credential.
+const PROXY_USER: &str = "forge";
+
 /// What the proxy did with one attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -68,6 +76,8 @@ pub enum Verdict {
     Allowed,
     /// Refused: not on the list.
     Denied,
+    /// Refused: missing or wrong per-job `Proxy-Authorization` credential.
+    Unauthorized,
     /// Refused: not a `CONNECT` (a request in the clear, or not HTTP at all).
     NotConnect,
     /// Allowed, but the endpoint could not be reached.
@@ -81,6 +91,7 @@ impl Verdict {
         match self {
             Self::Allowed => "allow",
             Self::Denied => "deny",
+            Self::Unauthorized => "deny-auth",
             Self::NotConnect => "deny-not-connect",
             Self::Unreachable => "allow-unreachable",
             Self::Busy => "deny-busy",
@@ -99,67 +110,150 @@ pub struct Attempt {
     pub verdict: Verdict,
 }
 
+/// Bounded in-memory log state with an overflow counter for omitted attempts.
+#[derive(Default)]
+struct LogState {
+    entries: Vec<Attempt>,
+    overflow: u64,
+    overflow_noted: bool,
+}
+
 /// What the proxy's threads share.
 struct Shared {
     allowed: Vec<Endpoint>,
-    log: Mutex<Vec<Attempt>>,
+    /// Expected base64-encoded `forge:<token>` credential for `Proxy-Authorization: Basic`.
+    expected_basic: String,
+    log: Mutex<LogState>,
+    max_log_entries: usize,
     log_path: PathBuf,
-    /// The open connections (client and upstream ends), shut down when the proxy stops.
-    live: Mutex<Vec<TcpStream>>,
+    next_conn_id: AtomicU64,
+    /// The open connections (client and upstream ends), keyed by connection id and removed as
+    /// soon as each tunnel finishes so closed sockets never leak file descriptors.
+    live: Mutex<BTreeMap<u64, (TcpStream, TcpStream)>>,
     active: AtomicUsize,
+    stop: AtomicBool,
+}
+
+/// Removes a tunnel's cloned sockets from [`Shared::live`] when the tunnel finishes.
+struct LiveGuard<'a> {
+    shared: &'a Shared,
+    id: u64,
+}
+
+impl Drop for LiveGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut live) = self.shared.live.lock() {
+            live.remove(&self.id);
+        }
+    }
 }
 
 impl Shared {
-    /// Append `a` to the log and its file (`<ms> <verdict> <target>`), one whole line at a time
-    /// (connections are served on their own threads).
+    /// Append `a` to the log and its file (`<ms> <verdict> <target>`), up to
+    /// `self.max_log_entries`; further attempts increment the overflow counter instead of growing
+    /// RAM or disk.
     fn record(&self, a: Attempt) {
         let Ok(mut l) = self.log.lock() else { return };
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&self.log_path)
-        {
-            let line = format!("{} {} {}\n", a.at, a.verdict.word(), a.target);
-            let _ = f.write_all(line.as_bytes());
+        if l.entries.len() < self.max_log_entries {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&self.log_path)
+            {
+                let line = format!("{} {} {}\n", a.at, a.verdict.word(), a.target);
+                let _ = f.write_all(line.as_bytes());
+            }
+            l.entries.push(a);
+        } else {
+            l.overflow = l.overflow.saturating_add(1);
+            if !l.overflow_noted {
+                l.overflow_noted = true;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&self.log_path)
+                {
+                    let line = format!("{} log-cap-reached max={}\n", a.at, self.max_log_entries);
+                    let _ = f.write_all(line.as_bytes());
+                }
+            }
         }
-        l.push(a);
     }
 
-    /// Keep a clone of `s` to shut down when the proxy stops.
-    fn hold(&self, s: &TcpStream) {
-        if let (Ok(c), Ok(mut live)) = (s.try_clone(), self.live.lock()) {
-            live.push(c);
+    /// Keep clones of `(client, upstream)` under a fresh connection id so [`Proxy::drop`] can
+    /// shut them down; dropping the returned guard removes them when `tunnel()` finishes.
+    fn hold_pair(&self, client: &TcpStream, upstream: &TcpStream) -> Option<LiveGuard<'_>> {
+        let c = client.try_clone().ok()?;
+        let u = upstream.try_clone().ok()?;
+        let id = self.next_conn_id.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut live) = self.live.lock() {
+            live.insert(id, (c, u));
         }
+        Some(LiveGuard { shared: self, id })
     }
+}
+
+/// Create `path` empty with mode `0600` at creation time on Unix.
+fn create_log_file(path: &Path) -> Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 /// A running proxy. Dropping it stops it and closes every tunnel it opened.
 pub struct Proxy {
-    stop: Arc<AtomicBool>,
     addr: SocketAddr,
+    token: String,
     shared: Arc<Shared>,
 }
 
 impl Proxy {
-    /// Listen at `listen` (`addr:port`, port 0 for any), letting through `allowed` only, and
-    /// log every attempt to `log_path`.
+    /// Listen at `listen` (`addr:port`, port 0 for any), requiring a fresh random per-job
+    /// `Proxy-Authorization: Basic` token, letting through `allowed` only, and logging up to
+    /// [`MAX_LOG_ENTRIES`] attempts to `log_path`.
     pub fn start(listen: &str, allowed: Vec<Endpoint>, log_path: &Path) -> Result<Self> {
+        Self::start_with_limit(listen, allowed, log_path, MAX_LOG_ENTRIES)
+    }
+
+    fn start_with_limit(
+        listen: &str,
+        allowed: Vec<Endpoint>,
+        log_path: &Path,
+        max_log_entries: usize,
+    ) -> Result<Self> {
         let listener =
             TcpListener::bind(listen).with_context(|| format!("egress proxy: binding {listen}"))?;
         let addr = listener.local_addr()?;
-        let stop = Arc::new(AtomicBool::new(false));
-        std::fs::write(log_path, b"").with_context(|| format!("writing {}", log_path.display()))?;
+        let token = crate::envs::nonce().context("egress proxy: generating auth token")?;
+        let expected_basic =
+            base64::engine::general_purpose::STANDARD.encode(format!("{PROXY_USER}:{token}"));
+        create_log_file(log_path)?;
         let shared = Arc::new(Shared {
             allowed,
-            log: Mutex::new(Vec::new()),
+            expected_basic,
+            log: Mutex::new(LogState::default()),
+            max_log_entries,
             log_path: log_path.to_owned(),
-            live: Mutex::new(Vec::new()),
+            next_conn_id: AtomicU64::new(1),
+            live: Mutex::new(BTreeMap::new()),
             active: AtomicUsize::new(0),
+            stop: AtomicBool::new(false),
         });
         {
-            let (stop, shared) = (Arc::clone(&stop), Arc::clone(&shared));
+            let shared = Arc::clone(&shared);
             std::thread::spawn(move || {
                 for conn in listener.incoming() {
-                    if stop.load(Ordering::SeqCst) {
+                    if shared.stop.load(Ordering::SeqCst) {
                         break;
                     }
                     let Ok(conn) = conn else { continue };
@@ -181,7 +275,11 @@ impl Proxy {
                 }
             });
         }
-        Ok(Self { stop, addr, shared })
+        Ok(Self {
+            addr,
+            token,
+            shared,
+        })
     }
 
     /// The port it listens on.
@@ -189,37 +287,130 @@ impl Proxy {
         self.addr.port()
     }
 
-    /// Every attempt so far.
+    /// The `http://forge:<token>@<host>:<port>` URL for the agent's `HTTPS_PROXY`/`HTTP_PROXY`.
+    pub fn proxy_url(&self, host: &str, port: u16) -> String {
+        format!("http://{PROXY_USER}:{}@{host}:{port}", self.token)
+    }
+
+    /// Every recorded attempt so far (capped at [`MAX_LOG_ENTRIES`]).
     pub fn attempts(&self) -> Vec<Attempt> {
         self.shared
             .log
             .lock()
-            .map(|l| l.clone())
+            .map(|l| l.entries.clone())
             .unwrap_or_default()
+    }
+
+    /// How many attempts were omitted after reaching the log cap.
+    pub fn overflow(&self) -> u64 {
+        self.shared.log.lock().map_or(0, |l| l.overflow)
+    }
+
+    #[cfg(test)]
+    fn basic_auth_header(&self) -> String {
+        format!("Proxy-Authorization: Basic {}", self.shared.expected_basic)
+    }
+
+    #[cfg(test)]
+    fn live_count(&self) -> usize {
+        self.shared.live.lock().map_or(0, |l| l.len())
     }
 }
 
 impl Drop for Proxy {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
+        self.shared.stop.store(true, Ordering::SeqCst);
         // wake the accept loop so it sees the flag, and end every tunnel still open
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
-        if let Ok(live) = self.shared.live.lock() {
-            for s in live.iter() {
-                let _ = s.shutdown(Shutdown::Both);
+        if let Ok(mut live) = self.shared.live.lock() {
+            for (c, u) in live.values() {
+                let _ = c.shutdown(Shutdown::Both);
+                let _ = u.shutdown(Shutdown::Both);
+            }
+            live.clear();
+        }
+        let overflow = self.overflow();
+        if overflow > 0 {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&self.shared.log_path)
+            {
+                let line = format!(
+                    "{} log-overflow-total omitted={overflow}\n",
+                    crate::run::now_ms()
+                );
+                let _ = f.write_all(line.as_bytes());
             }
         }
     }
 }
 
-/// Serve one connection: read its request head, judge it, log it, and either tunnel it or refuse
-/// it. A connection that sends nothing (the proxy's own wake-up, a port scan) is not logged.
+/// Constant-time byte-slice equality (for comparing `Proxy-Authorization` tokens).
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Whether `head` carries a single valid `Proxy-Authorization: Basic <expected_basic>` header.
+fn authorized(head: &str, expected_basic: &str) -> bool {
+    let mut matched = false;
+    for line in head.lines().skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("proxy-authorization") {
+            continue;
+        }
+        if matched {
+            // Reject duplicate Proxy-Authorization headers.
+            return false;
+        }
+        let Some((scheme, cred)) = value.trim().split_once(|c: char| c.is_ascii_whitespace())
+        else {
+            return false;
+        };
+        if !scheme.eq_ignore_ascii_case("basic") {
+            return false;
+        }
+        if !ct_eq(cred.trim().as_bytes(), expected_basic.as_bytes()) {
+            return false;
+        }
+        matched = true;
+    }
+    matched
+}
+
+/// Serve one connection: read its request head, verify per-job `Proxy-Authorization`, judge it,
+/// log it, and either tunnel it or refuse it. A connection that sends nothing (the proxy's own
+/// wake-up, a port scan) is not logged.
 fn serve(mut client: TcpStream, shared: &Shared) {
     let _ = client.set_read_timeout(Some(HEAD_TIMEOUT));
     let Some(head) = read_head(&client) else {
         return;
     };
     let at = crate::run::now_ms();
+    if !authorized(&head, &shared.expected_basic) {
+        answer(
+            &mut client,
+            shared,
+            b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"forge-runner\"\r\nContent-Length: 0\r\n\r\n",
+            Attempt {
+                at,
+                target: first_line_target(&head),
+                verdict: Verdict::Unauthorized,
+            },
+        );
+        return;
+    }
     let target = match connect_target(&head) {
         Request::Connect(t) => t,
         Request::Other => {
@@ -283,8 +474,12 @@ fn serve(mut client: TcpStream, shared: &Shared) {
         return;
     }
     let _ = client.set_read_timeout(None);
-    shared.hold(&client);
-    shared.hold(&upstream);
+    let Some(_guard) = shared.hold_pair(&client, &upstream) else {
+        return;
+    };
+    if shared.stop.load(Ordering::SeqCst) {
+        return;
+    }
     tunnel(client, upstream);
 }
 
@@ -370,6 +565,15 @@ pub fn summary(attempts: &[Attempt]) -> Vec<String> {
         .collect()
 }
 
+/// [`summary`], appending an overflow count when attempts exceeded [`MAX_LOG_ENTRIES`].
+pub fn summary_with_overflow(attempts: &[Attempt], overflow: u64) -> Vec<String> {
+    let mut out = summary(attempts);
+    if overflow > 0 {
+        out.push(format!("overflow omitted ×{overflow}"));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,16 +636,20 @@ mod tests {
         let allowed = vec![Endpoint::parse(&format!("127.0.0.1:{up_port}")).unwrap()];
         let p = Proxy::start("127.0.0.1:0", allowed, &log).unwrap();
 
+        let auth = p.basic_auth_header();
         let got = ask(
             p.port(),
-            &format!("CONNECT 127.0.0.1:{up_port} HTTP/1.1\r\nHost: x\r\n\r\n"),
+            &format!("CONNECT 127.0.0.1:{up_port} HTTP/1.1\r\nHost: x\r\n{auth}\r\n\r\n"),
         );
         assert!(got.starts_with("HTTP/1.1 200"), "{got}");
-        let got = ask(p.port(), "CONNECT example.com:443 HTTP/1.1\r\n\r\n");
+        let got = ask(
+            p.port(),
+            &format!("CONNECT example.com:443 HTTP/1.1\r\n{auth}\r\n\r\n"),
+        );
         assert!(got.starts_with("HTTP/1.1 403"), "{got}");
         let got = ask(
             p.port(),
-            "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n",
+            &format!("GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n{auth}\r\n\r\n"),
         );
         assert!(got.starts_with("HTTP/1.1 405"), "{got}");
 
@@ -470,8 +678,140 @@ mod tests {
             &dir.path().join("e.log"),
         )
         .unwrap();
-        let got = ask(p.port(), "CONNECT api.example.com:22 HTTP/1.1\r\n\r\n");
+        let auth = p.basic_auth_header();
+        let got = ask(
+            p.port(),
+            &format!("CONNECT api.example.com:22 HTTP/1.1\r\n{auth}\r\n\r\n"),
+        );
         assert!(got.starts_with("HTTP/1.1 403"), "{got}");
         assert_eq!(wait_for(&p, 1)[0].verdict, Verdict::Denied);
+    }
+
+    #[test]
+    fn unauthenticated_and_wrong_auth_requests_are_rejected_with_407() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("e.log");
+        let p = Proxy::start(
+            "127.0.0.1:0",
+            vec![Endpoint::parse("api.example.com:443").unwrap()],
+            &log,
+        )
+        .unwrap();
+        let wrong_basic = base64::engine::general_purpose::STANDARD.encode("forge:wrong");
+        let auth = p.basic_auth_header();
+        for req in [
+            "CONNECT api.example.com:443 HTTP/1.1\r\n\r\n".to_string(),
+            format!("CONNECT api.example.com:443 HTTP/1.1\r\nProxy-Authorization: Basic {wrong_basic}\r\n\r\n"),
+            "CONNECT api.example.com:443 HTTP/1.1\r\nProxy-Authorization: Bearer tok\r\n\r\n".to_string(),
+            format!("CONNECT api.example.com:443 HTTP/1.1\r\n{auth}\r\n{auth}\r\n\r\n"),
+        ] {
+            let got = ask(p.port(), &req);
+            assert!(got.starts_with("HTTP/1.1 407"), "{got}");
+        }
+        let attempts = wait_for(&p, 4);
+        assert_eq!(attempts.len(), 4);
+        assert!(attempts.iter().all(|a| a.verdict == Verdict::Unauthorized));
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            !text.contains(&p.token),
+            "token must never appear in egress.log"
+        );
+    }
+
+    #[test]
+    fn completed_tunnels_remove_live_streams_without_leaking_fds() {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let up_port = upstream.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in upstream.incoming().take(8).flatten() {
+                let _ = s.write_all(b"pong");
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("e.log");
+        let allowed = vec![Endpoint::parse(&format!("127.0.0.1:{up_port}")).unwrap()];
+        let p = Proxy::start("127.0.0.1:0", allowed, &log).unwrap();
+        let auth = p.basic_auth_header();
+
+        for _ in 0..8 {
+            let mut s = TcpStream::connect(("127.0.0.1", p.port())).unwrap();
+            let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+            s.write_all(
+                format!("CONNECT 127.0.0.1:{up_port} HTTP/1.1\r\n{auth}\r\n\r\n").as_bytes(),
+            )
+            .unwrap();
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            let resp = String::from_utf8_lossy(&buf);
+            assert!(
+                resp.starts_with("HTTP/1.1 200") && resp.contains("pong"),
+                "{resp}"
+            );
+        }
+
+        // Wait briefly for all tunnel threads to unwind and drop their LiveGuards.
+        for _ in 0..50 {
+            if p.live_count() == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            p.live_count(),
+            0,
+            "finished tunnels must release live sockets"
+        );
+    }
+
+    #[test]
+    fn egress_log_is_capped_in_ram_and_on_disk_with_overflow_counter() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("e.log");
+        let p = Proxy::start_with_limit(
+            "127.0.0.1:0",
+            vec![Endpoint::parse("api.example.com:443").unwrap()],
+            &log,
+            5,
+        )
+        .unwrap();
+        let auth = p.basic_auth_header();
+        for _ in 0..12 {
+            let got = ask(
+                p.port(),
+                &format!("CONNECT denied.example:443 HTTP/1.1\r\n{auth}\r\n\r\n"),
+            );
+            assert!(got.starts_with("HTTP/1.1 403"), "{got}");
+        }
+        for _ in 0..100 {
+            if p.attempts().len() == 5 && p.overflow() == 7 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(p.attempts().len(), 5);
+        assert_eq!(p.overflow(), 7);
+        let sum = summary_with_overflow(&p.attempts(), p.overflow());
+        assert!(sum.iter().any(|s| s == "overflow omitted ×7"), "{sum:?}");
+        drop(p);
+        let text = std::fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines.len(),
+            7,
+            "5 attempts + cap marker + final total: {text}"
+        );
+        assert!(text.contains("log-cap-reached max=5"), "{text}");
+        assert!(text.contains("log-overflow-total omitted=7"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn egress_log_file_is_created_mode_0600() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("e.log");
+        let _p = Proxy::start("127.0.0.1:0", Vec::new(), &log).unwrap();
+        let mode = std::fs::metadata(&log).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 }
