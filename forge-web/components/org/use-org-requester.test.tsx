@@ -49,10 +49,11 @@ vi.mock('@/lib/constants', async (orig) => {
 })
 // The wallet SDK behind mnemonic checks doesn't load in jsdom.
 vi.mock('@/lib/auth/hd', async (orig) => ({ ...(await orig<typeof import('@/lib/auth/hd')>()), isValidMnemonic: async () => true }))
-vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk')>()), ensureSdk: async () => ({}) }))
+const orgBalance = vi.hoisted(() => ({ value: undefined as bigint | undefined }))
+vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk')>()), ensureSdk: async () => ({ identities: { balance: async () => orgBalance.value } }) }))
 
 const { UnlockCancelled, useOrgRequester } = await import('./use-org-requester')
-const { newRequestCost } = await import('@/lib/org/cost')
+const { newRequestCost, soloMemberPart } = await import('@/lib/org/cost')
 const { previewCredits } = await import('@/lib/sdk/cost')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -60,14 +61,19 @@ const { previewCredits } = await import('@/lib/sdk/cost')
 const router = { push: vi.fn(), replace: vi.fn(), back: vi.fn(), forward: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }
 const sent = vi.fn()
 const SOLO_NEED = previewCredits(1_000_000)
+const ORG_PART = previewCredits(7_000_000)
+const shown = vi.hoisted(() => ({ cost: null as unknown }))
+const harness = vi.hoisted(() => ({ own: true }))
 
 function Harness(): JSX.Element {
   const r = useOrgRequester(ORG_ID)
+  const cost = r.cost(1, ORG_PART, harness.own ? SOLO_NEED : undefined)
+  shown.cost = cost
   return (
     <>
       <button
         data-testid="send"
-        onClick={() => void r.submit(async () => ({ specs: [] }) as never, undefined, SOLO_NEED).then(sent, (e: unknown) => sent(e))}
+        onClick={() => void r.submit(async () => ({ specs: [] }) as never, undefined, cost).then(sent, (e: unknown) => sent(e))}
       >
         Send
       </button>
@@ -119,6 +125,8 @@ afterEach(() => {
   orgKey.state = 'off'
   orgs.threshold = 2
   svc.state = null
+  orgBalance.value = undefined
+  harness.own = true
 })
 
 describe("the write guard's amount", () => {
@@ -137,8 +145,43 @@ describe("the write guard's amount", () => {
     render()
     await send()
     await vi.waitFor(() => expect(svc.solo).toHaveBeenCalledTimes(1))
-    expect(guard).toHaveBeenLastCalledWith(SOLO_NEED, 'ask the co-signers')
+    expect(guard).toHaveBeenLastCalledWith(soloMemberPart(SOLO_NEED), 'ask the co-signers')
     expect(svc.create).toHaveBeenCalledTimes(1)
+  })
+
+  it("a 1-of-1 organization's change the member writes nothing for: shown and guarded as nothing, the organization's part apart", async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'full' }
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    orgs.records = [forgeMade]
+    harness.own = false
+    render()
+    expect(shown.cost).toEqual({ member: newRequestCost(1, false), org: null })
+
+    orgs.threshold = 1
+    svc.state = { ceremonies: {} }
+    orgBalance.value = 7_000_000n
+    render()
+    expect(shown.cost).toEqual({ member: previewCredits(0), org: ORG_PART })
+    await send()
+    await vi.waitFor(() => expect(svc.solo).toHaveBeenCalledTimes(1))
+    expect(guard).toHaveBeenLastCalledWith(previewCredits(0), 'ask the co-signers')
+  })
+
+  it("refuses a 1-of-1 organization's change its balance can't pay for, before anything is signed", async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'full' }
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    orgs.records = [forgeMade]
+    orgs.threshold = 1
+    svc.state = { ceremonies: {} }
+    orgBalance.value = 2_000_000n
+    render()
+    await send()
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledWith(expect.any(Error)))
+    expect(String((sent.mock.calls.at(-1) as [Error])[0].message)).toMatch(/^Acme's balance \(0\.00002 DASH\) doesn't cover this change: it needs 0\.00005 DASH more\. Nothing was sent\./)
+    expect(svc.solo).not.toHaveBeenCalled()
+    expect(orgKey.existing).not.toHaveBeenCalled()
   })
 })
 

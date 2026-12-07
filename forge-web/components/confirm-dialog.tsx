@@ -92,8 +92,8 @@ export interface ConfirmDialogProps {
   request?: boolean
   /** The organization pays for the change, so the cost shown is only the member's part. Defaults to `request`. */
   orgPays?: boolean
-  /** What the organization pays, when known: named in the note under the member's part. */
-  orgCost?: Cost
+  /** What the organization pays, when known: named in the note under the member's part, or shown alone when the member pays nothing. */
+  orgCost?: Cost | null
 }
 
 export function ConfirmDialog({
@@ -221,7 +221,17 @@ export function ConfirmDialog({
           {children}
         </fieldset>
         {costPending ? null : cost ? (
-          orgPays ? <CostPreview cost={cost} label="You pay" note={orgCost ? orgPaysAbout(orgCost) : ORG_PAYS} /> : <CostPreview cost={cost} refund={isRefund} />
+          orgPays && orgCost && cost.credits <= 0 ? (
+            orgCost.credits < 0 ? (
+              <p className="text-dense text-anvil-500 dark:text-anvil-400">You pay nothing; the organization gets a small refund.</p>
+            ) : (
+              <CostPreview cost={orgCost} label="The organization pays" note="You pay nothing." />
+            )
+          ) : orgPays ? (
+            <CostPreview cost={cost} label="You pay" note={orgCost ? orgPaysAbout(orgCost) : ORG_PAYS} />
+          ) : (
+            <CostPreview cost={cost} refund={isRefund} />
+          )
         ) : request ? null : (
           <p className="text-dense text-anvil-500 dark:text-anvil-400">This action is free: no credits are spent.</p>
         )}

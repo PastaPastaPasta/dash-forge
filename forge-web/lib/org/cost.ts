@@ -156,3 +156,27 @@ export function soloMemberPart(part: CostPreview): CostPreview {
   const checked = Math.max(part.credits, Math.ceil((shown * (100 + SOLO_CHECK_MARGIN_PERCENT)) / 100))
   return previewCredits(checked, { budget: Math.max(part.admit.budget, checked), balance: Math.max(part.admit.balance, checked) }, shown)
 }
+
+/** Who pays for an organization's change. */
+export interface OrgCost {
+  /** What the signed-in member pays. */
+  readonly member: CostPreview
+  /** What the organization pays from its own balance as the change is sent: a 1-of-1 organization's writes (§12.5); null for a request. */
+  readonly org: CostPreview | null
+}
+
+/**
+ * The cost of a change of `parts` writes that the organization's identity pays `writes` for. A
+ * request: the member pays its proposals and its own signatures (`member`: its first write here).
+ * A 1-of-1 organization (§12.5): the organization signs and pays the writes at once; the member
+ * pays only `own`, its own writes (a `consent`), as {@link soloMemberPart}, or nothing.
+ */
+export function orgChangeCost(solo: boolean, parts: number, writes: CostPreview, opts: { readonly member?: boolean; readonly own?: CostPreview } = {}): OrgCost {
+  if (!solo) return { member: newRequestCost(parts, opts.member), org: null }
+  return { member: opts.own ? soloMemberPart(opts.own) : previewCredits(0), org: writes }
+}
+
+/** A change's price beside its button: the organization's part when it pays at once (the confirm shows the member's), else the member's. */
+export function inlineOrgCost(c: OrgCost): { readonly cost: CostPreview; readonly costLabel?: string } {
+  return c.org ? { cost: c.org, costLabel: 'The organization pays' } : { cost: c.member }
+}

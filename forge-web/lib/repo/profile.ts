@@ -151,7 +151,7 @@ export function normalizeProfile(input: ProfileInput): ProfileFields {
  * changed fields (null when nothing changed). `first`: whether this may be the identity's first
  * forge-community write (its identity-contract nonce is then stored too).
  */
-export function profileCost(stored: Profile | null, next: ProfileFields, first?: boolean): CostPreview | null {
+export function profileCost(stored: Pick<Profile, 'fields'> | null, next: ProfileFields, first?: boolean): CostPreview | null {
   if (stored === null) return previewCreate(DOC.profile, profileData(next), first === undefined ? {} : { contract: first })
   const changes = profileChanges(stored.fields, next)
   return Object.keys(changes).length === 0 ? null : previewReplace(DOC.profile, changes)

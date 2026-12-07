@@ -18,6 +18,7 @@
 
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
+import { inlineOrgCost } from '@/lib/org/cost'
 import { onceSigned } from '@/lib/org/requests'
 import { namedAction } from '@/lib/spend-toast'
 import { listingRequest } from '@/lib/org/actions'
@@ -175,12 +176,15 @@ export function SaveBar({
   label = 'Save',
   disabled = false,
   cost,
+  costLabel,
   onSave,
   onCancel,
 }: {
   label?: string
   disabled?: boolean
   cost?: Cost | null
+  /** Who pays, when not the signed-in user. */
+  costLabel?: string
   onSave: () => void
   onCancel: () => void
 }): JSX.Element {
@@ -192,7 +196,7 @@ export function SaveBar({
       <Button variant="ghost" size="sm" onClick={onCancel}>
         Cancel
       </Button>
-      {cost ? <CostPreview cost={cost} /> : null}
+      {cost ? <CostPreview cost={cost} label={costLabel} /> : null}
     </div>
   )
 }
@@ -444,10 +448,12 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
     const { added, removed } = topicChanges(held.data ?? home.v2.topics, e.topics)
     return 1 + added.length + removed.length
   }
+  // The organization signs the same documents its owner would: priced as an owner's edit.
+  const orgCost = (e: RepoDocEdit) => org.cost(orgParts(e), previewRepoEdit(e, held.data, home.repo.visibility, home.repo.forge))
   const run = async (intent?: string): Promise<void> => {
     if (orgOwned && pending !== null) {
       const edit = pending
-      await org.submit((s) => listingRequest(s, home.repo, edit), intent)
+      await org.submit((s) => listingRequest(s, home.repo, edit), intent, orgCost(edit))
       return
     }
     if (!sdk || !signer || pending === null) throw new Error('sign in to continue')
@@ -487,7 +493,7 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
         {owner && changed ? (
           <SaveBar
             disabled={problem !== null || (!orgOwned && guard.disabledReason !== null)}
-            cost={orgOwned ? org.cost(orgParts(edit)) : cost}
+            {...(orgOwned ? inlineOrgCost(orgCost(edit)) : { cost })}
             onCancel={reset}
             onSave={() => {
               if (orgOwned) {
@@ -515,7 +521,8 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
             ? "Replaces the description and topics. The repo's name can't change."
             : "Replaces the description and topics. Each topic added or removed costs a little extra so Explore can count it. The repo's name and visibility can't change."
         }
-        cost={pending === null ? null : orgOwned ? org.cost(orgParts(pending)) : previewRepoEdit(pending, held.data, home.repo.visibility, home.repo.forge)}
+        cost={pending === null ? null : orgOwned ? orgCost(pending).member : previewRepoEdit(pending, held.data, home.repo.visibility, home.repo.forge)}
+        orgCost={pending !== null && orgOwned ? orgCost(pending).org : null}
         confirmLabel={orgOwned && !org.solo ? 'Sign & ask co-signers' : 'Sign & save'}
         toast={!orgOwned ? { running: 'Saving the repo details…', done: 'Repository details saved' } : namedAction(org.solo ? 'Repository details saved' : 'Details change sent to co-signers')}
         request={orgOwned}
