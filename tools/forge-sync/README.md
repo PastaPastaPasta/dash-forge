@@ -3,9 +3,10 @@
 `.github/workflows/forge-sync.yml` keeps the mainnet Forge copy of this repository,
 `dash://CL4UTHLAyjYDvWNSgzmY7cXiBBba6fDt4BarAqt2XT3y/dash-forge` (owner `forg3.dash`), equal to
 GitHub's master and tags. The owner is the identity that registered the mainnet contracts; its
-name `forge.dash` is in a DPNS vote and does not resolve yet. It runs every 6 hours (00:23, 06:23, 12:23 and 18:23 UTC) and on
-demand (with an optional dry run), pushing every merge and tag since the last run in one push: a
-push costs about the same whatever it carries, so batching keeps the cost to at most four pushes a
+name `forge.dash` is in a DPNS vote and does not resolve yet. It runs every 6 hours
+(00:23, 06:23, 12:23 and 18:23 UTC) and on demand (with an optional dry run), pushing every merge
+and tag since the last run in one push: a push costs about the same however many commits it
+carries (a new tag adds about 0.001 DASH), so batching keeps the cost to at most four pushes a
 day. Only master's code ever gets the key. GitHub is primary: [`mirror.sh`](mirror.sh) never force-pushes.
 When Forge has a ref GitHub lacks, a master that is not in GitHub's history, or a tag that names
 another object, it pushes nothing, fails, and opens (or comments on) the issue
@@ -25,7 +26,7 @@ balance each hold at least 0.01 DASH (a push is estimated at up to about 0.007),
 host answers `ready`, so a push never lands while its packs have nowhere durable to go. A key or
 identity that cannot pay stops the run before anything is stored and opens
 "Forge sync key budget spent"; while it is open, the scheduled runs skip instead of rebuilding dg
-to be refused again, except the first of each UTC day (00:23). Fix the key or the balance ([below](#rotating-the-key)), then
+to be refused again, except the 00:23 UTC run. Fix the key or the balance ([below](#rotating-the-key)), then
 run the workflow by hand: a passing run closes the issue. The helper writes refs one at a time, so
 a failed or cancelled push may still have moved some; [`replicate.sh`](replicate.sh) therefore
 runs as its own step after any push attempt and copies whatever the push pinned. Any CAR the host did not

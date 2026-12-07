@@ -35,8 +35,8 @@ permissions:
   contents: read
 
 # One live sync at a time; a newer pending run replaces an older one, which is fine since each
-# run mirrors whatever master is by then. Runs on any other ref (pull requests, tags, dispatches
-# elsewhere) and dry runs never displace it.
+# run mirrors whatever master is by then. Runs on any other ref (pull requests, dispatches elsewhere)
+# and dry runs never displace it.
 concurrency:
   group: forge-sync-${{ github.ref != 'refs/heads/master' && github.ref || (inputs.dry-run && 'dry-run' || 'live') }}
   cancel-in-progress: false
@@ -61,8 +61,8 @@ jobs:
       - run: bash tools/forge-sync/test.sh
 
   # While "Forge sync key budget spent" is open, a scheduled run would only rebuild dg to be
-  # refused again; it skips instead, except the first of each UTC day (00:23, or late). A manual run always tries, and a
-  # passing run closes the issue.
+  # refused again; it skips instead, except the 00:23 run (even if delayed). A manual run always
+  # tries, and a passing run closes the issue.
   budget-gate:
     if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request' && github.repository == 'PastaPastaPasta/dash-forge'
     runs-on: ubuntu-latest
@@ -202,7 +202,7 @@ jobs:
           low=false
           if [ -n "$balance" ]; then
             line="Identity balance: $(dash "$balance") DASH."
-            # 0.1 DASH is about 25 pushes, two or three days of merges.
+            # 0.1 DASH is about 25 pushes, six days of scheduled runs.
             [ "$balance" -ge 10000000000 ] || low=true
           else
             echo "::warning::could not read the identity's balance"
@@ -261,7 +261,7 @@ jobs:
             body="The Forge sync matched $FORGE_REMOTE to GitHub, but the pack audit could not read the pack manifests, so whether every pack is on a durable node is unknown until a run checks again. See $RUN_URL."
           elif [ "$BUDGET" = spent ]; then
             title="Forge sync key budget spent"
-            body="The Forge sync pushed nothing: the signing key's budget or the identity's balance cannot pay for a push (see $RUN_URL). Rotate FORGE_MAINNET_KEY or top up the identity (tools/forge-sync/README.md), then run the workflow by hand; a passing run closes this issue. Until then pushes to master skip the sync."
+            body="The Forge sync pushed nothing: the signing key's budget or the identity's balance cannot pay for a push (see $RUN_URL). Rotate FORGE_MAINNET_KEY or top up the identity (tools/forge-sync/README.md), then run the workflow by hand; a passing run closes this issue. Until then only the first scheduled run of each UTC day tries."
           else
             title="Forge sync failing"
             body="The Forge sync failed before pushing anything, so $FORGE_REMOTE is behind GitHub until a run passes. See $RUN_URL."
