@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { previewRepoEdit } from '../repo/settings'
-import { HEADROOM, previewCreate, shownCredits } from '../sdk/cost'
+import { HEADROOM, previewCreate, previewCredits, previewDelete, previewReplace, shownCredits, sumPreviews } from '../sdk/cost'
 import { formatDash } from '../view/format'
-import { inviteCost, newRequestCost, orgChangeCost, orgWritesCost, soloMemberPart } from './cost'
+import { inviteCost, newRequestCost, orgChangeCost, orgWritesCost, soloMemberPart, writesCost } from './cost'
 
 /** Charges of real `orgMessage` writes on testnet (2026-12-06, Platform Explorer fees, credits); shown estimates stay at or up to 10% above. */
 const CHARGED = {
@@ -68,5 +68,19 @@ describe('who pays for an organization change', () => {
     expect(shownDash(shownCredits(c.member))).toBe('0.00113')
     expect(c.org).toBeNull()
     expect(orgChangeCost(false, 1, description, { member: true }).member).toEqual(newRequestCost(1, true))
+  })
+})
+
+describe("a 1-of-1 organization's writes as built", () => {
+  it('prices each write by what it states: a create with every first-write subtree, a whole replace, a delete', () => {
+    const repo = { name: 'acme', description: 'A repo', topics: ['rust'] }
+    expect(writesCost([])).toEqual(previewCredits(0))
+    expect(
+      writesCost([
+        { action: 'replace', contractId: 'c', documentType: 'repo', documentId: 'r', revision: 2n, data: repo },
+        { action: 'delete', contractId: 't', documentType: 'topic', documentId: 'old' },
+        { action: 'create', contractId: 't', documentType: 'topic', data: { name: 'rust' } },
+      ]),
+    ).toEqual(sumPreviews([previewReplace('repo', repo), previewDelete('topic'), previewCreate('topic', { name: 'rust' })]))
   })
 })

@@ -80,7 +80,7 @@ describe("an organization's Edit the repo details confirm", () => {
     const c = orgChangeCost(true, 1, previewDelete('writer'))
     act(() => root.render(<ConfirmDialog open onClose={() => undefined} title="Remove Write access" cost={c.member} orgCost={c.org} request confirmLabel="Sign & remove" onConfirm={async () => undefined} />))
     expect(costBox()).toBe('')
-    expect(document.body.textContent).toContain('You pay nothing; the organization gets a small refund.')
+    expect(document.body.textContent).toContain('You pay nothing; the organization may get a small refund.')
     expect(document.body.textContent).not.toMatch(/Refund about|This action is free/)
   })
 })

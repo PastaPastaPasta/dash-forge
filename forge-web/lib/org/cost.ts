@@ -1,4 +1,5 @@
-import { CREDITS_PER_TEXT_BYTE, HEADROOM, previewCredits, shownCredits, type CostPreview } from '../sdk/cost'
+import { CREDITS_PER_TEXT_BYTE, HEADROOM, previewCreate, previewCredits, previewDelete, previewReplace, shownCredits, sumPreviews, type CostPreview } from '../sdk/cost'
+import type { WriteSpec } from './transition'
 
 /**
  * A member's own `forge-org` writes, measured on testnet (2026-11-28, forge-org 61dAELEs…, the QA
@@ -179,4 +180,10 @@ export function orgChangeCost(solo: boolean, parts: number, writes: CostPreview,
 /** A change's price beside its button: the organization's part when it pays at once (the confirm shows the member's), else the member's. */
 export function inlineOrgCost(c: OrgCost): { readonly cost: CostPreview; readonly costLabel?: string } {
   return c.org ? { cost: c.org, costLabel: 'The organization pays' } : { cost: c.member }
+}
+
+/** What a 1-of-1 organization's writes cost it, priced from the writes as built: every first-write subtree counts, and a replace pays for every byte it states. */
+export function writesCost(specs: readonly WriteSpec[]): CostPreview {
+  if (specs.length === 0) return previewCredits(0)
+  return sumPreviews(specs.map((s) => (s.action === 'create' ? previewCreate(s.documentType, s.data) : s.action === 'replace' ? previewReplace(s.documentType, s.data) : previewDelete(s.documentType))))
 }

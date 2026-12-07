@@ -223,7 +223,7 @@ export function ConfirmDialog({
         {costPending ? null : cost ? (
           orgPays && orgCost && cost.credits <= 0 ? (
             orgCost.credits < 0 ? (
-              <p className="text-dense text-anvil-500 dark:text-anvil-400">You pay nothing; the organization gets a small refund.</p>
+              <p className="text-dense text-anvil-500 dark:text-anvil-400">You pay nothing; the organization may get a small refund.</p>
             ) : (
               <CostPreview cost={orgCost} label="The organization pays" note="You pay nothing." />
             )

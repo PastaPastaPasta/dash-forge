@@ -54,7 +54,8 @@ vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk'
 
 const { UnlockCancelled, useOrgRequester } = await import('./use-org-requester')
 const { newRequestCost, soloMemberPart } = await import('@/lib/org/cost')
-const { previewCredits } = await import('@/lib/sdk/cost')
+const { previewCreate, previewCredits } = await import('@/lib/sdk/cost')
+const { creditsAsDash } = await import('@/lib/view/format')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -63,7 +64,7 @@ const sent = vi.fn()
 const SOLO_NEED = previewCredits(1_000_000)
 const ORG_PART = previewCredits(7_000_000)
 const shown = vi.hoisted(() => ({ cost: null as unknown }))
-const harness = vi.hoisted(() => ({ own: true }))
+const harness = vi.hoisted(() => ({ own: true, specs: [] as unknown[] }))
 
 function Harness(): JSX.Element {
   const r = useOrgRequester(ORG_ID)
@@ -73,7 +74,7 @@ function Harness(): JSX.Element {
     <>
       <button
         data-testid="send"
-        onClick={() => void r.submit(async () => ({ specs: [] }) as never, undefined, cost).then(sent, (e: unknown) => sent(e))}
+        onClick={() => void r.submit(async () => ({ specs: harness.specs }) as never, undefined, cost).then(sent, (e: unknown) => sent(e))}
       >
         Send
       </button>
@@ -127,6 +128,7 @@ afterEach(() => {
   svc.state = null
   orgBalance.value = undefined
   harness.own = true
+  harness.specs = []
 })
 
 describe("the write guard's amount", () => {
@@ -176,12 +178,28 @@ describe("the write guard's amount", () => {
     orgs.threshold = 1
     svc.state = { ceremonies: {} }
     orgBalance.value = 2_000_000n
+    harness.specs = [{ action: 'create', contractId: 'c', documentType: 'topic', data: { name: 'rust' } }]
     render()
     await send()
     await vi.waitFor(() => expect(sent).toHaveBeenCalledWith(expect.any(Error)))
-    expect(String((sent.mock.calls.at(-1) as [Error])[0].message)).toMatch(/^Acme's balance \(0\.00002 DASH\) doesn't cover this change: it needs 0\.00005 DASH more\. Nothing was sent\./)
+    const short = previewCreate('topic', { name: 'rust' }).admit.balance - 2_000_000
+    expect(String((sent.mock.calls.at(-1) as [Error])[0].message)).toContain(`Acme's balance (${creditsAsDash(2_000_000)} DASH) doesn't cover this change: it needs ${creditsAsDash(short)} DASH more. Nothing was sent.`)
     expect(svc.solo).not.toHaveBeenCalled()
     expect(orgKey.existing).not.toHaveBeenCalled()
+  })
+
+  it("checks a 1-of-1 organization's balance against the writes as built, not the confirm's preview", async () => {
+    auth.value = { ...SIGNED_IN, unlockScope: 'full' }
+    orgKey.state = 'ready'
+    orgKey.existing.mockResolvedValue(PHRASE)
+    orgs.records = [forgeMade]
+    orgs.threshold = 1
+    svc.state = { ceremonies: {} }
+    orgBalance.value = 2_000_000n
+    harness.specs = [{ action: 'delete', contractId: 'c', documentType: 'topic', documentId: 'd' }]
+    render()
+    await send()
+    await vi.waitFor(() => expect(svc.solo).toHaveBeenCalledTimes(1))
   })
 })
 

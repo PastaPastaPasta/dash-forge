@@ -9,7 +9,7 @@ import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { declaresRoster, publishRequest } from '@/lib/org/actions'
-import { declaredOrgLink, orgNetworkName } from '@/lib/org/gate'
+import { declaredOrgLink, isDeclaredLink, orgNetworkName } from '@/lib/org/gate'
 import { DOC_ORG } from '@/lib/org/platform'
 import { rosterFields } from '@/lib/org/roster'
 import { DOC } from '@/lib/repo/contract'
@@ -41,14 +41,14 @@ export function PublishOrg({ view }: { view: OrgView }): JSX.Element | null {
   const declared = declaresRoster(profile.data?.fields.links ?? [], network, roster)
   if (forge === null || published || view.reconnect || view.unreadLogs > 0 || !profile.settled || profile.error !== null || pending || (roster.source === 'org' && declared)) return null
   const size = record.members.length
-  // Its writes, as the organization pays for them: the roster (created, or a stale one replaced) and the profile's declared link.
-  const fields = { ...rosterFields(roster) }
-  const link = { links: [declaredOrgLink(network, roster.threshold, size)] }
+  // Its writes, as the organization pays for them: the roster unless it was read from Platform, and the profile with its declared link.
+  const link = declaredOrgLink(network, roster.threshold, size)
+  const stored = profile.data?.fields
   const cost = org.cost(
     2,
     sumPreviews([
-      roster.source === 'org' ? previewReplace(DOC_ORG, fields) : previewCreate(DOC_ORG, fields),
-      ...(declared ? [] : [profile.data ? previewReplace(DOC.profile, link) : previewCreate(DOC.profile, link)]),
+      ...(roster.source === 'org' ? [] : [previewCreate(DOC_ORG, { ...rosterFields(roster) })]),
+      ...(declared ? [] : [stored ? previewReplace(DOC.profile, { ...stored, links: [...(stored.links ?? []).filter((l) => !isDeclaredLink(l)), link] }) : previewCreate(DOC.profile, { links: [link] })]),
     ]),
   )
   return (

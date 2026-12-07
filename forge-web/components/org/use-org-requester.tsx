@@ -6,7 +6,7 @@ import { useContext, useRef, useState } from 'react'
 
 import { useAuth } from '@/contexts/auth-context'
 import { ORGS_ON, refreshOrgs, useOrgRecords, useOrgView } from '@/hooks/use-orgs'
-import { newRequestCost, orgChangeCost, type OrgCost } from '@/lib/org/cost'
+import { newRequestCost, orgChangeCost, writesCost, type OrgCost } from '@/lib/org/cost'
 import { useOrgWriteGuard } from './use-org-guard'
 import type { CostPreview } from '@/lib/sdk'
 import { authSdk } from '@/lib/sdk/facade'
@@ -40,7 +40,7 @@ export interface OrgRequester {
    * and `own` (the member's own writes, if any) by the member ({@link orgChangeCost}).
    */
   cost(parts: number, writes: CostPreview, own?: CostPreview): OrgCost
-  /** `cost`: as its confirm showed; a 1-of-1 organization's write is checked against it (the member's part, and the organization's balance). */
+  /** `cost`: as its confirm showed; a 1-of-1 organization's member part is checked against it, the organization's balance against the writes as built. */
   submit(build: (sdk: EvoSDK) => Promise<CreateRequestInput | null>, intent?: string, cost?: OrgCost): Promise<boolean>
   /** A 1-of-1 organization made in Forge: owner actions are signed and sent at once (§12.5). */
   readonly solo: boolean
@@ -89,7 +89,7 @@ export function useOrgRequester(ownerId: string | null): OrgRequester {
     if (!guard(solo && cost ? cost.member : newRequestCost(input.specs.length, needsMember), 'ask the co-signers') || signer === null) {
       throw new Error('Sign in to Forge first: requests are posted with your own identity.')
     }
-    if (solo && cost?.org) await orgCovers(sdk, record, cost.org)
+    if (solo) await orgCovers(sdk, record, writesCost(input.specs.map((x) => ('after' in x ? (x as LaterSpec).after(input.specs.map(() => record.orgId)) : (x as WriteSpec)))))
     const u = await unlock(record)
     if (solo) {
       // 1 of 1: signed with the member's key and sent at once, no co-signers (§12.5).
