@@ -251,19 +251,26 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             phrase,
         } => connect(ctx, group, relay.as_deref(), phrase).await,
         OrgCommand::List { refresh } => {
-            let found = match ctx.connect().await {
-                Ok(c) => known_all(ctx, &c, *refresh).await,
-                Err(e) => Known {
-                    orgs: connected(ctx),
-                    problems: vec![format!(
-                        "Couldn't check Platform for your organizations: {}",
-                        line(&e.to_string())
-                    )],
-                    ..Known::default()
-                },
+            let (mut found, client) = match ctx.connect().await {
+                Ok(c) => (known_all(ctx, &c, *refresh).await, Some(c)),
+                Err(e) => (
+                    Known {
+                        orgs: connected(ctx),
+                        problems: vec![format!(
+                            "Couldn't check Platform for your organizations: {}",
+                            line(&e.to_string())
+                        )],
+                        ..Known::default()
+                    },
+                    None,
+                ),
+            };
+            let unchecked = match &client {
+                Some(c) => refresh_signers(ctx, c, &mut found).await,
+                None => found.orgs.iter().map(|r| r.org_id.clone()).collect(),
             };
             found.note(ctx);
-            list(ctx, &found.orgs, &found.stale, &found.problems);
+            list(ctx, &found.orgs, &found.stale, &found.problems, &unchecked);
             Ok(())
         }
         OrgCommand::Requests { org } => requests(ctx, org.as_deref()).await,
@@ -359,6 +366,22 @@ fn remember(record: &OrgRecord) -> Result<()> {
         Some(i) => record.clone_into(&mut all[i]),
         None => all.push(record.clone()),
     }
+    save_all_to(&path, &all)
+}
+
+/// Save `record`'s threshold and members over its entry in `orgs.json`, leaving the rest of the
+/// entry as it is there now (another dg may have changed it meanwhile).
+fn remember_signers(record: &OrgRecord) -> Result<()> {
+    let path = store_path()?;
+    let mut all = load_all_from(&path)?;
+    let Some(r) = all
+        .iter_mut()
+        .find(|r| r.network == record.network && r.org_id == record.org_id && r.via == record.via)
+    else {
+        return Ok(());
+    };
+    r.threshold = record.threshold;
+    r.members.clone_from(&record.members);
     save_all_to(&path, &all)
 }
 
@@ -669,6 +692,63 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient, refresh: bool) -> Known {
     known
 }
 
+/// Read each organization's signers from Platform as they are now (an organization connected as 1
+/// of 1 may since have grown), a few at a time, keeping what changed in `orgs.json`. Nothing is
+/// written to Platform. One whose current key no longer holds this member's moves to
+/// `found.stale` (connect again).
+/// Returns the ids whose read failed: they keep the counts this computer last saw.
+async fn refresh_signers(ctx: &Ctx, client: &PlatformClient, found: &mut Known) -> Vec<String> {
+    use core_org::session::{current_record, Signers};
+    use futures::stream::{self, StreamExt as _};
+    let Ok(contract) = org_contract(ctx) else {
+        return found.orgs.iter().map(|r| r.org_id.clone()).collect();
+    };
+    let dir = crate::config::config_dir().ok();
+    let now: Vec<_> = stream::iter(&found.orgs)
+        .map(|record| {
+            let ceremony = dir
+                .as_deref()
+                .map(|d| load_ceremony_in(d, record))
+                .unwrap_or_default();
+            tokio::time::timeout(
+                SIGNERS_WAIT,
+                current_record(client, &contract, record, ceremony),
+            )
+        })
+        .buffered(SIGNERS_WINDOW)
+        .collect()
+        .await;
+    let mut unchecked = Vec::new();
+    let mut kept = Vec::new();
+    for (record, read) in std::mem::take(&mut found.orgs).into_iter().zip(now) {
+        match read {
+            Ok(Ok(Signers::Current(now))) => {
+                if *now != record {
+                    let _ = remember_signers(&now);
+                }
+                kept.push(*now);
+            }
+            Ok(Ok(Signers::NotInKey)) => {
+                if !found.stale.contains(&record.org_id) {
+                    found.stale.push(record.org_id);
+                }
+            }
+            _ => {
+                unchecked.push(record.org_id.clone());
+                kept.push(record);
+            }
+        }
+    }
+    found.orgs = kept;
+    unchecked
+}
+
+/// How many organizations `dg org list` reads at once.
+const SIGNERS_WINDOW: usize = 4;
+
+/// How long `dg org list` waits for one organization's signers.
+const SIGNERS_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Read `record`'s organization from Platform, and name the members its record only numbers
 /// (the network part of that runs until the relay has answered once: what it found is kept
 /// beside the record).
@@ -890,9 +970,17 @@ const NO_ORGS: [&str; 2] = [
 /// `dg org show`'s pointer, printed only while a request is open as `dg org requests` counts them.
 const OPEN_REQUESTS_HINT: &str = "`dg org requests` shows its open requests.";
 
-fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
+/// The organizations' lines. `unchecked`: those whose signers could not be read from Platform
+/// now, shown as this computer last saw them.
+fn list(
+    ctx: &Ctx,
+    orgs: &[OrgRecord],
+    stale: &[String],
+    problems: &[String],
+    unchecked: &[String],
+) {
     ctx.emit(
-        json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems }),
+        json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems, "unchecked": unchecked }),
         || {
             for o in stale {
                 println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>` (`dg org list --refresh` looks again)");
@@ -903,16 +991,27 @@ fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
                 }
             }
             for r in orgs {
-                println!(
-                    "{}  {} of {}  {}",
-                    line(&r.label),
-                    r.threshold,
-                    r.members.len(),
-                    r.org_id
-                );
+                println!("{}", org_line(r, unchecked.contains(&r.org_id)));
             }
         },
     );
+}
+
+/// An organization's line in `dg org list`: its name, N of M and id; `unchecked` when the counts
+/// are this computer's last read, not Platform's now.
+fn org_line(r: &OrgRecord, unchecked: bool) -> String {
+    format!(
+        "{}  {} of {}{}  {}",
+        line(&r.label),
+        r.threshold,
+        r.members.len(),
+        if unchecked {
+            " (may be out of date)"
+        } else {
+            ""
+        },
+        r.org_id
+    )
 }
 
 /// One request's row: who signed, its status (with Platform's view and the review when
@@ -1024,7 +1123,7 @@ async fn requests(ctx: &Ctx, which: Option<&str>) -> Result<()> {
         None => all,
     };
     if orgs.is_empty() {
-        list(ctx, &orgs, &[], &[]);
+        list(ctx, &orgs, &[], &[], &[]);
         return Ok(());
     }
     let forge = ctx.target.require_v2()?.clone();
@@ -2242,6 +2341,25 @@ mod tests {
             dismissed: Vec::new(),
             via: None,
         }
+    }
+
+    /// `dg org list` shows the counts Platform gave now; when that read failed, the last ones
+    /// seen here, marked.
+    #[test]
+    fn an_org_line_marks_counts_it_could_not_read_now() {
+        let mut r = record("testnet", "Org1", "Rewalk 1206");
+        r.members = (1..=2)
+            .map(|index| core_org::MemberRecord {
+                index,
+                name: format!("member {index}"),
+                auth_pub: format!("{index:064}"),
+            })
+            .collect();
+        assert_eq!(org_line(&r, false), "Rewalk 1206  2 of 2  Org1");
+        assert_eq!(
+            org_line(&r, true),
+            "Rewalk 1206  2 of 2 (may be out of date)  Org1"
+        );
     }
 
     #[test]
