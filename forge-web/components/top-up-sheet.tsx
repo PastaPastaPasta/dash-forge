@@ -29,7 +29,7 @@ import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advan
 import { KeyBudgetText, KeyFundsLine } from '@/components/funds-summary'
 import { faucetUrls } from '@/lib/faucets'
 import { typicalIssueCredits } from '@/lib/sdk'
-import { issueCoverageParts, renewsInWallet, type KeyLimits } from '@/lib/view/funds'
+import { issueCoverageParts, renewsInWallet, sheetFunds, type KeyLimits } from '@/lib/view/funds'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
 import { creditsToDash } from '@/lib/sdk/cost'
@@ -48,7 +48,7 @@ export function faucetUrl(): string | null {
  */
 const ISSUE_CREDITS = typicalIssueCredits()
 
-function BlockerDescription({ reason, balance, keyLimits }: { reason: TopUpReason; balance: string | null; keyLimits: KeyLimits | null }): JSX.Element {
+function BlockerDescription({ reason, balance, keyLimits, after }: { reason: TopUpReason; balance: string | null; keyLimits: KeyLimits | null; after: 'covered' | 'read' | null }): JSX.Element {
   const shortfall = reason.shortfall && reason.shortfall > 0n
     ? <> (short by {creditsAsDash(Number(reason.shortfall))} DASH<FiatNote dash={creditsToDash(Number(reason.shortfall))} />)</>
     : null
@@ -60,6 +60,12 @@ function BlockerDescription({ reason, balance, keyLimits }: { reason: TopUpReaso
       return <>This browser&apos;s key has {keyLimits?.remaining != null && keyLimits.total != null ? <><KeyBudgetText remaining={keyLimits.remaining} total={keyLimits.total} /> of budget</> : 'little budget'} left. Top it up or renew it before your next write.</>
     }
     return <>This browser&apos;s key does not have enough budget left for this write{shortfall}. Reading still works.</>
+  }
+  if (reason.blocker === 'balance' && after === 'covered') {
+    return <>Your identity&apos;s balance{balance !== null ? <> ({creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance />)</> : null} now covers this write.</>
+  }
+  if (reason.blocker === 'balance' && after === 'read') {
+    return <>Your identity&apos;s balance is now {balance !== null ? <>{creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance /></> : 'being read'}.</>
   }
   if (reason.blocker === 'balance') {
     return <>Your identity&apos;s balance{balance !== null ? <> ({creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance />)</> : null} does not cover this write{shortfall}. Reading still works; drafts stay here.</>
@@ -84,15 +90,16 @@ export function TopUpSheet(): JSX.Element | null {
   const { identity, storage, keyLimits, balance, funds, origin, unlimitedKey, refreshBalance } = useAuth()
   const [other, setOther] = useState(false)
   const [checking, setChecking] = useState(false)
-  const [checked, setChecked] = useState<{ ok: true } | { ok: false; error: string } | null>(null)
+  // For the sheet it was read for: a later sheet starts from what it opened with.
+  const [checked, setChecked] = useState<{ reason: TopUpReason | null; ok: true } | { reason: TopUpReason | null; ok: false; error: string } | null>(null)
   const checkAgain = async (): Promise<void> => {
     setChecking(true)
     setChecked(null)
     try {
       await refreshBalance()
-      setChecked({ ok: true })
+      setChecked({ reason, ok: true })
     } catch (e) {
-      setChecked({ ok: false, error: errorMessage(e) })
+      setChecked({ reason, ok: false, error: errorMessage(e) })
     } finally {
       setChecking(false)
     }
@@ -111,9 +118,49 @@ export function TopUpSheet(): JSX.Element | null {
     }
   }, [identity])
   const [topUpKey, setTopUpKey] = useState(false)
+  // What a top-up from this sheet answered, for the sheet it landed in.
+  const [toppedUp, setToppedUp] = useState<{ reason: TopUpReason; balance: bigint | null } | null>(null)
+  const [leaving, setLeaving] = useState(false)
   if (identity === null) return null
   if (topUpKey) return <KeyTopUpDialog onClose={() => setTopUpKey(false)} />
   if (reason === null) return null
+  // Once a top-up lands or the balance is read again, the sheet recomputes from the funds now
+  // instead of keeping the shortfall it opened with.
+  const landed = toppedUp !== null && toppedUp.reason === reason ? toppedUp : null
+  const reread = checked !== null && checked.ok && checked.reason === reason
+  const balanceSheet = reason.blocker === 'balance'
+  const now = sheetFunds({
+    ...(balanceSheet && !reason.proactive && reason.shortfall !== undefined ? { shortfall: reason.shortfall } : {}),
+    ...(balanceSheet && !reason.proactive && reason.need !== undefined ? { need: reason.need } : {}),
+    balance: balance === null ? null : BigInt(balance),
+    toppedUp: landed?.balance ?? null,
+    fresh: !balanceSheet ? null : landed !== null ? 'landed' : reread ? 'reread' : null,
+  })
+  const shownBalance = now.balance === null ? null : now.balance.toString()
+  const shownReason: TopUpReason = balanceSheet && !reason.proactive ? { ...reason, shortfall: now.shortfall ?? 0n } : reason
+  const onToppedUp = (b: bigint | null): void => setToppedUp({ reason, balance: b })
+  // Covered now (or nothing says what the write needs): back to the write, which checks again.
+  // Topped up ahead of any write: done.
+  const next = reason.proactive ? (landed !== null ? 'Done' : null) : now.after !== null ? 'Continue' : null
+  // The write checks the session's balance again: read it first when it is behind the top-up.
+  const goOn = async (): Promise<void> => {
+    if (landed?.balance != null && (balance === null || BigInt(balance) < landed.balance)) {
+      setLeaving(true)
+      try {
+        await refreshBalance()
+      } catch {
+        // The write's own check still guards it.
+      } finally {
+        setLeaving(false)
+      }
+    }
+    close()
+  }
+  const nextButton = next === null ? null : (
+    <Button variant="primary" className="w-full" onClick={() => void goOn()} disabled={leaving} data-testid="top-up-next">
+      {next}
+    </Button>
+  )
   const coverage = issueCoverageParts(funds?.spendable ?? null, ISSUE_CREDITS)
   const keyProblem = reason.blocker !== 'balance'
   // A stored Forge browser key with a budget can take more budget in place.
@@ -136,10 +183,10 @@ export function TopUpSheet(): JSX.Element | null {
       open
       onClose={close}
       title={title}
-      description={<BlockerDescription reason={reason} balance={balance} keyLimits={keyLimits} />}
+      description={<BlockerDescription reason={shownReason} balance={shownBalance} keyLimits={keyLimits} after={reason.proactive ? null : now.after} />}
     >
       <div className="space-y-3 text-dense" data-testid="top-up-sheet" data-blocker={reason.blocker}>
-        {reason.proactive ? <KeyFundsLine /> : null}
+        {reason.proactive ? <KeyFundsLine balance={shownBalance} /> : null}
         {keyProblem ? (
           <>
             {inWallet ? (
@@ -188,7 +235,7 @@ export function TopUpSheet(): JSX.Element | null {
           </>
         ) : phraseIsAdvanced() ? (
           <>
-            {walletIdentity ? (
+            {next !== null ? null : walletIdentity ? (
               <p data-testid="top-up-in-dashpay">Buy credits in DashPay or Dash Wallet, then check again.</p>
             ) : (
               <>
@@ -196,57 +243,67 @@ export function TopUpSheet(): JSX.Element | null {
                 <CopyRow text={identity} label="Copy identity id" />
               </>
             )}
-            <Button variant="primary" className="w-full" loading={checking} onClick={() => void checkAgain()} data-testid="top-up-check-again">
-              Check again
-            </Button>
-            {checked !== null ? (
+            {nextButton ?? (
+              <Button variant="primary" className="w-full" loading={checking} onClick={() => void checkAgain()} data-testid="top-up-check-again">
+                Check again
+              </Button>
+            )}
+            {checked !== null && checked.reason === reason && next === null ? (
               <p role="status" data-testid="top-up-checked" className={checked.ok ? 'text-[12px] text-anvil-600 dark:text-anvil-300' : 'text-[12px] text-danger-700 dark:text-danger-400'}>
                 {checked.ok ? (
-                  <>Your balance is {balance !== null ? <>{creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance /></> : 'being read'}.</>
+                  <>Your balance is {shownBalance !== null ? <>{creditsAsDash(Number(shownBalance))} DASH<FiatNote dash={creditsToDash(Number(shownBalance))} balance /></> : 'being read'}.</>
                 ) : (
                   <>Couldn&apos;t read your balance: {checked.error}</>
                 )}
               </p>
             ) : null}
-            <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="top-up-coverage">
-              {coverage.before}{creditsAsDash(coverage.credits)} DASH<FiatNote dash={creditsToDash(coverage.credits)} />{coverage.after}
-            </p>
-            <details className="text-dense" data-testid="top-up-other-ways" open={unfinishedTopUp || undefined}>
-              <summary className="cursor-pointer text-[12px] text-anvil-500 dark:text-anvil-400 coarse:flex coarse:min-h-11 coarse:items-center">Other ways to add credits</summary>
-              <div className="mt-2 space-y-2">
-                {walletIdentity ? (
-                  <>
-                    <p className="text-[12px] text-anvil-600 dark:text-anvil-300">Anyone with credits, or a wallet with identity support, can top up this identity with its ID:</p>
-                    <CopyRow text={identity} label="Copy identity id" />
-                  </>
-                ) : null}
-                <PhraseAdvanced label="Top up from this browser with your recovery phrase" testId="top-up-phrase" defaultOpen={unfinishedTopUp}>
-                  <IdentityTopUpFlow faucets={faucetUrls()} />
-                </PhraseAdvanced>
-              </div>
-            </details>
+            {next === null ? (
+              <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="top-up-coverage">
+                {coverage.before}{creditsAsDash(coverage.credits)} DASH<FiatNote dash={creditsToDash(coverage.credits)} />{coverage.after}
+              </p>
+            ) : null}
+            {next !== null && landed === null ? null : (
+              <details className="text-dense" data-testid="top-up-other-ways" open={unfinishedTopUp || undefined}>
+                <summary className="cursor-pointer text-[12px] text-anvil-500 dark:text-anvil-400 coarse:flex coarse:min-h-11 coarse:items-center">Other ways to add credits</summary>
+                <div className="mt-2 space-y-2">
+                  {walletIdentity ? (
+                    <>
+                      <p className="text-[12px] text-anvil-600 dark:text-anvil-300">Anyone with credits, or a wallet with identity support, can top up this identity with its ID:</p>
+                      <CopyRow text={identity} label="Copy identity id" />
+                    </>
+                  ) : null}
+                  <PhraseAdvanced label="Top up from this browser with your recovery phrase" testId="top-up-phrase" defaultOpen={unfinishedTopUp}>
+                    <IdentityTopUpFlow faucets={faucetUrls()} onToppedUp={onToppedUp} />
+                  </PhraseAdvanced>
+                </div>
+              </details>
+            )}
           </>
         ) : (
           <>
             {/* From this browser: a deposit address any wallet (or the faucet) can pay (QW-012). */}
-            <IdentityTopUpFlow faucets={faucetUrls()} />
-            <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="top-up-coverage">
-              {coverage.before}{creditsAsDash(coverage.credits)} DASH<FiatNote dash={creditsToDash(coverage.credits)} />{coverage.after}
-            </p>
-            <div>
-              <button type="button" aria-expanded={other} onClick={() => setOther((o) => !o)} className="hit-area text-[12px] text-anvil-500 underline hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100">
-                Other ways to add credits
-              </button>
-              {other ? (
-                <div className="mt-2 space-y-2" data-testid="top-up-other-ways">
-                  <p className="text-[12px] text-anvil-600 dark:text-anvil-300">
-                    A wallet with identity support (Dash Wallet&apos;s DashPay, the Dash bridge) can top up this identity directly, and anyone
-                    with credits can transfer some to it. Either way they need its ID:
-                  </p>
-                  <CopyRow text={identity} label="Copy identity id" />
+            <IdentityTopUpFlow faucets={faucetUrls()} onToppedUp={onToppedUp} />
+            {nextButton ?? (
+              <>
+                <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="top-up-coverage">
+                  {coverage.before}{creditsAsDash(coverage.credits)} DASH<FiatNote dash={creditsToDash(coverage.credits)} />{coverage.after}
+                </p>
+                <div>
+                  <button type="button" aria-expanded={other} onClick={() => setOther((o) => !o)} className="hit-area text-[12px] text-anvil-500 underline hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100">
+                    Other ways to add credits
+                  </button>
+                  {other ? (
+                    <div className="mt-2 space-y-2" data-testid="top-up-other-ways">
+                      <p className="text-[12px] text-anvil-600 dark:text-anvil-300">
+                        A wallet with identity support (Dash Wallet&apos;s DashPay, the Dash bridge) can top up this identity directly, and anyone
+                        with credits can transfer some to it. Either way they need its ID:
+                      </p>
+                      <CopyRow text={identity} label="Copy identity id" />
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-            </div>
+              </>
+            )}
           </>
         )}
       </div>
