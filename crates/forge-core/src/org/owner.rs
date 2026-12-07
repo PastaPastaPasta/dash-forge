@@ -48,13 +48,17 @@ pub fn parse_declared_org(link: &str, network: &str) -> Option<(u32, u32)> {
     (threshold >= 1 && threshold <= size && size <= 64).then_some((threshold, size))
 }
 
-fn percent_decode(s: &str) -> Option<String> {
+/// `s` with every `%xx` decoded, or `None` when a `%` is not followed by two hex digits or the
+/// result is not UTF-8.
+pub(crate) fn percent_decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let h = s.get(i + 1..i + 3)?;
+            let h = s
+                .get(i + 1..i + 3)
+                .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
             out.push(u8::from_str_radix(h, 16).ok()?);
             i += 3;
         } else {
@@ -144,6 +148,8 @@ mod tests {
             "https://multisig.dashhq.org/?network=testnet&x=1#org=2of3",
             "http://multisig.dashhq.org/?network=testnet#org=2of3",
             "https://evil.example/?network=testnet#org=2of3",
+            // `%` takes exactly two hex digits (`%+1` is not an escape)
+            "https://multisig.dashhq.org/?network=%+1testnet#org=2of3",
         ] {
             assert_eq!(parse_declared_org(bad, "testnet"), None, "{bad}");
         }
