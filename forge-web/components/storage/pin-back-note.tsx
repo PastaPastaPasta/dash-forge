@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 
 import type { StorageConfigState } from '@/hooks/use-storage-config'
@@ -15,11 +15,17 @@ export function PinBackNote({ storage }: { storage: StorageConfigState }): JSX.E
     const back = safeNext(new URLSearchParams(location.search).get('next'))
     setNext(back !== null && isPinReturn(back) ? back : null)
   }, [])
-  if (next === null || copyableProfiles(storage.config?.profiles ?? []).length === 0) return null
+  const ready = next !== null && copyableProfiles(storage.config?.profiles ?? []).length > 0
+  const ref = useRef<HTMLParagraphElement>(null)
+  // Saving a profile happens at the foot of a long wizard: bring the one next step into view.
+  useEffect(() => {
+    if (ready) ref.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [ready])
+  if (!ready) return null
   return (
-    <p className="flex flex-wrap items-center gap-2 rounded-md border border-forge-200 bg-forge-50 px-3 py-2 text-dense dark:border-forge-900 dark:bg-forge-950" data-testid="pin-back">
+    <p ref={ref} className="flex flex-wrap items-center gap-2 rounded-md border border-forge-200 bg-forge-50 px-3 py-2 text-dense dark:border-forge-900 dark:bg-forge-950" data-testid="pin-back">
       Your storage is ready for pinning.
-      <Link href={next} className={buttonClass({ variant: 'primary', size: 'sm' })}>{backLabel(next)}</Link>
+      <Link href={next!} className={buttonClass({ variant: 'primary', size: 'sm' })}>{backLabel(next)}</Link>
     </p>
   )
 }

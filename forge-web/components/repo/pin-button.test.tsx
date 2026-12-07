@@ -16,7 +16,8 @@ vi.mock('@/hooks/use-repo-pin', () => ({ useRepoPin: () => ({
   profiles: state.profile ? [{ name: 'kubo' }] : [], profile: state.profile ? { name: 'kubo' } : null, rows: [], summary: null, error: null, running: false,
   start: state.start, cancel: state.cancel, setChosen: vi.fn(),
 }) }))
-vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: state.check }) }))
+vi.mock('@/hooks/use-route', () => ({ usePathname: () => '/repo/', useSearchParams: () => new URLSearchParams('owner=owner&name=repo') }))
+vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: state.check, disabledReason: null }) }))
 vi.mock('@/hooks/use-public-pin', () => ({ usePublicPin: () => state.pub }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: ({ cost }: { cost: { credits: number } }) => <span data-testid="cost">{cost.credits}</span> }))
@@ -26,7 +27,7 @@ const repo = { forge: { core: 'core' }, repoId: 'r', ownerId: 'owner', name: 're
 const R2 = { name: 'r2', settings: { kind: 's3', publicUrl: 'https://cdn.example', prefix: '' } }
 const KUBO = { name: 'node', settings: { kind: 'ipfs-kubo', publicGateway: '' } }
 const mine = (n: number) => ({ id: `m${n}`, repoId: 'r', packHash: pack(n).packHash, kind: 1, uris: ['https://cdn.example/x'] })
-function publicPin(over: Record<string, unknown> = {}, status: unknown = { packs: [pack(1), pack(2)], mine: [], missing: [pack(1), pack(2)], tooLarge: [] }) {
+function publicPin(over: Record<string, unknown> = {}, status: unknown = { packs: [pack(1), pack(2)], mine: [], missing: [pack(1), pack(2)], onPlatform: [], tooLarge: [] }) {
   state.pub = {
     storage: { needsUnlock: false, loading: false, error: null }, status: { data: status, error: null },
     profiles: [R2], profile: R2, setChosen: vi.fn(), running: null, error: null, summary: null, rows: [],
@@ -53,6 +54,13 @@ describe('Pin on a public repo', () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull()
   })
 
+  it('says plainly that Platform already keeps a repo stored there, with Done as the one action', async () => {
+    publicPin({}, { packs: [pack(1)], mine: [], missing: [], onPlatform: [pack(1)], tooLarge: [] }); await render(); await open()
+    expect(host.querySelector('[data-testid="pin-state"]')?.textContent).toBe('Dash Platform keeps this repository’s files permanently, so there is nothing to pin.')
+    expect([...host.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim())).toEqual(expect.arrayContaining(['Done']))
+    expect(host.querySelector('[data-testid="cost"]')).toBeNull()
+  })
+
   it('reopens after storage setup sends you back', async () => {
     history.replaceState(null, '', '/owner/repo?repo=r#pin'); await render()
     expect(host.querySelector('[role="dialog"]')).not.toBeNull()
@@ -62,11 +70,11 @@ describe('Pin on a public repo', () => {
 
   it('labels the header button from your records', async () => {
     await render(); expect(header().textContent?.trim()).toBe('Pin')
-    publicPin({}, { packs: [pack(1), pack(2)], mine: [mine(1)], missing: [pack(2)], tooLarge: [] }); await render()
+    publicPin({}, { packs: [pack(1), pack(2)], mine: [mine(1)], missing: [pack(2)], onPlatform: [], tooLarge: [] }); await render()
     expect(header().textContent?.trim()).toBe('Update pin (1 new)')
-    publicPin({}, { packs: [pack(1)], mine: [mine(1)], missing: [], tooLarge: [] }); await render()
+    publicPin({}, { packs: [pack(1)], mine: [mine(1)], missing: [], onPlatform: [], tooLarge: [] }); await render()
     expect(header().textContent?.trim()).toBe('Pinned')
-    publicPin({}, { packs: [pack(1), pack(2, 600 * 1048576)], mine: [mine(1)], missing: [], tooLarge: [pack(2, 600 * 1048576)] }); await render()
+    publicPin({}, { packs: [pack(1), pack(2, 600 * 1048576)], mine: [mine(1)], missing: [], onPlatform: [], tooLarge: [pack(2, 600 * 1048576)] }); await render()
     expect(header().textContent?.trim()).toBe('Update pin (1 new)')
   })
 
@@ -97,7 +105,7 @@ describe('Pin on a public repo', () => {
   })
 
   it('updates only the new files, and offers Unpin', async () => {
-    publicPin({}, { packs: [pack(1), pack(2)], mine: [mine(1)], missing: [pack(2)], tooLarge: [] })
+    publicPin({}, { packs: [pack(1), pack(2)], mine: [mine(1)], missing: [pack(2)], onPlatform: [], tooLarge: [] })
     await render(); await open()
     expect(host.querySelector('[data-testid="pin-plan"]')?.textContent).toBe('1 file · 1.0 MiB → r2')
     await act(async () => buttons('Update pin (1 new)')[1]!.click())
@@ -107,7 +115,7 @@ describe('Pin on a public repo', () => {
   })
 
   it('says Pinned with Done as the one closing action', async () => {
-    publicPin({}, { packs: [pack(1)], mine: [mine(1)], missing: [], tooLarge: [] })
+    publicPin({}, { packs: [pack(1)], mine: [mine(1)], missing: [], onPlatform: [], tooLarge: [] })
     await render(); await open()
     expect(host.querySelector('[data-testid="pin-state"]')?.textContent).toBe('Pinned: every file has a copy on your storage.')
     expect(buttons('Done')).toHaveLength(1)
@@ -116,7 +124,7 @@ describe('Pin on a public repo', () => {
   })
 
   it('names the command in the main text when every file left is too large for the browser', async () => {
-    publicPin({}, { packs: [pack(1), pack(2, 600 * 1048576)], mine: [mine(1)], missing: [], tooLarge: [pack(2, 600 * 1048576)] })
+    publicPin({}, { packs: [pack(1), pack(2, 600 * 1048576)], mine: [mine(1)], missing: [], onPlatform: [], tooLarge: [pack(2, 600 * 1048576)] })
     await render(); await open()
     expect(host.querySelector('[data-testid="pin-state"]')?.textContent).toBe('1 file has a copy on your storage. 1 file over 512 MiB is too large for the browser; pin it with:')
     expect(buttons('Done')).toHaveLength(1)
@@ -126,16 +134,17 @@ describe('Pin on a public repo', () => {
   })
 
   it('leads to storage setup and the self-host guide when there is no usable storage', async () => {
-    history.replaceState(null, '', '/owner/repo?repo=r')
+    // The address bar shows the short URL; the way back is the route, which client navigation can reach.
+    history.replaceState(null, '', '/owner/repo')
     publicPin({ profiles: [], profile: null }); await render(); await open()
     const setup = [...host.querySelectorAll('a')].find((a) => a.textContent === 'Set up storage')
-    expect(setup?.getAttribute('href')).toBe(`/settings/storage/?next=${encodeURIComponent('/owner/repo?repo=r#pin')}`)
+    expect(setup?.getAttribute('href')).toBe(`/settings/storage/?next=${encodeURIComponent('/repo/?owner=owner&name=repo#pin')}`)
     expect([...host.querySelectorAll('a')].find((a) => a.textContent === 'Self-host guide')?.getAttribute('href')).toBe('/docs/self-host-backend/')
     expect([...host.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent?.trim())).not.toContain('Pin')
   })
 
   it('keeps detail, large-file counts and the follow command collapsed', async () => {
-    publicPin({}, { packs: [pack(1), pack(2, 600 * 1048576)], mine: [], missing: [pack(1)], tooLarge: [pack(2, 600 * 1048576)] })
+    publicPin({}, { packs: [pack(1), pack(2, 600 * 1048576)], mine: [], missing: [pack(1)], onPlatform: [], tooLarge: [pack(2, 600 * 1048576)] })
     await render(); await open()
     const details = host.querySelector('details')!
     expect(details.open).toBe(false)

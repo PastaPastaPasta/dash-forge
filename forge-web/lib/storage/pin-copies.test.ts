@@ -158,9 +158,10 @@ describe('the address a pin records', () => {
 })
 
 describe('pinned state', () => {
-  const a = packOf(new Uint8Array([1, 2, 3]), 1)
-  const b = packOf(new Uint8Array([4, 5]), 2, { kind: 1 })
-  const big = packOf(new Uint8Array([6]), 3, { sizeBytes: COPY_MAX_BYTES + 1 })
+  const ext = { storage: 1, uris: ['https://cdn.example/p'] }
+  const a = packOf(new Uint8Array([1, 2, 3]), 1, ext)
+  const b = packOf(new Uint8Array([4, 5]), 2, { ...ext, kind: 1 })
+  const big = packOf(new Uint8Array([6]), 3, { ...ext, sizeBytes: COPY_MAX_BYTES + 1 })
 
   it("lists each member's pack once, across kinds, superseded ones included", () => {
     const writerCopy = { ...a, documentId: 'w', uploader: 'W', ownerRole: 'writer' as const, createdAt: 4 }
@@ -184,6 +185,15 @@ describe('pinned state', () => {
     expect(pinLabel(pinStatus(packs, []))).toBe('Pin')
     expect(pinLabel(pinStatus(packs, [mine(a.packHash)]))).toBe('Update pin (1 new)')
     expect(pinLabel(pinStatus(packs, [mine(a.packHash), mine(b.packHash.toUpperCase())]))).toBe('Pinned')
+  })
+
+  it('skips what a member keeps on Platform (permanent), but not a stranger\'s Platform claim', () => {
+    const chunks = packOf(new Uint8Array([20]), 20)
+    const claimed: PackManifest = { ...a, documentId: 'sc', uploader: 'S', ownerRole: null, storage: 0, uris: [], createdAt: 21 }
+    const status = pinStatus(repoPacks([chunks, a, claimed]), [])
+    expect(status.onPlatform.map((p) => p.packHash)).toEqual([chunks.packHash])
+    expect(status.missing.map((p) => p.packHash)).toEqual([a.packHash])
+    expect(pinLabel(pinStatus(repoPacks([chunks]), []))).toBe('Pin')
   })
 
   it('copies only what a browser can, and still counts a pack too large for it as new', () => {

@@ -24,7 +24,7 @@ let host: HTMLDivElement; let root: Root; let view: ReturnType<typeof usePublicP
 function Probe() { view = usePublicPin(repo); return <span>{view.error}</span> }
 const render = async () => { await act(async () => root.render(<Probe />)) }
 beforeEach(() => {
-  state.status = { packs: missing, mine: [{ id: 'm1' }, { id: 'm2' }], missing, tooLarge: [] }
+  state.status = { packs: missing, mine: [{ id: 'm1' }, { id: 'm2' }], missing, onPlatform: [], tooLarge: [] }
   state.read.mockReset().mockImplementation(async () => state.status)
   state.pin.mockReset().mockResolvedValue({ recorded: 1, failed: 0, sizeBytes: 1 }); state.del.mockReset().mockResolvedValue({ deleted: true }); state.reload.mockReset(); state.check.mockReset().mockReturnValue(true)
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
@@ -56,7 +56,7 @@ describe('a public pin', () => {
 
   it('signs nothing when a pack the price did not cover landed since, and says so', async () => {
     const more = [...missing, { packHash: 'b'.repeat(64), sizeBytes: 1, source: {} }]
-    state.read.mockResolvedValue({ packs: more, mine: [{ id: 'm1' }], missing: more, tooLarge: [] })
+    state.read.mockResolvedValue({ packs: more, mine: [{ id: 'm1' }], missing: more, onPlatform: [], tooLarge: [] })
     await render()
     await act(async () => view.start(COST))
     expect(state.pin).not.toHaveBeenCalled()
@@ -65,7 +65,7 @@ describe('a public pin', () => {
   })
 
   it('reprices when your records were removed elsewhere (a CLI unpin)', async () => {
-    state.read.mockResolvedValue({ packs: missing, mine: [], missing, tooLarge: [] })
+    state.read.mockResolvedValue({ packs: missing, mine: [], missing, onPlatform: [], tooLarge: [] })
     await render()
     await act(async () => view.start(COST))
     expect(state.pin).not.toHaveBeenCalled()
@@ -74,8 +74,8 @@ describe('a public pin', () => {
 
   it('copies only what is still missing when some was pinned elsewhere since', async () => {
     const two = [...missing, { packHash: 'b'.repeat(64), sizeBytes: 1, source: {} }]
-    state.status = { packs: two, mine: [{ id: 'm1' }], missing: two, tooLarge: [] }
-    state.read.mockResolvedValue({ packs: two, mine: [{ id: 'm1' }], missing, tooLarge: [] })
+    state.status = { packs: two, mine: [{ id: 'm1' }], missing: two, onPlatform: [], tooLarge: [] }
+    state.read.mockResolvedValue({ packs: two, mine: [{ id: 'm1' }], missing, onPlatform: [], tooLarge: [] })
     await render()
     await act(async () => view.start(COST))
     expect(state.pin.mock.calls[0]![4]).toEqual(missing)
