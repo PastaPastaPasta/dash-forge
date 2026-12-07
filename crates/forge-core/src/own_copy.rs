@@ -116,6 +116,7 @@ pub const PIN_KINDS: [u8; 6] = [
 pub fn held_on_platform(copies: &[&PackManifestInfo], roles: &RoleMap) -> bool {
     copies.iter().any(|m| {
         m.storage == 0
+            && m.chunk_count > 0
             && matches!(
                 roles.get(&m.owner_id),
                 Some(crate::rules::v2::Role::Maintainer | crate::rules::v2::Role::Writer)
@@ -280,11 +281,25 @@ mod tests {
             tips: Vec::new(),
             created_at_block_height: 0,
         };
-        let roles: RoleMap = [("M".to_string(), crate::rules::v2::Role::Maintainer)].into();
+        use crate::rules::v2::Role;
+        let roles: RoleMap = [
+            ("M".to_string(), Role::Maintainer),
+            ("W".to_string(), Role::Writer),
+            ("R".to_string(), Role::Reader),
+        ]
+        .into();
         let (member_chunks, member_ext, stranger_chunks) =
             (copy("M", 0), copy("M", 1), copy("S", 0));
         assert!(held_on_platform(&[&member_ext, &member_chunks], &roles));
+        assert!(held_on_platform(&[&copy("W", 0)], &roles));
         assert!(!held_on_platform(&[&member_ext, &stranger_chunks], &roles));
+        assert!(!held_on_platform(&[&copy("R", 0)], &roles));
+        assert!(!held_on_platform(&[&member_ext], &roles));
+        let no_chunks = PackManifestInfo {
+            chunk_count: 0,
+            ..copy("M", 0)
+        };
+        assert!(!held_on_platform(&[&no_chunks], &roles));
     }
 
     #[test]
