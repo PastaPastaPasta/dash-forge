@@ -266,6 +266,6 @@ For example, the dry run of a repository with about 800 KiB of packs, 36 PRs, 20
 | **Email notifications** | None on forge.dashhq.org or testnet-forge.dashhq.org: no server sends them. A site operator can run the optional [forge-notify](../hosting/forge-notify.md) service for email and Web Push | The web app's **Notifications**, or a webhook to your own notifier |
 | **Code search** | Within one repository, in the web app: built in your browser from the repository's files, the default branch only for a large repository ([Search the code](quick-start.md#search-the-code)). No search across repositories: that needs an indexer, and Forge runs none | `git grep` in a clone |
 | **Secret scanning, Dependabot** | None | Run those tools locally or in your own CI |
-| **Private repositories in the web app** | The web app reads private repositories and supports issues, PRs, reviews and PR merges, but can't commit files directly to branches, update branches or apply suggestions in them yet | Use `dg` for those |
+| **Private repositories in the web app** | The web app reads private repositories and supports creating, editing, renaming and deleting files, issues, PRs, reviews and PR merges, but can't update branches or apply suggestions in them yet | Use `dg` for those |
 
 The [FAQ](../FAQ.md) has more on what Forge is and isn't.
