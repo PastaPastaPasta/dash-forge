@@ -45,7 +45,7 @@ import { onPrivateSessionsClosed } from '@/lib/repo/private-session'
 import { sealArtifact } from '@/lib/repo/private-writes'
 import { BRANCH_PREFIX } from '@/lib/repo/ref-admin'
 import { matchesProtected } from '@/lib/rules'
-import { EXISTING, previewCreate, sumPreviews } from '@/lib/sdk'
+import { EXISTING, previewCreate, previewCredits, sumPreviews } from '@/lib/sdk'
 import { spendAction } from '@/lib/spend-toast'
 import type { ObjectReader, RepoHome } from '@/lib/view'
 import { savePrDraft } from '@/lib/view/pr-draft'
@@ -84,6 +84,8 @@ export interface FileCommitPanelProps {
   readonly onCommitted: (result: CommittedResult) => void
   readonly onBusyChange?: (busy: boolean) => void
   readonly onCancel?: () => void
+  /** Leaves the page after a commit that opens a pull request (default `router.push`). */
+  readonly navigate?: (href: string) => void
 }
 
 const EMPTY_READER: ObjectReader = {
@@ -110,6 +112,7 @@ export function FileCommitPanel({
   onCommitted,
   onBusyChange,
   onCancel,
+  navigate,
 }: FileCommitPanelProps): JSX.Element {
   const { sdk } = useSdk()
   const { signer, locked: sessionLocked } = useAuth()
@@ -221,9 +224,9 @@ export function FileCommitPanel({
     [access.isInitial, refUpdateCost],
   )
 
-  const isManifestedRetry =
-    canRetry && savedRuns.current.get(currentActionKey)?.run.done.includes('manifest') === true
-  const cost = isManifestedRetry ? refUpdateCost : manifestAndRefCost
+  const savedDone = canRetry ? savedRuns.current.get(currentActionKey)?.run.done : undefined
+  const writesCost = savedDone?.includes('manifest') === true ? refUpdateCost : manifestAndRefCost
+  const uploadPaid = savedDone?.includes('upload') === true
 
   const packEstimate = useMemo(() => {
     const commitBytesLen = new TextEncoder().encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 256
@@ -237,6 +240,11 @@ export function FileCommitPanel({
   const allowPlatform = allowTouched ?? choice?.allowByDefault ?? false
   const preAgreedCredits =
     choice !== null && choice.platform.kind !== 'never' && allowPlatform ? choice.platformCredits : null
+  const capInTotal = preAgreedCredits !== null && choice?.platform.kind !== 'fallback'
+  const cost = useMemo(
+    () => (capInTotal && preAgreedCredits !== null && !uploadPaid ? sumPreviews([writesCost, previewCredits(preAgreedCredits)]) : writesCost),
+    [capInTotal, preAgreedCredits, uploadPaid, writesCost],
+  )
 
   const unlockFirst = signer === null && sessionLocked
   const summaryProblem = trimmedSummary === '' ? 'Enter a commit summary.' : null
@@ -251,10 +259,22 @@ export function FileCommitPanel({
     (access.isInitial || reader !== null) &&
     (unlockFirst || (upload !== null && guard.disabledReason === null))
 
+  const blockedReason = canSubmit
+    ? null
+    : (disabledReason ??
+      summaryProblem ??
+      branchProblem ??
+      (who === null ? 'Set your commit name and email first.' : null) ??
+      (storageNeedsUnlock ? 'Unlock this tab to use your storage settings.' : null) ??
+      (storageError !== null ? 'Fix your storage settings first.' : null) ??
+      (unlockFirst ? null : guard.disabledReason) ??
+      (!unlockFirst && upload === null ? 'Reading your storage settings…' : null) ??
+      (!access.isInitial && reader === null ? 'Loading the branch…' : null))
+
   const submit = useCallback(async (): Promise<void> => {
     if (runningRef.current || disabled || summaryProblem !== null || branchProblem !== null || who === null) return
     if (storageNeedsUnlock || storageError !== null) return
-    if (!guard.check(cost, 'core', 'commit file changes') || !sdk || !signer) return
+    if (!guard.check(writesCost, 'core', 'commit file changes') || !sdk || !signer) return
     if (upload === null) return
     if (!access.isInitial && reader === null) return
 
@@ -321,8 +341,8 @@ export function FileCommitPanel({
                 built,
                 upload,
                 seal,
-                publishIndex: async (pack, packHash) => {
-                  const r = await publishMergeIndex(sdk, auth, home.repo, pack, packHash, upload, `${intent}:index`, seal)
+                publishIndex: async (pack, packHash, beginWrite) => {
+                  const r = await publishMergeIndex(sdk, auth, home.repo, pack, packHash, upload, `${intent}:index`, seal, beginWrite)
                   return r.kind === 'published' ? `fragment at packRef ${r.packRef}` : `skipped: ${r.reason}`
                 },
                 verifyPack: (pack, commitOid, baseTip) => missingFromClosure(pack, commitOid, baseTip, verifyReader),
@@ -366,7 +386,8 @@ export function FileCommitPanel({
       })
 
       if (creatingBranch) {
-        router.push(repoHref('/repo/pulls/new', addr, { base: access.refName, head: targetRef }))
+        const go = navigate ?? router.push
+        go(repoHref('/repo/pulls/new', addr, { base: access.refName, head: targetRef }))
       }
     } catch (e) {
       if (sessionClosed()) {
@@ -395,7 +416,7 @@ export function FileCommitPanel({
     storageNeedsUnlock,
     storageError,
     guard,
-    cost,
+    writesCost,
     sdk,
     signer,
     upload,
@@ -413,6 +434,7 @@ export function FileCommitPanel({
     home.repo,
     buildCommit,
     onCommitted,
+    navigate,
     router,
     addr,
   ])
@@ -564,6 +586,8 @@ export function FileCommitPanel({
           onAllow={setAllowTouched}
           disabled={busy}
           ownerUnset={ownerStorageUnset}
+          noun="commit"
+          priceChip={choice?.platform.kind === 'fallback'}
         />
       )}
 
@@ -599,7 +623,7 @@ export function FileCommitPanel({
           variant={submitVariant}
           loading={busy}
           disabled={!canSubmit}
-          title={disabledReason ?? guard.disabledReason ?? undefined}
+          title={blockedReason ?? undefined}
           onClick={() => void submit()}
           data-testid="file-commit-submit"
         >
@@ -611,9 +635,9 @@ export function FileCommitPanel({
           </Button>
         ) : null}
         <CostPreview cost={cost} />
-        {disabledReason && !busy ? (
+        {blockedReason && !busy ? (
           <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="file-commit-disabled-reason">
-            {disabledReason}
+            {blockedReason}
           </span>
         ) : null}
       </div>

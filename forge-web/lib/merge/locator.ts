@@ -77,6 +77,8 @@ export async function publishMergeIndex(
   intent: string,
   /** A private repo's sealer: the fragment is stored sealed, as the pack is. */
   seal: SealArtifact | null = null,
+  /** Asked once before the first write: false skips the fragment (the caller gave up waiting). */
+  beginWrite: () => boolean = () => true,
 ): Promise<IndexOutcome> {
   let plan: FragmentPlan = { kind: 'skip', reason: 'not read', retry: true }
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -96,6 +98,7 @@ export async function publishMergeIndex(
     throw e
   }
   const fragmentHash = bytesToHex(sha256(fragment.bytes))
+  if (!beginWrite()) return { kind: 'skipped', reason: 'it took too long' }
   const stored = await storeSealed(repo, seal, upload, fragment.bytes, { packHash: fragmentHash, objectCount: fragment.objectCount })
   const w = await writePackManifest(
     sdk,

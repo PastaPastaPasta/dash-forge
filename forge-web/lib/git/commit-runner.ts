@@ -126,7 +126,7 @@ export interface CommitRunDeps {
   /** Cleanup hook after a private manifest lands; defaults to `forgetSealedArtifact`. */
   readonly forgetSeal?: (sealedBytes: Uint8Array) => Promise<void>
   /** Best-effort browse index publisher (`publishMergeIndex(..., seal)`). */
-  readonly publishIndex: ((pack: Uint8Array, packHash: string) => Promise<string>) | null
+  readonly publishIndex: ((pack: Uint8Array, packHash: string, beginWrite: () => boolean) => Promise<string>) | null
   /** Closure check (`missingFromClosure`): returns missing OIDs (empty when complete). */
   readonly verifyPack: (pack: Uint8Array, commitOid: string, baseTip: string) => Promise<readonly string[]>
   /** Fresh ref and protected-pattern reader; defaults to `readRefNow(sdk, repo, refName)`. */
@@ -135,6 +135,42 @@ export interface CommitRunDeps {
   readonly readBranchRefs?: () => Promise<readonly string[]>
   /** Deterministic idempotency prefix for this commit's Platform writes. */
   readonly intent: string
+  /** Time the best-effort browse index gets before its first write; past it the commit goes on without it. */
+  readonly indexTimeoutMs?: number
+}
+
+export const INDEX_TIMEOUT_MS = 180_000
+
+/**
+ * `work(beginWrite)`, or a rejection once `ms` pass before it began writing. `beginWrite` stops
+ * the clock (a write started is awaited to its end), or returns false once the time is up.
+ */
+function withIndexTimeout<T>(work: (beginWrite: () => boolean) => Promise<T>, ms: number): Promise<T> {
+  let writing = false
+  let late = false
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (writing) return
+      late = true
+      reject(new Error(`it didn't finish within ${Math.round(ms / 60_000)} min; the next CLI push or dg repack indexes it`))
+    }, ms)
+    const beginWrite = (): boolean => {
+      if (late) return false
+      writing = true
+      clearTimeout(timer)
+      return true
+    }
+    work(beginWrite).then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      (e: unknown) => {
+        clearTimeout(timer)
+        reject(e)
+      },
+    )
+  })
 }
 
 /** Non-retryable stop (validation error, ref race, diverged branch, missing objects). */
@@ -480,7 +516,9 @@ export async function runFileCommit(
     } else {
       onStep({ step: 'index', state: 'running' })
       try {
-        mark('index', {}, 'done', await publish(built.pack.bytes, run.stored.packHash))
+        const packHash = run.stored.packHash
+        const detail = await withIndexTimeout((beginWrite) => publish(built.pack.bytes, packHash, beginWrite), deps.indexTimeoutMs ?? INDEX_TIMEOUT_MS)
+        mark('index', {}, 'done', detail)
       } catch (e) {
         mark('index', {}, 'skipped', `skipped: ${reasonOf(e)}`)
       }

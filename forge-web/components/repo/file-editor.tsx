@@ -73,6 +73,9 @@ import {
 import { DIFF_PALETTES } from '@/lib/view/prefs'
 import { rootTreeOf, type PeeledTip } from '@/lib/view/tip'
 
+const BACK = '\0back'
+const BACK_GUARD = 'forgeEditBackGuard'
+
 interface LoadedFile {
   readonly mode: number
   readonly bytes: Uint8Array
@@ -109,6 +112,7 @@ export function FileEditor({
 }): JSX.Element {
   const { sdk, ready } = useSdk()
   const { role, known: roleKnown } = useViewerRole(home.repo)
+  const [hold, setHold] = useState(false)
   const policyState = useAsync<Policy | null>(() => readPolicy(sdk!, home.repo), [ready, repoKey(home.repo)], {
     enabled: ready && sdk !== null,
   })
@@ -216,7 +220,7 @@ export function FileEditor({
   }
 
   return (
-    <BrowseBoundary repo={home.repo} addr={addr}>
+    <BrowseBoundary repo={home.repo} addr={addr} hold={hold}>
       {(reader, retry) => (
         <ResolvedTip
           reader={reader}
@@ -243,6 +247,7 @@ export function FileEditor({
                 path={initialPath}
                 cancelHref={backHref}
                 reload={reload}
+                onHoldChange={setHold}
               />
             ) : (
               <FileEditorBody
@@ -260,6 +265,7 @@ export function FileEditor({
                 decoded={{ text: '', bom: false, lineEnding: 'lf' }}
                 cancelHref={backHref}
                 reload={reload}
+                onHoldChange={setHold}
               />
             )
           }
@@ -280,6 +286,7 @@ function ExistingFileLoader({
   path,
   cancelHref,
   reload,
+  onHoldChange,
 }: {
   readonly reader: BrowseReader
   readonly retry: () => void
@@ -291,6 +298,7 @@ function ExistingFileLoader({
   readonly path: string
   readonly cancelHref: string
   readonly reload?: () => void
+  readonly onHoldChange?: (hold: boolean) => void
 }): JSX.Element {
   const { data, loading, error, cause } = useAsync(() => loadEditableBlob(reader, tip, path), [tip.oid, path])
 
@@ -358,6 +366,7 @@ function ExistingFileLoader({
       decoded={checked.file}
       cancelHref={cancelHref}
       reload={reload}
+      onHoldChange={onHoldChange}
     />
   )
 }
@@ -377,6 +386,8 @@ export interface FileEditorBodyProps {
   readonly decoded: DecodedEditableFile
   readonly cancelHref: string
   readonly reload?: () => void
+  /** Whether the editor holds unsaved text or a running commit: the page must not remount it. */
+  readonly onHoldChange?: (hold: boolean) => void
 }
 
 export function FileEditorBody({
@@ -394,6 +405,7 @@ export function FileEditorBody({
   decoded,
   cancelHref,
   reload,
+  onHoldChange,
 }: FileEditorBodyProps): JSX.Element {
   const router = useRouter()
   const [prefs] = usePrefs()
@@ -507,6 +519,80 @@ export function FileEditorBody({
     }
   }, [dirty])
 
+  const [leaving, setLeaving] = useState(false)
+  const held = dirty || busy || leaving
+  useEffect(() => {
+    onHoldChange?.(held)
+  }, [held, onHoldChange])
+  useEffect(() => () => onHoldChange?.(false), [onHoldChange])
+
+  // Browser Back while dirty: a duplicate history entry absorbs it, and the discard dialog asks.
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const busyRef = useRef(busy)
+  busyRef.current = busy
+  const [runningNotice, setRunningNotice] = useState(false)
+  const backArmed = useRef(false)
+  const backFallback = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const armBack = useCallback(() => {
+    if (backArmed.current) return
+    backArmed.current = true
+    if ((window.history.state as Record<string, unknown> | null)?.[BACK_GUARD] === true) return
+    window.history.pushState({ ...(window.history.state as object | null), [BACK_GUARD]: true }, '', window.location.href)
+  }, [])
+  const leave = useCallback(
+    (dest: string) => {
+      setLeaving(true)
+      if (backArmed.current) {
+        backArmed.current = false
+        router.replace(dest)
+      } else {
+        router.push(dest)
+      }
+    },
+    [router],
+  )
+  useEffect(() => {
+    if (dirty || busy) armBack()
+  }, [dirty, busy, armBack])
+  useEffect(() => {
+    const onPopState = (e: PopStateEvent): void => {
+      if (backFallback.current !== null) {
+        clearTimeout(backFallback.current)
+        backFallback.current = null
+      }
+      if (!backArmed.current || (e.state as Record<string, unknown> | null)?.[BACK_GUARD] === true) return
+      backArmed.current = false
+      if (busyRef.current) {
+        armBack()
+        setRunningNotice(true)
+      } else if (dirtyRef.current) {
+        setPendingHref(BACK)
+      } else {
+        window.history.back()
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      if (backFallback.current !== null) clearTimeout(backFallback.current)
+    }
+  }, [armBack])
+  // Back with nothing behind this page (a new tab, a deep link) goes nowhere: leave to the file instead.
+  const goBack = useCallback(() => {
+    setLeaving(true)
+    backFallback.current = setTimeout(() => {
+      backFallback.current = null
+      router.replace(cancelHref)
+    }, 500)
+    window.history.back()
+  }, [router, cancelHref])
+
+  const keepEditing = useCallback(() => {
+    if (pendingHref === BACK) armBack()
+    setPendingHref(null)
+  }, [pendingHref, armBack])
+
   const isUnfinishedFolderPrefix = mode === 'new' && !pathTouched && cleanDir !== '' && path === startingPath
 
   const defaultSummary = useMemo(() => {
@@ -525,6 +611,7 @@ export function FileEditorBody({
           ? 'No changes to commit.'
           : null
 
+  const renamed = mode === 'edit' && trimmedPath !== initialPath && trimmedPath !== ''
   const isMarkdown = isMarkdownName(trimmedPath || initialPath)
   const slash = trimmedPath.lastIndexOf('/')
   const markdownRepo = useMemo<MarkdownRepoContext | undefined>(() => {
@@ -568,16 +655,17 @@ export function FileEditorBody({
     if (dirty) {
       setPendingHref(cancelHref)
     } else {
-      router.push(cancelHref)
+      leave(cancelHref)
     }
-  }, [dirty, router, cancelHref])
+  }, [dirty, leave, cancelHref])
 
   const handleCommitted = useCallback(
     (res: { isNewBranch: boolean }) => {
       committedRef.current = true
+      setLeaving(true)
       if (!res.isNewBranch) {
         reload?.()
-        router.push(
+        leave(
           repoHref('/repo/blob', addr, {
             path: trimmedPath,
             ...(refParam ? { ref: refParam } : {}),
@@ -585,7 +673,7 @@ export function FileEditorBody({
         )
       }
     },
-    [reload, router, addr, trimmedPath, refParam],
+    [reload, leave, addr, trimmedPath, refParam],
   )
 
   const repoName = home.repo.name || addr.name
@@ -733,7 +821,7 @@ export function FileEditorBody({
           </article>
         ) : (
           <div className="min-h-[200px]" data-testid="editor-diff-preview">
-            {mode === 'edit' && trimmedPath !== initialPath && trimmedPath !== '' ? (
+            {renamed ? (
               <p className="border-b border-anvil-100 bg-anvil-50/70 px-4 py-2 font-mono text-[12px] text-anvil-700 dark:border-anvil-850 dark:bg-anvil-900/60 dark:text-anvil-200" data-testid="editor-rename-banner">
                 Renamed from {initialPath} to {trimmedPath}
               </p>
@@ -743,8 +831,8 @@ export function FileEditorBody({
                 Too many changed lines to preview here.
               </p>
             ) : stats !== null && stats.added === 0 && stats.deleted === 0 ? (
-              <p className="px-4 py-6 text-dense text-anvil-500 dark:text-anvil-400">
-                No content changes yet.
+              <p className="px-4 py-6 text-dense text-anvil-500 dark:text-anvil-400" data-testid="editor-no-content-changes">
+                {renamed ? 'No content changes.' : 'No content changes yet.'}
               </p>
             ) : compactDiff !== null ? (
               <EditorDiffTable lines={compactDiff} palette={prefs.palette} stats={stats} />
@@ -770,16 +858,17 @@ export function FileEditorBody({
         onCommitted={handleCommitted}
         onBusyChange={setBusy}
         onCancel={handleCancel}
+        navigate={leave}
       />
 
       <Dialog
         open={pendingHref !== null}
-        onClose={() => setPendingHref(null)}
+        onClose={keepEditing}
         title="Discard unsaved changes?"
         description="Your edits will be lost if you leave now."
         footer={
           <>
-            <Button variant="ghost" onClick={() => setPendingHref(null)}>
+            <Button variant="ghost" onClick={keepEditing}>
               Keep editing
             </Button>
             <Button
@@ -788,7 +877,11 @@ export function FileEditorBody({
                 const dest = pendingHref ?? cancelHref
                 committedRef.current = true
                 setPendingHref(null)
-                router.push(dest)
+                if (dest === BACK) {
+                  goBack()
+                } else {
+                  leave(dest)
+                }
               }}
               data-testid="confirm-discard-changes"
             >
@@ -799,6 +892,21 @@ export function FileEditorBody({
       >
         <p className="text-dense text-anvil-600 dark:text-anvil-300">
           Nothing has been committed.
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={runningNotice}
+        onClose={() => setRunningNotice(false)}
+        title="A commit is running"
+        footer={
+          <Button variant="primary" onClick={() => setRunningNotice(false)} data-testid="commit-running-ok">
+            Stay on this page
+          </Button>
+        }
+      >
+        <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="commit-running-notice">
+          Stay on this page until it finishes.
         </p>
       </Dialog>
     </div>
