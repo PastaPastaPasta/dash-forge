@@ -36,31 +36,31 @@ Open **[forge.dashhq.org/mirror](https://forge.dashhq.org/mirror/)**, or **New �
 
 ### Automatic sync
 
-You need a public GitHub repository you maintain and a Dash identity signed in to this tab. You can create the identity on the same page ([Identity and keys](identity-and-keys.md)). A wallet sign-in may ask your wallet to approve a repository write.
+You need a public or private GitHub repository you maintain and a Dash identity signed in to this tab. You can create the identity on the same page ([Identity and keys](identity-and-keys.md)). A wallet sign-in may ask your wallet to approve a repository write.
 
 | Step | What happens | Written here |
 |---|---|---|
-| 2. GitHub repository | Your browser checks GitHub anonymously, shows its licence and the Git LFS limitation, and asks you to confirm your right to copy the content. Existing mirrors appear as claims and never block your own copy. | nothing |
-| 3. Forge repository | Create a repository with a suggested name and a description naming the GitHub source, or reuse one of yours at no cost. | the repo, its owner and settings, about 0.002 DASH |
+| 2. GitHub repository | Choose **Public** or **Private** and enter the repository. For a public source, your browser checks GitHub anonymously, shows its licence and the Git LFS limitation, and asks you to confirm your right to copy the content. If the anonymous check gets a 404, one click switches to **Private** (no GitHub token is given to this page). Existing mirrors appear as claims for public sources and never block your own copy. | nothing |
+| 3. Forge repository | Create a repository or reuse one of yours at no cost. A private GitHub source can only create or select a **private** Forge repository and omits the GitHub source URL from the plaintext description. | the repo, its owner and settings, about 0.002 DASH |
 | 4. The GitHub Action | Choose **Set it up now** or **Later**. Later opens **Your Forge repo is ready**, with a link to the repo, commands to fill it using dg, and **Set up the Action** to continue. | nothing |
 | 5. Where the Action stores git data | Pick a saved bucket, add one with the [storage wizard](bring-your-own-storage.md), or use Dash Platform. Unlock this tab first if asked. A pasted-key tab can use Platform only. | nothing |
 | 6. The runner key (optional) | **Make one here** registers a limited key with a budget and expiry, using your master key once. It is shown once as `DASH_FORGE_KEY`. Or choose **Add DASH_FORGE_KEY yourself** and use dg, signed in as the repository's owner. Wallet sign-ins use that option. | one identity update if made here, about 0.0003–0.0005 DASH |
-| 7. The workflow file and its secrets | Add `DASH_FORGE_KEY` and any bucket secrets first. The wizard fills the workflow with code and releases by default. Issues and pull requests are optional and can cost more on a busy repository. Review the cap and pinned commit, then commit the file on GitHub. Unlock the tab if asked for its bucket settings. | nothing |
-| 8. The first mirror run | The page checks Platform every 10 seconds until the branches change, then links to the repo. The Action's run is paid through its key, under its spending cap. | nothing |
+| 7. The workflow file and its secrets | Add `DASH_FORGE_KEY`, any bucket secrets, and—for a private Forge destination—`DASH_FORGE_REPO_KEY` first. When this tab holds the unlocked encryption key, the wizard shows `DASH_FORGE_REPO_KEY` (`dfrk1:…`) in memory without saving it; otherwise it shows the `dg repo keys export` command. The wizard fills the workflow with code and releases by default. Issues and pull requests are optional and can cost more on a busy repository. Review the cap and pinned commit, then commit the file on GitHub. Unlock the tab if asked for its bucket settings. | nothing |
+| 8. The first mirror run | The page checks Platform every 10 seconds until the branches change (decrypting them when the destination is private and this tab is unlocked), then links to the repo. The Action's run is paid through its key, under its spending cap. | nothing |
 
 Every Action step (5–8) has **Not now**. It opens the same ready card and keeps your answers. **Set up the Action** returns to the first unanswered Action step. Creating a runner key here, adding secrets and committing the workflow are optional: you can stop with a ready Forge repository.
 
 ### From the command line
 
-You need a public source for the page's GitHub check, permission to copy it, dg and git-remote-dash, the GitHub CLI signed in, and a funded identity for dg. You do not sign in to the web page. For a private source, follow [Into a private repository](#into-a-private-repository).
+You need permission to copy the source, dg and git-remote-dash, the GitHub CLI signed in, and a funded identity for dg. You do not sign in to the web page.
 
-After the GitHub check, **Run it on your computer** fills in commands for this network. Edit the Forge repo name, choose whether to copy issues and pull requests too, and set a spending cap (default 0.2 DASH). The page signs nothing. dg asks about the rights to copy, shows the estimate, and asks before writing. When the cap exceeds dg's default 0.25 DASH key budget, the sign-in command also raises that budget.
+Choose **Public** or **Private** on step 2. For a private source, the page skips the anonymous GitHub check, does not put the repository name in the page address, and fills in commands that create a **private** Forge repository first (`dg repo create <name> --private`) and pass `--repo <name>`. For a public source, after the GitHub check, **Run it on your computer** fills in commands for this network. Edit the Forge repo name, choose whether to copy issues and pull requests too, and set a spending cap (default 0.2 DASH). The page signs nothing. dg asks about the rights to copy, shows the estimate, and asks before writing. When the cap exceeds dg's default 0.25 DASH key budget, the sign-in command also raises that budget.
 
 A repository filled from dg uses **dg's own storage settings**, not storage picked in this browser. Without your own storage configured for dg, git data goes to Platform. Set a profile with `dg storage use <profile> --global` first if you want your bucket instead. Re-running the import copies only changes. A repo with the same destination name is reused, replacing its branches and tags.
 
 ### Resume
 
-The Action path saves public answers in this browser per network and signed-in identity. A key is never saved. The command-line path keeps its source, name, issues choice and cap in the page address, so reloading or sharing it restores the settings. When signed out, the GitHub check runs again and waits for **Continue**. When signed in, the saved GitHub answer is reused. **Start over** clears the page's answers and its address parameters.
+The Action path saves public answers in this browser per network and signed-in identity. Keys (`DASH_FORGE_KEY`, `DASH_FORGE_REPO_KEY`) are never saved. For public sources, the command-line path keeps its source, name, issues choice and cap in the page address, so reloading or sharing it restores the settings; private source names are never written to the page address. When signed out, the GitHub check runs again and waits for **Continue**. When signed in, the saved GitHub answer is reused. **Start over** clears the page's answers and its address parameters.
 
 **What the copy is.** The mirror is a copy at the time of each run. Later edits and deletions on GitHub (a rewritten comment, a deleted issue) are not propagated, and imported issues, pull requests and comments stay on Dash Platform, which cannot delete them. Mirror only what you have the right to copy.
 
@@ -179,7 +179,31 @@ A signature or per-file checksum (`<file>.asc`, `.sig`, `.minisig`, `.sha256`, `
 
 ### Into a private repository
 
-A private GitHub source must not be copied into a public destination. Set your own storage for dg as above. Sign the GitHub CLI in with access to the source, create a private Forge repository first (`dg repo create project --private --network testnet`), then pass its name with `dg import github.com/alice/project --repo project --network testnet --max-spend 0.2`. Confirm the rights and estimate in the terminal. Raise dg's key budget if the cap needs more than its remaining budget. See [Private repositories](collaborating.md#private-repositories) for membership and encryption.
+`forge-import` and `dg import` refuse to mirror a private GitHub or GitLab source unless `--repo` names an existing **private** Forge repository—including under `--dry-run`. They never create a public repository for a private source.
+
+**First import from your computer:** set your own storage for dg as above (or pass `--storage platform` when creating the repo), sign the GitHub CLI in with access to the source, create the private Forge repository first, and pass its name with `--repo`:
+
+```sh
+dg repo create project --private --network testnet
+dg import github.com/alice/project --repo project --network testnet --max-spend 0.2
+```
+
+Confirm the rights and estimate in the terminal. Raise dg's key budget if the cap needs more than its remaining budget. See [Private repositories](collaborating.md#private-repositories) for membership and encryption.
+
+**Automatic sync with the Mirror Action:** keep working in your private GitHub repository and let the Action copy every push into your private Forge repository. Because a `dfk1:` runner key carries only a limited signing key and never your personal identity `ENCRYPTION` key, give the Action a second secret scoped to that single repository's current epoch key:
+
+1. Export the repository's current epoch key (`dfrk1:<repoId>:<epoch>:<hex>`) from a computer holding your identity's `ENCRYPTION` key (or copy it from step 7 of the `/mirror` wizard):
+
+   ```sh
+   dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1 --network testnet
+   gh secret set DASH_FORGE_REPO_KEY --repo <github-owner>/<github-repo> < repo.dfrk1
+   rm repo.dfrk1
+   ```
+
+2. Create a limited `dfk1:` runner key and store it as `DASH_FORGE_KEY` ([The CI secret](#the-ci-secret)). For `sync: code,releases` into an already-created private repository, `--scope core` works (`forge-core` holds packs, refs and sealed releases). For `issues`, `prs` or `labels`, use the default `--scope group`.
+3. Pass `DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}` in the Action's `env:` block alongside `DASH_FORGE_KEY`.
+
+**Security and rotation:** `DASH_FORGE_REPO_KEY` holds only that repository's epoch key (verified against its on-chain anchor commitment before any read or write), never your identity's `ENCRYPTION` key. A leak cannot open your other private repositories or wrap keys to anyone else. If you rotate the repository's key (`dg repo keys rotate <owner>/<repo>`) or remove a member, the runner stops writing at once (`E310`) until you export and update `DASH_FORGE_REPO_KEY` for the new epoch.
 
 Into a private repository, releases are sealed ([private repositories §16](../security/private-repos.md#16-sealed-releases)) and have no 4,096-byte limit: every asset is listed in an encrypted asset list. Each asset the importer can download from its public URL, within the same 4 GiB per run and 1 GiB per release (a release's files are held in memory while they are encrypted), is checked against the size and digest the source records, encrypted and stored on your own storage (the policy set above). The others are listed as links to the source until a later run seals them (`assetsLinked`). The download sends no token, so a private source repository's assets stay links. The source link, publisher and publish date are encrypted too. A private import with releases therefore needs storage of your own: without it, a release with assets is skipped and the run ends `partial`. Storage still shows each asset's exact size, which can identify the public release it mirrors, and the run warns about it.
 
@@ -227,7 +251,7 @@ The Action signs with the `DASH_FORGE_KEY` repository secret (Settings → Secre
 
   The file's one line is the secret. Paste it, then delete the file. `dg auth keys list` shows the key, and `dg auth keys disable <id>` retires it.
 
-  If the mirror only syncs code and releases (`sync: code,releases`), add `--scope core` for the narrowest key Platform allows. It is bound to the forge-core contract alone: repositories and their settings and collaborators, refs, packs and releases. It cannot write issues, pull requests or stars, nor, on mainnet and testnet (where forge-meta holds them), labels or a private repository's keys, so it cannot create a private repository. This narrows the key, but it is not a code-only key: forge-core also holds maintainers, writers, protected branches and repository settings, so a leaked core key can still add maintainers or writers (who keep their rights after the key's budget and expiry run out), change protected branches and settings, and create or delete your repositories. Treat it as a secret as carefully as a group key. A mirror that syncs issues, pull requests or labels needs the default `--scope group` key.
+  If the mirror only syncs code and releases (`sync: code,releases`), add `--scope core` for the narrowest key Platform allows. It is bound to the forge-core contract alone: repositories and their settings and collaborators, refs, packs and releases—including pushes and sealed releases into an already-created private repository when paired with `DASH_FORGE_REPO_KEY`. It cannot write issues, pull requests or stars, nor, on mainnet and testnet (where forge-meta holds them), labels or a private repository's keys, so it cannot create a private repository or rotate its keys. This narrows the key, but it is not a code-only key: forge-core also holds maintainers, writers, protected branches and repository settings, so a leaked core key can still add maintainers or writers (who keep their rights after the key's budget and expiry run out), change protected branches and settings, and create or delete your repositories. Treat it as a secret as carefully as a group key. A mirror that syncs issues, pull requests or labels needs the default `--scope group` key.
 - **A CI-only identity file**, stripped to the one signing key a push needs, the HIGH authentication key. The fields the tools need are kept, and every other secret is blanked:
 
   ```sh
@@ -240,7 +264,7 @@ The Action signs with the `DASH_FORGE_KEY` repository secret (Settings → Secre
 
   Paste the file's contents as the secret, and set `allow-unlimited-key: 'true'` on the Action's step: its keys have no budget, so the Action refuses an identity file without that input. This lowers the risk but does not remove it: a leaked HIGH key can sign documents and spend the identity's credits until you disable it. Better still, use a **separate identity** with a small balance, added to the repository as a maintainer (`dg collab add <owner>/<repo> <ci identity id> --role maintainer`; a writer works too, but cannot publish releases). Then a leak costs only that balance. See [Identity and keys](identity-and-keys.md).
 
-Add your storage secrets too, for example `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (or `PINNING_TOKEN`).
+Add your storage secrets too, for example `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (or `PINNING_TOKEN`). For a private Forge destination, also add `DASH_FORGE_REPO_KEY` ([Into a private repository](#into-a-private-repository)).
 
 ### The workflow
 
