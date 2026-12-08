@@ -40,6 +40,7 @@ import {
   isNoOpEdit,
   isRegularFileMode,
   MAX_EDIT_BYTES,
+  pathConflictAtCommit,
   validateEditPath,
   type DecodedEditableFile,
   type RegularFileMode,
@@ -387,6 +388,7 @@ export function FileEditorBody({
 
   const [path, setPath] = useState(startingPath)
   const [pathTouched, setPathTouched] = useState(mode === 'edit')
+  const [conflictState, setConflictState] = useState<{ readonly path: string; readonly message: string } | null>(null)
   const [text, setText] = useState(decoded.text)
   const [tab, setTab] = useState<'edit' | 'preview'>('edit')
   const [previewKind, setPreviewKind] = useState<'diff' | 'markdown'>('diff')
@@ -401,13 +403,37 @@ export function FileEditorBody({
     return onPrivateSessionsClosed(() => {
       committedRef.current = true
       setPath('')
+      setConflictState(null)
       setText('')
     })
   }, [home.repo.visibility])
 
-  const trimmedPath = path.trim()
-  const pathError = validateEditPath(trimmedPath)
-  const showPathError = (pathTouched || trimmedPath !== '') && pathError !== null
+  const trimmedPath = mode === 'edit' && path === initialPath ? initialPath : path.trim()
+  const pathSyntaxError = validateEditPath(trimmedPath)
+  const needsConflictCheck = pathSyntaxError === null && (mode === 'new' || trimmedPath !== initialPath)
+
+  useEffect(() => {
+    if (!needsConflictCheck || reader === null || access.isInitial || !access.baseTip) {
+      setConflictState(null)
+      return
+    }
+    let cancelled = false
+    const checkedPath = trimmedPath
+    void pathConflictAtCommit(reader, access.baseTip, checkedPath)
+      .then((message) => {
+        if (!cancelled) setConflictState(message === null ? null : { path: checkedPath, message })
+      })
+      .catch(() => {
+        if (!cancelled) setConflictState(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [needsConflictCheck, reader, access.isInitial, access.baseTip, trimmedPath])
+
+  const pathConflict = needsConflictCheck && conflictState?.path === trimmedPath ? conflictState.message : null
+  const pathError = pathSyntaxError ?? pathConflict
+  const showPathError = (pathTouched && pathSyntaxError !== null) || pathConflict !== null
 
   const nextBytes = useMemo(() => {
     if (mode === 'edit' && originalBytes !== null && text === decoded.text) {
@@ -430,14 +456,17 @@ export function FileEditorBody({
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [dirty])
 
+  const isUnfinishedFolderPrefix = mode === 'new' && !pathTouched && cleanDir !== '' && path === startingPath
+
   const defaultSummary = useMemo(() => {
-    if (mode === 'new') return trimmedPath ? `Create ${trimmedPath}` : 'Create file'
+    if (mode === 'new') return trimmedPath && !trimmedPath.endsWith('/') ? `Create ${trimmedPath}` : 'Create file'
     if (trimmedPath !== initialPath && trimmedPath !== '') return `Rename ${initialPath} to ${trimmedPath}`
     return `Update ${initialPath}`
   }, [mode, initialPath, trimmedPath])
 
-  const disabledReason =
-    pathError !== null
+  const disabledReason = isUnfinishedFolderPrefix
+    ? 'Enter a file name.'
+    : pathError !== null
       ? pathError
       : tooLarge
         ? 'Files over 1 MiB cannot be edited in the browser.'
@@ -470,7 +499,7 @@ export function FileEditorBody({
     async (who: { name: string; email: string }, message: string) => {
       const ops: TreeEditOp[] =
         mode === 'new'
-          ? [{ kind: 'put', path: trimmedPath, bytes: nextBytes, mode: 0o100644 }]
+          ? [{ kind: 'put', path: trimmedPath, bytes: nextBytes, mode: 0o100644, createOnly: true }]
           : trimmedPath === initialPath
             ? [{ kind: 'put', path: trimmedPath, bytes: nextBytes, mode: originalMode }]
             : [{ kind: 'move', oldPath: initialPath, newPath: trimmedPath, bytes: nextBytes, mode: originalMode }]
@@ -609,7 +638,11 @@ export function FileEditorBody({
             ) : null}
             <span data-testid="editor-meta">
               {formatBytes(nextBytes.length)}
-              {decoded.lineEnding === 'crlf' ? ' · CRLF' : ''}
+              {decoded.mixedLineEndings
+                ? ` · mixed line endings (saves as ${decoded.lineEnding === 'crlf' ? 'CRLF' : 'LF'})`
+                : decoded.lineEnding === 'crlf'
+                  ? ' · CRLF'
+                  : ''}
               {decoded.bom ? ' · UTF-8 BOM' : ''}
               {originalMode === 0o100755 ? ' · executable' : ''}
             </span>

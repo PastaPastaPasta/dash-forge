@@ -10,8 +10,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { EditableAccess } from '@/components/repo/file-edit-access'
+import { gitOidHex, MODE_TREE, type GitObject } from '@/lib/browse'
 import { decodeEditableText } from '@/lib/git/file-commit'
-import type { RepoHome } from '@/lib/view'
+import { commitBytes } from '@/lib/merge/branch-commit'
+import type { ObjectReader, RepoHome } from '@/lib/view'
+import { serializeTree } from '@/lib/view/git-objects'
 
 const pushMock = vi.fn()
 const privateCloseListeners = new Set<() => void>()
@@ -191,7 +194,7 @@ describe('FileEditorBody', () => {
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('validates paths inline and renders unified diff + Markdown preview in Preview changes tab', () => {
+  it('validates paths inline and renders unified diff + Markdown preview in Preview changes tab', async () => {
     const orig = new TextEncoder().encode('# Old Title\n')
     const decoded = decodeEditableText(orig)!
 
@@ -220,9 +223,10 @@ describe('FileEditorBody', () => {
     expect(q('file-path-error')?.textContent).toContain('.git')
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
 
-    act(() => {
+    await act(async () => {
       setNativeValue(pathInput, 'docs/README.md')
       setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, '# New Title\n')
+      await Promise.resolve()
     })
     expect(q('file-path-error')).toBeNull()
     expect((q('commit-summary') as HTMLInputElement).value).toBe('Rename README.md to docs/README.md')
@@ -368,5 +372,99 @@ describe('FileEditorBody', () => {
     expect(q('commit-target-direct')).not.toBeNull()
     expect((q('commit-target-propose') as HTMLInputElement).checked).toBe(true)
     expect(q('policy-review-hint')?.textContent).toContain('Branch rules require review')
+  })
+
+  it('hides path error on arrival from a folder, reports inline existing-path conflicts, and clears on a fresh path', async () => {
+    const objects = new Map<string, GitObject>()
+    const put = (type: GitObject['type'], bytes: Uint8Array): string => {
+      const oid = gitOidHex(type, bytes)
+      objects.set(oid, { type, bytes })
+      return oid
+    }
+    const appOid = put('blob', new TextEncoder().encode('export const n = 1\n'))
+    const srcTree = put('tree', serializeTree([{ mode: 0o100644, name: 'app.ts', oid: appOid }]))
+    const rootTree = put('tree', serializeTree([{ mode: MODE_TREE, name: 'src', oid: srcTree }]))
+    const tipOid = put(
+      'commit',
+      commitBytes(rootTree, [], { name: 'Alice', email: 'alice@example.com', timestamp: 1_700_000_000, timezoneOffset: 0 }, 'Init'),
+    )
+    const reader: ObjectReader = {
+      readObject: async (oid) => {
+        const obj = objects.get(oid)
+        if (!obj) throw new Error(`missing ${oid}`)
+        return obj
+      },
+    }
+
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="new"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess({ baseTip: tipOid })}
+          reader={reader}
+          initialPath="src"
+          originalBytes={null}
+          originalMode={0o100644}
+          decoded={{ text: '', bom: false, lineEnding: 'lf' }}
+          cancelHref="/repo/tree/?owner=alice&name=project&path=src"
+        />,
+      )
+    })
+
+    // Arrival from folder `src`: path is prefilled `src/`, no red path error flashes, commit stays disabled cleanly
+    expect((q('file-path-input') as HTMLInputElement).value).toBe('src/')
+    expect(q('file-path-error')).toBeNull()
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+    expect(q('file-commit-disabled-reason')?.textContent).toBe('Enter a file name.')
+    expect((q('commit-summary') as HTMLInputElement).value).toBe('Create file')
+
+    // Typing an existing path triggers inline conflict error and disables submit
+    await act(async () => {
+      setNativeValue(q('file-path-input') as HTMLInputElement, 'src/app.ts')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(q('file-path-error')?.textContent).toBe('A file named src/app.ts already exists.')
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+
+    // Typing a fresh path clears the conflict and enables submit
+    await act(async () => {
+      setNativeValue(q('file-path-input') as HTMLInputElement, 'src/fresh.ts')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(q('file-path-error')).toBeNull()
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(false)
+    expect((q('commit-summary') as HTMLInputElement).value).toBe('Create src/fresh.ts')
+  })
+
+  it('preserves edge-space paths in edit mode and discloses mixed line-ending normalization', () => {
+    const mixed = new TextEncoder().encode('a\r\nb\nc\r\n')
+    const decoded = decodeEditableText(mixed)!
+
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="edit"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess()}
+          reader={{ readObject: vi.fn() }}
+          initialPath=" notes.txt "
+          originalBytes={mixed}
+          originalMode={0o100644}
+          decoded={decoded}
+          cancelHref="/repo/blob/?owner=alice&name=project"
+        />,
+      )
+    })
+
+    expect(q('editor-meta')?.textContent).toContain('mixed line endings (saves as CRLF)')
+    expect((q('commit-summary') as HTMLInputElement).value).toBe('Update  notes.txt ')
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
   })
 })

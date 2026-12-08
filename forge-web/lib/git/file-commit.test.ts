@@ -16,6 +16,7 @@ import {
   FileEditError,
   isNoOpEdit,
   MAX_EDIT_BYTES,
+  pathConflictAtCommit,
   validateEditPath,
 } from './file-commit'
 
@@ -139,6 +140,17 @@ describe('text, encoding, and editability helpers', () => {
     expect(reEncoded).toEqual(new Uint8Array([0xef, 0xbb, 0xbf, ...enc('line 1\r\nline 2 edited\r\n')]))
     expect(isNoOpEdit('a.txt', crlfBom, 'a.txt', encodeEditableText(decoded!.text, decoded!))).toBe(true)
     expect(isNoOpEdit('a.txt', crlfBom, 'b.txt', encodeEditableText(decoded!.text, decoded!))).toBe(false)
+  })
+
+  it('flags mixed line endings and normalizes textarea text to LF', () => {
+    const mostlyCrlf = decodeEditableText(enc('a\r\nb\nc\r\n'))
+    expect(mostlyCrlf).toEqual({ text: 'a\nb\nc\n', bom: false, lineEnding: 'crlf', mixedLineEndings: true })
+
+    const mostlyLf = decodeEditableText(enc('a\nb\nc\r\n'))
+    expect(mostlyLf).toEqual({ text: 'a\nb\nc\n', bom: false, lineEnding: 'lf', mixedLineEndings: true })
+
+    const loneCr = decodeEditableText(enc('a\rb\n'))
+    expect(loneCr).toEqual({ text: 'a\nb\n', bom: false, lineEnding: 'lf', mixedLineEndings: true })
   })
 
   it('refuses binary (NUL), invalid UTF-8, > 1 MiB, symlinks, and submodules for text edit', () => {
@@ -327,5 +339,47 @@ describe('applyTreeEdits and buildFileCommit', () => {
     await expect(
       applyTreeEdits(repo, rootTree, [{ kind: 'put', path: 'folder', bytes: enc('x') }]),
     ).rejects.toThrow(FileEditError)
+  })
+
+  it('refuses overwriting an existing file on createOnly put and move, and detects conflicts via pathConflictAtCommit', async () => {
+    const repo = new MemoryRepo()
+    const aOid = repo.putBlob('alpha\n')
+    const bOid = repo.putBlob('#!/bin/sh\necho beta\n')
+    const nestedOid = repo.putBlob('nested\n')
+    const dirTree = repo.putTree([{ mode: 0o100644, name: 'nested.txt', oid: nestedOid }])
+    const rootTree = repo.putTree([
+      { mode: 0o100644, name: 'a.txt', oid: aOid },
+      { mode: 0o100755, name: 'b.sh', oid: bOid },
+      { mode: MODE_TREE, name: 'dir', oid: dirTree },
+    ])
+    const baseTip = repo.putCommit(rootTree, [], 'Base commit')
+
+    // createOnly rejects overwriting an existing regular or executable file
+    await expect(
+      applyTreeEdits(repo, rootTree, [{ kind: 'put', path: 'b.sh', bytes: enc('clobber'), mode: 0o100644, createOnly: true }]),
+    ).rejects.toThrow(/already exists/)
+
+    // move rejects overwriting another existing file or folder
+    await expect(
+      applyTreeEdits(repo, rootTree, [{ kind: 'move', oldPath: 'a.txt', newPath: 'b.sh', bytes: enc('moved') }]),
+    ).rejects.toThrow(/already exists/)
+    await expect(
+      applyTreeEdits(repo, rootTree, [{ kind: 'move', oldPath: 'a.txt', newPath: 'dir', bytes: enc('moved') }]),
+    ).rejects.toThrow(/folder exists/)
+
+    // move to a free path succeeds
+    const moved = await applyTreeEdits(repo, rootTree, [{ kind: 'move', oldPath: 'a.txt', newPath: 'c.txt' }])
+    const movedRoot = moved.written.find((o) => gitOidHex(o.type, o.bytes) === moved.rootTree)!
+    expect(parseTree(movedRoot.bytes).map((e) => e.name).sort()).toEqual(['b.sh', 'c.txt', 'dir'])
+
+    // pathConflictAtCommit mirrors all three conflict classes and clears on free paths
+    expect(await pathConflictAtCommit(repo, baseTip, 'a.txt')).toBe('A file named a.txt already exists.')
+    expect(await pathConflictAtCommit(repo, baseTip, 'dir')).toBe('Cannot write dir because a folder exists at that path.')
+    expect(await pathConflictAtCommit(repo, baseTip, 'a.txt/child.txt')).toBe(
+      'Cannot use a.txt as a folder because a file already exists there.',
+    )
+    expect(await pathConflictAtCommit(repo, baseTip, 'dir/fresh.txt')).toBeNull()
+    expect(await pathConflictAtCommit(repo, baseTip, 'src/')).toBeNull()
+    expect(await pathConflictAtCommit(repo, null, 'a.txt')).toBeNull()
   })
 })

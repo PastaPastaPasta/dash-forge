@@ -58,7 +58,7 @@ import { cn } from '@/lib/utils'
 import { BLAME_MAX_BYTES } from '@/lib/view/blame'
 import { MarkdownView, type MarkdownRepoContext } from '@/components/markdown-view'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
-import { checkEditableBlob } from '@/lib/git/file-commit'
+import { checkEditableBlob, validateEditPath } from '@/lib/git/file-commit'
 import { fileEditAccess, type FileEditAccess } from '@/components/repo/file-edit-access'
 import { DeleteFileDialog } from '@/components/repo/delete-file-dialog'
 
@@ -278,7 +278,7 @@ function BlobBody({
   // The link at this commit (null in the instant a private repo's vault locks, or with no commit).
   const pinned = tipOid === null ? null : permalinkPath(addr, 'blob', tipOid, path, repo.visibility === 'private')
   const permalink = pinned === null ? null : `${typeof window === 'undefined' ? '' : window.location.origin}${pinned}`
-  const canEdit = editAccess.allowed && checkEditableBlob(data.mode, data.bytes).ok
+  const canEdit = editAccess.allowed && validateEditPath(path) === null && checkEditableBlob(data.mode, data.bytes).ok
   const editHref = canEdit ? repoHref('/repo/edit', addr, { path, ...(refParam ? { ref: refParam } : {}) }) : null
 
   return (

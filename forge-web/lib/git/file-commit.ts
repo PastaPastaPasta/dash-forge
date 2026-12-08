@@ -47,11 +47,13 @@ export interface DecodedEditableFile {
   readonly bom: boolean
   /** Original line-ending style (`'crlf'` restored on save so edits do not rewrite line endings). */
   readonly lineEnding: LineEnding
+  /** Whether the original file mixed CRLF and LF endings (saving normalizes them to `lineEnding`). */
+  readonly mixedLineEndings?: boolean
 }
 
 /** A tree mutation applied by {@link applyTreeEdits}. */
 export type TreeEditOp =
-  | { readonly kind: 'put'; readonly path: string; readonly bytes: Uint8Array; readonly mode?: RegularFileMode }
+  | { readonly kind: 'put'; readonly path: string; readonly bytes: Uint8Array; readonly mode?: RegularFileMode; readonly createOnly?: boolean }
   | { readonly kind: 'delete'; readonly path: string }
   | { readonly kind: 'move'; readonly oldPath: string; readonly newPath: string; readonly bytes?: Uint8Array; readonly mode?: RegularFileMode }
 
@@ -113,17 +115,23 @@ export function validateEditPath(path: string, { allowSpecial = false }: { reado
   return null
 }
 
-/** Detect whether `text` predominantly uses CRLF line endings. */
-function detectLineEnding(text: string): LineEnding {
+/** Detect whether `text` predominantly uses CRLF line endings, and whether endings are mixed. */
+function detectLineEnding(text: string): { readonly lineEnding: LineEnding; readonly mixedLineEndings: boolean } {
   let crlf = 0
   let lfOnly = 0
+  let loneCr = 0
   for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 0x0a) {
+    const c = text.charCodeAt(i)
+    if (c === 0x0a) {
       if (i > 0 && text.charCodeAt(i - 1) === 0x0d) crlf += 1
       else lfOnly += 1
+    } else if (c === 0x0d && text.charCodeAt(i + 1) !== 0x0a) {
+      loneCr += 1
     }
   }
-  return crlf > 0 && crlf >= lfOnly ? 'crlf' : 'lf'
+  const lineEnding: LineEnding = crlf > 0 && crlf >= lfOnly ? 'crlf' : 'lf'
+  const mixedLineEndings = (crlf > 0 && lfOnly > 0) || loneCr > 0
+  return { lineEnding, mixedLineEndings }
 }
 
 /**
@@ -141,9 +149,10 @@ export function decodeEditableText(bytes: Uint8Array): DecodedEditableFile | nul
   } catch {
     return null
   }
-  const lineEnding = detectLineEnding(raw)
-  const text = lineEnding === 'crlf' ? raw.replace(/\r\n/g, '\n') : raw
-  return { text, bom, lineEnding }
+  const { lineEnding, mixedLineEndings } = detectLineEnding(raw)
+  // Always normalize CRLF/CR to LF for `<textarea>` so jsdom and real browsers agree.
+  const text = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  return mixedLineEndings ? { text, bom, lineEnding, mixedLineEndings: true } : { text, bom, lineEnding }
 }
 
 /**
@@ -306,7 +315,12 @@ export async function applyTreeEdits(
     return { entry, parents }
   }
 
-  const applyPut = async (path: string, bytes: Uint8Array, explicitMode?: RegularFileMode): Promise<void> => {
+  const applyPut = async (
+    path: string,
+    bytes: Uint8Array,
+    explicitMode?: RegularFileMode,
+    createOnly = false,
+  ): Promise<void> => {
     const pathProblem = validateEditPath(path)
     if (pathProblem !== null) throw new FileEditError(pathProblem)
     const segments = path.split('/')
@@ -326,6 +340,9 @@ export async function applyTreeEdits(
     if (existing !== undefined) {
       if (existing.mode === MODE_TREE) {
         throw new FileEditError(`Cannot write ${path} because a folder exists at that path.`)
+      }
+      if (createOnly) {
+        throw new FileEditError(`A file named ${path} already exists.`)
       }
       if (!isRegularFileMode(existing.mode)) {
         throw new FileEditError(`Cannot overwrite ${path} because it is not a regular file.`)
@@ -364,7 +381,7 @@ export async function applyTreeEdits(
 
   for (const op of ops) {
     if (op.kind === 'put') {
-      await applyPut(op.path, op.bytes, op.mode)
+      await applyPut(op.path, op.bytes, op.mode, op.createOnly === true)
     } else if (op.kind === 'delete') {
       await applyDelete(op.path)
     } else {
@@ -377,6 +394,16 @@ export async function applyTreeEdits(
       if (found.entry.mode === MODE_TREE) throw new FileEditError(`Cannot rename folder ${op.oldPath}.`)
       if (!isRegularFileMode(found.entry.mode)) {
         throw new FileEditError(`Cannot rename ${op.oldPath} because it is not a regular file.`)
+      }
+      if (op.newPath !== op.oldPath) {
+        const target = await findEntryAt(op.newPath)
+        if (target !== null) {
+          throw new FileEditError(
+            target.entry.mode === MODE_TREE
+              ? `Cannot write ${op.newPath} because a folder exists at that path.`
+              : `A file named ${op.newPath} already exists.`,
+          )
+        }
       }
       let nextBytes = op.bytes
       if (nextBytes === undefined) {
@@ -393,7 +420,7 @@ export async function applyTreeEdits(
       }
       const nextMode: RegularFileMode = op.mode ?? found.entry.mode
       await applyDelete(op.oldPath)
-      await applyPut(op.newPath, nextBytes, nextMode)
+      await applyPut(op.newPath, nextBytes, nextMode, op.newPath !== op.oldPath)
     }
   }
 
@@ -471,4 +498,41 @@ export async function buildFileCommit(
   const pack = writePack(objects)
 
   return { commit, tree: rootTree, pack, files }
+}
+
+/**
+ * Check whether creating or renaming a file to `path` on `baseTip` collides with an existing file,
+ * folder, or file blocking a parent directory segment. Returns a user-facing sentence or `null`.
+ */
+export async function pathConflictAtCommit(
+  reader: ObjectReader | null,
+  baseTip: string | null,
+  path: string,
+): Promise<string | null> {
+  if (reader === null || !baseTip || baseTip === '') return null
+  if (validateEditPath(path) !== null) return null
+  const commitObj = await reader.readObject(baseTip.toLowerCase())
+  if (commitObj === undefined || commitObj.type !== 'commit') return null
+  let treeOid = parseCommit(commitObj.bytes).tree
+  const segments = path.split('/')
+  for (let i = 0; i < segments.length; i++) {
+    if (treeOid === EMPTY_TREE_OID) return null
+    const treeObj = await reader.readObject(treeOid)
+    if (treeObj === undefined || treeObj.type !== 'tree') return null
+    const seg = segments[i] as string
+    const entry = parseTree(treeObj.bytes).find((e) => e.name === seg)
+    if (entry === undefined) return null
+    if (i < segments.length - 1) {
+      if (entry.mode !== MODE_TREE) {
+        const prefix = segments.slice(0, i + 1).join('/')
+        return `Cannot use ${prefix} as a folder because a file already exists there.`
+      }
+      treeOid = entry.oid
+    } else {
+      return entry.mode === MODE_TREE
+        ? `Cannot write ${path} because a folder exists at that path.`
+        : `A file named ${path} already exists.`
+    }
+  }
+  return null
 }
