@@ -96,10 +96,8 @@ pub async fn push_storage(
                     ));
                 } else {
                     for (name, p) in profiles {
-                        if p.validate_shared().is_ok() {
-                            out.effective.origin.insert(name.clone(), Origin::Shared);
-                            out.effective.profiles.profiles.insert(name, p);
-                        }
+                        out.effective.origin.insert(name.clone(), Origin::Shared);
+                        out.effective.profiles.profiles.insert(name, p);
                     }
                     shared_policy = policy;
                     out.shared_by = Some(owner_id.to_string());

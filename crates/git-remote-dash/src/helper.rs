@@ -1447,7 +1447,11 @@ impl Helper {
             tracing::warn!(error = %e, "could not read the member list; trying pack copies in time order");
             forge_core::repo::RoleMap::new()
         });
-        let reader = &svc.repo_reader(repo, &git_packs, roles).await;
+        let mut reader = svc.repo_reader(repo, &git_packs, roles).await;
+        if let Some(cap) = crate::git::max_pack_input()? {
+            reader = reader.with_max_body_bytes(cap);
+        }
+        let reader = &reader;
         // A repository made public (private-repos.md §18.2): its packs from the private era are
         // sealed, and only the keys its owner published open them. Such a pack is checked by
         // its first bytes and skipped without downloading it when none does. Any other public
@@ -6480,7 +6484,10 @@ async fn confirm_existing_manifest(
         ));
         return Ok(());
     }
-    let reader = PackReader::from_user_config();
+    let mut reader = PackReader::from_user_config();
+    if let Some(cap) = crate::git::max_pack_input()? {
+        reader = reader.with_max_body_bytes(cap);
+    }
     let contract = ctx.svc.repo_contract(ctx.repo).await?;
     let roles = ctx.svc.copy_roles(ctx.repo).await?;
     let refs: Vec<&forge_core::repo::PackManifestInfo> = copies.iter().collect();

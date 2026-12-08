@@ -184,8 +184,10 @@ impl Resolve for PublicOnlyResolver {
 }
 
 /// [`super::http_client`]'s timeouts, plus public-only egress: every redirect hop must pass
-/// [`may_fetch`], proxy env vars are ignored (`.no_proxy()`), and DNS answers go through
-/// [`PublicOnlyResolver`]. `trusted` is what the user configured.
+/// [`may_fetch`], and DNS answers go through [`PublicOnlyResolver`]. `trusted` is what the user
+/// configured. Proxy environment variables (`HTTPS_PROXY`, `ALL_PROXY`) are honored on CLI reads
+/// so users behind an outbound proxy can still clone/fetch (every URL and redirect hop is still
+/// checked by [`may_fetch`]).
 pub fn public_read_client(trusted: &Trusted) -> reqwest::Client {
     let hops = trusted.clone();
     let redirects = reqwest::redirect::Policy::custom(move |attempt| {
@@ -202,7 +204,6 @@ pub fn public_read_client(trusted: &Trusted) -> reqwest::Client {
     });
     super::http_client_builder()
         .redirect(redirects)
-        .no_proxy()
         .dns_resolver(Arc::new(PublicOnlyResolver {
             trusted: Arc::new(trusted.clone()),
         }))
@@ -210,9 +211,38 @@ pub fn public_read_client(trusted: &Trusted) -> reqwest::Client {
         .expect("building public read HTTP client")
 }
 
-/// HTTP client for [`crate::user_sync::Origin::Shared`] storage backends: bounded timeouts,
-/// **no redirects** ([`reqwest::redirect::Policy::none`]), **no proxy** (`.no_proxy()`), and
-/// [`PublicOnlyResolver`] with no trusted private hosts.
+/// HTTP client for unauthenticated reads/verification against [`crate::user_sync::Origin::Shared`]
+/// storage backends (e.g. IPFS gateways that redirect `/ipfs/<cid>` to subdomain URLs like
+/// `dweb.link`): every redirect hop must pass [`may_fetch`] with no trusted private hosts,
+/// proxy env vars are ignored (`.no_proxy()`), and DNS answers go through [`PublicOnlyResolver`].
+pub fn shared_read_client() -> reqwest::Client {
+    let untrusted = Trusted::default();
+    let hops = untrusted.clone();
+    let redirects = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if may_fetch(attempt.url().as_str(), &hops) {
+            attempt.follow()
+        } else {
+            let to = attempt.url().host_str().unwrap_or("?").to_string();
+            attempt.error(format!(
+                "refused a redirect to {to}: not a public https host"
+            ))
+        }
+    });
+    super::http_client_builder()
+        .redirect(redirects)
+        .no_proxy()
+        .dns_resolver(Arc::new(PublicOnlyResolver {
+            trusted: Arc::new(untrusted),
+        }))
+        .build()
+        .expect("building shared read HTTP client")
+}
+
+/// HTTP client for credentialed API/write calls of [`crate::user_sync::Origin::Shared`] storage
+/// backends: bounded timeouts, **no redirects** ([`reqwest::redirect::Policy::none`]), **no proxy**
+/// (`.no_proxy()`), and [`PublicOnlyResolver`] with no trusted private hosts.
 pub fn shared_backend_client() -> reqwest::Client {
     super::http_client_builder()
         .redirect(reqwest::redirect::Policy::none())

@@ -136,7 +136,7 @@ pub const MAX_PACK_INPUT_KEY: &str = "dash.maxPackInput";
 
 /// [`MAX_PACK_INPUT_KEY`], as set, read once per process (a helper serves one git command).
 /// A value that is not a size is an error, never "no cap".
-fn max_pack_input() -> Result<Option<u64>> {
+pub(crate) fn max_pack_input() -> Result<Option<u64>> {
     static CAP: std::sync::OnceLock<std::result::Result<Option<u64>, String>> =
         std::sync::OnceLock::new();
     CAP.get_or_init(|| read_max_pack_input().map_err(|e| format!("{e:#}")))

@@ -58,10 +58,10 @@ pub const IPFS_GATEWAY_HINT: &str =
 pub const MIN_TRANSFER_RATE: u64 = 1024 * 1024;
 
 /// The deadline for fetching `size` bytes (unknown size → the floor; declared sizes above
-/// [`MAX_BODY_BYTES`] are clamped so a bogus manifest cannot stretch deadlines to days):
-/// `max(MIN_TRANSFER_DEADLINE, min(size, MAX_BODY_BYTES) / MIN_TRANSFER_RATE)`.
+/// [`MAX_DEADLINE_BYTES`] are clamped so a bogus manifest cannot stretch deadlines to days):
+/// `max(MIN_TRANSFER_DEADLINE, min(size, MAX_DEADLINE_BYTES) / MIN_TRANSFER_RATE)`.
 pub fn transfer_deadline(size: Option<u64>) -> Duration {
-    let clamped = size.unwrap_or(0).min(MAX_BODY_BYTES);
+    let clamped = size.unwrap_or(0).min(MAX_DEADLINE_BYTES);
     let scaled = Duration::from_secs(clamped.div_ceil(MIN_TRANSFER_RATE));
     scaled.max(MIN_TRANSFER_DEADLINE)
 }
@@ -74,11 +74,12 @@ pub fn transfer_deadline(size: Option<u64>) -> Duration {
 /// written today records its size.
 pub const MAX_UNSIZED_BYTES: u64 = 256 << 20;
 
-/// Hard safety ceiling on any single artifact read into memory by [`PackReader`] (2 GiB):
-/// even when a manifest declares a larger `sizeBytes` (the contract schema accepts up to
-/// 1 TiB), [`PackReader`] buffers the artifact in RAM and refuses anything past this limit
-/// before dialing a host.
-pub const MAX_BODY_BYTES: u64 = 2 << 30;
+/// Ceiling used to clamp [`transfer_deadline`] (2 GiB → ~34 minutes at [`MIN_TRANSFER_RATE`])
+/// so an oversized declared `sizeBytes` cannot stretch transfer deadlines to days.
+/// Reading itself has no fixed ceiling unless the caller sets [`PackReader::with_max_body_bytes`]
+/// (e.g. `git-remote-dash` forwarding `dash.maxPackInput`); initial `Vec` pre-allocation is
+/// already capped separately in `backends::https` so an inflated declaration cannot OOM.
+pub const MAX_DEADLINE_BYTES: u64 = 2 << 30;
 
 /// How long one read may take in all when each candidate gets `per_candidate`
 /// ([`transfer_deadline`]): two of them. Candidates race [`RACE_WIDTH`] (two) at a time, so
@@ -355,8 +356,10 @@ pub struct PackReader {
     first_byte_budget: Duration,
     /// The cap on a body whose size is unknown ([`MAX_UNSIZED_BYTES`]; smaller in tests).
     unsized_cap: u64,
-    /// Hard ceiling on any single body read, even when `size` is declared ([`MAX_BODY_BYTES`]).
-    max_body_bytes: u64,
+    /// Optional caller-configured ceiling on any single body read, even when `size` is declared
+    /// (for example `dash.maxPackInput` in `git-remote-dash` / `forge-gateway`). `None` leaves
+    /// declared sizes uncapped on the CLI, matching `git index-pack`.
+    max_body_bytes: Option<u64>,
     /// How long one [`Self::probe`] gets ([`GATEWAY_PROBE_TIMEOUT`]; shorter in tests).
     probe_timeout: Duration,
     /// What the user configured (read gateways, profiles' public URLs and gateways): a
@@ -412,7 +415,7 @@ impl PackReader {
             candidate_timeout: None,
             first_byte_budget: FIRST_BYTE_BUDGET,
             unsized_cap: MAX_UNSIZED_BYTES,
-            max_body_bytes: MAX_BODY_BYTES,
+            max_body_bytes: None,
             probe_timeout: GATEWAY_PROBE_TIMEOUT,
             trusted,
             race_width: RACE_WIDTH,
@@ -492,11 +495,12 @@ impl PackReader {
         self
     }
 
-    /// Cap any single body read (even with a declared size) at `n` bytes, clamped to
-    /// [`MAX_BODY_BYTES`].
+    /// Cap any single body read (even with a declared size) at `n` bytes. Callers such as
+    /// `git-remote-dash` wire `dash.maxPackInput` here so oversized manifests are refused
+    /// before dialing any host.
     #[must_use]
     pub fn with_max_body_bytes(mut self, n: u64) -> Self {
-        self.max_body_bytes = n.min(MAX_BODY_BYTES);
+        self.max_body_bytes = Some(n);
         self
     }
 
@@ -587,11 +591,14 @@ impl PackReader {
             .unwrap_or_else(|| transfer_deadline(size))
     }
 
-    /// The most a body may be: `size` when known, else [`MAX_UNSIZED_BYTES`], always bounded by
-    /// `max_body_bytes` ([`MAX_BODY_BYTES`]). Deadlines are scaled to this too, so a body the cap
-    /// allows also gets the time to arrive.
+    /// The most a body may be: `size` when known, else [`MAX_UNSIZED_BYTES`], bounded by
+    /// `max_body_bytes` when the caller configured one.
     fn body_cap(&self, size: Option<u64>) -> u64 {
-        size.unwrap_or(self.unsized_cap).min(self.max_body_bytes)
+        let base = size.unwrap_or(self.unsized_cap);
+        match self.max_body_bytes {
+            Some(limit) => base.min(limit),
+            None => base,
+        }
     }
 
     /// Fetch candidate `c` (a `range` of it, or the whole body capped at [`Self::body_cap`]),
@@ -604,11 +611,12 @@ impl PackReader {
         flowing: Option<&AtomicBool>,
     ) -> Result<Vec<u8>> {
         let requested = range.map(|r| r.len()).or(size);
-        if let Some(declared) = requested.filter(|&s| s > self.max_body_bytes) {
-            return Err(Error::Io(format!(
-                "declared size {declared} bytes exceeds the maximum allowed {} bytes; refusing to read it",
-                self.max_body_bytes
-            )));
+        if let (Some(limit), Some(declared)) = (self.max_body_bytes, requested) {
+            if declared > limit {
+                return Err(Error::Io(format!(
+                    "declared size {declared} bytes exceeds the maximum allowed {limit} bytes; refusing to read it"
+                )));
+            }
         }
         let cap = self.body_cap(requested);
         let max_bytes = Some(cap);
@@ -866,15 +874,16 @@ impl PackReader {
         budget: Option<Duration>,
     ) -> std::result::Result<Served, Missed> {
         use futures::stream::{FuturesUnordered, StreamExt as _};
-        if let Some(declared) = size.filter(|&s| s > self.max_body_bytes) {
-            let msg = format!(
-                "declared size {declared} bytes exceeds the maximum allowed {} bytes; refusing to read it",
-                self.max_body_bytes
-            );
-            return Err(Missed::Unverified {
-                error: Error::Io(msg.clone()),
-                places: vec![msg],
-            });
+        if let (Some(limit), Some(declared)) = (self.max_body_bytes, size) {
+            if declared > limit {
+                let msg = format!(
+                    "declared size {declared} bytes exceeds the maximum allowed {limit} bytes; refusing to read it"
+                );
+                return Err(Missed::Unverified {
+                    error: Error::Io(msg.clone()),
+                    places: vec![msg],
+                });
+            }
         }
         let candidates = self.candidates(uris);
         if candidates.is_empty() {
@@ -1032,12 +1041,13 @@ impl PackReader {
     /// sends no data within the first-byte budget ([`FIRST_BYTE_BUDGET`]), and the whole read
     /// ends by [`read_deadline`], like [`Self::fetch_verified`].
     pub async fn fetch_range(&self, uris: &[String], range: ByteRange) -> Result<Vec<u8>> {
-        if range.len() > self.max_body_bytes {
-            return Err(Error::Io(format!(
-                "requested range of {} bytes exceeds the maximum allowed {} bytes; refusing to read it",
-                range.len(),
-                self.max_body_bytes
-            )));
+        if let Some(limit) = self.max_body_bytes {
+            if range.len() > limit {
+                return Err(Error::Io(format!(
+                    "requested range of {} bytes exceeds the maximum allowed {limit} bytes; refusing to read it",
+                    range.len()
+                )));
+            }
         }
         let mut last = Error::NotFound;
         let limit = read_deadline(self.candidate_deadline(Some(range.len())));
@@ -1903,20 +1913,23 @@ mod tests {
 
     #[tokio::test]
     async fn oversized_declared_manifest_size_is_refused_before_contacting_any_host() {
+        // Default CLI reader keeps declared sizes uncapped (so >2 GiB packs still clone),
+        // while transfer_deadline stays clamped to MAX_DEADLINE_BYTES.
         let r = PackReader::with_defaults();
-        assert_eq!(r.body_cap(Some(2 << 30)), 2 << 30);
-        assert_eq!(r.body_cap(Some(1 << 40)), MAX_BODY_BYTES);
+        assert_eq!(r.body_cap(Some(3 << 30)), 3 << 30);
         assert_eq!(
             transfer_deadline(Some(1 << 40)),
-            transfer_deadline(Some(MAX_BODY_BYTES))
+            transfer_deadline(Some(MAX_DEADLINE_BYTES))
         );
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         let base = format!("http://{addr}");
-        let r = PackReader::new(vec![base.clone()], &StorageProfiles::default());
-        let err = r
+        let capped = PackReader::new(vec![base.clone()], &StorageProfiles::default())
+            .with_max_body_bytes(2 << 30);
+        assert_eq!(capped.body_cap(Some(1 << 40)), 2 << 30);
+        let err = capped
             .fetch_verified(
                 &[format!("{base}/pack")],
                 &"0".repeat(64),
@@ -1927,7 +1940,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("exceeds the maximum allowed"), "{err}");
-        let range_err = r
+        let range_err = capped
             .fetch_range(
                 &[format!("{base}/pack")],
                 ByteRange::new(0, 1 << 40).unwrap(),

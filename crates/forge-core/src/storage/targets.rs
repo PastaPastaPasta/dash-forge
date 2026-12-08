@@ -365,6 +365,10 @@ impl ExternalTarget {
     }
 
     /// Build from a profile (resolving its secrets). Errors for the Platform kind.
+    ///
+    /// Note: `client` is forwarded to [`super::Profile::build_backend`] for API compatibility and
+    /// ignored; each backend constructs its own no-redirect credentialed client and egress-checked
+    /// read client.
     pub fn from_profile(
         name: &str,
         profile: &super::Profile,

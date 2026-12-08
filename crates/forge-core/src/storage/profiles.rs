@@ -519,6 +519,9 @@ impl Profile {
 
     /// Build the backend for an external profile, resolving its secrets. `None` for the
     /// platform kind (the on-chain tier is not a [`PackBackend`] the push path owns).
+    ///
+    /// Note: `_client` is retained for API compatibility and ignored; each backend builds its own
+    /// no-redirect credentialed client and egress-checked read client.
     pub fn build_backend(&self, _client: &reqwest::Client) -> Result<Option<Box<dyn PackBackend>>> {
         Ok(match self {
             // S3 uses its own no-redirect client (see `S3Backend::client`).
@@ -552,17 +555,21 @@ impl Profile {
 
     /// Build the backend for an [`crate::user_sync::Origin::Shared`] profile supplied by a
     /// repository owner: validates that every URL is public `https://` ([`Self::validate_shared`])
-    /// before resolving secrets, and routes every API and verification client through
-    /// [`super::egress::shared_backend_client`] (`PublicOnlyResolver`, no redirects, no proxy).
+    /// before resolving secrets, routes credentialed API calls through
+    /// [`super::egress::shared_backend_client`] (`PublicOnlyResolver`, no redirects, no proxy), and
+    /// routes unauthenticated verification reads through [`super::egress::shared_read_client`]
+    /// (`PublicOnlyResolver`, no proxy, public-HTTPS-only redirects so subdomain gateways like
+    /// `dweb.link` still work).
     pub fn build_shared_backend(&self) -> Result<Option<Box<dyn PackBackend>>> {
         self.validate_shared()?;
-        let client = super::egress::shared_backend_client();
+        let write_client = super::egress::shared_backend_client();
+        let read_client = super::egress::shared_read_client();
         let untrusted = super::egress::Trusted::default();
         Ok(match self {
             Profile::S3(p) => Some(Box::new(S3Backend::with_clients(
                 p.to_config()?,
-                client.clone(),
-                client,
+                write_client,
+                read_client,
                 untrusted,
             ))),
             Profile::IpfsKubo(p) => Some(Box::new(IpfsBackend::with_clients(
@@ -572,8 +579,8 @@ impl Profile {
                     gateway: verify_gateway(p.gateway.as_deref(), p.public_gateway.as_deref()),
                     pinning: None,
                 },
-                client.clone(),
-                client,
+                write_client,
+                read_client,
                 untrusted,
             ))),
             Profile::IpfsPinningService(p) => Some(Box::new(IpfsBackend::with_clients(
@@ -590,8 +597,8 @@ impl Profile {
                         poll_interval: Duration::from_secs(2),
                     }),
                 },
-                client.clone(),
-                client,
+                write_client,
+                read_client,
                 untrusted,
             ))),
             Profile::Platform(_) => None,
