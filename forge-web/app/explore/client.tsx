@@ -77,8 +77,11 @@ const TRENDING_FLOOR = `A repo needs ${MIN_STARGAZERS} new stars to be listed. $
 const STARRED_FLOOR = `A repo needs ${MIN_STARGAZERS} stars to be listed. ${UNWEIGHTED}`
 
 /** Honest subtitle reflecting the actual Platform connection and proof-verification state. */
-export function exploreSubtitle(connection: ConnectionTrust, network: Network): string {
+export function exploreSubtitle(connection: ConnectionTrust, network: Network, connectFailed = false): string {
   const net = networkName(NETWORKS[network])
+  if (connection === 'connecting' && connectFailed) {
+    return `Could not reach ${net} — retrying.`
+  }
   switch (connection) {
     case 'trusted':
       return `Verified in your browser on ${net}.`
@@ -191,7 +194,7 @@ export function ExploreClient(): JSX.Element {
               <Compass className="h-6 w-6 text-fg-muted" aria-hidden /> Explore
             </h1>
             <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300" data-testid="explore-subtitle">
-              {exploreSubtitle(connection, network)}
+              {exploreSubtitle(connection, network, sdkStatus.phase === 'error')}
             </p>
             {curates() || fixturesLeftOut ? (
               <details className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">

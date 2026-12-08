@@ -16,6 +16,9 @@ import { DOC, num, repoSource, str, type RepoRef } from '../repo'
 import { RoleOracle, trustedUpstreamNumber, type Membership } from '../rules/v2'
 import { queryAllDocuments } from '../sdk'
 
+/** The largest issue or PR number the contracts accept (`$defs.num`: 1 to u32 max). */
+export const MAX_ITEM_NUMBER = 4_294_967_295
+
 /** The upstream number to show beside `#number`, or null (none, or not from a trusted writer). */
 export function shownUpstreamNumber(
   item: { readonly upstreamNumber: number | null; readonly author: string; readonly number: number },
@@ -39,16 +42,13 @@ export function numberLabel(number: number, upstream: number | null): string {
  * number on their own issue, so the read is not cut short: decoys cannot push the mirror's row
  * out of a page.
  */
-/** The largest upstream issue/PR number the contracts accept (`u32` max). */
-export const MAX_UPSTREAM_NUMBER = 4_294_967_295
-
 export async function resolveUpstreamNumber(
   sdk: EvoSDK,
   repo: RepoRef,
   upstream: number,
   members: readonly Membership[],
 ): Promise<{ readonly type: 'issue' | 'patch'; readonly number: number } | null> {
-  if (!Number.isInteger(upstream) || upstream <= 0 || upstream > MAX_UPSTREAM_NUMBER) return null
+  if (!Number.isInteger(upstream) || upstream <= 0 || upstream > MAX_ITEM_NUMBER) return null
   const oracle = new RoleOracle([...members])
   const source = repoSource(repo)
   const found = await Promise.all(

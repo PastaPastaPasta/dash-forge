@@ -19,7 +19,7 @@ export function OfflineBanner(): JSX.Element | null {
       <div className="mx-auto flex max-w-[1280px] items-center gap-2.5 px-4 py-2 text-dense sm:px-6">
         <WifiOff className="h-4 w-4 shrink-0 text-caution-700 dark:text-caution-400" aria-hidden />
         <p className="min-w-0 flex-1 text-anvil-800 dark:text-anvil-100">
-          You&apos;re offline. Open pages stay readable; new pages and changes wait until your connection returns.
+          You&apos;re offline. Open pages stay readable; links you click open when you&apos;re back online. Saving needs a connection.
         </p>
       </div>
     </div>

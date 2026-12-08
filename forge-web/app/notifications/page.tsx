@@ -84,7 +84,10 @@ export default function NotificationsPage(): JSX.Element {
     return groupThreads(items).map((t) => ({ thread: t, reasons: threadReasons(t, index) }))
   }, [items, subs])
   const counts = subs ? watchCounts(subs) : null
-  const byReason = reason === null ? threads : threads.filter((t) => matchesFilter(t.reasons, reason))
+  const byReason = useMemo(
+    () => (reason === null ? threads : threads.filter((t) => matchesFilter(t.reasons, reason))),
+    [threads, reason],
+  )
   const shown = filter === 'unread' ? byReason.filter((t) => t.thread.unread > 0) : byReason
   const unread = byReason.filter((t) => t.thread.unread > 0).length
   const visibleUnreadIds = useMemo(

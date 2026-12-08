@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { idbEntries, idbGet, resetMemoryStores } from '../idb'
 import {
-  DeviceOnlyRefusedError,
   forgetVault,
   heldSyncKeyId,
   holdForSession,
@@ -82,11 +81,11 @@ describe('the vault forge-user key slot', () => {
     expect((held as Uint8Array | null)?.every((b) => b === 0)).toBe(true)
   }, 30_000)
 
-  it('refuses renewing to device-only protection when a sync key is stored instead of dropping it', async () => {
+  it('drops the stored sync key when switching to device-only protection instead of leaving an orphaned blob', async () => {
     await storeInVault('devnet', SECRET, { passphrase: PASS })
     await storeSyncKey('devnet', ID, 9, new Uint8Array(E))
-    await expect(storeInVault('devnet', { ...SECRET, keyId: 6 }, { device: true })).rejects.toThrow(DeviceOnlyRefusedError)
-    expect(await idbGet('vault', `vault-sync:devnet:${ID}`)).toBeDefined()
-    expect(await withSyncKey('devnet', ID, async (_k, s) => bytesToHex(s))).toBe(bytesToHex(E))
+    await storeInVault('devnet', { ...SECRET, keyId: 6 }, { device: true })
+    expect(await idbGet('vault', `vault-sync:devnet:${ID}`)).toBeUndefined()
+    expect(await heldSyncKeyId('devnet', ID)).toBeNull()
   }, 60_000)
 })
