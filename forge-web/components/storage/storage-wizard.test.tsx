@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+/**
+ * Storage profile removal uses the in-app confirm dialog and computes `withoutProfile` against
+ * the latest config when confirmed, so a profile added by sync while the dialog is open is not
+ * overwritten or marked deleted.
+ */
+
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { StorageConfig, StorageProfile } from '@/lib/storage'
+import { Profiles } from './storage-wizard'
+
+let root: Root
+let host: HTMLDivElement
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.restoreAllMocks()
+})
+
+const profile = (name: string): StorageProfile => ({ name, settings: { kind: 'platform', provider: 'platform' }, secrets: {} })
+const makeConfig = (names: readonly string[]): StorageConfig => ({
+  version: 1,
+  profiles: names.map(profile),
+  defaultPolicy: null,
+  repoPolicies: {},
+  lastTests: {},
+})
+
+describe('Profiles removal confirmation', () => {
+  it('preserves a profile synced while the confirm dialog is open and never calls window.confirm', async () => {
+    const nativeConfirm = vi.spyOn(window, 'confirm')
+    const save = vi.fn(async (_next: StorageConfig) => undefined)
+
+    act(() => root.render(<Profiles config={makeConfig(['alpha'])} storable save={save} onEdit={() => undefined} />))
+    const removeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Remove alpha"]')!
+    await act(async () => removeBtn.click())
+    expect(nativeConfirm).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+
+    // A settings sync adds `beta` while the confirm dialog for `alpha` is still open.
+    act(() => root.render(<Profiles config={makeConfig(['alpha', 'beta'])} storable save={save} onEdit={() => undefined} />))
+
+    const confirmBtn = host.querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')!
+    await act(async () => confirmBtn.click())
+
+    expect(save).toHaveBeenCalledTimes(1)
+    const saved = save.mock.calls[0]![0]
+    expect(saved.profiles.map((p) => p.name)).toEqual(['beta'])
+  })
+})

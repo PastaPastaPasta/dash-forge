@@ -8,7 +8,7 @@
  * Everything saved is sealed in the vault with this browser's key (`lib/storage/store.ts`).
  */
 
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Cloud, Database, HardDrive, Link2, Pencil, Server, Trash2, Waypoints } from 'lucide-react'
 import {
   PROVIDERS,
@@ -333,13 +333,19 @@ function AddProfile({
   )
 }
 
-function Profiles({ config, storable, save, onEdit }: { config: StorageConfig; storable: boolean; save: (c: StorageConfig) => Promise<void>; onEdit: (p: StorageProfile) => void }): JSX.Element {
+export function Profiles({ config, storable, save, onEdit }: { config: StorageConfig; storable: boolean; save: (c: StorageConfig) => Promise<void>; onEdit: (p: StorageProfile) => void }): JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [confirm, confirmDialog] = useConfirmAction()
+  // Read the latest config/save when the async confirm resolves so a settings sync arriving
+  // while the dialog is open is never overwritten or recorded as deleted.
+  const latestRef = useRef({ config, save, storable })
+  latestRef.current = { config, save, storable }
   const remove = async (name: string): Promise<void> => {
+    const latest = latestRef.current
+    if (!latest.storable) return
     setError(null)
     try {
-      await save(withoutProfile(config, name))
+      await latest.save(withoutProfile(latest.config, name))
     } catch (e) {
       setError(`Could not remove ${name}: ${errText(e)}`)
     }

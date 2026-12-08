@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 /**
  * WAI-ARIA horizontal tablist keyboard pattern: ArrowRight / ArrowLeft (wrapping, skipping
- * disabled tabs), Home / End, modifier keys ignored, and roving tabIndex.
+ * disabled tabs), Home / End, modifier keys ignored, non-tab descendants ignored, and roving
+ * tabIndex.
  */
 
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { onTabListKeyDown, tabTabIndex } from './tablist'
+import { onTabListKeyDown } from './tablist'
 
 let root: Root
 let host: HTMLDivElement
@@ -39,14 +40,14 @@ function Tabs({ onPick }: { onPick?: (id: string) => void }): JSX.Element {
   ]
   return (
     <div role="tablist" aria-label="Sample" onKeyDown={onTabListKeyDown}>
-      {items.map((item, i) => (
+      {items.map((item) => (
         <button
           key={item.id}
           type="button"
           role="tab"
           disabled={item.disabled}
           aria-selected={active === item.id}
-          tabIndex={tabTabIndex(active === item.id, i, true)}
+          tabIndex={active === item.id ? 0 : -1}
           onClick={() => {
             setActive(item.id)
             onPick?.(item.id)
@@ -55,6 +56,9 @@ function Tabs({ onPick }: { onPick?: (id: string) => void }): JSX.Element {
           {item.label}
         </button>
       ))}
+      <button type="button" data-testid="non-tab">
+        Extra
+      </button>
     </div>
   )
 }
@@ -97,9 +101,13 @@ describe('tablist keyboard navigation', () => {
     expect(pick).toHaveBeenCalledTimes(5)
   })
 
-  it('gives the first tab tabIndex 0 when none is selected', () => {
-    expect(tabTabIndex(false, 0, false)).toBe(0)
-    expect(tabTabIndex(false, 1, false)).toBe(-1)
-    expect(tabTabIndex(true, 2, true)).toBe(0)
+  it('ignores arrow keys pressed on a non-tab descendant inside a tablist', () => {
+    const pick = vi.fn()
+    act(() => root.render(<Tabs onPick={pick} />))
+    const extra = host.querySelector<HTMLButtonElement>('[data-testid="non-tab"]')!
+    extra.focus()
+    key(extra, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(extra)
+    expect(pick).not.toHaveBeenCalled()
   })
 })

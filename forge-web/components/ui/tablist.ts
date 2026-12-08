@@ -1,8 +1,8 @@
 /**
  * The WAI-ARIA horizontal tablist keyboard pattern for a `role="tablist"` of `role="tab"`
- * buttons: the strip is one Tab stop (the selected tab, or the first when none is selected),
- * ArrowLeft / ArrowRight move focus and selection to the previous or next enabled tab (wrapping),
- * and Home / End jump to the first and last. https://www.w3.org/WAI/ARIA/apg/patterns/tabs/
+ * buttons: the strip is one Tab stop (the selected tab), ArrowLeft / ArrowRight move focus and
+ * selection to the previous or next enabled tab (wrapping), and Home / End jump to the first and
+ * last. https://www.w3.org/WAI/ARIA/apg/patterns/tabs/
  */
 
 import type { KeyboardEvent } from 'react'
@@ -18,15 +18,11 @@ export function onTabListKeyDown(e: KeyboardEvent<HTMLElement>): void {
   )
   if (tabs.length === 0) return
   const at = tabs.findIndex((t) => t === e.target || t.contains(e.target as Node))
+  if (at === -1) return
   const index =
-    e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : at === -1 ? 0 : (at + (forward ? 1 : -1) + tabs.length) % tabs.length
+    e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (at + (forward ? 1 : -1) + tabs.length) % tabs.length
   e.preventDefault()
   const next = tabs[index]!
   next.focus()
   if (next.getAttribute('aria-selected') !== 'true') next.click()
-}
-
-/** A tab's `tabIndex`: only the selected tab, or the first when none is selected, is a Tab stop. */
-export function tabTabIndex(selected: boolean, index = 0, anySelected = true): 0 | -1 {
-  return selected || (!anySelected && index === 0) ? 0 : -1
 }

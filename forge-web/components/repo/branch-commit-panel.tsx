@@ -48,6 +48,7 @@ import { CostPreview } from '@/components/ui/cost-preview'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Input } from '@/components/ui/input'
 import { spendAction } from '@/lib/spend-toast'
+import { toast } from '@/hooks/use-toasts'
 
 
 /**
@@ -622,7 +623,11 @@ export function useSuggestions({
   // re-rendered only then).
   const runConfirmedRef = useRef<(ids: ReadonlySet<string>, expectedHead: string, at: BranchRunAt) => void>(() => undefined)
   runConfirmedRef.current = (ids, expectedHead, at) => {
-    if (headReader === null || who === null || sdk === null || runner.busy || pull.headOid !== expectedHead) return
+    if (pull.headOid !== expectedHead) {
+      toast({ tone: 'warn', title: 'The branch moved; review the suggestion again.' })
+      return
+    }
+    if (headReader === null || who === null || sdk === null || runner.busy) return
     const chosen = suggestive.filter((c) => ids.has(c.id)).map(asSuggestion)
     if (chosen.length === 0) return
     const key = `suggest:${pull.headOid}:${chosen.map((c) => c.id).sort().join(',')}`
