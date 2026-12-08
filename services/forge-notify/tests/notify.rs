@@ -32,15 +32,19 @@ use forge_notify::dispatch::Dispatcher;
 use forge_notify::index::{Indexer, ReindexQueue};
 use forge_notify::limits::{RateLimiter, TrustProxy};
 use forge_notify::mail::{CaptureMailer, Mailer};
-use forge_notify::push::{CapturePusher, Pusher};
+use forge_notify::push::{CapturePusher, PushFuture, PushMessage, PushOutcome, PushTarget, Pusher};
 use forge_notify::route::{MentionIndex, Router};
 use forge_notify::store::Store;
-use forge_relay::payload::{issue_comment_event, issues_event, IssueObj, RepositoryMeta};
+use forge_relay::payload::{
+    issue_comment_event, issues_event, pull_request_event, IssueObj, PullRequestObj, RepositoryMeta,
+};
 
 const ALICE: &str = "FrNpRnZQPP5gLFAjD7Foz4tZaML5DJ88CqaCvAkYNYjU";
 const BOB: &str = "8vF9No9XcZvENMA6NiNQ9KeeYi7sQBGLhWYUd2FVYuaz";
 const REPO: &str = "DEp9c8kkjc5LBheVBFScdjWsGhs77BtcYdfNGCHwQEtf";
 const PRIVATE: &str = "8KBVQ41HTueY1nuGhpAGNUEy9BQSAgCHV9Z34VUw9ZuP";
+const STRANGER_REPO: &str = "9fQ2aS4cE6gH8jK1mN3pR5tV7wX9yZ2bD4fG6hJ8kM2n";
+const STRANGER_PR: &str = "7mP4qR6sT8uV2wX4yZ6aB8cD2eF4gH6jK8mN2pQ4rS6t";
 const TARGET: &str = "G6D3ejKxgcc4yRSRyuLoPg9RGa7XWPwB9kBzU29hgEQH";
 const OP: &str = "notify.test";
 const ISSUE: &str = "4Rgqa4QcqiqYNXxvCZbKXFYZv1spbYaugUwuhaJ8ATzV";
@@ -106,19 +110,49 @@ impl Chain for StubChain {
             Ok(vec![
                 ev("EvReview1", KIND_REVIEW_REQUEST, TARGET, true),
                 // Dropped: a review request on an issue asks nothing; a thread of another
-                // repository; an assignment that is not a member's `event`.
+                // repository; an assignment that is not a member's `event`; or an event on a
+                // stranger's unfollowed repository.
                 ev("EvReview2", KIND_REVIEW_REQUEST, ISSUE, true),
                 ev("EvReview3", KIND_REVIEW_REQUEST, FOREIGN, false),
                 ev("EvAssign1", KIND_ASSIGN, TARGET, true),
+                Addressed {
+                    doc_id: "EvStrangerReview".into(),
+                    kind: KIND_REVIEW_REQUEST,
+                    repo_id: STRANGER_REPO.into(),
+                    target_id: STRANGER_PR.into(),
+                    author: BOB.into(),
+                    created_at: 2_000_000_000_001,
+                    via_author: true,
+                },
+                Addressed {
+                    doc_id: "EvStrangerAssign".into(),
+                    kind: KIND_ASSIGN,
+                    repo_id: STRANGER_REPO.into(),
+                    target_id: STRANGER_PR.into(),
+                    author: BOB.into(),
+                    created_at: 2_000_000_000_002,
+                    via_author: false,
+                },
             ])
         })
     }
     fn target(&self, id: &str) -> Read<'_, Option<TargetInfo>> {
         let t = TargetInfo {
             is_pr: id != ISSUE,
-            repo_id: if id == FOREIGN { PRIVATE } else { REPO }.into(),
+            repo_id: if id == FOREIGN {
+                PRIVATE
+            } else if id == STRANGER_PR {
+                STRANGER_REPO
+            } else {
+                REPO
+            }
+            .into(),
             number: 7,
-            title: Some("Fix the parser".into()),
+            title: Some(if id == STRANGER_PR {
+                "URGENT phishing link".into()
+            } else {
+                "Fix the parser".into()
+            }),
         };
         Box::pin(async move { Ok(Some(t)) })
     }
@@ -149,6 +183,11 @@ struct World {
 }
 
 fn world() -> World {
+    let pusher = Arc::new(CapturePusher::default());
+    world_with(Arc::clone(&pusher) as Arc<dyn Pusher>, pusher, 1000)
+}
+
+fn world_with(pusher: Arc<dyn Pusher>, capture: Arc<CapturePusher>, daily_budget: u64) -> World {
     let secret = SecretKey::from_secret_bytes([0x11; 32]).unwrap();
     let key = IdentityKeyInfo {
         id: 2,
@@ -164,18 +203,19 @@ fn world() -> World {
     let store = Store::memory().unwrap();
     let vault = Arc::new(Vault::new(&[3; 32]));
     let mailer = Arc::new(CaptureMailer::default());
-    let pusher = Arc::new(CapturePusher::default());
     let dispatcher = Arc::new(Dispatcher {
         store: store.clone(),
         vault: Arc::clone(&vault),
         mailer: Some(Arc::clone(&mailer) as Arc<dyn Mailer>),
-        pusher: Some(Arc::clone(&pusher) as Arc<dyn Pusher>),
+        pusher: Some(pusher),
         public_url: "https://notify.test".into(),
         web_url: "https://forge.test".into(),
         operator: OP.into(),
         contact: None,
         per_user_daily: 100,
-        daily_budget: 1000,
+        daily_budget,
+        push_hosts: vec!["fcm.googleapis.com".into()],
+        insecure_local: false,
     });
     let app = Arc::new(App {
         store: store.clone(),
@@ -225,7 +265,7 @@ fn world() -> World {
         app,
         secret,
         mailer,
-        pusher,
+        pusher: capture,
         indexer,
         chain,
         router,
@@ -609,4 +649,232 @@ async fn cors_allows_only_the_configured_origin_and_pages_forbid_scripts() {
         .unwrap()
         .starts_with("default-src 'none'"));
     assert_eq!(res.headers()["referrer-policy"], "no-referrer");
+}
+
+async fn confirm_alice(w: &World) {
+    let (s, v) = signed(w, "email.set", json!({"email": "alice@example.org"})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let confirm = mails(w).pop().unwrap();
+    let link = confirm
+        .text
+        .lines()
+        .find(|l| l.starts_with("https://notify.test/v1/verify?token="))
+        .unwrap()
+        .to_string();
+    let token = link.split("token=").nth(1).unwrap().to_string();
+    let (s, _) = call(
+        w,
+        Request::post("/v1/verify")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("token={token}")))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn stranger_unfollowed_repo_cannot_spam_via_mentions_or_addressed() {
+    let w = world();
+    confirm_alice(&w).await;
+    w.indexer.refresh_all().await.unwrap();
+
+    // A stranger opens an issue mentioning @alice (and Alice's raw identity id) on an
+    // unfollowed repository: Alice must receive zero emails and zero pushes.
+    let before_mail = mails(&w).len();
+    let before_push = w.pusher.sent.lock().unwrap().len();
+    let stranger_meta = RepositoryMeta {
+        repo_id: STRANGER_REPO.into(),
+        owner_id: BOB.into(),
+        name: "phish-wallet".into(),
+        default_branch: "main".into(),
+        web_base_url: "https://forge.test".into(),
+    };
+    let spam = issues_event(
+        &stranger_meta,
+        "SpamDoc1",
+        "opened",
+        &issue(BOB, &format!("URGENT @alice {ALICE} claim prize now")),
+    );
+    w.router.route(STRANGER_REPO, &spam).await.unwrap();
+    assert_eq!(
+        mails(&w).len(),
+        before_mail,
+        "unfollowed stranger repo @mention must not email subscriber"
+    );
+    assert_eq!(
+        w.pusher.sent.lock().unwrap().len(),
+        before_push,
+        "unfollowed stranger repo @mention must not push subscriber"
+    );
+
+    // Addressed poller: StubChain returns both followed REPO's EvReview1 and unfollowed
+    // STRANGER_REPO's EvStrangerReview / EvStrangerAssign. Only REPO's event is delivered.
+    w.indexer.poll_addressed().await.unwrap();
+    let before_addr = mails(&w).len();
+    w.indexer.poll_addressed().await.unwrap();
+    let got = mails(&w);
+    assert_eq!(got.len(), before_addr + 1);
+    assert!(got.last().unwrap().subject.contains("Fix the parser"));
+    assert!(
+        got.iter().all(|m| !m.subject.contains("URGENT phishing")),
+        "unfollowed stranger repo review/assignment must never be delivered"
+    );
+}
+
+#[tokio::test]
+async fn members_only_pr_made_public_notifies_pr_author() {
+    let w = world();
+    confirm_alice(&w).await;
+    w.indexer.refresh_all().await.unwrap();
+
+    let before = mails(&w).len();
+    let pr = PullRequestObj {
+        number: 11,
+        document_id: "PrDoc11".into(),
+        author: ALICE.into(),
+        title: "Secret fix".into(),
+        body: "now public".into(),
+        base_ref: "refs/heads/main".into(),
+        head_oid: "1111111111111111111111111111111111111111".into(),
+        open: true,
+        merged: false,
+        draft: false,
+    };
+    let mut made = pull_request_event(&meta(), "M1:PrDoc11", "edited", &pr);
+    made.payload["sender"] = meta().user_json(BOB);
+    made.payload[forge_relay::ingest::MADE_PUBLIC_KEY] = json!({ "by": BOB });
+    w.router.route(REPO, &made).await.unwrap();
+    let got = mails(&w);
+    assert_eq!(
+        got.len(),
+        before + 1,
+        "PR author must be notified when their members-only PR is made public"
+    );
+    assert!(got
+        .last()
+        .unwrap()
+        .text
+        .contains("you took part in this conversation"));
+}
+
+/// Test pusher returning `Gone` for one endpoint and `Sent` for others.
+struct SelectivePusher {
+    gone_endpoint: String,
+    sent: Mutex<Vec<String>>,
+}
+
+impl Pusher for SelectivePusher {
+    fn push<'a>(&'a self, target: &'a PushTarget, _message: &'a PushMessage) -> PushFuture<'a> {
+        let ep = target.endpoint.clone();
+        self.sent.lock().unwrap().push(ep.clone());
+        let outcome = if ep == self.gone_endpoint {
+            PushOutcome::Gone
+        } else {
+            PushOutcome::Sent
+        };
+        Box::pin(async move { outcome })
+    }
+
+    fn public_key(&self) -> String {
+        "test-public-key".into()
+    }
+}
+
+#[tokio::test]
+async fn test_send_deducts_global_budget_revalidates_and_drops_gone_push() {
+    let gone_ep = "https://fcm.googleapis.com/fcm/send/gone".to_string();
+    let ok_ep = "https://fcm.googleapis.com/fcm/send/ok".to_string();
+    let pusher = Arc::new(SelectivePusher {
+        gone_endpoint: gone_ep.clone(),
+        sent: Mutex::default(),
+    });
+    // Budget of 4: 1 confirmation mail + 1 test mail + 2 valid test pushes = 4 total; a second
+    // test.send must then hit the global budget and send nothing.
+    let w = world_with(
+        Arc::clone(&pusher) as Arc<dyn Pusher>,
+        Arc::new(CapturePusher::default()),
+        4,
+    );
+
+    confirm_alice(&w).await;
+    let ua = web_push_native::p256::SecretKey::random(&mut rand::rngs::OsRng);
+    let p256dh = URL_SAFE_NO_PAD.encode(ua.public_key().to_encoded_point(false).as_bytes());
+    let auth = URL_SAFE_NO_PAD.encode([5u8; 16]);
+    for ep in [&ok_ep, &gone_ep] {
+        let (s, v) = signed(
+            &w,
+            "push.add",
+            json!({"endpoint": ep, "p256dh": p256dh, "auth": auth}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    // Seed a disallowed endpoint directly in SQLite (simulating an old row before allowlist change).
+    let evil = PushTarget {
+        endpoint: "https://evil.example/fcm/send/bad".into(),
+        p256dh,
+        auth,
+    };
+    let evil_sealed = w
+        .app
+        .vault
+        .seal(
+            &forge_notify::dispatch::push_context(ALICE),
+            &serde_json::to_vec(&evil).unwrap(),
+        )
+        .unwrap();
+    w.app
+        .store
+        .add_push(ALICE, "evil-hash", &evil_sealed, None)
+        .unwrap();
+
+    // First test.send: 1 email + 1 ok push + 1 gone push (deleted!), evil push skipped.
+    let (s, v) = signed(&w, "test.send", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["email"], true);
+    assert_eq!(v["push"], 1);
+    let contacted = pusher.sent.lock().unwrap().clone();
+    assert_eq!(contacted, vec![ok_ep, gone_ep]);
+    assert!(
+        !contacted.iter().any(|e| e.contains("evil.example")),
+        "disallowed stored endpoint must never be contacted by test.send"
+    );
+    // The Gone row was deleted from SQLite (only ok + seeded evil remain).
+    assert_eq!(w.app.store.pushes(ALICE).unwrap().len(), 2);
+    let sent_today = w
+        .app
+        .store
+        .gauges()
+        .unwrap()
+        .into_iter()
+        .find(|(k, _)| *k == "forge_notify_sent_today")
+        .unwrap()
+        .1;
+    assert_eq!(
+        sent_today, 4,
+        "confirm mail (1) + test mail (1) + ok push (1) + gone push attempt (1)"
+    );
+
+    // Global budget (4) is now exhausted: a second test.send sends neither mail nor push.
+    let mail_before = w.mailer.sent.lock().unwrap().len();
+    let push_before = pusher.sent.lock().unwrap().len();
+    let (s, v) = signed(&w, "test.send", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["email"], false);
+    assert_eq!(v["push"], 0);
+    assert_eq!(w.mailer.sent.lock().unwrap().len(), mail_before);
+    assert_eq!(pusher.sent.lock().unwrap().len(), push_before);
+}
+
+#[test]
+fn compose_defaults_trust_proxy_to_none() {
+    let compose = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docker-compose.yml"),
+    )
+    .unwrap();
+    assert!(
+        compose.contains("FORGE_NOTIFY_TRUST_PROXY: ${FORGE_NOTIFY_TRUST_PROXY:-none}"),
+        "docker-compose.yml must default FORGE_NOTIFY_TRUST_PROXY to none"
+    );
 }

@@ -336,6 +336,15 @@ impl Page {
     }
 }
 
+/// The exact inline script [`page_html`] embeds to send browsers on to the web app.
+/// Never interpolate untrusted data here: [`PAGE_CSP`] pins this exact literal by SHA-256 hash.
+pub const REDIRECT_SCRIPT: &str =
+    r#"location.replace(document.getElementById("forge-target").href)"#;
+
+/// `Content-Security-Policy` for [`page_html`] responses: allows only [`REDIRECT_SCRIPT`] by
+/// SHA-256 hash and blocks framing, forms, `<base>` hijacking and external loads.
+pub const PAGE_CSP: &str = "default-src 'none'; script-src 'sha256-i1MJWEsKjelMWKTBYVXpYE8jQW7tl47ZhKfiG/yQ5Y0='; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 /// The share page: tags for crawlers, and a script that sends people on to the web app (with a
 /// link for when scripts are off). There is deliberately no `<meta http-equiv="refresh">`:
 /// Facebook's crawler follows one like a redirect and would read the web app's page instead.
@@ -373,7 +382,7 @@ pub fn page_html(p: &Page) -> String {
 <link rel="canonical" href="{target}">
 </head><body style="font-family:sans-serif;margin:2rem">
 <p><a id="forge-target" href="{target}">Open {title} on Dash Forge</a></p>
-<script>location.replace(document.getElementById("forge-target").href)</script>
+<script>{REDIRECT_SCRIPT}</script>
 </body></html>
 "#
     )
@@ -718,5 +727,44 @@ mod tests {
     fn owners_are_shortened() {
         assert_eq!(short_owner("alice"), "alice");
         assert_eq!(short_owner("G6D3ejKx1234567890abcdefXYZ9"), "G6D3ej…XYZ9");
+    }
+
+    #[test]
+    fn page_csp_matches_redirect_script_sha256() {
+        use sha2::{Digest as _, Sha256};
+
+        fn b64(bytes: &[u8]) -> String {
+            const TABLE: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+            for chunk in bytes.chunks(3) {
+                let b0 = chunk[0];
+                let b1 = *chunk.get(1).unwrap_or(&0);
+                let b2 = *chunk.get(2).unwrap_or(&0);
+                out.push(TABLE[(b0 >> 2) as usize] as char);
+                out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+                out.push(if chunk.len() > 1 {
+                    TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
+                } else {
+                    '='
+                });
+                out.push(if chunk.len() > 2 {
+                    TABLE[(b2 & 0x3f) as usize] as char
+                } else {
+                    '='
+                });
+            }
+            out
+        }
+
+        let digest = Sha256::digest(REDIRECT_SCRIPT.as_bytes());
+        let expected = format!("'sha256-{}'", b64(&digest));
+        assert!(
+            PAGE_CSP.contains(&expected),
+            "PAGE_CSP must contain {expected}: {PAGE_CSP}"
+        );
+        assert!(PAGE_CSP.contains("frame-ancestors 'none'"));
+        let html = page_html(&Page::site("https://w", "u".into(), "https://w/a/b".into()));
+        assert!(html.contains(&format!("<script>{REDIRECT_SCRIPT}</script>")));
     }
 }

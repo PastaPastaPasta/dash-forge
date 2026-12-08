@@ -16,7 +16,7 @@ use forge_relay::sinks::send::SendError;
 use crate::crypto::Vault;
 use crate::error::Result;
 use crate::mail::{Mail, Mailer};
-use crate::push::{PushMessage, PushOutcome, PushTarget, Pusher};
+use crate::push::{check_target, PushMessage, PushOutcome, PushTarget, Pusher};
 use crate::store::{Delivery, Store, Subscriber};
 
 /// Why a notice reached someone (strongest first).
@@ -99,6 +99,10 @@ pub struct Dispatcher {
     pub per_user_daily: u64,
     /// Sends per day in total.
     pub daily_budget: u64,
+    /// Allowed push service hosts (re-checked before sending to stored subscriptions).
+    pub push_hosts: Vec<String>,
+    /// Local test mode (allows loopback push endpoints).
+    pub insecure_local: bool,
 }
 
 /// Mail failures in a row that pause an address.
@@ -152,7 +156,9 @@ impl Dispatcher {
         if daily || (over_cap && can_digest) {
             let item = serde_json::to_string(n)
                 .map_err(|e| crate::error::NotifyError::Internal(e.to_string()))?;
-            self.store.push_digest(identity, &item)?;
+            if !self.store.push_digest(identity, &item)? {
+                tracing::debug!("a subscriber's digest queue is full; notice skipped");
+            }
             return Ok(());
         }
         if over_cap {
@@ -232,14 +238,18 @@ impl Dispatcher {
             tag: n.tag.clone(),
         };
         for row in self.store.pushes(&s.identity)? {
-            if !self.store.take_quota("global", self.daily_budget)? {
-                tracing::warn!("the daily send budget is used up; push skipped");
-                return Ok(());
-            }
             let plain = self.vault.open(&push_context(&s.identity), &row.sealed)?;
             let Ok(target) = serde_json::from_slice::<PushTarget>(&plain) else {
                 continue;
             };
+            if let Err(e) = check_target(&target, &self.push_hosts, self.insecure_local) {
+                tracing::warn!(error = %e, "skipping stored push subscription outside allowlist");
+                continue;
+            }
+            if !self.store.take_quota("global", self.daily_budget)? {
+                tracing::warn!("the daily send budget is used up; push skipped");
+                return Ok(());
+            }
             match p.push(&target, &message).await {
                 PushOutcome::Sent => {}
                 PushOutcome::Gone => {
@@ -362,6 +372,21 @@ mod tests {
             contact: None,
             per_user_daily: 1,
             daily_budget: 100,
+            push_hosts: vec!["fcm.googleapis.com".into()],
+            insecure_local: false,
+        }
+    }
+
+    fn valid_push_target(endpoint: &str) -> PushTarget {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine as _;
+        use web_push_native::p256::elliptic_curve::sec1::ToEncodedPoint as _;
+
+        let ua = web_push_native::p256::SecretKey::random(&mut rand::rngs::OsRng);
+        PushTarget {
+            endpoint: endpoint.into(),
+            p256dh: URL_SAFE_NO_PAD.encode(ua.public_key().to_encoded_point(false).as_bytes()),
+            auth: URL_SAFE_NO_PAD.encode([7u8; 16]),
         }
     }
 
@@ -390,11 +415,7 @@ mod tests {
                 .unwrap();
             d.store.confirm_pending("tok").unwrap().unwrap();
         }
-        let target = PushTarget {
-            endpoint: "https://fcm.googleapis.com/x".into(),
-            p256dh: String::new(),
-            auth: String::new(),
-        };
+        let target = valid_push_target("https://fcm.googleapis.com/x");
         let plain = serde_json::to_vec(&target).unwrap();
         d.store
             .add_push(
@@ -448,5 +469,52 @@ mod tests {
         d.deliver(ID, &notice("2")).await.unwrap(); // past the cap of 1
         assert_eq!(pusher.sent.lock().unwrap().len(), 1);
         assert!(d.store.digest(ID).unwrap().0.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stored_push_endpoints_are_revalidated_before_sending() {
+        let pusher = Arc::new(CapturePusher::default());
+        let d = dispatcher(None, Arc::clone(&pusher));
+        d.store.ensure_subscriber(ID).unwrap();
+        // Seed a disallowed endpoint directly in SQLite (e.g. stored before push_hosts tightened).
+        let bad = valid_push_target("https://evil.example/fcm/send/1");
+        let plain = serde_json::to_vec(&bad).unwrap();
+        d.store
+            .add_push(
+                ID,
+                "bad",
+                &d.vault.seal(&push_context(ID), &plain).unwrap(),
+                None,
+            )
+            .unwrap();
+        d.deliver(ID, &notice("1")).await.unwrap();
+        assert!(
+            pusher.sent.lock().unwrap().is_empty(),
+            "disallowed stored push endpoint must not be contacted"
+        );
+        let sent_today = d
+            .store
+            .gauges()
+            .unwrap()
+            .into_iter()
+            .find(|(k, _)| *k == "forge_notify_sent_today")
+            .unwrap()
+            .1;
+        assert_eq!(
+            sent_today, 0,
+            "skipped endpoint must not consume global budget"
+        );
+    }
+
+    #[tokio::test]
+    async fn daily_digest_queue_is_capped_per_subscriber() {
+        let mailer = Arc::new(CaptureMailer::default());
+        let d = dispatcher(Some(mailer), Arc::default());
+        subscribe(&d, Some("a@example.org"), Delivery::Daily);
+        let cap = crate::store::MAX_DIGEST_ITEMS_PER_USER;
+        for i in 0..cap + 25 {
+            d.deliver(ID, &notice(&format!("n-{i}"))).await.unwrap();
+        }
+        assert_eq!(d.store.digest(ID).unwrap().0.len(), cap);
     }
 }

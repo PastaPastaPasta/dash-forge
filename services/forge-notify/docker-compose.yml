@@ -26,8 +26,9 @@ services:
       FORGE_NOTIFY_DATA_KEY_FILE: /run/secrets/data_key
       FORGE_NOTIFY_VAPID_PRIVATE_KEY_FILE: /run/secrets/vapid_private_key
       FORGE_NOTIFY_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
-      # Behind a Cloudflare tunnel; set forwarded (nginx, Caddy) or none (direct) in .env.
-      FORGE_NOTIFY_TRUST_PROXY: ${FORGE_NOTIFY_TRUST_PROXY:-cloudflare}
+      # Safe default `none` matches the binary (socket peer). Set `cloudflare` (only when
+      # reachable exclusively through Cloudflare) or `forwarded` (nginx, Caddy) in .env.
+      FORGE_NOTIFY_TRUST_PROXY: ${FORGE_NOTIFY_TRUST_PROXY:-none}
     secrets:
       - data_key
       - vapid_private_key

@@ -14,9 +14,8 @@
 //! | `GET /.well-known/security.txt` | how to report a vulnerability (RFC 9116) |
 //!
 //! A repository the operator's deny list names ([`crate::deny`]) answers `451` on the git,
-//! manifest, badge, feed and share-link routes (`/<owner>/<name>` itself only redirects to the
-//! web app), and one the curation list hides ([`crate::curation`]) gets the site's own
-//! link-preview card.
+//! manifest, redirect, badge, feed and share-link routes, and one the curation list hides
+//! ([`crate::curation`]) gets the site's own link-preview card.
 //!
 //! `<owner>` is an identity id or a DPNS name, so `badge`, `feed`, `og`, `healthz`, `readyz`
 //! and `metrics` cannot be served as owners (DPNS names that equal them are reachable by id).
@@ -99,6 +98,19 @@ const BUILD_SHA: Option<&str> = option_env!("DASH_FORGE_BUILD_SHA");
 /// Entries in the feed.
 const FEED_ENTRIES: usize = 30;
 
+/// Maximum concurrent `/og/*.png` renders (`resvg` on `spawn_blocking`).
+pub const PNG_RENDERS_MAX: usize = 4;
+
+/// How long an uncached `/og/*.png` request waits for a render permit before answering `503`.
+const PNG_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `Content-Security-Policy` for SVG badge responses.
+const SVG_CSP: &str = "default-src 'none'; sandbox";
+
+/// `Content-Security-Policy` for gateway HTML pages without inline scripts (such as `/`).
+const HTML_CSP: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 /// A resolution and when it was made (`None`: no such public repository).
 type Resolved = (Instant, Option<RepoInfo>);
 
@@ -143,8 +155,10 @@ pub struct AppState {
     rate: RateLimiter,
     clone_rate: RateLimiter,
     new_mirror_rate: RateLimiter,
+    png_rate: RateLimiter,
     clone_per_client: ClientConcurrency,
     clones: Arc<Semaphore>,
+    png_renders: Arc<Semaphore>,
     renders: Arc<RenderCache>,
     resolved: Arc<ResolveCache>,
     /// Snapshot tips of repositories without a mirror, by repo id, for the render TTL: a badge
@@ -197,8 +211,10 @@ impl AppState {
             clone_rate: RateLimiter::new(cfg.clones_per_min, minute).wide(),
             new_mirror_rate: RateLimiter::new(cfg.new_mirrors_per_hour, Duration::from_secs(3600))
                 .wide(),
+            png_rate: RateLimiter::new(cfg.png_renders_per_min, minute).wide(),
             clone_per_client: ClientConcurrency::new(cfg.clones_per_client).wide(),
             clones: Arc::new(Semaphore::new(cfg.clones_max.max(1))),
+            png_renders: Arc::new(Semaphore::new(PNG_RENDERS_MAX)),
             renders,
             resolved,
             tips,
@@ -233,6 +249,11 @@ impl AppState {
     /// The operator's deny list.
     pub fn deny(&self) -> &Arc<DenyList> {
         &self.deny
+    }
+
+    /// The semaphore capping concurrent `/og/*.png` renders.
+    pub fn png_render_permits(&self) -> &Arc<Semaphore> {
+        &self.png_renders
     }
 
     /// Drop everything cached about `repo_id` (Platform proved it gone).
@@ -465,11 +486,17 @@ fn client_ip(
     conn: Option<&ConnectInfo<SocketAddr>>,
     trust: TrustProxy,
 ) -> IpAddr {
-    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     let from_proxy = match trust {
         TrustProxy::None => None,
-        TrustProxy::Cloudflare => header("cf-connecting-ip").and_then(|v| v.trim().parse().ok()),
-        TrustProxy::XForwardedFor => header("x-forwarded-for")
+        TrustProxy::Cloudflare => headers
+            .get("cf-connecting-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse().ok()),
+        TrustProxy::XForwardedFor => headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
+            .and_then(|v| v.to_str().ok())
             .and_then(|v| v.rsplit(',').next())
             .and_then(|v| v.trim().parse().ok()),
     };
@@ -519,6 +546,23 @@ async fn guard(State(state): St, req: Request<Body>, next: Next) -> Response {
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
+    if !h.contains_key(header::CONTENT_SECURITY_POLICY) {
+        let ct = h
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        if ct.starts_with("image/svg+xml") {
+            h.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(SVG_CSP),
+            );
+        } else if ct.starts_with("text/html") {
+            h.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(HTML_CSP),
+            );
+        }
+    }
     if !probe {
         tracing::info!(
             %method,
@@ -1062,6 +1106,22 @@ async fn repo_page(State(state): St, Path((owner, repo)): Path<(String, String)>
     if !segment_ok(&owner, 64) || !segment_ok(name, 100) {
         return text(StatusCode::NOT_FOUND, "not found\n");
     }
+    if !state.deny.is_empty() {
+        if state.deny.denies_request(&owner, name) {
+            return denied(&state, &owner, name);
+        }
+        match resolve(&state, &owner, name).await {
+            Err(r)
+                if matches!(
+                    r.status(),
+                    StatusCode::UNAVAILABLE_FOR_LEGAL_REASONS | StatusCode::SERVICE_UNAVAILABLE
+                ) =>
+            {
+                return *r;
+            }
+            Ok(_) | Err(_) => {}
+        }
+    }
     (
         StatusCode::FOUND,
         [(
@@ -1364,7 +1424,8 @@ async fn feed_route(
     let net = state.mirrors.upstream().network();
     let feed_id = format!("urn:dash-forge:{net}:{}:{kind}", info.repo_id);
     let self_url = format!("{}/feed/{owner}/{name}/{file}", state.cfg.public_base());
-    let key = format!("feed:{}:{kind}:{owner}", info.repo_id);
+    let (owner_key, _) = canonical_owner(&info, &owner);
+    let key = format!("feed:{}:{kind}:{owner_key}", info.repo_id);
     let s = Arc::clone(&state);
     let kind = kind.to_string();
     let mirror = slot.clone();
@@ -1495,17 +1556,32 @@ fn pin_ok(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() && !b"0OIl".contains(&b))
 }
 
+/// Canonical cache-key owner and card display owner for a resolved repository.
+/// Identity ids stay exact (case-sensitive base58); DPNS names are lowercased with `.dash`
+/// stripped for display and homograph-folded in the cache key so `Alice`/`aLice`/`alice.dash`
+/// share one cache entry and cannot bust the render cache.
+fn canonical_owner(info: &RepoInfo, owner: &str) -> (String, String) {
+    if owner == info.owner_id || forge_core::resolve::looks_like_identity_id(owner) {
+        (info.owner_id.clone(), og::short_owner(&info.owner_id))
+    } else {
+        let lower = owner.to_ascii_lowercase();
+        let label = lower.strip_suffix(".dash").unwrap_or(&lower);
+        let key = forge_core::platform::identity::dpns_normalize(label);
+        (key, og::short_owner(label))
+    }
+}
+
 /// `GET /og/<owner>/<name>[/<rest>][.png]`: a share link's page or card image. The path after
 /// the repository mirrors the web app's short URLs (`issues/7`, `pull/7/files`, `tree/main/src`)
 /// and is read raw, still percent-encoded, so `tree/feature%2Fx` reaches the web app as written.
-async fn og_route(State(state): St, uri: axum::http::Uri) -> Response {
+async fn og_route(State(state): St, ClientIp(ip): ClientIp, uri: axum::http::Uri) -> Response {
     Metrics::inc(&state.metrics.requests_og);
     let path = uri.path().strip_prefix("/og/").unwrap_or_default();
     let (owner, rest) = path.split_once('/').unwrap_or((path, ""));
     let (name, rest) = rest.split_once('/').unwrap_or((rest, ""));
     if rest.is_empty() {
         if let Some(name) = name.strip_suffix(".png") {
-            return repo_png(&state, owner, name).await;
+            return repo_png(&state, ip, owner, name).await;
         }
     }
     let share = og::parse_share(rest).filter(|_| segment_ok(owner, 64) && segment_ok(name, 100));
@@ -1523,7 +1599,7 @@ async fn og_route(State(state): St, uri: axum::http::Uri) -> Response {
         .find(|p| pin_ok(p))
         .map(str::to_string);
     match share {
-        og::Share::ItemImage(kind, n) => item_png(&state, owner, name, kind, n).await,
+        og::Share::ItemImage(kind, n) => item_png(&state, ip, owner, name, kind, n).await,
         og::Share::Item(kind, n) => {
             share_page(&state, owner, name, rest, Some((kind, n)), pin.as_deref()).await
         }
@@ -1679,12 +1755,16 @@ async fn share_page(
 
 /// A share page, cacheable for `max_age` seconds, marked stale when built from data `stale` old.
 fn page_response(page: &og::Page, max_age: u64, stale: Option<Duration>) -> Response {
-    let r = respond(
+    let mut r = respond(
         Rendered {
             content_type: "text/html; charset=utf-8",
             body: Bytes::from(og::page_html(page)),
         },
         max_age,
+    );
+    r.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(og::PAGE_CSP),
     );
     match stale {
         Some(age) => mark_stale(r, age),
@@ -1693,10 +1773,10 @@ fn page_response(page: &og::Page, max_age: u64, stale: Option<Duration>) -> Resp
 }
 
 /// `GET /og/<owner>/<name>.png`: the repository's card.
-async fn repo_png(state: &Arc<AppState>, owner: &str, name: &str) -> Response {
+async fn repo_png(state: &Arc<AppState>, ip: IpAddr, owner: &str, name: &str) -> Response {
     match resolve(state, owner, name).await {
         Ok(t) if t.hidden => site_card(state),
-        Ok(t) => repo_png_of(state, t.info, owner, name).await,
+        Ok(t) => repo_png_of(state, ip, t.info, owner).await,
         Err(r) => *r,
     }
 }
@@ -1718,43 +1798,64 @@ fn site_card(state: &AppState) -> Response {
 }
 
 /// [`repo_png`] of the resolved `info`.
-async fn repo_png_of(state: &Arc<AppState>, info: RepoInfo, owner: &str, name: &str) -> Response {
-    let owner_label = og::short_owner(owner);
-    let name = name.to_string();
-    let key = format!("og:{}:{owner}:true", info.repo_id);
-    let s = Arc::clone(state);
-    cached(
-        state,
-        key,
-        || async move {
-            let up = s.mirrors.upstream();
-            let description = up.description(&info).await?;
-            let stars = up.stars(&info).await.ok();
-            let default_branch = s
-                .mirrors
-                .known(&info.repo_id)
-                .then(|| s.mirrors.slot(&info).manifest())
-                .flatten()
-                .and_then(|m| m.default_branch.clone());
-            let card = og::Card {
-                owner: owner_label,
-                name,
-                description,
-                stars,
-                default_branch,
-                site: site(&s.cfg),
-            };
-            png(&s, og::card_svg(&card)).await
-        },
-        || None,
-    )
-    .await
+async fn repo_png_of(state: &Arc<AppState>, ip: IpAddr, info: RepoInfo, owner: &str) -> Response {
+    let (owner_key, owner_label) = canonical_owner(&info, owner);
+    let key = format!("og:{}:{owner_key}:true", info.repo_id);
+    let ttl = state.renders.ttl().as_secs();
+    let expired = match state.renders.get(&key) {
+        Lookup::Fresh(r) => return respond(r, ttl),
+        Lookup::Stale(r, age) => Some((r, age)),
+        Lookup::Miss => None,
+    };
+    if let Err(wait) = state.png_rate.check(ip) {
+        Metrics::inc(&state.metrics.rate_limited);
+        return too_many(
+            wait,
+            "too many preview renders from your address; slow down\n",
+        );
+    }
+    let up = state.mirrors.upstream();
+    let description = match up.description(&info).await {
+        Ok(d) => {
+            state.metrics.upstream(true);
+            d
+        }
+        Err(e) => {
+            state.metrics.upstream(false);
+            tracing::warn!(error = %format!("{e:#}"), "render failed");
+            if let Some((r, age)) = expired {
+                Metrics::inc(&state.metrics.stale_renders);
+                return mark_stale(respond(r, 60), age);
+            }
+            return text(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Dash Platform cannot be read right now; try again shortly\n",
+            );
+        }
+    };
+    let stars = up.stars(&info).await.ok();
+    let default_branch = state
+        .mirrors
+        .known(&info.repo_id)
+        .then(|| state.mirrors.slot(&info).manifest())
+        .flatten()
+        .and_then(|m| m.default_branch.clone());
+    let card = og::Card {
+        owner: owner_label,
+        name: info.name,
+        description,
+        stars,
+        default_branch,
+        site: site(&state.cfg),
+    };
+    render_cached_png(state, key, og::card_svg(&card), expired, ttl).await
 }
 
 /// `GET /og/<owner>/<name>/<issues|pull>/<n>.png`: an issue's or pull request's card, or the
 /// repository's when nothing of the item is shown (members-only, hidden, absent).
 async fn item_png(
     state: &Arc<AppState>,
+    ip: IpAddr,
     owner: &str,
     name: &str,
     kind: ItemKind,
@@ -1767,7 +1868,7 @@ async fn item_png(
     };
     let item = match item_data(state, &info, kind, n).await {
         Some((Some(item), _)) => item,
-        Some((None, _)) => return repo_png_of(state, info, owner, name).await,
+        Some((None, _)) => return repo_png_of(state, ip, info, owner).await,
         None => {
             return text(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1775,28 +1876,89 @@ async fn item_png(
             )
         }
     };
+    let (owner_key, owner_label) = canonical_owner(&info, owner);
+    let key = format!("og:{}:{owner_key}:{}:{n}.png", info.repo_id, kind.segment());
+    let ttl = state.renders.ttl().as_secs();
+    let expired = match state.renders.get(&key) {
+        Lookup::Fresh(r) => return respond(r, ttl),
+        Lookup::Stale(r, age) => Some((r, age)),
+        Lookup::Miss => None,
+    };
+    if let Err(wait) = state.png_rate.check(ip) {
+        Metrics::inc(&state.metrics.rate_limited);
+        return too_many(
+            wait,
+            "too many preview renders from your address; slow down\n",
+        );
+    }
     let card = og::ItemCard {
-        repo: format!("{} / {name}", og::short_owner(owner)),
+        repo: format!("{owner_label} / {}", info.name),
         kind,
         number: n,
         item,
         site: site(&state.cfg),
     };
-    let key = format!("og:{}:{owner}:{}:{n}.png", info.repo_id, kind.segment());
-    let s = Arc::clone(state);
-    cached(
-        state,
-        key,
-        || async move { png(&s, og::item_svg(&card)).await },
-        || None,
-    )
-    .await
+    render_cached_png(state, key, og::item_svg(&card), expired, ttl).await
 }
 
-/// `svg` drawn as a PNG, off the async threads.
-async fn png(s: &AppState, svg: String) -> anyhow::Result<Rendered> {
+/// Render `svg` to a PNG behind [`AppState::png_renders`], store it under `key`, and answer.
+/// Concurrency saturation answers `503` (or stale) without marking Platform upstream degraded.
+async fn render_cached_png(
+    state: &AppState,
+    key: String,
+    svg: String,
+    expired: Option<(Rendered, Duration)>,
+    ttl: u64,
+) -> Response {
+    let Ok(Ok(permit)) = tokio::time::timeout(
+        PNG_ACQUIRE_TIMEOUT,
+        Arc::clone(&state.png_renders).acquire_owned(),
+    )
+    .await
+    else {
+        if let Some((r, age)) = expired {
+            Metrics::inc(&state.metrics.stale_renders);
+            return mark_stale(respond(r, 60), age);
+        }
+        let mut r = text(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "preview renderer is busy; try again shortly\n",
+        );
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+        return r;
+    };
+    match png(state, permit, svg).await {
+        Ok(r) => {
+            state.renders.put(key, r.clone());
+            respond(r, ttl)
+        }
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "PNG render failed");
+            if let Some((r, age)) = expired {
+                Metrics::inc(&state.metrics.stale_renders);
+                return mark_stale(respond(r, 60), age);
+            }
+            text(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "preview image could not be rendered\n",
+            )
+        }
+    }
+}
+
+/// `svg` drawn as a PNG, off the async threads, holding `permit` until rendering finishes.
+async fn png(
+    s: &AppState,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    svg: String,
+) -> anyhow::Result<Rendered> {
     let fonts = Arc::clone(&s.fonts);
-    let png = tokio::task::spawn_blocking(move || og::render_png(&svg, fonts)).await??;
+    let png = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        og::render_png(&svg, fonts)
+    })
+    .await??;
     Ok(Rendered {
         content_type: "image/png",
         body: Bytes::from(png),
@@ -2002,6 +2164,40 @@ mod tests {
             client_ip(&HeaderMap::new(), None, TrustProxy::Cloudflare).to_string(),
             "0.0.0.0"
         );
+        // Multiple X-Forwarded-For headers: read the last (proxy-appended) header, not the first.
+        let mut multi = HeaderMap::new();
+        multi.append("x-forwarded-for", "198.51.100.1".parse().unwrap());
+        multi.append(
+            "x-forwarded-for",
+            "198.51.100.2, 203.0.113.42".parse().unwrap(),
+        );
+        assert_eq!(
+            client_ip(&multi, Some(&conn), TrustProxy::XForwardedFor).to_string(),
+            "203.0.113.42"
+        );
+    }
+
+    #[test]
+    fn canonical_owner_normalizes_dpns_variants_and_keeps_ids_exact() {
+        let id = "3JF3sEqM796hk5WFqA6EtmEwJQ9quALszsfJyvXNQKy3";
+        let info = RepoInfo {
+            repo_id: "29d2S7vB453rNYFdR5Ycwt7y9haRT5fwVwL9zTmBhfV2".into(),
+            owner_id: id.into(),
+            name: "proj".into(),
+            public: true,
+        };
+        let (k0, l0) = canonical_owner(&info, "alice");
+        for variant in ["Alice", "aLice", "ALICE", "alice.dash", "Alice.DASH"] {
+            let (k, l) = canonical_owner(&info, variant);
+            assert_eq!(k, k0, "{variant} must share one cache key");
+            assert_eq!(l, l0, "{variant} must share canonical display label");
+        }
+        // Homograph spelling shares the same cache key.
+        assert_eq!(canonical_owner(&info, "a1ice").0, k0);
+        // Identity IDs remain case-sensitive exact.
+        let (kid, lid) = canonical_owner(&info, id);
+        assert_eq!(kid, id);
+        assert_eq!(lid, og::short_owner(id));
     }
 
     #[test]

@@ -34,6 +34,8 @@ struct World {
     time_ms: u64,
     /// Snapshots read.
     snapshots: usize,
+    /// Description reads (for verifying OG cache hits).
+    description_reads: usize,
     /// How many of the open issues are members-only.
     members_only_issues: u64,
     /// Issues and pull requests by (`issues` | `pull`, number): `(item, public)`. A members-only
@@ -224,6 +226,7 @@ impl Upstream for Stub {
     }
     async fn description(&self, repo: &RepoInfo) -> Result<String> {
         self.src(repo)?;
+        self.world().description_reads += 1;
         Ok("A <test> repository".into())
     }
     async fn stars(&self, repo: &RepoInfo) -> Result<u64> {
@@ -1610,7 +1613,7 @@ async fn the_deny_list_answers_451_deletes_the_mirror_and_reloads_without_a_rest
             );
         }
     }
-    // `/<owner>/<name>` itself only redirects to the web app, which has its own policy.
+    // `/<owner>/<name>` redirect route also enforces the deny list with 451 (not a 302 bypass).
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -1620,7 +1623,23 @@ async fn the_deny_list_answers_451_deletes_the_mirror_and_reloads_without_a_rest
         .send()
         .await
         .unwrap();
+    assert_eq!(r.status().as_u16(), 451);
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    assert_eq!(
+        r.headers()["link"],
+        "<https://gw.example>; rel=\"blocked-by\""
+    );
+    // An un-denied repo still redirects 302.
+    let r = client
+        .get(format!("{}/alice/other", gw.base))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status().as_u16(), 302);
+    assert_eq!(
+        r.headers()["location"],
+        "https://forge.dashhq.org/alice/other"
+    );
     let out = gw.clone("/alice/proj.git", "c3").await;
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("451"));
@@ -1634,6 +1653,16 @@ async fn the_deny_list_answers_451_deletes_the_mirror_and_reloads_without_a_rest
         .get(&format!("/{ID_ALICE}/proj.git/forge-manifest.json"))
         .await;
     assert_eq!(s, 451, "named by its owner's id too: {body}");
+    let r = client
+        .get(format!("{}/{ID_ALICE}/proj", gw.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r.status().as_u16(),
+        451,
+        "redirect route refuses owner-id spelling too"
+    );
     // The others are served.
     assert!(gw.clone("/alice/other.git", "c4").await.status.success());
     let (s, _, _) = gw.get("/badge/bob/thing/stars.svg").await;
@@ -1646,6 +1675,16 @@ async fn the_deny_list_answers_451_deletes_the_mirror_and_reloads_without_a_rest
     assert!(deny.reload_now());
     let (s, _, body) = gw.get("/alice/other.git/forge-manifest.json").await;
     assert_eq!(s, 451, "{body}");
+    let r = client
+        .get(format!("{}/alice/other", gw.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r.status().as_u16(),
+        451,
+        "redirect route refuses repo denied by repository id"
+    );
     eventually("the mirror is deleted", || !other_dir.exists()).await;
     // The one listed before is served again: the list was replaced, not added to.
     assert!(gw.clone("/alice/proj.git", "c5").await.status.success());
@@ -1655,6 +1694,16 @@ async fn the_deny_list_answers_451_deletes_the_mirror_and_reloads_without_a_rest
     assert!(deny.reload_now());
     let (s, _, body) = gw.get("/badge/bob/thing/stars.svg").await;
     assert_eq!(s, 451, "{body}");
+    let r = client
+        .get(format!("{}/bob/thing", gw.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        r.status().as_u16(),
+        451,
+        "redirect route refuses repo denied by owner id"
+    );
     let (s, _, _) = gw.get("/badge/alice/proj/stars.svg").await;
     assert_eq!(s, 200);
 
@@ -2113,4 +2162,191 @@ async fn cloudflare_trust_without_the_header_is_counted() {
         metrics.contains("forge_gateway_proxy_header_missing_total 2"),
         "{metrics}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn og_png_cache_normalizes_owner_case_variants() {
+    let gw = start(|c| {
+        c.public_url = Some("https://gw.example".into());
+        // Only 2 uncached PNG renders allowed per minute: if case variants busted the cache,
+        // the third variant would fail with 429 and trigger extra upstream reads.
+        c.png_renders_per_min = 2;
+    })
+    .await;
+    let src = source(&gw.tmp);
+    gw.stub.add("alice", "proj", true, &src);
+    gw.stub.world().items.insert(
+        ("issues", 7),
+        (
+            Item {
+                title: "Case test".into(),
+                body: "Body".into(),
+                state: ItemState::Open,
+            },
+            true,
+        ),
+    );
+
+    let mut first_repo_png = None;
+    for path in [
+        "/og/Alice/proj.png",
+        "/og/aLice/proj.png",
+        "/og/ALICE.dash/proj.png",
+        "/og/alice/proj.png",
+    ] {
+        let r = reqwest::get(format!("{}{path}", gw.base)).await.unwrap();
+        assert_eq!(r.status().as_u16(), 200, "{path}");
+        let bytes = r.bytes().await.unwrap();
+        assert_eq!(&bytes[..4], b"\x89PNG");
+        if let Some(prev) = &first_repo_png {
+            assert_eq!(&bytes, prev, "{path} must serve the cached PNG");
+        } else {
+            first_repo_png = Some(bytes);
+        }
+    }
+    assert_eq!(
+        gw.stub.world().description_reads,
+        1,
+        "case variants must hit one normalized repo PNG cache entry"
+    );
+
+    let mut first_item_png = None;
+    for path in [
+        "/og/Alice/proj/issues/7.png",
+        "/og/aLice/proj/issues/7.png",
+        "/og/ALICE/proj/issues/7.png",
+        "/og/alice/proj/issues/7.png",
+    ] {
+        let r = reqwest::get(format!("{}{path}", gw.base)).await.unwrap();
+        assert_eq!(r.status().as_u16(), 200, "{path}");
+        let bytes = r.bytes().await.unwrap();
+        assert_eq!(&bytes[..4], b"\x89PNG");
+        if let Some(prev) = &first_item_png {
+            assert_eq!(&bytes, prev, "{path} must serve the cached item PNG");
+        } else {
+            first_item_png = Some(bytes);
+        }
+    }
+    assert_eq!(
+        gw.stub.world().item_reads,
+        1,
+        "case variants must hit one normalized item PNG cache entry"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn og_png_render_concurrency_and_rate_limit_are_enforced() {
+    let gw = start(|c| c.png_renders_per_min = 1).await;
+    let src = source(&gw.tmp);
+    gw.stub.add("alice", "one", true, &src);
+    gw.stub.add("alice", "two", true, &src);
+
+    assert_eq!(
+        gw.state.png_render_permits().available_permits(),
+        forge_gateway::server::PNG_RENDERS_MAX
+    );
+    // Hold every PNG render permit: an uncached PNG request waits until a permit is freed.
+    let held = gw
+        .state
+        .png_render_permits()
+        .acquire_many(u32::try_from(forge_gateway::server::PNG_RENDERS_MAX).unwrap())
+        .await
+        .unwrap();
+    let url = format!("{}/og/alice/one.png", gw.base);
+    let pending = tokio::spawn(async move { reqwest::get(url).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(
+        !pending.is_finished(),
+        "render must wait while all PNG semaphore permits are held"
+    );
+    drop(held);
+    let r = pending.await.unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(&r.bytes().await.unwrap()[..4], b"\x89PNG");
+
+    // A cached PNG does not spend a render-rate token.
+    let r = reqwest::get(format!("{}/og/alice/one.png", gw.base))
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+
+    // A second distinct uncached PNG exceeds `png_renders_per_min = 1` and returns 429 without
+    // marking Platform unhealthy in `/readyz`.
+    let r = reqwest::get(format!("{}/og/alice/two.png", gw.base))
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 429);
+    assert!(r.headers().contains_key("retry-after"));
+    assert_eq!(gw.get("/readyz").await.0, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn svg_badges_and_html_pages_carry_csp_headers() {
+    let gw = start(|c| c.public_url = Some("https://gw.example".into())).await;
+    let src = source(&gw.tmp);
+    gw.stub.add("alice", "proj", true, &src);
+
+    for path in ["/badge/alice/proj/stars.svg", "/badge/alice/nope/stars.svg"] {
+        let (_, headers, _) = request(&gw.base, path).await;
+        assert_eq!(
+            headers
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some("default-src 'none'; sandbox"),
+            "{path}: {headers:?}"
+        );
+    }
+
+    let (s, headers, _) = request(&gw.base, "/").await;
+    assert_eq!(s, 200);
+    let index_csp = headers["content-security-policy"].to_str().unwrap();
+    assert!(index_csp.contains("default-src 'none'"), "{index_csp}");
+    assert!(index_csp.contains("frame-ancestors 'none'"), "{index_csp}");
+
+    let (s, headers, _) = request(&gw.base, "/og/alice/proj").await;
+    assert_eq!(s, 200);
+    assert_eq!(
+        headers["content-security-policy"].to_str().unwrap(),
+        forge_gateway::og::PAGE_CSP
+    );
+}
+
+#[test]
+fn compose_defaults_and_deploy_script_are_hardened() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let compose = std::fs::read_to_string(root.join("docker-compose.yml")).unwrap();
+    assert!(
+        compose.contains("GATEWAY_TRUST_PROXY: ${GATEWAY_TRUST_PROXY:-none}"),
+        "docker-compose.yml must default GATEWAY_TRUST_PROXY to none"
+    );
+    for env_file in ["deploy/dashhq/mainnet.env", "deploy/dashhq/testnet.env"] {
+        let env = std::fs::read_to_string(root.join(env_file)).unwrap();
+        assert!(
+            env.lines()
+                .any(|l| l.trim() == "GATEWAY_TRUST_PROXY=cloudflare"),
+            "{env_file} must explicitly keep GATEWAY_TRUST_PROXY=cloudflare"
+        );
+    }
+    let deploy = root.join("deploy/dashhq/deploy.sh");
+    let script = std::fs::read_to_string(&deploy).unwrap();
+    assert!(
+        script.contains("--proto '=https'") && script.contains("--tlsv1.2"),
+        "deploy.sh must enforce HTTPS + TLS 1.2 on curl"
+    );
+    assert!(
+        !script.contains("FORGE_REV:-master"),
+        "deploy.sh must not silently default FORGE_REV to mutable master"
+    );
+    for bad_rev in ["", "master", "main", "../evil"] {
+        let out = Command::new("bash")
+            .arg(&deploy)
+            .args(["up", "testnet"])
+            .env("FORGE_REV", bad_rev)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "deploy.sh up must reject FORGE_REV={bad_rev:?}"
+        );
+    }
 }

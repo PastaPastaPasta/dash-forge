@@ -139,14 +139,21 @@ async fn ask(
     read_answer(secret, &sig, &body, answer_sig.as_deref())
 }
 
+/// Build the wake HTTP client: never follow redirects (which would leak the HMAC headers to
+/// another host) and ignore environment proxy variables.
+fn build_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(Duration::from_secs(WAIT_SECS + 30))
+        .build()
+}
+
 /// Long-poll `url` until the process ends, refreshing each woken mirror (by `<owner id>/<name>`;
 /// the relay's `[wake] repos` must list the repositories). Errors are logged and retried with a
 /// backoff; polling goes on meanwhile.
 pub async fn run(url: String, secret: Vec<u8>, mirrors: Arc<Mirrors>, metrics: Arc<Metrics>) {
-    let http = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(WAIT_SECS + 30))
-        .build()
-    {
+    let http = match build_client() {
         Ok(h) => h,
         Err(e) => {
             tracing::error!(error = %e, "wake client");
@@ -226,5 +233,53 @@ mod tests {
             "another request's"
         );
         assert!(read_answer(s, "sha256=01", body, None).is_err());
+    }
+
+    #[tokio::test]
+    async fn wake_client_does_not_follow_redirects() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let target_hit = Arc::new(AtomicBool::new(false));
+        let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        let hit_flag = Arc::clone(&target_hit);
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = target_listener.accept().await {
+                hit_flag.store(true, Ordering::SeqCst);
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                    .await;
+            }
+        });
+
+        let redirect_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = redirect_listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/steal\r\nContent-Length: 0\r\n\r\n"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let http = build_client().unwrap();
+        let res = ask(
+            &http,
+            &format!("http://{redirect_addr}"),
+            SECRET.as_bytes(),
+            None,
+        )
+        .await;
+        assert!(res.is_err(), "a 302 redirect must fail, not be followed");
+        assert!(
+            !target_hit.load(Ordering::SeqCst),
+            "redirect target must never be contacted or receive wake HMAC headers"
+        );
     }
 }

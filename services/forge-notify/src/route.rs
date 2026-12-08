@@ -8,12 +8,13 @@
 //!   merges ([`is_activity`]); releases to everyone following with "releases" on;
 //! * **participants**: whoever opened the thread, or commented on or reviewed it, as seen here;
 //! * **mentions**: `@label` (a DPNS name, word-bounded, case-insensitive) or the raw identity id
-//!   in a description, comment or review, the same rule as forge-web's `mentions()`;
+//!   in a description, comment or review, scoped to subscribers who follow (watch, own, or belong
+//!   to) the repository so strangers on unfollowed repos cannot spam or phish them;
 //! * **authors made public**: a post's author when a maintainer made it public (an `edited`
 //!   event marked `dash_made_public`, mixed-visibility DESIGN §4.6), as "participating".
 //!
-//! Assignments and review requests come from the addressed poller ([`crate::index`]), which
-//! reads them in every repository. Nobody is told about their own action.
+//! Assignments and review requests come from the addressed poller ([`crate::index`]), scoped to
+//! repositories each subscriber follows. Nobody is told about their own action.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
@@ -168,12 +169,14 @@ fn body_of(event: &WebhookEvent) -> &str {
     }
 }
 
-/// Who wrote the post an event is about: the comment's, the review's, else the issue's author.
+/// Who wrote the post an event is about: the comment's, the review's, the pull request's,
+/// else the issue's author.
 fn post_author(event: &WebhookEvent) -> &str {
     let p = &event.payload;
     match event.event {
         "issue_comment" => str_at(p, &["comment", "user", "login"]),
         "pull_request_review" => str_at(p, &["review", "user", "login"]),
+        "pull_request" => str_at(p, &["pull_request", "user", "login"]),
         _ => str_at(p, &["issue", "user", "login"]),
     }
 }
@@ -258,11 +261,13 @@ impl Router {
             }
         };
         let release = notice.event == "release" && action == "published";
-        for (who, follow) in self.store.followers(repo_id)? {
+        let followers: HashMap<String, FollowReason> =
+            self.store.followers(repo_id)?.into_iter().collect();
+        for (who, &follow) in &followers {
             if release {
-                add(who, Reason::Release, Some(follow));
+                add(who.clone(), Reason::Release, Some(follow));
             } else if is_activity(notice.event, action) {
-                add(who, Reason::Watching, Some(follow));
+                add(who.clone(), Reason::Watching, Some(follow));
             }
         }
         if let Some(t) = &thread {
@@ -291,8 +296,12 @@ impl Router {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .mentioned(body);
+            // Scope @mentions to subscribers who follow/watch or belong to this repository so
+            // strangers on unfollowed repos cannot phish subscribers or drain instance quotas.
             for who in mentioned {
-                add(who, Reason::Mentioned, None);
+                if let Some(&follow) = followers.get(&who) {
+                    add(who, Reason::Mentioned, Some(follow));
+                }
             }
         }
 
@@ -369,5 +378,45 @@ mod tests {
         assert!(!is_activity("issues", "labeled"));
         assert!(!is_activity("push", ""));
         assert!(!is_activity("pull_request", "synchronize"));
+    }
+
+    #[test]
+    fn post_author_reads_pull_request_user_login() {
+        use serde_json::json;
+
+        let ev = |event: &'static str, payload: Value| WebhookEvent {
+            event,
+            action: Some("edited"),
+            source_doc_id: "D1".into(),
+            payload,
+        };
+        assert_eq!(
+            post_author(&ev(
+                "pull_request",
+                json!({ "pull_request": { "user": { "login": "PR_AUTHOR" } } })
+            )),
+            "PR_AUTHOR"
+        );
+        assert_eq!(
+            post_author(&ev(
+                "issues",
+                json!({ "issue": { "user": { "login": "ISSUE_AUTHOR" } } })
+            )),
+            "ISSUE_AUTHOR"
+        );
+        assert_eq!(
+            post_author(&ev(
+                "issue_comment",
+                json!({ "comment": { "user": { "login": "COMMENT_AUTHOR" } } })
+            )),
+            "COMMENT_AUTHOR"
+        );
+        assert_eq!(
+            post_author(&ev(
+                "pull_request_review",
+                json!({ "review": { "user": { "login": "REVIEW_AUTHOR" } } })
+            )),
+            "REVIEW_AUTHOR"
+        );
     }
 }

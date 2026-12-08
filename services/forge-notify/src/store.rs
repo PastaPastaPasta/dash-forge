@@ -242,6 +242,7 @@ CREATE TABLE IF NOT EXISTS push_sub (
 );
 CREATE INDEX IF NOT EXISTS push_identity ON push_sub(identity);
 CREATE TABLE IF NOT EXISTS nonce (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS nonce_expires ON nonce(expires_at);
 CREATE TABLE IF NOT EXISTS follow (
   identity TEXT NOT NULL REFERENCES subscriber(identity) ON DELETE CASCADE,
   repo_id TEXT NOT NULL,
@@ -330,6 +331,10 @@ pub fn now_ms() -> u64 {
 pub fn day_of(ms: u64) -> u64 {
     ms / 86_400_000
 }
+
+/// At most this many waiting digest items per subscriber, bounding both SQLite storage and
+/// the size of a single digest email.
+pub const MAX_DIGEST_ITEMS_PER_USER: usize = 500;
 
 impl Store {
     /// Open (or create) the store in `dir`, which is created with mode 0700.
@@ -798,13 +803,21 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<BTreeSet<String>>>()?)
     }
 
-    /// Queue a digest item.
-    pub fn push_digest(&self, identity: &str, item: &str) -> Result<()> {
-        self.db().execute(
-            "INSERT INTO digest_item (identity, created_at, item) VALUES (?1, ?2, ?3)",
-            params![identity, to_i64(now_ms()), item],
+    /// Queue a digest item, capped at [`MAX_DIGEST_ITEMS_PER_USER`] waiting items per subscriber.
+    /// Returns `false` when the subscriber's digest queue is already full.
+    pub fn push_digest(&self, identity: &str, item: &str) -> Result<bool> {
+        let n = self.db().execute(
+            "INSERT INTO digest_item (identity, created_at, item) \
+             SELECT ?1, ?2, ?3 \
+             WHERE (SELECT COUNT(*) FROM digest_item WHERE identity = ?1) < ?4",
+            params![
+                identity,
+                to_i64(now_ms()),
+                item,
+                to_i64(MAX_DIGEST_ITEMS_PER_USER as u64)
+            ],
         )?;
-        Ok(())
+        Ok(n == 1)
     }
 
     /// The identities with digest items waiting.
@@ -815,13 +828,17 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// An identity's digest items, oldest first, and the row id of the newest (0 when there
-    /// is none). They stay until [`Store::drop_digest`]: a digest that fails to go keeps them.
+    /// An identity's digest items, oldest first (at most [`MAX_DIGEST_ITEMS_PER_USER`]), and the
+    /// row id of the newest (0 when there is none). They stay until [`Store::drop_digest`]: a
+    /// digest that fails to go keeps them.
     pub fn digest(&self, identity: &str) -> Result<(Vec<String>, i64)> {
         let db = self.db();
-        let mut st =
-            db.prepare("SELECT id, item FROM digest_item WHERE identity = ?1 ORDER BY id")?;
-        let rows = st.query_map([identity], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))?;
+        let mut st = db
+            .prepare("SELECT id, item FROM digest_item WHERE identity = ?1 ORDER BY id LIMIT ?2")?;
+        let rows = st.query_map(
+            params![identity, to_i64(MAX_DIGEST_ITEMS_PER_USER as u64)],
+            |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)),
+        )?;
         let rows = rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
         let upto = rows.last().map_or(0, |(id, _)| *id);
         Ok((rows.into_iter().map(|(_, item)| item).collect(), upto))
@@ -1090,5 +1107,36 @@ mod tests {
         assert!(s.participants("R1", "issue:1").unwrap().is_empty());
         assert!(s.digest("A").unwrap().0.is_empty());
         assert!(s.mark_sent("A", "n").unwrap());
+    }
+
+    #[test]
+    fn nonce_expires_index_exists_and_digest_queue_is_capped() {
+        let s = Store::memory().unwrap();
+        let idx: Option<String> = s
+            .db()
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'nonce_expires'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(idx.as_deref(), Some("nonce_expires"));
+
+        s.ensure_subscriber("A").unwrap();
+        s.ensure_subscriber("B").unwrap();
+        for i in 0..MAX_DIGEST_ITEMS_PER_USER {
+            assert!(
+                s.push_digest("A", &format!("{{\"i\":{i}}}")).unwrap(),
+                "item {i} must be accepted"
+            );
+        }
+        assert!(
+            !s.push_digest("A", "{\"overflow\":true}").unwrap(),
+            "item past MAX_DIGEST_ITEMS_PER_USER must be dropped"
+        );
+        assert_eq!(s.digest("A").unwrap().0.len(), MAX_DIGEST_ITEMS_PER_USER);
+        // Another subscriber has its own cap.
+        assert!(s.push_digest("B", "{}").unwrap());
     }
 }

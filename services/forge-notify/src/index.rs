@@ -6,8 +6,10 @@
 //!   feed the embedded relay polls (followed public repos and the repos of threads they take
 //!   part in).
 //! * [`Indexer::poll_addressed`] (every `FORGE_NOTIFY_ADDRESSED_SECS`): review requests and
-//!   assignments addressed to each subscriber, in any repository, past a stored cursor. In a
-//!   private repository the notice names the repository and the thread number only.
+//!   assignments addressed to each subscriber in repositories they follow (watch, own, or belong
+//!   to), past a stored cursor. Scoping to followed repositories prevents strangers on unfollowed
+//!   repos from phishing subscribers or exhausting quotas. In a private repository the notice
+//!   names the repository and the thread number only.
 //! * [`Indexer::poll_private`] (every 5 minutes): for subscribers who asked, "new activity in a
 //!   private repository you belong to", from public metadata (a document's type, repo and
 //!   time); never a title or text, and never for their own writes.
@@ -123,7 +125,21 @@ impl<V: Clone> TtlCache<V> {
 }
 
 fn repo_url(web: &str, r: &RepoInfo) -> String {
-    format!("{web}/repo/?owner={}&name={}", r.owner, r.name)
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("owner", &r.owner)
+        .append_pair("name", &r.name)
+        .finish();
+    format!("{}/repo/?{query}", web.trim_end_matches('/'))
+}
+
+fn thread_url(web: &str, kind: &str, r: &RepoInfo, number: u64) -> String {
+    let num = number.to_string();
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("owner", &r.owner)
+        .append_pair("name", &r.name)
+        .append_pair("number", &num)
+        .finish();
+    format!("{}/repo/{kind}/?{query}", web.trim_end_matches('/'))
 }
 
 fn short(id: &str) -> String {
@@ -286,10 +302,21 @@ impl Indexer {
             self.store.set_cursor(&key, now_ms())?;
             return Ok(());
         };
+        let followed: BTreeSet<String> = self
+            .store
+            .follows(&s.identity)?
+            .into_iter()
+            .map(|f| f.repo_id)
+            .collect();
         let found = self.chain.addressed(&s.identity, since).await?;
         let mut cursor = since;
         for a in found {
             cursor = cursor.max(a.created_at);
+            // Only notify for repositories the subscriber follows/watches or belongs to, so a
+            // stranger on an unfollowed repo cannot phish them or drain quotas.
+            if !followed.contains(&a.repo_id) {
+                continue;
+            }
             // forge-web's inbox rules: an assignment is a member's `event`; a review request
             // asks only on a pull request, and either must name a thread of its own repository.
             let reason = match a.kind {
@@ -334,10 +361,7 @@ impl Indexer {
                 repo: self.display(&repo).await,
                 title,
                 excerpt: String::new(),
-                url: format!(
-                    "{}/repo/{kind}/?owner={}&name={}&number={}",
-                    self.web_url, repo.owner, repo.name, target.number
-                ),
+                url: thread_url(&self.web_url, kind, &repo, target.number),
                 tag: format!(
                     "{}:{}:{}",
                     repo.id,
@@ -410,5 +434,28 @@ impl Indexer {
             self.store.set_cursor(&key, latest)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_and_thread_urls_percent_encode_repo_name() {
+        let r = RepoInfo {
+            id: "R1".into(),
+            owner: "O1".into(),
+            name: "a&b=c#d e".into(),
+            private: false,
+        };
+        assert_eq!(
+            repo_url("https://forge.test/", &r),
+            "https://forge.test/repo/?owner=O1&name=a%26b%3Dc%23d+e"
+        );
+        assert_eq!(
+            thread_url("https://forge.test/", "pull", &r, 7),
+            "https://forge.test/repo/pull/?owner=O1&name=a%26b%3Dc%23d+e&number=7"
+        );
     }
 }

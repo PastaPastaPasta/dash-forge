@@ -40,7 +40,10 @@ services:
       # GATEWAY_DENY=/etc/forge-gateway/deny.txt
       GATEWAY_DENY: ${GATEWAY_DENY:-}
       # Abuse controls.
-      GATEWAY_TRUST_PROXY: ${GATEWAY_TRUST_PROXY:-cloudflare}
+      # Safe default `none` matches the binary (socket peer). Set `cloudflare` in .env only when
+      # the gateway is reachable exclusively through Cloudflare (e.g. tunnel or Caddy stripping
+      # untrusted CF-Connecting-IP), or `x-forwarded-for` behind a single reverse proxy you run.
+      GATEWAY_TRUST_PROXY: ${GATEWAY_TRUST_PROXY:-none}
       GATEWAY_RATE_PER_MIN: ${GATEWAY_RATE_PER_MIN:-240}
       GATEWAY_CLONES_PER_MIN: ${GATEWAY_CLONES_PER_MIN:-30}
       GATEWAY_CLONES_PER_CLIENT: ${GATEWAY_CLONES_PER_CLIENT:-2}
