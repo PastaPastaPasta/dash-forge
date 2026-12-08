@@ -1,7 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import type { RefState } from '../rules'
-import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, type BranchWrite } from './source-branch'
+import type { RepoRef } from './contract'
+import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, readPrivateBranchState, type BranchWrite } from './source-branch'
+
+const resolveCalls = vi.hoisted(() => [] as { fresh: boolean | undefined }[])
+vi.mock('./config', () => ({ readConfigHistory: async () => [] }))
+vi.mock('./refs', () => ({
+  readRefUpdates: async () => [],
+  resolveRefByHash: async (_s: unknown, _r: unknown, _h: string, _c: unknown, _a: unknown, o: { fresh?: boolean } = {}) => {
+    resolveCalls.push({ fresh: o.fresh })
+    return { refName: 'refs/heads/feature', state: { state: 'resolved', oid: 'c'.repeat(40) } }
+  },
+}))
 
 const H = 'a'.repeat(40)
 const T = 'b'.repeat(40)
@@ -168,5 +181,21 @@ describe('headUpdateRefusal (#556)', () => {
     expect(headUpdateRefusal({ proposed: NEW, tip: NEW.toUpperCase(), head: OLD, branch })).toBeNull()
     // the branch really is at OLD (rewound by a force-push) while the head is NEW, which contains it
     expect(headUpdateRefusal({ proposed: OLD, tip: OLD, head: NEW, branch })).toBeNull()
+  })
+})
+
+describe("readPrivateBranchState: a private repo's branch before the merge box deletes it", () => {
+  const sdk = {} as EvoSDK
+  const priv = { repoId: 'R', visibility: 'private' } as RepoRef
+
+  it('refuses without a session rather than reading as "no branch" (which would delete nothing and say deleted)', async () => {
+    await expect(readPrivateBranchState(sdk, priv, 'refs/heads/feature')).rejects.toThrow(/sealed/)
+  })
+
+  it("reads the branch fresh from the chain through the member's session", async () => {
+    resolveCalls.length = 0
+    const state = await readPrivateBranchState(sdk, { ...priv, session: {} as never }, 'refs/heads/feature')
+    expect(state).toEqual({ state: 'resolved', oid: 'c'.repeat(40) })
+    expect(resolveCalls).toEqual([{ fresh: true }])
   })
 })

@@ -112,7 +112,7 @@ import {
   type VerdictInput,
 } from '@/lib/repo'
 import { checksPhrase, expectedChecks, readCheckRuns, requiredSources, summarizeChecks, type ChecksSummary } from '@/lib/repo/checks'
-import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, readBranchState, readBranchTip, readBranchUpdates, type BranchWrite } from '@/lib/repo/source-branch'
+import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, readBranchState, readBranchTip, readBranchUpdates, readPrivateBranchState, type BranchWrite } from '@/lib/repo/source-branch'
 import { probeBranch, refStateKey } from '@/lib/repo/head-probe'
 import type { Event, EventKind, Holdings, RefState } from '@/lib/rules'
 import { POST_AS_COMMENT, ROLE_LABEL, capabilitiesOf, memberMayWriteEvent, verdictRefusal } from '@/lib/rules/roles'
@@ -490,7 +490,7 @@ function PullPage({
     if (!sdk || !signer) throw new Error('sign in to continue')
     // Read again now (the config may have changed since the page loaded); a failed read refuses.
     const defaultBranch = await readDefaultBranch(sdk, src).catch(() => null)
-    const state = await readBranchState(sdk, src, refName)
+    const state = src.visibility === 'private' ? await readPrivateBranchState(sdk, src, refName) : await readBranchState(sdk, src, refName)
     // Diverged: no single tip to delete from, and nothing is written (never reported as deleted).
     if (state?.state === 'diverged') throw new Error(`${shortBranch(refName)} has diverged heads; delete it with git`)
     const tip = state?.state === 'resolved' ? state.oid : null

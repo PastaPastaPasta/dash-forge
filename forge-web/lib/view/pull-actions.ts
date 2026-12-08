@@ -35,6 +35,7 @@ import type { MergeContent } from '../rules/merge-content'
 import type { PullView } from '../repo'
 import type { ProvedVerdicts } from '../repo/verdicts'
 import { branchName, plural } from './format'
+import { SEALED_PARAMS } from './private-nav'
 
 /** What the viewer may do from the PR page, and why not when not. */
 export interface PullActions {
@@ -284,7 +285,7 @@ export type MergeButton =
   | { readonly kind: 'merge-commit'; readonly label: 'Create merge commit and merge' }
   | { readonly kind: 'conflicts'; readonly label: "Can't merge in the browser — merge with `dg pr merge`"; readonly checkout: string }
   | { readonly kind: 'protected'; readonly label: 'Protected branch — maintainers only' }
-  | { readonly kind: 'mobile'; readonly label: 'Use a desktop browser for this step' }
+  | { readonly kind: 'mobile'; readonly reason: string }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 export interface MergeButtonInputs {
@@ -328,11 +329,25 @@ export function mergePacksNothing(i: {
   return i.method === 'merge' || (i.method === 'rebase' && i.rebaseCheck === 'fast-forward')
 }
 
+/**
+ * Why a phone gets no merge button (`ux-dx-spec.md` §8 Mobile: merge and storage wizards are
+ * desktop steps): the merge worker builds the merged history from both sides in the browser.
+ */
+export const PHONE_MERGE_REASON = 'Merging builds the merged history in this browser, which Forge does on a desktop browser only. Open this pull request on a computer, or merge it with dg.'
+
+/** A link to the page at `href` another browser can open: the sealed params' per-tab tokens dropped (`private-nav.ts`). */
+export function handoffLink(href: string): string {
+  const url = new URL(href)
+  for (const k of [...url.searchParams.keys()]) if (SEALED_PARAMS.has(k)) url.searchParams.delete(k)
+  url.hash = ''
+  return url.toString()
+}
+
 export function mergeButton(i: MergeButtonInputs): MergeButton {
   if (!i.canMerge) return { kind: 'hidden' }
   if (i.refProblem !== null) return { kind: 'unavailable', reason: i.refProblem }
   if (i.baseProtected && !i.isMaintainer) return { kind: 'protected', label: 'Protected branch — maintainers only' }
-  if (i.narrow) return { kind: 'mobile', label: 'Use a desktop browser for this step' }
+  if (i.narrow) return { kind: 'mobile', reason: PHONE_MERGE_REASON }
   if (!i.baseLoaded) return { kind: 'unavailable', reason: 'Load the base repo to merge (see Files changed below).' }
   const c = i.check
   if (c === null) return { kind: 'checking' }
@@ -615,7 +630,7 @@ export function mergedTitle(pull: number, deletedBranch: boolean, closed: readon
  * - `offer`: the checkbox (the merger can write the source branch, and it may be deleted);
  * - `explain`: the checkbox shown disabled, with `reason` (the merger cannot write the source,
  *   typically a contributor's fork: the option exists, they just cannot use it here);
- * - `hide`: nothing (no source branch, a private or unresolved source, the branch must never be
+ * - `hide`: nothing (no source branch, a private fork or an unresolved source, the branch must never be
  *   deleted: the base or default branch, or the default is not read yet).
  */
 export function deleteBranchOffer(i: {
@@ -629,7 +644,9 @@ export function deleteBranchOffer(i: {
   readonly defaultBranch: string | null
   readonly headOid: string
 }): { kind: 'offer' } | { kind: 'explain'; reason: string } | { kind: 'hide' } {
-  if (i.refName === null || i.source === null || i.source.visibility !== 'public' || i.canWrite === null) return { kind: 'hide' }
+  if (i.refName === null || i.source === null || i.canWrite === null) return { kind: 'hide' }
+  // A private repo's own branch is deleted through the member's session; a private fork's is not read here.
+  if (i.source.visibility !== 'public' && !(i.source.visibility === 'private' && i.source.sameRepo)) return { kind: 'hide' }
   if (i.source.sameRepo && i.refName === i.baseRefName) return { kind: 'hide' }
   if (!i.canWrite) {
     return {

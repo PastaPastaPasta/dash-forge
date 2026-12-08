@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   members: [] as { identity: string; role: string; createdAt: number }[],
   hasKey: true,
   ops: {} as object | null,
+  written: new Set<(repo: { repoId: string }, moved?: { refName: string; newOid: string }) => void>(),
 }))
 
 vi.mock('@/contexts/auth-context', () => ({
@@ -35,13 +36,18 @@ vi.mock('@/lib/auth/encryption-key', () => ({ encryptionOps: async () => state.o
 vi.mock('@/lib/repo', () => ({
   readMembershipsCached: async () => state.members,
   repoContractIds: () => [],
+  onRepoContentWritten: (l: (repo: { repoId: string }, moved?: { refName: string; newOid: string }) => void) => {
+    state.written.add(l)
+    return () => state.written.delete(l)
+  },
 }))
 vi.mock('@/lib/repo/writes', () => ({ hasMembersKey: async () => state.hasKey }))
 vi.mock('@/lib/repo/members-writes', () => ({ repoHasMembersKey: async () => state.hasKey }))
 vi.mock('@/lib/sdk', () => ({ queryDocuments: async () => [] }))
 vi.mock('@/lib/view', () => ({ loadPrivateHome: async () => null, withMembersSession: () => null }))
 
-import { usePrivateHome, type PrivateHomeState } from './use-private-home'
+import { readOwnMoves, usePrivateHome, type PrivateHomeState } from './use-private-home'
+import { awaitingOwnRefMoves, resetOwnRefMoves } from '@/lib/view/own-ref-moves'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -108,5 +114,39 @@ describe('a public repo read by a locked session', () => {
   it('reads nothing for nobody: signed out with no stored key', async () => {
     const got = await render()
     expect(got.home).toBe(HOME)
+  })
+})
+
+describe("a member's private home after this tab moved a ref (a browser merge)", () => {
+  const OLD = 'a'.repeat(40)
+  const NEW = 'b'.repeat(40)
+  const homeAt = (oid: string): RepoHome =>
+    ({ repo: { ...repo, visibility: 'private' }, branches: [{ refName: 'refs/heads/main', state: { state: 'resolved', oid } }], tags: [] }) as unknown as RepoHome
+  afterEach(() => {
+    vi.useRealTimers()
+    resetOwnRefMoves()
+  })
+
+  it('reads the refs again until they show the new tip, instead of keeping the old one', async () => {
+    vi.useFakeTimers()
+    for (const l of state.written) l({ repoId: 'R' }, { refName: 'refs/heads/main', newOid: NEW })
+    expect(awaitingOwnRefMoves()).toBe(true)
+    const reads = [homeAt(OLD), homeAt(NEW)]
+    let n = 0
+    const out = readOwnMoves(homeAt(OLD).repo, async () => reads[Math.min(n++, reads.length - 1)]!)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect((await out).branches[0]).toMatchObject({ state: { oid: NEW } })
+    expect(n).toBe(2)
+    expect(awaitingOwnRefMoves()).toBe(false)
+  })
+
+  it('reads once when this tab moved nothing', async () => {
+    let n = 0
+    const out = await readOwnMoves(homeAt(OLD).repo, async () => {
+      n++
+      return homeAt(OLD)
+    })
+    expect(n).toBe(1)
+    expect(out.branches[0]).toMatchObject({ state: { oid: OLD } })
   })
 })

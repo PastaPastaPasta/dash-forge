@@ -36,7 +36,7 @@ import { addMemberCost, anchorVerdict, epochsAnchoredBy, keyedRoleChangeCost, ne
 import { postKeyLettersCost } from './bot-keys'
 import { privateGate, sealedGate } from './private-content'
 import { editFields, sealContent } from './private-writes'
-import { loadPrivateSession, closePrivateSessions, parseConfigRow, type SessionSource, type SessionUnwrapper } from './private-session'
+import { loadPrivateSession, closePrivateSessions, forgetPrivateRefs, parseConfigRow, type SessionSource, type SessionUnwrapper } from './private-session'
 import { assertNoPlaintext, grantMember, revokeMember } from './writes'
 import type { PackManifest, RepoRef } from './index'
 
@@ -275,6 +275,26 @@ describe('the private session', () => {
     w.configs = [await sealed('config', k0, ALICE, {}, { defaultBranch: 'refs/heads/trunk' }, { backend: { mode: 0 } }, 10, { anchor: true })]
     const s = await sessionFor(w, BOB)
     expect(s.config?.defaultBranch).toBe('trunk')
+  })
+})
+
+describe('the session ref history after a ref move in this tab', () => {
+  it('is read once, then again after forgetPrivateRefs, and the session stays open', async () => {
+    const w = await world()
+    const s = await sessionFor(w, BOB)
+    let reads = 0
+    const read = async () => new Map([['k', [{ n: ++reads }]]]) as unknown as Map<string, never[]>
+    await s.refUpdates(read)
+    await s.refUpdates(read)
+    expect(reads).toBe(1)
+    forgetPrivateRefs({ repoId: 'some-other-repo' })
+    await s.refUpdates(read)
+    expect(reads).toBe(1)
+    forgetPrivateRefs(REPO_REF)
+    await s.refUpdates(read)
+    await s.refUpdates(read)
+    expect(reads).toBe(2)
+    expect(s.closed).toBe(false)
   })
 })
 

@@ -199,11 +199,12 @@ test('c6. the owner approves; the fold, the palette and the merge button states'
   expect(await runAxe(page, 'PR page, blue/orange')).toEqual([])
   await page.getByRole('button', { name: 'Blue/orange' }).click()
 
-  // A phone: unified diff, and the merge says to use a desktop browser.
+  // A phone: unified diff, and the merge says why it is a desktop step, with the link and the dg command.
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByTestId('pr-tab-conversation').click()
   await expect(page.getByTestId('merge-button-state')).toHaveAttribute('data-state', 'mobile')
-  await expect(page.getByRole('button', { name: 'Use a desktop browser for this step' })).toBeDisabled()
+  await expect(page.getByTestId('merge-phone-handoff')).toContainText('on a desktop browser only')
+  await expect(page.getByRole('button', { name: 'Copy the merge command' })).toBeEnabled()
   await page.getByTestId('pr-tab-files').click()
   await expect(page.locator('table[data-layout="unified"]').first()).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)

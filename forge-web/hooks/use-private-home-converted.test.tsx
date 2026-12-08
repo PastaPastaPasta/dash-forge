@@ -41,6 +41,7 @@ vi.mock('@/lib/auth/encryption-key', () => ({ encryptionOps: async () => null })
 vi.mock('@/lib/repo', () => ({
   readMembershipsCached: () => (state.holdMembers ? new Promise((resolve) => state.members.push(resolve)) : Promise.resolve([])),
   repoContractIds: () => [],
+  onRepoContentWritten: () => () => undefined,
 }))
 vi.mock('@/lib/repo/writes', () => ({ hasMembersKey: async () => false }))
 vi.mock('@/lib/repo/members-writes', () => ({ repoHasMembersKey: async () => false }))

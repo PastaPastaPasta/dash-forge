@@ -32,8 +32,9 @@ import { useAuth } from '@/contexts/auth-context'
 import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
 import { encryptionOps } from '@/lib/auth/encryption-key'
-import { readMembershipsCached, repoContractIds } from '@/lib/repo'
+import { onRepoContentWritten, readMembershipsCached, repoContractIds } from '@/lib/repo'
 import {
+  forgetPrivateRefs,
   invalidatePrivateSession,
   loadPrivateSessionCached,
   loadPublishedSessionCached,
@@ -54,6 +55,8 @@ import { letterSessionFor } from '@/lib/repo/letter-session'
 import { queryDocuments } from '@/lib/sdk'
 import { loadPrivateHome, withLetterReader, withMembersRefs, withMembersSession, type RepoHome } from '@/lib/view'
 import { forgetPrivateNav, sealRepoUrls } from '@/lib/view/private-nav'
+import { awaitingOwnRefMoves, forgetOwnRefMoves, OWN_MOVE_ATTEMPTS, showsOwnRefMoves } from '@/lib/view/own-ref-moves'
+import { retryUntil } from '@/lib/view/retry'
 import type { RepoAddress } from '@/hooks/use-query-param'
 
 export interface PrivateHomeState {
@@ -72,6 +75,21 @@ onPrivateSessionsClosed(() => {
   forgetPrivateNav()
 })
 
+/** Per repo: bumped by every content write of this tab, so a read started before one is not kept warm. */
+const writes = new Map<string, number>()
+
+function dropWarm(repoId: string): void {
+  for (const k of warm.keys()) if (k.includes(`:${repoId}:`)) warm.delete(k)
+}
+
+// This tab moved a ref or stored a pack (a merge, a commit, a branch delete): the decrypted homes
+// name the old tips. The session stays open (its keys did not change) but reads its refs again.
+onRepoContentWritten((repo) => {
+  writes.set(repo.repoId, (writes.get(repo.repoId) ?? 0) + 1)
+  dropWarm(repo.repoId)
+  forgetPrivateRefs(repo)
+})
+
 const refreshListeners = new Set<(repoId: string) => void>()
 
 /** How long a failed read of a repository made public's published keys waits before its one retry. */
@@ -79,7 +97,7 @@ export const PUBLISHED_RETRY_MS = 1_500
 
 /** Forget a repo's decrypted home and session (Retry / reload: read everything again). */
 export function forgetPrivateHome(repo: RepoHome['repo']): void {
-  for (const k of warm.keys()) if (k.includes(`:${repo.repoId}:`)) warm.delete(k)
+  dropWarm(repo.repoId)
   invalidatePrivateSession(repo)
 }
 
@@ -90,6 +108,27 @@ export function forgetPrivateHome(repo: RepoHome['repo']): void {
 export function refreshPrivateHome(repo: RepoHome['repo']): void {
   forgetPrivateHome(repo)
   for (const l of refreshListeners) l(repo.repoId)
+}
+
+/**
+ * A member's home, re-read (its session's refs dropped first) until it shows the ref moves this
+ * tab made (L-09): a node a block behind still answers with the tip before a merge.
+ */
+export async function readOwnMoves(repo: RepoHome['repo'], load: () => Promise<RepoHome>): Promise<RepoHome> {
+  const shows = (h: RepoHome): boolean => showsOwnRefMoves(h.repo, [...h.branches, ...h.tags])
+  const attempts = awaitingOwnRefMoves() ? OWN_MOVE_ATTEMPTS : 0
+  let first = true
+  const home = await retryUntil(
+    () => {
+      if (!first) forgetPrivateRefs(repo)
+      first = false
+      return load()
+    },
+    shows,
+    attempts,
+  )
+  if (attempts > 0 && !shows(home)) forgetOwnRefMoves(home.repo)
+  return home
 }
 
 /** A number that changes whenever `home` is a new object (the plain home was re-read). */
@@ -230,12 +269,13 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
       // an interactive unlock in this tab first.
       if (controller.unlockScope() === 'signing') return { ...base, private: { access: 'locked' } }
       const session = await loadPrivateSessionCached(sdk!, base.repo, network, identity, sessionUnwrapper(ops))
-      const decrypted = await withLetters(await loadPrivateHome(sdk!, base, session), generation)
+      const written = writes.get(repoId) ?? 0
+      const decrypted = await withLetters(await readOwnMoves(base.repo, () => loadPrivateHome(sdk!, base, session)), generation)
       // A lock while this ran ended the session: nothing decrypted may be kept or shown.
       if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read this private repo')
       // From here on, this repo's links carry tokens instead of decrypted names.
       sealRepoUrls(addr)
-      warm.set(key, decrypted)
+      if ((writes.get(repoId) ?? 0) === written) warm.set(key, decrypted)
       return decrypted
     },
     // An unlock in this tab (inline, or from the sign-in sheet) re-resolves the repo.
