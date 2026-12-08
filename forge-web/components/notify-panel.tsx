@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { useConfirmAction } from '@/components/ui/confirm-action'
 import { useAuth } from '@/contexts/auth-context'
 import { BASE_PATH } from '@/lib/short-url'
 import { errorMessage } from '@/lib/utils'
@@ -81,18 +82,20 @@ export function NotifyService({ base }: { base: string }): JSX.Element {
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pushHere, setPushHere] = useState<PushSubscription | null>(null)
+  const [confirm, confirmDialog, dismissConfirm] = useConfirmAction()
   const identityGen = useRef(0)
 
   // Clear signed-in notification account state whenever the active identity changes or signs out.
   useEffect(() => {
     identityGen.current += 1
+    dismissConfirm()
     setAccount(null)
     setDraft(null)
     setEmail('')
     setBusy(null)
     setNote(null)
     setError(null)
-  }, [identity])
+  }, [identity, dismissConfirm])
 
   useEffect(() => {
     let live = true
@@ -216,10 +219,13 @@ export function NotifyService({ base }: { base: string }): JSX.Element {
   }
 
   const sendConfirmation = async (): Promise<void> => {
+    const gen = identityGen.current
     const to = email.trim()
     if (await run('email', 'email.set', { email: to })) {
+      if (identityGen.current !== gen) return
       setEmail('')
       await load()
+      if (identityGen.current !== gen) return
       setNote(`A confirmation link is on its way to ${to}. Nothing is sent there until you open it.`)
     }
   }
@@ -272,11 +278,20 @@ export function NotifyService({ base }: { base: string }): JSX.Element {
   }
 
   const deleteAll = async (): Promise<void> => {
-    if (!window.confirm(`Delete everything ${info.operator} keeps for this identity (address, push subscriptions, choices)? Notifications stop.`)) return
+    const gen = identityGen.current
+    const ok = await confirm({
+      title: `Delete your notification data from ${info.operator}?`,
+      body: 'This removes your address, push subscriptions, and choices from the notification service. Notifications stop.',
+      confirmLabel: 'Delete data',
+    })
+    if (!ok || identityGen.current !== gen) return
     if (await run('delete', 'data.delete')) {
+      if (identityGen.current !== gen) return
       await pushHere?.unsubscribe().catch(() => undefined)
+      if (identityGen.current !== gen) return
       setPushHere(null)
       await load()
+      if (identityGen.current !== gen) return
       setNote('Deleted. The service keeps nothing for this identity now.')
     }
   }
@@ -408,6 +423,7 @@ export function NotifyService({ base }: { base: string }): JSX.Element {
       ) : null}
       {note ? <p className="text-dense text-anvil-700 dark:text-anvil-200" role="status">{note}</p> : null}
       {error ? <p className="text-dense text-danger-700 dark:text-danger-400" role="alert">{error}</p> : null}
+      {confirmDialog}
     </div>
   )
 }

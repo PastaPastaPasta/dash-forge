@@ -2663,6 +2663,7 @@ function PullPage({
       </div>
 
       {quoteGate.dialog}
+      {suggest.confirmDialog}
       <MakePublicBundleDialog repo={repo} requests={bundleAsk} maintainer={isMaintainer} onClose={() => setBundleAsk(null)} onDone={() => refresh()} />
       <ConfirmDialog
         open={pending !== null}
@@ -2729,6 +2730,7 @@ function TabButton({
       type="button"
       role="tab"
       aria-selected={on}
+      tabIndex={on ? 0 : -1}
       data-testid={`pr-tab-${id}`}
       onClick={() => onSelect(id)}
       className={cn(

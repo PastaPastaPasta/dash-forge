@@ -97,7 +97,7 @@ describe('NotifyService', () => {
   it('signed in: account.get is signed for the operator with this browser key', async () => {
     auth.identity = 'IDENTITY'
     const account = { identity: 'IDENTITY', subscribed: false, prefs: { participating: true, reviewRequested: true, assigned: true, mentioned: true, watching: true, ownRepos: true, releases: true, privateActivity: false, delivery: 'instant', email: true, push: true, mutedRepos: [] } }
-    const fetch = vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(url.endsWith('/v1/info') ? INFO : account), { status: 200 })))
+    const fetch = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(new Response(JSON.stringify(url.endsWith('/v1/info') ? INFO : account), { status: 200 })))
     vi.stubGlobal('fetch', fetch)
     await render()
     const load = el.querySelector<HTMLButtonElement>('[data-testid="notify-load"]')
@@ -119,5 +119,56 @@ describe('NotifyService', () => {
     await render()
     expect(el.querySelector('[data-testid="notify-save"]')).toBeNull()
     expect(el.querySelector('[data-testid="notify-load"]')).not.toBeNull()
+  })
+
+  it('Delete my data uses an in-app confirm dialog instead of window.confirm and aborts on Cancel', async () => {
+    auth.identity = 'IDENTITY'
+    const nativeConfirm = vi.spyOn(window, 'confirm')
+    const account = { identity: 'IDENTITY', subscribed: false, prefs: { participating: true, reviewRequested: true, assigned: true, mentioned: true, watching: true, ownRepos: true, releases: true, privateActivity: false, delivery: 'instant', email: true, push: true, mutedRepos: [] } }
+    const fetch = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(new Response(JSON.stringify(url.endsWith('/v1/info') ? INFO : account), { status: 200 })))
+    vi.stubGlobal('fetch', fetch)
+    await render()
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="notify-load"]')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    const callsBefore = fetch.mock.calls.length
+    const deleteBtn = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Delete my data'))!
+    await act(async () => deleteBtn.click())
+    expect(nativeConfirm).not.toHaveBeenCalled()
+    expect(el.querySelector('[role="dialog"]')).not.toBeNull()
+
+    // Cancel sends no delete request.
+    const cancelBtn = [...el.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === 'Cancel') as HTMLButtonElement
+    await act(async () => cancelBtn.click())
+    expect(el.querySelector('[role="dialog"]')).toBeNull()
+    expect(fetch.mock.calls.length).toBe(callsBefore)
+
+    // Confirm sends data.delete.
+    await act(async () => deleteBtn.click())
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    const deleteCall = fetch.mock.calls.slice(callsBefore).find(([, init]) => {
+      if (!init?.body) return false
+      const outer = JSON.parse(String(init.body)) as { request?: string }
+      const inner = outer.request ? (JSON.parse(outer.request) as { action?: string }) : null
+      return inner?.action === 'data.delete'
+    })
+    expect(deleteCall).toBeDefined()
+
+    // Switching identity while the confirm dialog is open dismisses it so it never carries over.
+    const deleteBtn2 = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Delete my data'))!
+    await act(async () => deleteBtn2.click())
+    expect(el.querySelector('[role="dialog"]')).not.toBeNull()
+    auth.identity = 'OTHER_IDENTITY'
+    await render()
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>('[data-testid="notify-load"]')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(el.querySelector('[role="dialog"]')).toBeNull()
+    nativeConfirm.mockRestore()
   })
 })

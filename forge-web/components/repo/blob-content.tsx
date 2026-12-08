@@ -11,7 +11,7 @@
  * over 1 MB asks before rendering at all (D-054, D-055).
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import Link from 'next/link'
 import { ROW_PX, scrollToRow, useRowWindow } from '@/hooks/use-row-window'
 import { Check, Copy, Download, ExternalLink, FileText, Link2, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
@@ -638,13 +638,115 @@ export function useLineSelection(lineCount: number, onHash: (range: LineRange) =
   return [range, select]
 }
 
-function TextLines({ text, name, permalink }: { text: string; name: string; permalink: string | null }): JSX.Element {
+/**
+ * Roving keyboard navigation for `#L{n}` line-number links in a (possibly windowed) code table:
+ * one Tab stop for the whole gutter (preserving D-055 / WCAG 2.5.8), ArrowUp / ArrowDown / Home /
+ * End move focus between lines (scrolling the window when needed), and Enter / Space select a
+ * line (with Shift extending the range).
+ */
+export function useLineGutterNav(
+  tableRef: RefObject<HTMLTableElement | null>,
+  lineCount: number,
+  from: number,
+  to: number,
+  range: LineRange | null,
+  select: (next: LineRange) => void,
+): {
+  tabStop: number
+  onFocusLine: (n: number) => void
+  onLineKeyDown: (e: KeyboardEvent<HTMLAnchorElement>, n: number) => void
+} {
+  const [focusedLine, setFocusedLine] = useState(1)
+  const pendingFocus = useRef<number | null>(null)
+  const activeLine = Math.min(Math.max(1, lineCount), Math.max(1, focusedLine))
+  // Always keep one Tab stop mounted even when a long file's window has scrolled past `activeLine`.
+  const tabStop = activeLine >= from + 1 && activeLine <= to ? activeLine : Math.min(Math.max(1, lineCount), from + 1)
+
+  useEffect(() => {
+    // If the user explicitly focuses something outside this line gutter before a deferred scroll
+    // finishes mounting the target row, cancel the deferred focus so we never steal focus back.
+    const onFocusIn = (e: FocusEvent): void => {
+      if (pendingFocus.current === null) return
+      const table = tableRef.current
+      if (e.target instanceof Element && table !== null && table.contains(e.target) && e.target.matches('a[data-line-number]')) return
+      pendingFocus.current = null
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [tableRef])
+
+  useEffect(() => {
+    if (pendingFocus.current === null) return
+    const link = tableRef.current?.querySelector<HTMLAnchorElement>(`#L${pendingFocus.current} a[data-line-number]`)
+    if (link) {
+      pendingFocus.current = null
+      link.focus()
+    }
+  }, [from, to, tableRef])
+
+  const onFocusLine = (n: number): void => {
+    if (pendingFocus.current !== null && pendingFocus.current !== n) pendingFocus.current = null
+    setFocusedLine(n)
+  }
+
+  const moveTo = (next: number): void => {
+    const target = Math.min(Math.max(1, lineCount), Math.max(1, next))
+    setFocusedLine(target)
+    const link = tableRef.current?.querySelector<HTMLAnchorElement>(`#L${target} a[data-line-number]`)
+    if (link) {
+      pendingFocus.current = null
+      link.focus()
+    } else {
+      pendingFocus.current = target
+      scrollToRow(tableRef.current, target)
+    }
+  }
+
+  const onLineKeyDown = (e: KeyboardEvent<HTMLAnchorElement>, n: number): void => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      moveTo(n + 1)
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      moveTo(n - 1)
+      return
+    }
+    if (e.key === 'Home') {
+      e.preventDefault()
+      moveTo(1)
+      return
+    }
+    if (e.key === 'End') {
+      e.preventDefault()
+      moveTo(lineCount)
+      return
+    }
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault()
+      setFocusedLine(n)
+      select(selectLine(range, n, e.shiftKey))
+    }
+  }
+
+  return { tabStop, onFocusLine, onLineKeyDown }
+}
+
+export function TextLines({ text, name, permalink }: { text: string; name: string; permalink: string | null }): JSX.Element {
   const lines = useMemo(() => fileLines(text), [text])
   const tableRef = useRef<HTMLTableElement>(null)
+  // Long files render only the rows near the viewport (D-055: a 1 MB file was 81k DOM nodes).
+  const { from, to } = useRowWindow(tableRef, lines.length)
   // Scroll a range from the URL into view (the table is laid out by the time effects run).
+  const onHashRef = useRef<(n: number) => void>(() => undefined)
   const [range, select] = useLineSelection(lines.length, (r) => {
+    onHashRef.current(r.start)
     requestAnimationFrame(() => scrollToRow(tableRef.current, r.start))
   })
+  const { tabStop, onFocusLine, onLineKeyDown } = useLineGutterNav(tableRef, lines.length, from, to, range, select)
+  onHashRef.current = onFocusLine
   const href = permalink === null || range === null ? permalink : `${permalink}#${lineHash(range)}`
 
   // Lazy syntax highlighting: highlight.js loads in its own async chunk after the text is on
@@ -663,9 +765,6 @@ function TextLines({ text, name, permalink }: { text: string; name: string; perm
   // highlight.js splits as text.split does, so a final newline leaves it one empty line more.
   const hlLines = highlighted && highlighted.lines.length === lines.length + (text.endsWith('\n') ? 1 : 0) ? highlighted.lines : null
 
-  // Long files render only the rows near the viewport (D-055: a 1 MB file was 81k DOM nodes).
-  const { from, to } = useRowWindow(tableRef, lines.length)
-
   const rows: JSX.Element[] = []
   for (let i = from; i < to; i++) {
     const n = i + 1
@@ -680,13 +779,18 @@ function TextLines({ text, name, permalink }: { text: string; name: string; perm
         <td className="w-px select-none whitespace-nowrap border-r border-anvil-100 py-0 px-2 text-right align-top text-anvil-500 sm:pl-3 dark:border-anvil-850 dark:text-anvil-400">
           <a
             href={`#L${n}`}
-            // Not a tab stop per line: a long file would put thousands before the page's rail.
-            tabIndex={-1}
+            data-line-number={n}
+            aria-label={`Line ${n}`}
+            // One roving Tab stop for the gutter: ArrowUp/ArrowDown/Home/End move between lines.
+            tabIndex={n === tabStop ? 0 : -1}
             // One per code line, as tall as the line (e2e/mobile.spec.ts exempts it, as the diff's gutter).
             data-tap-exempt="code-line"
+            onFocus={() => onFocusLine(n)}
+            onKeyDown={(e) => onLineKeyDown(e, n)}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey) return // open in a new tab, as a link does
               e.preventDefault()
+              onFocusLine(n)
               select(selectLine(range, n, e.shiftKey))
             }}
             className="hover:text-anvil-800 dark:hover:text-anvil-100"

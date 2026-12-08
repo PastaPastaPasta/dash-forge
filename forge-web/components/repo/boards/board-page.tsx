@@ -31,6 +31,7 @@ import { Button, buttonClass } from '@/components/ui/button'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { Input } from '@/components/ui/input'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { useAuth } from '@/contexts/auth-context'
 import { useAsync } from '@/hooks/use-async'
 import { useBoard, useBoardsDeployed, type BoardHookState } from '@/hooks/use-board'
@@ -133,11 +134,19 @@ export function BoardPage({ home, addr }: { home: RepoHome; addr: RepoAddress })
   const key = /^\d{1,10}$/.test(b) ? Number(b) : 0
   // only where the network's forge-meta has the board types
   const deployed = useBoardsDeployed(home.repo.forge)
-  if (deployed === null) return <LoadingBlock label="Reading the board" />
-  if (!deployed) return <BoardsUnavailable />
+  if (deployed === null) {
+    return (
+      <>
+        <h1 className="sr-only">Board</h1>
+        <LoadingBlock label="Reading the board" />
+      </>
+    )
+  }
+  if (!deployed) return <BoardsUnavailable heading="h1" />
   if (key < 1 || key > 4294967295) {
     return (
       <EmptyState
+        heading="h1"
         icon={KanbanSquare}
         title="No board addressed"
         body="Pick a board from this repo's boards."
@@ -164,11 +173,26 @@ function BoardScreen({ home, addr, boardKey }: { home: RepoHome; addr: RepoAddre
   const raw = useBoard(home.repo, boardKey, { label, sessionOf })
   const [state, crossRepoDialog] = useGuardedBoard(raw, home.repo)
 
-  if (state.loading) return <LoadingBlock label="Reading the board" />
-  if (state.error !== null && state.board === null) return <ErrorState message={state.error} onRetry={state.refresh} />
+  if (state.loading) {
+    return (
+      <>
+        <h1 className="sr-only">Board</h1>
+        <LoadingBlock label="Reading the board" />
+      </>
+    )
+  }
+  if (state.error !== null && state.board === null) {
+    return (
+      <>
+        <h1 className="sr-only">Board</h1>
+        <ErrorState message={state.error} onRetry={state.refresh} />
+      </>
+    )
+  }
   if (state.notFound || state.board === null) {
     return (
       <EmptyState
+        heading="h1"
         icon={KanbanSquare}
         title="Board not found"
         body="No board with this number in this repo. It may have been deleted, or it is not visible yet."
@@ -181,14 +205,17 @@ function BoardScreen({ home, addr, boardKey }: { home: RepoHome; addr: RepoAddre
     )
   }
   if (state.board.state === 'deleted') {
-    return <EmptyState icon={KanbanSquare} title="This board was deleted" body="Its cards stay on Platform, but the board no longer shows." />
+    return <EmptyState heading="h1" icon={KanbanSquare} title="This board was deleted" body="Its cards stay on Platform, but the board no longer shows." />
   }
   const spec = state.board.spec
   if (spec === null) {
     return state.board.specError === 'unreadable' ? (
-      <EmptyState icon={Lock} title="Members-only board" body="This board is encrypted. Only members of this private repo can read it." />
+      <EmptyState heading="h1" icon={Lock} title="Members-only board" body="This board is encrypted. Only members of this private repo can read it." />
     ) : (
-      <ErrorState title="This board can't be shown" message="Its definition is not one this version of Forge reads. A member can fix it in the board's settings." onRetry={state.refresh} />
+      <>
+        <h1 className="sr-only">Board</h1>
+        <ErrorState title="This board can't be shown" message="Its definition is not one this version of Forge reads. A member can fix it in the board's settings." onRetry={state.refresh} />
+      </>
     )
   }
   return (
@@ -490,7 +517,7 @@ function ViewTabs({ spec, active, dirty, onPick, actions }: { spec: BoardSpec; a
   const views = savedViews(spec)
   return (
     <div className="flex flex-wrap items-end gap-x-3 border-b border-anvil-200 dark:border-anvil-800">
-      <div role="tablist" aria-label="Views" className="-mb-px flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]">
+      <div role="tablist" aria-label="Views" className="-mb-px flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]" onKeyDown={onTabListKeyDown}>
         {views.map((v) => {
           const Icon = LAYOUT_ICON[v.layout]
           const on = v.id === active
@@ -500,6 +527,7 @@ function ViewTabs({ spec, active, dirty, onPick, actions }: { spec: BoardSpec; a
               type="button"
               role="tab"
               aria-selected={on}
+              tabIndex={on ? 0 : -1}
               onClick={() => onPick(v.id)}
               className={cn(
                 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-1.5 text-dense coarse:min-h-11',

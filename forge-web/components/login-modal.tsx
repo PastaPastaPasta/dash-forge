@@ -55,6 +55,7 @@ import { BROWSER_KEY_DEFAULTS, lifetimeLabel, limitsFor, masterMaterialFromFile,
 import { AlreadyStoredError, UnlockNeededError } from '@/lib/auth/controller'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Spinner } from '@/components/ui/states'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { signInMethods, walletLeads, type SignInGroup, type SignInMethod } from '@/lib/auth/sign-in-methods'
 import { appConnectSupport } from '@/lib/auth/app-connect-v2'
 import { ENCRYPTION_KEY_BLAST_RADIUS } from '@/lib/auth/encryption-key'
@@ -880,12 +881,13 @@ function RenewView({ onDone, onStored }: { onDone: () => void; onStored: (identi
   ] as const
   return (
     <div className="space-y-3">
-      <div role="tablist" aria-label="Renew with" className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+      <div role="tablist" aria-label="Renew with" className="inline-flex flex-wrap rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750" onKeyDown={onTabListKeyDown}>
         {options.map(([m, label]) => (
           <button
             key={m}
             role="tab"
             aria-selected={how === m}
+            tabIndex={how === m ? 0 : -1}
             type="button"
             data-testid={`renew-with-${m}`}
             onClick={() => setHow(m)}
@@ -1055,15 +1057,16 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
 
   return (
     <div className="space-y-3">
-      <div role="tablist" className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+      <div role="tablist" aria-label="Import method" className="inline-flex flex-wrap rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750" onKeyDown={onTabListKeyDown}>
         {(['file', 'mnemonic'] as const).map((m) => (
           <button
             key={m}
             role="tab"
             aria-selected={mode === m}
+            tabIndex={mode === m ? 0 : -1}
             type="button"
             onClick={() => setMode(m)}
-            className={cn('rounded px-3 py-1.5 text-dense font-medium', mode === m ? 'bg-forge-500/15 text-forge-800 dark:text-forge-400' : 'text-anvil-500 dark:text-anvil-400')}
+            className={cn('rounded px-3 py-1.5 text-dense font-medium coarse:min-h-11', mode === m ? 'bg-forge-500/15 text-forge-800 dark:text-forge-400' : 'text-anvil-500 dark:text-anvil-400')}
           >
             {m === 'file' ? 'Identity file' : 'Recovery phrase'}
           </button>

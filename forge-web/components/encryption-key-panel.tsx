@@ -46,6 +46,7 @@ import { Button } from '@/components/ui/button'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { useConfirmAction } from '@/components/ui/confirm-action'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { PhraseWarning } from '@/components/auth/phrase-warning'
 
 type Mode = 'phrase' | 'file' | 'paste' | 'register'
@@ -253,7 +254,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
           ) : null}
           <PhraseAdvanced label={keyIds === null ? 'Advanced: add your encryption key (recovery phrase, identity file or key)' : 'Advanced: add another encryption key'} testId="encryption-advanced">
           <p className="text-dense font-medium">{keyIds === null ? 'Read and write members-only and private content' : 'Add another encryption key'}</p>
-          <div role="tablist" className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+          <div role="tablist" aria-label="Encryption key method" className="inline-flex flex-wrap rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750" onKeyDown={onTabListKeyDown}>
             {(
               [
                 ['phrase', 'Recovery phrase'],
@@ -266,6 +267,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
                 key={m}
                 role="tab"
                 aria-selected={mode === m}
+                tabIndex={mode === m ? 0 : -1}
                 type="button"
                 onClick={() => setMode(m)}
                 className={'rounded px-3 py-1.5 text-dense font-medium coarse:min-h-11 ' + (mode === m ? 'bg-forge-500/15 text-forge-800 dark:text-forge-400' : 'text-anvil-500 dark:text-anvil-400')}

@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/states'
 import {
   ACK_WAIT_MS,
@@ -90,8 +90,8 @@ export function ConnectReturn(): JSX.Element {
         <>
           <h1 className="text-xl">{view.title}</h1>
           <p className="text-dense text-anvil-600 dark:text-anvil-300">{view.body}</p>
-          <Link href="/">
-            <Button variant="primary">Open Forge</Button>
+          <Link href="/" className={buttonClass({ variant: 'primary' })}>
+            Open Forge
           </Link>
         </>
       ) : null}

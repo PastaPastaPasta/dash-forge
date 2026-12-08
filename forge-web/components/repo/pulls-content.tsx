@@ -215,7 +215,11 @@ export function PullsContent({ home, addr }: { home: RepoHome; addr: RepoAddress
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 dark:border-anvil-800 dark:bg-anvil-900">
           {bulkAllowed ? <BulkBar kind="pull" home={home} rows={bulkRows} selection={bulk} labels={(data?.labels ?? []).filter((l) => !l.retired)} onWritten={reload} onBusy={bulkHold.setBusy} /> : null}
           <StateTabs label="Pull request state">
-            <StateTab active={query.state === 'open'} onClick={() => change({ state: 'open' })}>
+            <StateTab
+              active={query.state === 'open'}
+              fallbackTabStop={query.state !== 'open' && query.state !== 'merged' && query.state !== 'closed' && query.state !== 'all'}
+              onClick={() => change({ state: 'open' })}
+            >
               <GitPullRequest className="h-3.5 w-3.5" aria-hidden /> {tabCount(counts?.open)}Open<MembersOnlyShare n={data?.membersOnly?.open} letters={data?.membersOnly?.lettersOpen} />
             </StateTab>
             <StateTab active={query.state === 'merged'} onClick={() => change({ state: 'merged' })}>

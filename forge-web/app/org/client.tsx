@@ -431,8 +431,8 @@ export function OrgNextStep({ orgId, noRepos, children }: { orgId: string; noRep
       {noRepos || !adding ? (
         <div className="flex flex-wrap items-center gap-3">
           {noRepos ? (
-            <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className="inline-block" data-testid="org-primary-new-repo">
-              <Button variant={adding ? 'outline' : 'primary'}>New repository</Button>
+            <Link href={`/new/?owner=${encodeURIComponent(orgId)}`} className={buttonClass({ variant: adding ? 'outline' : 'primary' })} data-testid="org-primary-new-repo">
+              New repository
             </Link>
           ) : null}
           {adding ? null : (

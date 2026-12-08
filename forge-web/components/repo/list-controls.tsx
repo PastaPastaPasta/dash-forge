@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CheckMark, LabelChip } from '@/components/repo/issue-bits'
 import { cn } from '@/lib/utils'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 
 /** What a list tells {@link useListQuery} about its query grammar. */
 export interface ListGrammar<Q> {
@@ -312,6 +313,7 @@ export function StateTabs({ label, children }: { label: string; children: ReactN
         className="-m-1 flex items-center gap-x-3 overflow-x-auto p-1 [scrollbar-width:none] max-sm:w-[calc(100%+0.5rem)] max-sm:gap-x-2 max-sm:[&_svg]:hidden [&::-webkit-scrollbar]:hidden"
         role="tablist"
         aria-label={label}
+        onKeyDown={onTabListKeyDown}
       >
         {children}
       </div>
@@ -383,11 +385,24 @@ export function FilterBar({ active, sort, children }: { active: number; sort?: R
   )
 }
 
-export function StateTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }): JSX.Element {
+export function StateTab({
+  active,
+  fallbackTabStop = false,
+  onClick,
+  children,
+}: {
+  active: boolean
+  /** Keep this tab in the Tab order when none of the group's tabs match the current filter state (e.g. `is:unmerged`). */
+  fallbackTabStop?: boolean
+  onClick: () => void
+  children: ReactNode
+}): JSX.Element {
   return (
     <button
+      type="button"
       role="tab"
       aria-selected={active}
+      tabIndex={active || fallbackTabStop ? 0 : -1}
       onClick={onClick}
       className={cn(
         // min-h-6 / min-w-6: 24 px with a mouse too (WCAG 2.5.8, QW2-071).

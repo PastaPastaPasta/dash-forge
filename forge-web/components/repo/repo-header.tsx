@@ -116,10 +116,21 @@ export function settingsTabFor(role: ViewerRole, orgMember: boolean): 'settings'
 }
 
 /** Routes whose view renders its own h1 (an issue's title, a commit's subject): the repo name is not the page's heading there. */
-const VIEWS_WITH_OWN_H1 = ['/repo/issue', '/repo/pull', '/repo/pulls/new', '/repo/commit', '/repo/compare', '/repo/releases', '/repo/stargazers', '/repo/security']
+export const VIEWS_WITH_OWN_H1 = [
+  '/repo/issue',
+  '/repo/pull',
+  '/repo/pulls/new',
+  '/repo/commit',
+  '/repo/compare',
+  '/repo/releases',
+  '/repo/stargazers',
+  '/repo/security',
+  '/repo/board',
+  '/repo/activity',
+]
 
 
-export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {
+export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; addr: RepoAddress; hasBody?: boolean }): JSX.Element {
   const pathname = bareRoute(usePathname())
   const current = activeRepoTab(pathname)
   const refParam = useParam('ref')
@@ -129,7 +140,7 @@ export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }
   // A member of the organization that owns this public repo asks for changes the organization signs.
   const settingsTab = settingsTabFor(role, useOrgMember(home.repo.ownerId) && home.repo.visibility === 'public')
   const boards = useBoardsDeployed(home.repo.forge)
-  const TitleTag = VIEWS_WITH_OWN_H1.includes(pathname) ? 'div' : 'h1'
+  const TitleTag = hasBody && VIEWS_WITH_OWN_H1.includes(pathname) ? 'div' : 'h1'
   // The owner pill reads the same name: no extra request. Look-alikes of known names (TS-24).
   // An organization with no DPNS name shows the name it chose, read once with the owner chip.
   const { dpns: ownerLookup, name } = useOwnerName(home.repo.ownerId)

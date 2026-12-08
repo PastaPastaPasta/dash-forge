@@ -20,7 +20,7 @@ import type { RepoRef } from '@/lib/repo'
 import { highlightBlob, lineHash, selectedTip, selectLine, selectRef, timeAgo } from '@/lib/view'
 import { ROW_PX, scrollToRow, useRowWindow } from '@/hooks/use-row-window'
 import { BLAME_MAX_COMMITS, BLAME_MAX_VERSIONS, BlameRefusedError, BlameStoppedError, blameFile, type BlameCursor, type BlameProgress, type BlameResult } from '@/lib/view/blame'
-import { BlobToolbar, useLineSelection } from '@/components/repo/blob-content'
+import { BlobToolbar, useLineGutterNav, useLineSelection } from '@/components/repo/blob-content'
 import { permalinkPath, pinnedHref, usePermalinkKey } from '@/components/repo/permalink'
 import { formatDate, plural } from '@/lib/view/format'
 import { historyOf } from '@/lib/view/history-source'
@@ -355,9 +355,13 @@ export function BlameTable({
   const tableRef = useRef<HTMLTableElement>(null)
   const { from, to } = useRowWindow(tableRef, lines.length)
   // The `#L` selection, kept as the file view keeps it: from the URL (scrolled to), or a click.
+  const onHashLineRef = useRef<(n: number) => void>(() => undefined)
   const [range, select] = useLineSelection(lines.length, (r) => {
+    onHashLineRef.current(r.start)
     requestAnimationFrame(() => scrollToRow(tableRef.current, r.start))
   })
+  const { tabStop, onFocusLine, onLineKeyDown } = useLineGutterNav(tableRef, lines.length, from, to, range, select)
+  onHashLineRef.current = onFocusLine
   const href = permalink === null || range === null ? permalink : `${permalink}#${lineHash(range)}`
   // Up/Down (Home/End) move between the hunks' commit links.
   const onCommitKey = (e: React.KeyboardEvent<HTMLTableElement>): void => {
@@ -435,12 +439,17 @@ export function BlameTable({
         <td className="select-none whitespace-nowrap px-3 py-0 text-right align-top text-anvil-500 dark:text-anvil-400">
           <a
             href={`#L${i + 1}`}
-            // Not a tab stop per line, and one per code line (e2e/mobile.spec.ts exempts it).
-            tabIndex={-1}
+            data-line-number={i + 1}
+            aria-label={`Line ${i + 1}`}
+            // One roving Tab stop for the line gutter, and one per code line (e2e/mobile.spec.ts exempts it).
+            tabIndex={i + 1 === tabStop ? 0 : -1}
             data-tap-exempt="code-line"
+            onFocus={() => onFocusLine(i + 1)}
+            onKeyDown={(e) => onLineKeyDown(e, i + 1)}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey) return
               e.preventDefault()
+              onFocusLine(i + 1)
               select(selectLine(range, i + 1, e.shiftKey))
             }}
             className="hover:text-anvil-800 dark:hover:text-anvil-100"

@@ -30,6 +30,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { StateTab } from '@/components/repo/list-controls'
 import { onRadioGroupKeyDown, radioTabIndex } from '@/components/ui/radio-group'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { cn, inputProblem } from '@/lib/utils'
 import { BOARD_TEMPLATES, boardTemplate, type BoardTemplateKey } from './board-templates'
 import { boardHref, boardSettingsHref } from './board-fields'
@@ -38,8 +39,8 @@ import { boardHref, boardSettingsHref } from './board-fields'
 export const BOARDS_BLURB = 'Boards lay out issues and pull requests in columns, so the team can see and move work through its stages.'
 
 /** What a page of boards shows on a network whose forge-meta has no boards yet. */
-export function BoardsUnavailable(): JSX.Element {
-  return <EmptyState icon={KanbanSquare} title="No boards on this network" body="Boards aren't available on this network yet." />
+export function BoardsUnavailable({ heading = 'h3' }: { heading?: 'h1' | 'h2' | 'h3' } = {}): JSX.Element {
+  return <EmptyState heading={heading} icon={KanbanSquare} title="No boards on this network" body="Boards aren't available on this network yet." />
 }
 
 export function BoardsList({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {
@@ -84,7 +85,7 @@ function BoardsListContent({ home, addr }: { home: RepoHome; addr: RepoAddress }
       </div>
 
       <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
-        <div className="flex items-center gap-3 border-b border-anvil-200 bg-anvil-50 px-4 py-2 dark:border-anvil-800 dark:bg-anvil-900" role="tablist" aria-label="Board state">
+        <div className="flex items-center gap-3 border-b border-anvil-200 bg-anvil-50 px-4 py-2 dark:border-anvil-800 dark:bg-anvil-900" role="tablist" aria-label="Board state" onKeyDown={onTabListKeyDown}>
           <StateTab active={state === 'open'} onClick={() => setState('open')}>
             <KanbanSquare className="h-3.5 w-3.5" aria-hidden /> {boards.data === null ? '' : `${open.length} `}Open
           </StateTab>

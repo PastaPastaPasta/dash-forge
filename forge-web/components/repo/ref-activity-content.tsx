@@ -214,6 +214,7 @@ export function RefActivityContent({ home, addr, refName }: { home: RepoHome; ad
       <div className="space-y-4">
         {shortName !== '' ? header : null}
         <EmptyState
+          heading={shortName === '' ? 'h1' : 'h3'}
           icon={Icon}
           title={shortName === '' ? 'Choose a branch or tag' : 'Not available for private repositories yet'}
           body={shortName === '' ? 'Open a branch or tag from the Branches or Tags page to see its activity.' : 'Activity is shown for public repositories only for now.'}

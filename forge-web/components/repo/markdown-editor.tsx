@@ -11,6 +11,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { MarkdownView, type MarkdownLinks, type SuggestionContext } from '@/components/markdown-view'
 import { Textarea } from '@/components/ui/input'
+import { useConfirmAction } from '@/components/ui/confirm-action'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import type { CostPreview } from '@/lib/sdk'
 import { formatDash } from '@/lib/view/format'
 import { applyFormat, formatForKey } from '@/lib/view/markdown-format'
@@ -132,6 +134,7 @@ export function MarkdownEditor({
   // The selection to restore once a formatting shortcut's new value is rendered.
   const selection = useRef<{ start: number; end: number } | null>(null)
   const mac = useMacKeys()
+  const [confirm, confirmDialog] = useConfirmAction()
   const setFieldRef = useCallback(
     (el: HTMLTextAreaElement | null) => {
       field.current = el
@@ -166,7 +169,17 @@ export function MarkdownEditor({
     if (isTabToggle(e, mac)) return toggleTab(e, 'preview')
     if (e.key === 'Escape' && onCancel && !composing(e)) {
       e.preventDefault()
-      if (!changed || window.confirm('Discard your changes?')) onCancel()
+      if (!changed) {
+        onCancel()
+        return
+      }
+      void confirm({
+        title: 'Discard your changes?',
+        body: 'Your unsaved edits will be lost.',
+        confirmLabel: 'Discard changes',
+      }).then((ok) => {
+        if (ok) onCancel()
+      })
       return
     }
     if (!modHeld(e, mac) || e.shiftKey || e.altKey) return
@@ -187,25 +200,51 @@ export function MarkdownEditor({
   const tabClass = (on: boolean) =>
     cn(
       'rounded-t px-3 py-1.5 text-dense font-medium coarse:min-h-11',
-      on ? 'border border-b-0 border-anvil-200 bg-white text-anvil-900 dark:border-anvil-750 dark:bg-anvil-950 dark:text-anvil-50' : 'text-anvil-500 dark:text-anvil-400 hover:text-anvil-800 dark:text-anvil-400',
+      on
+        ? 'border border-b-0 border-anvil-200 bg-white text-anvil-900 dark:border-anvil-750 dark:bg-anvil-950 dark:text-anvil-50'
+        : 'text-anvil-500 hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100',
     )
   const mod = mac ? '⌘' : 'Ctrl'
   const cueId = `${id}-cue`
+  const writeTabId = `${id}-write-tab`
+  const previewTabId = `${id}-preview-tab`
+  const writePanelId = `${id}-write-panel`
+  const previewPanelId = `${id}-preview-panel`
   return (
     <div className={className}>
       <div className="flex flex-wrap items-end gap-1">
-        <div role="tablist" aria-label="Write or preview" className="flex gap-1">
-          <button type="button" role="tab" aria-selected={tab === 'write'} className={tabClass(tab === 'write')} onClick={() => setTab('write')} title={`Write (${mod}+Shift+P)`}>
+        <div role="tablist" aria-label="Write or preview" className="flex gap-1" onKeyDown={onTabListKeyDown}>
+          <button
+            id={writeTabId}
+            type="button"
+            role="tab"
+            aria-selected={tab === 'write'}
+            aria-controls={tab === 'write' ? writePanelId : undefined}
+            tabIndex={tab === 'write' ? 0 : -1}
+            className={tabClass(tab === 'write')}
+            onClick={() => setTab('write')}
+            title={`Write (${mod}+Shift+P)`}
+          >
             Write
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'preview'} className={tabClass(tab === 'preview')} onClick={() => setTab('preview')} title={`Preview (${mod}+Shift+P)`}>
+          <button
+            id={previewTabId}
+            type="button"
+            role="tab"
+            aria-selected={tab === 'preview'}
+            aria-controls={tab === 'preview' ? previewPanelId : undefined}
+            tabIndex={tab === 'preview' ? 0 : -1}
+            className={tabClass(tab === 'preview')}
+            onClick={() => setTab('preview')}
+            title={`Preview (${mod}+Shift+P)`}
+          >
             Preview
           </button>
         </div>
         {tools ? <div className="ml-auto flex items-center gap-1 pb-1">{tools}</div> : null}
       </div>
       {tab === 'write' ? (
-        <>
+        <div id={writePanelId} role="tabpanel" aria-labelledby={writeTabId}>
           <label htmlFor={id} className="sr-only">{label}</label>
           <Textarea
             ref={setFieldRef}
@@ -219,14 +258,15 @@ export function MarkdownEditor({
             className="min-h-[120px] rounded-tl-none"
             autoFocus={autoFocus}
           />
-        </>
+        </div>
       ) : (
         <div
           ref={panel}
+          id={previewPanelId}
           role="tabpanel"
+          aria-labelledby={previewTabId}
           tabIndex={0}
           onKeyDown={onPreviewKey}
-          aria-label="Rendered preview"
           className="min-h-[120px] rounded-md rounded-tl-none border border-anvil-300 px-3 py-2 dark:border-anvil-700"
           data-testid="markdown-preview"
         >
@@ -244,6 +284,7 @@ export function MarkdownEditor({
           ) : null}
         </div>
       ) : null}
+      {confirmDialog}
     </div>
   )
 }

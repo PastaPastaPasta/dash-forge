@@ -88,15 +88,51 @@ describe('MarkdownEditor', () => {
     expect(document.activeElement).toBe(field())
   })
 
-  it('cancels on Escape, asking first when the text changed', () => {
+  it('cancels on Escape, asking in an in-app dialog when the text changed', async () => {
     const cancel = vi.fn()
     act(() => root.render(<Harness onCancel={cancel} />))
     key(field(), { key: 'Escape' })
     expect(cancel).toHaveBeenCalledTimes(1)
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+
+    const native = vi.spyOn(window, 'confirm')
     act(() => root.render(<Harness onCancel={cancel} changed />))
     key(field(), { key: 'Escape' })
-    expect(ask).toHaveBeenCalledTimes(1)
+    expect(native).not.toHaveBeenCalled()
     expect(cancel).toHaveBeenCalledTimes(1)
+    const dialog = el.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.textContent).toContain('Discard your changes?')
+
+    // Cancelling the dialog keeps the edit open.
+    const cancelBtn = [...dialog!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel') as HTMLButtonElement
+    await act(async () => {
+      cancelBtn.click()
+    })
+    expect(el.querySelector('[role="dialog"]')).toBeNull()
+    expect(cancel).toHaveBeenCalledTimes(1)
+
+    // Confirming the dialog discards and calls onCancel.
+    key(field(), { key: 'Escape' })
+    const discardBtn = el.querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')!
+    await act(async () => {
+      discardBtn.click()
+    })
+    expect(cancel).toHaveBeenCalledTimes(2)
+  })
+
+  it('supports arrow-key tab navigation with roving tabIndex', () => {
+    act(() => root.render(<Harness initial="**hi**" />))
+    const [writeTab, previewTab] = [...el.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    expect(writeTab!.tabIndex).toBe(0)
+    expect(previewTab!.tabIndex).toBe(-1)
+    writeTab!.focus()
+    key(writeTab!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(previewTab)
+    expect(previewTab!.getAttribute('aria-selected')).toBe('true')
+    expect(previewTab!.tabIndex).toBe(0)
+    expect(writeTab!.tabIndex).toBe(-1)
+    key(previewTab!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(writeTab)
+    expect(writeTab!.getAttribute('aria-selected')).toBe('true')
   })
 })

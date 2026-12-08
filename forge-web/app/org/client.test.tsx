@@ -120,7 +120,9 @@ it('an organization with no repositories: New repository is the primary action a
   const add = host.querySelector('[data-testid="org-add-member-open"]') as HTMLButtonElement
   expect(add.textContent).toBe('Add a member')
   expect(host.querySelector('[data-testid="add-form"]')).toBeNull()
-  const newRepo = () => host.querySelector('[data-testid="org-primary-new-repo"] button')!
+  const newRepo = () => host.querySelector('[data-testid="org-primary-new-repo"]')!
+  expect(newRepo().tagName).toBe('A')
+  expect(newRepo().querySelector('button')).toBeNull()
   expect(newRepo().className).toContain('bg-forge-700')
   act(() => add.click())
   expect(host.querySelector('[data-testid="add-form"]')).not.toBeNull()

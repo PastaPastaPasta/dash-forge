@@ -11,7 +11,7 @@ import Link from 'next/link'
 import { Eye, EyeOff, ExternalLink, KeyRound, Lock, Plus, UserMinus } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { AppShell } from '@/components/app-shell'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { DOCS } from '@/lib/docs-links'
 
 const SEALED: readonly string[] = [
@@ -120,10 +120,8 @@ export default function PrivateReposPage(): JSX.Element {
         </Section>
 
         <div className="flex flex-wrap items-center gap-3 pt-2">
-          <Link href="/new/?visibility=private">
-            <Button variant="primary">
-              <Plus className="h-4 w-4" aria-hidden /> New private repository
-            </Button>
+          <Link href="/new/?visibility=private" className={buttonClass({ variant: 'primary' })}>
+            <Plus className="h-4 w-4" aria-hidden /> New private repository
           </Link>
           <a
             href={DOCS.privateDesign}

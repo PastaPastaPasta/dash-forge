@@ -148,7 +148,7 @@ function LabelForm({
             tabIndex={radioTabIndex(color.toLowerCase() === c, i, presetPicked)}
             aria-label={c}
             onClick={() => setColor(c)}
-            className={cn('h-6 w-6 rounded-full border coarse:h-9 coarse:w-9', color.toLowerCase() === c ? 'border-anvil-900 ring-2 ring-forge-500 dark:border-white' : 'border-transparent')}
+            className={cn('h-6 w-6 rounded-full border coarse:h-11 coarse:w-11', color.toLowerCase() === c ? 'border-anvil-900 ring-2 ring-forge-500 dark:border-white' : 'border-transparent')}
             style={{ backgroundColor: c }}
           />
         ))}

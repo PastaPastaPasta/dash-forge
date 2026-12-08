@@ -8,7 +8,7 @@ import { PushCostText, PushStorageHint } from '@/components/ui/push-cost-text'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { AppShell } from '@/components/app-shell'
 import { SignInButton } from '@/components/sign-in-button'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { TestNetworkNote } from '@/components/test-network-note'
 import { useAuth } from '@/contexts/auth-context'
 import { BROWSER_KEY_DEFAULTS } from '@/lib/auth'
@@ -36,23 +36,17 @@ export default function GettingStartedPage(): JSX.Element {
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-2.5">
             {identity ? (
-              <Link href="/new/">
-                <Button variant="primary">
-                  <Plus className="h-4 w-4" aria-hidden /> Create a repository
-                </Button>
+              <Link href="/new/" className={buttonClass({ variant: 'primary' })}>
+                <Plus className="h-4 w-4" aria-hidden /> Create a repository
               </Link>
             ) : (
               <SignInButton />
             )}
-            <Link href="/mirror/">
-              <Button variant="outline">
-                <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
-              </Button>
+            <Link href="/mirror/" className={buttonClass({ variant: 'outline' })}>
+              <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
             </Link>
-            <Link href="/explore/">
-              <Button variant="ghost">
-                <Compass className="h-4 w-4" aria-hidden /> Explore
-              </Button>
+            <Link href="/explore/" className={buttonClass({ variant: 'ghost' })}>
+              <Compass className="h-4 w-4" aria-hidden /> Explore
             </Link>
           </div>
         </div>

@@ -24,6 +24,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as Reac
 import { AlertTriangle, ChevronDown, ChevronRight, GripVertical, Loader2, Lock, MoreHorizontal } from 'lucide-react'
 
 import { AssigneeAvatars, LabelChip } from '@/components/repo/issue-bits'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { useDismiss } from '@/components/repo/target-rail'
 import { useMinWidth } from '@/hooks/use-prefs'
 import { toast } from '@/hooks/use-toasts'
@@ -693,7 +694,7 @@ export function BoardKanban(props: BoardLayoutProps): JSX.Element {
         {announcement}
       </div>
       {!wide && layout.columns.length > 1 ? (
-        <div role="tablist" aria-label="Columns" className="-mx-1 mb-2 flex gap-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]" data-testid="column-switcher">
+        <div role="tablist" aria-label="Columns" className="-mx-1 mb-2 flex gap-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]" data-testid="column-switcher" onKeyDown={onTabListKeyDown}>
           {layout.columns.map((c, i) => {
             const meta = columnMeta(spec, c.key, state.now)
             const active = i === visibleCols[0]
@@ -703,6 +704,7 @@ export function BoardKanban(props: BoardLayoutProps): JSX.Element {
                 type="button"
                 role="tab"
                 aria-selected={active}
+                tabIndex={active ? 0 : -1}
                 data-drop-tab={i}
                 onClick={() => setPhoneCol(i)}
                 className={cn(

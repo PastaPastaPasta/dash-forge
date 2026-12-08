@@ -8,7 +8,7 @@
  * Everything saved is sealed in the vault with this browser's key (`lib/storage/store.ts`).
  */
 
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Cloud, Database, HardDrive, Link2, Pencil, Server, Trash2, Waypoints } from 'lucide-react'
 import {
   PROVIDERS,
@@ -31,6 +31,7 @@ import {
 import { errText } from '@/lib/storage/util'
 import { useStorageConfig, type StorageConfigState } from '@/hooks/use-storage-config'
 import { Button } from '@/components/ui/button'
+import { useConfirmAction } from '@/components/ui/confirm-action'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { ErrorState, LoadingBlock } from '@/components/ui/states'
 import { ProfileForm, initialDraft } from '@/components/storage/profile-form'
@@ -178,6 +179,7 @@ export function StorageWizardView({ storage, embedded = false }: { storage: Stor
  */
 function UnreadableSettings({ message, onRetry, onDiscard }: { message: string; onRetry: () => void; onDiscard: () => Promise<void> }): JSX.Element {
   const [err, setErr] = useState<string | null>(null)
+  const [confirm, confirmDialog] = useConfirmAction()
   return (
     <div className="space-y-3">
       <ErrorState title="Could not open your storage settings" message={message} onRetry={onRetry} />
@@ -187,7 +189,12 @@ function UnreadableSettings({ message, onRetry, onDiscard }: { message: string; 
           variant="danger"
           size="sm"
           onClick={async () => {
-            if (!window.confirm('Delete the storage settings this browser cannot open? Your storage profiles are lost here and must be added again. Nothing stored in your buckets is touched.')) return
+            const ok = await confirm({
+              title: 'Discard unreadable storage settings?',
+              body: 'Your storage profiles are lost here and must be added again. Nothing stored in your buckets is touched.',
+              confirmLabel: 'Discard settings',
+            })
+            if (!ok) return
             try {
               await onDiscard()
             } catch (e) {
@@ -199,6 +206,7 @@ function UnreadableSettings({ message, onRetry, onDiscard }: { message: string; 
         </Button>
       </div>
       {err ? <p role="alert" className="text-center text-dense text-danger-700 dark:text-danger-400">{err}</p> : null}
+      {confirmDialog}
     </div>
   )
 }
@@ -325,12 +333,19 @@ function AddProfile({
   )
 }
 
-function Profiles({ config, storable, save, onEdit }: { config: StorageConfig; storable: boolean; save: (c: StorageConfig) => Promise<void>; onEdit: (p: StorageProfile) => void }): JSX.Element {
+export function Profiles({ config, storable, save, onEdit }: { config: StorageConfig; storable: boolean; save: (c: StorageConfig) => Promise<void>; onEdit: (p: StorageProfile) => void }): JSX.Element {
   const [error, setError] = useState<string | null>(null)
+  const [confirm, confirmDialog] = useConfirmAction()
+  // Read the latest config/save when the async confirm resolves so a settings sync arriving
+  // while the dialog is open is never overwritten or recorded as deleted.
+  const latestRef = useRef({ config, save, storable })
+  latestRef.current = { config, save, storable }
   const remove = async (name: string): Promise<void> => {
+    const latest = latestRef.current
+    if (!latest.storable) return
     setError(null)
     try {
-      await save(withoutProfile(config, name))
+      await latest.save(withoutProfile(latest.config, name))
     } catch (e) {
       setError(`Could not remove ${name}: ${errText(e)}`)
     }
@@ -377,7 +392,13 @@ function Profiles({ config, storable, save, onEdit }: { config: StorageConfig; s
                     disabled={!storable}
                     aria-label={`Remove ${p.name}`}
                     onClick={() => {
-                      if (window.confirm(`Remove ${p.name} from this browser? Packs already stored there stay; repos that point at it will ask for another place on their next browser push.`)) void remove(p.name)
+                      void confirm({
+                        title: `Remove ${p.name} from this browser?`,
+                        body: 'Packs already stored there stay; repos that point at it will ask for another place on their next browser push.',
+                        confirmLabel: 'Remove profile',
+                      }).then((ok) => {
+                        if (ok) void remove(p.name)
+                      })
                     }}
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden /> Remove
@@ -388,6 +409,7 @@ function Profiles({ config, storable, save, onEdit }: { config: StorageConfig; s
           })}
         </ul>
       )}
+      {confirmDialog}
     </section>
   )
 }
