@@ -9,8 +9,8 @@
  * `Can't merge in the browser — merge with \`dg pr merge\`` with the paths that conflict (or that
  * only git merges: renames, a moved directory, binary or very large files) and the
  * `dg pr checkout` line. A writer on a
- * protected base branch sees `Protected branch — maintainers only`; a narrow screen, "Use a
- * desktop browser for this step". The click runs the step list (fetch → merge → build and
+ * protected base branch sees `Protected branch — maintainers only`; a narrow screen, why it
+ * merges on a desktop browser, with the PR's link and the `dg pr merge` line. The click runs the step list (fetch → merge → build and
  * verify the pack → upload → packManifest → browse index → ref update → merge event), and a
  * failure names what already exists and offers to resume.
  *
@@ -47,7 +47,7 @@ import { mergeReaders, missingFromClosure } from '@/lib/merge/verify'
 import { MEMBERS_MESSAGE_WARNING, mergeMessage, mergeSourceLabel, squashDraft, type MergeCheck, type MergeInput, type SquashAuthors } from '@/lib/merge/engine'
 import { checkMergeInWorker, runMergeInWorker } from '@/lib/merge/client'
 import { MergeStepError, mergeSteps, retryLabel, runFor, runMergeSteps, type MergeRun, type MergeStepId } from '@/lib/merge/runner'
-import { bypassValue, mergeButton, mergeGate, mergePacksNothing, mergeRefProblem, mergedTitle } from '@/lib/view/pull-actions'
+import { bypassValue, mergeButton, mergeGate, mergePacksNothing, mergeRefProblem, handoffLink, mergedTitle } from '@/lib/view/pull-actions'
 import { recordPolicyBypass } from '@/lib/repo'
 import { publishMergeIndex } from '@/lib/merge/locator'
 import { sealArtifact } from '@/lib/repo/private-writes'
@@ -742,11 +742,13 @@ export function MergePanel({
       </div>
 
       {/* Q5-B14: a phone cannot merge here, but the maintainer still learns what waits (code
-          owner approvals included), above the pointer to a desktop browser. */}
+          owner approvals included), then why and where to merge instead. */}
       {button.kind === 'mobile' && !mergedHere ? (
-        <div className="mt-3 space-y-2">
+        <div className="mt-3 space-y-2" data-testid="merge-phone-handoff">
           {unmetRules.length > 0 ? <UnmetRules rules={unmetRules} className="" /> : null}
-          <Button disabled>{button.label}</Button>
+          <p className="text-[12px] text-anvil-600 dark:text-anvil-400">{button.reason}</p>
+          {typeof window === 'undefined' ? null : <CopyRow text={handoffLink(window.location.href)} label="Copy the link to this pull request" />}
+          <CopyRow text={`dg pr merge ${repo.ownerId}/${repo.name} ${pull.number}`} label="Copy the merge command" />
         </div>
       ) : null}
 

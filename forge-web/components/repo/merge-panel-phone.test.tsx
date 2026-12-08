@@ -88,23 +88,29 @@ function render(unmetRules: readonly string[]): void {
 }
 
 describe('the merge box on a phone (Q5-B14)', () => {
-  it('lists the unmet branch rules, code owners included, above "Use a desktop browser"', () => {
+  it('lists the unmet branch rules, code owners included, above why a phone does not merge', () => {
     render(['required approvals: 0 of 1', 'code owner approval: src/a.rs (@carol)'])
     expect(host.querySelector('[data-testid="merge-button-state"]')?.getAttribute('data-state')).toBe('mobile')
     const rules = host.querySelector('[data-testid="merge-rules-unmet"]')
     expect(rules?.textContent).toContain('code owner approval: src/a.rs (@carol)')
     expect(rules?.textContent).toContain('required approvals: 0 of 1')
-    const pointer = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Use a desktop browser for this step')
-    expect(pointer?.disabled).toBe(true)
+    const handoff = host.querySelector('[data-testid="merge-phone-handoff"]')
+    expect(handoff?.textContent).toContain('on a desktop browser only')
     // The rules come first.
-    expect(rules!.compareDocumentPosition(pointer!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(rules!.compareDocumentPosition(handoff!.querySelector('p')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // A phone offers no bypass: that is the desktop merge's.
     expect(host.querySelector('[data-testid="merge-bypass"]')).toBeNull()
   })
 
-  it('shows only the pointer when the rules are met', () => {
+  it('says why and hands off: the link to this PR and the dg command, no disabled button', () => {
     render([])
     expect(host.querySelector('[data-testid="merge-rules-unmet"]')).toBeNull()
-    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Use a desktop browser for this step')).toBe(true)
+    const handoff = host.querySelector('[data-testid="merge-phone-handoff"]')!
+    expect(handoff.textContent).toContain('Merging builds the merged history in this browser')
+    expect(handoff.textContent).toContain('dg pr merge alice/demo 1')
+    expect(handoff.textContent).toContain(window.location.origin)
+    expect(handoff.querySelector('button[aria-label="Copy the link to this pull request"]')).not.toBeNull()
+    expect(handoff.querySelector('button[aria-label="Copy the merge command"]')).not.toBeNull()
+    expect([...host.querySelectorAll('button')].some((b) => b.disabled)).toBe(false)
   })
 })

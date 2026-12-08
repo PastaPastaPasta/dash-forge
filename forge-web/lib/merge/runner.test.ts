@@ -280,6 +280,9 @@ describe('merge step runner', () => {
     const run = await runMergeSteps(deps(), newRun({ baseTip: BASE, headOid: HEAD }), (e) => events.push(e))
     expect(run.eventId).toBe('E1')
     expect(events.find((e) => e.step === 'index' && e.state === 'skipped')?.detail).toMatch(/fragment upload 500/)
+    // The ref step names the branch's protection in plain words, never a document type.
+    expect(events.find((e) => e.step === 'ref' && e.state === 'done')?.detail).toBe('protected branch, moved as a maintainer')
+    expect(JSON.stringify(events)).not.toMatch(/RefUpdate/)
   })
 
   it('says nothing was written when the upload fails', async () => {

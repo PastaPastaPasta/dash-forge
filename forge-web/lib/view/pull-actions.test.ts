@@ -17,6 +17,7 @@ import {
   bypassValue,
   deleteBranchOffer,
   deleteBranchProblem,
+  handoffLink,
   mergeBaseTip,
   mergeBoxShown,
   mergeBoxSlot,
@@ -413,6 +414,17 @@ describe('H2: what the browser merge will move', () => {
     expect(mergeButton({ ...ok, baseLoaded: false })).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/Load the base repo/) })
     expect(mergeButton({ ...ok, check: 'malformed' }).kind).toBe('unavailable')
   })
+
+  it('a phone gets the reason, not a disabled button label', () => {
+    const ok = { canMerge: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: true, check: 'fast-forward' as const, checkout: '' }
+    expect(mergeButton(ok)).toEqual({ kind: 'mobile', reason: expect.stringMatching(/desktop browser only/) })
+  })
+
+  it('hands off a link another browser opens: no per-tab sealed tokens, no hash', () => {
+    expect(handoffLink('https://f.example/repo/pulls/view?owner=o&name=r&number=3&ref=~0123456789abcdef&path=~fedcba9876543210#c-1')).toBe(
+      'https://f.example/repo/pulls/view?owner=o&name=r&number=3',
+    )
+  })
 })
 
 describe('mergeBaseTip — the browser merge builds only on a base it may merge into (D-501)', () => {
@@ -471,6 +483,10 @@ describe('"Delete the branch after merging" in the merge box', () => {
   it('is offered to a writer of the source branch', () => {
     expect(deleteBranchOffer(base)).toEqual({ kind: 'offer' })
   })
+  it("is offered for a private repo's own branch (deleted through the member's session)", () => {
+    expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: true } })).toEqual({ kind: 'offer' })
+    expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: true }, canWrite: false })).toMatchObject({ kind: 'explain' })
+  })
   it("is shown disabled, with why, to a merger who can't write the contributor's fork", () => {
     expect(deleteBranchOffer({ ...base, canWrite: false })).toEqual({
       kind: 'explain',
@@ -483,6 +499,7 @@ describe('"Delete the branch after merging" in the merge box', () => {
     expect(deleteBranchOffer({ ...base, defaultBranch: null })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, refName: 'refs/heads/main', defaultBranch: 'main' })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: false } })).toEqual({ kind: 'hide' })
+    expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: true }, refName: 'refs/heads/main', defaultBranch: 'main' })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, refName: null })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, source: { visibility: 'public', sameRepo: true }, refName: 'refs/heads/main' })).toEqual({ kind: 'hide' })
   })

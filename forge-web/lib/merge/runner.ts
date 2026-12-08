@@ -474,7 +474,7 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
         { intent: `${deps.intent}:ref` },
       ),
     )
-    mark('ref', { refDocumentId: w.documentId }, 'done', w.documentType)
+    mark('ref', { refDocumentId: w.documentId }, 'done', w.documentType === 'protectedRefUpdate' ? 'protected branch, moved as a maintainer' : undefined)
   }
 
   if (!run.done.includes('event')) {

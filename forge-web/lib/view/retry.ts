@@ -24,11 +24,20 @@ export async function retryWhileMissing<T>(
  * branch a merge moved): re-read until `done` holds, `attempts` more times at most, then take
  * what the last read said.
  */
-export async function retryUntil<T>(read: () => Promise<T>, done: (value: T) => boolean, attempts: number, delayMs = 1500): Promise<T> {
+export async function retryUntil<T>(
+  read: () => Promise<T>,
+  done: (value: T) => boolean,
+  attempts: number,
+  delayMs = 1500,
+  /** Stops the re-reads once aborted (unmounted, or a newer read took over). */
+  signal?: { readonly aborted: boolean },
+): Promise<T> {
+  const stopped = (): boolean => signal?.aborted === true
   for (let i = 0; ; i++) {
     const value = await read()
-    if (done(value) || i >= attempts) return value
+    if (done(value) || i >= attempts || stopped()) return value
     await new Promise((r) => setTimeout(r, delayMs))
+    if (stopped()) return value
   }
 }
 

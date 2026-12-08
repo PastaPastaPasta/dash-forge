@@ -25,7 +25,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync, type AsyncState } from '@/hooks/use-async'
 import { invalidateBrowseContext, loadBrowseContextCached, loadRepoHome, type RepoHome, type RepoHomeRefs } from '@/lib/view'
-import { awaitingOwnRefMoves, forgetOwnRefMoves, showsOwnRefMoves } from '@/lib/view/own-ref-moves'
+import { awaitingOwnRefMoves, forgetOwnRefMoves, OWN_MOVE_ATTEMPTS, showsOwnRefMoves } from '@/lib/view/own-ref-moves'
 import { retryUntil, retryWhileMissing } from '@/lib/view/retry'
 import { homeStage, startHomeStages, subscribeHomeStage } from '@/lib/view/home-progress'
 import type { HomeStage } from '@/lib/view/home-progress'
@@ -111,9 +111,6 @@ onRepoContentWritten((repo) => {
   }
 })
 
-/** Read attempts (1.5 s apart) a home read gets to show a ref this tab just moved (L-09). */
-const OWN_MOVE_ATTEMPTS = 8
-
 /**
  * What a home load starts the moment the repo's document is read, alongside the refs, so none of
  * it waits for the home:
@@ -143,7 +140,9 @@ function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress
   // Zero extra reads unless this tab is waiting for its own ref move to show. A home of the
   // default branch alone judges only that branch's moves, and leaves the others to a full home.
   const scope = (home: RepoHome): ReadonlySet<string> | undefined => (home.refsPartial ? new Set(home.branches.map((b) => b.refName)) : undefined)
-  const shows = (home: RepoHome | null): boolean => home === null || showsOwnRefMoves(home.repo, [...home.branches, ...home.tags], scope(home))
+  // A private repo's plain home names no refs: its member's view waits for the move (`usePrivateHome`).
+  const shows = (home: RepoHome | null): boolean =>
+    home === null || home.repo.visibility === 'private' || showsOwnRefMoves(home.repo, [...home.branches, ...home.tags], scope(home))
   const attempts = awaitingOwnRefMoves() ? OWN_MOVE_ATTEMPTS : 0
   const read = retryUntil(load, shows, attempts).then((home) => {
     // One full run of re-reads is all a move gets: the next load takes the refs as they are. A

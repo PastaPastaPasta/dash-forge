@@ -25,6 +25,17 @@ export async function readBranchState(sdk: EvoSDK, repo: RepoRef, refName: strin
 }
 
 /**
+ * A private repo's branch, read from the chain now through the member's session (its refs are
+ * keyed by the decrypted name): null when no update was ever recorded for it. Without a session
+ * nothing can be read, which is an error rather than "no branch".
+ */
+export async function readPrivateBranchState(sdk: EvoSDK, repo: RepoRef, refName: string): Promise<RefState | null> {
+  if (repo.session === undefined) throw new Error("a private repo's branches are sealed: read it as a member first")
+  if (!isPlainBranchRef(refName)) return null
+  return (await readRefNow(sdk, repo, refName)).state
+}
+
+/**
  * The branch's ref updates (both types), for who pushed what (QW3-048); empty when they cannot be
  * read from here, as {@link readBranchState}. Only updates naming this very ref are kept.
  */
