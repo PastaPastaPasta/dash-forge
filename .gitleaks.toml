@@ -69,8 +69,9 @@ regexes = [
     '''cN9spWsvaxA8taS7DFMxnk1yJD2gaF2PX1npuTpy3vuZFJdwavaw''',
     # A testnet WIF from the Bitcoin documentation, used as an example in redaction tests.
     '''cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy''',
-    # A mainnet WIF from Dash Core's src/test/data/key_io_valid.json (public test vectors).
+    # Mainnet WIFs from Dash Core's src/test/data/key_io_valid.json (public test vectors).
     '''XK9kG3y8JeDgSNrXdomWiCiBMs7D2eNJSrux1rx7GuGLWpMxEH3w''',
+    '''7sUh9RiHaovsNoNToDz3gfSzbETZBodKCY8ZkLtxbDdcEueuNdd''',
 ]
 
 [[allowlists]]
