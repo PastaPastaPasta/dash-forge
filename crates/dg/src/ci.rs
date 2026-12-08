@@ -1860,6 +1860,7 @@ async fn log(ctx: &Ctx, repo: &str, sha: &str, name: &str, output: Option<&Path>
             || println!("✓ {} bytes written to {}", bytes.len(), p.display()),
         );
     } else if ctx.json {
+        // `bytes` is the raw payload length before lossy UTF-8 conversion into `log`.
         ctx.emit(
             json!({
                 "name": name,

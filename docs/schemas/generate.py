@@ -1036,9 +1036,15 @@ cmd('ci status', 'The newest check run per name on a commit. A member reads a me
     'the blind `headOid` it is reported on.', {
     'headOid': S, 'checks': A(OBJ), 'url': nl(S),
 }, ['headOid', 'checks'])
-cmd('ci log', 'A check run\'s log written to a file (`-o`; without it the log is printed as it is).', {
-    'name': S, 'bytes': I, 'output': S,
-}, ['name', 'bytes', 'output'])
+cmd('ci log', 'A check run\'s log: written to a file (`-o`, with `output`) or returned inline (`log`).', {
+    'name': S,
+    'bytes': D('Raw byte length of the downloaded log payload before UTF-8 conversion.', I),
+    'output': D('Path written when `-o` is given.', S),
+    'log': D('UTF-8 log text (invalid UTF-8 bytes replaced) when `-o` is omitted.', S),
+}, ['name', 'bytes'], one_of=[
+    ({'output': S}, ['output']),
+    ({'log': S}, ['log']),
+])
 cmd('ci refs', 'The repository\'s live refs, their commits and who can see each. A member\'s identity reads the '
     'members-only ones too (`membersView`), by their real names and commits; a member whose key cannot read them here '
     'gets an error, never a list without them. Anyone else with an identity (a runner bot) reads the members-only '

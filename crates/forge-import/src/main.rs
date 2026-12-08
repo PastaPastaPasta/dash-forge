@@ -1,5 +1,5 @@
 //! `forge-import`: mirror a GitHub repository or a GitLab project into Dash Forge (once, or
-//! incrementally from CI).
+//! incrementally from CI), or run the gist author-claim check.
 
 use std::io::IsTerminal as _;
 use std::path::PathBuf;

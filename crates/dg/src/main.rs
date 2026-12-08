@@ -2056,7 +2056,7 @@ pub enum PrSortArg {
 pub struct PrListArgs {
     /// The repository (`owner/name`).
     pub repo: String,
-    /// Max results per page (0 = 100).
+    /// Max results per page (1-100; 0 = 100).
     #[arg(long, default_value_t = 0)]
     pub limit: u32,
     /// State filter (`closed` includes merged ones, as on GitHub).
