@@ -26,7 +26,7 @@ export function PinBackNote({ storage }: { storage: StorageConfigState }): JSX.E
   useEffect(() => {
     if (ready) ref.current?.scrollIntoView?.({ block: 'nearest' })
   }, [ready])
-  if (next === null || storage.loading || storage.needsUnlock) return null
+  if (next === null || (storage.loading && storage.config === null) || storage.needsUnlock) return null
   if (!ready) {
     const name = pinRepoName(next)
     return (

@@ -135,15 +135,20 @@ describe('usePrivatePinnable', () => {
   let subject = priv(false)
   function Pinnable() { seen = usePrivatePinnable(subject); return null }
   const run = async (data: unknown, s = priv(false)) => { state.status = data; subject = s; await act(async () => root.render(<Pinnable />)) }
+  const list = (current: number, previous = 0) => ({ current: Array(current).fill({}), previous: Array(previous).fill({}) })
+  const packs = (external: number) => ({ releases: 0, gitPacks: { platform: 10, external } })
   it('hides Pin when every git pack is on Platform and there is no release', async () => {
-    await run({ releases: 0, gitPacks: { platform: 10, external: 0 } }); expect(seen).toBe(false)
-    await run({ releases: 0, gitPacks: { platform: 0, external: 0 } }); expect(seen).toBe(false)
+    await run([packs(0), list(0)]); expect(seen).toBe(false)
+    await run([{ releases: 0, gitPacks: { platform: 0, external: 0 } }, list(0)]); expect(seen).toBe(false)
   })
-  it('offers Pin for packs outside Platform, any release, or a total it could not read', async () => {
-    await run({ releases: 0, gitPacks: { platform: 10, external: 5 } }); expect(seen).toBe(true)
-    await run({ releases: 1, gitPacks: { platform: 10, external: 0 } }); expect(seen).toBe(true)
-    await run({ releases: null, gitPacks: { platform: 10, external: 0 } }); expect(seen).toBe(true)
-    await run({ releases: 0, gitPacks: null }); expect(seen).toBe(true)
+  it('offers Pin for packs outside Platform, any release revision (drafts and superseded too), or a size it could not read', async () => {
+    await run([packs(5), list(0)]); expect(seen).toBe(true)
+    await run([packs(0), list(1)]); expect(seen).toBe(true)
+    await run([packs(0), list(0, 1)]); expect(seen).toBe(true)
+    await run([{ releases: 0, gitPacks: null }, list(0)]); expect(seen).toBe(true)
+  })
+  it('offers Pin when the release list cannot be read', async () => {
+    state.asyncError = 'DAPI timeout'; await run(null); expect(seen).toBe(true)
   })
   it('is unknown while reading, and offers Pin without an open session', async () => {
     await run(null); expect(seen).toBeNull()

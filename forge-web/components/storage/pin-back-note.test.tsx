@@ -43,6 +43,13 @@ describe('PinBackNote', () => {
     expect(host.textContent).toBe('')
   })
 
+  it('keeps the note while a save reloads the settings', async () => {
+    history.replaceState(null, '', `/settings/storage/?next=${encodeURIComponent('/repo/?owner=o&name=tools#pin')}`)
+    act(() => root.unmount()); root = createRoot(host)
+    await act(async () => root.render(<PinBackNote storage={{ config: { profiles: [PUBLIC] }, loading: true } as unknown as StorageConfigState} />))
+    expect(host.querySelector('a')?.textContent).toBe('Back to pinning')
+  })
+
   it('stays hidden for other arrivals', async () => {
     await render(`/settings/storage/?next=${encodeURIComponent('/org/?id=Org1')}#sync`, [PUBLIC])
     expect(host.textContent).toBe('')

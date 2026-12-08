@@ -179,8 +179,9 @@ function PrivatePinDialog({ repo, onClose }: { repo: RepoRef; onClose: () => voi
   </>}>
     <div className="space-y-3 text-dense">
       {nothing && p ? <p data-testid="pin-state">{privateSkipped(p) === 0 ? 'This repository has no files to pin yet.' : p.notOnIpfs === privateSkipped(p) ? 'None of this repository’s files are on IPFS, so there is nothing to pin to your node.' : 'There is nothing your node can pin: see Details for why each file was skipped.'}</p>
+        : !p ? <p>{pin.plan.error ?? 'Reading the repository’s files…'}</p>
         : <>
-      {p ? <p>{plural(p.targets.length, 'file')} · {formatBytes(pinPlanBytes(p))} · cost 0 DASH (uses your disk){privateSkipped(p) > 0 ? ` · ${privateSkipped(p)} skipped (see Details)` : ''}</p> : <p>{pin.plan.error ?? 'Reading the repository’s files…'}</p>}
+      <p>{plural(p.targets.length, 'file')} · {formatBytes(pinPlanBytes(p))} · cost 0 DASH (uses your disk){privateSkipped(p) > 0 ? ` · ${privateSkipped(p)} skipped (see Details)` : ''}</p>
       <label className="flex items-start gap-2"><input type="checkbox" checked={consent} disabled={pin.running} onChange={(e) => setConsent(e.target.checked)} />My IP address will be listed on IPFS as holding this private repo&apos;s encrypted files.</label>
       {pin.storage.needsUnlock ? <UnlockMore title="Unlock this tab to use your IPFS node" /> : pin.storage.error ? <p role="alert">{pin.storage.error}</p> : pin.storage.loading ? <p>Opening your storage profiles…</p> : pin.profiles.length === 0 ? <>
         {setup ? <CopyBlock text={setup} label="Copy the node setup command" /> : <p>Open Forge from its own address to connect a node.</p>}

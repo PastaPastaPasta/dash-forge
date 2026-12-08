@@ -22,7 +22,7 @@ import { repoKey, type RepoRef } from '../repo/contract'
 import { readGitPackBytes, type GitPackBytes } from '../repo/packs'
 import { onPrivateSessionEnded } from '../repo/private-session'
 import { onRepoContentWritten } from '../repo/push'
-import { readReleaseCount, readReleases, releaseCountOf } from '../repo/releases'
+import { readReleaseCount, readReleases, releaseCountOf, type ReleaseList } from '../repo/releases'
 import { invalidateSessionCache, sessionCached } from './session-cache'
 import { skippedGitPacks } from './browse-source'
 import { skippedPacksText } from './storage-status'
@@ -327,14 +327,18 @@ export async function readAboutTotals(sdk: EvoSDK, repo: RepoRef, network: Netwo
   return { releases, gitPacks }
 }
 
+/** A member's decrypted release list of a private repo, kept for the session as the releases list's own entry. */
+export function readPrivateReleaseList(sdk: EvoSDK, repo: RepoRef, network: Network): Promise<ReleaseList> {
+  return sessionCached(`releases:${network}:${repoKey(repo)}`, TOTALS_TTL_MS, () => readReleases(sdk, repo))
+}
+
 /** {@link readAboutTotals}'s release count: `null` when it cannot be read. */
 async function readReleaseTotal(sdk: EvoSDK, repo: RepoRef, network: Network): Promise<number | null> {
-  const listKey = `releases:${network}:${repoKey(repo)}`
   if (repo.visibility !== 'private') {
-    return sessionCached(`${listKey}:count`, TOTALS_TTL_MS, () => readReleaseCount(sdk, repo)).catch(() => null)
+    return sessionCached(`releases:${network}:${repoKey(repo)}:count`, TOTALS_TTL_MS, () => readReleaseCount(sdk, repo)).catch(() => null)
   }
   if (repo.session === undefined) return null
-  return sessionCached(listKey, TOTALS_TTL_MS, () => readReleases(sdk, repo)).then(releaseCountOf, () => null)
+  return readPrivateReleaseList(sdk, repo, network).then(releaseCountOf, () => null)
 }
 
 // This tab stored a pack or moved a ref in the repo: its size is read again.

@@ -7,12 +7,12 @@ import type { RepoRef } from '@/lib/repo/contract'
 const pack = (n: number, size = 1048576) => ({ packHash: String(n).repeat(64).slice(0, 64), sizeBytes: size, source: {} })
 const state = vi.hoisted(() => ({
   identity: 'me' as string | null, start: vi.fn(), cancel: vi.fn(), requiresConsent: false, profile: true, unavailable: 0, invalid: 0,
-  pub: {} as Record<string, unknown>, check: vi.fn(), pinnable: true as boolean | null, targets: [{ size: 1048576 }] as unknown[], notOnIpfs: 0,
+  pub: {} as Record<string, unknown>, check: vi.fn(), pinnable: true as boolean | null, targets: [{ size: 1048576 }] as unknown[], notOnIpfs: 0, planReady: true,
 }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: state.identity }) }))
 vi.mock('@/hooks/use-repo-pin', () => ({ useRepoPin: () => ({
   storage: { needsUnlock: false, loading: false, error: null },
-  plan: { data: { targets: state.targets, needsConsent: state.requiresConsent, notOnIpfs: state.notOnIpfs, membersOnlySkipped: 0, unreadableSkipped: state.unavailable, invalidCidsSkipped: state.invalid }, error: null },
+  plan: { data: !state.planReady ? null : { targets: state.targets, needsConsent: state.requiresConsent, notOnIpfs: state.notOnIpfs, membersOnlySkipped: 0, unreadableSkipped: state.unavailable, invalidCidsSkipped: state.invalid }, error: null },
   profiles: state.profile ? [{ name: 'kubo' }] : [], profile: state.profile ? { name: 'kubo' } : null, rows: [], summary: null, error: null, running: false,
   start: state.start, cancel: state.cancel, setChosen: vi.fn(),
 }) }))
@@ -36,7 +36,7 @@ function publicPin(over: Record<string, unknown> = {}, status: unknown = { packs
 }
 let host: HTMLDivElement; let root: Root
 beforeEach(() => {
-  state.pinnable = true; state.targets = [{ size: 1048576 }]; state.notOnIpfs = 0; state.identity = 'me'; state.requiresConsent = false; state.profile = true; state.unavailable = 0; state.invalid = 0; state.start.mockReset(); state.cancel.mockReset()
+  state.pinnable = true; state.planReady = true; state.targets = [{ size: 1048576 }]; state.notOnIpfs = 0; state.identity = 'me'; state.requiresConsent = false; state.profile = true; state.unavailable = 0; state.invalid = 0; state.start.mockReset(); state.cancel.mockReset()
   publicPin()
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
@@ -208,6 +208,13 @@ describe('Pin on a private repo (IPFS only, members)', () => {
     expect(buttons('Pin')).toHaveLength(1)
     expect(buttons('Done')).toHaveLength(1)
     await act(async () => buttons('Done')[0]!.click()); expect(state.cancel).toHaveBeenCalledOnce()
+  })
+
+  it('shows only the reading line until the plan arrives', async () => {
+    state.planReady = false; state.profile = false; await render(priv, true); await openPrivate()
+    expect(host.textContent).toContain('Reading the repository’s files…')
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull()
+    expect(host.textContent).not.toContain('dg ipfs up')
   })
 
   it('requires explicit consent before pinning', async () => {
