@@ -908,8 +908,42 @@ async fn check_network(ctx: &Ctx) -> Vec<Check> {
             "run it again in a minute (a different node is asked)",
         ),
     });
+    out.push(quorum_check_row(client.cross_check_quorums().await));
     out.extend(check_forge_v2(&client, &ctx.target).await);
     out
+}
+
+/// The `quorums` row: compare quorum keys from the configured quorum service against an
+/// independent DAPI `getCurrentQuorumsInfo` response.
+fn quorum_check_row(result: forge_core::platform::QuorumCrossCheck) -> Check {
+    use forge_core::platform::QuorumCrossCheck;
+    match result {
+        QuorumCrossCheck::Agreed { primary, overlap } => Check::ok(
+            "quorums",
+            format!(
+                "{primary} agrees with DAPI on {}",
+                crate::fmt::plural_with(overlap, "active quorum", "active quorums")
+            ),
+        ),
+        QuorumCrossCheck::Single { primary, reason } => Check::warn(
+            "quorums",
+            format!("only {primary} answered ({reason})"),
+            "run `dg doctor` again; proofs currently rely on a single quorum source until DAPI agrees",
+        ),
+        QuorumCrossCheck::Unavailable { reason } => Check::warn(
+            "quorums",
+            format!("could not compare quorum keys: {reason}"),
+            "run `dg doctor` again in a minute",
+        ),
+        QuorumCrossCheck::Mismatch { primary, quorums } => Check::fail(
+            "quorums",
+            format!(
+                "{primary} disagrees with DAPI on quorum key(s): {}",
+                quorums.join(", ")
+            ),
+            "stop and check `--quorum-url` / network settings: the quorum service and DAPI disagree on threshold keys",
+        ),
+    }
 }
 
 /// The contracts section: one `forge-v2` row (QW-083 printed it under network and again
@@ -2233,5 +2267,35 @@ mod tests {
             scope: Some("global".into()),
         };
         assert!(network_fix_command(&moutai, &env, true).starts_with("unset DASH_FORGE_NETWORK"));
+    }
+
+    #[test]
+    fn quorum_check_row_maps_outcomes_to_statuses() {
+        use forge_core::platform::QuorumCrossCheck;
+
+        let ok = quorum_check_row(QuorumCrossCheck::Agreed {
+            primary: "quorums.mainnet.networks.dash.org".into(),
+            overlap: 4,
+        });
+        assert_eq!(ok.status, Status::Ok);
+        assert!(ok.detail.contains("4 active quorums"));
+
+        let single = quorum_check_row(QuorumCrossCheck::Single {
+            primary: "quorums.mainnet.networks.dash.org".into(),
+            reason: "node runs protocol 13".into(),
+        });
+        assert_eq!(single.status, Status::Warn);
+
+        let unavail = quorum_check_row(QuorumCrossCheck::Unavailable {
+            reason: "rotation in progress".into(),
+        });
+        assert_eq!(unavail.status, Status::Warn);
+
+        let bad = quorum_check_row(QuorumCrossCheck::Mismatch {
+            primary: "quorums.example".into(),
+            quorums: vec!["aabb".into()],
+        });
+        assert_eq!(bad.status, Status::Fail);
+        assert!(bad.detail.contains("aabb"));
     }
 }
