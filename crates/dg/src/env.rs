@@ -1245,24 +1245,91 @@ fn edit_header(repo: &Repo, env: &str, audience: &Audience) -> String {
     )
 }
 
+/// Parse `$VISUAL` / `$EDITOR` into `(program, args)` without invoking a shell (`sh -c`).
+/// Supports single- and double-quoted tokens (for paths containing spaces) and, on Unix,
+/// backslash escapes outside single quotes.
+fn parse_editor_command(raw: &str) -> Result<(String, Vec<String>)> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else if q == '"' && c == '\\' {
+                if let Some(next @ ('"' | '\\')) = chars.peek().copied() {
+                    current.push(next);
+                    chars.next();
+                } else {
+                    current.push('\\');
+                }
+            } else {
+                current.push(c);
+            }
+        } else {
+            match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    in_token = true;
+                }
+                '\\' if !cfg!(windows) => {
+                    in_token = true;
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    } else {
+                        anyhow::bail!("trailing backslash in editor command");
+                    }
+                }
+                c if c.is_whitespace() => {
+                    if in_token {
+                        parts.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                _ => {
+                    current.push(c);
+                    in_token = true;
+                }
+            }
+        }
+    }
+    if let Some(q) = quote {
+        anyhow::bail!("unclosed {q} quote in editor command");
+    }
+    if in_token {
+        parts.push(current);
+    }
+    let mut iter = parts.into_iter();
+    let Some(program) = iter.next().filter(|p| !p.is_empty()) else {
+        anyhow::bail!("editor command is empty");
+    };
+    Ok((program, iter.collect()))
+}
+
 /// Open `text` in the user's editor in a private temporary file and return what they saved
 /// (`signals` installed by the caller while the editor runs).
 /// The file is overwritten with zeros and removed afterwards, also after a hangup or
 /// termination; the editor's own swap or backup copies elsewhere are beyond `dg`'s reach.
 fn run_editor(text: &str, signals: &mut EditorSignals) -> Result<Zeroizing<String>> {
-    let editor = std::env::var("VISUAL")
-        .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| "vi".into());
+    let editor = ["VISUAL", "EDITOR"]
+        .into_iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
+        .unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "vi" }.into());
+    let (program, args) = parse_editor_command(&editor).map_err(|e| {
+        UserError::new(codes::USAGE, "could not parse VISUAL/EDITOR")
+            .cause(e.to_string())
+            .note("nothing was written")
+    })?;
     let dir = tempfile::Builder::new()
         .prefix("dg-env-")
         .tempdir()
         .context("creating a private temporary directory")?;
     let path = dir.path().join("environment.env");
     write_private(&path, text.as_bytes(), false)?;
-    let status = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("{editor} \"$1\""))
-        .arg("sh")
+    let status = std::process::Command::new(&program)
+        .args(&args)
         .arg(&path)
         .status()
         .with_context(|| format!("starting the editor ({editor})"));
@@ -1559,9 +1626,10 @@ fn child_vars(vars: &BTreeMap<String, Var>) -> Vec<(String, Zeroizing<String>)> 
         .collect()
 }
 
-/// Variables that decide which program runs or what it loads: an environment may set them only
-/// with `--allow-env-override` (case-insensitively on Windows).
-const STARTUP_VARS: [&str; 21] = [
+/// Variables that decide which program runs, what it loads, or how TLS/proxies/shells
+/// behave: an environment may set them only with `--allow-env-override` (case-insensitively on
+/// Windows, and for lowercase HTTP proxy aliases on Unix).
+const STARTUP_VARS: [&str; 40] = [
     "PATH",
     "HOME",
     "XDG_CONFIG_HOME",
@@ -1570,10 +1638,14 @@ const STARTUP_VARS: [&str; 21] = [
     "ZDOTDIR",
     "SHELLOPTS",
     "PS4",
+    "IFS",
+    "PROMPT_COMMAND",
     "NODE_OPTIONS",
     "NODE_PATH",
+    "NODE_EXTRA_CA_CERTS",
     "PYTHONPATH",
     "PYTHONHOME",
+    "PYTHONSTARTUP",
     "PERL5OPT",
     "PERL5LIB",
     "RUBYOPT",
@@ -1583,10 +1655,25 @@ const STARTUP_VARS: [&str; 21] = [
     "JDK_JAVA_OPTIONS",
     "RUSTC_WRAPPER",
     "SHELL",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSH_ASKPASS",
+    "EDITOR",
+    "VISUAL",
+    "COMSPEC",
+    "PATHEXT",
 ];
 
-/// Prefixes treated as [`STARTUP_VARS`]: dynamic linker, git and npm configuration.
-const STARTUP_PREFIXES: [&str; 4] = ["LD_", "DYLD_", "GIT_", "npm_config_"];
+/// Prefixes treated as [`STARTUP_VARS`]: dynamic linker, git, Dash Forge, and npm configuration.
+const STARTUP_PREFIXES: [&str; 5] = ["LD_", "DYLD_", "GIT_", "DASH_FORGE_", "npm_config_"];
 
 /// A variable name as the OS compares it: case-insensitively on Windows.
 fn fold_case(name: &str) -> String {
@@ -3911,14 +3998,75 @@ mod tests {
         );
         for n in [
             "GIT_SSH_COMMAND",
+            "GIT_CONFIG_PARAMETERS",
+            "DASH_FORGE_KEY",
+            "DASH_FORGE_NETWORK",
             "LD_AUDIT",
             "npm_config_registry",
             "PYTHONPATH",
+            "PYTHONSTARTUP",
             "HOME",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "NODE_EXTRA_CA_CERTS",
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "SSH_ASKPASS",
+            "EDITOR",
+            "VISUAL",
+            "IFS",
+            "PROMPT_COMMAND",
+            "COMSPEC",
+            "PATHEXT",
         ] {
             assert!(is_startup_var(n), "{n}");
         }
         assert!(!is_startup_var("DATABASE_URL"));
+    }
+
+    #[test]
+    fn parse_editor_command_handles_args_quotes_and_blocks_shell_syntax() {
+        assert_eq!(parse_editor_command("vi").unwrap(), ("vi".into(), vec![]));
+        assert_eq!(
+            parse_editor_command("code --wait -n").unwrap(),
+            ("code".into(), vec!["--wait".into(), "-n".into()])
+        );
+        assert_eq!(
+            parse_editor_command(r#""/Applications/Visual Studio Code.app/code" --wait"#).unwrap(),
+            (
+                "/Applications/Visual Studio Code.app/code".into(),
+                vec!["--wait".into()]
+            )
+        );
+        assert_eq!(
+            parse_editor_command("emacsclient -t -a ''").unwrap(),
+            (
+                "emacsclient".into(),
+                vec!["-t".into(), "-a".into(), String::new()]
+            )
+        );
+        assert_eq!(
+            parse_editor_command(r#""C:\Program Files\Editor\edit.exe" -w"#).unwrap(),
+            (
+                r"C:\Program Files\Editor\edit.exe".into(),
+                vec!["-w".into()]
+            )
+        );
+        // Shell metacharacters are treated as plain literal tokens, never interpreted by a shell.
+        let (prog, args) = parse_editor_command("vi; id").unwrap();
+        assert_eq!(prog, "vi;");
+        assert_eq!(args, vec!["id"]);
+
+        assert!(parse_editor_command("").is_err());
+        assert!(parse_editor_command("   ").is_err());
+        assert!(parse_editor_command("vi 'unclosed").is_err());
+        assert!(parse_editor_command("vi \"unclosed").is_err());
     }
 
     #[test]

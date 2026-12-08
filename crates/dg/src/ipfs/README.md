@@ -36,11 +36,10 @@ keychain, and no paid Platform operations. It requires ports 5101 and 8180 to be
 available. It initializes a real node, checks `ipfs config show`, starts `serve`,
 checks owner status, then stops and purges only its temporary node.
 
-Offline installation can use `DASH_FORGE_KUBO_ARCHIVE=/path/to/archive`; its SHA-512
-is still verified. `DASH_FORGE_KUBO_BIN` skips installation but still requires the
-pinned version. Synthetic test archives can bypass the hash only with a local
-archive plus `DASH_FORGE_KUBO_SKIP_SHA=1` and `DASH_FORGE_KUBO_TEST_HOOKS=1` (or a
-unit-test build). These are test hooks, never normal installation settings.
+`DASH_FORGE_KUBO_BIN` skips installation but still requires the pinned version.
+`DASH_FORGE_KUBO_ARCHIVE`, `DASH_FORGE_KUBO_SKIP_SHA=1`, and
+`DASH_FORGE_KUBO_TEST_HOOKS=1` are compiled only in test builds (`cfg(test)`) or with
+`--features test-hooks`, never in release binaries.
 
 The supervisor calls `ipfs_pin::follow_tick(ctx)` after waiting up to two minutes
 for the admin API to answer, then every 30 minutes. Refresh failures are logged
