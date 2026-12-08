@@ -27,6 +27,7 @@ import { useWriteGuard } from '@/hooks/use-write-guard'
 import type { StorageConfigState } from '@/hooks/use-storage-config'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
+import { PRIVATE_REPOS_SETTINGS } from '@/lib/settings-links'
 import { dgNetworkFlags } from '@/lib/view/repo-commands'
 import { MIRROR_NAMED_PAGES, reposNamed } from '@/lib/view/discovery'
 import { matchUpstream } from '@/lib/view/upstream-alias'
@@ -54,6 +55,7 @@ import {
   defaultCostCap,
   dfk1,
   latestCommit,
+  LATEST_RELEASE,
   LFS_NOTE,
   licenseNotice,
   mirrorRepoInput,
@@ -68,6 +70,7 @@ import {
   workflowRunsUrl,
   workflowSecrets,
   workflowYaml,
+  type GithubName,
   type GithubRepo,
   type LicenseNotice,
   type MirrorStorage,
@@ -200,17 +203,19 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
                 <Input id="mirror-github" value={text} onChange={(e) => setText(e.target.value)} placeholder="owner/name, or paste its URL" className="font-mono" spellCheck={false} autoCapitalize="off" autoComplete="off" autoFocus />
               </Field>
             </div>
-            <Button type="submit" variant={found ? 'outline' : 'primary'} loading={checking} disabled={text.trim() === ''}>
+            <Button type="submit" variant={found || hidden !== null ? 'outline' : 'primary'} loading={checking} disabled={text.trim() === ''}>
               Check on GitHub
             </Button>
           </form>
           <Hint>Checked directly from your browser. Choose Private repository above if it is private.</Hint>
           {error && hidden === null ? <Hint tone="danger">{error}</Hint> : null}
-          {hidden === 'not-found' ? <Hint tone="danger">GitHub doesn&apos;t show this repo publicly. Check its owner and name.</Hint> : null}
           {hidden !== null ? (
             <div className="space-y-2 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="mirror-github-hidden">
-              <Hint>GitHub hides private repositories from anonymous browser checks. If this is your private repository, continue in private mode — it will only mirror into a private Forge repo.</Hint>
-              <Button type="button" variant="outline" size="sm" onClick={switchToPrivate} data-testid="mirror-github-as-private">
+              <p className="text-dense">
+                {hidden === 'not-found' ? 'Not found as a public repo. If it is private, continue as private; if not, check its owner and name.' : 'This repo is private on GitHub.'}
+              </p>
+              <Hint>A private source mirrors only into a private Forge repo.</Hint>
+              <Button type="button" variant="primary" onClick={switchToPrivate} data-testid="mirror-github-as-private">
                 Continue as a private repository
               </Button>
             </div>
@@ -239,7 +244,7 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
                 <input type="checkbox" className="mt-0.5 h-4 w-4 accent-forge-700" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
                 <span>{RIGHTS_ACKNOWLEDGEMENT}</span>
               </label> : null}
-              <Button variant="primary" disabled={way === 'action' && !acknowledged} onClick={() => onDone(found)}>
+              <Button variant="primary" disabled={way === 'action' && !acknowledged} onClick={() => onDone(found)} className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left [overflow-wrap:anywhere]">
                 {way === 'cli' ? 'Continue' : `Mirror ${found.owner}/${found.name}`}
               </Button>
             </div>
@@ -258,10 +263,9 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
           <Hint>Nothing is sent to GitHub from this browser. A private source mirrors only into a private Forge repository encrypted to its members.</Hint>
           {privateParseError ? <Hint tone="danger">{privateParseError}</Hint> : null}
           {parsedPrivate ? (
-            <div className="space-y-3 rounded-md border border-verify/30 bg-verify/5 p-3">
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-dense">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-verify-700 dark:text-verify-400" aria-hidden />
-                <span className="font-mono font-medium text-anvil-900 dark:text-anvil-50">github.com/{parsedPrivate.owner}/{parsedPrivate.name}</span>
+            <div className="space-y-3 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="mirror-github-private-summary">
+              <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-dense">
+                <span className="font-mono font-medium [overflow-wrap:anywhere] text-anvil-900 dark:text-anvil-50">github.com/{parsedPrivate.owner}/{parsedPrivate.name}</span>
                 <span className="text-anvil-500 dark:text-anvil-400">private · default branch <span className="font-mono">{privateBranch.trim() || 'main'}</span></span>
               </p>
               {way === 'action' ? <label className="flex items-start gap-2 text-dense" data-testid="mirror-rights">
@@ -272,6 +276,7 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
                 variant="primary"
                 disabled={way === 'action' && !acknowledged}
                 onClick={() => onDone(privateGithubRepo(parsedPrivate!, privateBranch))}
+                className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left [overflow-wrap:anywhere]"
               >
                 {way === 'cli' ? 'Continue' : `Mirror ${parsedPrivate.owner}/${parsedPrivate.name} (private)`}
               </Button>
@@ -723,7 +728,7 @@ export function KeyStep({
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <Field label="Budget (DASH)" htmlFor="runner-budget" hint={<>The most the key can ever spend{credits !== null ? <FiatNote dash={creditsToDash(Number(credits))} kind="bound" /> : null}.</>}>
+              <Field label="Budget (DASH)" htmlFor="runner-budget" hint={<>The most the key can ever spend{credits !== null ? <FiatNote dash={creditsToDash(Number(credits))} kind="bound" /> : null}.{github.private === true ? ' Sized for a small repo, since a private repo\'s size can\'t be read from here.' : ''}</>}>
                 <Input id="runner-budget" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} className="font-mono" autoComplete="off" aria-invalid={budgetError !== null} />
               </Field>
               {budgetError ? <Hint tone="danger">{budgetError}</Hint> : null}
@@ -825,7 +830,7 @@ export function WorkflowStep({
         return null
     }
   }
-  const exportRepoKeyCmd = `dg repo keys export ${identity}/${repoName} --reveal-secrets -o repo.dfrk1 ${dgNetworkFlags(ACTIVE_NETWORK)}`
+  const noReleases = privateRepo && storage.kind === 'platform'
 
   return (
     <>
@@ -853,16 +858,14 @@ export function WorkflowStep({
                       <UnlockMore title="Unlock this tab to reveal this repository's encryption key" testId="mirror-repokey-unlock" />
                     ) : null}
                     {repoKeyResult?.status === 'none' ? (
-                      <div className="space-y-1">
-                        <Hint>This browser does not hold your encryption key. Export this repository&apos;s key with dg:</Hint>
-                        <CopyRow text={exportRepoKeyCmd} label="Copy the dg repo keys export command" />
-                      </div>
+                      <Hint>
+                        This browser does not hold your encryption key. Add it in{' '}
+                        <Link href={PRIVATE_REPOS_SETTINGS} className="font-medium text-forge-700 underline dark:text-forge-400">Settings → Members-only and private content</Link>, then come back: the value shows here.
+                      </Hint>
                     ) : null}
-                    {repoKeyResult?.status === 'error' ? (
-                      <div className="space-y-1">
-                        <Hint tone="danger">{repoKeyResult.reason}</Hint>
-                        <CopyRow text={exportRepoKeyCmd} label="Copy the dg repo keys export command" />
-                      </div>
+                    {repoKeyResult?.status === 'error' ? <Hint tone="danger">{repoKeyResult.reason}</Hint> : null}
+                    {repoKeyResult?.status === 'none' || repoKeyResult?.status === 'error' ? (
+                      <RepoKeyExportFallback repo={`${identity}/${repoName}`} github={github} />
                     ) : null}
                     <Hint>Scoped to this repository only — never exposes your other private repositories. If you rotate this repository&apos;s key later, update this secret.</Hint>
                   </>
@@ -887,7 +890,7 @@ export function WorkflowStep({
               label="Cost cap per run (DASH)"
               htmlFor="mirror-cost-cap"
               // Why it is above the Action's own default (QW4-045).
-              hint={<>A run that would spend more stops first{capError === null ? <FiatNote dash={Number(costCap)} kind="bound" /> : null}. This is above the Action&apos;s default of {ACTION_COST_CAP} DASH<FiatNote dash={Number(ACTION_COST_CAP)} kind="bound" /> because the first run copies everything. Lower it once the mirror is up.</>}
+              hint={<>{github.private === true ? <>A starting guess sized for a small repo: GitHub won&apos;t tell this browser a private repo&apos;s size. If the first run needs more, it stops safely at the cap (cap_exceeded): raise the cap and run it again. </> : null}A run that would spend more stops first{capError === null ? <FiatNote dash={Number(costCap)} kind="bound" /> : null}. This is above the Action&apos;s default of {ACTION_COST_CAP} DASH<FiatNote dash={Number(ACTION_COST_CAP)} kind="bound" /> because the first run copies everything. Lower it once the mirror is up.</>}
             >
               <Input id="mirror-cost-cap" inputMode="decimal" value={costCap} onChange={(e) => setCostCap(e.target.value)} className="font-mono" autoComplete="off" aria-invalid={capError !== null} />
             </Field>
@@ -911,11 +914,12 @@ export function WorkflowStep({
             Mirror issues and pull requests too
             <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">
               {privateRepo
-                ? 'The daily run copies them, encrypted to members. Code and releases still sync.'
+                ? `The daily run copies them, encrypted to members. ${noReleases ? 'Code' : 'Code and releases'} still sync${noReleases ? 's' : ''}.`
                 : 'The daily run copies them. Anyone who opens one makes that run spend, up to the cap. Leave this off for a busy repo. Code and releases still sync.'}
             </span>
           </span>
         </label>
+        {noReleases ? <Hint>Releases are left out: a private repo&apos;s release files need storage of your own, and on Platform every run would end partial.</Hint> : null}
         {yaml.error ? <Hint tone="danger">{yaml.error}</Hint> : null}
         {yaml.text ? (
           <>
@@ -931,7 +935,12 @@ export function WorkflowStep({
               <CopyBlock text={yaml.text} label="Copy the workflow file" />
             </div>
             <Hint>
-              The first run builds the tools from this site&apos;s commit, which takes a few minutes. Later runs reuse the cache. Or use prebuilt binaries: pin a release tag (<span className="font-mono">action@v0.3.2</span> or later) and remove the <span className="font-mono">install</span> line.
+              The first run builds the tools from this site&apos;s commit, which takes a few minutes. Later runs reuse the cache.{' '}
+              {privateRepo ? (
+                <>Keep this commit: private mirrors need a release newer than {LATEST_RELEASE}, and there is none yet.</>
+              ) : (
+                <>Or use prebuilt binaries: pin a release tag (<span className="font-mono">action@{LATEST_RELEASE}</span> or later) and remove the <span className="font-mono">install</span> line.</>
+              )}
             </Hint>
           </>
         ) : null}
@@ -944,6 +953,29 @@ export function WorkflowStep({
         </Button>
       </section>
     </>
+  )
+}
+
+/** Exporting the repo key with dg: `dg repo keys export` is newer than the latest release. */
+function RepoKeyExportFallback({ repo, github }: { repo: string; github: GithubName }): JSX.Element {
+  const lines = [
+    `dg repo keys export ${repo} --reveal-secrets -o repo.dfrk1 ${dgNetworkFlags(ACTIVE_NETWORK)}`,
+    `gh secret set DASH_FORGE_REPO_KEY --repo ${github.owner}/${github.name} < repo.dfrk1`,
+    'rm repo.dfrk1',
+  ].join('\n')
+  return (
+    <details className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="mirror-repokey-dg">
+      <summary className="w-fit cursor-pointer hover:text-anvil-700 coarse:inline-flex coarse:min-h-11 coarse:items-center dark:hover:text-anvil-200">
+        Or export it with dg
+      </summary>
+      <div className="mt-1 space-y-1">
+        <p>
+          Needs a dg newer than {LATEST_RELEASE}, from source:{' '}
+          <span className="font-mono">cargo install --locked --git https://github.com/{DASH_FORGE_REPO.owner}/{DASH_FORGE_REPO.name} dg</span>
+        </p>
+        <CopyBlock text={lines} label="Copy the dg export commands" />
+      </div>
+    </details>
   )
 }
 

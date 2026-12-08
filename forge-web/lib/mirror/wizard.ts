@@ -375,6 +375,21 @@ export interface WorkflowOptions {
   readonly privateRepo?: boolean
 }
 
+/**
+ * The newest Dash Forge release, and the last whose Action and dg predate private mirrors
+ * (`DASH_FORGE_REPO_KEY`, `dg repo keys export`): a private mirror builds from a commit instead.
+ */
+export const LATEST_RELEASE = 'v0.3.2'
+
+/**
+ * The Action's `sync`. A private repository's releases are sealed, and a release with files
+ * needs storage of your own: on Platform it would be skipped, leaving every run partial.
+ */
+export function mirrorSync(collab: boolean, noReleases: boolean): string {
+  const base = noReleases ? 'code' : 'code,releases'
+  return collab ? `${base},labels,issues,prs` : base
+}
+
 const COST_CAP = /^[0-9]{1,6}(\.[0-9]{1,8})?$/
 
 /** Why `costCap` would fail the Action's validation, or null. */
@@ -402,7 +417,7 @@ export function workflowYaml(o: WorkflowOptions): string {
   const capProblem = costCapProblem(o.costCap)
   if (capProblem !== null) throw new Error(capProblem)
   if (o.network === 'devnet' && (o.devnetName === null || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(o.devnetName))) throw new Error('a devnet needs its name')
-  const sync = o.collab ? 'code,releases,labels,issues,prs' : 'code,releases'
+  const sync = mirrorSync(o.collab, o.privateRepo === true && o.storage.kind === 'platform')
   const withLines: Line[] = [
     ['repo', o.forgeRepo],
     ['network', o.network],

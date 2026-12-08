@@ -436,6 +436,11 @@ describe('mirrorCliCommands', () => {
       privateRepo: true,
     })
     expect(y).toContain('DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}')
+    expect(y).toContain("sync: 'code'")
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: PLATFORM_STORAGE, collab: true, costCap: '0.1', commit: SHA, privateRepo: true })).toContain("sync: 'code,labels,issues,prs'")
+    const bucket: UsableMirrorStorage = { ok: true, kind: 's3', inputs: [['storage-kind', 's3']], secrets: [] }
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: bucket, collab: false, costCap: '0.1', commit: SHA, privateRepo: true })).toContain("sync: 'code,releases'")
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: PLATFORM_STORAGE, collab: false, costCap: '0.1', commit: SHA })).toContain("sync: 'code,releases'")
 
     const cli = mirrorCliCommands({ ...options, github: priv, name: 'secretapp' })
     expect(cli.createPrivate).toBe('dg repo create secretapp --private --network devnet --devnet-name sakura')
