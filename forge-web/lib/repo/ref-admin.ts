@@ -107,6 +107,8 @@ export interface RefNow {
   readonly patterns: readonly string[]
   /** The patterns the write is routed by: `null` while no config is readable (see `writeRefUpdate`). */
   readonly routing: readonly string[] | null
+  /** Whether the latest repository config marks this repository as archived. */
+  readonly archived?: boolean
 }
 
 /**
@@ -118,7 +120,7 @@ export async function readRefNow(sdk: EvoSDK, repo: RepoRef, refName: string): P
   const bundle = await readConfigBundle(sdk, repo)
   const ref = await resolveRefByHash(sdk, repo, bytesToBase64(refNameHash(refName)), bundle.history, undefined, { fresh: true })
   const routing = bundle.config?.protectedPatterns ?? null
-  return { state: ref?.state ?? null, patterns: routing ?? [], routing }
+  return { state: ref?.state ?? null, patterns: routing ?? [], routing, archived: bundle.config?.archived === true }
 }
 
 const tipOf = (s: RefState | null): string | null => (s === null ? null : refTip({ state: s }))

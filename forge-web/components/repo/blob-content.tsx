@@ -12,8 +12,9 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import Link from 'next/link'
 import { ROW_PX, scrollToRow, useRowWindow } from '@/hooks/use-row-window'
-import { Check, Copy, Download, ExternalLink, FileText, Link2, MoreHorizontal } from 'lucide-react'
+import { Check, Copy, Download, ExternalLink, FileText, Link2, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { MODE_TREE, type BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
 import { rootTreeOf, type PeeledTip } from '@/lib/view/tip'
@@ -56,9 +57,14 @@ import { bytesToBase64 } from '@/lib/sdk/query'
 import { cn } from '@/lib/utils'
 import { BLAME_MAX_BYTES } from '@/lib/view/blame'
 import { MarkdownView, type MarkdownRepoContext } from '@/components/markdown-view'
+import { useViewerRole } from '@/hooks/use-repo-chrome'
+import { checkEditableBlob, validateEditPath } from '@/lib/git/file-commit'
+import { fileEditAccess, type FileEditAccess } from '@/components/repo/file-edit-access'
+import { DeleteFileDialog } from '@/components/repo/delete-file-dialog'
 
 interface BlobData {
   readonly oid: string
+  readonly mode: number
   readonly bytes: Uint8Array
   readonly text: string | null
 }
@@ -108,7 +114,7 @@ async function loadBlob(reader: BrowseReader, tip: PeeledTip, path: string): Pro
   // A tag of a blob is that file, whatever the path says.
   if (tip.type === 'blob') {
     const bytes = await readBlob(reader, tip.oid)
-    return { oid: tip.oid, bytes, text: decodeTextBlob(bytes) }
+    return { oid: tip.oid, mode: 0o100644, bytes, text: decodeTextBlob(bytes) }
   }
   const tree = await rootTreeOf(reader, tip)
   const slash = path.lastIndexOf('/')
@@ -119,7 +125,7 @@ async function loadBlob(reader: BrowseReader, tip: PeeledTip, path: string): Pro
   if (!entry) throw new Error(`file not found: ${path}`)
   if (entry.mode === MODE_TREE) throw new IsDirectory(path)
   const bytes = await readBlob(reader, entry.oid)
-  return { oid: entry.oid, bytes, text: decodeTextBlob(bytes) }
+  return { oid: entry.oid, mode: entry.mode, bytes, text: decodeTextBlob(bytes) }
 }
 
 export function BlobContent({
@@ -127,14 +133,18 @@ export function BlobContent({
   addr,
   path,
   refParam = '',
+  reload,
 }: {
   home: RepoHome
   addr: RepoAddress
   path: string
   refParam?: string
+  reload?: () => void
 }): JSX.Element {
+  const { role } = useViewerRole(home.repo)
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, refParam)
   const tipOid = selectedTip(selected)
+  const editAccess = fileEditAccess({ home, role, selected })
   // Blame is offered until the file turns out binary or too large (QW-060); a new file starts over.
   const [canBlame, setCanBlame] = useState(true)
   useEffect(() => setCanBlame(true), [path, tipOid])
@@ -161,7 +171,20 @@ export function BlobContent({
               <>
                 {/* `t`: another file at this ref (QW2-043). */}
                 <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
-                <BlobBody key={`${tip.oid}:${path}`} reader={reader} retry={retry} tip={tip} path={path} addr={addr} refParam={refParam} repo={home.repo} onBlameable={setCanBlame} />
+                <BlobBody
+                  key={`${tip.oid}:${path}`}
+                  reader={reader}
+                  retry={retry}
+                  tip={tip}
+                  path={path}
+                  addr={addr}
+                  refParam={refParam}
+                  home={home}
+                  repo={home.repo}
+                  editAccess={editAccess}
+                  reload={reload}
+                  onBlameable={setCanBlame}
+                />
               </>
             )}
           </ResolvedTip>
@@ -178,7 +201,10 @@ function BlobBody({
   path,
   addr,
   refParam,
+  home,
   repo,
+  editAccess,
+  reload,
   onBlameable,
 }: {
   reader: BrowseReader
@@ -187,11 +213,15 @@ function BlobBody({
   path: string
   addr: RepoAddress
   refParam: string
+  home: RepoHome
   repo: RepoRef
+  editAccess: FileEditAccess
+  reload?: () => void
   /** Told whether the file can be blamed, once it is read. */
   onBlameable?: (ok: boolean) => void
 }): JSX.Element {
   const { data, loading, error, cause } = useAsync(() => loadBlob(reader, tip, path), [tip.oid, path])
+  const [deleting, setDeleting] = useState(false)
   const router = useRouter()
   const isDir = cause instanceof IsDirectory
   // A directory's path opened as a file: show the directory, as GitHub does (L-63). Replaced, not
@@ -248,6 +278,8 @@ function BlobBody({
   // The link at this commit (null in the instant a private repo's vault locks, or with no commit).
   const pinned = tipOid === null ? null : permalinkPath(addr, 'blob', tipOid, path, repo.visibility === 'private')
   const permalink = pinned === null ? null : `${typeof window === 'undefined' ? '' : window.location.origin}${pinned}`
+  const canEdit = editAccess.allowed && validateEditPath(path) === null && checkEditableBlob(data.mode, data.bytes).ok
+  const editHref = canEdit ? repoHref('/repo/edit', addr, { path, ...(refParam ? { ref: refParam } : {}) }) : null
 
   return (
     <div className="rounded-lg border border-anvil-200 dark:border-anvil-800">
@@ -291,12 +323,18 @@ function BlobBody({
               <Download className="h-3.5 w-3.5" aria-hidden /> Download
             </a>
           ) : null}
+          {editHref !== null ? (
+            <Link href={editHref} className={HEADER_BTN} data-testid="blob-edit">
+              <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
+            </Link>
+          ) : null}
           <BlobMoreMenu
             oid={data.oid}
             name={name}
             rawHref={rawHref}
             downloadHref={data.text !== null ? downloadHref : null}
             permalink={permalink}
+            onDelete={editAccess.allowed ? () => setDeleting(true) : undefined}
           />
           <span role="status" className="sr-only">
             {copied ? 'File copied to clipboard' : ''}
@@ -315,6 +353,19 @@ function BlobBody({
           onRenderLarge={() => setRenderLarge(true)}
         />
       </div>
+      {editAccess.allowed ? (
+        <DeleteFileDialog
+          open={deleting}
+          onClose={() => setDeleting(false)}
+          home={home}
+          addr={addr}
+          refParam={refParam}
+          path={path}
+          access={editAccess}
+          reader={reader}
+          reload={reload}
+        />
+      ) : null}
     </div>
   )
 }
@@ -329,12 +380,14 @@ export function BlobMoreMenu({
   rawHref,
   downloadHref,
   permalink,
+  onDelete,
 }: {
   oid: string
   name: string
   rawHref: string | null
   downloadHref: string | null
   permalink: string | null
+  onDelete?: () => void
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -396,6 +449,19 @@ export function BlobMoreMenu({
               >
                 {copiedLink ? <Check className="h-3.5 w-3.5 shrink-0 text-verify-700 dark:text-verify-400" aria-hidden /> : <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                 {copiedLink ? 'Copied permalink' : 'Copy permalink'}
+              </button>
+            ) : null}
+            {onDelete !== undefined ? (
+              <button
+                type="button"
+                onClick={() => {
+                  close()
+                  onDelete()
+                }}
+                data-testid="blob-delete"
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-dense text-danger-700 hover:bg-danger/10 coarse:min-h-11 dark:text-danger-400"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden /> Delete file
               </button>
             ) : null}
             <div className="mt-1 flex items-center justify-between gap-2 border-t border-anvil-100 px-2.5 py-1.5 text-[12px] text-anvil-500 dark:border-anvil-850 dark:text-anvil-400">

@@ -90,7 +90,7 @@ function ForkedFrom({ home }: { home: RepoHome }): JSX.Element {
  * Settings is a maintainer's tab, and an owning organization's members'; a writer sees the same page
  * as a read-only Members list.
  */
-export const CODE_ROUTES = ['/repo', '/repo/tree', '/repo/blob', '/repo/blame', '/repo/branches', '/repo/tags', '/repo/activity', '/repo/commits', '/repo/commit', '/repo/compare', '/repo/search']
+export const CODE_ROUTES = ['/repo', '/repo/tree', '/repo/blob', '/repo/edit', '/repo/new', '/repo/blame', '/repo/branches', '/repo/tags', '/repo/activity', '/repo/commits', '/repo/commit', '/repo/compare', '/repo/search']
 
 /** The tab a repo route belongs to (`null`: none, e.g. Stargazers, as on GitHub). */
 export function activeRepoTab(pathname: string): 'code' | 'issues' | 'pulls' | 'boards' | 'releases' | 'settings' | null {

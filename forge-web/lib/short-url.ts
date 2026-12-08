@@ -91,7 +91,7 @@ export function upstreamAliasPath(owner: string, name: string, rest = ''): strin
 
 export type ShortTarget =
   | { readonly kind: 'home' }
-  | { readonly kind: 'tree' | 'blob' | 'blame'; readonly ref: string; readonly path?: string }
+  | { readonly kind: 'tree' | 'blob' | 'blame' | 'edit' | 'new'; readonly ref: string; readonly path?: string }
   | { readonly kind: 'commits'; readonly ref?: string; readonly path?: string }
   | { readonly kind: 'issues' | 'pulls' | 'releases' }
   | { readonly kind: 'issue'; readonly number: number }
@@ -119,7 +119,9 @@ export function shortRepoPath(repo: { readonly owner: string; readonly name: str
       return base
     case 'tree':
     case 'blob':
-    case 'blame': {
+    case 'blame':
+    case 'edit':
+    case 'new': {
       const path = target.path ? pathSegs(target.path) : ''
       return `${base}/${target.kind}/${seg(target.ref)}${path ? `/${path}` : ''}`
     }
@@ -287,6 +289,8 @@ function canonicalPath(repo: { readonly owner: string; readonly name: string; re
     case 'tree':
     case 'blob':
     case 'blame':
+    case 'edit':
+    case 'new':
     case 'commits':
       return route(`/${target.kind}`, { ref: target.ref, path: target.path })
     case 'issues':
@@ -360,8 +364,11 @@ export const SHORT_URL_EXPAND_SOURCE = `function (pathname, base, reserved) {
   if (kind === 'releases' && arg === 'tag' && tail.length === 1) return q('/repo/release/', ['tag', tail[0]]);
   // HEAD (the default branch in a GitHub URL) is the default ref: no ref param.
   var ref = arg === 'HEAD' ? '' : arg;
-  if ((kind === 'tree' || kind === 'blob' || kind === 'blame') && rest.length >= 2) {
+  if ((kind === 'tree' || kind === 'blob' || kind === 'blame' || kind === 'new') && rest.length >= 2) {
     return q('/repo/' + kind + '/', ['ref', ref, 'path', tail.join('/')]);
+  }
+  if (kind === 'edit' && tail.length > 0) {
+    return q('/repo/edit/', ['ref', ref, 'path', tail.join('/')]);
   }
   if (kind === 'commits' && tail.length > 0) return q('/repo/commits/', ['ref', ref, 'path', tail.join('/')]);
   // GitHub's compare: \`<base>...<head>\` (or \`..\`), or \`<head>\` against the default branch. A ref
@@ -474,7 +481,8 @@ export function expandShortPath(pathname: string, base: string, reserved: readon
   if (rest.length === 0) return q('/repo/', [])
   if (kind === 'releases' && arg === 'tag' && tail.length === 1) return q('/repo/release/', ['tag', tail[0]!])
   const ref = arg === 'HEAD' ? '' : arg
-  if ((kind === 'tree' || kind === 'blob' || kind === 'blame') && rest.length >= 2) return q(`/repo/${kind}/`, ['ref', ref, 'path', tail.join('/')])
+  if ((kind === 'tree' || kind === 'blob' || kind === 'blame' || kind === 'new') && rest.length >= 2) return q(`/repo/${kind}/`, ['ref', ref, 'path', tail.join('/')])
+  if (kind === 'edit' && tail.length > 0) return q('/repo/edit/', ['ref', ref, 'path', tail.join('/')])
   if (kind === 'commits' && tail.length > 0) return q('/repo/commits/', ['ref', ref, 'path', tail.join('/')])
   if (kind === 'compare' && rest.length >= 2) {
     const spec = [arg, ...tail].join('/')
@@ -534,8 +542,11 @@ function targetOf(route: string, q: URLSearchParams): { readonly target: ShortTa
     case '/repo/tree':
     case '/repo/blob':
     case '/repo/blame':
+    case '/repo/new':
       // No ref is the default branch: GitHub's `HEAD`, which the shim reads as no ref.
-      return { target: { kind: route.slice('/repo/'.length) as 'tree' | 'blob' | 'blame', ref: ref || 'HEAD', path }, carries: ['ref', 'path'] }
+      return { target: { kind: route.slice('/repo/'.length) as 'tree' | 'blob' | 'blame' | 'new', ref: ref || 'HEAD', path }, carries: ['ref', 'path'] }
+    case '/repo/edit':
+      return path ? { target: { kind: 'edit', ref: ref || 'HEAD', path }, carries: ['ref', 'path'] } : null
     case '/repo/commits':
       return { target: { kind: 'commits', ref: ref || undefined, path }, carries: ['ref', 'path'] }
     case '/repo/issues':

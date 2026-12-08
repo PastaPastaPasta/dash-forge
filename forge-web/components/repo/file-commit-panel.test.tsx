@@ -1,0 +1,414 @@
+// @vitest-environment jsdom
+/**
+ * FileCommitPanel tests: full ref names passed to PR composer (`heads/topic`), suppressing
+ * private completion callbacks if the vault locks mid-commit, Retry visibility & remaining-cost
+ * check when a manifest has already landed vs changed submission inputs.
+ */
+
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { EditableAccess } from '@/components/repo/file-edit-access'
+import type { FileCommitRun, FileCommitRuns } from '@/lib/git/commit-runner'
+import type { FileCommit } from '@/lib/git/file-commit'
+import type { RepoHome } from '@/lib/view'
+
+type RunKeyedHandler = (
+  runs: FileCommitRuns,
+  draftKey: string,
+  baseTip: string,
+  targetRef: string,
+) => Promise<{ readonly commit: FileCommit; readonly run: FileCommitRun }>
+
+const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privateCloseListeners, runKeyedBox } =
+  vi.hoisted(() => ({
+    pushMock: vi.fn(),
+    savePrDraftMock: vi.fn(),
+    forgetPrivateHomeMock: vi.fn(),
+    guardCheckMock: vi.fn(() => true),
+    privateCloseListeners: new Set<() => void>(),
+    runKeyedBox: {
+      impl: (async (_runs, _key, baseTip, targetRef) => ({
+        commit: {
+          commit: 'bb'.repeat(20),
+          tree: 'cc'.repeat(20),
+          pack: { bytes: new Uint8Array(12), objectCount: 3, packHash: 'h' },
+          files: ['a.txt'],
+        },
+        run: { baseTip, targetRef, commitOid: 'bb'.repeat(20), done: ['verify', 'upload', 'manifest', 'index', 'ref'] },
+      })) as RunKeyedHandler,
+    },
+  }))
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+}))
+
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}))
+
+vi.mock('@/contexts/auth-context', () => ({
+  useAuth: () => ({
+    identity: 'USER1',
+    signer: { identityId: 'USER1', network: 'testnet', getSigningKeyWif: () => '' },
+    locked: false,
+  }),
+}))
+
+vi.mock('@/hooks/use-sdk', () => ({
+  useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }),
+}))
+
+vi.mock('@/hooks/use-write-guard', () => ({
+  useWriteGuard: () => ({ check: guardCheckMock, failed: vi.fn(), disabledReason: null }),
+}))
+
+vi.mock('@/hooks/use-prefs', () => ({
+  usePrefs: () => [{ mergeName: 'Alice Example', mergeEmail: 'alice@example.com', palette: 'standard' }, vi.fn()],
+}))
+
+vi.mock('@/hooks/use-private-home', () => ({
+  forgetPrivateHome: (...args: unknown[]) => forgetPrivateHomeMock(...args),
+}))
+
+vi.mock('@/lib/view/pr-draft', () => ({
+  savePrDraft: (...args: unknown[]) => savePrDraftMock(...args),
+}))
+
+vi.mock('@/lib/spend-toast', () => ({
+  spendAction: async <T,>(_labels: unknown, fn: (tag: <S>(s: S) => S) => Promise<T>) => fn((s) => s),
+}))
+
+vi.mock('@/components/repo/merge-upload', () => ({
+  useMergeUpload: () => ({
+    upload: vi.fn(async () => ({ storage: 1 as const, chunkCount: 0, uris: ['https://example.test/p'] })),
+    choiceFor: () => ({
+      label: 'Dash Platform',
+      platform: { kind: 'only' as const, reason: 'Default' },
+      platformCredits: 1000,
+      allowByDefault: true,
+    }),
+    question: null,
+    questionStep: 'upload' as const,
+    begin: vi.fn(),
+    storageNeedsUnlock: false,
+    storageError: null,
+    ownerStorageUnset: false,
+  }),
+  StorageRow: () => <div data-testid="storage-row" />,
+}))
+
+vi.mock('@/lib/repo/private-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/repo/private-session')>()),
+  onPrivateSessionsClosed: (listener: () => void) => {
+    privateCloseListeners.add(listener)
+    return () => {
+      privateCloseListeners.delete(listener)
+    }
+  },
+}))
+
+vi.mock('@/lib/git/commit-runner', async (orig) => {
+  const actual = await orig<typeof import('@/lib/git/commit-runner')>()
+  return {
+    ...actual,
+    runKeyedFileCommit: (
+      runs: FileCommitRuns,
+      draftKey: string,
+      baseTip: string,
+      targetRef: string,
+    ) => runKeyedBox.impl(runs, draftKey, baseTip, targetRef),
+  }
+})
+
+const { CommitStepError, commitRunKey } = await import('@/lib/git/commit-runner')
+const { FileCommitPanel } = await import('./file-commit-panel')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const BASE_TIP = 'aa'.repeat(20)
+const addr = { owner: 'alice', name: 'project' }
+
+function makeHome(visibility: 'public' | 'private' = 'public'): RepoHome {
+  return {
+    repo: { repoId: 'R1', ownerId: 'USER1', name: 'project', visibility, forge: {} },
+    v2: {},
+    description: '',
+    config: { defaultBranch: 'main', protectedPatterns: ['refs/heads/main'], archived: false, backendUris: [], backendMode: 0 },
+    defaultBranch: 'main',
+    branches: [],
+    tags: [],
+    starCount: 0,
+    backend: { mode: 0, kind: 'platform', uris: [] },
+  } as unknown as RepoHome
+}
+
+function makeAccess(overrides: Partial<EditableAccess> = {}): EditableAccess {
+  return {
+    allowed: true,
+    role: 'writer',
+    refName: 'refs/heads/main',
+    shortBranch: 'main',
+    baseTip: BASE_TIP,
+    isInitial: false,
+    isProtected: true,
+    canDirect: false,
+    canPropose: true,
+    defaultMode: 'propose',
+    policyRequiresReview: false,
+    protectedPatterns: ['refs/heads/main'],
+    existingBranchRefs: ['refs/heads/main'],
+    suggestedBranch: 'heads/topic',
+    ...overrides,
+  }
+}
+
+function setNativeValue(el: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  pushMock.mockReset()
+  savePrDraftMock.mockReset()
+  forgetPrivateHomeMock.mockReset()
+  guardCheckMock.mockReset().mockReturnValue(true)
+  privateCloseListeners.clear()
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const q = (testId: string): HTMLElement | null => host.querySelector(`[data-testid="${testId}"]`)
+
+describe('FileCommitPanel', () => {
+  it('passes full ref names to /repo/pulls/new so branches like heads/topic resolve unambiguously', async () => {
+    runKeyedBox.impl = async (_runs, _key, baseTip, targetRef) => ({
+      commit: { commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack: { bytes: new Uint8Array(12), objectCount: 3, packHash: 'h' }, files: ['a.txt'] },
+      run: { baseTip, targetRef, commitOid: 'bb'.repeat(20), done: ['verify', 'upload', 'manifest', 'index', 'ref'] },
+    })
+    const onCommitted = vi.fn()
+
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ suggestedBranch: 'heads/topic' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Update a.txt"
+          submitLabel="Commit changes"
+          proposeLabel="Propose changes"
+          estimatedBytes={100}
+          draftKey="d1"
+          buildCommit={vi.fn()}
+          onCommitted={onCommitted}
+        />,
+      )
+    })
+
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await Promise.resolve()
+    })
+
+    expect(onCommitted).toHaveBeenCalledTimes(1)
+    expect(pushMock).toHaveBeenCalledWith(
+      '/repo/pulls/new/?owner=alice&name=project&base=refs%2Fheads%2Fmain&head=refs%2Fheads%2Fheads%2Ftopic',
+    )
+  })
+
+  it('suppresses private PR draft writes and navigation if private sessions close while commit is in flight', async () => {
+    let resolveRun!: (v: { readonly commit: FileCommit; readonly run: FileCommitRun }) => void
+    runKeyedBox.impl = () =>
+      new Promise((resolve) => {
+        resolveRun = resolve
+      })
+    const onCommitted = vi.fn()
+
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('private')}
+          addr={addr}
+          access={makeAccess({ suggestedBranch: 'secret-patch-1' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Secret update"
+          submitLabel="Commit changes"
+          proposeLabel="Propose changes"
+          estimatedBytes={100}
+          draftKey="d2"
+          buildCommit={vi.fn()}
+          onCommitted={onCommitted}
+        />,
+      )
+    })
+
+    act(() => {
+      q('file-commit-submit')?.click()
+    })
+
+    // Vault locks while remote confirmation is in flight
+    act(() => {
+      for (const l of privateCloseListeners) l()
+    })
+
+    // Confirmation resolves afterwards — must NOT write draft, call onCommitted, or navigate
+    await act(async () => {
+      resolveRun({
+        commit: { commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack: { bytes: new Uint8Array(12), objectCount: 3, packHash: 'h' }, files: ['secret.txt'] },
+        run: { baseTip: BASE_TIP, targetRef: 'refs/heads/secret-patch-1', commitOid: 'bb'.repeat(20), done: ['verify', 'upload', 'manifest', 'index', 'ref'] },
+      })
+      await Promise.resolve()
+    })
+
+    expect(forgetPrivateHomeMock).toHaveBeenCalledTimes(1)
+    expect(savePrDraftMock).not.toHaveBeenCalled()
+    expect(onCommitted).not.toHaveBeenCalled()
+    expect(pushMock).not.toHaveBeenCalled()
+  })
+
+  it('clears savedRuns if a private commit fails after private sessions close', async () => {
+    let rejectRun!: (err: unknown) => void
+    let capturedRuns: FileCommitRuns | null = null
+    runKeyedBox.impl = (runs, key, baseTip, targetRef) => {
+      capturedRuns = runs
+      return new Promise((_resolve, reject) => {
+        rejectRun = (err) => {
+          const built: FileCommit = {
+            commit: 'bb'.repeat(20),
+            tree: 'cc'.repeat(20),
+            pack: { bytes: new Uint8Array([1, 2, 3]), objectCount: 1, packHash: 'h' },
+            files: ['secret.txt'],
+          }
+          const partial: FileCommitRun = { baseTip, targetRef, commitOid: built.commit, done: ['verify'] }
+          runs.set(key, { runKey: commitRunKey(baseTip, targetRef, built.commit), run: partial, built })
+          reject(err)
+        }
+      })
+    }
+
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('private')}
+          addr={addr}
+          access={makeAccess({ suggestedBranch: 'secret-patch-1' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Secret update"
+          submitLabel="Commit changes"
+          proposeLabel="Propose changes"
+          estimatedBytes={100}
+          draftKey="d2b"
+          buildCommit={vi.fn()}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+
+    act(() => {
+      q('file-commit-submit')?.click()
+    })
+
+    // Vault locks while upload is in flight
+    act(() => {
+      for (const l of privateCloseListeners) l()
+    })
+
+    // In-flight step rejects and re-populates savedRuns; panel must wipe savedRuns immediately
+    await act(async () => {
+      rejectRun(new CommitStepError('upload', 'vault locked', { baseTip: BASE_TIP, targetRef: 'refs/heads/secret-patch-1', commitOid: 'bb'.repeat(20), done: ['verify'] }))
+      await Promise.resolve()
+    })
+
+    expect(capturedRuns!.size).toBe(0)
+    expect(q('file-commit-retry')).toBeNull()
+  })
+
+  it('shows Retry only for matching inputs and checks reduced ref-only cost when retrying after manifest landed', async () => {
+    const built: FileCommit = {
+      commit: 'bb'.repeat(20),
+      tree: 'cc'.repeat(20),
+      pack: { bytes: new Uint8Array(12), objectCount: 3, packHash: 'h' },
+      files: ['a.txt'],
+    }
+    let attempt = 0
+    runKeyedBox.impl = async (runs, key, baseTip, targetRef) => {
+      attempt += 1
+      if (attempt === 1) {
+        const partial: FileCommitRun = {
+          baseTip,
+          targetRef,
+          commitOid: built.commit,
+          done: ['verify', 'upload', 'manifest', 'index'],
+        }
+        runs.set(key, { runKey: commitRunKey(baseTip, targetRef, built.commit), run: partial, built })
+        throw new CommitStepError('ref', 'timeout', partial)
+      }
+      runs.delete(key)
+      return {
+        commit: built,
+        run: { baseTip, targetRef, commitOid: built.commit, done: ['verify', 'upload', 'manifest', 'index', 'ref'] },
+      }
+    }
+
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct', suggestedBranch: 'main-patch-1' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Update a.txt"
+          submitLabel="Commit changes"
+          estimatedBytes={100}
+          draftKey="d3"
+          buildCommit={vi.fn()}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await Promise.resolve()
+    })
+
+    expect(q('file-commit-retry')).not.toBeNull()
+    const firstCost = (guardCheckMock.mock.calls[0] as unknown as [{ credits: number }])[0].credits
+
+    // Changing summary hides Retry so a changed submission isn't labeled as Retry
+    act(() => {
+      setNativeValue(q('commit-summary') as HTMLInputElement, 'Different summary')
+    })
+    expect(q('file-commit-retry')).toBeNull()
+
+    // Restoring the exact summary restores Retry and checks reduced ref-only cost
+    act(() => {
+      setNativeValue(q('commit-summary') as HTMLInputElement, 'Update a.txt')
+    })
+    expect(q('file-commit-retry')).not.toBeNull()
+
+    await act(async () => {
+      q('file-commit-retry')?.click()
+      await Promise.resolve()
+    })
+    const retryCost = (guardCheckMock.mock.calls[1] as unknown as [{ credits: number }])[0].credits
+    expect(retryCost).toBeLessThan(firstCost)
+  })
+})
