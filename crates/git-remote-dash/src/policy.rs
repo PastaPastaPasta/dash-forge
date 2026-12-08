@@ -16,6 +16,7 @@
 //! no terminal (CI, a GUI client) a push that needs confirmation fails with a message
 //! naming the two settings that resolve it — it never guesses "yes".
 
+use std::collections::BTreeSet;
 use std::io::{BufRead as _, Write as _};
 
 use anyhow::{anyhow, bail, Result};
@@ -77,6 +78,9 @@ pub struct PushPolicy {
     pub confirm: ConfirmMode,
     /// `dash.allowPrivateUri`.
     pub allow_private_uri: bool,
+    /// Target profile names originating from a repository owner's share (`Origin::Shared`):
+    /// built with strict public-HTTPS validation and `shared_backend_client()` (SSRF guard).
+    pub shared_targets: BTreeSet<String>,
 }
 
 /// The effective value of a setting that exists both per remote
@@ -134,6 +138,14 @@ impl PushPolicy {
             None => StorageProfiles::load()?,
         };
         let resolved = raw.resolve(&profiles)?;
+        let shared_targets = synced.map_or_else(BTreeSet::new, |s| {
+            resolved
+                .external
+                .iter()
+                .filter(|(name, _)| s.effective.is_shared(name))
+                .map(|(name, _)| name.clone())
+                .collect()
+        });
         let cost_warn_threshold = cost_warn_threshold(remote)?;
         let storage_configured = storage_set || synced_policy.is_some();
         let confirm = confirm_mode(remote)?;
@@ -147,6 +159,7 @@ impl PushPolicy {
             storage_configured,
             confirm,
             allow_private_uri,
+            shared_targets,
         })
     }
 
@@ -161,6 +174,7 @@ impl PushPolicy {
             storage_configured: false,
             confirm: confirm_mode(remote)?,
             allow_private_uri: false,
+            shared_targets: BTreeSet::new(),
         })
     }
 
@@ -689,6 +703,7 @@ mod tests {
             storage_configured: true,
             confirm: ConfirmMode::Auto,
             allow_private_uri: allow,
+            shared_targets: BTreeSet::new(),
         };
         let err = policy("pub,loop", false)
             .check_publishable(false)
@@ -755,6 +770,7 @@ mod tests {
             storage_configured: configured,
             confirm: ConfirmMode::Auto,
             allow_private_uri: false,
+            shared_targets: BTreeSet::new(),
         };
         let cheap = forge_core::cost::CREDITS_PER_DASH / 1000;
         let big = 5 * UNCONFIGURED_PLATFORM_ASK_BYTES;
@@ -781,6 +797,7 @@ mod tests {
             storage_configured: false,
             confirm,
             allow_private_uri: false,
+            shared_targets: BTreeSet::new(),
         };
         let one = forge_core::cost::CREDITS_PER_DASH;
         assert!(over_threshold(one, &policy(ConfirmMode::Auto, Some(0.1))));
@@ -921,6 +938,7 @@ mod tests {
             storage_configured: true,
             confirm: ConfirmMode::Refuse,
             allow_private_uri: false,
+            shared_targets: BTreeSet::new(),
         }
     }
 

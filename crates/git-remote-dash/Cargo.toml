@@ -22,15 +22,13 @@ serde_json.workspace = true
 hex = "0.4"
 futures = "0.3"
 zeroize = "1"
+tempfile = "3"
 
 [features]
 # Fault-injection environment hooks for the e2e harness (DASH_FORGE_FAIL_BEFORE_REFS,
 # DASH_FORGE_KILL_AFTER_CHUNK). Off in normal builds so a stray variable can never
 # interrupt a real push; `make storage-e2e` builds with it.
 test-hooks = ["forge-core/test-hooks"]
-
-[dev-dependencies]
-tempfile = "3"
 
 # `cargo binstall` fetches the prebuilt release archive instead of compiling; the same
 # archive as crates/dg (release.yml), from which only this crate's binary is installed.

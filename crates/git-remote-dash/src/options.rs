@@ -107,25 +107,32 @@ fn truthy(value: &str) -> bool {
 pub const ATOMIC_UNSUPPORTED: &str = "dash:// cannot push atomically: each branch and tag is a separate Platform write, so some can land while another fails. Push without --atomic: git reports each ref, and a failed one can be pushed again";
 
 /// Undo git's C-style quoting of an option value (`quote_c_style`): only applied when the value
-/// holds a character that needs it.
-fn unquote(value: &str) -> String {
+/// holds a character that needs it. Returns `None` on malformed escapes (including octal escapes
+/// above `0o377`, which would otherwise overflow `u8`).
+fn unquote(value: &str) -> Option<String> {
     let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) else {
-        return value.to_string();
+        return Some(value.to_string());
     };
     let bytes = inner.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] != b'\\' || i + 1 >= bytes.len() {
+        if bytes[i] != b'\\' {
             out.push(bytes[i]);
             i += 1;
             continue;
+        }
+        if i + 1 >= bytes.len() {
+            return None;
         }
         let octal = bytes
             .get(i + 1..i + 4)
             .filter(|d| d.iter().all(|b| (b'0'..=b'7').contains(b)));
         if let Some(d) = octal {
-            out.push((d[0] - b'0') * 64 + (d[1] - b'0') * 8 + (d[2] - b'0'));
+            let v =
+                u16::from(d[0] - b'0') * 64 + u16::from(d[1] - b'0') * 8 + u16::from(d[2] - b'0');
+            let byte = u8::try_from(v).ok()?;
+            out.push(byte);
             i += 4;
             continue;
         }
@@ -141,7 +148,7 @@ fn unquote(value: &str) -> String {
         });
         i += 2;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 const SHALLOW_UNSUPPORTED: &str =
@@ -183,7 +190,11 @@ pub fn handle_option(state: &mut OptionState, rest: &str) -> OptionReply {
         // `git push --force-with-lease`: `<ref>:<expected oid>` (empty: must not exist). The
         // push plan overwrites the ref only while it still points there (`plan_pushes`).
         "cas" => {
-            let value = unquote(value);
+            let Some(value) = unquote(value) else {
+                return OptionReply::Error(format!(
+                    "--force-with-lease has an invalid escape sequence in {value:?}"
+                ));
+            };
             match value.split_once(':') {
                 Some((r, oid))
                     if r.starts_with("refs/")
@@ -293,6 +304,30 @@ mod tests {
             handle_option(&mut s, "cas refs/heads/main:abc"),
             OptionReply::Error(_)
         ));
+    }
+
+    #[test]
+    fn cas_rejects_octal_escape_overflow_without_panicking_or_wrapping() {
+        let oid = "a".repeat(40);
+        for bad in [
+            format!("cas \"refs/heads/a\\400b:{oid}\""),
+            format!("cas \"refs/heads/a\\777b:{oid}\""),
+            format!("cas \"refs/heads/a\\457b:{oid}\""),
+            "cas \"refs/heads/main\\\"".to_string(),
+        ] {
+            let mut s = OptionState::default();
+            assert!(
+                matches!(handle_option(&mut s, &bad), OptionReply::Error(_)),
+                "expected Error for {bad}"
+            );
+            assert!(s.leases.is_empty(), "must not record lease for {bad}");
+        }
+        // Max valid octal byte (0o377 = 255) is accepted without panicking.
+        let mut s = OptionState::default();
+        assert_eq!(
+            handle_option(&mut s, &format!("cas \"refs/heads/a\\377b:{oid}\"")),
+            OptionReply::Ok
+        );
     }
 
     #[test]

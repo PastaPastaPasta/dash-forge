@@ -365,12 +365,33 @@ impl ExternalTarget {
     }
 
     /// Build from a profile (resolving its secrets). Errors for the Platform kind.
+    ///
+    /// Note: `client` is forwarded to [`super::Profile::build_backend`] for API compatibility and
+    /// ignored; each backend constructs its own no-redirect credentialed client and egress-checked
+    /// read client.
     pub fn from_profile(
         name: &str,
         profile: &super::Profile,
         client: &reqwest::Client,
     ) -> Result<Self> {
         let backend = profile.build_backend(client)?.ok_or_else(|| {
+            Error::Config(format!(
+                "profile {name:?} is Platform storage, not external"
+            ))
+        })?;
+        Ok(Self::new(
+            name,
+            backend,
+            profile.public_gateway().map(str::to_string),
+            profile.can_reread(),
+        ))
+    }
+
+    /// Build from an [`crate::user_sync::Origin::Shared`] profile supplied by a repository owner:
+    /// enforces public HTTPS URLs on every endpoint and routes every request through
+    /// [`super::egress::shared_backend_client`] (`PublicOnlyResolver`, no redirects, no proxy).
+    pub fn from_shared_profile(name: &str, profile: &super::Profile) -> Result<Self> {
+        let backend = profile.build_shared_backend()?.ok_or_else(|| {
             Error::Config(format!(
                 "profile {name:?} is Platform storage, not external"
             ))
