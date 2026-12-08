@@ -429,6 +429,9 @@ pub struct CreateOptions {
     /// `dash.allowPrivateUri`), so later plain `git push`es record it too.
     #[arg(long)]
     pub allow_private_uri: bool,
+    /// Create a public repository (the default; explicit alias for scripts and `gh` muscle memory).
+    #[arg(long, conflicts_with = "private")]
+    pub public: bool,
     /// Create a private repository: contents (code, ref names, issues, PRs, comments,
     /// reviews) are encrypted to its members. Needs an encryption key on your identity
     /// (`dg auth keys add --encryption`). Its owner can make it public later, once and for good,
@@ -993,8 +996,11 @@ pub enum IssueCommand {
         #[arg(long)]
         title: String,
         /// Issue body.
-        #[arg(long, default_value = "")]
+        #[arg(long, default_value = "", conflicts_with = "body_file")]
         body: String,
+        /// Read the issue body from a file (`-` for stdin).
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<PathBuf>,
         /// Members-only: only the repository's members can read it (everyone still sees that
         /// something was posted, by whom and when). Needs your encryption key, and members-only
         /// content turned on in the repository (`dg repo members enable`).
@@ -1042,8 +1048,15 @@ pub enum IssueCommand {
         /// The issue number.
         number: u64,
         /// Comment body.
-        #[arg(long)]
-        body: String,
+        #[arg(
+            long,
+            conflicts_with = "body_file",
+            required_unless_present = "body_file"
+        )]
+        body: Option<String>,
+        /// Read the comment body from a file (`-` for stdin).
+        #[arg(long, value_name = "FILE")]
+        body_file: Option<PathBuf>,
         /// Reply to this comment (its thread; `id` in `dg issue view --json`). A reply in a
         /// members-only conversation is members-only, and one in a conversation for specific
         /// people goes to its people.
@@ -1530,26 +1543,7 @@ pub enum PrCommand {
     /// Open a pull request from a branch of this repo or of your fork.
     Create(Box<PrCreateArgs>),
     /// List pull requests.
-    List {
-        /// The repository (`owner/name`).
-        repo: String,
-        /// Max results (0 = one page of 100).
-        #[arg(long, default_value_t = 0)]
-        limit: u32,
-        /// State filter (`closed` includes merged ones, as on GitHub).
-        #[arg(long, value_enum, default_value = "open")]
-        state: PrStateArg,
-        /// Also list the pull requests maintainers hid, marked with who hid them and why (left
-        /// out by default, as on the web). Meant for maintainers reviewing hides; reading them
-        /// is public. In `--json`, `count` (rows shown) plus `hiddenOmitted` (rows left out) is
-        /// the rows read in the state asked for; `truncated` says whether older PRs exist.
-        #[arg(long)]
-        include_hidden: bool,
-        /// Only the pull requests for this audience: `public`, `members` (members-only, listed
-        /// even when you can't read them) or `people` (sent to specific people).
-        #[arg(long, value_enum)]
-        audience: Option<AudienceArg>,
-    },
+    List(Box<PrListArgs>),
     /// View a pull request: state, reviewers, approvals, reviews, threads.
     View {
         /// The repository (`owner/name`).
@@ -2048,6 +2042,62 @@ pub struct PrMergeArgs {
     pub record_bypass: bool,
 }
 
+/// Sort order for `dg pr list`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum PrSortArg {
+    /// Newest PR number first (default).
+    Newest,
+    /// Oldest PR number first.
+    Oldest,
+}
+
+/// `dg pr list` arguments.
+#[derive(Debug, clap::Args)]
+pub struct PrListArgs {
+    /// The repository (`owner/name`).
+    pub repo: String,
+    /// Max results per page (1-100; 0 = 100).
+    #[arg(long, default_value_t = 0)]
+    pub limit: u32,
+    /// State filter (`closed` includes merged ones, as on GitHub).
+    #[arg(long, value_enum, default_value = "open")]
+    pub state: PrStateArg,
+    /// Only pull requests by this author (identity id, DPNS name, or `me`).
+    #[arg(long)]
+    pub author: Option<String>,
+    /// Only pull requests with this label (repeatable: every one must match).
+    #[arg(long = "label", value_name = "NAME")]
+    pub labels: Vec<String>,
+    /// Only pull requests assigned to this identity (id, DPNS name, `me`), or `none`.
+    #[arg(long)]
+    pub assignee: Option<String>,
+    /// Only pull requests targeting this base branch (short name or `refs/heads/...`).
+    #[arg(long, value_name = "BRANCH")]
+    pub base: Option<String>,
+    /// Only pull requests from this head branch (short name or `refs/heads/...`).
+    #[arg(long, value_name = "BRANCH")]
+    pub head: Option<String>,
+    /// Filter by draft status (`--draft` for drafts only; `--draft=false` to exclude drafts).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
+    pub draft: Option<bool>,
+    /// Page number, 1-based.
+    #[arg(long, default_value_t = 1)]
+    pub page: u32,
+    /// Sort order (`newest` or `oldest`).
+    #[arg(long, value_enum, default_value = "newest")]
+    pub sort: PrSortArg,
+    /// Also list the pull requests maintainers hid, marked with who hid them and why (left
+    /// out by default, as on the web). Meant for maintainers reviewing hides; reading them
+    /// is public. In `--json`, `count` (rows shown) plus `hiddenOmitted` (rows left out) is
+    /// the rows read in the state asked for; `truncated` says whether older PRs exist.
+    #[arg(long)]
+    pub include_hidden: bool,
+    /// Only the pull requests for this audience: `public`, `members` (members-only, listed
+    /// even when you can't read them) or `people` (sent to specific people).
+    #[arg(long, value_enum)]
+    pub audience: Option<AudienceArg>,
+}
+
 /// `dg pr create` arguments.
 #[derive(Debug, clap::Args)]
 pub struct PrCreateArgs {
@@ -2057,8 +2107,11 @@ pub struct PrCreateArgs {
     #[arg(long)]
     pub title: Option<String>,
     /// PR body.
-    #[arg(long, default_value = "")]
+    #[arg(long, default_value = "", conflicts_with = "body_file")]
     pub body: String,
+    /// Read the PR body from a file (`-` for stdin).
+    #[arg(long, value_name = "FILE")]
+    pub body_file: Option<PathBuf>,
     /// Base branch in the target repo (default: its default branch).
     #[arg(long)]
     pub base: Option<String>,
@@ -2156,7 +2209,7 @@ pub enum ReleaseCommand {
 }
 
 /// `dg release create` arguments.
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Clone, clap::Args)]
 pub struct ReleaseCreateArgs {
     /// The repository (`owner/name`).
     pub repo: String,
@@ -2167,8 +2220,11 @@ pub struct ReleaseCreateArgs {
     #[arg(long, visible_alias = "title", short = 't', default_value = "")]
     pub name: String,
     /// Release notes.
-    #[arg(long, default_value = "")]
+    #[arg(long, default_value = "", conflicts_with = "notes_file")]
     pub notes: String,
+    /// Read the release notes from a file (`-` for stdin).
+    #[arg(long, value_name = "FILE")]
+    pub notes_file: Option<PathBuf>,
     /// Mark the release yanked (`--yanked=false` un-yanks it). A public release is yanked only
     /// when a revision says so; a private one keeps its last revision's by default.
     #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
@@ -3280,18 +3336,12 @@ mod tests {
         let cli = Cli::parse_from(["dg", "pr", "list", "o/r", "--state", "merged"]);
         assert!(matches!(
             cli.command,
-            Command::Pr(PrCommand::List {
-                state: PrStateArg::Merged,
-                ..
-            })
+            Command::Pr(PrCommand::List(ref a)) if a.state == PrStateArg::Merged
         ));
         let cli = Cli::parse_from(["dg", "pr", "list", "o/r", "--include-hidden"]);
         assert!(matches!(
             cli.command,
-            Command::Pr(PrCommand::List {
-                include_hidden: true,
-                ..
-            })
+            Command::Pr(PrCommand::List(ref a)) if a.include_hidden
         ));
         let cli = Cli::parse_from(["dg", "issue", "list", "o/r", "--include-hidden"]);
         assert!(
@@ -3648,5 +3698,209 @@ mod tests {
         assert_eq!(VerdictArg::Approve.code(), 1);
         assert_eq!(VerdictArg::RequestChanges.code(), 2);
         assert_eq!(VerdictArg::Comment.code(), 3);
+    }
+
+    #[test]
+    fn short_repo_flag_works_on_branch_audience_and_embargo_cancel() {
+        let (cli, _) = infer::parse(
+            ["dg", "branch", "audience", "fix-auth", "-R", "alice/proj"]
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            || None,
+        )
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Branch {
+                cmd: Some(branch::BranchCommand::Audience {
+                    ref name,
+                    repo: Some(ref r),
+                    ..
+                })
+            } if name == "fix-auth" && r == "alice/proj"
+        ));
+
+        let (cli, _) = infer::parse(
+            ["dg", "embargo", "cancel", "4", "-R", "alice/proj"]
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            || None,
+        )
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Embargo(embargo::EmbargoCommand::Cancel {
+                number: 4,
+                repo: Some(ref r),
+            }) if r == "alice/proj"
+        ));
+    }
+
+    #[test]
+    fn body_file_notes_file_and_public_flags_parse_with_conflicts() {
+        let cli = Cli::try_parse_from([
+            "dg",
+            "issue",
+            "create",
+            "o/r",
+            "--title",
+            "t",
+            "--body-file",
+            "b.md",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Issue(IssueCommand::Create {
+                body_file: Some(ref p),
+                ..
+            }) if p == std::path::Path::new("b.md")
+        ));
+        assert!(Cli::try_parse_from([
+            "dg",
+            "issue",
+            "create",
+            "o/r",
+            "--title",
+            "t",
+            "--body",
+            "x",
+            "--body-file",
+            "b.md"
+        ])
+        .is_err());
+
+        let cli = Cli::try_parse_from(["dg", "issue", "comment", "o/r", "3", "--body-file", "-"])
+            .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Issue(IssueCommand::Comment {
+                body: None,
+                body_file: Some(ref p),
+                ..
+            }) if p == std::path::Path::new("-")
+        ));
+        assert!(Cli::try_parse_from(["dg", "issue", "comment", "o/r", "3"]).is_err());
+        assert!(Cli::try_parse_from([
+            "dg",
+            "issue",
+            "comment",
+            "o/r",
+            "3",
+            "--body",
+            "x",
+            "--body-file",
+            "c.md"
+        ])
+        .is_err());
+
+        let cli =
+            Cli::try_parse_from(["dg", "pr", "create", "o/r", "--body-file", "p.md"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Pr(PrCommand::Create(ref a)) if a.body_file.as_deref() == Some(std::path::Path::new("p.md"))
+        ));
+        assert!(Cli::try_parse_from([
+            "dg",
+            "pr",
+            "create",
+            "o/r",
+            "--body",
+            "x",
+            "--body-file",
+            "p.md"
+        ])
+        .is_err());
+
+        let cli = Cli::try_parse_from([
+            "dg",
+            "release",
+            "create",
+            "o/r",
+            "--tag",
+            "v1.0",
+            "--notes-file",
+            "n.md",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Release(ReleaseCommand::Create(ref a)) if a.notes_file.as_deref() == Some(std::path::Path::new("n.md"))
+        ));
+        assert!(Cli::try_parse_from([
+            "dg",
+            "release",
+            "create",
+            "o/r",
+            "--tag",
+            "v1.0",
+            "--notes",
+            "x",
+            "--notes-file",
+            "n.md",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn public_flag_parses_and_conflicts_with_private() {
+        let cli = Cli::try_parse_from(["dg", "repo", "create", "demo", "--public"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Repo(RepoCommand::Create(ref a)) if a.opts.public && !a.opts.private
+        ));
+        let cli = Cli::try_parse_from(["dg", "init", "--public"]).unwrap();
+        assert!(matches!(cli.command, Command::Init(ref a) if a.opts.public && !a.opts.private));
+        assert!(
+            Cli::try_parse_from(["dg", "repo", "create", "demo", "--public", "--private"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["dg", "init", "--public", "--private"]).is_err());
+    }
+
+    #[test]
+    fn pr_list_filter_pagination_and_sort_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "dg",
+            "pr",
+            "list",
+            "o/r",
+            "--author",
+            "@alice",
+            "--label",
+            "bug",
+            "--label",
+            "urgent",
+            "--assignee",
+            "me",
+            "--base",
+            "main",
+            "--head",
+            "feat",
+            "--draft",
+            "--page",
+            "2",
+            "--sort",
+            "oldest",
+        ])
+        .unwrap();
+        let Command::Pr(PrCommand::List(a)) = cli.command else {
+            panic!("not pr list");
+        };
+        assert_eq!(a.author.as_deref(), Some("@alice"));
+        assert_eq!(a.labels, vec!["bug", "urgent"]);
+        assert_eq!(a.assignee.as_deref(), Some("me"));
+        assert_eq!(a.base.as_deref(), Some("main"));
+        assert_eq!(a.head.as_deref(), Some("feat"));
+        assert_eq!(a.draft, Some(true));
+        assert_eq!(a.page, 2);
+        assert_eq!(a.sort, PrSortArg::Oldest);
+
+        let cli = Cli::try_parse_from(["dg", "pr", "list", "o/r", "--draft=false"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Pr(PrCommand::List(ref a)) if a.draft == Some(false)
+        ));
     }
 }

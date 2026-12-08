@@ -229,9 +229,9 @@ pub fn context_for(cmd: &Command) -> (Option<&'static str>, Option<&str>) {
         Command::Pr(P::Create(args)) => ("pull request not created", Some(&args.repo)),
         Command::Pr(P::Close { repo, .. }) => ("pull request not closed", Some(repo)),
         Command::Pr(P::Reopen { repo, .. }) => ("pull request not reopened", Some(repo)),
+        Command::Pr(P::List(a)) => ("could not read the pull request", Some(&a.repo)),
         Command::Pr(
-            P::List { repo, .. }
-            | P::View { repo, .. }
+            P::View { repo, .. }
             | P::Diff { repo, .. }
             | P::Checkout { repo, .. }
             | P::Verify { repo, .. }

@@ -42,15 +42,20 @@ pub async fn run(ctx: &Ctx, cmd: &IssueCommand) -> Result<()> {
             repo,
             title,
             body,
+            body_file,
             members,
             to,
         } => {
+            let body = match body_file {
+                Some(path) => read_body_file(path)?,
+                None => body.clone(),
+            };
             let ask = crate::audience::Ask {
                 members: *members,
                 public: false,
                 to,
             };
-            create(ctx, repo, title, body, ask).await
+            create(ctx, repo, title, &body, ask).await
         }
         IssueCommand::Edit {
             repo,
@@ -79,12 +84,18 @@ pub async fn run(ctx: &Ctx, cmd: &IssueCommand) -> Result<()> {
             repo,
             number,
             body,
+            body_file,
             reply_to,
             members,
             public,
             to,
             job,
         } => {
+            // clap requires exactly one of --body and --body-file
+            let body = match body {
+                Some(b) => b.clone(),
+                None => read_body_file(body_file.as_deref().unwrap_or(std::path::Path::new("-")))?,
+            };
             let ask = crate::audience::Ask {
                 members: *members,
                 public: *public,
@@ -94,7 +105,7 @@ pub async fn run(ctx: &Ctx, cmd: &IssueCommand) -> Result<()> {
                 ctx,
                 repo,
                 *number,
-                body,
+                &body,
                 reply_to.as_deref(),
                 ask,
                 job.as_deref(),

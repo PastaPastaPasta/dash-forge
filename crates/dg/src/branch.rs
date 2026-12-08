@@ -77,7 +77,7 @@ pub enum BranchCommand {
         #[arg(long, value_name = "WHO")]
         to: Option<String>,
         /// The repository (`owner/name`; inside a clone, the clone's).
-        #[arg(long)]
+        #[arg(short = 'R', long)]
         repo: Option<String>,
     },
     /// Share a members-only branch, as it is now, with people who aren't members. They get it

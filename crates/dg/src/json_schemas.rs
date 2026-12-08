@@ -255,6 +255,31 @@ fn builders_match_their_commands_schemas() {
     }
     assert_valid("org sign", &made);
     assert_valid("org finish", &made);
+    assert_valid(
+        "ci log",
+        &json!({ "name": "build", "bytes": 12, "output": "/tmp/build.log" }),
+    );
+    assert_valid(
+        "ci log",
+        &json!({ "name": "build", "bytes": 12, "log": "ok\n" }),
+    );
+    let ci_log_schema = compile(&schema_file("ci log", 0));
+    assert!(
+        !problems(
+            &ci_log_schema,
+            &versioned(&json!({ "name": "build", "bytes": 12 })),
+        )
+        .is_empty(),
+        "ci log without output or log must fail oneOf"
+    );
+    assert!(
+        !problems(
+            &ci_log_schema,
+            &versioned(&json!({ "name": "build", "bytes": 12, "output": "x", "log": "y" })),
+        )
+        .is_empty(),
+        "ci log with both output and log must fail oneOf"
+    );
 }
 
 // Review round 1 of the schemas: each of the commands below printed a shape its schema did not
