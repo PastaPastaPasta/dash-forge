@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 # Per-push gate: the web app + the TS FORGE_RULES_V2 conformance suite (the
 # cross-client parity contract). The Rust workspace pulls in the Dash Platform SDK
 # (a git dependency pinned to an immutable tag in Cargo.toml); building that
@@ -108,6 +111,24 @@ jobs:
       - run: tools/audit/no-devnet-copy.sh --self-test
       - run: tools/audit/no-devnet-copy.sh
 
+  # Conformance vectors and dg --json schemas must stay in sync with their generators.
+  vectors-fresh:
+    name: vectors match generators
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check sealed board vectors
+        run: python3 tools/private-repos-vectors/boards.py --check
+      - name: Check dg --json schemas
+        run: |
+          python3 docs/schemas/generate.py --check
+          python3 e2e/cli/json_check.py --cases e2e/cli/json-fixtures
+
   web:
     name: web
     runs-on: ubuntu-latest
@@ -116,6 +137,8 @@ jobs:
         working-directory: forge-web
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
           version: 11
@@ -164,10 +187,12 @@ jobs:
         working-directory: tools/mint-identity
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: tools/mint-identity/package-lock.json
-      - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund --ignore-scripts
       - run: npm test

@@ -114,6 +114,33 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: '@dashevo/*'
 
+  - package-ecosystem: npm
+    directory: /infra/workers-site
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      tooling-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: npm
+    directory: /tools/org-vectors
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      tooling-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@dashevo/*'
+
   # --- GitHub Actions ---------------------------------------------------------------------
   # Workflows, plus the two composite actions this repository publishes. The pins in them are
   # full commit shas with a version comment; Dependabot updates both together.
@@ -128,16 +155,13 @@ updates:
     groups:
       actions:
         patterns: ['*']
-
-  # --- Docker -----------------------------------------------------------------------------
-  # Base images are pinned by digest in each Dockerfile.
     ignore:
-      # Until the testnet launch (G4), decided 2026-10-17: no major upgrades. Pre-1.0 crates whose minor
-      # bump breaks (secp256k1 0.31+, tower-http 0.7+) are held by version below. Revisit after launch.
+      # Hold major action bumps until reviewed.
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
 
-
+  # --- Docker -----------------------------------------------------------------------------
+  # Base images are pinned by digest in each Dockerfile.
   - package-ecosystem: docker
     directories:
       - /crates/forge-relay
