@@ -111,7 +111,7 @@ jobs:
       - run: tools/audit/no-devnet-copy.sh --self-test
       - run: tools/audit/no-devnet-copy.sh
 
-  # Conformance vectors that use stdlib Python alone must stay in sync with their generators.
+  # Conformance vectors and dg --json schemas must stay in sync with their generators.
   vectors-fresh:
     name: vectors match generators
     runs-on: ubuntu-latest

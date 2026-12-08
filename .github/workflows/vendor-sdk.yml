@@ -254,10 +254,11 @@ jobs:
     name: Publish the pre-release
     needs: build
     # A dispatch from any other branch builds and checks, but never publishes.
+    # Note: the `release` environment restricts deployments to `v*` tags, so this master-only
+    # job cannot use it without a dedicated master-allowing environment in repository settings.
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: release
     permissions:
       contents: write # create the release and upload its assets
       id-token: write # Sigstore OIDC token for the provenance attestation

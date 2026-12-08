@@ -163,11 +163,9 @@ Every feature and operational change preserves all six invariants:
 - [ ] **Continuous `dg import` loop / `--since` mode:** continuous mirroring currently runs via the Mirror Action or GitLab CI schedule rather than a built-in `dg import` daemon loop.
 
 #### Phase 5 — Daily-driver parity
-- [x] Line-level diffs, inline review comments, approve/request-changes, re-review, suggestions, batch apply, and real browser merges for public repositories (fast-forward, 3-way xdiff merge commit, squash, and rebase merge).
-- [x] Web PR creation, forks, releases with assets (plus edit/yank/unpublish/restore for sealed releases), Boards (Kanban, Table, Roadmap + `dg board`, #611), labels, assignees, milestones, commit pagination, xdiff-parity blame with edit-aware rename detection, in-repo code search (#345), poll-based inbox, `forge-relay`, `forge-runner`, `forge-gateway`, optional `forge-notify`, and parity wave P1 (#343–#356).
-- [ ] **Web file editing** (CodeMirror → commit → push).
-- [ ] **Private-repo browser merges and private-to-private mirroring:** open (`forge-web/lib/merge/runner.ts:248` refuses private repositories and directs maintainers to `dg pr merge`).
-- [ ] **Public release edit, yank, and restore in the web app** (`dg release` supports `--yanked`; web UI covers sealed releases only).
+- [x] Line-level diffs, inline review comments, approve/request-changes, re-review, suggestions, batch apply, and real browser merges for public and private repositories (fast-forward, 3-way xdiff merge commit, squash, and rebase merge).
+- [x] Web PR creation, forks, public and sealed releases with assets (plus edit/yank/unpublish/restore, #934), web file creation/editing/deletion/upload in public repositories (#926), Markdown formatting toolbar (#935), Boards (Kanban, Table, Roadmap + `dg board`, #611), labels, assignees, milestones, commit pagination, xdiff-parity blame with edit-aware rename detection, in-repo code search (#345), poll-based inbox, `forge-relay`, `forge-runner`, `forge-gateway`, optional `forge-notify`, and parity wave P1 (#343–#356).
+- [ ] **Private-repo browser branch commits and private-to-private mirroring:** direct branch file editing, Update branch, Apply suggestion, and private-to-private mirroring remain `dg`-only.
 
 #### Phase 5b — Mixed visibility (members-only content in public repositories)
 - [x] Members-only issues, comments, reviews, letters, maintainer bundles, author **Make public**, environments (`dg env`), Read role, SECURITY.md page, members-only branches and PRs (`dg publish`), narrower branches, branch sharing, bots and agents (`dg bot`, runner agents mode), whole-repo **Make public**, and publication dates (`dg embargo`), with Beta surfaces labelled in `forge-web/lib/beta.ts` (#445–#488, #511).
@@ -202,10 +200,8 @@ Open launch hardening & operational work (priority order):
 
 ### Product & engineering roadmap (next & later)
 
-- [ ] **Web file editing:** CodeMirror editor → commit → push from the browser.
-- [ ] **Private-repo browser merges and private-to-private mirroring:** open (`forge-web/lib/merge/runner.ts:248` refuses private repositories and directs maintainers to `dg pr merge`).
+- [ ] **Private-repo browser branch commits and private-to-private mirroring:** direct file editing, Update branch, Apply suggestion, and private-to-private mirroring in private repositories (PR merges work in the browser).
 - [ ] **Sealed private milestones and labels:** encrypt private milestones and (pending D-O) label definitions.
-- [ ] **Public release edit, yank, and restore in `forge-web`:** match CLI and sealed-release web parity.
 - [ ] **Next.js 14 → 15 upgrade:** upgrade `forge-web` from Next.js `14.2.35` to Next.js 15.
 - [ ] **Upstream wallet & Platform proposals (`docs/upstream/`):** responder authentication, login-key rotation salt, Dash Forge known-app branding/callback list, and Platform contract asks A1, A3, and A5–A9.
 - [ ] **Beta feature graduation:** polish rough edges and remove Beta badges in `forge-web/lib/beta.ts`.
