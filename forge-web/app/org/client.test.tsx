@@ -39,18 +39,29 @@ function request(id: string): RequestView {
   }
 }
 
-const page = vi.hoisted(() => ({ params: new URLSearchParams(), view: null as unknown, records: [] as unknown[], sdkReady: false, listRepos: vi.fn(async () => ({ owned: [] as unknown[] })) }))
+const page = vi.hoisted(() => ({
+  params: new URLSearchParams(),
+  view: null as unknown,
+  viewError: null as string | null,
+  forgeRead: null as unknown,
+  forgeError: null as string | null,
+  records: [] as unknown[],
+  sdkReady: false,
+  showStubs: false,
+  listRepos: vi.fn(async () => ({ owned: [] as unknown[] })),
+}))
 vi.mock('next/navigation', async (orig) => ({ ...(await orig<typeof import('next/navigation')>()), useSearchParams: () => page.params, usePathname: () => '/org/', useRouter: () => ({ push: () => undefined, replace: () => undefined, prefetch: () => undefined }) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: null, signer: null }) }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => (page.sdkReady ? { sdk: {}, ready: true } : { sdk: null, ready: false }) }))
 vi.mock('@/lib/view', async (orig) => ({ ...(await orig<typeof import('@/lib/view')>()), listReposByOwner: page.listRepos }))
-vi.mock('@/components/org/publish-org', () => ({ PublishOrg: () => null }))
-vi.mock('@/hooks/use-forge-org', () => ({ useForgeOrg: () => ({ read: null, changes: [], error: null, working: false, reload: () => undefined }) }))
+vi.mock('@/components/org/publish-org', () => ({ PublishOrg: () => (page.showStubs ? <div data-testid="stub-publish-org" /> : null) }))
+vi.mock('@/components/org/org-profile-editor', () => ({ OrgProfileEditor: () => (page.showStubs ? <div data-testid="stub-org-profile-editor" /> : null) }))
+vi.mock('@/hooks/use-forge-org', () => ({ useForgeOrg: () => ({ read: page.forgeRead, changes: [], error: page.forgeError, working: false, reload: () => undefined }) }))
 vi.mock('@/hooks/use-orgs', async (orig) => ({
   ...(await orig<typeof import('@/hooks/use-orgs')>()),
   ORGS_ON: true,
   useOrgRecords: () => page.records,
-  useOrgView: () => ({ view: page.view, error: null, polling: false, reload: () => undefined }),
+  useOrgView: () => ({ view: page.view, error: page.viewError, polling: false, reload: () => undefined }),
 }))
 
 const { OrgClient, OrgNextStep, turnedDone } = await import('./client')
@@ -71,6 +82,11 @@ afterEach(() => {
   forgetOrg('testnet', record.orgId)
   localStorage.clear()
   page.sdkReady = false
+  page.view = null
+  page.viewError = null
+  page.forgeRead = null
+  page.forgeError = null
+  page.showStubs = false
   page.listRepos.mockClear()
 })
 
@@ -184,4 +200,49 @@ it('turnedDone: only a transition seen on this page, and not for requests this t
   expect(turnedDone(before, [r('a', 'done')], new Set(['a']))).toBe(false)
   expect(turnedDone(before, [r('b', 'done'), r('c', 'done')], new Set())).toBe(false)
   expect(turnedDone(before, [r('a', 'ready')], new Set())).toBe(false)
+})
+
+it('ForgeOrgPage shows sent banner, dismiss, OrgProfileEditor (without PublishOrg), earlier requests, and unreadLogs', () => {
+  const forgeRecord = { ...record, room: record.orgId }
+  page.records = [forgeRecord]
+  page.showStubs = true
+  const linked = request('0123456789abcdef')
+  const earlierDone = { ...request('aaaa1111bbbb2222'), status: 'done' as const }
+  page.view = {
+    record: forgeRecord,
+    roster: { threshold: 2, members: record.members } as unknown as OrgView['roster'],
+    state: {} as OrgView['state'],
+    members: [],
+    requests: [linked, earlierDone],
+    unreadLogs: 1,
+    reconnect: false,
+  } satisfies OrgView
+  page.params = new URLSearchParams({ id: record.orgId, request: '0123', sent: '1' })
+  act(() => root.render(<OrgClient />))
+
+  expect(host.querySelector('[data-testid="org-send"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="stub-publish-org"]')).toBeNull()
+  expect(host.querySelector('[data-testid="stub-org-profile-editor"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="org-unread-logs"]')?.textContent).toContain("One member's messages")
+  expect(host.textContent).toContain('Earlier requests (1)')
+
+  // Dismiss hides the linked request and sent banner and shows the dismissed notice.
+  act(() => (host.querySelector('[data-testid="org-dismiss"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="org-send"]')).toBeNull()
+  expect(host.querySelector('[data-testid="org-dismissed"]')?.textContent).toBe('Dismissed · Back to Acme')
+})
+
+it('ForgeOrgPage shows a loading state while requests load and surfaces request-load errors even when the org read succeeded', () => {
+  const forgeRecord = { ...record, room: record.orgId }
+  page.records = [forgeRecord]
+  page.forgeRead = { current: null }
+  page.view = null
+  page.viewError = null
+  page.params = new URLSearchParams({ id: record.orgId })
+  act(() => root.render(<OrgClient />))
+  expect(host.textContent).toContain("Reading the organization's requests")
+
+  page.viewError = 'Could not read requests from Platform'
+  act(() => root.render(<OrgClient />))
+  expect(host.textContent).toContain('Could not read requests from Platform')
 })

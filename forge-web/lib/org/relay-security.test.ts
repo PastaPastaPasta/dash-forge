@@ -82,4 +82,17 @@ describe('org relay SSRF & fetch hardening', () => {
       redirect: 'error',
     })
   })
+
+  it('pullRoom rejects query/fragment URLs, oversized pages, and message floods', async () => {
+    await expect(pullRoom('https://multisig.dashhq.org?x=1', 'room1')).rejects.toThrow(/query or fragment/)
+    await expect(pullRoom('https://multisig.dashhq.org#frag', 'room1')).rejects.toThrow(/query or fragment/)
+
+    const bigBody = JSON.stringify({ messages: [{ envelope: 'a'.repeat(1024) }], next: 1, more: false })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(bigBody, { status: 200 })))
+    await expect(pullRoom('https://multisig.dashhq.org', 'room1', undefined, { maxPageBytes: 256 })).rejects.toThrow(/larger than 256 bytes/)
+
+    const manyBody = JSON.stringify({ messages: [{ envelope: 1 }, { envelope: 2 }, { envelope: 3 }], next: 3, more: false })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(manyBody, { status: 200 })))
+    await expect(pullRoom('https://multisig.dashhq.org', 'room1', undefined, { maxMessages: 2 })).rejects.toThrow(/more than 2 messages/)
+  })
 })
