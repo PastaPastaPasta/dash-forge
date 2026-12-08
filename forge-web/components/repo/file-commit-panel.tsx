@@ -341,9 +341,12 @@ export function FileCommitPanel({
         forgetPrivateHome(home.repo)
       }
 
-      // If the private session closed while the write was awaiting confirmation, suppress any
-      // post-commit draft write or navigation carrying decrypted branch names or paths.
-      if (sessionClosed()) return
+      // If the private session closed while the write was awaiting confirmation, drop any saved
+      // build and suppress post-commit draft writes or navigation carrying decrypted names.
+      if (sessionClosed()) {
+        savedRuns.current.clear()
+        return
+      }
 
       if (creatingBranch) {
         savePrDraft(home.repo, {
@@ -366,7 +369,10 @@ export function FileCommitPanel({
         router.push(repoHref('/repo/pulls/new', addr, { base: access.refName, head: targetRef }))
       }
     } catch (e) {
-      if (sessionClosed()) return
+      if (sessionClosed()) {
+        savedRuns.current.clear()
+        return
+      }
       if (e instanceof CommitStepError) {
         guard.failed(e.failure)
         setSteps((s) => ({ ...s, [e.step]: 'failed' }))

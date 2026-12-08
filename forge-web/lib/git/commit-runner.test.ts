@@ -391,7 +391,7 @@ describe('runFileCommit', () => {
     // Upload failure does not claim "You weren't charged" (partial chunk writes may have charged)
     fail.add('upload')
     refNow = { state: { state: 'resolved', oid: BASE, author: 'me', createdAt: 1 }, patterns: [], routing: [] }
-    await expect(runFileCommit(makeDeps(), null, () => undefined)).rejects.toThrow(/^Could not upload changes:.*Retry to try again\.$/)
+    await expect(runFileCommit(makeDeps(), null, () => undefined)).rejects.toThrow(/^Could not upload changes:.*Try again\.$/)
     fail.clear()
 
     // Post-write divergence stops without retrying the ref write

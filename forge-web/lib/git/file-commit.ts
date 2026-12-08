@@ -571,19 +571,20 @@ export async function survivingParentDirAfterDelete(
   try {
     const commitObj = await reader.readObject(baseTip.toLowerCase())
     if (commitObj === undefined || commitObj.type !== 'commit') return ''
-    let treeOid = parseCommit(commitObj.bytes).tree
+    const rootTreeOid = parseCommit(commitObj.bytes).tree
+    if (rootTreeOid === EMPTY_TREE_OID) return ''
+    const rootTreeObj = await reader.readObject(rootTreeOid)
+    if (rootTreeObj === undefined || rootTreeObj.type !== 'tree') return ''
+    let entries = parseTree(rootTreeObj.bytes)
     const dirCounts: { readonly dir: string; readonly count: number }[] = []
     for (let i = 0; i < segments.length - 1; i++) {
-      if (treeOid === EMPTY_TREE_OID) return ''
-      const treeObj = await reader.readObject(treeOid)
-      if (treeObj === undefined || treeObj.type !== 'tree') return ''
       const seg = segments[i] as string
-      const next = parseTree(treeObj.bytes).find((e) => e.name === seg && e.mode === MODE_TREE)
-      if (next === undefined) return ''
+      const next = entries.find((e) => e.name === seg && e.mode === MODE_TREE)
+      if (next === undefined || next.oid === EMPTY_TREE_OID) return ''
       const childTreeObj = await reader.readObject(next.oid)
       if (childTreeObj === undefined || childTreeObj.type !== 'tree') return ''
-      dirCounts.push({ dir: segments.slice(0, i + 1).join('/'), count: parseTree(childTreeObj.bytes).length })
-      treeOid = next.oid
+      entries = parseTree(childTreeObj.bytes)
+      dirCounts.push({ dir: segments.slice(0, i + 1).join('/'), count: entries.length })
     }
     for (let i = dirCounts.length - 1; i >= 0; i--) {
       const item = dirCounts[i] as { readonly dir: string; readonly count: number }

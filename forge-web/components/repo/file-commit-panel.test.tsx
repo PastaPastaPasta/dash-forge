@@ -283,6 +283,63 @@ describe('FileCommitPanel', () => {
     expect(pushMock).not.toHaveBeenCalled()
   })
 
+  it('clears savedRuns if a private commit fails after private sessions close', async () => {
+    let rejectRun!: (err: unknown) => void
+    let capturedRuns: FileCommitRuns | null = null
+    runKeyedBox.impl = (runs, key, baseTip, targetRef) => {
+      capturedRuns = runs
+      return new Promise((_resolve, reject) => {
+        rejectRun = (err) => {
+          const built: FileCommit = {
+            commit: 'bb'.repeat(20),
+            tree: 'cc'.repeat(20),
+            pack: { bytes: new Uint8Array([1, 2, 3]), objectCount: 1, packHash: 'h' },
+            files: ['secret.txt'],
+          }
+          const partial: FileCommitRun = { baseTip, targetRef, commitOid: built.commit, done: ['verify'] }
+          runs.set(key, { runKey: commitRunKey(baseTip, targetRef, built.commit), run: partial, built })
+          reject(err)
+        }
+      })
+    }
+
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('private')}
+          addr={addr}
+          access={makeAccess({ suggestedBranch: 'secret-patch-1' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Secret update"
+          submitLabel="Commit changes"
+          proposeLabel="Propose changes"
+          estimatedBytes={100}
+          draftKey="d2b"
+          buildCommit={vi.fn()}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+
+    act(() => {
+      q('file-commit-submit')?.click()
+    })
+
+    // Vault locks while upload is in flight
+    act(() => {
+      for (const l of privateCloseListeners) l()
+    })
+
+    // In-flight step rejects and re-populates savedRuns; panel must wipe savedRuns immediately
+    await act(async () => {
+      rejectRun(new CommitStepError('upload', 'vault locked', { baseTip: BASE_TIP, targetRef: 'refs/heads/secret-patch-1', commitOid: 'bb'.repeat(20), done: ['verify'] }))
+      await Promise.resolve()
+    })
+
+    expect(capturedRuns!.size).toBe(0)
+    expect(q('file-commit-retry')).toBeNull()
+  })
+
   it('shows Retry only for matching inputs and checks reduced ref-only cost when retrying after manifest landed', async () => {
     const built: FileCommit = {
       commit: 'bb'.repeat(20),

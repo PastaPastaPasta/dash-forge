@@ -162,7 +162,7 @@ function stepFailureMessage(run: FileCommitRun, step: CommitStepId, reason: stri
   const uploaded = run.done.includes('upload')
   const recorded = run.done.includes('manifest')
   if (!uploaded) {
-    return `Could not upload changes: ${reason}. Retry to try again.`
+    return `Could not upload changes: ${reason}. Try again.`
   }
   if (!recorded) {
     return `Changes were uploaded, but recording the upload failed: ${reason}. Retry to finish without uploading again.`
