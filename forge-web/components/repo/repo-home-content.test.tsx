@@ -259,3 +259,22 @@ describe('an empty repo an organization owns, for a member of it who cannot push
     expect(ask()).toBeNull()
   })
 })
+
+describe('the empty repo’s Create a new file action', () => {
+  it('shows for the owner and maintainers, and stays hidden from visitors and triage members', () => {
+    render(home([]))
+    expect(q('empty-create-file')).toBeNull()
+
+    identity = 'triage-user'
+    role = 'triage'
+    render(home([]))
+    expect(q('empty-create-file')).toBeNull()
+
+    identity = OWNER
+    role = null
+    render(home([]))
+    const link = q('empty-create-file')
+    expect(link?.textContent).toContain('Create a new file')
+    expect(link?.getAttribute('href')).toContain('/repo/new/?')
+  })
+})

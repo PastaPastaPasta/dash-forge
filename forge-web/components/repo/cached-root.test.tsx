@@ -48,6 +48,7 @@ vi.mock('@/components/repo/phone-clone', () => ({ PhoneCloneBox: () => null }))
 vi.mock('@/components/repo/fork-sync', () => ({ ForkSyncBar: () => null }))
 vi.mock('@/lib/view/repo-facts', () => ({ loadRepoFacts: async () => undefined }))
 vi.mock('@/components/repo/permalink', () => ({ pinnedHref: () => '', usePermalinkKey: () => undefined }))
+vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role: null, known: true, failed: false, retry: () => undefined }) }))
 
 const { RepoHomeContent } = await import('./repo-home-content')
 const { CachedRootView, settlePreview, UPDATED_NOTE_MS } = await import('./cached-root')

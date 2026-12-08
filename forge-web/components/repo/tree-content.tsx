@@ -7,6 +7,7 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import Link from 'next/link'
 import type { BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
 import { isMissingPathError, readTree, selectedTip, selectRef, treeAtPath, type TreeEntry } from '@/lib/view'
@@ -22,9 +23,11 @@ import { PathBreadcrumb } from '@/components/repo/path-breadcrumb'
 import { PathActions } from '@/components/repo/path-actions'
 import { RefDeletedState, RefSwitcher, unknownRefState } from '@/components/repo/ref-switcher'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
-import type { RepoAddress } from '@/hooks/use-query-param'
+import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
+import { useViewerRole } from '@/hooks/use-repo-chrome'
+import { fileEditAccess } from '@/components/repo/file-edit-access'
 import { pinnedHref, usePermalinkKey } from '@/components/repo/permalink'
-import { FolderOpen } from 'lucide-react'
+import { FolderOpen, Plus } from 'lucide-react'
 
 async function loadDir(reader: BrowseReader, tip: PeeledTip, path: string): Promise<TreeEntry[]> {
   const tree = await rootTreeOf(reader, tip)
@@ -43,8 +46,10 @@ export function TreeContent({
   refParam?: string
 }): JSX.Element {
   const [goToFileSlot, setGoToFileSlot] = useState<HTMLDivElement | null>(null)
+  const { role } = useViewerRole(home.repo)
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, refParam)
   const tipOid = selectedTip(selected)
+  const editAccess = fileEditAccess({ home, role, selected })
   const unknown = unknownRefState(home, addr, selected, refParam, path)
   if (unknown !== null) return unknown
   // An enumerated ref with no tip was deleted; only a ref with no entry at all is "empty".
@@ -61,6 +66,15 @@ export function TreeContent({
         <PathBreadcrumb addr={addr} path={path} refParam={refParam} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div ref={setGoToFileSlot} className="contents" />
+          {editAccess.allowed ? (
+            <Link
+              href={repoHref('/repo/new', addr, { ...(path ? { path } : {}), ...(refParam ? { ref: refParam } : {}) })}
+              data-testid="add-file"
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-anvil-300 bg-white px-2.5 text-dense font-medium text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 coarse:min-h-11 coarse:px-3 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden /> Add file
+            </Link>
+          ) : null}
           {path ? <PathActions addr={addr} path={path} refParam={refParam} show={['history']} /> : null}
         </div>
       </div>

@@ -10,7 +10,7 @@ export function BlobClient(): JSX.Element {
   const refParam = useParam('ref')
   return (
     <RepoScaffold addr={addr} browse refParam={refParam} rail={false} verification>
-      {(home) => <BlobContent home={home} addr={addr} path={path} refParam={refParam} />}
+      {(home, reload) => <BlobContent home={home} addr={addr} path={path} refParam={refParam} reload={reload} />}
     </RepoScaffold>
   )
 }

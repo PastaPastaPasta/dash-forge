@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { FileText, GitBranch, GitCommit, Rocket } from 'lucide-react'
+import { FileText, GitBranch, GitCommit, Plus, Rocket } from 'lucide-react'
 import { CopyRow } from '@/components/ui/copy-row'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { dashRange, PUSH_COST_DASH } from '@/lib/sdk/cost'
@@ -68,6 +68,7 @@ import { expectCliKey } from '@/lib/auth/key-watch'
 import { useOrgRecords } from '@/hooks/use-orgs'
 import { asksOrgForMaintain, askMaintainHref, branchProtected, orgMemberRequestsApply } from '@/lib/org/repo-access'
 import { buttonClass } from '@/components/ui/button'
+import { fileEditAccess } from '@/components/repo/file-edit-access'
 import { CachedRootView, previewFits, UpdatedNote, useUpdatedNote, type RootPreview } from '@/components/repo/cached-root'
 import { rootCacheable, writeRootCache } from '@/lib/view/root-cache'
 
@@ -176,6 +177,8 @@ function RootBody({
   /** The last-seen list, shown until this one is read. */
   cached: JSX.Element | null
 }): JSX.Element {
+  const { role } = useViewerRole(home.repo)
+  const editAccess = fileEditAccess({ home, role, selected })
   const key = repoKey(home.repo)
   const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [key, tipOid])
   const updated = useUpdatedNote(preview, tipOid, data !== null)
@@ -258,7 +261,18 @@ function RootBody({
           {commitCountLabel(commits.data)}
         </Link>
         <UpdatedNote oid={updated} />
-        <GoToFile reader={reader} repoKey={key} tipOid={tipOid} rootTree={rootTreeOf} addr={addr} refParam={refParam} className="ml-auto" />
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <GoToFile reader={reader} repoKey={key} tipOid={tipOid} rootTree={rootTreeOf} addr={addr} refParam={refParam} />
+          {editAccess.allowed ? (
+            <Link
+              href={repoHref('/repo/new', addr, refParam ? { ref: refParam } : {})}
+              data-testid="add-file"
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-anvil-300 bg-white px-2.5 text-dense font-medium text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 coarse:min-h-11 coarse:px-3 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden /> Add file
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       {/* A fork's default branch against its parent's (GitHub's "Sync fork" bar). The fork's
@@ -400,6 +414,13 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
   })
   // While an org member's role is read, neither the push steps nor the ask: one of them would jump away.
   const askOrg = orgAsk !== null
+  const emptyRole = role ?? (identity !== null && identity === home.repo.ownerId ? 'maintainer' : null)
+  const emptyEditAccess = fileEditAccess({
+    home,
+    role: emptyRole,
+    selected: selectRef(home.branches, home.tags, home.defaultBranch, ''),
+    allowEmptyRepo: true,
+  })
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'
   return (
     <section
@@ -426,9 +447,20 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
             </Link>
           </div>
         ) : orgAsk === 'pending' ? null : (
-          <p className={`mt-1 ${note}`}>
-            {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
-          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <p className={note}>
+              {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
+            </p>
+            {emptyEditAccess.allowed ? (
+              <Link
+                href={repoHref('/repo/new', addr)}
+                className={buttonClass({ variant: 'primary', size: 'sm' })}
+                data-testid="empty-create-file"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden /> Create a new file
+              </Link>
+            ) : null}
+          </div>
         )}
       </div>
 

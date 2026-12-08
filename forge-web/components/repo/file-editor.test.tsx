@@ -1,0 +1,372 @@
+// @vitest-environment jsdom
+/**
+ * FileEditorBody tests: path validation, CRLF/BOM preservation, no-op commit disabling,
+ * Edit/Preview changes tabs (diff + Markdown), dirty beforeunload & Cancel confirmation,
+ * and private-repo in-memory isolation (never persists to storage, clears on session close).
+ */
+
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { EditableAccess } from '@/components/repo/file-edit-access'
+import { decodeEditableText } from '@/lib/git/file-commit'
+import type { RepoHome } from '@/lib/view'
+
+const pushMock = vi.fn()
+const privateCloseListeners = new Set<() => void>()
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+}))
+
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}))
+
+vi.mock('@/contexts/auth-context', () => ({
+  useAuth: () => ({
+    identity: 'USER1',
+    signer: { identityId: 'USER1', network: 'testnet', getSigningKeyWif: () => '' },
+    locked: false,
+  }),
+}))
+
+vi.mock('@/hooks/use-sdk', () => ({
+  useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }),
+}))
+
+vi.mock('@/hooks/use-write-guard', () => ({
+  useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }),
+}))
+
+vi.mock('@/hooks/use-prefs', () => ({
+  usePrefs: () => [{ mergeName: 'Alice Example', mergeEmail: 'alice@example.com', palette: 'standard' }, vi.fn()],
+}))
+
+vi.mock('@/components/repo/merge-upload', () => ({
+  useMergeUpload: () => ({
+    upload: vi.fn(async () => ({ storage: 1 as const, chunkCount: 0, uris: ['https://example.test/p'] })),
+    choiceFor: () => ({
+      label: 'Dash Platform',
+      platform: { kind: 'only' as const, reason: 'Default' },
+      platformCredits: 1000,
+      allowByDefault: true,
+    }),
+    question: null,
+    questionStep: 'upload' as const,
+    begin: vi.fn(),
+    storageNeedsUnlock: false,
+    storageError: null,
+    ownerStorageUnset: false,
+  }),
+  StorageRow: () => <div data-testid="storage-row" />,
+}))
+
+vi.mock('@/lib/repo/private-session', async (orig) => ({
+  ...(await orig<typeof import('@/lib/repo/private-session')>()),
+  onPrivateSessionsClosed: (listener: () => void) => {
+    privateCloseListeners.add(listener)
+    return () => {
+      privateCloseListeners.delete(listener)
+    }
+  },
+}))
+
+vi.mock('@/components/markdown-view', () => ({
+  MarkdownView: ({ source }: { source: string }) => <div data-testid="rendered-markdown">{source}</div>,
+}))
+
+const { FileEditorBody } = await import('./file-editor')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const BASE_TIP = 'aa'.repeat(20)
+const addr = { owner: 'alice', name: 'project' }
+
+function makeHome(visibility: 'public' | 'private' = 'public'): RepoHome {
+  return {
+    repo: { repoId: 'R1', ownerId: 'USER1', name: 'project', visibility, forge: {} },
+    v2: {},
+    description: '',
+    config: { defaultBranch: 'main', protectedPatterns: ['refs/heads/main'], archived: false, backendUris: [], backendMode: 0 },
+    defaultBranch: 'main',
+    branches: [],
+    tags: [],
+    starCount: 0,
+    backend: { mode: 0, kind: 'platform', uris: [] },
+  } as unknown as RepoHome
+}
+
+function makeAccess(overrides: Partial<EditableAccess> = {}): EditableAccess {
+  return {
+    allowed: true,
+    role: 'maintainer',
+    refName: 'refs/heads/main',
+    shortBranch: 'main',
+    baseTip: BASE_TIP,
+    isInitial: false,
+    isProtected: true,
+    canDirect: true,
+    canPropose: true,
+    defaultMode: 'direct',
+    policyRequiresReview: false,
+    protectedPatterns: ['refs/heads/main'],
+    existingBranchRefs: ['refs/heads/main'],
+    suggestedBranch: 'main-patch-1',
+    ...overrides,
+  }
+}
+
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  pushMock.mockReset()
+  privateCloseListeners.clear()
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const q = (testId: string): HTMLElement | null => host.querySelector(`[data-testid="${testId}"]`)
+
+describe('FileEditorBody', () => {
+  it('disables commit on no-op edits, shows CRLF/BOM metadata, and enables commit on change', () => {
+    const crlfBom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('hello\r\nworld\r\n')])
+    const decoded = decodeEditableText(crlfBom)!
+
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="edit"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess()}
+          reader={{ readObject: vi.fn() }}
+          initialPath="notes.txt"
+          originalBytes={crlfBom}
+          originalMode={0o100755}
+          decoded={decoded}
+          cancelHref="/repo/blob/?owner=alice&name=project&path=notes.txt"
+        />,
+      )
+    })
+
+    expect(q('editor-meta')?.textContent).toContain('CRLF')
+    expect(q('editor-meta')?.textContent).toContain('UTF-8 BOM')
+    expect(q('editor-meta')?.textContent).toContain('executable')
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+    expect(q('file-commit-disabled-reason')?.textContent).toContain('No changes to commit.')
+
+    const textarea = q('file-content-textarea') as HTMLTextAreaElement
+    act(() => {
+      setNativeValue(textarea, 'hello\nupdated\n')
+    })
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(false)
+
+    // Reverting to original text makes it a no-op again (CRLF + BOM preserved identically)
+    act(() => {
+      setNativeValue(textarea, 'hello\nworld\n')
+    })
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('validates paths inline and renders unified diff + Markdown preview in Preview changes tab', () => {
+    const orig = new TextEncoder().encode('# Old Title\n')
+    const decoded = decodeEditableText(orig)!
+
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="edit"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess()}
+          reader={{ readObject: vi.fn() }}
+          initialPath="README.md"
+          originalBytes={orig}
+          originalMode={0o100644}
+          decoded={decoded}
+          cancelHref="/repo/blob/?owner=alice&name=project&path=README.md"
+        />,
+      )
+    })
+
+    const pathInput = q('file-path-input') as HTMLInputElement
+    act(() => {
+      setNativeValue(pathInput, '.git/config')
+    })
+    expect(q('file-path-error')?.textContent).toContain('.git')
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+
+    act(() => {
+      setNativeValue(pathInput, 'docs/README.md')
+      setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, '# New Title\n')
+    })
+    expect(q('file-path-error')).toBeNull()
+    expect((q('commit-summary') as HTMLInputElement).value).toBe('Rename README.md to docs/README.md')
+
+    act(() => {
+      q('editor-tab-preview')?.click()
+    })
+    expect(q('editor-rename-banner')?.textContent).toContain('Renamed from README.md to docs/README.md')
+    expect(q('editor-diff-preview')?.textContent).toContain('# Old Title')
+    expect(q('editor-diff-preview')?.textContent).toContain('# New Title')
+
+    act(() => {
+      q('preview-mode-markdown')?.click()
+    })
+    expect(q('rendered-markdown')?.textContent).toContain('# New Title')
+  })
+
+  it('guards unsaved changes on Cancel and beforeunload', () => {
+    const orig = new TextEncoder().encode('alpha\n')
+    const decoded = decodeEditableText(orig)!
+
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="edit"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess()}
+          reader={{ readObject: vi.fn() }}
+          initialPath="a.txt"
+          originalBytes={orig}
+          originalMode={0o100644}
+          decoded={decoded}
+          cancelHref="/repo/blob/?owner=alice&name=project&path=a.txt"
+        />,
+      )
+    })
+
+    // Clean cancel navigates directly without confirmation dialog
+    act(() => {
+      q('file-commit-cancel')?.click()
+    })
+    expect(pushMock).toHaveBeenCalledWith('/repo/blob/?owner=alice&name=project&path=a.txt')
+    pushMock.mockReset()
+
+    // Dirty edit triggers beforeunload and Cancel confirmation dialog
+    act(() => {
+      setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'beta\n')
+    })
+    const ev = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+
+    act(() => {
+      q('file-commit-cancel')?.click()
+    })
+    expect(pushMock).not.toHaveBeenCalled()
+    expect(q('confirm-discard-changes')).not.toBeNull()
+
+    act(() => {
+      q('confirm-discard-changes')?.click()
+    })
+    expect(pushMock).toHaveBeenCalledWith('/repo/blob/?owner=alice&name=project&path=a.txt')
+  })
+
+  it('never persists private repo drafts to Web Storage and wipes in-memory state on onPrivateSessionsClosed', () => {
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="new"
+          home={makeHome('private')}
+          addr={addr}
+          refParam=""
+          access={makeAccess({ isInitial: true, baseTip: '', canPropose: false })}
+          reader={null}
+          initialPath=""
+          originalBytes={null}
+          originalMode={0o100644}
+          decoded={{ text: '', bom: false, lineEnding: 'lf' }}
+          cancelHref="/repo/?owner=alice&name=project"
+        />,
+      )
+    })
+
+    act(() => {
+      setNativeValue(q('file-path-input') as HTMLInputElement, 'secret/notes.txt')
+      setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'top secret content')
+    })
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+
+    act(() => {
+      for (const l of privateCloseListeners) l()
+    })
+    expect((q('file-path-input') as HTMLInputElement).value).toBe('')
+    expect((q('file-content-textarea') as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('forces propose mode for writers on protected branches and defaults to propose for maintainers under branch policy', () => {
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="new"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess({ role: 'writer', canDirect: false, defaultMode: 'propose' })}
+          reader={{ readObject: vi.fn() }}
+          initialPath="src"
+          originalBytes={null}
+          originalMode={0o100644}
+          decoded={{ text: '', bom: false, lineEnding: 'lf' }}
+          cancelHref="/repo/tree/?owner=alice&name=project&path=src"
+        />,
+      )
+    })
+
+    expect(q('commit-target-direct')).toBeNull()
+    expect(q('protected-branch-note')?.textContent).toContain('protected')
+    expect((q('commit-new-branch') as HTMLInputElement).value).toBe('main-patch-1')
+    expect((q('file-path-input') as HTMLInputElement).value).toBe('src/')
+    expect(q('file-commit-submit')?.textContent).toBe('Propose changes')
+
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="new"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'propose', policyRequiresReview: true })}
+          reader={{ readObject: vi.fn() }}
+          initialPath=""
+          originalBytes={null}
+          originalMode={0o100644}
+          decoded={{ text: '', bom: false, lineEnding: 'lf' }}
+          cancelHref="/repo/?owner=alice&name=project"
+        />,
+      )
+    })
+
+    expect(q('commit-target-direct')).not.toBeNull()
+    expect((q('commit-target-propose') as HTMLInputElement).checked).toBe(true)
+    expect(q('policy-review-hint')?.textContent).toContain('Branch rules require review')
+  })
+})

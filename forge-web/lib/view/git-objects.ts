@@ -335,7 +335,7 @@ function isIgnoreOrMailmap(name: string, raw: Uint8Array): boolean {
 }
 
 /** `.`, `..` (also once HFS+-ignored code points are dropped), or a name git reads as the repository directory. */
-function isDotGitLike(name: string, raw: Uint8Array): boolean {
+export function isDotGitLike(name: string, raw: Uint8Array = new TextEncoder().encode(name)): boolean {
   const folded = String.fromCodePoint(...hfsChars(name))
   return folded === '.' || folded === '..' || isHfsDot(name, 'git') || isNtfsDotGit(raw)
 }
