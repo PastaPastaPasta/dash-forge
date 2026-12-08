@@ -689,8 +689,12 @@ export class DeviceOnlyRefusedError extends Error {
 
 async function assertDeviceOnlyFits(network: Network, identityId: string, extra: readonly ExtraKey[] | undefined): Promise<void> {
   if (extra?.length) throw new DeviceOnlyRefusedError()
-  const blobs = await Promise.all([idbGet('vault', storageBlobKey(network, identityId)), idbGet<StoredEncryption>('vault', encryptionBlobKey(network, identityId))])
-  if (blobs[0] !== undefined || encryptionEntries(blobs[1]).length > 0) throw new DeviceOnlyRefusedError()
+  const blobs = await Promise.all([
+    idbGet('vault', storageBlobKey(network, identityId)),
+    idbGet<StoredEncryption>('vault', encryptionBlobKey(network, identityId)),
+    idbGet('vault', syncBlobKey(network, identityId)),
+  ])
+  if (blobs[0] !== undefined || encryptionEntries(blobs[1]).length > 0 || blobs[2] !== undefined) throw new DeviceOnlyRefusedError()
 }
 
 /**

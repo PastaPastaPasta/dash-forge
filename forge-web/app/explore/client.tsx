@@ -36,7 +36,7 @@ import { useSdk } from '@/hooks/use-sdk'
 import { ACTIVE_NETWORK, NETWORKS, networkName, type Network } from '@/lib/constants'
 import { dropTestFixtures, isTestFixture, listShowcaseRepos, showcaseFor } from '@/lib/view/showcase'
 import { ForgeIntro } from '@/components/forge-intro'
-import { listReposByOwner, plural, resolveDpnsName, timeAgo, type DiscoveredRepo } from '@/lib/view'
+import { listReposByOwner, plural, resolveDpnsName, timeAgo, type ConnectionTrust, type DiscoveredRepo } from '@/lib/view'
 import { MIN_STARGAZERS } from '@/lib/repo/trending'
 import { curates } from '@/lib/view/curation'
 import { DOCS } from '@/lib/docs-links'
@@ -76,8 +76,25 @@ const UNWEIGHTED = 'Counts are unweighted: every identity counts once, however n
 const TRENDING_FLOOR = `A repo needs ${MIN_STARGAZERS} new stars to be listed. ${UNWEIGHTED}`
 const STARRED_FLOOR = `A repo needs ${MIN_STARGAZERS} stars to be listed. ${UNWEIGHTED}`
 
+/** Honest subtitle reflecting the actual Platform connection and proof-verification state. */
+export function exploreSubtitle(connection: ConnectionTrust, network: Network): string {
+  const net = networkName(NETWORKS[network])
+  switch (connection) {
+    case 'trusted':
+      return `Verified in your browser on ${net}.`
+    case 'connecting':
+      return `Connecting to ${net}…`
+    case 'offline':
+      return `Offline — showing what was verified earlier on ${net}.`
+    case 'clock':
+      return `Device clock disagrees with ${net} — reads paused.`
+    case 'untrusted':
+      return `Connected to ${net} (proofs could not be verified).`
+  }
+}
+
 export function ExploreClient(): JSX.Element {
-  const { sdk, ready, network, status: sdkStatus, retry: retrySdk } = useSdk()
+  const { sdk, ready, connection, network, status: sdkStatus, retry: retrySdk } = useSdk()
   const { identity, locked, resuming } = useAuth()
   const forge = NETWORKS[network].v2
   const on = ready && sdk !== null && forge !== null
@@ -173,8 +190,8 @@ export function ExploreClient(): JSX.Element {
             <h1 className="flex items-center gap-2 text-2xl">
               <Compass className="h-6 w-6 text-fg-muted" aria-hidden /> Explore
             </h1>
-            <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300">
-              Verified in your browser on {networkName(NETWORKS[network])}.
+            <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300" data-testid="explore-subtitle">
+              {exploreSubtitle(connection, network)}
             </p>
             {curates() || fixturesLeftOut ? (
               <details className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">
@@ -376,7 +393,10 @@ export function ExploreClient(): JSX.Element {
               {d.rows.map((r) => (
                 <li key={`${r.repo.id}:${r.tagName}`} data-testid="release-row" className="flex flex-wrap items-center gap-2 px-4 py-2 text-dense">
                   <Package className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden />
-                  <Link href={repoHref('/repo/tags', { owner: r.repo.ownerId, name: r.repo.name, repoId: r.repo.id })} className="hit-area font-mono hover:underline">
+                  <Link
+                    href={repoHref('/repo/release', { owner: r.repo.ownerId, name: r.repo.name, repoId: r.repo.id }, { tag: r.tagName })}
+                    className="hit-area font-mono hover:underline"
+                  >
                     {r.repo.name} {r.tagName}
                   </Link>
                   {r.name && r.name !== r.tagName ? <span className="text-anvil-600 dark:text-anvil-300">{r.name}</span> : null}

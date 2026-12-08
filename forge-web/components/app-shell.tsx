@@ -21,6 +21,7 @@ import { PAGES_NOTICE } from '@/lib/pages-notice'
 import { LowFundsBanner } from '@/components/low-funds-banner'
 import { PasskeyOffer } from '@/components/passkey-offer'
 import { ClockSkewBanner } from '@/components/clock-skew-banner'
+import { OfflineBanner } from '@/components/offline-banner'
 import { LoginModal } from '@/components/login-modal'
 import { PlatformBusy } from '@/components/platform-busy'
 import { WriteInFlight } from '@/components/write-progress'
@@ -63,6 +64,7 @@ export function AppShell({
       <MainnetLiveBanner />
       <NewBuildBanner />
       <NewKeyAlert />
+      <OfflineBanner />
       <ClockSkewBanner />
       <LowFundsBanner />
       <PasskeyOffer />

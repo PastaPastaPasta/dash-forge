@@ -7,7 +7,7 @@
  * the address encrypted and off chain, and Forge works the same without it.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
@@ -81,6 +81,18 @@ export function NotifyService({ base }: { base: string }): JSX.Element {
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pushHere, setPushHere] = useState<PushSubscription | null>(null)
+  const identityGen = useRef(0)
+
+  // Clear signed-in notification account state whenever the active identity changes or signs out.
+  useEffect(() => {
+    identityGen.current += 1
+    setAccount(null)
+    setDraft(null)
+    setEmail('')
+    setBusy(null)
+    setNote(null)
+    setError(null)
+  }, [identity])
 
   useEffect(() => {
     let live = true
@@ -96,16 +108,18 @@ export function NotifyService({ base }: { base: string }): JSX.Element {
   const run = useCallback(
     async <T,>(label: string, action: NotifyAction, payload: unknown = {}): Promise<T | null> => {
       if (!info) return null
+      const gen = identityGen.current
       setBusy(label)
       setError(null)
       setNote(null)
       try {
-        return await call<T>(base, info, await controller.checkedServiceKey(), action, payload)
+        const res = await call<T>(base, info, await controller.checkedServiceKey(), action, payload)
+        return identityGen.current === gen ? res : null
       } catch (e) {
-        setError(errorMessage(e))
+        if (identityGen.current === gen) setError(errorMessage(e))
         return null
       } finally {
-        setBusy(null)
+        if (identityGen.current === gen) setBusy(null)
       }
     },
     [base, controller, info],

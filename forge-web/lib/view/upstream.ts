@@ -39,13 +39,16 @@ export function numberLabel(number: number, upstream: number | null): string {
  * number on their own issue, so the read is not cut short: decoys cannot push the mirror's row
  * out of a page.
  */
+/** The largest upstream issue/PR number the contracts accept (`u32` max). */
+export const MAX_UPSTREAM_NUMBER = 4_294_967_295
+
 export async function resolveUpstreamNumber(
   sdk: EvoSDK,
   repo: RepoRef,
   upstream: number,
   members: readonly Membership[],
 ): Promise<{ readonly type: 'issue' | 'patch'; readonly number: number } | null> {
-  if (!Number.isInteger(upstream) || upstream <= 0) return null
+  if (!Number.isInteger(upstream) || upstream <= 0 || upstream > MAX_UPSTREAM_NUMBER) return null
   const oracle = new RoleOracle([...members])
   const source = repoSource(repo)
   const found = await Promise.all(

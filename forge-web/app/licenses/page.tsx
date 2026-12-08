@@ -41,7 +41,7 @@ function Outside({ href, children }: { href: string; children: ReactNode }): JSX
 export default function LicensesPage(): JSX.Element {
   const v = OPENPGP_VERSION
   return (
-    <AppShell>
+    <AppShell staticContent>
       <div className="mx-auto max-w-3xl space-y-4" data-testid="licenses">
         <div>
           <h1 className="text-2xl">Third-party licenses</h1>

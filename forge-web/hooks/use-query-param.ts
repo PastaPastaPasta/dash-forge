@@ -22,11 +22,13 @@ export function useParam(name: string, fallback = ''): string {
 }
 
 /** The largest issue or PR number the contracts accept (`$defs.num`: 1 to u32 max). */
-const MAX_ITEM_NUMBER = 4294967295
+export const MAX_ITEM_NUMBER = 4294967295
 
 /** An issue or PR number from the URL, or NaN when it is not one the contracts can hold. */
 export function parseItemNumber(raw: string): number {
-  const n = Number.parseInt(raw, 10)
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return Number.NaN
+  const n = Number(trimmed)
   return Number.isInteger(n) && n >= 1 && n <= MAX_ITEM_NUMBER ? n : Number.NaN
 }
 

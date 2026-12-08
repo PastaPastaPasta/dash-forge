@@ -59,7 +59,7 @@ function List({ items, testId }: { items: readonly string[]; testId: string }): 
 
 export default function PrivateReposPage(): JSX.Element {
   return (
-    <AppShell>
+    <AppShell staticContent>
       <div className="mx-auto max-w-3xl space-y-4" data-testid="private-repos">
         <div>
           <h1 className="text-2xl">Private repositories</h1>

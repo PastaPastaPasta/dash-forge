@@ -113,5 +113,11 @@ describe('NotifyService', () => {
     expect(secp.verify(base64ToBytes(signature), requestDigest(request), secp.getPublicKey(SECRET, true), { prehash: false })).toBe(true)
     expect(el.querySelector('[data-testid="notify-panel"]')).not.toBeNull()
     expect(el.querySelector('[data-testid="notify-save"]')).not.toBeNull()
+
+    // Switching to another identity clears the previous identity's account state
+    auth.identity = 'OTHER_IDENTITY'
+    await render()
+    expect(el.querySelector('[data-testid="notify-save"]')).toBeNull()
+    expect(el.querySelector('[data-testid="notify-load"]')).not.toBeNull()
   })
 })

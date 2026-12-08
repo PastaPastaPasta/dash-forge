@@ -8,7 +8,7 @@
 
 import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, HardDrive, KeyRound, LifeBuoy, Pencil, ShieldOff } from 'lucide-react'
 import { KeyBudgetText } from '@/components/funds-summary'
 import { useAuth } from '@/contexts/auth-context'
@@ -44,14 +44,34 @@ export function DevicesKeys(): JSX.Element {
   // Opened at once when the page was reached to disable a key (the new-key alert, a scan warning).
   const [arrivedToDisable] = useState(() => typeof window !== 'undefined' && window.location.hash === '#disable')
   const [masterActions, setMasterActions] = useState(!phraseIsAdvanced() || arrivedToDisable)
+  const loadGen = useRef(0)
   const load = useCallback(() => {
+    const gen = ++loadGen.current
     setError(null)
-    controller.identityKeys().then(setRows, (e: unknown) => setError(errorMessage(e)))
+    controller.identityKeys().then(
+      (next) => {
+        if (loadGen.current === gen) setRows(next)
+      },
+      (e: unknown) => {
+        if (loadGen.current === gen) setError(errorMessage(e))
+      },
+    )
   }, [controller])
   useEffect(() => {
-    if (identity === null) return
+    loadGen.current += 1
+    setRows(null)
+    setError(null)
+    setDisabling(null)
+    setDisablingOthers(false)
+    if (identity === null) {
+      setLabels({})
+      return
+    }
     setLabels(readKeyLabels(ACTIVE_NETWORK.network, identity))
     load()
+    return () => {
+      loadGen.current += 1
+    }
   }, [identity, load])
   const isNew = (id: number): boolean => newKeys.some((k) => k.keyId === id)
   const others = rows === null ? [] : otherKeysToDisable(rows)
