@@ -53,8 +53,8 @@ import { DOC } from '@/lib/repo/contract'
 import { contractOf, repoSource } from '@/lib/repo/source'
 import { letterSessionFor } from '@/lib/repo/letter-session'
 import { queryDocuments } from '@/lib/sdk'
-import { loadPrivateHome, withLetterReader, withMembersRefs, withMembersSession, type RepoHome } from '@/lib/view'
-import { forgetPrivateNav, sealRepoUrls } from '@/lib/view/private-nav'
+import { isPublicRef, loadPrivateHome, withLetterReader, withMembersRefs, withMembersSession, type RepoHome } from '@/lib/view'
+import { forgetPrivateNav, sealMembersRefs, sealRepoUrls } from '@/lib/view/private-nav'
 import { awaitingOwnRefMoves, forgetOwnRefMoves, OWN_MOVE_ATTEMPTS, showsOwnRefMoves } from '@/lib/view/own-ref-moves'
 import { retryUntil } from '@/lib/view/retry'
 import type { RepoAddress } from '@/hooks/use-query-param'
@@ -247,6 +247,20 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     // Members-only branches and tags join the public ones (phase 3); a failed read leaves the public refs.
     const session = withMembersSession(base, lane.session, lane.access)
     const out = await withMembersRefs(sdk!, session).catch(() => session)
+    const secretRefs = [...out.branches, ...out.tags].filter((r) => !isPublicRef(r))
+    if (secretRefs.length > 0) {
+      sealMembersRefs(
+        addr,
+        secretRefs.map((r) => r.refName),
+        secretRefs.flatMap((r) =>
+          r.state.state === 'resolved'
+            ? [r.state.oid]
+            : r.state.state === 'diverged'
+              ? r.state.heads.map((h) => h.oid)
+              : [],
+        ),
+      )
+    }
     keepWarm(key, repoId, written, out)
     return out
   }

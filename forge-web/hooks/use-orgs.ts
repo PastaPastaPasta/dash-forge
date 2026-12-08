@@ -117,15 +117,19 @@ export function useWaitingCount(): number {
 
 export function useOrgPoller(): void {
   const records = useOrgRecords()
-  const { identity } = useAuth()
+  const { identity, unlockScope } = useAuth()
   const forge = NETWORKS[DEFAULT_NETWORK].v2
   const signedIn = useRef(identity !== null)
+  const prevScope = useRef(unlockScope)
 
   useEffect(() => {
-    if (signedIn.current && identity === null) lockAll()
+    if ((signedIn.current && identity === null) || (prevScope.current === 'full' && unlockScope !== 'full')) {
+      lockAll()
+    }
     signedIn.current = identity !== null
+    prevScope.current = unlockScope
     useOrgsStore.setState({ views: {}, errors: {} })
-  }, [identity])
+  }, [identity, unlockScope])
 
   useEffect(() => {
     if (!ORGS_ON || forge === null || (records.length === 0 && identity === null)) {

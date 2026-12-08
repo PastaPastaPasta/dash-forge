@@ -1,3 +1,4 @@
+import { onVaultLock } from '../auth/vault'
 import { isPublicHttpsUrl } from '../net'
 import { participantKeys, seedFromMnemonic, type MemberKeys } from './derive'
 import { effectiveRaw, notePrefWrite } from '../user-sync/overlay'
@@ -140,7 +141,15 @@ export function unlockPhrase(phrase: string, passphrase: string, members: readon
   const u = { seed, keys: participantKeys(seed) }
   if (!members.includes(u.keys.authPub)) {
     seed.fill(0)
+    u.keys.authSecret.fill(0)
+    u.keys.transportSecret.fill(0)
     throw new NotAMemberError()
+  }
+  const prev = unlocked.get(u.keys.authPub)
+  if (prev !== undefined) {
+    prev.seed.fill(0)
+    prev.keys.authSecret.fill(0)
+    prev.keys.transportSecret.fill(0)
   }
   unlocked.set(u.keys.authPub, u)
   unlockVersion++
@@ -162,6 +171,10 @@ export function lockAll(): void {
   unlockVersion++
   for (const l of unlockListeners) l()
 }
+
+// Always wipe unlocked org seeds when the browser vault locks (manual lock, auto-lock, sign-out,
+// or another tab locking), even if no org view is mounted.
+onVaultLock(lockAll)
 
 export function subscribeUnlock(listener: () => void): () => void {
   unlockListeners.add(listener)

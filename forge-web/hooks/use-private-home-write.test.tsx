@@ -41,7 +41,7 @@ vi.mock('@/lib/repo/writes', () => ({ hasMembersKey: async () => true }))
 vi.mock('@/lib/repo/members-writes', () => ({ repoHasMembersKey: async () => true }))
 vi.mock('@/lib/repo/letter-session', () => ({ letterSessionFor: async () => null }))
 vi.mock('@/lib/sdk', () => ({ queryDocuments: async () => [] }))
-vi.mock('@/lib/view/private-nav', () => ({ forgetPrivateNav: () => undefined, sealRepoUrls: () => undefined }))
+vi.mock('@/lib/view/private-nav', () => ({ forgetPrivateNav: () => undefined, sealRepoUrls: () => undefined, sealMembersRefs: () => undefined }))
 vi.mock('@/lib/repo/private-session', () => ({
   forgetPrivateRefs: (repo: { repoId: string }) => {
     state.forgotten.push(repo.repoId)

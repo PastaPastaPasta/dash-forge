@@ -24,6 +24,7 @@ import {
   commitRootTree,
   decodeTextBlob,
   isLive,
+  isPublicRef,
   pickReadme,
   readBlob,
   readTree,
@@ -182,8 +183,10 @@ function RootBody({
   const key = repoKey(home.repo)
   const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [key, tipOid])
   const updated = useUpdatedNote(preview, tipOid, data !== null)
+  const sealedRef = selected.ref !== undefined && !isPublicRef(selected.ref)
+  const sealedView = home.repo.visibility === 'private' || sealedRef
   // `y` pins the home to this commit (README and all), as GitHub's `/tree/<oid>` does.
-  usePermalinkKey(pinnedHref(addr, 'home', tipOid, '', home.repo.visibility === 'private'))
+  usePermalinkKey(pinnedHref(addr, 'home', tipOid, '', sealedView))
   // The README, the commit column and the count load after the list paints and never block it.
   const names = useMemo(() => (data === null ? null : data.entries.map((e) => e.name)), [data])
   const readme = useAsync(() => loadReadme(reader, data?.entries ?? []), [key, data?.tree ?? ''], { enabled: data !== null })
@@ -210,7 +213,7 @@ function RootBody({
   const settled = data !== null && !readme.loading && !commits.loading && lastCommits.done
   // What this page shows of a public repo's branch or tag, kept for the next visit's first paint.
   // The address's owner and name find it from a link with no `repo=`, while they name this repo.
-  const keep = rootCacheable(home.repo) && selected.pinned === undefined
+  const keep = rootCacheable(home.repo) && selected.pinned === undefined && !sealedRef
   const readmeShown = readme.loading ? undefined : readme.data
   const { owner, name } = addr
   const { repoId, ownerId, name: repoName } = home.repo
@@ -293,9 +296,9 @@ function RootBody({
       <PhoneCloneBox home={home} addr={addr} selected={selected} />
 
       {readme.data ? (
-        <ReadmeSection readme={readme.data} repo={readmeRepo} />
+        <ReadmeSection readme={readme.data} repo={readmeRepo} images={sealedView ? 'ask' : 'auto'} />
       ) : readmeStandIn ? (
-        <ReadmeSection readme={readmeStandIn} repo={readmeRepo} />
+        <ReadmeSection readme={readmeStandIn} repo={readmeRepo} images={sealedView ? 'ask' : 'auto'} />
       ) : readme.loading ? (
         <LoadingBlock label="Reading README" />
       ) : null}
@@ -304,7 +307,15 @@ function RootBody({
 }
 
 /** The README under the list; its relative links and images resolve against `repo`. */
-function ReadmeSection({ readme, repo }: { readme: { readonly name: string; readonly text: string }; repo: MarkdownRepoContext }): JSX.Element {
+function ReadmeSection({
+  readme,
+  repo,
+  images,
+}: {
+  readme: { readonly name: string; readonly text: string }
+  repo: MarkdownRepoContext
+  images: 'auto' | 'ask'
+}): JSX.Element {
   return (
     <section aria-label="README" className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
       <div className="flex items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense font-medium dark:border-anvil-800 dark:bg-anvil-900">
@@ -313,7 +324,7 @@ function ReadmeSection({ readme, repo }: { readme: { readonly name: string; read
       </div>
       <div className="px-5 py-4">
         {/\.(md|markdown)$/i.test(readme.name) ? (
-          <MarkdownView source={readme.text} images="auto" repo={repo} />
+          <MarkdownView source={readme.text} images={images} repo={repo} />
         ) : (
           <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-anvil-700 dark:text-anvil-200">
             {readme.text}

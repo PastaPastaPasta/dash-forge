@@ -40,7 +40,7 @@ vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ disabledReason: null, check: () => true }) }))
 vi.mock('@/lib/auth/encryption-key', () => ({ encryptionOps: async () => null }))
 vi.mock('@/hooks/use-toasts', () => ({ toast: vi.fn() }))
-vi.mock('@/lib/auth/vault', () => ({ onEncryptionKeyChange: () => () => undefined, onSyncKeyChange: () => () => undefined, heldSyncKeyId: async () => null, withSyncKey: async () => null }))
+vi.mock('@/lib/auth/vault', () => ({ onEncryptionKeyChange: () => () => undefined, onSyncKeyChange: () => () => undefined, onVaultLock: () => () => undefined, heldSyncKeyId: async () => null, withSyncKey: async () => null }))
 vi.mock('@/hooks/use-orgs', () => ({ useOrgRecords: () => [record] }))
 vi.mock('@/components/org/use-org-requester', async () => {
   const { newRequestCost } = await import('@/lib/org/cost')

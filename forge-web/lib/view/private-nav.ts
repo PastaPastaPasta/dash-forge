@@ -20,6 +20,10 @@ export const SEALED_PARAMS: ReadonlySet<string> = new Set(['path', 'ref', 'oid',
 
 /** Repos (by address key) whose URLs are sealed in this tab. */
 const sealedRepos = new Set<string>()
+/** Members-only ref names (normalized) per public repo address key whose URLs are sealed in this tab. */
+const sealedMembersRefs = new Map<string, Set<string>>()
+/** Members-only tip OIDs (lowercase) per public repo address key whose URLs are sealed in this tab. */
+const sealedMembersOids = new Map<string, Set<string>>()
 const byValue = new Map<string, string>()
 const byToken = new Map<string, string>()
 
@@ -38,6 +42,60 @@ export function isSealedRepo(addr: { readonly owner: string; readonly name: stri
   return sealedRepos.has(addressKey(addr))
 }
 
+/** Normalized forms of a ref name (`refs/heads/foo`, `refs/tags/v1`, `tags/v1`, `foo`). */
+function refForms(raw: string): string[] {
+  if (raw === '') return []
+  const forms = [raw]
+  if (raw.startsWith('refs/heads/')) forms.push(raw.slice('refs/heads/'.length))
+  else if (raw.startsWith('refs/tags/')) {
+    const short = raw.slice('refs/tags/'.length)
+    forms.push(`tags/${short}`, short)
+  } else if (raw.startsWith('tags/')) {
+    forms.push(raw.slice('tags/'.length), `refs/${raw}`)
+  }
+  return forms
+}
+
+/**
+ * Register a public repo's members-only refs and tip OIDs so links targeting those branches/tags
+ * seal their route params into per-tab tokens just like a private repo, while public branches keep
+ * shareable URLs.
+ */
+export function sealMembersRefs(
+  addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
+  refs: Iterable<string>,
+  oids: Iterable<string> = [],
+): void {
+  const key = addressKey(addr)
+  const refSet = new Set<string>()
+  for (const r of refs) {
+    for (const f of refForms(r)) refSet.add(f)
+  }
+  if (refSet.size > 0) sealedMembersRefs.set(key, refSet)
+  else sealedMembersRefs.delete(key)
+
+  const oidSet = new Set<string>()
+  for (const o of oids) {
+    if (o !== '') oidSet.add(o.toLowerCase())
+  }
+  if (oidSet.size > 0) sealedMembersOids.set(key, oidSet)
+  else sealedMembersOids.delete(key)
+}
+
+/** Whether `raw` (a ref name or commit OID) belongs to a registered members-only lane of `addr`. */
+export function isSealedMembersRef(
+  addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
+  raw: string,
+): boolean {
+  if (raw === '') return false
+  const key = addressKey(addr)
+  const refs = sealedMembersRefs.get(key)
+  if (refs !== undefined && refForms(raw).some((f) => refs.has(f))) return true
+  const oids = sealedMembersOids.get(key)
+  if (oids !== undefined && oids.has(raw.toLowerCase())) return true
+  return false
+}
+
 /** The token standing for `value` in this tab (the same value keeps its token). */
 function tokenFor(value: string): string {
   const hit = byValue.get(value)
@@ -48,12 +106,18 @@ function tokenFor(value: string): string {
   return token
 }
 
-/** `extra` with its sealed params replaced by tokens, when `addr` is a sealed repo. */
+/** `extra` with its sealed params replaced by tokens, when `addr` is sealed or targets a members-only ref. */
 export function sealParams(
   addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
   extra: Readonly<Record<string, string>>,
 ): Record<string, string> {
-  if (!isSealedRepo(addr)) return { ...extra }
+  const shouldSeal =
+    isSealedRepo(addr) ||
+    (['ref', 'base', 'head', 'oid'] as const).some((k) => {
+      const v = extra[k]
+      return v !== undefined && isSealedMembersRef(addr, v)
+    })
+  if (!shouldSeal) return { ...extra }
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(extra)) out[k] = SEALED_PARAMS.has(k) && v !== '' ? tokenFor(v) : v
   return out
@@ -77,6 +141,8 @@ export function isExpiredToken(name: string, raw: string): boolean {
 /** Forget every token and sealed repo (vault lock: nothing decrypted outlives it). */
 export function forgetPrivateNav(): void {
   sealedRepos.clear()
+  sealedMembersRefs.clear()
+  sealedMembersOids.clear()
   byValue.clear()
   byToken.clear()
 }

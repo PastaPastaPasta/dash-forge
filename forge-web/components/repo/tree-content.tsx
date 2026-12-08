@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import type { BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
-import { isMissingPathError, readTree, selectedTip, selectRef, treeAtPath, type TreeEntry } from '@/lib/view'
+import { isMissingPathError, isPublicRef, readTree, selectedTip, selectRef, treeAtPath, type TreeEntry } from '@/lib/view'
 import { rootTreeOf, type PeeledTip } from '@/lib/view/tip'
 import { repoKey, type RepoRef } from '@/lib/repo'
 import { useAsync } from '@/hooks/use-async'
@@ -90,6 +90,7 @@ export function TreeContent({
                 addr={addr}
                 refParam={refParam}
                 repo={home.repo}
+                sealedRef={selected.ref !== undefined && !isPublicRef(selected.ref)}
                 goToFileSlot={goToFileSlot}
               />
             )}
@@ -108,6 +109,7 @@ function DirBody({
   addr,
   refParam,
   repo,
+  sealedRef,
   goToFileSlot,
 }: {
   reader: BrowseReader
@@ -117,10 +119,11 @@ function DirBody({
   addr: RepoAddress
   refParam: string
   repo: RepoRef
+  sealedRef: boolean
   goToFileSlot: HTMLDivElement | null
 }): JSX.Element {
   const { data, loading, error, cause } = useAsync(() => loadDir(reader, tip, path), [tip.oid, path])
-  usePermalinkKey(tip.type === 'commit' ? pinnedHref(addr, 'tree', tip.oid, path, repo.visibility === 'private') : null)
+  usePermalinkKey(tip.type === 'commit' ? pinnedHref(addr, 'tree', tip.oid, path, repo.visibility === 'private' || sealedRef) : null)
   const names = useMemo(() => (data === null || tip.type !== 'commit' ? null : data.map((e) => e.name)), [data, tip.type])
   const lastCommits = useLastCommits(reader, tip.oid, path, names)
   const rootTree = useCallback(() => rootTreeOf(reader, tip), [reader, tip])

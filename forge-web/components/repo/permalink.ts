@@ -11,7 +11,7 @@ import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { isPageShortcut } from '@/lib/focus'
 import { BASE_PATH, hasShortUrl, shortRepoPath } from '@/lib/short-url'
-import { isSealedRepo } from '@/lib/view/private-nav'
+import { isSealedMembersRef, isSealedRepo } from '@/lib/view/private-nav'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 
 export type PermalinkRoute = 'blob' | 'tree' | 'blame'
@@ -21,7 +21,7 @@ export type PermalinkRoute = 'blob' | 'tree' | 'blame'
  * whose URLs are not sealed (a vault just locked): its decrypted names never go in an address.
  */
 export function pinnedHref(addr: RepoAddress, route: PermalinkRoute | 'home', commitOid: string, path: string, privateRepo: boolean): string | null {
-  if (privateRepo && !isSealedRepo(addr)) return null
+  if (privateRepo && !isSealedRepo(addr) && !isSealedMembersRef(addr, commitOid)) return null
   if (route === 'home') return repoHref('/repo', addr, { ref: commitOid })
   return repoHref(`/repo/${route}`, addr, { ...(path ? { path } : {}), ref: commitOid })
 }
@@ -38,7 +38,8 @@ const hasDotSegment = (path: string): boolean => path.split('/').some((s) => s =
  * ref are sealed tokens). Null when {@link pinnedHref} is.
  */
 export function permalinkPath(addr: RepoAddress, route: PermalinkRoute, commitOid: string, path: string, privateRepo: boolean): string | null {
-  const short = !privateRepo && hasShortUrl(addr) && !hasDotSegment(path)
+  const sealed = privateRepo || isSealedMembersRef(addr, commitOid)
+  const short = !sealed && hasShortUrl(addr) && !hasDotSegment(path)
   const href = short ? shortRepoPath(addr, { kind: route, ref: commitOid, path }) : pinnedHref(addr, route, commitOid, path, privateRepo)
   return href === null ? null : `${BASE_PATH}${href}`
 }

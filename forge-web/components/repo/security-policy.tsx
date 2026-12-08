@@ -204,7 +204,7 @@ function PolicyBody({ home, reader, tipOid, branch, addr }: { home: RepoHome; re
         ) : text.data === null ? (
           <LoadingBlock label="Reading the security policy" />
         ) : text.data.kind === 'text' ? (
-          <MarkdownView source={text.data.text} images="auto" repo={markdownRepo} />
+          <MarkdownView source={text.data.text} images={home.repo.visibility === 'private' ? 'ask' : 'auto'} repo={markdownRepo} />
         ) : (
           <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="security-policy-unshown">
             {text.data.kind === 'tooLarge' ? 'This file is too large to show here.' : 'This file is not text, so it cannot be shown here.'}{' '}

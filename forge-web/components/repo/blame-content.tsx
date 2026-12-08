@@ -17,7 +17,7 @@ import { PathActions } from '@/components/repo/path-actions'
 import type { BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
 import type { RepoRef } from '@/lib/repo'
-import { highlightBlob, lineHash, selectedTip, selectLine, selectRef, timeAgo } from '@/lib/view'
+import { highlightBlob, isPublicRef, lineHash, selectedTip, selectLine, selectRef, timeAgo } from '@/lib/view'
 import { ROW_PX, scrollToRow, useRowWindow } from '@/hooks/use-row-window'
 import { BLAME_MAX_COMMITS, BLAME_MAX_VERSIONS, BlameRefusedError, BlameStoppedError, blameFile, type BlameCursor, type BlameProgress, type BlameResult } from '@/lib/view/blame'
 import { BlobToolbar, useLineGutterNav, useLineSelection } from '@/components/repo/blob-content'
@@ -68,7 +68,15 @@ export function BlameContent({
               <>
                 {/* `t`: another file at this ref (QW2-043). */}
                 <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
-                <BlameBody key={`${tip.oid}\0${path}`} reader={reader} tipOid={tip.oid} path={path} addr={addr} privateRepo={home.repo.visibility === 'private'} repo={home.repo} />
+                <BlameBody
+                  key={`${tip.oid}\0${path}`}
+                  reader={reader}
+                  tipOid={tip.oid}
+                  path={path}
+                  addr={addr}
+                  privateRepo={home.repo.visibility === 'private' || (selected.ref !== undefined && !isPublicRef(selected.ref))}
+                  repo={home.repo}
+                />
               </>
             )}
           </ResolvedTip>
