@@ -12,6 +12,11 @@ description = "dg — the gh-shaped command-line interface for Dash Forge."
 name = "dg"
 path = "src/main.rs"
 
+[features]
+default = []
+# Opt-in test hooks for synthetic offline Kubo archive testing (never enabled in release builds).
+test-hooks = []
+
 [dependencies]
 forge-core = { path = "../forge-core", features = ["cli-logging"] }
 forge-import = { path = "../forge-import" }
@@ -28,8 +33,11 @@ serde = { workspace = true }
 serde_json.workspace = true
 toml = "0.8"
 hex = "0.4"
-# `dg verify-app` decodes the certificate in a build attestation's Sigstore bundle.
+# `dg verify-app` decodes and cryptographically verifies build attestation Sigstore bundles.
 base64 = "0.22"
+ecdsa = { version = "0.16", default-features = false, features = ["der", "verifying"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 # `dg auth new` shows the deposit address as a terminal QR code (text renderer only).
 qrcode = { version = "0.14", default-features = false }
 zeroize = "1"
