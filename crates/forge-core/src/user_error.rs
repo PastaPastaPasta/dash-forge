@@ -2312,9 +2312,10 @@ fn redact_key_values(s: &str) -> String {
             while i < chars.len() && !ends_value(chars[i]) {
                 i += 1;
             }
-            // A `dfk1:` value is left to `redact_tokens`, which keeps its non-secret
-            // network/identity/key-id prefix and drops only the WIF.
-            let dfk1 = chars[val_start..i].starts_with(&['d', 'f', 'k', '1', ':']);
+            // A `dfk1:` or `dfrk1:` value is left to `redact_tokens`, which keeps its
+            // non-secret prefix and drops only the secret material.
+            let dfk1 = chars[val_start..i].starts_with(&['d', 'f', 'k', '1', ':'])
+                || chars[val_start..i].starts_with(&['d', 'f', 'r', 'k', '1', ':']);
             // `DASH_FORGE_KEY=<identity file>` in a fix line is a placeholder, not a value: `<`,
             // lowercase words only, then `>` or a space. A bracketed credential (`<cVt4…>`,
             // `<ghp_x1>`) has digits or capitals and is still redacted.
@@ -2397,7 +2398,7 @@ fn redact_tokens(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut token = String::new();
     for c in s.chars() {
-        if c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | '(' | ')') {
+        if c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | '(' | ')' | '&' | ';') {
             out.push_str(&redact_token(&token));
             token.clear();
             out.push(c);
@@ -2410,11 +2411,29 @@ fn redact_tokens(s: &str) -> String {
 }
 
 fn redact_token(t: &str) -> String {
-    // `…=value`: judge the value on its own (`KEY=<wif>`).
-    if let Some(eq) = t.rfind('=') {
-        let (head, value) = t.split_at(eq + 1);
-        if !value.is_empty() && !head.ends_with("dfk1:=") {
-            return format!("{head}{}", redact_token(value));
+    if let Some(pos) = t.find("dfrk1:") {
+        let (lead, rest) = t.split_at(pos);
+        if lead
+            .chars()
+            .last()
+            .is_none_or(|c| !c.is_ascii_alphanumeric())
+        {
+            let body = &rest["dfrk1:".len()..];
+            let parts: Vec<&str> = body.splitn(3, ':').collect();
+            let secret = parts.get(2).copied().unwrap_or(body);
+            let template = secret.trim_end_matches('>') == "…"
+                || (secret.starts_with('<')
+                    && secret.ends_with('>')
+                    && secret[1..secret.len() - 1]
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '_')));
+            if template {
+                return t.to_string();
+            }
+            if parts.len() == 3 {
+                return format!("{lead}dfrk1:{}:{}:{REDACTED}", parts[0], parts[1]);
+            }
+            return format!("{lead}dfrk1:{REDACTED}");
         }
     }
     if let Some(pos) = t.find("dfk1:") {
@@ -2445,6 +2464,13 @@ fn redact_token(t: &str) -> String {
                 );
             }
             return format!("{lead}dfk1:{REDACTED}");
+        }
+    }
+    // `…=value`: judge the value on its own (`KEY=<wif>`).
+    if let Some(eq) = t.rfind('=') {
+        let (head, value) = t.split_at(eq + 1);
+        if !value.is_empty() && !head.ends_with("dfk1:=") && !head.ends_with("dfrk1:=") {
+            return format!("{head}{}", redact_token(value));
         }
     }
     let core = t.trim_end_matches(['.', ':', ';']);
@@ -4385,6 +4411,13 @@ mod tests {
             redact("DASH_FORGE_KEY=dfk1:testnet:8hJm:3:cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy"),
             "DASH_FORGE_KEY=dfk1:testnet:8hJm:3:[redacted]"
         );
+        let dfrk_hex = "ab".repeat(32);
+        assert_eq!(
+            redact(&format!(
+                "DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex}"
+            )),
+            "DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:[redacted]"
+        );
         // A bare WIF (testnet, compressed: 52 chars starting with c).
         assert_eq!(
             redact("key cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy."),
@@ -4435,6 +4468,7 @@ mod tests {
             "export DASH_FORGE_KEY=<identity file | keychain:… | dfk1:…>",
             "set token=<your token>",
             "an inline dfk1:<network>:<identityId>:<keyId>:<wif> key",
+            "expected dfrk1:<repoId>:<epoch>:<hex>",
         ] {
             assert_eq!(redact(fix), fix);
         }
@@ -4446,10 +4480,17 @@ mod tests {
             "password=<hunter2".to_string(),
             format!("dfk1:<testnet>:8hJm:3:{wif}"),
             format!("dfk1:…:{wif}"),
+            format!("dfrk1:<repoId>:0:{dfrk_hex}"),
+            format!("?key=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex}&foo=1"),
+            format!("DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex};FOO=bar"),
+            format!("dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex}=x"),
         ] {
             let out = redact(&leak);
             assert!(
-                !out.contains(wif) && !out.contains("abc123") && !out.contains("hunter2"),
+                !out.contains(wif)
+                    && !out.contains(&dfrk_hex)
+                    && !out.contains("abc123")
+                    && !out.contains("hunter2"),
                 "{leak} → {out}"
             );
         }

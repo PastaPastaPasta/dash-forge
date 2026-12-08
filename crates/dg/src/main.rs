@@ -832,6 +832,17 @@ pub enum RepoKeysCommand {
         /// The repository (`owner/name`).
         repo: String,
     },
+    /// Export this repository's current encryption key (`dfrk1:`) for a CI runner secret (`DASH_FORGE_REPO_KEY`).
+    Export {
+        /// The repository (`owner/name`).
+        repo: String,
+        /// Write the key unencrypted (`dfrk1:<repoId>:<epoch>:<hex>`).
+        #[arg(long)]
+        reveal_secrets: bool,
+        /// Where to write (a new 0600 file, or `-` for stdout outside CI and `--json`).
+        #[arg(long, short = 'o')]
+        output: std::path::PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]

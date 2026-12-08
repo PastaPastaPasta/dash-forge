@@ -154,6 +154,9 @@ pub fn context_for(cmd: &Command) -> (Option<&'static str>, Option<&str>) {
         Command::Repo(Rp::Keys(crate::RepoKeysCommand::Rotate { repo })) => {
             ("key not rotated", Some(repo))
         }
+        Command::Repo(Rp::Keys(crate::RepoKeysCommand::Export { repo, .. })) => {
+            ("key not exported", Some(repo))
+        }
         Command::Repo(Rp::Members(crate::RepoMembersCommand::Enable { repo })) => {
             ("members-only content not turned on", Some(repo))
         }

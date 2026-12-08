@@ -62,11 +62,13 @@ impl Source for GithubSource {
 
     fn meta(&self) -> Result<SourceMeta> {
         let m = self.gh.repo_meta()?;
+        let private = m.is_private();
         Ok(SourceMeta {
             license: m.licence(),
             owner: m.owner.map(|o| o.login).filter(|l| !l.is_empty()),
             default_branch: m.default_branch,
             description: m.description,
+            private,
         })
     }
 

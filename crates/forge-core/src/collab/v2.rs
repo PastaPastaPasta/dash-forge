@@ -3545,9 +3545,14 @@ impl<'a> Collab<'a> {
             identity,
             bridge,
         };
-        // a key source with no ENCRYPTION key at all (a limited `dg auth login` key): say so
+        // a key source with no ENCRYPTION key (and no matching DASH_FORGE_REPO_KEY): say so
         // (E306) rather than "no maintainer wrapped the key to you" (E307)
-        if signer.encryption_keys(repo).is_empty() {
+        let has_key = if repo.visibility == Visibility::Private {
+            signer.can_open_private(repo)?
+        } else {
+            !signer.encryption_keys(repo).is_empty()
+        };
+        if !has_key {
             if repo.visibility != Visibility::Private {
                 return Err(crate::keyring::no_members_encryption_key_held(&format!(
                     "members-only content of {}",

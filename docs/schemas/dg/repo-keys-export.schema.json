@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/repo-keys-export.schema.json",
+  "title": "dg repo keys export --json",
+  "description": "A private repository's current epoch key written as `dfrk1:` for CI (`DASH_FORGE_REPO_KEY`).",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "exported"
+      ]
+    },
+    "path": {
+      "type": "string"
+    },
+    "repo": {
+      "type": "string"
+    },
+    "repoId": {
+      "type": "string"
+    },
+    "epoch": {
+      "type": "integer"
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "dfrk1"
+      ]
+    },
+    "network": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "status",
+    "path",
+    "repo",
+    "repoId",
+    "epoch",
+    "format",
+    "network"
+  ],
+  "additionalProperties": true
+}

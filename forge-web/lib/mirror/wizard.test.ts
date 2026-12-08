@@ -22,6 +22,7 @@ import {
   mirrorRepoInput,
   suggestedRunnerBudget,
   dfk1,
+  dfrk1,
   latestCommit,
   licenseNotice,
   mirrorDescription,
@@ -29,6 +30,7 @@ import {
   newSecretUrl,
   newWorkflowUrl,
   parseGithubRepo,
+  privateGithubRepo,
   suggestForgeName,
   workflowSecrets,
   workflowYaml,
@@ -121,7 +123,7 @@ describe('checkGithubRepo', () => {
   })
 
   it('says a 404 may be private, and refuses a repository marked private', async () => {
-    await expect(checkGithubRepo({ owner: 'a', name: 'b' }, answer(404, { message: 'Not Found' }).fetch)).rejects.toMatchObject({ kind: 'not-found', message: /not found, or it is private/ })
+    await expect(checkGithubRepo({ owner: 'a', name: 'b' }, answer(404, { message: 'Not Found' }).fetch)).rejects.toMatchObject({ kind: 'not-found', message: /not found publicly/ })
     await expect(checkGithubRepo({ owner: 'a', name: 'b' }, answer(200, { full_name: 'a/b', private: true }).fetch)).rejects.toMatchObject({ kind: 'private' })
     await expect(checkGithubRepo({ owner: 'a', name: 'b' }, answer(200, { full_name: 'a/b', private: false, visibility: 'internal' }).fetch)).rejects.toMatchObject({ kind: 'private' })
   })
@@ -407,5 +409,36 @@ describe('mirrorCliCommands', () => {
     const github = { owner: 'alice;whoami', name: 'Project' }
     expect(mirrorCliCommands({ ...options, github, ownerId }).copy).toContain(shellWord(`github.com/${github.owner}/Project`))
     expect(mirrorCliCommands({ ...options, github, ownerId }).copy).toContain(`--repo ${shellWord(`${ownerId}/project`)}`)
+  })
+
+  it('private source: creates private Forge repo without leaking GitHub URL, emits dfrk1 secret & CLI create step', () => {
+    const priv = privateGithubRepo({ owner: 'acme', name: 'SecretApp' }, 'develop')
+    expect(priv.private).toBe(true)
+    expect(priv.defaultBranch).toBe('develop')
+    const input = mirrorRepoInput(priv, 'secretapp')
+    expect(input).toEqual({ name: 'secretapp', visibility: 'private', defaultBranch: 'develop' })
+    expect(input.description).toBeUndefined()
+
+    const raw = new Uint8Array(32).fill(0xcd)
+    expect(dfrk1(ID, 2, raw)).toBe(`dfrk1:${ID}:2:${'cd'.repeat(32)}`)
+
+    const secrets = workflowSecrets(PLATFORM_STORAGE, true)
+    expect(secrets.map((s) => s.name)).toEqual(['DASH_FORGE_KEY', 'DASH_FORGE_REPO_KEY'])
+    const y = workflowYaml({
+      github: priv,
+      forgeRepo: `dash://${ID}/secretapp`,
+      network: 'testnet',
+      devnetName: null,
+      storage: PLATFORM_STORAGE,
+      collab: false,
+      costCap: '0.1',
+      commit: SHA,
+      privateRepo: true,
+    })
+    expect(y).toContain('DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}')
+
+    const cli = mirrorCliCommands({ ...options, github: priv, name: 'secretapp' })
+    expect(cli.createPrivate).toBe('dg repo create secretapp --private --network devnet --devnet-name sakura')
+    expect(cli.copy).toContain('dg import github.com/acme/SecretApp --repo secretapp')
   })
 })

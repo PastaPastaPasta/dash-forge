@@ -176,6 +176,7 @@
     "repo create": "repo-create.schema.json",
     "repo edit": "repo-edit.schema.json",
     "repo fork": "repo-fork.schema.json",
+    "repo keys export": "repo-keys-export.schema.json",
     "repo keys repair": "repo-keys-repair.schema.json",
     "repo keys rotate": "repo-keys-rotate.schema.json",
     "repo keys status": "repo-keys-status.schema.json",

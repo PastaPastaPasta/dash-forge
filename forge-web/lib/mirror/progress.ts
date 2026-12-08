@@ -32,7 +32,7 @@ export interface MirrorProgress {
    */
   readonly rightsAcknowledged: boolean
   /** The Forge repository the mirror writes to, once it exists (created here or picked). */
-  readonly repo: { readonly repoId: string; readonly name: string } | null
+  readonly repo: { readonly repoId: string; readonly name: string; readonly visibility?: 'public' | 'private' } | null
   /** The storage profile's name, or `platform`. */
   readonly storage: string | null
   readonly runnerKey: RunnerKeyRecord | null
@@ -66,7 +66,8 @@ export const EMPTY_PROGRESS: MirrorProgress = {
 /** What an earlier answer invalidates: the workflow names it, and the wait watches for it. */
 const DOWNSTREAM = { refsBefore: null, workflowAdded: false, mirroredAt: null } as const
 
-const sameGithub = (a: GithubRepo | null, b: GithubRepo | null): boolean => a?.owner === b?.owner && a?.name === b?.name
+const sameGithub = (a: GithubRepo | null, b: GithubRepo | null): boolean =>
+  a?.owner === b?.owner && a?.name === b?.name && Boolean(a?.private) === Boolean(b?.private)
 
 /**
  * `p` with the answer `patch`. A different GitHub repository also clears the Forge repository;

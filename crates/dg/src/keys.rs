@@ -38,6 +38,11 @@ pub async fn run(ctx: &Ctx, cmd: &RepoKeysCommand) -> Result<()> {
         RepoKeysCommand::Status { repo } => status(ctx, repo).await,
         RepoKeysCommand::Repair { repo } => repair(ctx, repo).await,
         RepoKeysCommand::Rotate { repo } => rotate(ctx, repo).await,
+        RepoKeysCommand::Export {
+            repo,
+            reveal_secrets,
+            output,
+        } => export(ctx, repo, *reveal_secrets, output).await,
     }
 }
 
@@ -149,6 +154,95 @@ async fn status(ctx: &Ctx, repo: &str) -> Result<()> {
         .await
         .context("reading the repository's keys")?;
     ctx.emit(status_json(&kr), || print_status(&session.repo, repo, &kr));
+    Ok(())
+}
+
+async fn export(
+    ctx: &Ctx,
+    repo: &str,
+    reveal_secrets: bool,
+    output: &std::path::Path,
+) -> Result<()> {
+    if !reveal_secrets {
+        return Err(crate::errors::usage(
+            "exporting a repository key writes it in the clear; add --reveal-secrets",
+        ));
+    }
+    let to_stdout = output.as_os_str() == "-";
+    if to_stdout {
+        if ctx.json {
+            return Err(crate::errors::usage(
+                "`-o -` prints the key itself, not a JSON document; drop --json, or write it to a file with -o <file>",
+            ));
+        }
+        if crate::secret_out::in_ci() {
+            return Err(crate::errors::usage(
+                "`-o -` would print the key into this CI job's log; write it to a file with -o <file>",
+            ));
+        }
+    } else if output.exists() || output.symlink_metadata().is_ok() {
+        return Err(crate::errors::usage(format!(
+            "{} exists; pass another -o",
+            output.display()
+        )));
+    }
+    let session = Session::open(ctx, repo).await?;
+    if session.repo.visibility != Visibility::Private {
+        return Err(crate::errors::usage(format!(
+            "{} is not a private repository",
+            session.repo.display()
+        )));
+    }
+    let kr = signer(&session)
+        .keyring(&session.repo)
+        .await
+        .context("reading the repository's keys")?;
+    // Require a usable write epoch (refuses if rotation is pending or key is burned).
+    kr.writer(&session.repo)?;
+    let epoch = kr
+        .resolution()
+        .write_epoch
+        .context("no usable write epoch")?;
+    let key = kr
+        .raw_epoch_key(epoch)
+        .context("current epoch key is not held")?
+        .clone();
+    let repo_id = session.repo.scope()?.repo_id;
+    let exported = forge_core::keyring::RepoEpochKey {
+        repo_id,
+        epoch,
+        key,
+    }
+    .format();
+    if to_stdout {
+        println!("{}", exported.expose());
+        return Ok(());
+    }
+    if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    forge_core::keystore::create_private_file(output, exported.expose().as_bytes())?;
+    let out = json!({
+        "status": "exported",
+        "path": output.display().to_string(),
+        "repo": session.repo.display(),
+        "repoId": session.repo.id(),
+        "epoch": epoch,
+        "format": "dfrk1",
+        "network": ctx.network_label(),
+    });
+    ctx.emit(out, || {
+        println!("✓ wrote {} (0600, UNENCRYPTED)", output.display());
+        println!(
+            "  repo:  {} (epoch {epoch}, scoped to this repository only)",
+            session.repo.display()
+        );
+        println!("  use:   set as the DASH_FORGE_REPO_KEY Actions secret, then delete this file");
+        println!(
+            "  note:  if you rotate the repo key (`dg repo keys rotate {}` or remove a member), export and update this secret again",
+            session.repo.display()
+        );
+    });
     Ok(())
 }
 
