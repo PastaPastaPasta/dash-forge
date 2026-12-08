@@ -135,4 +135,53 @@ describe('MarkdownEditor', () => {
     expect(document.activeElement).toBe(writeTab)
     expect(writeTab!.getAttribute('aria-selected')).toBe('true')
   })
+
+  it('renders an accessible formatting toolbar in Write mode with roving focus and hides it in Preview', () => {
+    act(() => root.render(<Harness initial="hello world" />))
+    const toolbar = el.querySelector<HTMLDivElement>('[data-testid="markdown-toolbar"]')!
+    expect(toolbar).not.toBeNull()
+    expect(toolbar.getAttribute('role')).toBe('toolbar')
+    expect(toolbar.getAttribute('aria-controls')).toBe('f')
+
+    const buttons = [...toolbar.querySelectorAll<HTMLButtonElement>('button')]
+    expect(buttons.length).toBe(10)
+    expect(buttons.map((b) => b.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1, -1, -1, -1])
+
+    // ArrowRight / ArrowLeft / End / Home move roving focus within the toolbar.
+    buttons[0]!.focus()
+    key(buttons[0]!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(buttons[1])
+    expect(buttons[1]!.tabIndex).toBe(0)
+    expect(buttons[0]!.tabIndex).toBe(-1)
+    key(buttons[1]!, { key: 'End' })
+    expect(document.activeElement).toBe(buttons[9])
+    key(buttons[9]!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(buttons[0])
+    key(buttons[0]!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(buttons[9])
+    key(buttons[9]!, { key: 'Home' })
+    expect(document.activeElement).toBe(buttons[0])
+
+    // Clicking a toolbar button formats the current textarea selection and keeps focus in the field.
+    field().focus()
+    field().setSelectionRange(6, 11)
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="md-tool-bold"]')!.click()
+    })
+    expect(field().value).toBe('hello **world**')
+    expect([field().selectionStart, field().selectionEnd]).toEqual([8, 13])
+    expect(document.activeElement).toBe(field())
+
+    // Task list button prefixes the line.
+    field().setSelectionRange(0, field().value.length)
+    act(() => {
+      el.querySelector<HTMLButtonElement>('[data-testid="md-tool-taskList"]')!.click()
+    })
+    expect(field().value).toBe('- [ ] hello **world**')
+
+    // Preview tab hides the formatting toolbar.
+    const previewTab = [...el.querySelectorAll<HTMLButtonElement>('[role="tab"]')][1]!
+    act(() => previewTab.click())
+    expect(el.querySelector('[data-testid="markdown-toolbar"]')).toBeNull()
+  })
 })

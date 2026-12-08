@@ -9,13 +9,14 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { Bold, Code, Heading, Italic, Link2, List, ListChecks, ListOrdered, Quote, SquareCode, type LucideIcon } from 'lucide-react'
 import { MarkdownView, type MarkdownLinks, type SuggestionContext } from '@/components/markdown-view'
 import { Textarea } from '@/components/ui/input'
 import { useConfirmAction } from '@/components/ui/confirm-action'
 import { onTabListKeyDown } from '@/components/ui/tablist'
 import type { CostPreview } from '@/lib/sdk'
 import { formatDash } from '@/lib/view/format'
-import { applyFormat, formatForKey } from '@/lib/view/markdown-format'
+import { applyFormat, formatForKey, type MarkdownFormat } from '@/lib/view/markdown-format'
 import { cn } from '@/lib/utils'
 import { useMacKeys } from '@/hooks/use-mac-keys'
 
@@ -75,6 +76,26 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
 
 const kbd = 'rounded border border-anvil-300 bg-anvil-50 px-1 font-sans text-[11px] dark:border-anvil-700 dark:bg-anvil-850'
 
+interface ToolbarItem {
+  readonly format: MarkdownFormat
+  readonly label: string
+  readonly icon: LucideIcon
+  readonly shortcutKey?: string
+}
+
+const TOOLBAR_ITEMS: readonly ToolbarItem[] = [
+  { format: 'heading', label: 'Heading', icon: Heading },
+  { format: 'bold', label: 'Bold', icon: Bold, shortcutKey: 'B' },
+  { format: 'italic', label: 'Italic', icon: Italic, shortcutKey: 'I' },
+  { format: 'quote', label: 'Quote', icon: Quote },
+  { format: 'code', label: 'Code', icon: Code, shortcutKey: 'E' },
+  { format: 'codeBlock', label: 'Code block', icon: SquareCode },
+  { format: 'link', label: 'Link', icon: Link2, shortcutKey: 'K' },
+  { format: 'bulletList', label: 'Bulleted list', icon: List },
+  { format: 'numberedList', label: 'Numbered list', icon: ListOrdered },
+  { format: 'taskList', label: 'Task list', icon: ListChecks },
+]
+
 export function MarkdownEditor({
   id,
   label,
@@ -127,6 +148,7 @@ export function MarkdownEditor({
   onTabChange?: (tab: Tab) => void
 }): JSX.Element {
   const [tab, setTabState] = useState<Tab>(initialTab)
+  const [activeTool, setActiveTool] = useState(0)
   const field = useRef<HTMLTextAreaElement | null>(null)
   const panel = useRef<HTMLDivElement | null>(null)
   // Where focus goes after a keyboard tab switch: the field it left, or the preview it opened.
@@ -164,6 +186,32 @@ export function MarkdownEditor({
     setTab(to)
   }
 
+  const runFormat = (format: MarkdownFormat): void => {
+    const el = field.current
+    if (el === null) return
+    const edited = applyFormat(value, el.selectionStart, el.selectionEnd, format)
+    selection.current = { start: edited.start, end: edited.end }
+    if (!insertAsEdit(el, value, edited.value)) {
+      el.focus()
+      onChange(edited.value)
+    }
+  }
+
+  const onToolbarKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
+    const forward = e.key === 'ArrowRight'
+    const back = e.key === 'ArrowLeft'
+    if (!forward && !back && e.key !== 'Home' && e.key !== 'End') return
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+    const at = buttons.findIndex((b) => b === e.target || b.contains(e.target as Node))
+    if (at === -1 || buttons.length === 0) return
+    const nextIdx =
+      e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (at + (forward ? 1 : -1) + buttons.length) % buttons.length
+    e.preventDefault()
+    setActiveTool(nextIdx)
+    buttons[nextIdx]?.focus()
+  }
+
   const onFieldKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (onSubmit && submitShortcut(e, onSubmit)) return
     if (isTabToggle(e, mac)) return toggleTab(e, 'preview')
@@ -186,10 +234,7 @@ export function MarkdownEditor({
     const format = formatForKey(e.key)
     if (format === null) return
     e.preventDefault()
-    const el = e.currentTarget
-    const edited = applyFormat(value, el.selectionStart, el.selectionEnd, format)
-    selection.current = { start: edited.start, end: edited.end }
-    if (!insertAsEdit(el, value, edited.value)) onChange(edited.value)
+    runFormat(format)
   }
 
   const onPreviewKey = (e: KeyboardEvent<HTMLDivElement>): void => {
@@ -241,7 +286,43 @@ export function MarkdownEditor({
             Preview
           </button>
         </div>
-        {tools ? <div className="ml-auto flex items-center gap-1 pb-1">{tools}</div> : null}
+        {tab === 'write' || tools ? (
+          <div className="ml-auto flex flex-wrap items-center gap-1 pb-1">
+            {tab === 'write' ? (
+              <div
+                role="toolbar"
+                aria-label="Formatting"
+                aria-controls={id}
+                className="flex flex-wrap items-center gap-0.5"
+                onKeyDown={onToolbarKeyDown}
+                data-testid="markdown-toolbar"
+              >
+                {TOOLBAR_ITEMS.map((item, i) => {
+                  const Icon = item.icon
+                  const title = item.shortcutKey ? `${item.label} (${mod}+${item.shortcutKey})` : item.label
+                  return (
+                    <button
+                      key={item.format}
+                      type="button"
+                      tabIndex={i === activeTool ? 0 : -1}
+                      aria-label={item.label}
+                      aria-keyshortcuts={item.shortcutKey ? `${mac ? 'Meta' : 'Control'}+${item.shortcutKey}` : undefined}
+                      title={title}
+                      data-testid={`md-tool-${item.format}`}
+                      onFocus={() => setActiveTool(i)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => runFormat(item.format)}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded text-anvil-600 transition-colors hover:bg-anvil-100 hover:text-anvil-900 coarse:h-11 coarse:w-11 dark:text-anvil-300 dark:hover:bg-anvil-800 dark:hover:text-anvil-50"
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
+            {tools}
+          </div>
+        ) : null}
       </div>
       {tab === 'write' ? (
         <div id={writePanelId} role="tabpanel" aria-labelledby={writeTabId}>
