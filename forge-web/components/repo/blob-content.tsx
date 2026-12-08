@@ -148,6 +148,7 @@ export function BlobContent({
   // Blame is offered until the file turns out binary or too large (QW-060); a new file starts over.
   const [canBlame, setCanBlame] = useState(true)
   useEffect(() => setCanBlame(true), [path, tipOid])
+  const [hold, setHold] = useState(false)
   const unknown = unknownRefState(home, addr, selected, refParam, path)
   if (unknown !== null) return unknown
   // An enumerated ref with no tip was deleted; only a ref with no entry at all is "empty".
@@ -164,7 +165,7 @@ export function BlobContent({
         <PathBreadcrumb addr={addr} path={path} refParam={refParam} />
         {path ? <PathActions addr={addr} path={path} refParam={refParam} show={canBlame ? ['blame', 'history'] : ['history']} /> : null}
       </div>
-      <BrowseBoundary repo={home.repo} addr={addr}>
+      <BrowseBoundary repo={home.repo} addr={addr} hold={hold}>
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="any" label="Reconstructing blob">
             {(tip) => (
@@ -184,6 +185,7 @@ export function BlobContent({
                   editAccess={editAccess}
                   reload={reload}
                   onBlameable={setCanBlame}
+                  onHoldChange={setHold}
                 />
               </>
             )}
@@ -206,6 +208,7 @@ function BlobBody({
   editAccess,
   reload,
   onBlameable,
+  onHoldChange,
 }: {
   reader: BrowseReader
   retry: () => void
@@ -219,9 +222,15 @@ function BlobBody({
   reload?: () => void
   /** Told whether the file can be blamed, once it is read. */
   onBlameable?: (ok: boolean) => void
+  /** Whether the Delete file dialog is open: the page must not remount it mid-commit. */
+  onHoldChange?: (hold: boolean) => void
 }): JSX.Element {
   const { data, loading, error, cause } = useAsync(() => loadBlob(reader, tip, path), [tip.oid, path])
   const [deleting, setDeleting] = useState(false)
+  useEffect(() => {
+    onHoldChange?.(deleting)
+  }, [deleting, onHoldChange])
+  useEffect(() => () => onHoldChange?.(false), [onHoldChange])
   const router = useRouter()
   const isDir = cause instanceof IsDirectory
   // A directory's path opened as a file: show the directory, as GitHub does (L-63). Replaced, not
