@@ -783,7 +783,7 @@ main() {
             home=$(getent passwd "$OWNER_USER" 2>/dev/null | cut -d: -f6 || true)
             legacy="${home:-/home/$OWNER_USER}/forge-backend"
             if [ -e "$legacy/settings.env" ] || [ -e "$legacy/compose.yaml" ]; then
-                die "existing install found at $legacy (root/sudo installs now default to $DIR so a non-root user cannot replace container scripts). Pass --dir $legacy to manage that install, or migrate it as root: sudo mv $legacy $DIR && sudo chown -R root:root $DIR && sudo chmod 700 $DIR"
+                die "existing install found at $legacy (root/sudo installs now default to $DIR so a non-root user cannot replace container scripts). Pass --dir $legacy to manage that install, or stop it first (--dir $legacy down) and move it as root: sudo mv $legacy $DIR && sudo chown -R root:root $DIR && sudo chmod 700 $DIR"
             fi
         fi
     else

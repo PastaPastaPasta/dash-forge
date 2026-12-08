@@ -40,14 +40,13 @@ cell() {
     s=${s//|/\\|}
     printf '%s' "$s"
 }
-# Value inside a Markdown backtick code span: GFM escapes HTML inside backticks, so only
-# neutralize newlines, backticks and pipes (avoid rendering literal &amp; inside code spans).
+# Value inside a Markdown backtick code span (outside a table): GFM escapes HTML inside
+# backticks, so only neutralize newlines and backticks (avoid literal &amp; or \|).
 code_cell() {
     local s=$1
     s=${s//$'\r'/ }
     s=${s//$'\n'/ }
     s=${s//\`/\'}
-    s=${s//|/\\|}
     printf '%s' "$s"
 }
 

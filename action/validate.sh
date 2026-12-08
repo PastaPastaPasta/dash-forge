@@ -43,7 +43,7 @@ valid_url_host() {
     done
 
     case "$host" in
-        metadata.google.internal) return 1 ;;
+        metadata | metadata.google.internal) return 1 ;;
     esac
 
     if [ "$allow_loopback" -eq 1 ] && { [ "$host" = localhost ] || [ "$host" = 127.0.0.1 ]; }; then
@@ -97,12 +97,6 @@ url() {
     local scheme=${BASH_REMATCH[1]} host=${BASH_REMATCH[2]} port=${BASH_REMATCH[4]}
     local host_lc
     host_lc=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
-    if [ "$scheme" = http ]; then
-        if [ "$allow_loopback" -ne 1 ] || { [ "$host_lc" != 127.0.0.1 ] && [ "$host_lc" != localhost ] && [ "$allow_private" -ne 1 ]; }; then
-            fail "$name" "must be an https:// URL (http:// is allowed only for loopback), got an invalid value"
-            return 0
-        fi
-    fi
     if [ -n "$port" ]; then
         if [[ ! "$port" =~ ^[1-9][0-9]{0,4}$ ]] || [ "$port" -gt 65535 ]; then
             fail "$name" "URL port must be between 1 and 65535"
@@ -112,6 +106,20 @@ url() {
     if ! valid_url_host "$host" "$allow_loopback" "$allow_private"; then
         fail "$name" "URL host must be a valid public hostname (set allow-private-endpoints: 'true' for private/service-container hosts; metadata IPs and malformed hosts are always refused)"
         return 0
+    fi
+    if [ "$scheme" = http ]; then
+        # Plain http:// is allowed only for ipfs-api on loopback (or a private/single-label host
+        # when allow-private-endpoints is true), never for public hosts.
+        if [ "$allow_loopback" -ne 1 ]; then
+            fail "$name" "must be an https:// URL (http:// is allowed only for loopback), got an invalid value"
+            return 0
+        fi
+        if [ "$host_lc" != 127.0.0.1 ] && [ "$host_lc" != localhost ]; then
+            if [ "$allow_private" -ne 1 ] || valid_url_host "$host" 0 0; then
+                fail "$name" "must be an https:// URL (http:// is allowed only for loopback or private/single-label ipfs-api with allow-private-endpoints: true)"
+                return 0
+            fi
+        fi
     fi
 }
 

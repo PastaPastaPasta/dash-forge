@@ -141,7 +141,7 @@ shows the containers, the addresses, reachability, the bytes stored, and the con
 | `down` | Stop both containers. Data, tokens and settings stay. Run the script again to start them. |
 | `--rotate-token` | A new Forge token. Update `FORGE_BACKEND_AUTH` and the web profile afterwards. |
 
-Run your own kubo commands with the owner token, inside the container: `cd ~/forge-backend && sudo docker compose exec kubo sh -c 'ipfs --api-auth "bearer:$OWNER_TOKEN" repo stat'`.
+Run your own kubo commands with the owner token, inside the container: `sudo docker compose -f /opt/forge-backend/compose.yaml exec kubo sh -c 'ipfs --api-auth "bearer:$OWNER_TOKEN" repo stat'`.
 
 To upgrade, run the command again: a newer script pins newer images. To remove everything, run `down`, then delete the directory.
 
