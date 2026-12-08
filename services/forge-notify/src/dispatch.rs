@@ -108,6 +108,17 @@ pub struct Dispatcher {
 /// Mail failures in a row that pause an address.
 pub const PAUSE_AFTER_FAILURES: u32 = 3;
 
+/// Result of attempting one email delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MailOutcome {
+    /// Accepted by SMTP.
+    Sent,
+    /// Permanently refused (counted toward pausing the address; do not retry).
+    Permanent,
+    /// Transient failure (may succeed on a later retry).
+    Transient,
+}
+
 impl Dispatcher {
     /// The one-click unsubscribe URL for a subscriber.
     pub fn unsubscribe_url(&self, s: &Subscriber) -> String {
@@ -154,10 +165,20 @@ impl Dispatcher {
                 .store
                 .take_quota(&format!("user:{identity}"), self.per_user_daily)?;
         if daily || (over_cap && can_digest) {
-            let item = serde_json::to_string(n)
-                .map_err(|e| crate::error::NotifyError::Internal(e.to_string()))?;
-            if !self.store.push_digest(identity, &item)? {
-                tracing::debug!("a subscriber's digest queue is full; notice skipped");
+            let queued = (|| -> Result<bool> {
+                let item = serde_json::to_string(n)
+                    .map_err(|e| crate::error::NotifyError::Internal(e.to_string()))?;
+                self.store.push_digest(identity, &item)
+            })();
+            match queued {
+                Ok(true) => {}
+                Ok(false) => {
+                    tracing::debug!("a subscriber's digest queue is full; notice skipped");
+                }
+                Err(e) => {
+                    let _ = self.store.unmark_sent(identity, &n.id);
+                    return Err(e);
+                }
             }
             return Ok(());
         }
@@ -167,24 +188,55 @@ impl Dispatcher {
             tracing::debug!("a push-only subscriber is past the daily cap; notice skipped");
             return Ok(());
         }
+        let mut delivered_any = false;
+        let mut transient_failed = false;
         if s.mail_ok() {
             if let Some(m) = &self.mailer {
-                if self.store.take_quota("global", self.daily_budget)? {
-                    self.mail_one(m.as_ref(), &s, n).await?;
-                } else {
-                    tracing::warn!("the daily send budget is used up; mail skipped");
+                match self.store.take_quota("global", self.daily_budget) {
+                    Ok(true) => match self.mail_one(m.as_ref(), &s, n).await {
+                        Ok(MailOutcome::Sent) => delivered_any = true,
+                        Ok(MailOutcome::Permanent) => {}
+                        Ok(MailOutcome::Transient) => transient_failed = true,
+                        Err(e) => {
+                            let _ = self.store.unmark_sent(identity, &n.id);
+                            return Err(e);
+                        }
+                    },
+                    Ok(false) => {
+                        tracing::warn!("the daily send budget is used up; mail skipped");
+                    }
+                    Err(e) => {
+                        let _ = self.store.unmark_sent(identity, &n.id);
+                        return Err(e);
+                    }
                 }
             }
         }
         if s.prefs.push {
-            self.push_all(&s, n).await?;
+            match self.push_all(&s, n).await {
+                Ok((push_sent, push_transient)) => {
+                    delivered_any |= push_sent;
+                    transient_failed |= push_transient;
+                }
+                Err(e) => {
+                    if !delivered_any {
+                        let _ = self.store.unmark_sent(identity, &n.id);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        if !delivered_any && transient_failed {
+            // Nothing reached the subscriber because of a transient transport failure: release the
+            // dedupe mark so a retry can still deliver it.
+            let _ = self.store.unmark_sent(identity, &n.id);
         }
         Ok(())
     }
 
-    async fn mail_one(&self, m: &dyn Mailer, s: &Subscriber, n: &OutNotice) -> Result<()> {
+    async fn mail_one(&self, m: &dyn Mailer, s: &Subscriber, n: &OutNotice) -> Result<MailOutcome> {
         let Some(sealed) = &s.email_sealed else {
-            return Ok(());
+            return Ok(MailOutcome::Permanent);
         };
         let to = self
             .vault
@@ -206,30 +258,39 @@ impl Dispatcher {
             text,
             unsubscribe: Some(self.unsubscribe_url(s)),
         };
-        self.send_mail(m, s, &mail).await.map(drop)
+        self.send_mail_outcome(m, s, &mail).await
     }
 
     /// Send a mail, counting a permanent failure against the address. Whether it was sent.
     pub async fn send_mail(&self, m: &dyn Mailer, s: &Subscriber, mail: &Mail) -> Result<bool> {
+        Ok(self.send_mail_outcome(m, s, mail).await? == MailOutcome::Sent)
+    }
+
+    async fn send_mail_outcome(
+        &self,
+        m: &dyn Mailer,
+        s: &Subscriber,
+        mail: &Mail,
+    ) -> Result<MailOutcome> {
         match m.send(mail).await {
-            Ok(()) => self.store.email_ok(&s.identity).map(|()| true),
+            Ok(()) => self.store.email_ok(&s.identity).map(|()| MailOutcome::Sent),
             Err(SendError::Permanent(why)) => {
                 let paused = self.store.email_failed(&s.identity, PAUSE_AFTER_FAILURES)?;
                 tracing::warn!(error = %why, paused, "mail refused");
-                Ok(false)
+                Ok(MailOutcome::Permanent)
             }
             Err(e) => {
-                // A transient failure loses an instant notice (it is a hint, and the next ones
-                // follow); it does not count against the address.
+                // A transient failure does not count against the address.
                 tracing::warn!(error = %e, "mail failed");
-                Ok(false)
+                Ok(MailOutcome::Transient)
             }
         }
     }
 
-    async fn push_all(&self, s: &Subscriber, n: &OutNotice) -> Result<()> {
+    /// Deliver `n` to every allowed push endpoint. Returns `(sent_any, transient_failed)`.
+    async fn push_all(&self, s: &Subscriber, n: &OutNotice) -> Result<(bool, bool)> {
         let Some(p) = &self.pusher else {
-            return Ok(());
+            return Ok((false, false));
         };
         let message = PushMessage {
             title: n.repo.clone(),
@@ -237,6 +298,8 @@ impl Dispatcher {
             url: n.url.clone(),
             tag: n.tag.clone(),
         };
+        let mut sent_any = false;
+        let mut transient_failed = false;
         for row in self.store.pushes(&s.identity)? {
             let plain = self.vault.open(&push_context(&s.identity), &row.sealed)?;
             let Ok(target) = serde_json::from_slice::<PushTarget>(&plain) else {
@@ -248,18 +311,21 @@ impl Dispatcher {
             }
             if !self.store.take_quota("global", self.daily_budget)? {
                 tracing::warn!("the daily send budget is used up; push skipped");
-                return Ok(());
+                return Ok((sent_any, transient_failed));
             }
             match p.push(&target, &message).await {
-                PushOutcome::Sent => {}
+                PushOutcome::Sent => sent_any = true,
                 PushOutcome::Gone => {
                     tracing::info!("a push subscription is gone; removed");
                     self.store.drop_push(row.id)?;
                 }
-                PushOutcome::Failed(why) => tracing::warn!(error = %why, "push failed"),
+                PushOutcome::Failed(why) => {
+                    tracing::warn!(error = %why, "push failed");
+                    transient_failed = true;
+                }
             }
         }
-        Ok(())
+        Ok((sent_any, transient_failed))
     }
 
     /// Send every waiting digest (once a day).
@@ -516,5 +582,79 @@ mod tests {
             d.deliver(ID, &notice(&format!("n-{i}"))).await.unwrap();
         }
         assert_eq!(d.store.digest(ID).unwrap().0.len(), cap);
+    }
+
+    #[derive(Default)]
+    struct PermanentFailMailer;
+
+    impl Mailer for PermanentFailMailer {
+        fn send<'a>(&'a self, _mail: &'a Mail) -> SendFuture<'a> {
+            Box::pin(async { Err(SendError::Permanent("550 unknown user".into())) })
+        }
+    }
+
+    #[derive(Default)]
+    struct FlakyPusher {
+        down: AtomicBool,
+        inner: CapturePusher,
+    }
+
+    impl Pusher for FlakyPusher {
+        fn push<'a>(
+            &'a self,
+            target: &'a PushTarget,
+            message: &'a PushMessage,
+        ) -> crate::push::PushFuture<'a> {
+            if self.down.load(Ordering::SeqCst) {
+                return Box::pin(async { PushOutcome::Failed("503".into()) });
+            }
+            self.inner.push(target, message)
+        }
+
+        fn public_key(&self) -> String {
+            self.inner.public_key()
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_delivery_failure_unmarks_sent_for_retry_without_duplicating_partial_success()
+    {
+        let mailer = Arc::new(FlakyMailer::default());
+        let pusher = Arc::new(FlakyPusher::default());
+        let mut d = dispatcher(Some(Arc::clone(&mailer) as Arc<dyn Mailer>), Arc::default());
+        d.pusher = Some(Arc::clone(&pusher) as Arc<dyn Pusher>);
+        d.per_user_daily = 10;
+        subscribe(&d, Some("a@example.org"), Delivery::Instant);
+
+        // Both channels fail transiently -> sent mark is rolled back so retry succeeds.
+        mailer.down.store(true, Ordering::SeqCst);
+        pusher.down.store(true, Ordering::SeqCst);
+        d.deliver(ID, &notice("retry-me")).await.unwrap();
+        assert!(!d.store.is_sent(ID, "retry-me").unwrap());
+
+        // Recovery delivers the notice once and keeps the sent mark.
+        mailer.down.store(false, Ordering::SeqCst);
+        pusher.down.store(false, Ordering::SeqCst);
+        d.deliver(ID, &notice("retry-me")).await.unwrap();
+        assert!(d.store.is_sent(ID, "retry-me").unwrap());
+        assert_eq!(mailer.inner.sent.lock().unwrap().len(), 1);
+        assert_eq!(pusher.inner.sent.lock().unwrap().len(), 1);
+
+        // Partial delivery (mail fails transiently, push succeeds) keeps sent mark (no duplicate push).
+        mailer.down.store(true, Ordering::SeqCst);
+        d.deliver(ID, &notice("partial")).await.unwrap();
+        assert!(d.store.is_sent(ID, "partial").unwrap());
+        assert_eq!(pusher.inner.sent.lock().unwrap().len(), 2);
+        mailer.down.store(false, Ordering::SeqCst);
+        d.deliver(ID, &notice("partial")).await.unwrap();
+        assert_eq!(pusher.inner.sent.lock().unwrap().len(), 2);
+
+        // Permanent mail failure (with push off) keeps sent mark so retries do not spam a bad address.
+        let mut perm = dispatcher(Some(Arc::new(PermanentFailMailer)), Arc::default());
+        perm.pusher = None;
+        perm.per_user_daily = 10;
+        subscribe(&perm, Some("bad@example.org"), Delivery::Instant);
+        perm.deliver(ID, &notice("perm")).await.unwrap();
+        assert!(perm.store.is_sent(ID, "perm").unwrap());
     }
 }

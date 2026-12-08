@@ -310,6 +310,7 @@ impl Indexer {
             .collect();
         let participating = self.store.participating_repos(&s.identity)?;
         let found = self.chain.addressed(&s.identity, since).await?;
+        let total_found = found.len();
         let mut cursor = since;
         for a in found {
             cursor = cursor.max(a.created_at);
@@ -329,6 +330,12 @@ impl Indexer {
                 _ => continue,
             };
             if a.author == s.identity {
+                continue;
+            }
+            let notice_id = format!("addressed:{}", a.doc_id);
+            // `addressed` queries `$createdAt >= since` so same-ms siblings are never skipped;
+            // short-circuit already-delivered notices before extra target/repo RPCs.
+            if self.store.is_sent(&s.identity, &notice_id)? {
                 continue;
             }
             let Some(target) = self.chain.target(&a.target_id).await? else {
@@ -360,7 +367,7 @@ impl Indexer {
             };
             let kind = if target.is_pr { "pull" } else { "issue" };
             let n = OutNotice {
-                id: format!("addressed:{}", a.doc_id),
+                id: notice_id,
                 repo_id: repo.id.clone(),
                 repo: self.display(&repo).await,
                 title,
@@ -377,6 +384,14 @@ impl Indexer {
             if crate::route::wants(s, reason, None) {
                 self.dispatcher.deliver(&s.identity, &n).await?;
             }
+        }
+        // If a burst at a single timestamp filled the entire same-ms drain cap without advancing,
+        // nudge past `since` so a single-block flood cannot wedge the poller forever.
+        if total_found
+            >= crate::chain::ADDRESSED_PAGE as usize * crate::chain::ADDRESSED_SAME_MS_PAGES
+            && cursor == since
+        {
+            cursor = since.saturating_add(1);
         }
         self.store.set_cursor(&key, cursor)?;
         Ok(())
@@ -460,6 +475,165 @@ mod tests {
         assert_eq!(
             thread_url("https://forge.test/", "pull", &r, 7),
             "https://forge.test/repo/pull/?owner=O1&name=a%26b%3Dc%23d+e&number=7"
+        );
+    }
+
+    struct SameMsChain {
+        items: Mutex<Vec<crate::chain::Addressed>>,
+        target_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Chain for SameMsChain {
+        fn watched(&self, _: &str) -> crate::chain::Read<'_, Vec<String>> {
+            Box::pin(async { Ok(vec!["R1".into()]) })
+        }
+        fn member_repos(&self, _: &str) -> crate::chain::Read<'_, Vec<String>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn repo(&self, id: &str) -> crate::chain::Read<'_, Option<RepoInfo>> {
+            let id = id.to_string();
+            Box::pin(async move {
+                Ok(Some(RepoInfo {
+                    id,
+                    owner: "O1".into(),
+                    name: "proj".into(),
+                    private: false,
+                }))
+            })
+        }
+        fn addressed(
+            &self,
+            _: &str,
+            since: u64,
+        ) -> crate::chain::Read<'_, Vec<crate::chain::Addressed>> {
+            let out: Vec<_> = self
+                .items
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|a| a.created_at >= since)
+                .cloned()
+                .collect();
+            Box::pin(async move { Ok(out) })
+        }
+        fn target(&self, _: &str) -> crate::chain::Read<'_, Option<crate::chain::TargetInfo>> {
+            self.target_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async {
+                Ok(Some(crate::chain::TargetInfo {
+                    is_pr: true,
+                    repo_id: "R1".into(),
+                    number: 7,
+                    title: Some("Fix".into()),
+                }))
+            })
+        }
+        fn activity_since(
+            &self,
+            _: &str,
+            _: Option<u64>,
+        ) -> crate::chain::Read<'_, Option<crate::chain::Activity>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn dpns_label(&self, _: &str) -> crate::chain::Read<'_, Option<String>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    #[tokio::test]
+    async fn addressed_poller_delivers_same_ms_siblings_and_skips_already_sent_rpcs() {
+        let store = Store::memory().unwrap();
+        let vault = Arc::new(crate::crypto::Vault::new(&[5; 32]));
+        let mailer = Arc::new(crate::mail::CaptureMailer::default());
+        let id = "FrNpRnZQPP5gLFAjD7Foz4tZaML5DJ88CqaCvAkYNYjU";
+        store.ensure_subscriber(id).unwrap();
+        store
+            .add_pending(
+                "tok",
+                &crate::store::Pending {
+                    identity: id.into(),
+                    email_sealed: vault
+                        .seal(&crate::dispatch::email_context(id), b"a@example.org")
+                        .unwrap(),
+                    email_idx: vault.email_index("a@example.org"),
+                    expires_at: now_ms() + 60_000,
+                },
+            )
+            .unwrap();
+        store.confirm_pending("tok").unwrap().unwrap();
+        store.set_cursor(&format!("addr:{id}"), 1_000).unwrap();
+
+        let dispatcher = Arc::new(Dispatcher {
+            store: store.clone(),
+            vault,
+            mailer: Some(Arc::clone(&mailer) as Arc<dyn crate::mail::Mailer>),
+            pusher: None,
+            public_url: "https://notify.test".into(),
+            web_url: "https://forge.test".into(),
+            operator: "notify.test".into(),
+            contact: None,
+            per_user_daily: 50,
+            daily_budget: 100,
+            push_hosts: Vec::new(),
+            insecure_local: false,
+        });
+        let chain = Arc::new(SameMsChain {
+            items: Mutex::new(vec![crate::chain::Addressed {
+                doc_id: "ev1".into(),
+                kind: KIND_ASSIGN,
+                repo_id: "R1".into(),
+                target_id: "T1".into(),
+                author: "BOB".into(),
+                created_at: 2_000,
+                via_author: false,
+            }]),
+            target_calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let (feed_tx, _) = watch::channel(BTreeSet::new());
+        let ix = Indexer::new(
+            store.clone(),
+            Arc::clone(&chain) as Arc<dyn Chain>,
+            dispatcher,
+            feed_tx,
+            Arc::new(RwLock::new(MentionIndex::default())),
+            Limits::default(),
+            "https://forge.test".into(),
+        );
+
+        // Poll 1 delivers ev1 at t=2000 and sets cursor to 2000.
+        ix.poll_addressed().await.unwrap();
+        assert_eq!(mailer.sent.lock().unwrap().len(), 1);
+        assert_eq!(
+            chain.target_calls.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(store.cursor(&format!("addr:{id}")).unwrap(), Some(2_000));
+
+        // A sibling event arrives in the exact same millisecond (t=2000).
+        chain.items.lock().unwrap().push(crate::chain::Addressed {
+            doc_id: "ev2".into(),
+            kind: KIND_ASSIGN,
+            repo_id: "R1".into(),
+            target_id: "T2".into(),
+            author: "BOB".into(),
+            created_at: 2_000,
+            via_author: false,
+        });
+
+        // Poll 2 re-reads t>=2000: ev1 is skipped BEFORE target() RPC, and ev2 is delivered.
+        ix.poll_addressed().await.unwrap();
+        assert_eq!(mailer.sent.lock().unwrap().len(), 2);
+        assert_eq!(
+            chain.target_calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "already-sent ev1 must not incur a second target() RPC"
+        );
+
+        // Poll 3 with no new events incurs zero additional target() RPCs.
+        ix.poll_addressed().await.unwrap();
+        assert_eq!(
+            chain.target_calls.load(std::sync::atomic::Ordering::SeqCst),
+            2
         );
     }
 }

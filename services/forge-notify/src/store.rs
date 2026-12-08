@@ -862,12 +862,34 @@ impl Store {
         Ok(())
     }
 
+    /// Whether a notice is already recorded as sent to `identity`.
+    pub fn is_sent(&self, identity: &str, notice_id: &str) -> Result<bool> {
+        let hit: Option<i64> = self
+            .db()
+            .query_row(
+                "SELECT 1 FROM sent WHERE identity = ?1 AND notice_id = ?2",
+                params![identity, notice_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(hit.is_some())
+    }
+
     /// Record that a notice reached an identity: false when it already had.
     pub fn mark_sent(&self, identity: &str, notice_id: &str) -> Result<bool> {
         Ok(self.db().execute(
             "INSERT OR IGNORE INTO sent (identity, notice_id, at) VALUES (?1, ?2, ?3)",
             params![identity, notice_id, to_i64(now_ms())],
         )? == 1)
+    }
+
+    /// Remove a `sent` mark when delivery failed before reaching any channel so a retry can run.
+    pub fn unmark_sent(&self, identity: &str, notice_id: &str) -> Result<()> {
+        self.db().execute(
+            "DELETE FROM sent WHERE identity = ?1 AND notice_id = ?2",
+            params![identity, notice_id],
+        )?;
+        Ok(())
     }
 
     /// Count one use of a daily quota `key`: false (and not counted) when `limit` is reached.
@@ -1106,8 +1128,13 @@ mod tests {
             vec!["A".to_string()]
         );
         s.push_digest("A", "{}").unwrap();
+        assert!(!s.is_sent("A", "n").unwrap());
         assert!(s.mark_sent("A", "n").unwrap());
+        assert!(s.is_sent("A", "n").unwrap());
         assert!(!s.mark_sent("A", "n").unwrap());
+        s.unmark_sent("A", "n").unwrap();
+        assert!(!s.is_sent("A", "n").unwrap());
+        assert!(s.mark_sent("A", "n").unwrap());
 
         s.delete_identity("A").unwrap();
         assert!(s.subscriber("A").unwrap().is_none());

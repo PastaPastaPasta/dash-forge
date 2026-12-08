@@ -2004,6 +2004,58 @@ async fn pinned_mirrors_refresh_on_permits_that_unpinned_ones_cannot_take() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pinned_repo_proved_gone_clears_mirror_and_recovers_without_restart() {
+    let gw = start(|_| {}).await;
+    let src = source(&gw.tmp);
+    let pinned = gw.stub.add("alice", "pinned", true, &src);
+    let slot = gw.mirrors.pin(&pinned);
+    assert_eq!(gw.refresh(&pinned).await, None);
+    assert!(slot.ready());
+    let dir = slot.dir.clone();
+    assert!(dir.exists());
+
+    // Platform says the pinned repo is gone: mirror files and manifest are cleared, HTTP answers
+    // 404, and the slot stays registered (pinned + warm) with backoff instead of vanishing forever.
+    gw.stub.remove("alice", "pinned");
+    assert_eq!(gw.refresh(&pinned).await, Some(Unavailable::Gone));
+    assert!(!slot.ready());
+    assert!(slot.gone());
+    assert!(
+        gw.mirrors.known(&pinned.repo_id),
+        "pinned slot must remain tracked after Removal::Gone"
+    );
+    assert!(
+        gw.mirrors
+            .warm()
+            .iter()
+            .any(|s| s.repo.repo_id == pinned.repo_id),
+        "pinned slot must remain in warm() for automatic retry"
+    );
+    eventually("the cleared mirror's files are deleted", || !dir.exists()).await;
+    let (s, _, _) = gw.get("/alice/pinned.git/forge-manifest.json").await;
+    assert_eq!(s, 404);
+
+    // A non-wake trigger during backoff does not hammer Platform.
+    let snaps_before = gw.stub.world().snapshots;
+    gw.mirrors.trigger(&slot);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(gw.stub.world().snapshots, snaps_before);
+
+    // Once the repository exists again, a wake (or post-backoff poll) recovers it automatically.
+    gw.stub
+        .add_id(&pinned.repo_id, "alice", "pinned", true, &src);
+    gw.mirrors.trigger_wake(&slot);
+    eventually("the pinned mirror recovers automatically", || slot.ready()).await;
+    assert!(!slot.gone());
+    let (s, _, _) = gw.get("/alice/pinned.git/forge-manifest.json").await;
+    assert_eq!(s, 200);
+
+    // Operator deny (`Removal::Denied`) still removes a pinned mirror permanently.
+    assert!(gw.mirrors.purge(&pinned.repo_id));
+    assert!(!gw.mirrors.known(&pinned.repo_id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn unpinned_repositories_have_a_lower_size_cap_than_pinned_ones() {
     let gw = start(|c| {
         c.repo_max_bytes = 8 << 20;
