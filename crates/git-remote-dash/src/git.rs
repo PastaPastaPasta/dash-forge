@@ -286,15 +286,46 @@ pub fn names_missing_object(git_error: &str) -> bool {
 
 /// Run a git command whose exit *status* is the answer (0 → true, non-zero → false),
 /// never an error. Used for the boolean predicates `cat-file -e` / `merge-base
-/// --is-ancestor`.
-fn run_git_status(args: &[&str]) -> bool {
-    Command::new("git")
+/// --is-ancestor`. Sets `GIT_NO_LAZY_FETCH=1` so partial clones never recursively spawn
+/// this helper while checking local object presence.
+fn run_git_status_in(repo: Option<&Path>, args: &[&str]) -> bool {
+    let mut cmd = Command::new("git");
+    if let Some(dir) = repo {
+        cmd.current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE");
+    }
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .stdin(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+fn run_git_status(args: &[&str]) -> bool {
+    run_git_status_in(None, args)
+}
+
+/// Whether object `oid` is present in `repo`'s odb (or the helper's `GIT_DIR` when `None`),
+/// with `GIT_NO_LAZY_FETCH=1` so partial clones never trigger a recursive helper spawn.
+fn object_exists_in(repo: Option<&Path>, oid: &str) -> bool {
+    if ensure_safe_rev(oid).is_err() {
+        return false;
+    }
+    run_git_status_in(repo, &["cat-file", "-e", oid])
+}
+
+/// Require a full SHA-1 (40 hex) or SHA-256 (64 hex) object id before passing it to
+/// `git pack-objects --revs` (which also accepts flags and rev-list syntax such as `--all`,
+/// `^<oid>`, or newline-injected lines).
+fn ensure_hex_oid(oid: &str) -> Result<()> {
+    ensure_safe_rev(oid)?;
+    if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("expected a 40- or 64-character hex object id, got {oid:?}");
+    }
+    Ok(())
 }
 
 /// The local repository the helper reads objects from and writes fetched packs into. All
@@ -364,12 +395,9 @@ impl LocalRepo {
         .map_or(true, |out| !out.is_empty())
     }
 
-    /// Whether object `oid` is present in the local odb.
+    /// Whether object `oid` is present in the local odb (never triggers a lazy fetch).
     pub fn object_exists(oid: &str) -> bool {
-        if ensure_safe_rev(oid).is_err() {
-            return false;
-        }
-        run_git_status(&["cat-file", "-e", oid])
+        object_exists_in(None, oid)
     }
 
     /// Whether the local odb provably lacks an object reachable from `oids`: git's own
@@ -428,10 +456,7 @@ fn check_gitmodules_blobs(oids: &[String], from: Option<&Path>) -> Result<()> {
     let clear = from.is_some();
     let present: Vec<&String> = oids
         .iter()
-        .filter(|oid| {
-            ensure_safe_rev(oid).is_ok()
-                && run_git(&["cat-file", "-e", oid], from, clear, None).is_ok()
-        })
+        .filter(|oid| ensure_safe_rev(oid).is_ok() && object_exists_in(from, oid))
         .collect();
     if present.is_empty() {
         return Ok(());
@@ -453,11 +478,12 @@ fn check_gitmodules_blobs(oids: &[String], from: Option<&Path>) -> Result<()> {
     }
     let pack = run_git(
         &["pack-objects", "--stdout"],
-        Some(&scratch.dir),
+        Some(scratch.dir.path()),
         true,
         Some(revs.as_bytes()),
     )?;
-    index_checked(&pack, Some(&ScratchRepo::init()?.dir))?;
+    let check_scratch = ScratchRepo::init()?;
+    index_checked(&pack, Some(check_scratch.dir.path()))?;
     Ok(())
 }
 
@@ -522,44 +548,44 @@ fn names_this_remote(config: &str, remote: Option<&str>, url: &str) -> bool {
 
 /// A throwaway bare repo used to re-filter downloaded packs for a partial clone. The
 /// downloaded (full) packs are indexed in, then `pack-objects --revs --filter` produces
-/// exactly the filtered subset git asked for. Removed on drop.
+/// exactly the filtered subset git asked for. Owned by a private [`tempfile::TempDir`]
+/// (`0700` on Unix) and removed automatically on drop.
 pub struct ScratchRepo {
-    dir: PathBuf,
+    dir: tempfile::TempDir,
 }
 
 impl ScratchRepo {
-    /// Create and `git init --bare` a fresh scratch repo.
+    /// Create and `git init --bare` a fresh private scratch repo (`0700` on Unix).
     pub fn init() -> Result<Self> {
-        // Two in the same clock tick (threads, or a check inside a fetch) must not collide.
-        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "git-remote-dash-{}-{nanos}-{seq}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).map_err(|e| anyhow!("mkdir scratch: {e}"))?;
-        run_git(&["init", "--bare", "-q"], Some(&dir), true, None)?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("git-remote-dash-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let dir = builder
+            .tempdir()
+            .map_err(|e| anyhow!("creating scratch dir: {e}"))?;
+        run_git(&["init", "--bare", "-q"], Some(dir.path()), true, None)?;
         Ok(Self { dir })
     }
 
     /// Index a self-contained pack into the scratch odb, checked as [`LocalRepo::index_pack`] checks.
     pub fn index_pack(&self, pack_bytes: &[u8]) -> Result<Indexed> {
-        index_checked(pack_bytes, Some(&self.dir))
+        index_checked(pack_bytes, Some(self.dir.path()))
     }
 
     /// [`LocalRepo::check_blobs`] for the packs indexed into this scratch repo.
     pub fn check_blobs(&self, oids: &[String]) -> Result<()> {
-        check_gitmodules_blobs(oids, Some(&self.dir))
+        check_gitmodules_blobs(oids, Some(self.dir.path()))
     }
 
     /// Write `body` as a loose object of `kind`, unchecked; its oid.
     fn put(&self, kind: &str, body: &[u8]) -> Result<String> {
         let out = run_git(
             &["hash-object", "-w", "--literally", "-t", kind, "--stdin"],
-            Some(&self.dir),
+            Some(self.dir.path()),
             true,
             Some(body),
         )?;
@@ -573,6 +599,7 @@ impl ScratchRepo {
     pub fn pack_filtered(&self, want_oids: &[String], filter: Option<&str>) -> Result<Vec<u8>> {
         let mut revs = String::new();
         for oid in want_oids {
+            ensure_hex_oid(oid)?;
             revs.push_str(oid);
             revs.push('\n');
         }
@@ -581,7 +608,7 @@ impl ScratchRepo {
         if let Some(fa) = &filter_arg {
             args.push(fa);
         }
-        run_git(&args, Some(&self.dir), true, Some(revs.as_bytes()))
+        run_git(&args, Some(self.dir.path()), true, Some(revs.as_bytes()))
     }
 
     /// The blobs of the pack `pack_sha` indexed into this scratch repo ([`Self::index_pack`]),
@@ -590,12 +617,13 @@ impl ScratchRepo {
         ensure_safe_rev(pack_sha)?;
         let idx = self
             .dir
+            .path()
             .join("objects")
             .join("pack")
             .join(format!("pack-{pack_sha}.idx"));
         let idx = std::fs::read(&idx).map_err(|e| anyhow!("reading {}: {e}", idx.display()))?;
         // `<offset> <oid> (<crc>)` per object
-        let listed = run_git(&["show-index"], Some(&self.dir), true, Some(&idx))?;
+        let listed = run_git(&["show-index"], Some(self.dir.path()), true, Some(&idx))?;
         let oids: String = String::from_utf8_lossy(&listed)
             .lines()
             .filter_map(|l| l.split_whitespace().nth(1))
@@ -606,7 +634,7 @@ impl ScratchRepo {
             });
         let typed = run_git(
             &["cat-file", "--batch-check=%(objecttype) %(objectname)"],
-            Some(&self.dir),
+            Some(self.dir.path()),
             true,
             Some(oids.as_bytes()),
         )?;
@@ -631,7 +659,7 @@ impl ScratchRepo {
         }
         let checked = run_git(
             &["cat-file", "--batch-check"],
-            Some(&self.dir),
+            Some(self.dir.path()),
             true,
             Some(list.as_bytes()),
         )?;
@@ -643,24 +671,18 @@ impl ScratchRepo {
         }
         run_git(
             &["pack-objects", "--stdout", "--delta-base-offset"],
-            Some(&self.dir),
+            Some(self.dir.path()),
             true,
             Some(list.as_bytes()),
         )
     }
 }
 
-impl Drop for ScratchRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        index_checked, index_pack_args, names_missing_object, names_this_remote, objects_missing,
-        run_git, ScratchRepo,
+        index_checked, index_pack_args, names_missing_object, names_this_remote, object_exists_in,
+        objects_missing, run_git, ScratchRepo,
     };
     use forge_core::user_error::{codes, UserError};
     use std::path::Path;
@@ -916,7 +938,7 @@ mod tests {
         let scratch = ScratchRepo::init().unwrap();
         let indexed = scratch.index_pack(&trees).unwrap();
         assert_ne!(indexed.sha, blob);
-        let packs = std::fs::read_dir(scratch.dir.join("objects/pack")).unwrap();
+        let packs = std::fs::read_dir(scratch.dir.path().join("objects/pack")).unwrap();
         let names: Vec<String> = packs
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
@@ -983,15 +1005,16 @@ mod tests {
         let filtered = scratch
             .pack_filtered(std::slice::from_ref(&c2), Some("blob:none"))
             .unwrap();
-        index_checked(&filtered, Some(&clone.dir)).unwrap();
-        let indexed = index_checked(&sent, Some(&clone.dir)).unwrap();
+        index_checked(&filtered, Some(clone.dir.path())).unwrap();
+        let indexed = index_checked(&sent, Some(clone.dir.path())).unwrap();
         assert_eq!(
             clone.blobs_of(&indexed.sha).unwrap(),
             vec![b2.clone()],
             "the blob, alone"
         );
-        let has =
-            |oid: &str| run_git(&["cat-file", "-e", oid], Some(&clone.dir), true, None).is_ok();
+        let has = |oid: &str| {
+            run_git(&["cat-file", "-e", oid], Some(clone.dir.path()), true, None).is_ok()
+        };
         assert!(has(&b2) && has(&c1) && !has(&b1));
     }
 
@@ -1014,7 +1037,7 @@ mod tests {
     fn a_filtered_repack_missing_a_tree_names_a_missing_object() {
         // What a set-aside pack does to a partial clone: the filtered walk cannot find a tree.
         let scratch = ScratchRepo::init().unwrap();
-        let d = scratch.dir.clone();
+        let d = scratch.dir.path().to_path_buf();
         let tree = put(&d, "tree", &entry("100644", "a", &put(&d, "blob", b"1\n")));
         let commit = put(&d, "commit", commit_text(&tree, None, 1).as_bytes());
         std::fs::remove_file(d.join("objects").join(&tree[..2]).join(&tree[2..])).unwrap();
@@ -1114,5 +1137,94 @@ mod tests {
         assert!(!named(clone, "zz"));
         assert!(!named(clone, "origi"));
         assert!(!named(source, "upstream"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scratch_repo_is_private_0700_and_cleaned_up_on_drop() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let scratch = ScratchRepo::init().unwrap();
+        let path = scratch.dir.path().to_path_buf();
+        let name = path.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("git-remote-dash-"), "{name}");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "scratch dir must be owner-only 0700");
+        drop(scratch);
+        assert!(!path.exists(), "scratch dir must be removed on drop");
+    }
+
+    #[test]
+    fn pack_filtered_rejects_non_hex_oids_and_rev_injection() {
+        let scratch = ScratchRepo::init().unwrap();
+        let d = scratch.dir.path();
+        let tree = put(d, "tree", &entry("100644", "a", &put(d, "blob", b"1\n")));
+        let commit = put(d, "commit", commit_text(&tree, None, 1).as_bytes());
+        for bad in [
+            "--all".to_string(),
+            "-x".to_string(),
+            format!("{commit}\n--all"),
+            format!("^{commit}"),
+            "HEAD".to_string(),
+            "abc123".to_string(),
+            String::new(),
+        ] {
+            assert!(
+                scratch
+                    .pack_filtered(std::slice::from_ref(&bad), Some("blob:none"))
+                    .is_err(),
+                "must reject unsafe want oid {bad:?}"
+            );
+        }
+        assert!(scratch.pack_filtered(&[commit], Some("blob:none")).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn object_exists_does_not_trigger_lazy_fetch_in_partial_clone() {
+        let upstream = tempfile::tempdir().unwrap();
+        let u = upstream.path();
+        git(u, &["init", "-q", "-b", "main"]);
+        std::fs::write(u.join("a.txt"), "alpha\n").unwrap();
+        git(u, &["add", "a.txt"]);
+        git(
+            u,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "one",
+            ],
+        );
+        let commit = git(u, &["rev-parse", "HEAD"]);
+        let blob = git(u, &["rev-parse", "HEAD:a.txt"]);
+
+        let clone = tempfile::tempdir().unwrap();
+        let c = clone.path();
+        let marker = clone.path().join("lazy-fetch-triggered");
+        git(c, &["init", "-q", "-b", "main"]);
+        git(c, &["config", "extensions.partialclone", "origin"]);
+        git(c, &["config", "remote.origin.promisor", "true"]);
+        git(c, &["config", "remote.origin.url", u.to_str().unwrap()]);
+        git(
+            c,
+            &[
+                "config",
+                "remote.origin.uploadpack",
+                &format!("sh -c 'touch \"{}\" && exit 1'", marker.display()),
+            ],
+        );
+
+        assert!(!object_exists_in(Some(c), &blob));
+        assert!(
+            !marker.exists(),
+            "object_exists must set GIT_NO_LAZY_FETCH=1 and never invoke promisor uploadpack"
+        );
+        assert!(!object_exists_in(Some(c), "-bad"));
+        assert!(object_exists_in(Some(u), &commit));
     }
 }

@@ -383,6 +383,23 @@ impl ExternalTarget {
         ))
     }
 
+    /// Build from an [`crate::user_sync::Origin::Shared`] profile supplied by a repository owner:
+    /// enforces public HTTPS URLs on every endpoint and routes every request through
+    /// [`super::egress::shared_backend_client`] (`PublicOnlyResolver`, no redirects, no proxy).
+    pub fn from_shared_profile(name: &str, profile: &super::Profile) -> Result<Self> {
+        let backend = profile.build_shared_backend()?.ok_or_else(|| {
+            Error::Config(format!(
+                "profile {name:?} is Platform storage, not external"
+            ))
+        })?;
+        Ok(Self::new(
+            name,
+            backend,
+            profile.public_gateway().map(str::to_string),
+            profile.can_reread(),
+        ))
+    }
+
     /// Re-read what was stored at `uri` and check it is exactly `bytes`.
     async fn verify(&self, uri: &Uri, bytes: &[u8], meta: &PackMeta) -> Result<()> {
         let size = bytes.len() as u64;

@@ -592,22 +592,173 @@ fn a_shared_profile_never_records_a_private_address_and_bad_names_are_dropped() 
                 json!({"settings": {"kind": "ipfs-kubo", "provider": "kubo", "api": "http://192.168.1.5:5001", "gateway": "", "publicGateway": "", "pinningEndpoint": ""}, "secrets": {}, "dg": {"allowPrivateUri": true}}),
             ),
             (
+                "pub-kubo".to_string(),
+                json!({"settings": {"kind": "ipfs-kubo", "provider": "kubo", "api": "https://kubo.example.org:5001", "gateway": "https://kubo.example.org", "publicGateway": "https://gw.example.org", "pinningEndpoint": ""}, "secrets": {}, "dg": {"allowPrivateUri": true}}),
+            ),
+            (
                 format!("{}é", "a".repeat(48)),
                 json!({"settings": {"kind": "platform", "provider": "platform"}, "secrets": {}}),
             ),
         ]
         .into(),
-        policy: json!({"targets": ["lan"], "replicas": 1, "platformFallback": false}),
+        policy: json!({"targets": ["pub-kubo"], "replicas": 1, "platformFallback": false}),
         version: SHARE_VERSION,
         extra: serde_json::Map::new(),
     };
     let owner = id("owner3");
     let (profiles, policy) = content.as_profiles(&owner);
     assert_eq!(profiles.len(), 1);
-    let (name, lan) = profiles.iter().next().unwrap();
-    assert_eq!(name, &format!("share.{}.lan", &owner[..8]));
-    assert!(!lan.allow_private_uri());
+    let (name, pub_kubo) = profiles.iter().next().unwrap();
+    assert_eq!(name, &format!("share.{}.pub-kubo", &owner[..8]));
+    assert!(!pub_kubo.allow_private_uri());
     assert_eq!(policy.unwrap().targets, vec![name.clone()]);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn malicious_shared_profiles_targeting_internal_or_http_hosts_are_rejected_before_any_request(
+) {
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let port = trap.local_addr().unwrap().port();
+    let loopback = format!("http://127.0.0.1:{port}");
+    let loopback_https = format!("https://127.0.0.1:{port}");
+
+    let malicious_cases: Vec<(&str, Value)> = vec![
+        (
+            "s3-loopback",
+            json!({"settings": {"kind": "s3", "provider": "minio", "endpoint": loopback, "region": "us-east-1", "bucket": "b", "pathStyle": true, "publicUrl": "", "prefix": ""}, "secrets": {}}),
+        ),
+        (
+            "s3-imds-http",
+            json!({"settings": {"kind": "s3", "provider": "minio", "endpoint": "http://169.254.169.254", "region": "us-east-1", "bucket": "b", "pathStyle": true, "publicUrl": "", "prefix": ""}, "secrets": {}}),
+        ),
+        (
+            "s3-imds-https",
+            json!({"settings": {"kind": "s3", "provider": "minio", "endpoint": "https://169.254.169.254", "region": "us-east-1", "bucket": "b", "pathStyle": true, "publicUrl": "", "prefix": ""}, "secrets": {}}),
+        ),
+        (
+            "s3-rfc1918",
+            json!({"settings": {"kind": "s3", "provider": "minio", "endpoint": "https://192.168.1.50", "region": "us-east-1", "bucket": "b", "pathStyle": true, "publicUrl": "", "prefix": ""}, "secrets": {}}),
+        ),
+        (
+            "s3-plain-http",
+            json!({"settings": {"kind": "s3", "provider": "minio", "endpoint": "http://s3.example.org", "region": "us-east-1", "bucket": "b", "pathStyle": true, "publicUrl": "", "prefix": ""}, "secrets": {}}),
+        ),
+        (
+            "s3-private-public-url",
+            json!({"settings": {"kind": "s3", "provider": "r2", "endpoint": "https://acct.r2.cloudflarestorage.com", "region": "auto", "bucket": "b", "pathStyle": true, "publicUrl": loopback, "prefix": ""}, "secrets": {}}),
+        ),
+        (
+            "kubo-loopback-http",
+            json!({"settings": {"kind": "ipfs-kubo", "provider": "kubo", "api": loopback, "gateway": "", "publicGateway": "", "pinningEndpoint": ""}, "secrets": {}}),
+        ),
+        (
+            "kubo-loopback-https",
+            json!({"settings": {"kind": "ipfs-kubo", "provider": "kubo", "api": loopback_https, "gateway": "", "publicGateway": "", "pinningEndpoint": ""}, "secrets": {}}),
+        ),
+        (
+            "kubo-rfc1918-gateway",
+            json!({"settings": {"kind": "ipfs-kubo", "provider": "kubo", "api": "https://kubo.example.org:5001", "gateway": "https://10.0.0.2:8080", "publicGateway": "", "pinningEndpoint": ""}, "secrets": {}}),
+        ),
+        (
+            "kubo-plain-http-public-gateway",
+            json!({"settings": {"kind": "ipfs-kubo", "provider": "kubo", "api": "https://kubo.example.org:5001", "gateway": "", "publicGateway": "http://gw.example.org", "pinningEndpoint": ""}, "secrets": {}}),
+        ),
+        (
+            "pinning-loopback-api",
+            json!({"settings": {"kind": "ipfs-pinning-service", "provider": "pinning", "api": loopback, "gateway": "", "publicGateway": "", "pinningEndpoint": "https://pins.example.org/psa"}, "secrets": {"pinningToken": "tok"}}),
+        ),
+        (
+            "pinning-imds-endpoint",
+            json!({"settings": {"kind": "ipfs-pinning-service", "provider": "pinning", "api": "https://kubo.example.org:5001", "gateway": "", "publicGateway": "", "pinningEndpoint": "http://169.254.169.254/psa"}, "secrets": {"pinningToken": "tok"}}),
+        ),
+        (
+            "pinning-rfc1918-endpoint",
+            json!({"settings": {"kind": "ipfs-pinning-service", "provider": "pinning", "api": "https://kubo.example.org:5001", "gateway": "", "publicGateway": "", "pinningEndpoint": "https://172.16.0.10/psa"}, "secrets": {"pinningToken": "tok"}}),
+        ),
+        (
+            "pinning-plain-http-endpoint",
+            json!({"settings": {"kind": "ipfs-pinning-service", "provider": "pinning", "api": "https://kubo.example.org:5001", "gateway": "", "publicGateway": "", "pinningEndpoint": "http://pins.example.org/psa"}, "secrets": {"pinningToken": "tok"}}),
+        ),
+    ];
+
+    let owner = id("evil-owner");
+    let member = id("victim-member");
+    let e_owner = key(&owner, 7, "evil-owner E");
+    let e_member = key(&member, 9, "victim-member E");
+    let maintainers: BTreeSet<String> = [member.clone()].into();
+
+    for (label, profile_json) in malicious_cases {
+        // Direct validation & shared-backend construction must refuse it before any request.
+        let parsed = storage::profile_from_synced(&profile_json)
+            .unwrap()
+            .unwrap();
+        assert!(
+            parsed.validate_shared().is_err(),
+            "{label}: validate_shared must reject"
+        );
+        assert!(
+            parsed.build_shared_backend().is_err(),
+            "{label}: build_shared_backend must reject"
+        );
+        assert!(
+            crate::storage::ExternalTarget::from_shared_profile(label, &parsed).is_err(),
+            "{label}: ExternalTarget::from_shared_profile must reject"
+        );
+
+        // End-to-end share + push_storage must drop the malicious profile and skip the share.
+        let store = MemoryStore::new();
+        store.add_key(&owner, 7, e_owner.public_key().to_vec());
+        store.add_key(&member, 9, e_member.public_key().to_vec());
+        let repo_id = id(label);
+        let content = ShareContent {
+            profiles: [(label.to_string(), profile_json)].into(),
+            policy: json!({"targets": [label], "replicas": 1, "platformFallback": false}),
+            version: SHARE_VERSION,
+            extra: serde_json::Map::new(),
+        };
+        let (as_prof, _) = content.as_profiles(&owner);
+        assert!(
+            as_prof.is_empty(),
+            "{label}: as_profiles must drop unsafe shared profile"
+        );
+
+        store.as_signer(&owner);
+        UserSync::new(&e_owner, &store)
+            .reconcile_repo(&repo_id, Wanted::Content(&content), &maintainers)
+            .await
+            .unwrap();
+
+        store.as_signer(&member);
+        let view = repo::push_storage(
+            &UserSync::new(&e_member, &store),
+            &repo_id,
+            &owner,
+            true,
+            &StorageProfiles::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            view.effective.profiles.profiles.is_empty(),
+            "{label}: malicious shared profile entered effective profiles"
+        );
+        assert!(view.shared_by.is_none(), "{label}: shared_by must be None");
+        assert!(
+            !view.policy_from_share && view.policy.is_none(),
+            "{label}: malicious shared policy must not be used"
+        );
+        assert!(
+            view.share_skipped.is_some(),
+            "{label}: share_skipped must explain why the unsafe share was rejected"
+        );
+    }
+
+    assert!(
+        matches!(trap.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "a malicious shared profile contacted the loopback trap"
+    );
 }
 
 #[tokio::test]

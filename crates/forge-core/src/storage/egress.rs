@@ -12,8 +12,9 @@
 //! exactly those origins (and a subdomain gateway's `<cid>.ipfs.<host>` form of them), never
 //! on another port of the same host.
 //!
-//! A proxy set in the environment (`HTTPS_PROXY`, `ALL_PROXY`) resolves names itself, so the
-//! DNS check does not apply to requests sent through it.
+//! Proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) are disabled on
+//! egress-checked clients (`.no_proxy()`) so a proxy cannot resolve names on behalf of the
+//! client and bypass [`PublicOnlyResolver`].
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -183,8 +184,8 @@ impl Resolve for PublicOnlyResolver {
 }
 
 /// [`super::http_client`]'s timeouts, plus public-only egress: every redirect hop must pass
-/// [`may_fetch`], and DNS answers go through [`PublicOnlyResolver`]. `trusted` is what the
-/// user configured.
+/// [`may_fetch`], proxy env vars are ignored (`.no_proxy()`), and DNS answers go through
+/// [`PublicOnlyResolver`]. `trusted` is what the user configured.
 pub fn public_read_client(trusted: &Trusted) -> reqwest::Client {
     let hops = trusted.clone();
     let redirects = reqwest::redirect::Policy::custom(move |attempt| {
@@ -201,11 +202,26 @@ pub fn public_read_client(trusted: &Trusted) -> reqwest::Client {
     });
     super::http_client_builder()
         .redirect(redirects)
+        .no_proxy()
         .dns_resolver(Arc::new(PublicOnlyResolver {
             trusted: Arc::new(trusted.clone()),
         }))
         .build()
-        .unwrap_or_default()
+        .expect("building public read HTTP client")
+}
+
+/// HTTP client for [`crate::user_sync::Origin::Shared`] storage backends: bounded timeouts,
+/// **no redirects** ([`reqwest::redirect::Policy::none`]), **no proxy** (`.no_proxy()`), and
+/// [`PublicOnlyResolver`] with no trusted private hosts.
+pub fn shared_backend_client() -> reqwest::Client {
+    super::http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .dns_resolver(Arc::new(PublicOnlyResolver {
+            trusted: Arc::new(Trusted::default()),
+        }))
+        .build()
+        .expect("building shared backend HTTP client")
 }
 
 #[cfg(test)]
@@ -346,5 +362,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.text().await.unwrap(), "ok");
+    }
+
+    #[tokio::test]
+    async fn shared_backend_client_blocks_private_dns_and_never_follows_redirects() {
+        let client = shared_backend_client();
+
+        // DNS resolving to loopback is always rejected (no trusted private hosts).
+        let ok = answer("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok".into());
+        let port = ok.rsplit(':').next().unwrap();
+        let err = client
+            .get(format!("http://localhost:{port}/p"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_connect(), "{err:?}");
+        assert!(format!("{err:?}").contains("no public address"), "{err:?}");
+
+        // Redirects are never followed (Policy::none returns the 302 directly without hitting target).
+        let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        trap.set_nonblocking(true).unwrap();
+        let trap_addr = trap.local_addr().unwrap();
+        let redir = answer(format!(
+            "HTTP/1.1 302 Found\r\nlocation: http://{trap_addr}/secret\r\ncontent-length: 0\r\n\r\n"
+        ));
+        let resp = client.get(format!("{redir}/p")).send().await.unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::FOUND);
+        assert!(
+            matches!(trap.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "shared_backend_client must never follow a redirect"
+        );
     }
 }

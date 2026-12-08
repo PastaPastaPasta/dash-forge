@@ -276,6 +276,13 @@ pub struct Effective {
     pub unusable: BTreeMap<String, String>,
 }
 
+impl Effective {
+    /// Whether `name` came from a repository owner's share ([`Origin::Shared`]).
+    pub fn is_shared(&self, name: &str) -> bool {
+        self.origin.get(name) == Some(&Origin::Shared)
+    }
+}
+
 fn same_profile(local: &Profile, synced: &Value) -> bool {
     storage::profile_to_synced(local).is_ok_and(|l| storage::same_profile_value(&l, synced))
 }
@@ -600,7 +607,9 @@ impl ShareContent {
     /// The shared profiles under `share.<owner8>.<name>` names (a name that would not be a valid
     /// profile name is left out), and the policy over those names, so they never collide with the
     /// maintainer's own. The owner's word does not reach the maintainer's own network: a shared
-    /// profile never records a non-public address (`allow_private_uri` is off).
+    /// profile never records a non-public address (`allow_private_uri` is off), and every URL it
+    /// can contact must pass [`Profile::validate_shared`] (public `https://` only — loopback,
+    /// RFC 1918, link-local, `.local`/`.internal` and plain HTTP endpoints are rejected).
     pub fn as_profiles(
         &self,
         owner_id: &str,
@@ -613,6 +622,7 @@ impl ShareContent {
             .filter_map(|(n, v)| {
                 let mut p = storage::profile_from_synced(v).ok()??;
                 p.forbid_private_uri();
+                p.validate_shared().ok()?;
                 Some((rename(n)?, p))
             })
             .collect::<BTreeMap<_, _>>();

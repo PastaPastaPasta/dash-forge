@@ -499,16 +499,73 @@ impl Profile {
         out
     }
 
+    /// Validate that every URL this profile can contact is a valid public `https://` URL
+    /// (passing [`super::egress::may_fetch`] with no trusted private origins — no loopback,
+    /// RFC 1918, link-local, `.local`/`.internal`, or plain HTTP). Required for
+    /// [`crate::user_sync::Origin::Shared`] profiles supplied by a repository owner.
+    pub fn validate_shared(&self) -> Result<()> {
+        self.validate()?;
+        let empty = super::egress::Trusted::default();
+        for (field, url) in super::publish::all_urls(self) {
+            if !super::egress::may_fetch(url, &empty) {
+                return Err(Error::Config(format!(
+                    "shared storage profile {field} must be a public https URL \
+                     (loopback, private networks and plain http are refused)"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Build the backend for an external profile, resolving its secrets. `None` for the
     /// platform kind (the on-chain tier is not a [`PackBackend`] the push path owns).
-    pub fn build_backend(&self, client: &reqwest::Client) -> Result<Option<Box<dyn PackBackend>>> {
+    pub fn build_backend(&self, _client: &reqwest::Client) -> Result<Option<Box<dyn PackBackend>>> {
         Ok(match self {
             // S3 uses its own no-redirect client (see `S3Backend::client`).
             Profile::S3(p) => Some(Box::new(S3Backend::with_client(
                 p.to_config()?,
                 S3Backend::client(),
             ))),
-            Profile::IpfsKubo(p) => Some(Box::new(IpfsBackend::with_client(
+            // IPFS uses its own no-redirect RPC client and egress-checked read client.
+            Profile::IpfsKubo(p) => Some(Box::new(IpfsBackend::new(IpfsConfig {
+                api: Some(p.api.trim_end_matches('/').to_string()),
+                api_auth: p.api_auth.as_ref().map(SecretRef::resolve).transpose()?,
+                gateway: verify_gateway(p.gateway.as_deref(), p.public_gateway.as_deref()),
+                pinning: None,
+            }))),
+            Profile::IpfsPinningService(p) => Some(Box::new(IpfsBackend::new(IpfsConfig {
+                api: Some(p.api.trim_end_matches('/').to_string()),
+                api_auth: p.api_auth.as_ref().map(SecretRef::resolve).transpose()?,
+                gateway: verify_gateway(p.gateway.as_deref(), p.public_gateway.as_deref()),
+                pinning: Some(PinningServiceConfig {
+                    endpoint: p.pinning_endpoint.trim_end_matches('/').to_string(),
+                    token: p.pinning_token.resolve()?,
+                    timeout: p
+                        .pin_timeout_secs
+                        .map_or(DEFAULT_PIN_TIMEOUT, Duration::from_secs),
+                    poll_interval: Duration::from_secs(2),
+                }),
+            }))),
+            Profile::Platform(_) => None,
+        })
+    }
+
+    /// Build the backend for an [`crate::user_sync::Origin::Shared`] profile supplied by a
+    /// repository owner: validates that every URL is public `https://` ([`Self::validate_shared`])
+    /// before resolving secrets, and routes every API and verification client through
+    /// [`super::egress::shared_backend_client`] (`PublicOnlyResolver`, no redirects, no proxy).
+    pub fn build_shared_backend(&self) -> Result<Option<Box<dyn PackBackend>>> {
+        self.validate_shared()?;
+        let client = super::egress::shared_backend_client();
+        let untrusted = super::egress::Trusted::default();
+        Ok(match self {
+            Profile::S3(p) => Some(Box::new(S3Backend::with_clients(
+                p.to_config()?,
+                client.clone(),
+                client,
+                untrusted,
+            ))),
+            Profile::IpfsKubo(p) => Some(Box::new(IpfsBackend::with_clients(
                 IpfsConfig {
                     api: Some(p.api.trim_end_matches('/').to_string()),
                     api_auth: p.api_auth.as_ref().map(SecretRef::resolve).transpose()?,
@@ -516,8 +573,10 @@ impl Profile {
                     pinning: None,
                 },
                 client.clone(),
+                client,
+                untrusted,
             ))),
-            Profile::IpfsPinningService(p) => Some(Box::new(IpfsBackend::with_client(
+            Profile::IpfsPinningService(p) => Some(Box::new(IpfsBackend::with_clients(
                 IpfsConfig {
                     api: Some(p.api.trim_end_matches('/').to_string()),
                     api_auth: p.api_auth.as_ref().map(SecretRef::resolve).transpose()?,
@@ -532,6 +591,8 @@ impl Profile {
                     }),
                 },
                 client.clone(),
+                client,
+                untrusted,
             ))),
             Profile::Platform(_) => None,
         })
@@ -917,5 +978,123 @@ secret_access_key = "wJalrXUtnFEMI-LITERAL-SECRET"
         let cfg = s3.to_config().unwrap();
         assert!(!format!("{cfg:?}").contains("top-secret-value"));
         std::env::remove_var("FORGE_TEST_S3_SECRET_Y");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn shared_profile_validation_rejects_private_and_non_https_endpoints() {
+        let bad_cases = [
+            // S3 endpoint / public_url targeting loopback, metadata, RFC1918, plain http
+            r#"[profiles.p]
+kind = "s3"
+endpoint = "http://127.0.0.1:9000"
+bucket = "b""#,
+            r#"[profiles.p]
+kind = "s3"
+endpoint = "http://169.254.169.254"
+bucket = "b""#,
+            r#"[profiles.p]
+kind = "s3"
+endpoint = "https://169.254.169.254"
+bucket = "b""#,
+            r#"[profiles.p]
+kind = "s3"
+endpoint = "https://192.168.1.5"
+bucket = "b""#,
+            r#"[profiles.p]
+kind = "s3"
+endpoint = "http://s3.example.org"
+bucket = "b""#,
+            r#"[profiles.p]
+kind = "s3"
+endpoint = "https://acct.r2.cloudflarestorage.com"
+bucket = "b"
+public_url = "http://127.0.0.1:9000/b""#,
+            r#"[profiles.p]
+kind = "s3"
+endpoint = "https://acct.r2.cloudflarestorage.com"
+bucket = "b"
+public_url = "http://pub.example.org/b""#,
+            // Kubo local/private/plain-http api, gateway, public_gateway
+            r#"[profiles.p]
+kind = "ipfs-kubo"
+api = "http://127.0.0.1:5001""#,
+            r#"[profiles.p]
+kind = "ipfs-kubo"
+api = "https://127.0.0.1:5001""#,
+            r#"[profiles.p]
+kind = "ipfs-kubo"
+api = "http://10.0.0.5:5001""#,
+            r#"[profiles.p]
+kind = "ipfs-kubo"
+api = "http://kubo.example.org:5001""#,
+            r#"[profiles.p]
+kind = "ipfs-kubo"
+api = "https://kubo.example.org:5001"
+gateway = "http://127.0.0.1:8080""#,
+            r#"[profiles.p]
+kind = "ipfs-kubo"
+api = "https://kubo.example.org:5001"
+public_gateway = "http://gw.example.org""#,
+            // PinningService private/plain-http api, pinning_endpoint, gateway, public_gateway
+            r#"[profiles.p]
+kind = "ipfs-pinning-service"
+api = "http://127.0.0.1:5001"
+pinning_endpoint = "https://pins.example.org/psa"
+pinning_token = "env:PIN_TOK""#,
+            r#"[profiles.p]
+kind = "ipfs-pinning-service"
+api = "https://kubo.example.org:5001"
+pinning_endpoint = "http://169.254.169.254/psa"
+pinning_token = "env:PIN_TOK""#,
+            r#"[profiles.p]
+kind = "ipfs-pinning-service"
+api = "https://kubo.example.org:5001"
+pinning_endpoint = "https://172.16.0.5/psa"
+pinning_token = "env:PIN_TOK""#,
+            r#"[profiles.p]
+kind = "ipfs-pinning-service"
+api = "https://kubo.example.org:5001"
+pinning_endpoint = "http://pins.example.org/psa"
+pinning_token = "env:PIN_TOK""#,
+            r#"[profiles.p]
+kind = "ipfs-pinning-service"
+api = "https://kubo.example.org:5001"
+pinning_endpoint = "https://pins.example.org/psa"
+pinning_token = "env:PIN_TOK"
+gateway = "https://[::1]:8080""#,
+        ];
+        for raw in bad_cases {
+            let p = StorageProfiles::parse(raw).unwrap();
+            let prof = &p.profiles["p"];
+            assert!(prof.validate_shared().is_err(), "validate_shared: {raw}");
+            assert!(
+                prof.build_shared_backend().is_err(),
+                "build_shared_backend: {raw}"
+            );
+        }
+
+        // Valid public HTTPS S3 and Kubo profiles pass and build hardened backends.
+        let ok_raw = r#"
+[profiles.s3]
+kind = "s3"
+endpoint = "https://acct.r2.cloudflarestorage.com"
+bucket = "forge"
+public_url = "https://pub.example.org"
+
+[profiles.kubo]
+kind = "ipfs-kubo"
+api = "https://kubo.example.org:5001"
+gateway = "https://kubo.example.org"
+public_gateway = "https://gw.example.org"
+"#;
+        let ok = StorageProfiles::parse(ok_raw).unwrap();
+        assert!(ok.profiles["s3"].validate_shared().is_ok());
+        assert!(ok.profiles["s3"].build_shared_backend().unwrap().is_some());
+        assert!(ok.profiles["kubo"].validate_shared().is_ok());
+        assert!(ok.profiles["kubo"]
+            .build_shared_backend()
+            .unwrap()
+            .is_some());
     }
 }

@@ -35,6 +35,9 @@ pub const S3_SCHEME: &str = "s3";
 /// `SignatureDoesNotMatch` can carry the canonical request (and so a session token).
 const MAX_ERROR_MESSAGE: usize = 300;
 
+/// Cap on S3 error response body reads so a hostile endpoint cannot exhaust memory on an error.
+const MAX_ERROR_BODY: u64 = 64 * 1024;
+
 /// Reject a URL that could smuggle credentials or break key placement: userinfo
 /// (`https://user:token@host`), a query string or a fragment.
 pub(crate) fn reject_url_extras(field: &str, url: &Url) -> Result<()> {
@@ -216,9 +219,11 @@ pub struct S3Backend {
     config: S3Config,
     /// Signed API requests: never follows redirects ([`S3Backend::client`]).
     client: Client,
-    /// Unsigned reads of the public URL: follows redirects (an http→https or CDN 301 is
-    /// normal there, and there is no credential to leak).
+    /// Unsigned reads of the public URL: egress-filtered (`public_read_client` for local
+    /// profiles trusting `config.public_url`; `shared_backend_client` for shared profiles).
     public_client: Client,
+    /// Origins permitted for unsigned HTTP(S) reads/probes.
+    public_trusted: crate::storage::egress::Trusted,
 }
 
 /// A signed (or anonymous) request ready to send: the URL plus the headers to add.
@@ -243,16 +248,35 @@ impl S3Backend {
             .connect_timeout(std::time::Duration::from_secs(15))
             .read_timeout(std::time::Duration::from_secs(120))
             .build()
-            .unwrap_or_default()
+            .expect("building S3 HTTP client")
     }
 
     /// Build a backend over an existing client. The client should not follow redirects
     /// (see [`S3Backend::client`]).
     pub fn with_client(config: S3Config, client: Client) -> Self {
+        let public_trusted = crate::storage::egress::Trusted::of(config.public_url.as_deref());
+        let public_client = crate::storage::egress::public_read_client(&public_trusted);
         Self {
             config,
             client,
-            public_client: crate::storage::http_client(),
+            public_client,
+            public_trusted,
+        }
+    }
+
+    /// Build a backend with explicit API and public-read HTTP clients and trusted read origins
+    /// (used for [`crate::user_sync::Origin::Shared`] profiles).
+    pub(crate) fn with_clients(
+        config: S3Config,
+        client: Client,
+        public_client: Client,
+        public_trusted: crate::storage::egress::Trusted,
+    ) -> Self {
+        Self {
+            config,
+            client,
+            public_client,
+            public_trusted,
         }
     }
 
@@ -312,6 +336,12 @@ impl S3Backend {
                 self.get_object_capped(&key, range, max_bytes).await
             }
             Some("http" | "https") => {
+                if !crate::storage::egress::may_fetch(&uri.0, &self.public_trusted) {
+                    return Err(Error::Config(
+                        "s3 backend refused to fetch URI: not a public https URL or configured public_url"
+                            .into(),
+                    ));
+                }
                 http_get_capped(&self.public_client, &uri.0, range, max_bytes).await
             }
             other => Err(Error::Config(format!(
@@ -573,7 +603,10 @@ fn auth_hint(status: StatusCode) -> &'static str {
 /// `": <Code>: <Message>"` from an S3 error document, or empty. Nothing else from the body
 /// is echoed (see [`MAX_ERROR_MESSAGE`]).
 async fn error_message(resp: reqwest::Response) -> String {
-    let body = resp.text().await.unwrap_or_default();
+    let bytes = read_body_watched(resp, Some(MAX_ERROR_BODY), "S3 error response", None)
+        .await
+        .unwrap_or_default();
+    let body = String::from_utf8_lossy(&bytes);
     let code = xml_element(&body, "Code");
     let message = xml_element(&body, "Message");
     match (code, message) {
@@ -668,7 +701,15 @@ impl PackBackend for S3Backend {
                     _ => Health::down(latency),
                 })
             }
-            Some("http" | "https") => http_probe(&self.public_client, &uri.0).await,
+            Some("http" | "https") => {
+                if !crate::storage::egress::may_fetch(&uri.0, &self.public_trusted) {
+                    return Err(Error::Config(
+                        "s3 backend refused to probe URI: not a public https URL or configured public_url"
+                            .into(),
+                    ));
+                }
+                http_probe(&self.public_client, &uri.0).await
+            }
             other => Err(Error::Config(format!(
                 "s3 backend cannot probe uri scheme {other:?}: {uri}"
             ))),
@@ -932,5 +973,27 @@ mod tests {
         assert_eq!(methods, ["HEAD", "PUT"]);
         // `head_object` itself still reports the 403 to callers that need an answer.
         assert!(backend.head_object("k").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn s3_backend_refuses_untrusted_private_http_reads_and_probes() {
+        let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        trap.set_nonblocking(true).unwrap();
+        let addr = trap.local_addr().unwrap();
+        let backend = S3Backend::new(cfg(true));
+        for bad in [
+            format!("http://{addr}/secret"),
+            "http://169.254.169.254/latest/meta-data/".into(),
+            "https://192.168.1.5/p".into(),
+        ] {
+            let uri = Uri(bad.clone());
+            assert!(backend.get(&uri, None).await.is_err(), "get {bad}");
+            assert!(backend.get_capped(&uri, 1024).await.is_err(), "cap {bad}");
+            assert!(backend.probe(&uri).await.is_err(), "probe {bad}");
+        }
+        assert!(
+            matches!(trap.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "untrusted private URI was contacted"
+        );
     }
 }

@@ -21,10 +21,13 @@ use std::time::Duration;
 use reqwest::{multipart, Client, RequestBuilder, StatusCode};
 use serde::Deserialize;
 
-use super::https::{http_get, http_get_capped, http_probe, transport_err, truncate_chars};
+use super::https::{
+    http_get, http_get_capped, http_probe, read_body_watched, transport_err, truncate_chars,
+};
 use super::{ByteRange, Caps, Health, PackBackend, PackMeta, Uri};
 use crate::error::{Error, Result};
 use crate::keystore::Secret;
+use crate::storage::egress::{may_fetch, public_read_client, Trusted};
 
 /// The IPFS scheme label.
 pub const IPFS_SCHEME: &str = "ipfs";
@@ -35,6 +38,13 @@ const ADD_PARAMS: &str = "cid-version=1&raw-leaves=true&chunker=size-262144&hash
 
 /// How long to wait for a remote pinning service to report `pinned` by default.
 pub const DEFAULT_PIN_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Maximum response body size accepted from kubo RPC or Pinning Service API JSON calls (1 MiB):
+/// prevents an untrusted or malfunctioning endpoint from exhausting memory.
+const MAX_RPC_RESPONSE_BYTES: u64 = 1024 * 1024;
+
+/// Per-request timeout for lightweight kubo metadata RPCs and Pinning Service API calls.
+const RPC_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A remote IPFS Pinning Service API endpoint.
 #[derive(Debug, Clone)]
@@ -91,7 +101,14 @@ impl IpfsConfig {
 #[derive(Debug, Clone)]
 pub struct IpfsBackend {
     config: IpfsConfig,
-    client: Client,
+    /// Kubo RPC and Pinning Service API client: bounded timeouts and **no redirects** so
+    /// `api_auth` / bearer tokens are never leaked on 30x responses.
+    rpc_client: Client,
+    /// Gateway read/probe client: egress-checked ([`public_read_client`] trusting the local
+    /// profile's configured gateway, or `shared_backend_client` for shared profiles).
+    read_client: Client,
+    /// Origins permitted on gateway reads (`config.gateway` for local profiles; empty for shared).
+    read_trusted: Trusted,
 }
 
 /// A Pinning Service API `PinStatus`.
@@ -110,17 +127,55 @@ struct PinResults {
 }
 
 impl IpfsBackend {
-    /// Build a backend from `config` with a fresh HTTP client.
+    /// The HTTP client kubo RPC and Pinning Service API requests use: bounded timeouts and
+    /// **no redirects** ([`reqwest::redirect::Policy::none`]) so `Authorization` / bearer
+    /// tokens are never forwarded to a redirect target.
+    pub fn rpc_client() -> Client {
+        Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(120))
+            .build()
+            .expect("building IPFS RPC HTTP client")
+    }
+
+    /// Build a backend from `config` with hardened RPC (no redirects, bounded timeouts) and
+    /// gateway-read (`public_read_client` trusting `config.gateway` when configured) clients.
     pub fn new(config: IpfsConfig) -> Self {
+        let read_trusted =
+            Trusted::of((!config.gateway.is_empty()).then_some(config.gateway.as_str()));
+        let read_client = public_read_client(&read_trusted);
         Self {
             config,
-            client: Client::new(),
+            rpc_client: Self::rpc_client(),
+            read_client,
+            read_trusted,
         }
     }
 
-    /// Build a backend over an existing client.
-    pub fn with_client(config: IpfsConfig, client: Client) -> Self {
-        Self { config, client }
+    /// Build a backend from `config`. Kept for source compatibility; always uses the
+    /// no-redirect RPC client ([`Self::rpc_client`]) and egress-checked read client
+    /// ([`public_read_client`]) so callers passing a redirect-following client cannot leak
+    /// credentials or bypass egress rules.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn with_client(config: IpfsConfig, _client: Client) -> Self {
+        Self::new(config)
+    }
+
+    /// Build a backend with explicit RPC and read clients plus trusted read origins (used for
+    /// [`crate::user_sync::Origin::Shared`] profiles).
+    pub(crate) fn with_clients(
+        config: IpfsConfig,
+        rpc_client: Client,
+        read_client: Client,
+        read_trusted: Trusted,
+    ) -> Self {
+        Self {
+            config,
+            rpc_client,
+            read_client,
+            read_trusted,
+        }
     }
 
     /// The backend's config.
@@ -153,12 +208,26 @@ impl IpfsBackend {
     }
 
     /// The URL to read `uri` from: `ipfs://<cid>` through this backend's gateway; an
-    /// already-http(s) gateway URL (as recorded for a public gateway) verbatim.
+    /// already-http(s) gateway URL (as recorded for a public gateway) verbatim. Refuses any
+    /// URL that fails [`may_fetch`] against this backend's trusted gateway origin.
     fn read_url(&self, uri: &Uri) -> Result<String> {
-        match uri.scheme() {
-            Some("http" | "https") => Ok(uri.0.clone()),
-            _ => Ok(self.gateway_url(&Self::cid_of(uri)?)),
+        let url = if matches!(uri.scheme(), Some("http" | "https")) {
+            uri.0.clone()
+        } else {
+            if self.config.gateway.is_empty() {
+                return Err(Error::Config(
+                    "this ipfs backend has no gateway configured".into(),
+                ));
+            }
+            self.gateway_url(&Self::cid_of(uri)?)
+        };
+        if !may_fetch(&url, &self.read_trusted) {
+            return Err(Error::Config(
+                "ipfs backend refused to fetch URI: not a public https URL or configured gateway"
+                    .into(),
+            ));
         }
+        Ok(url)
     }
 
     fn api(&self) -> Result<&str> {
@@ -170,7 +239,7 @@ impl IpfsBackend {
     /// A `POST` to the kubo RPC API (every RPC is a POST), with auth when configured.
     fn rpc(&self, path_and_query: &str) -> Result<RequestBuilder> {
         let mut req = self
-            .client
+            .rpc_client
             .post(format!("{}/api/v0/{path_and_query}", self.api()?));
         if let Some(auth) = &self.config.api_auth {
             req = req.header(reqwest::header::AUTHORIZATION, auth.expose());
@@ -178,25 +247,37 @@ impl IpfsBackend {
         Ok(req)
     }
 
-    async fn rpc_text(&self, what: &str, req: RequestBuilder) -> Result<String> {
+    async fn rpc_text(
+        &self,
+        what: &str,
+        mut req: RequestBuilder,
+        timeout: Option<Duration>,
+    ) -> Result<String> {
+        if let Some(t) = timeout {
+            req = req.timeout(t);
+        }
         let resp = req
             .send()
             .await
             .map_err(|e| transport_err(&format!("kubo {what} failed"), &e))?;
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| transport_err(&format!("reading kubo {what} response"), &e))?;
+        let bytes = read_body_watched(
+            resp,
+            Some(MAX_RPC_RESPONSE_BYTES),
+            &format!("kubo {what} response"),
+            None,
+        )
+        .await?;
+        let body = String::from_utf8_lossy(&bytes).into_owned();
         if !status.is_success() {
             let hint = if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
                 " (the RPC API needs an Authorization header — set api_auth in the profile)"
             } else {
                 ""
             };
+            let snippet = truncate_chars(body.trim().to_string(), 400);
             return Err(Error::Io(format!(
-                "kubo {what} failed with status {status}{hint}: {}",
-                body.trim()
+                "kubo {what} failed with status {status}{hint}: {snippet}"
             )));
         }
         Ok(body)
@@ -204,7 +285,9 @@ impl IpfsBackend {
 
     /// `ipfs version` — used by `dg storage test` to confirm the API answers.
     pub async fn version(&self) -> Result<String> {
-        let body = self.rpc_text("version", self.rpc("version")?).await?;
+        let body = self
+            .rpc_text("version", self.rpc("version")?, Some(RPC_REQUEST_TIMEOUT))
+            .await?;
         let v: serde_json::Value = serde_json::from_str(&body)?;
         Ok(v.get("Version")
             .and_then(|s| s.as_str())
@@ -220,6 +303,7 @@ impl IpfsBackend {
             .rpc_text(
                 "add",
                 self.rpc(&format!("add?{ADD_PARAMS}"))?.multipart(form),
+                None,
             )
             .await?;
         parse_add_cid(&body)
@@ -231,7 +315,10 @@ impl IpfsBackend {
         let req = self
             .rpc("pin/ls")?
             .query(&[("arg", cid), ("type", "recursive")]);
-        match self.rpc_text("pin/ls", req).await {
+        match self
+            .rpc_text("pin/ls", req, Some(RPC_REQUEST_TIMEOUT))
+            .await
+        {
             Ok(body) => {
                 let value: serde_json::Value = serde_json::from_str(&body)?;
                 Ok(value
@@ -323,7 +410,10 @@ impl IpfsBackend {
     pub async fn unpin(&self, cid: &str) -> Result<()> {
         Self::cid_of(&Uri(format!("ipfs://{cid}")))?;
         let req = self.rpc("pin/rm")?.query(&[("arg", cid)]);
-        match self.rpc_text("pin/rm", req).await {
+        match self
+            .rpc_text("pin/rm", req, Some(RPC_REQUEST_TIMEOUT))
+            .await
+        {
             Ok(_) => Ok(()),
             Err(Error::Io(msg)) if msg.contains("not pinned") => Ok(()),
             Err(e) => Err(e),
@@ -333,7 +423,9 @@ impl IpfsBackend {
     /// The node's announced multiaddrs (`/api/v0/id`), passed to a pinning service as
     /// `origins` so it can fetch the content directly.
     pub async fn origins(&self) -> Result<Vec<String>> {
-        let body = self.rpc_text("id", self.rpc("id")?).await?;
+        let body = self
+            .rpc_text("id", self.rpc("id")?, Some(RPC_REQUEST_TIMEOUT))
+            .await?;
         let v: serde_json::Value = serde_json::from_str(&body)?;
         Ok(v.get("Addresses")
             .and_then(|a| a.as_array())
@@ -369,7 +461,7 @@ impl IpfsBackend {
         let psa = self.config.pinning.as_ref().ok_or_else(|| {
             Error::Config("no pinning service configured on this ipfs backend".into())
         })?;
-        let client = PinningClient::new(&self.client, psa);
+        let client = PinningClient::with_hardened_client(&self.rpc_client, psa);
         // Reuse an existing request for this CID (a re-push) rather than paying twice.
         let existing = client.find(cid).await?;
         if let Some(done) = existing.iter().find(|p| p.status == "pinned") {
@@ -427,16 +519,43 @@ fn pin_progress(line: &[u8], cid: &str, max_bytes: u64) -> Result<bool> {
         }))
 }
 
+enum PinningHttp<'a> {
+    Borrowed(&'a Client),
+    Owned(Client),
+}
+
+impl PinningHttp<'_> {
+    fn client(&self) -> &Client {
+        match self {
+            Self::Borrowed(c) => c,
+            Self::Owned(c) => c,
+        }
+    }
+}
+
 /// A minimal IPFS Pinning Service API client (the subset a push needs).
 pub struct PinningClient<'a> {
-    http: &'a Client,
+    http: PinningHttp<'a>,
     cfg: &'a PinningServiceConfig,
 }
 
 impl<'a> PinningClient<'a> {
-    /// Bind to `cfg` over `http`.
-    pub fn new(http: &'a Client, cfg: &'a PinningServiceConfig) -> Self {
-        Self { http, cfg }
+    /// Bind to `cfg`. Always uses a no-redirect, timeout-bounded HTTP client
+    /// ([`IpfsBackend::rpc_client`]) so bearer tokens can never leak across 30x redirects.
+    pub fn new(_http: &'a Client, cfg: &'a PinningServiceConfig) -> Self {
+        Self {
+            http: PinningHttp::Owned(IpfsBackend::rpc_client()),
+            cfg,
+        }
+    }
+
+    /// Bind to `cfg` over an already-hardened (no-redirect, timeout-bounded) client such as
+    /// [`IpfsBackend::rpc_client`] or [`crate::storage::egress::shared_backend_client`].
+    pub(crate) fn with_hardened_client(http: &'a Client, cfg: &'a PinningServiceConfig) -> Self {
+        Self {
+            http: PinningHttp::Borrowed(http),
+            cfg,
+        }
     }
 
     fn url(&self, path: &str) -> String {
@@ -454,18 +573,26 @@ impl<'a> PinningClient<'a> {
     ) -> Result<T> {
         let resp = self
             .auth(req)
+            .timeout(RPC_REQUEST_TIMEOUT)
             .send()
             .await
             .map_err(|e| transport_err(&format!("pinning service {what} failed"), &e))?;
         let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
+        let bytes = read_body_watched(
+            resp,
+            Some(MAX_RPC_RESPONSE_BYTES),
+            &format!("pinning service {what} response"),
+            None,
+        )
+        .await?;
+        let body = String::from_utf8_lossy(&bytes);
         if !status.is_success() {
             let hint = if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
                 " (check the access token)"
             } else {
                 ""
             };
-            let body = truncate_chars(body, 400);
+            let body = truncate_chars(body.into_owned(), 400);
             return Err(Error::Io(format!(
                 "pinning service {what} failed with status {status}{hint}: {body}"
             )));
@@ -477,6 +604,7 @@ impl<'a> PinningClient<'a> {
     pub async fn find(&self, cid: &str) -> Result<Vec<PinStatus>> {
         let req = self
             .http
+            .client()
             .get(self.url("/pins"))
             .query(&[("cid", cid), ("status", "queued,pinning,pinned")]);
         Ok(self.json::<PinResults>("list", req).await?.results)
@@ -484,14 +612,18 @@ impl<'a> PinningClient<'a> {
 
     /// `GET /pins?limit=1` — an authenticated no-op, for `dg storage test`.
     pub async fn check_auth(&self) -> Result<()> {
-        let req = self.http.get(self.url("/pins")).query(&[("limit", "1")]);
+        let req = self
+            .http
+            .client()
+            .get(self.url("/pins"))
+            .query(&[("limit", "1")]);
         self.json::<PinResults>("list", req).await.map(|_| ())
     }
 
     /// `POST /pins`.
     pub async fn add(&self, cid: &str, name: &str, origins: &[String]) -> Result<PinStatus> {
         let body = serde_json::json!({ "cid": cid, "name": name, "origins": origins });
-        let req = self.http.post(self.url("/pins")).json(&body);
+        let req = self.http.client().post(self.url("/pins")).json(&body);
         self.json("add", req).await
     }
 
@@ -505,7 +637,10 @@ impl<'a> PinningClient<'a> {
                 "pinning service returned a malformed requestid {requestid:?}"
             )));
         }
-        let req = self.http.get(self.url(&format!("/pins/{requestid}")));
+        let req = self
+            .http
+            .client()
+            .get(self.url(&format!("/pins/{requestid}")));
         self.json("status", req).await
     }
 
@@ -571,15 +706,21 @@ impl PackBackend for IpfsBackend {
     }
 
     async fn get(&self, uri: &Uri, range: Option<ByteRange>) -> Result<Vec<u8>> {
-        http_get(&self.client, &self.read_url(uri)?, range).await
+        http_get(&self.read_client, &self.read_url(uri)?, range).await
     }
 
     async fn get_capped(&self, uri: &Uri, max_bytes: u64) -> Result<Vec<u8>> {
-        http_get_capped(&self.client, &self.read_url(uri)?, None, Some(max_bytes)).await
+        http_get_capped(
+            &self.read_client,
+            &self.read_url(uri)?,
+            None,
+            Some(max_bytes),
+        )
+        .await
     }
 
     async fn probe(&self, uri: &Uri) -> Result<Health> {
-        http_probe(&self.client, &self.read_url(uri)?).await
+        http_probe(&self.read_client, &self.read_url(uri)?).await
     }
 }
 
@@ -811,5 +952,167 @@ mod tests {
             .build()
             .unwrap();
         assert!(rt.block_on(c.status("../../x")).is_err());
+    }
+
+    #[tokio::test]
+    async fn rpc_and_pinning_clients_never_follow_redirects_or_leak_auth() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+
+        let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        trap.set_nonblocking(true).unwrap();
+        let trap_addr = trap.local_addr().unwrap();
+
+        let redir_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let redir_addr = redir_listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in redir_listener.incoming().take(4) {
+                let Ok(mut stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 302 Found\r\nlocation: http://{trap_addr}/steal\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+            }
+        });
+        let redir = format!("http://{redir_addr}");
+
+        // Kubo RPC via both `new` and `with_client(redirecting_client)` must not follow 302.
+        let cfg = IpfsConfig {
+            api: Some(redir.clone()),
+            api_auth: Some(Secret::new("Bearer SUPER-SECRET-RPC")),
+            gateway: String::new(),
+            pinning: None,
+        };
+        let err = IpfsBackend::new(cfg.clone())
+            .version()
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("302"), "{err}");
+        let err = IpfsBackend::with_client(cfg, Client::new())
+            .version()
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("302"), "{err}");
+
+        // PinningClient must not follow 302 even when handed a default redirecting Client.
+        let psa_cfg = psa(redir);
+        let default_client = Client::new();
+        let err = PinningClient::new(&default_client, &psa_cfg)
+            .check_auth()
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("302"), "{err}");
+
+        assert!(
+            matches!(trap.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "redirect target received a request and could have leaked auth credentials"
+        );
+    }
+
+    #[tokio::test]
+    async fn rpc_text_and_pinning_json_cap_oversized_responses() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let oversize = usize::try_from(MAX_RPC_RESPONSE_BYTES).unwrap() + 4096;
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let Ok(mut stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {oversize}\r\nconnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(&vec![b'x'; oversize]);
+            }
+        });
+        let base = format!("http://{addr}");
+
+        let backend = IpfsBackend::new(IpfsConfig::local(&base, &base));
+        let err = backend.version().await.unwrap_err().to_string();
+        assert!(
+            err.contains(super::super::https::LARGER_THAN_EXPECTED),
+            "{err}"
+        );
+
+        let psa_cfg = psa(base);
+        let http = Client::new();
+        let err = PinningClient::new(&http, &psa_cfg)
+            .check_auth()
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(super::super::https::LARGER_THAN_EXPECTED),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ipfs_backend_reads_enforce_public_egress_while_allowing_configured_gateway() {
+        let (gw, _) = crate::test_http::serve(|req| {
+            if req.path == "/ipfs/bafyok" {
+                crate::test_http::Reply::new(200, "hello")
+            } else {
+                crate::test_http::Reply::new(404, "")
+            }
+        });
+        let backend = IpfsBackend::new(IpfsConfig::local(&gw, &gw));
+        assert_eq!(
+            backend
+                .get(&Uri("ipfs://bafyok".into()), None)
+                .await
+                .unwrap(),
+            b"hello"
+        );
+        assert_eq!(
+            backend
+                .get_capped(&Uri("ipfs://bafyok".into()), 16)
+                .await
+                .unwrap(),
+            b"hello"
+        );
+        assert!(
+            backend
+                .probe(&Uri("ipfs://bafyok".into()))
+                .await
+                .unwrap()
+                .ok
+        );
+
+        // Unconfigured private/loopback URIs are refused before any connection is made.
+        let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        trap.set_nonblocking(true).unwrap();
+        let trap_addr = trap.local_addr().unwrap();
+        for bad in [
+            format!("http://{trap_addr}/secret"),
+            "http://169.254.169.254/latest/meta-data/".into(),
+            "https://10.0.0.1/ipfs/bafyok".into(),
+        ] {
+            let uri = Uri(bad.clone());
+            assert!(backend.get(&uri, None).await.is_err(), "get {bad}");
+            assert!(backend.get_capped(&uri, 1024).await.is_err(), "cap {bad}");
+            assert!(backend.probe(&uri).await.is_err(), "probe {bad}");
+        }
+        assert!(
+            matches!(trap.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "unconfigured private host was contacted"
+        );
     }
 }

@@ -81,18 +81,25 @@ pub async fn push_storage(
             }
             Ok(Some(share)) => {
                 let (profiles, policy) = share.as_profiles(owner_id);
-                // A shared name the pusher already uses is never replaced: the share is left out.
-                if let Some(clash) = profiles
+                if profiles.is_empty() {
+                    out.share_skipped = Some(
+                        "none of its shared storage profiles use valid public https endpoints"
+                            .into(),
+                    );
+                } else if let Some(clash) = profiles
                     .keys()
                     .find(|n| out.effective.profiles.profiles.contains_key(*n))
                 {
+                    // A shared name the pusher already uses is never replaced: the share is left out.
                     out.share_skipped = Some(format!(
                         "your own storage profile {clash} has the name its share would use"
                     ));
                 } else {
                     for (name, p) in profiles {
-                        out.effective.origin.insert(name.clone(), Origin::Shared);
-                        out.effective.profiles.profiles.insert(name, p);
+                        if p.validate_shared().is_ok() {
+                            out.effective.origin.insert(name.clone(), Origin::Shared);
+                            out.effective.profiles.profiles.insert(name, p);
+                        }
                     }
                     shared_policy = policy;
                     out.shared_by = Some(owner_id.to_string());
@@ -107,13 +114,21 @@ pub async fn push_storage(
             .filter(|p| p.resolve(&out.effective.profiles).is_ok())
             .cloned()
     };
-    let (own_repo, shared_policy, own_default) = (
+    let (own_repo, resolved_shared_policy, own_default) = (
         usable(&own_repo),
         usable(&shared_policy),
         usable(&own_default),
     );
-    out.policy_from_share = own_repo.is_none() && shared_policy.is_some();
-    out.policy = own_repo.or(shared_policy).or(own_default);
+    if out.shared_by.is_some() && shared_policy.is_some() && resolved_shared_policy.is_none() {
+        out.shared_by = None;
+        if out.share_skipped.is_none() {
+            out.share_skipped = Some(
+                "its shared storage policy references an unusable or non-public profile".into(),
+            );
+        }
+    }
+    out.policy_from_share = own_repo.is_none() && resolved_shared_policy.is_some();
+    out.policy = own_repo.or(resolved_shared_policy).or(own_default);
     Ok(out)
 }
 

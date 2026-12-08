@@ -6185,8 +6185,12 @@ fn external_targets(ctx: &PushContext<'_>) -> Result<Vec<ExternalTarget>> {
         .external
         .iter()
         .map(|(name, profile)| {
-            ExternalTarget::from_profile(name, profile, &http)
-                .with_context(|| format!("storage profile {name:?}"))
+            let target = if ctx.policy.shared_targets.contains(name) {
+                ExternalTarget::from_shared_profile(name, profile)
+            } else {
+                ExternalTarget::from_profile(name, profile, &http)
+            };
+            target.with_context(|| format!("storage profile {name:?}"))
         })
         .collect()
 }

@@ -79,11 +79,13 @@ pub fn human_bytes(n: u64) -> String {
 /// The HTTP client storage I/O uses: bounded connect and idle-read timeouts so a dead
 /// endpoint costs one timeout and a failover, not a hung push or clone.
 pub fn http_client() -> reqwest::Client {
-    http_client_builder().build().unwrap_or_default()
+    http_client_builder()
+        .build()
+        .expect("building storage HTTP client")
 }
 
 /// [`http_client`]'s builder, for clients that add to it ([`egress::public_read_client`]).
-fn http_client_builder() -> reqwest::ClientBuilder {
+pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .read_timeout(std::time::Duration::from_secs(120))

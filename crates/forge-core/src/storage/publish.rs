@@ -230,6 +230,42 @@ pub fn published_urls(profile: &Profile) -> Vec<(&'static str, &str)> {
     }
 }
 
+/// Every URL `profile` can contact (API endpoints, pinning endpoints, local gateways, and
+/// public read URLs), with its field name. Used to validate untrusted
+/// [`crate::user_sync::Origin::Shared`] profiles against SSRF.
+pub fn all_urls(profile: &Profile) -> Vec<(&'static str, &str)> {
+    let mut out = Vec::new();
+    match profile {
+        Profile::S3(p) => {
+            out.push(("endpoint", p.endpoint.as_str()));
+            if let Some(u) = p.public_url.as_deref() {
+                out.push(("public_url", u));
+            }
+        }
+        Profile::IpfsKubo(p) => {
+            out.push(("api", p.api.as_str()));
+            if let Some(g) = p.gateway.as_deref() {
+                out.push(("gateway", g));
+            }
+            if let Some(g) = p.public_gateway.as_deref() {
+                out.push(("public_gateway", g));
+            }
+        }
+        Profile::IpfsPinningService(p) => {
+            out.push(("api", p.api.as_str()));
+            out.push(("pinning_endpoint", p.pinning_endpoint.as_str()));
+            if let Some(g) = p.gateway.as_deref() {
+                out.push(("gateway", g));
+            }
+            if let Some(g) = p.public_gateway.as_deref() {
+                out.push(("public_gateway", g));
+            }
+        }
+        Profile::Platform(_) => {}
+    }
+    out
+}
+
 /// One published URL of a profile with a problem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileUrlProblem {
