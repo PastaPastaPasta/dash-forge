@@ -1143,8 +1143,22 @@ const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+([\s\S]*))?$/
 const HR = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 /** A setext heading's underline (`===` for h1, `---` for h2), right after paragraph lines. */
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/
-/** A code fence (``` indented at most 3 spaces) and its info string's first word. */
-const FENCE = /^ {0,3}```(\w*)/
+/** A code fence (3+ backticks indented at most 3 spaces) and its info string's first word. */
+const FENCE_START = /^ {0,3}(`{3,})/
+/** A closing code fence: 3+ backticks with only optional trailing whitespace (CommonMark §4.5). */
+const FENCE_CLOSE = /^ {0,3}(`{3,})[ \t]*$/
+function parseFence(line: string): { readonly ticks: number; readonly lang: string } | null {
+  const m = FENCE_START.exec(line)
+  if (m === null) return null
+  const rest = line.slice(m[0].length)
+  if (rest.includes('`')) return null
+  const lang = /^[ \t]*(\w*)/.exec(rest)?.[1] ?? ''
+  return { ticks: (m[1] as string).length, lang }
+}
+function isClosingFence(line: string, minTicks: number): boolean {
+  const m = FENCE_CLOSE.exec(line)
+  return m !== null && (m[1] as string).length >= minTicks
+}
 /** A fence line in any container: after any indent, list markers and quote markers. */
 const ANY_FENCE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)]|>)[ \t]*)*```/
 const QUOTE = /^ {0,3}>/
@@ -1496,7 +1510,7 @@ function isLazyLine(line: string, prev: string | undefined, inFence: boolean): b
     prev !== undefined &&
     prev.trim() !== '' &&
     // Only a paragraph continues: not after a fence, heading or rule line.
-    !FENCE.test(prev) &&
+    parseFence(prev) === null &&
     !HEADING.test(prev) &&
     !HR.test(prev) &&
     line.trim() !== '' &&
@@ -1533,7 +1547,7 @@ function parseBlockRun(lines: readonly string[], depth: number): { blocks: Block
       tasks.push(task === null ? null : task[1] !== ' ')
       const body = [task === null ? marker.content : marker.content.slice(task[0].length)]
       // Inside fenced code, a line is never lazy (a lazy line cannot be a fence: isBlockStart).
-      let fenced = FENCE.test(body[0] as string)
+      let fenceTicks = parseFence(body[0] as string)?.ticks ?? 0
       let blanks = 0
       i += 1
       while (i < lines.length) {
@@ -1545,8 +1559,12 @@ function parseBlockRun(lines: readonly string[], depth: number): { blocks: Block
           blanks = 0
           const stripped = stripCols(l, marker.width)
           body.push(stripped)
-          if (FENCE.test(stripped)) fenced = !fenced
-        } else if (blanks === 0 && listMarker(l) === null && isLazyLine(l, body[body.length - 1], fenced)) {
+          if (fenceTicks > 0) {
+            if (isClosingFence(stripped, fenceTicks)) fenceTicks = 0
+          } else {
+            fenceTicks = parseFence(stripped)?.ticks ?? 0
+          }
+        } else if (blanks === 0 && listMarker(l) === null && isLazyLine(l, body[body.length - 1], fenceTicks > 0)) {
           body.push(l)
         } else break
         i += 1
@@ -1597,14 +1615,15 @@ function parseBlockRun(lines: readonly string[], depth: number): { blocks: Block
       i += 1
       return
     }
-    // fenced code (its lines lose up to the opening fence's indent)
-    const fence = FENCE.exec(line)
+    // fenced code (its lines lose up to the opening fence's indent; closing fence needs >= opening backticks)
+    const fence = parseFence(line)
     if (fence) {
-      const lang = fence[1] ?? ''
+      const openTicks = fence.ticks
+      const lang = fence.lang
       const indent = indentOf(line)
       i += 1
       const buf: string[] = []
-      while (i < lines.length && !FENCE.test(lines[i] ?? '')) {
+      while (i < lines.length && !isClosingFence(lines[i] ?? '', openTicks)) {
         buf.push(stripCols(lines[i] ?? '', indent))
         i += 1
       }
@@ -1665,14 +1684,18 @@ function parseBlockRun(lines: readonly string[], depth: number): { blocks: Block
     // blockquote: `>` lines, and lazy lines continuing its paragraph (GitHub alerts at the top level)
     if (QUOTE.test(line)) {
       const buf: string[] = []
-      let fenced = false
+      let fenceTicks = 0
       while (i < lines.length) {
         const l = lines[i] ?? ''
         if (QUOTE.test(l)) {
           const inner = l.replace(/^ {0,3}> ?/, '')
           buf.push(inner)
-          if (FENCE.test(inner)) fenced = !fenced
-        } else if (isLazyLine(l, buf[buf.length - 1], fenced)) buf.push(l)
+          if (fenceTicks > 0) {
+            if (isClosingFence(inner, fenceTicks)) fenceTicks = 0
+          } else {
+            fenceTicks = parseFence(inner)?.ticks ?? 0
+          }
+        } else if (isLazyLine(l, buf[buf.length - 1], fenceTicks > 0)) buf.push(l)
         else break
         i += 1
       }
@@ -1754,7 +1777,7 @@ function parseBlockRun(lines: readonly string[], depth: number): { blocks: Block
 function isBlockStart(line: string): boolean {
   return (
     HEADING.test(line) ||
-    FENCE.test(line) ||
+    parseFence(line) !== null ||
     QUOTE.test(line) ||
     interruptsParagraph(line) ||
     HR.test(line) ||
