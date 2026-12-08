@@ -189,13 +189,14 @@ impl Dispatcher {
             return Ok(());
         }
         let mut delivered_any = false;
+        let mut permanent_mail_failed = false;
         let mut transient_failed = false;
         if s.mail_ok() {
             if let Some(m) = &self.mailer {
                 match self.store.take_quota("global", self.daily_budget) {
                     Ok(true) => match self.mail_one(m.as_ref(), &s, n).await {
                         Ok(MailOutcome::Sent) => delivered_any = true,
-                        Ok(MailOutcome::Permanent) => {}
+                        Ok(MailOutcome::Permanent) => permanent_mail_failed = true,
                         Ok(MailOutcome::Transient) => transient_failed = true,
                         Err(e) => {
                             let _ = self.store.unmark_sent(identity, &n.id);
@@ -219,16 +220,17 @@ impl Dispatcher {
                     transient_failed |= push_transient;
                 }
                 Err(e) => {
-                    if !delivered_any {
+                    if !delivered_any && !permanent_mail_failed {
                         let _ = self.store.unmark_sent(identity, &n.id);
                     }
                     return Err(e);
                 }
             }
         }
-        if !delivered_any && transient_failed {
-            // Nothing reached the subscriber because of a transient transport failure: release the
-            // dedupe mark so a retry can still deliver it.
+        if !delivered_any && transient_failed && !permanent_mail_failed {
+            // Nothing reached the subscriber because of a transient transport failure (and no
+            // permanent mail failure was already counted against the address): release the dedupe
+            // mark so a retry can still deliver it.
             let _ = self.store.unmark_sent(identity, &n.id);
         }
         Ok(())
@@ -273,7 +275,14 @@ impl Dispatcher {
         mail: &Mail,
     ) -> Result<MailOutcome> {
         match m.send(mail).await {
-            Ok(()) => self.store.email_ok(&s.identity).map(|()| MailOutcome::Sent),
+            Ok(()) => {
+                // SMTP already accepted the message: a local DB error updating failure counters
+                // must not roll back `sent` and trigger a duplicate email.
+                if let Err(e) = self.store.email_ok(&s.identity) {
+                    tracing::warn!(error = %e, "recording mail delivery failed");
+                }
+                Ok(MailOutcome::Sent)
+            }
             Err(SendError::Permanent(why)) => {
                 let paused = self.store.email_failed(&s.identity, PAUSE_AFTER_FAILURES)?;
                 tracing::warn!(error = %why, paused, "mail refused");
@@ -649,9 +658,12 @@ mod tests {
         d.deliver(ID, &notice("partial")).await.unwrap();
         assert_eq!(pusher.inner.sent.lock().unwrap().len(), 2);
 
-        // Permanent mail failure (with push off) keeps sent mark so retries do not spam a bad address.
+        // Permanent mail failure (even alongside a transient push failure) keeps `sent` so retries
+        // cannot count multiple strikes against the address for one notice.
+        let flaky_push = Arc::new(FlakyPusher::default());
+        flaky_push.down.store(true, Ordering::SeqCst);
         let mut perm = dispatcher(Some(Arc::new(PermanentFailMailer)), Arc::default());
-        perm.pusher = None;
+        perm.pusher = Some(Arc::clone(&flaky_push) as Arc<dyn Pusher>);
         perm.per_user_daily = 10;
         subscribe(&perm, Some("bad@example.org"), Delivery::Instant);
         perm.deliver(ID, &notice("perm")).await.unwrap();

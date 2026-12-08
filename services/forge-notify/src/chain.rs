@@ -116,6 +116,17 @@ pub fn merge_bounded_pages(
     out
 }
 
+/// One poll's addressed documents plus whether draining same-millisecond pages hit the cap
+/// without advancing past `since`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressedPage {
+    /// Merged `event` and `authorEvent` items, oldest first.
+    pub items: Vec<Addressed>,
+    /// True when a document type filled all [`ADDRESSED_SAME_MS_PAGES`] pages at `since` (counted
+    /// from raw Drive rows, so malformed documents cannot wedge the cursor).
+    pub same_ms_capped: bool,
+}
+
 /// The reads the service needs.
 pub trait Chain: Send + Sync {
     /// The repos `identity` watches (public `watch` documents).
@@ -124,9 +135,20 @@ pub trait Chain: Send + Sync {
     fn member_repos(&self, identity: &str) -> Read<'_, Vec<String>>;
     /// A repository.
     fn repo(&self, repo_id: &str) -> Read<'_, Option<RepoInfo>>;
-    /// Assignments and review requests addressed to `identity` after `since` (ms), oldest
-    /// first, at most 50.
+    /// Assignments and review requests addressed to `identity` at or after `since` (ms), oldest
+    /// first.
     fn addressed(&self, identity: &str, since: u64) -> Read<'_, Vec<Addressed>>;
+    /// [`Self::addressed`] with whether the same-millisecond drain hit its page cap.
+    fn addressed_page(&self, identity: &str, since: u64) -> Read<'_, AddressedPage> {
+        let identity = identity.to_string();
+        Box::pin(async move {
+            let items = self.addressed(&identity, since).await?;
+            Ok(AddressedPage {
+                items,
+                same_ms_capped: false,
+            })
+        })
+    }
     /// An issue or PR by document id.
     fn target(&self, target_id: &str) -> Read<'_, Option<TargetInfo>>;
     /// The writes in a repo after `since` (ms), oldest first, up to a page of each kind of
@@ -216,13 +238,13 @@ impl PlatformChain {
     /// Read addressed documents of `doc_type` at or after `since` (inclusive, so sibling events
     /// sharing the boundary millisecond/block are never skipped). If a full page stays at `since`,
     /// follow `start_after` (up to [`ADDRESSED_SAME_MS_PAGES`]) so a same-timestamp burst drains
-    /// cleanly instead of wedging the cursor. Returns `(items, truncated)`.
+    /// cleanly instead of wedging the cursor. Returns `(items, truncated, same_ms_capped)`.
     async fn addressed_of(
         &self,
         doc_type: &str,
         identity: &str,
         since: u64,
-    ) -> Result<(Vec<Addressed>, bool)> {
+    ) -> Result<(Vec<Addressed>, bool, bool)> {
         let filters = [
             QueryFilter::eq("refId", id_value(identity)?),
             QueryFilter {
@@ -234,7 +256,8 @@ impl PlatformChain {
         let mut out = Vec::new();
         let mut after: Option<String> = None;
         let mut more = false;
-        for _ in 0..ADDRESSED_SAME_MS_PAGES {
+        let mut same_ms_capped = false;
+        for page in 0..ADDRESSED_SAME_MS_PAGES {
             let docs = self
                 .client
                 .query_documents(
@@ -261,12 +284,17 @@ impl PlatformChain {
                 })
             }));
             more = full;
-            if !full || last_at.is_none_or(|t| t > since) || last_id.is_none() {
+            let stuck_at_since = full && last_at.is_none_or(|t| t <= since);
+            if !stuck_at_since || last_id.is_none() {
+                break;
+            }
+            if page + 1 == ADDRESSED_SAME_MS_PAGES {
+                same_ms_capped = true;
                 break;
             }
             after = last_id;
         }
-        Ok((out, more))
+        Ok((out, more, same_ms_capped))
     }
 }
 
@@ -340,16 +368,25 @@ impl Chain for PlatformChain {
 
     fn addressed(&self, identity: &str, since: u64) -> Read<'_, Vec<Addressed>> {
         let identity = identity.to_string();
+        Box::pin(async move { Ok(self.addressed_page(&identity, since).await?.items) })
+    }
+
+    fn addressed_page(&self, identity: &str, since: u64) -> Read<'_, AddressedPage> {
+        let identity = identity.to_string();
         Box::pin(async move {
-            let events = self.addressed_of("event", &identity, since).await?;
-            let author_events = match self.addressed_of("authorEvent", &identity, since).await {
-                Ok(more) => more,
-                Err(e) => {
-                    tracing::debug!(error = %e, "authorEvent by addressee: not read");
-                    (Vec::new(), false)
-                }
-            };
-            Ok(merge_bounded_pages(events, author_events))
+            let (ev, ev_more, ev_capped) = self.addressed_of("event", &identity, since).await?;
+            let (ae, ae_more, ae_capped) =
+                match self.addressed_of("authorEvent", &identity, since).await {
+                    Ok(more) => more,
+                    Err(e) => {
+                        tracing::debug!(error = %e, "authorEvent by addressee: not read");
+                        (Vec::new(), false, false)
+                    }
+                };
+            Ok(AddressedPage {
+                items: merge_bounded_pages((ev, ev_more), (ae, ae_more)),
+                same_ms_capped: ev_capped || ae_capped,
+            })
         })
     }
 

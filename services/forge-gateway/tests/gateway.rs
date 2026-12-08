@@ -2041,6 +2041,52 @@ async fn pinned_repo_proved_gone_clears_mirror_and_recovers_without_restart() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(gw.stub.world().snapshots, snaps_before);
 
+    // A transient Platform error followed by another Gone probe must NOT double-count
+    // `mirrors_gone` or double-fire `gone_listeners`, and recovery afterward must still clear the
+    // cached negative resolution.
+    let gone_events = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let gone_events_cb = Arc::clone(&gone_events);
+    gw.mirrors.on_gone(move |_| {
+        gone_events_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    let gone_metric_before = gw
+        .state
+        .metrics
+        .mirrors_gone
+        .load(std::sync::atomic::Ordering::Relaxed);
+    gw.stub.world().down = true;
+    gw.mirrors.trigger_wake(&slot);
+    eventually("transient Platform error recorded", || {
+        slot.refresh_failing()
+    })
+    .await;
+    gw.stub.world().down = false;
+    gw.mirrors.trigger_wake(&slot);
+    eventually("second Gone probe completes", || slot.gone()).await;
+    assert_eq!(
+        gw.state
+            .metrics
+            .mirrors_gone
+            .load(std::sync::atomic::Ordering::Relaxed),
+        gone_metric_before,
+        "transient Platform error between Gone probes must not double-count mirrors_gone"
+    );
+    assert_eq!(
+        gone_events.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "transient Platform error between Gone probes must not re-fire gone_listeners"
+    );
+
+    // Put another transient Platform error right before recovery to prove `on_recovered` still
+    // fires and evicts the cached 404 resolution.
+    gw.stub.world().down = true;
+    gw.mirrors.trigger_wake(&slot);
+    eventually("transient Platform error before recovery", || {
+        slot.refresh_failing()
+    })
+    .await;
+    gw.stub.world().down = false;
+
     // Once the repository exists again, a wake (or post-backoff poll) recovers it automatically.
     gw.stub
         .add_id(&pinned.repo_id, "alice", "pinned", true, &src);

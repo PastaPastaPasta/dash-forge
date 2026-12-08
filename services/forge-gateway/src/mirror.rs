@@ -226,6 +226,10 @@ struct SlotState {
     failed_fp: Option<u64>,
     /// When the snapshot of a repository in backoff was last looked at.
     last_probe: Option<Instant>,
+    /// Whether this slot has already reported a `Gone` transition (kept true across transient
+    /// Platform errors so `mirrors_gone` / `on_gone` do not double-fire and `on_recovered` fires
+    /// once the repository comes back).
+    gone_notified: bool,
 }
 
 impl Slot {
@@ -464,6 +468,7 @@ impl Mirrors {
                     attempt_fp: None,
                     failed_fp: None,
                     last_probe: None,
+                    gone_notified: false,
                 }),
                 done: Notify::new(),
             })
@@ -586,10 +591,10 @@ impl Mirrors {
             }
             let recovered = {
                 let mut s = slot.state();
-                let was_gone = s.last_err == Some(Unavailable::Gone);
                 s.refreshing = false;
                 match &outcome {
                     Ok(Refreshed::Done(_)) => {
+                        let was_gone = std::mem::replace(&mut s.gone_notified, false);
                         s.last_ok = Some(Instant::now());
                         s.last_err = None;
                         s.failures = 0;
@@ -819,7 +824,7 @@ impl Mirrors {
                 .is_some_and(|c| Arc::ptr_eq(c, slot));
             let (pinned, was_gone) = {
                 let mut s = slot.state();
-                let was_gone = s.last_err == Some(Unavailable::Gone) && s.manifest.is_none();
+                let was_gone = s.gone_notified;
                 s.manifest = None;
                 s.size = 0;
                 s.last_ok = None;
@@ -830,6 +835,9 @@ impl Mirrors {
                         Unavailable::Failed("removed by the gateway's operator".into())
                     }
                 });
+                if why == Removal::Gone {
+                    s.gone_notified = true;
+                }
                 if s.pinned && why == Removal::Gone {
                     s.failures = s.failures.saturating_add(1);
                     let wait = backoff(s.failures).min(PINNED_BACKOFF_MAX);

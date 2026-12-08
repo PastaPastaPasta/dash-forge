@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
-use crate::chain::{Chain, RepoInfo, KIND_ASSIGN, KIND_REVIEW_REQUEST};
+use crate::chain::{Addressed, Chain, RepoInfo, TargetInfo, KIND_ASSIGN, KIND_REVIEW_REQUEST};
 use crate::config::Limits;
 use crate::dispatch::{Dispatcher, OutNotice, Reason};
 use crate::error::Result;
@@ -295,6 +295,50 @@ impl Indexer {
         Ok(())
     }
 
+    async fn build_addressed_notice(
+        &self,
+        a: &Addressed,
+        reason: Reason,
+        target: &TargetInfo,
+        repo: &RepoInfo,
+        notice_id: String,
+    ) -> OutNotice {
+        let what = if target.is_pr {
+            "pull request"
+        } else {
+            "issue"
+        };
+        let verb = if reason == Reason::Assigned {
+            format!("assigned you to {what} #{}", target.number)
+        } else {
+            format!("requested your review on {what} #{}", target.number)
+        };
+        let who = self.name(&a.author).await;
+        let title = match (&target.title, repo.private) {
+            (Some(t), false) => format!(
+                "{who} {verb}: {}",
+                forge_relay::sinks::render::clean_line(t, 150)
+            ),
+            _ => format!("{who} {verb}"),
+        };
+        let kind = if target.is_pr { "pull" } else { "issue" };
+        OutNotice {
+            id: notice_id,
+            repo_id: repo.id.clone(),
+            repo: self.display(repo).await,
+            title,
+            excerpt: String::new(),
+            url: thread_url(&self.web_url, kind, repo, target.number),
+            tag: format!(
+                "{}:{}:{}",
+                repo.id,
+                if target.is_pr { "pr" } else { "issue" },
+                target.number
+            ),
+            reason,
+        }
+    }
+
     async fn poll_addressed_one(&self, s: &Subscriber) -> Result<()> {
         let key = format!("addr:{}", s.identity);
         // The first poll starts now: no backlog of old requests for a new subscriber.
@@ -309,91 +353,88 @@ impl Indexer {
             .map(|f| f.repo_id)
             .collect();
         let participating = self.store.participating_repos(&s.identity)?;
-        let found = self.chain.addressed(&s.identity, since).await?;
-        let total_found = found.len();
+        let page = self.chain.addressed_page(&s.identity, since).await?;
         let mut cursor = since;
-        for a in found {
-            cursor = cursor.max(a.created_at);
+        let mut seen = self.store.addr_seen(&s.identity, since)?;
+        let mut seen_changed = false;
+        let mut retry_pending = false;
+
+        for a in page.items {
+            if a.created_at < cursor {
+                continue;
+            }
+            if a.created_at > cursor {
+                cursor = a.created_at;
+                seen.clear();
+                seen_changed = true;
+            }
+            if seen.contains(&a.doc_id) {
+                continue;
+            }
             // `event` docs (`!via_author`) are contract-gated to repo maintainers and writers, so
             // they still reach outside contributors, org members, and users past `max_repos_per_user`.
             // Only `authorEvent` (`via_author`) lets a non-member PR author request a review, so
             // require the subscriber to follow or participate in that repo to stop stranger phishing.
-            if a.via_author && !followed.contains(&a.repo_id) && !participating.contains(&a.repo_id)
-            {
-                continue;
-            }
-            // forge-web's inbox rules: an assignment is a member's `event`; a review request
-            // asks only on a pull request, and either must name a thread of its own repository.
+            // Cheap local filters (follow/participating, self-authored, muted repo, prefs) run
+            // before any Platform RPC and record the doc in `seen` so boundary re-reads skip it.
             let reason = match a.kind {
-                KIND_ASSIGN if !a.via_author => Reason::Assigned,
-                KIND_REVIEW_REQUEST => Reason::ReviewRequested,
-                _ => continue,
+                KIND_ASSIGN if !a.via_author => Some(Reason::Assigned),
+                KIND_REVIEW_REQUEST => Some(Reason::ReviewRequested),
+                _ => None,
             };
-            if a.author == s.identity {
+            let local_skip = (a.via_author
+                && !followed.contains(&a.repo_id)
+                && !participating.contains(&a.repo_id))
+                || a.author == s.identity
+                || s.prefs.muted_repos.contains(&a.repo_id);
+            let Some(reason) = reason.filter(|&r| !local_skip && crate::route::wants(s, r, None))
+            else {
+                seen_changed |= seen.insert(a.doc_id);
                 continue;
-            }
+            };
             let notice_id = format!("addressed:{}", a.doc_id);
-            // `addressed` queries `$createdAt >= since` so same-ms siblings are never skipped;
-            // short-circuit already-delivered notices before extra target/repo RPCs.
+            // Upgrade-safe dedupe for events delivered before `addr_seen` was stored.
             if self.store.is_sent(&s.identity, &notice_id)? {
+                seen_changed |= seen.insert(a.doc_id);
                 continue;
             }
             let Some(target) = self.chain.target(&a.target_id).await? else {
+                seen_changed |= seen.insert(a.doc_id);
                 continue;
             };
             if target.repo_id != a.repo_id || (reason == Reason::ReviewRequested && !target.is_pr) {
+                seen_changed |= seen.insert(a.doc_id);
                 continue;
             }
             let Some(repo) = self.repo(&a.repo_id).await? else {
+                seen_changed |= seen.insert(a.doc_id);
                 continue;
             };
-            let what = if target.is_pr {
-                "pull request"
-            } else {
-                "issue"
-            };
-            let verb = if reason == Reason::Assigned {
-                format!("assigned you to {what} #{}", target.number)
-            } else {
-                format!("requested your review on {what} #{}", target.number)
-            };
-            let who = self.name(&a.author).await;
-            let title = match (&target.title, repo.private) {
-                (Some(t), false) => format!(
-                    "{who} {verb}: {}",
-                    forge_relay::sinks::render::clean_line(t, 150)
-                ),
-                _ => format!("{who} {verb}"),
-            };
-            let kind = if target.is_pr { "pull" } else { "issue" };
-            let n = OutNotice {
-                id: notice_id,
-                repo_id: repo.id.clone(),
-                repo: self.display(&repo).await,
-                title,
-                excerpt: String::new(),
-                url: thread_url(&self.web_url, kind, &repo, target.number),
-                tag: format!(
-                    "{}:{}:{}",
-                    repo.id,
-                    if target.is_pr { "pr" } else { "issue" },
-                    target.number
-                ),
-                reason,
-            };
-            if crate::route::wants(s, reason, None) {
-                self.dispatcher.deliver(&s.identity, &n).await?;
+            let n = self
+                .build_addressed_notice(&a, reason, &target, &repo, notice_id.clone())
+                .await;
+            self.dispatcher.deliver(&s.identity, &n).await?;
+            if !self.store.is_sent(&s.identity, &notice_id)? {
+                // Transient delivery failure released `sent`: keep this doc out of `seen` and
+                // stop advancing past `a.created_at` so the next poll retries it without
+                // losing it or duplicating already-processed siblings.
+                retry_pending = true;
+                break;
             }
+            seen_changed |= seen.insert(a.doc_id);
         }
+
         // If a burst at a single timestamp filled the entire same-ms drain cap without advancing,
-        // nudge past `since` so a single-block flood cannot wedge the poller forever.
-        if total_found
-            >= crate::chain::ADDRESSED_PAGE as usize * crate::chain::ADDRESSED_SAME_MS_PAGES
-            && cursor == since
-        {
+        // nudge past `since` so a single-block flood (including malformed documents) cannot wedge
+        // the poller forever.
+        if !retry_pending && page.same_ms_capped && cursor == since {
             cursor = since.saturating_add(1);
+            seen.clear();
+            seen_changed = true;
         }
-        self.store.set_cursor(&key, cursor)?;
+        if cursor != since || seen_changed {
+            self.store.save_addr_cursor(&s.identity, cursor, &seen)?;
+        }
         Ok(())
     }
 
@@ -480,7 +521,20 @@ mod tests {
 
     struct SameMsChain {
         items: Mutex<Vec<crate::chain::Addressed>>,
+        same_ms_capped: std::sync::atomic::AtomicBool,
+        missing_targets: Mutex<BTreeSet<String>>,
         target_calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SameMsChain {
+        fn new(items: Vec<crate::chain::Addressed>) -> Self {
+            Self {
+                items: Mutex::new(items),
+                same_ms_capped: std::sync::atomic::AtomicBool::new(false),
+                missing_targets: Mutex::new(BTreeSet::new()),
+                target_calls: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
     }
 
     impl Chain for SameMsChain {
@@ -516,10 +570,37 @@ mod tests {
                 .collect();
             Box::pin(async move { Ok(out) })
         }
-        fn target(&self, _: &str) -> crate::chain::Read<'_, Option<crate::chain::TargetInfo>> {
+        fn addressed_page(
+            &self,
+            _: &str,
+            since: u64,
+        ) -> crate::chain::Read<'_, crate::chain::AddressedPage> {
+            let items: Vec<_> = self
+                .items
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|a| a.created_at >= since)
+                .cloned()
+                .collect();
+            let same_ms_capped = self
+                .same_ms_capped
+                .load(std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                Ok(crate::chain::AddressedPage {
+                    items,
+                    same_ms_capped,
+                })
+            })
+        }
+        fn target(&self, id: &str) -> crate::chain::Read<'_, Option<crate::chain::TargetInfo>> {
             self.target_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Box::pin(async {
+            let missing = self.missing_targets.lock().unwrap().contains(id);
+            Box::pin(async move {
+                if missing {
+                    return Ok(None);
+                }
                 Ok(Some(crate::chain::TargetInfo {
                     is_pr: true,
                     repo_id: "R1".into(),
@@ -540,12 +621,29 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn addressed_poller_delivers_same_ms_siblings_and_skips_already_sent_rpcs() {
-        let store = Store::memory().unwrap();
-        let vault = Arc::new(crate::crypto::Vault::new(&[5; 32]));
-        let mailer = Arc::new(crate::mail::CaptureMailer::default());
-        let id = "FrNpRnZQPP5gLFAjD7Foz4tZaML5DJ88CqaCvAkYNYjU";
+    struct FlakyMailer {
+        down: std::sync::atomic::AtomicBool,
+        sent: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::mail::Mailer for FlakyMailer {
+        fn send<'a>(&'a self, _: &'a crate::mail::Mail) -> crate::mail::SendFuture<'a> {
+            let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                if down {
+                    Err(forge_relay::sinks::send::SendError::Retry {
+                        after: None,
+                        why: "temporary smtp outage".into(),
+                    })
+                } else {
+                    self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                }
+            })
+        }
+    }
+
+    fn setup_subscriber(store: &Store, vault: &crate::crypto::Vault, id: &str) {
         store.ensure_subscriber(id).unwrap();
         store
             .add_pending(
@@ -562,6 +660,15 @@ mod tests {
             .unwrap();
         store.confirm_pending("tok").unwrap().unwrap();
         store.set_cursor(&format!("addr:{id}"), 1_000).unwrap();
+    }
+
+    #[tokio::test]
+    async fn addressed_poller_delivers_same_ms_siblings_survives_sent_purge_and_caches_skips() {
+        let store = Store::memory().unwrap();
+        let vault = Arc::new(crate::crypto::Vault::new(&[5; 32]));
+        let mailer = Arc::new(crate::mail::CaptureMailer::default());
+        let id = "FrNpRnZQPP5gLFAjD7Foz4tZaML5DJ88CqaCvAkYNYjU";
+        setup_subscriber(&store, &vault, id);
 
         let dispatcher = Arc::new(Dispatcher {
             store: store.clone(),
@@ -577,8 +684,8 @@ mod tests {
             push_hosts: Vec::new(),
             insecure_local: false,
         });
-        let chain = Arc::new(SameMsChain {
-            items: Mutex::new(vec![crate::chain::Addressed {
+        let chain = Arc::new(SameMsChain::new(vec![
+            crate::chain::Addressed {
                 doc_id: "ev1".into(),
                 kind: KIND_ASSIGN,
                 repo_id: "R1".into(),
@@ -586,9 +693,22 @@ mod tests {
                 author: "BOB".into(),
                 created_at: 2_000,
                 via_author: false,
-            }]),
-            target_calls: std::sync::atomic::AtomicUsize::new(0),
-        });
+            },
+            crate::chain::Addressed {
+                doc_id: "ev_missing".into(),
+                kind: KIND_ASSIGN,
+                repo_id: "R1".into(),
+                target_id: "MISSING".into(),
+                author: "BOB".into(),
+                created_at: 2_000,
+                via_author: false,
+            },
+        ]));
+        chain
+            .missing_targets
+            .lock()
+            .unwrap()
+            .insert("MISSING".into());
         let (feed_tx, _) = watch::channel(BTreeSet::new());
         let ix = Indexer::new(
             store.clone(),
@@ -600,12 +720,12 @@ mod tests {
             "https://forge.test".into(),
         );
 
-        // Poll 1 delivers ev1 at t=2000 and sets cursor to 2000.
+        // Poll 1 delivers ev1 and skips ev_missing at t=2000.
         ix.poll_addressed().await.unwrap();
         assert_eq!(mailer.sent.lock().unwrap().len(), 1);
         assert_eq!(
             chain.target_calls.load(std::sync::atomic::Ordering::SeqCst),
-            1
+            2
         );
         assert_eq!(store.cursor(&format!("addr:{id}")).unwrap(), Some(2_000));
 
@@ -620,20 +740,157 @@ mod tests {
             via_author: false,
         });
 
-        // Poll 2 re-reads t>=2000: ev1 is skipped BEFORE target() RPC, and ev2 is delivered.
+        // Poll 2 re-reads t>=2000: ev1 and ev_missing are skipped BEFORE target() RPC; ev2 sends.
         ix.poll_addressed().await.unwrap();
         assert_eq!(mailer.sent.lock().unwrap().len(), 2);
         assert_eq!(
             chain.target_calls.load(std::sync::atomic::Ordering::SeqCst),
-            2,
-            "already-sent ev1 must not incur a second target() RPC"
+            3,
+            "already-seen ev1 and skipped ev_missing must not incur repeat target() RPCs"
         );
 
-        // Poll 3 with no new events incurs zero additional target() RPCs.
+        // Simulate the 14-day `sent` table purge removing every `sent` row: `addr_seen` still
+        // prevents resending ev1/ev2 and avoids repeat target() RPCs.
+        store.unmark_sent(id, "addressed:ev1").unwrap();
+        store.unmark_sent(id, "addressed:ev2").unwrap();
         ix.poll_addressed().await.unwrap();
         assert_eq!(
-            chain.target_calls.load(std::sync::atomic::Ordering::SeqCst),
-            2
+            mailer.sent.lock().unwrap().len(),
+            2,
+            "clearing `sent` after 14 days must not resend boundary events"
         );
+        assert_eq!(
+            chain.target_calls.load(std::sync::atomic::Ordering::SeqCst),
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn addressed_poller_nudges_cursor_on_same_ms_cap_even_with_zero_valid_items() {
+        let store = Store::memory().unwrap();
+        let vault = Arc::new(crate::crypto::Vault::new(&[6; 32]));
+        let mailer = Arc::new(crate::mail::CaptureMailer::default());
+        let id = "FrNpRnZQPP5gLFAjD7Foz4tZaML5DJ88CqaCvAkYNYjU";
+        setup_subscriber(&store, &vault, id);
+
+        let dispatcher = Arc::new(Dispatcher {
+            store: store.clone(),
+            vault,
+            mailer: Some(Arc::clone(&mailer) as Arc<dyn crate::mail::Mailer>),
+            pusher: None,
+            public_url: "https://notify.test".into(),
+            web_url: "https://forge.test".into(),
+            operator: "notify.test".into(),
+            contact: None,
+            per_user_daily: 50,
+            daily_budget: 100,
+            push_hosts: Vec::new(),
+            insecure_local: false,
+        });
+        let chain = Arc::new(SameMsChain::new(Vec::new()));
+        chain
+            .same_ms_capped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let (feed_tx, _) = watch::channel(BTreeSet::new());
+        let ix = Indexer::new(
+            store.clone(),
+            Arc::clone(&chain) as Arc<dyn Chain>,
+            dispatcher,
+            feed_tx,
+            Arc::new(RwLock::new(MentionIndex::default())),
+            Limits::default(),
+            "https://forge.test".into(),
+        );
+
+        ix.poll_addressed().await.unwrap();
+        assert_eq!(store.cursor(&format!("addr:{id}")).unwrap(), Some(1_001));
+    }
+
+    #[tokio::test]
+    async fn addressed_poller_retries_transient_failure_without_duplicating_seen_siblings() {
+        let store = Store::memory().unwrap();
+        let vault = Arc::new(crate::crypto::Vault::new(&[7; 32]));
+        let mailer = Arc::new(FlakyMailer {
+            down: std::sync::atomic::AtomicBool::new(false),
+            sent: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let id = "FrNpRnZQPP5gLFAjD7Foz4tZaML5DJ88CqaCvAkYNYjU";
+        setup_subscriber(&store, &vault, id);
+
+        let dispatcher = Arc::new(Dispatcher {
+            store: store.clone(),
+            vault,
+            mailer: Some(Arc::clone(&mailer) as Arc<dyn crate::mail::Mailer>),
+            pusher: None,
+            public_url: "https://notify.test".into(),
+            web_url: "https://forge.test".into(),
+            operator: "notify.test".into(),
+            contact: None,
+            per_user_daily: 50,
+            daily_budget: 100,
+            push_hosts: Vec::new(),
+            insecure_local: false,
+        });
+        let chain = Arc::new(SameMsChain::new(vec![crate::chain::Addressed {
+            doc_id: "ev1".into(),
+            kind: KIND_ASSIGN,
+            repo_id: "R1".into(),
+            target_id: "T1".into(),
+            author: "BOB".into(),
+            created_at: 2_000,
+            via_author: false,
+        }]));
+        let (feed_tx, _) = watch::channel(BTreeSet::new());
+        let ix = Indexer::new(
+            store.clone(),
+            Arc::clone(&chain) as Arc<dyn Chain>,
+            dispatcher,
+            feed_tx,
+            Arc::new(RwLock::new(MentionIndex::default())),
+            Limits::default(),
+            "https://forge.test".into(),
+        );
+
+        // ev1 succeeds at t=2000.
+        ix.poll_addressed().await.unwrap();
+        assert_eq!(mailer.sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Now SMTP goes down transiently while ev2 (t=2000) and ev3 (t=3000) arrive.
+        mailer.down.store(true, std::sync::atomic::Ordering::SeqCst);
+        chain.items.lock().unwrap().extend([
+            crate::chain::Addressed {
+                doc_id: "ev2".into(),
+                kind: KIND_ASSIGN,
+                repo_id: "R1".into(),
+                target_id: "T2".into(),
+                author: "BOB".into(),
+                created_at: 2_000,
+                via_author: false,
+            },
+            crate::chain::Addressed {
+                doc_id: "ev3".into(),
+                kind: KIND_ASSIGN,
+                repo_id: "R1".into(),
+                target_id: "T3".into(),
+                author: "BOB".into(),
+                created_at: 3_000,
+                via_author: false,
+            },
+        ]);
+        ix.poll_addressed().await.unwrap();
+        assert_eq!(mailer.sent.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            store.cursor(&format!("addr:{id}")).unwrap(),
+            Some(2_000),
+            "cursor must stay at ev2's timestamp while retrying"
+        );
+
+        // SMTP recovers: ev1 is NOT resent, ev2 and ev3 both deliver, cursor advances to 3000.
+        mailer
+            .down
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        ix.poll_addressed().await.unwrap();
+        assert_eq!(mailer.sent.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(store.cursor(&format!("addr:{id}")).unwrap(), Some(3_000));
     }
 }

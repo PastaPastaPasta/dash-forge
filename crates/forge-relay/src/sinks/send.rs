@@ -501,7 +501,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sink_http_client_ignores_redirects_and_env_proxy() {
+    async fn sink_http_client_does_not_follow_redirects() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
         // Start a local server that answers 302 redirect to a different host.

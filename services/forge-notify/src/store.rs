@@ -273,6 +273,12 @@ CREATE TABLE IF NOT EXISTS sent (
 );
 CREATE TABLE IF NOT EXISTS counter (key TEXT PRIMARY KEY, day INTEGER NOT NULL, n INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cursor (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS addr_seen (
+  identity TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  doc_id TEXT NOT NULL,
+  PRIMARY KEY (identity, doc_id)
+);
 ";
 
 /// A store made before push subscriptions were keyed per identity had `endpoint_hash UNIQUE`
@@ -935,6 +941,44 @@ impl Store {
         Ok(())
     }
 
+    /// Document ids already processed for `identity`'s addressed poller at boundary timestamp `at`.
+    /// Persisted independently of `sent` so the 14-day `sent` purge never causes resends and
+    /// skipped events never incur repeated Platform lookups.
+    pub fn addr_seen(&self, identity: &str, at: u64) -> Result<BTreeSet<String>> {
+        let db = self.db();
+        let mut st = db.prepare("SELECT doc_id FROM addr_seen WHERE identity = ?1 AND at = ?2")?;
+        let rows = st.query_map(params![identity, to_i64(at)], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<BTreeSet<String>>>()?)
+    }
+
+    /// Atomically update `identity`'s addressed cursor (`addr:<identity>`) and the set of document
+    /// ids processed at that boundary timestamp, dropping any rows from older timestamps.
+    pub fn save_addr_cursor(
+        &self,
+        identity: &str,
+        cursor: u64,
+        seen_at_cursor: &BTreeSet<String>,
+    ) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO cursor (key, value) VALUES (?1, ?2)",
+            params![format!("addr:{identity}"), to_i64(cursor)],
+        )?;
+        tx.execute(
+            "DELETE FROM addr_seen WHERE identity = ?1 AND at != ?2",
+            params![identity, to_i64(cursor)],
+        )?;
+        for doc_id in seen_at_cursor {
+            tx.execute(
+                "INSERT OR IGNORE INTO addr_seen (identity, at, doc_id) VALUES (?1, ?2, ?3)",
+                params![identity, to_i64(cursor), doc_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Delete everything about an identity.
     pub fn delete_identity(&self, identity: &str) -> Result<()> {
         let mut db = self.db();
@@ -946,6 +990,7 @@ impl Store {
             "DELETE FROM participant WHERE identity = ?1",
             "DELETE FROM digest_item WHERE identity = ?1",
             "DELETE FROM sent WHERE identity = ?1",
+            "DELETE FROM addr_seen WHERE identity = ?1",
             "DELETE FROM subscriber WHERE identity = ?1",
         ] {
             tx.execute(sql, [identity])?;
@@ -1135,8 +1180,22 @@ mod tests {
         s.unmark_sent("A", "n").unwrap();
         assert!(!s.is_sent("A", "n").unwrap());
         assert!(s.mark_sent("A", "n").unwrap());
+        s.save_addr_cursor("A", 2000, &BTreeSet::from(["d1".to_string()]))
+            .unwrap();
+        assert_eq!(
+            s.addr_seen("A", 2000).unwrap(),
+            BTreeSet::from(["d1".to_string()])
+        );
+        s.save_addr_cursor("A", 3000, &BTreeSet::from(["d2".to_string()]))
+            .unwrap();
+        assert!(s.addr_seen("A", 2000).unwrap().is_empty());
+        assert_eq!(
+            s.addr_seen("A", 3000).unwrap(),
+            BTreeSet::from(["d2".to_string()])
+        );
 
         s.delete_identity("A").unwrap();
+        assert!(s.addr_seen("A", 3000).unwrap().is_empty());
         assert!(s.subscriber("A").unwrap().is_none());
         assert!(s.follows("A").unwrap().is_empty());
         assert!(s.participants("R1", "issue:1").unwrap().is_empty());

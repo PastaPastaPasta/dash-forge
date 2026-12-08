@@ -1,6 +1,7 @@
 //! Wiring: the store, Platform, the embedded relay, the router, the pollers and the API.
 
 use std::collections::BTreeSet;
+use std::future::IntoFuture as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
@@ -32,6 +33,9 @@ const PRIVATE_POLL: Duration = Duration::from_secs(300);
 
 /// How soon to retry the initial index build if it fails at startup.
 const INITIAL_INDEX_RETRY: Duration = Duration::from_secs(30);
+
+/// Maximum time graceful HTTP shutdown waits for in-flight requests to finish before stopping.
+const SHUTDOWN_DRAIN: Duration = Duration::from_secs(15);
 
 /// Coordinates `/readyz`: true only while BOTH the initial follow index has been built and the
 /// embedded relay watcher is running.
@@ -76,8 +80,9 @@ fn daily_due(now: u64, digest_hour: u8, last_day: Option<u64>) -> bool {
     hour >= u64::from(digest_hour) && last_day.is_none_or(|d| d < today)
 }
 
-/// Run the daily digest pass and store purge when due. Records `digest:day` only after
-/// `send_digests` returns `Ok`, so an error or crash mid-pass retries on the next tick.
+/// Run the daily digest pass and store purge independently when due. Each records its own day
+/// cursor (`digest:day` and `purge:day`) only after succeeding, so a persistent digest error
+/// cannot starve store cleanup and either task retries on the next tick.
 async fn run_daily_maintenance(
     dispatcher: &Dispatcher,
     store: &Store,
@@ -85,32 +90,42 @@ async fn run_daily_maintenance(
     now: u64,
 ) -> bool {
     let today = day_of(now);
-    let last_day = match store.cursor("digest:day") {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::warn!(error = %e, "reading daily digest cursor failed");
-            return false;
-        }
-    };
-    if !daily_due(now, digest_hour, last_day) {
-        return false;
-    }
-    match dispatcher.send_digests().await {
-        Ok(n) => {
-            tracing::info!(digests = n, "daily digests sent");
-            if let Err(e) = store.set_cursor("digest:day", today) {
-                tracing::warn!(error = %e, "saving daily digest cursor failed");
+    let mut ran = false;
+
+    match store.cursor("digest:day") {
+        Ok(last_day) if daily_due(now, digest_hour, last_day) => {
+            match dispatcher.send_digests().await {
+                Ok(n) => {
+                    tracing::info!(digests = n, "daily digests sent");
+                    if let Err(e) = store.set_cursor("digest:day", today) {
+                        tracing::warn!(error = %e, "saving daily digest cursor failed");
+                    }
+                    ran = true;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "daily digests failed; will retry");
+                }
             }
         }
-        Err(e) => {
-            tracing::warn!(error = %e, "daily digests failed; will retry");
-            return false;
-        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "reading daily digest cursor failed"),
     }
-    if let Err(e) = store.purge() {
-        tracing::warn!(error = %e, "purge failed");
+
+    match store.cursor("purge:day") {
+        Ok(last_day) if daily_due(now, digest_hour, last_day) => match store.purge() {
+            Ok(()) => {
+                if let Err(e) = store.set_cursor("purge:day", today) {
+                    tracing::warn!(error = %e, "saving daily purge cursor failed");
+                }
+                ran = true;
+            }
+            Err(e) => tracing::warn!(error = %e, "purge failed; will retry"),
+        },
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "reading daily purge cursor failed"),
     }
-    true
+
+    ran
 }
 
 /// The relay settings the service embeds: no relay identity, no webhooks, no listener (the
@@ -280,7 +295,21 @@ async fn serve_on<E>(
 where
     E: std::fmt::Display + Send + 'static,
 {
+    serve_on_with_drain(listener, router, ready, relay, SHUTDOWN_DRAIN).await
+}
+
+async fn serve_on_with_drain<E>(
+    listener: tokio::net::TcpListener,
+    router: axum::Router,
+    ready: Arc<AtomicBool>,
+    relay: tokio::task::JoinHandle<std::result::Result<(), E>>,
+    drain_timeout: Duration,
+) -> Result<()>
+where
+    E: std::fmt::Display + Send + 'static,
+{
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel::<()>();
     let relay_result = Arc::new(tokio::sync::Mutex::new(None));
     let relay_result_task = Arc::clone(&relay_result);
     let watcher = tokio::spawn(async move {
@@ -288,16 +317,33 @@ where
         ready.store(false, Ordering::SeqCst);
         *relay_result_task.lock().await = Some(r);
         let _ = stop_tx.send(());
+        let _ = stopped_tx.send(());
     });
 
-    let served = axum::serve(
+    let server = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
         let _ = stop_rx.await;
     })
-    .await;
+    .into_future();
+    tokio::pin!(server);
+
+    let outcome = tokio::select! {
+        res = &mut server => Some(res),
+        _ = stopped_rx => {
+            if let Ok(res) = tokio::time::timeout(drain_timeout, &mut server).await {
+                Some(res)
+            } else {
+                tracing::warn!(
+                    secs = drain_timeout.as_secs(),
+                    "HTTP graceful shutdown drain timed out; stopping with active connections"
+                );
+                None
+            }
+        }
+    };
 
     watcher.abort();
     if let Some(r) = relay_result.lock().await.take() {
@@ -313,7 +359,10 @@ where
             }
         }
     }
-    served.map_err(|e| NotifyError::Internal(format!("server: {e}")))
+    match outcome {
+        Some(res) => res.map_err(|e| NotifyError::Internal(format!("server: {e}"))),
+        None => Ok(()),
+    }
 }
 
 /// The mailer and the pusher.
@@ -552,13 +601,132 @@ mod tests {
         assert!(mailer.sent.lock().unwrap().is_empty());
         assert_eq!(store.cursor("digest:day").unwrap(), None);
 
-        // Late catch-up (14:00 UTC > 08:00 UTC): sends digest and records day 10.
+        // Late catch-up (14:00 UTC > 08:00 UTC): sends digest, runs purge, and records day 10.
         assert!(run_daily_maintenance(&d, &store, 8, day10 + 14 * HOUR_MS).await);
         assert_eq!(mailer.sent.lock().unwrap().len(), 1);
         assert_eq!(store.cursor("digest:day").unwrap(), Some(10));
+        assert_eq!(store.cursor("purge:day").unwrap(), Some(10));
 
         // Second tick on day 10: does not re-run.
         assert!(!run_daily_maintenance(&d, &store, 8, day10 + 15 * HOUR_MS).await);
+    }
+
+    #[tokio::test]
+    async fn daily_purge_still_runs_when_digest_send_fails() {
+        let day10 = 10 * DAY_MS;
+        let store = Store::memory().unwrap();
+        let vault = Arc::new(Vault::new(&[10; 32]));
+        let mailer = Arc::new(CaptureMailer::default());
+        let id = "FrNpRnZQPP5gLFAjD7Foz4tZaML5DJ88CqaCvAkYNYjU";
+        store.ensure_subscriber(id).unwrap();
+        // Store a corrupt sealed email so `send_digests` fails on decryption.
+        store
+            .add_pending(
+                "tok",
+                &Pending {
+                    identity: id.into(),
+                    email_sealed: b"not-valid-ciphertext".to_vec(),
+                    email_idx: vault.email_index("broken@example.org"),
+                    expires_at: now_ms() + 60_000,
+                },
+            )
+            .unwrap();
+        store.confirm_pending("tok").unwrap().unwrap();
+        store.push_digest(id, r#"{"id":"x","repo_id":"R","repo":"a/b","title":"t","excerpt":"","url":"https://forge.test","tag":"t","reason":"watching"}"#).unwrap();
+        // Also insert an already-expired pending token to prove `purge()` cleans it up.
+        store
+            .add_pending(
+                "expired",
+                &Pending {
+                    identity: id.into(),
+                    email_sealed: vec![1, 2, 3],
+                    email_idx: vault.email_index("old@example.org"),
+                    expires_at: 1,
+                },
+            )
+            .unwrap();
+
+        let d = Dispatcher {
+            store: store.clone(),
+            vault,
+            mailer: Some(Arc::clone(&mailer) as Arc<dyn Mailer>),
+            pusher: None,
+            public_url: "https://notify.test".into(),
+            web_url: "https://forge.test".into(),
+            operator: "notify.test".into(),
+            contact: None,
+            per_user_daily: 10,
+            daily_budget: 100,
+            push_hosts: Vec::new(),
+            insecure_local: false,
+        };
+
+        assert!(run_daily_maintenance(&d, &store, 8, day10 + 14 * HOUR_MS).await);
+        assert_eq!(
+            store.cursor("digest:day").unwrap(),
+            None,
+            "failed digest pass must not advance digest:day"
+        );
+        assert_eq!(
+            store.cursor("purge:day").unwrap(),
+            Some(10),
+            "purge must still run and advance purge:day when digests fail"
+        );
+        assert!(
+            store.confirm_pending("expired").unwrap().is_none(),
+            "expired pending token must have been purged"
+        );
+    }
+
+    #[tokio::test]
+    async fn serve_graceful_shutdown_stops_after_drain_timeout_when_request_is_stuck() {
+        use axum::routing::get;
+        use tokio::io::AsyncWriteExt as _;
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let entered_tx = Arc::new(tokio::sync::Mutex::new(Some(entered_tx)));
+        let router = axum::Router::new().route(
+            "/hung",
+            get(move || {
+                let entered_tx = Arc::clone(&entered_tx);
+                async move {
+                    if let Some(tx) = entered_tx.lock().await.take() {
+                        let _ = tx.send(());
+                    }
+                    std::future::pending::<&'static str>().await
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ready = Arc::new(AtomicBool::new(true));
+        let (stop_relay_tx, stop_relay_rx) = tokio::sync::oneshot::channel::<()>();
+        let relay = tokio::spawn(async move {
+            let _ = stop_relay_rx.await;
+            Ok::<(), &'static str>(())
+        });
+        let server = tokio::spawn(serve_on_with_drain(
+            listener,
+            router,
+            Arc::clone(&ready),
+            relay,
+            Duration::from_millis(80),
+        ));
+
+        let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
+        sock.write_all(b"GET /hung HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        entered_rx.await.unwrap();
+
+        stop_relay_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("shutdown must not hang forever on a stuck HTTP request")
+            .unwrap()
+            .unwrap();
+        assert!(!ready.load(Ordering::SeqCst));
     }
 
     #[tokio::test]
