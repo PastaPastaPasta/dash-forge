@@ -156,6 +156,17 @@ impl Answer {
     }
 }
 
+/// Build the wake HTTP client: never follow redirects (so a misbehaving or spoofed relay cannot
+/// bounce signed requests to internal targets) and ignore ambient proxy environment variables.
+fn build_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(WAIT_SECS + 30)))
+        .max_redirects(0)
+        .proxy(None)
+        .build()
+        .into()
+}
+
 /// One long-poll: the answer after `cursor`.
 fn ask(agent: &ureq::Agent, base: &str, secret: &[u8], cursor: Option<&str>) -> Result<Answer> {
     let target = target(cursor, if cursor.is_some() { WAIT_SECS } else { 0 });
@@ -169,6 +180,15 @@ fn ask(agent: &ureq::Agent, base: &str, secret: &[u8], cursor: Option<&str>) -> 
         .header("X-Forge-Wake-Signature", &sig)
         .call()
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if resp.status().is_redirection() {
+        bail!(
+            "the relay answered HTTP {} (redirects are not followed)",
+            resp.status().as_u16()
+        );
+    }
+    if resp.status() != 200 {
+        bail!("the relay answered HTTP {}", resp.status().as_u16());
+    }
     let answer_sig = resp
         .headers()
         .get("x-forge-wake-signature")
@@ -188,10 +208,7 @@ fn ask(agent: &ureq::Agent, base: &str, secret: &[u8], cursor: Option<&str>) -> 
 /// runner's own polling goes on meanwhile.
 pub fn spawn(url: String, secret: Vec<u8>, tx: Sender<Wake>) {
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(WAIT_SECS + 30)))
-            .build()
-            .into();
+        let agent = build_agent();
         let base = url.trim_end_matches('/').to_string();
         let mut cursor: Option<String> = None;
         let mut backoff = BACKOFF.0;
@@ -305,5 +322,109 @@ mod tests {
         assert!(read_secret(&p).is_err());
         std::fs::write(&p, "has a space in it but is long enough to pass").unwrap();
         assert!(read_secret(&p).is_err());
+    }
+
+    #[test]
+    fn wake_client_does_not_follow_redirects() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let target_addr = target.local_addr().unwrap();
+        let target_hit = Arc::new(AtomicBool::new(false));
+        let target_hit_bg = Arc::clone(&target_hit);
+        let target_done = Arc::new(AtomicBool::new(false));
+        let target_done_bg = Arc::clone(&target_done);
+        let target_thread = std::thread::spawn(move || {
+            while !target_done_bg.load(Ordering::Relaxed) {
+                if target.accept().is_ok() {
+                    target_hit_bg.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+
+        let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay_addr = relay.local_addr().unwrap();
+        let relay_thread = std::thread::spawn(move || {
+            let (mut stream, _) = relay.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let reply = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/internal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        });
+
+        let err = ask(
+            &build_agent(),
+            &format!("http://{relay_addr}"),
+            SECRET.as_bytes(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        target_done.store(true, Ordering::Relaxed);
+        relay_thread.join().unwrap();
+        target_thread.join().unwrap();
+
+        assert!(
+            err.contains("302") && err.contains("redirects are not followed"),
+            "{err}"
+        );
+        assert!(
+            !target_hit.load(Ordering::SeqCst),
+            "redirect target must never receive a wake request"
+        );
+    }
+
+    #[test]
+    fn wake_client_accepts_signed_200_answer() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+
+        let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay_addr = relay.local_addr().unwrap();
+        let relay_thread = std::thread::spawn(move || {
+            let (mut stream, _) = relay.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let req_sig = req
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("x-forge-wake-signature")
+                        .then(|| v.trim().to_string())
+                })
+                .expect("request signature header");
+            let body = r#"{"cursor":"ab.1","resync":false,"repos":[]}"#;
+            let resp_sig = sign(
+                SECRET.as_bytes(),
+                &response_message(&req_sig, body.as_bytes()),
+            );
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Forge-Wake-Signature: {resp_sig}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+
+        let answer = ask(
+            &build_agent(),
+            &format!("http://{relay_addr}"),
+            SECRET.as_bytes(),
+            None,
+        )
+        .unwrap();
+        relay_thread.join().unwrap();
+        assert_eq!(answer.cursor, "ab.1");
+        assert_eq!(answer.wake(), None);
     }
 }

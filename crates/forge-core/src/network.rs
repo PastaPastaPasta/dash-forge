@@ -262,6 +262,8 @@ struct DeploymentFile {
     #[serde(default)]
     dapi_addresses: Option<Vec<String>>,
     #[serde(default)]
+    chain_id: Option<String>,
+    #[serde(default)]
     quorum_base_url: Option<String>,
     /// A devnet that is gone (reset or upgraded past its contracts). Its record stays for
     /// history and tests, but no message points a user at it.
@@ -547,6 +549,8 @@ pub struct Deployment {
     pub key: String,
     /// DAPI addresses recorded for this network (normalized).
     pub dapi_addresses: Vec<String>,
+    /// Platform chain id (`evo1`, `dash-testnet-51`) when recorded in the deployment file.
+    pub chain_id: Option<String>,
     /// A quorum service URL recorded for a devnet.
     pub quorum_base_url: Option<String>,
     /// The forge-v2 contracts, or `None` when none are fully registered here.
@@ -630,6 +634,7 @@ fn parse_deployment(key: &str, raw: &str) -> Result<Deployment> {
     Ok(Deployment {
         key: key.to_string(),
         dapi_addresses,
+        chain_id: file.chain_id.filter(|s| !s.is_empty()),
         quorum_base_url: file.quorum_base_url.filter(|s| !s.is_empty()),
         v2: file.v2.as_ref().and_then(V2Record::ids).map(|mut ids| {
             let in_group = |r: Option<&GroupContractRecord>| {
@@ -701,6 +706,14 @@ impl NetworkTarget {
         self.quorum_url
             .clone()
             .unwrap_or_else(|| self.network.quorum_base_url())
+    }
+
+    /// The expected Platform chain id (`evo1`, `dash-testnet-51`) when recorded for this network.
+    pub fn chain_id(&self) -> Option<String> {
+        deployment(&self.network.key())
+            .ok()
+            .flatten()
+            .and_then(|d| d.chain_id)
     }
 
     /// [`Self::quorum_base_url`], refused when a chosen one is not `https://` on testnet or

@@ -161,6 +161,7 @@ const DAPI_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 const DAPI_RETRIES: usize = 6;
 
 pub use crate::network::{Network, NetworkTarget};
+pub use quorum::{QuorumComparison, QuorumCrossCheck, QuorumKey};
 
 mod app_connect;
 pub mod identity_keys;
@@ -725,6 +726,18 @@ impl PlatformClient {
     /// The resolved network + forge-v2 contracts this client was connected with.
     pub fn target(&self) -> &NetworkTarget {
         &self.target
+    }
+
+    /// Compare quorum public keys from the configured quorum service against an independent
+    /// DAPI `getCurrentQuorumsInfo` response (parity with `forge-web/lib/view/quorum-check.ts`).
+    pub async fn cross_check_quorums(&self) -> QuorumCrossCheck {
+        quorum::cross_check(
+            &self.sdk,
+            &self.context_provider,
+            &self.target.quorum_base_url(),
+            self.target.chain_id().as_deref(),
+        )
+        .await
     }
 
     /// The Platform protocol version the SDK currently encodes and verifies with.
