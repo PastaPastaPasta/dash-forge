@@ -67,6 +67,11 @@ resolve INPUT_JOB_STATUS=success INPUT_NETWORK=testnet INPUT_DEVNET_NAME=moutai 
 has "--network=testnet"
 lacks_prefix "--devnet-name"
 
+case="unset INPUT_NETWORK defaults to testnet, not devnet"
+resolve INPUT_JOB_STATUS=success INPUT_NETWORK= || fail "exit $?"
+has "--network=testnet"
+lacks_prefix "--devnet-name"
+
 # action.yml's defaults: a network Forge is deployed on (testnet, dg's default), and the
 # release cut from this commit (the workspace version), which install 'true' downloads.
 case="action.yml defaults"
@@ -81,6 +86,10 @@ workspace_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/
   fail "version defaults to '$(default_of version)', not the workspace version '$workspace_version'"
 [[ "$(default_of install)" == true ]] || fail "install defaults to '$(default_of install)'"
 [[ "$(default_of build-cache)" == true ]] || fail "build-cache defaults to '$(default_of build-cache)'"
+[[ "$(default_of attestation)" == require ]] || fail "attestation defaults to '$(default_of attestation)', not require"
+grep -q 'DASH_FORGE_ATTESTATION: \${{ inputs\.attestation }}' "$here/action.yml" || fail "check-action/action.yml must pass inputs.attestation to DASH_FORGE_ATTESTATION"
+grep -q 'DASH_FORGE_ATTESTATION: auto' "$here/action.yml" && fail "DASH_FORGE_ATTESTATION must not hardcode auto"
+grep -q 'dash-forge-build@' "$here/action.yml" && fail "check-action/action.yml must not have broad dash-forge-build@ restore-keys"
 
 case="matrix legs are separate checks"
 resolve INPUT_JOB_STATUS=success JOB_TOTAL=2 JOB_INDEX=1 MATRIX_JSON='{"os":"ubuntu","rust":1.8}' || fail "exit $?"
@@ -142,6 +151,11 @@ refuse "details url in capitals" INPUT_JOB_STATUS=success INPUT_DETAILS_URL=HTTP
 refuse "devnet without a name" INPUT_JOB_STATUS=success INPUT_NETWORK=devnet
 refuse "devnet name with odd characters" INPUT_JOB_STATUS=success INPUT_NETWORK=devnet 'INPUT_DEVNET_NAME=a b'
 refuse "bad install" INPUT_JOB_STATUS=success INPUT_INSTALL=yes
+refuse "bad attestation" INPUT_JOB_STATUS=success INPUT_ATTESTATION=off
+case="valid attestation modes"
+for att in require auto skip; do
+  resolve INPUT_JOB_STATUS=success INPUT_ATTESTATION="$att" || fail "attestation=$att failed"
+done
 refuse "bad build-cache" INPUT_JOB_STATUS=success INPUT_BUILD_CACHE=maybe
 refuse "bad version" INPUT_JOB_STATUS=success INPUT_VERSION=latest
 refuse "a version that is a path" INPUT_JOB_STATUS=success INPUT_VERSION=../../x
@@ -253,6 +267,39 @@ case="report without key"
 resolve INPUT_JOB_STATUS=success
 report FORGE_ARGS_FILE="$(args_file)" || fail "a missing key warns, not fails"
 grep -q 'DASH_FORGE_KEY is not set' "$tmp/stdout" || fail "says the key is missing"
+
+case="report masks bare WIF from dfk1 key"
+resolve INPUT_JOB_STATUS=success
+report FORGE_ARGS_FILE="$(args_file)" DASH_FORGE_KEY=" dfk1:testnet:Id1:3:cWIFsecretVal " || fail "exit $?"
+grep -qxF '::add-mask::cWIFsecretVal' "$tmp/stdout" || fail "bare WIF was not masked: $(cat "$tmp/stdout")"
+
+case="report HTML-escapes GITHUB_STEP_SUMMARY"
+cat >"$tmp/bin/dg-xss" <<'EOF'
+#!/usr/bin/env bash
+echo '{"status":"created","documentId":"Doc1","name":"<script>a & b | c</script>","checkStatus":"completed","conclusion":"success","headOid":"5950173cee3d651ec03af8c7257bf764a843d747","url":"https://forge.dashhq.org/repo/commit/?owner=a&name=<b>","cost":{"dash":0.00055}}'
+EOF
+chmod +x "$tmp/bin/dg-xss"
+resolve INPUT_JOB_STATUS=success
+report FORGE_ARGS_FILE="$(args_file)" DASH_FORGE_KEY=dfk1:testnet:Id1:3:w DG_BIN="$tmp/bin/dg-xss" || fail "exit $?"
+grep -qF '&lt;script&gt;a &amp; b \| c&lt;/script&gt;' "$tmp/md" || fail "summary did not HTML-escape name: $(cat "$tmp/md")"
+grep -qF 'owner=a&amp;name=&lt;b&gt;' "$tmp/md" || fail "summary did not HTML-escape url: $(cat "$tmp/md")"
+grep -q '<script>' "$tmp/md" && fail "raw <script> reached step summary"
+
+case="report refuses multiline GITHUB_OUTPUT injection"
+cat >"$tmp/bin/dg-multiline" <<'EOF'
+#!/usr/bin/env bash
+printf '{"status":"created","documentId":"Doc1\\ninjected=evil","name":"ci","checkStatus":"completed","conclusion":"success","headOid":"5950173cee3d651ec03af8c7257bf764a843d747","url":"https://forge.dashhq.org/x","cost":{"dash":0.00055}}\n'
+EOF
+chmod +x "$tmp/bin/dg-multiline"
+resolve INPUT_JOB_STATUS=success
+report FORGE_ARGS_FILE="$(args_file)" DASH_FORGE_KEY=dfk1:testnet:Id1:3:w DG_BIN="$tmp/bin/dg-multiline" || fail "must warn, not fail by default"
+grep -q 'multiline output field' "$tmp/stdout" || fail "did not warn on multiline output: $(cat "$tmp/stdout")"
+grep -q 'injected=evil' "$tmp/out" && fail "multiline output injected into GITHUB_OUTPUT"
+grep -q '^document-id=' "$tmp/out" && fail "published document-id despite multiline injection"
+resolve INPUT_JOB_STATUS=success
+if report FORGE_ARGS_FILE="$(args_file)" DASH_FORGE_KEY=dfk1:testnet:Id1:3:w DG_BIN="$tmp/bin/dg-multiline" FORGE_FAIL_ON_ERROR=true; then
+  fail "fail-on-error must fail on multiline output"
+fi
 
 if [[ $fails -gt 0 ]]; then echo "$fails failure(s)"; exit 1; fi
 echo "check-action: all tests passed"

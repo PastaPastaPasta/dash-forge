@@ -13,15 +13,34 @@ set -euo pipefail
 KUBO_API=${KUBO_API:-http://127.0.0.1:5001}
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 
+wf_escape() {
+    local s=$1
+    s=${s//'%'/%25}
+    s=${s//$'\r'/%0D}
+    s=${s//$'\n'/%0A}
+    printf '%s' "$s"
+}
 say() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
 fail() {
-    printf '::error title=Forge sync::%s\n' "$1"
+    printf '::error title=Forge sync::%s\n' "$(wf_escape "$1")"
     printf '\n**Failed:** %s\n' "$1" >>"$SUMMARY"
     exit 1
 }
 
+CID_RE='^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,})$'
+valid_cid() { [[ "$1" =~ $CID_RE ]]; }
+
 [ -n "${PIN_CMD:-}" ] || exit 0
 : "${STATE_DIR:?STATE_DIR is required}"
+[[ "$PIN_CMD" != *$'\n'* && "$PIN_CMD" != *$'\r'* ]] || fail "PIN_CMD must be a single line"
+pin_cmd=()
+if [ -f "$PIN_CMD" ] && [ -x "$PIN_CMD" ]; then
+    pin_cmd=("$PIN_CMD")
+else
+    IFS=$' \t' read -r -a pin_cmd <<<"$PIN_CMD"
+fi
+[ "${#pin_cmd[@]}" -gt 0 ] || fail "PIN_CMD is empty"
+[[ "${pin_cmd[0]}" != -* ]] || fail "PIN_CMD must not start with '-'"
 [ -e "$STATE_DIR/pushed" ] || { echo "No push was attempted; nothing to replicate."; exit 0; }
 CAR_DIR=${CAR_DIR:-$STATE_DIR/cars}
 mkdir -p "$CAR_DIR"
@@ -41,22 +60,30 @@ if [ "$total" = 0 ]; then
 fi
 
 failed=()
-while read -r cid; do
-    curl -fsS -m 600 -X POST "$KUBO_API/api/v0/dag/export?arg=$cid" -o "$CAR_DIR/$cid.car" || {
-        printf '::warning title=Forge sync::could not export %s from the job kubo\n' "$cid"
-        rm -f "$CAR_DIR/$cid.car"
+while IFS= read -r cid; do
+    [ -n "$cid" ] || continue
+    if ! valid_cid "$cid"; then
+        printf '::warning title=Forge sync::refusing invalid CID from kubo pin list\n'
+        failed+=("<invalid-cid>")
+        continue
+    fi
+    curl -fsS -m 600 -X POST -o "$CAR_DIR/$cid.car" -- "$KUBO_API/api/v0/dag/export?arg=$cid" || {
+        printf '::warning title=Forge sync::could not export %s from the job kubo\n' "$(wf_escape "$cid")"
+        rm -f -- "$CAR_DIR/$cid.car"
         failed+=("$cid")
     }
 done <"$STATE_DIR/new-pins"
 
-while read -r cid; do
+while IFS= read -r cid; do
+    [ -n "$cid" ] || continue
+    valid_cid "$cid" || continue
     [ -e "$CAR_DIR/$cid.car" ] || continue
-    if answer=$(env -u DASH_FORGE_KEY bash -c "$PIN_CMD" <"$CAR_DIR/$cid.car" 2>&1) &&
-        printf '%s\n' "$answer" | grep -qxF "$(printf 'confirmed\t%s' "$cid")"; then
+    if answer=$(env -u DASH_FORGE_KEY -- "${pin_cmd[@]}" <"$CAR_DIR/$cid.car" 2>&1) &&
+        printf '%s\n' "$answer" | grep -qxF -- "$(printf 'confirmed\t%s' "$cid")"; then
         say "- replicated \`$cid\`"
-        rm -f "$CAR_DIR/$cid.car"
+        rm -f -- "$CAR_DIR/$cid.car"
     else
-        printf '::warning title=Forge sync::the IPFS host did not confirm %s: %s\n' "$cid" "$answer"
+        printf '::warning title=Forge sync::the IPFS host did not confirm %s: %s\n' "$(wf_escape "$cid")" "$(wf_escape "$answer")"
         failed+=("$cid")
     fi
 done <"$STATE_DIR/new-pins"

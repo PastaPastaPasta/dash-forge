@@ -24,12 +24,21 @@ PROTOC_SHA256_LINUX_AARCH_64=1de522032a8b194002fe35cab86d747848238b5e4de4f996483
 # The version of build()'s settings, part of the build cache key: bump it with them.
 BUILD_SETTINGS=v2
 
+# Workflow-command escaping so interpolated values cannot end the command or start a new one.
+wf_escape() {
+    local s=$1
+    s=${s//'%'/%25}
+    s=${s//$'\r'/%0D}
+    s=${s//$'\n'/%0A}
+    printf '%s' "$s"
+}
+
 # The annotation a failure makes: `error`, or `warning` for a caller that reports the failure
 # itself and must not fail the job by default (check-action without fail-on-error).
 die() {
     local level=error
     [ "${FORGE_INSTALL_SEVERITY:-}" != warning ] || level=warning
-    printf '::%s title=Dash Forge install::%s\n' "$level" "$1"
+    printf '::%s title=Dash Forge install::%s\n' "$level" "$(wf_escape "$1")"
     exit 1
 }
 
@@ -60,7 +69,7 @@ plan() {
                 # No release pinned: build the pinned code instead. A release is never picked
                 # up behind the workflow's back; the commit that cuts one sets `version`.
                 method=source
-                printf "::notice title=Dash Forge install::No Dash Forge release is pinned (version is empty), so this run builds %s from the Action's own source (the ref in uses:). The first build takes several minutes; later runs reuse the build cache.\n" "${BINARIES[*]}"
+                printf "::notice title=Dash Forge install::No Dash Forge release is pinned (version is empty), so this run builds %s from the Action's own source (the ref in uses:). The first build takes several minutes; later runs reuse the build cache.\n" "$(wf_escape "${BINARIES[*]}")"
             fi
             ;;
         *) die "install must be true, source or false when Dash Forge is installed by the Action (got '${INPUT_INSTALL:-}')." ;;
@@ -70,7 +79,7 @@ plan() {
         [ -f "$src/Cargo.lock" ] || die "the Action's source at $src has no Cargo.lock, so it cannot be built. Use the Action from the dash-forge repository (uses: $REPO/<action>@<commit>)."
         # The build cache key: the runner platform, the build settings (BUILD_SETTINGS, bumped when
         # build() changes them) and binaries, the dependency set and the toolchain (workspace crates
-        # rebuild anyway). action.yml restores by its prefix, `dash-forge-build@<os>-<arch>@`.
+        # rebuild anyway). action.yml requires an exact key match (no broad prefix restore-keys).
         local hash
         hash=$({
             printf '%s %s\n' "$BUILD_SETTINGS" "${BINARIES[*]}"

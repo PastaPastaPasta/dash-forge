@@ -4,8 +4,16 @@
 # validate.sh; paths as FORGE_* variables set by action.yml. Never `set -x` here.
 set -euo pipefail
 
+wf_escape() {
+    local s=$1
+    s=${s//'%'/%25}
+    s=${s//$'\r'/%0D}
+    s=${s//$'\n'/%0A}
+    printf '%s' "$s"
+}
+
 die() {
-    printf '::error title=Forge mirror::%s\n' "$1"
+    printf '::error title=Forge mirror::%s\n' "$(wf_escape "$1")"
     exit 1
 }
 

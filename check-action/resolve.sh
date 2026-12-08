@@ -91,9 +91,9 @@ summary=$(printf '%s' "$summary" | tr '\n\r' '  ')
 # 2000 bytes.
 [[ ${#summary} -le 500 ]] || summary="${summary:0:497}..."
 
-# The default is the devnet the hosted site targets. devnet-name has a default too, so it is
-# used, and checked, only for network devnet.
-network="${INPUT_NETWORK:-devnet}"
+# The default is testnet (matching check-action/action.yml). devnet-name is used, and
+# checked, only for network devnet.
+network="${INPUT_NETWORK:-testnet}"
 devnet="${INPUT_DEVNET_NAME:-}"
 case "$network" in
   mainnet|testnet) ;;
@@ -102,6 +102,7 @@ case "$network" in
 esac
 
 case "${INPUT_INSTALL:-true}" in true|source|false) ;; *) die "install must be true, source or false";; esac
+case "${INPUT_ATTESTATION:-require}" in require|auto|skip) ;; *) die "attestation must be require, auto or skip";; esac
 case "${INPUT_BUILD_CACHE:-true}" in true|false) ;; *) die "build-cache must be true or false";; esac
 if [[ -n "${INPUT_VERSION:-}" ]]; then
   [[ "$INPUT_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] ||
@@ -135,6 +136,7 @@ fi
 for v in "$details" "$summary" "$ext"; do one_line "a value" "$v"; done
 
 out=$(mktemp "${RUNNER_TEMP:-/tmp}/forge-check-args.XXXXXX")
+one_line "args-file" "$out"
 {
   printf '%s\n' --yes --json "--network=$network"
   if [[ "$network" == devnet ]]; then printf '%s\n' "--devnet-name=$devnet"; fi
