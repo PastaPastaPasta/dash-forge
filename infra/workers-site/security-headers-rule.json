@@ -1,0 +1,35 @@
+{
+  "ref": "forge_security_headers",
+  "description": "Forge security headers",
+  "enabled": true,
+  "expression": "(http.host in {\"forge.dashhq.org\" \"testnet-forge.dashhq.org\" \"testnet-forge-preview.dashhq.org\"})",
+  "action": "rewrite",
+  "action_parameters": {
+    "headers": {
+      "Strict-Transport-Security": {
+        "operation": "set",
+        "value": "max-age=31536000"
+      },
+      "Content-Security-Policy": {
+        "operation": "set",
+        "value": "frame-ancestors 'none'"
+      },
+      "X-Frame-Options": {
+        "operation": "set",
+        "value": "DENY"
+      },
+      "X-Content-Type-Options": {
+        "operation": "set",
+        "value": "nosniff"
+      },
+      "Referrer-Policy": {
+        "operation": "set",
+        "value": "strict-origin"
+      },
+      "Permissions-Policy": {
+        "operation": "set",
+        "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()"
+      }
+    }
+  }
+}

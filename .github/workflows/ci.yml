@@ -59,6 +59,25 @@ jobs:
       - name: test (dash)
         run: dash tests/backend/test-backend.sh
 
+  # Cloudflare Workers static-assets deploy script and security-headers rule verifier.
+  workers-site:
+    name: workers-site
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: shellcheck
+        run: shellcheck infra/workers-site/deploy.sh
+      - name: test
+        run: node --test infra/workers-site/*.test.mjs
+
   # The Platform SDK version is pinned in seven manifests and six lockfiles; a bump that misses
   # one builds clients at different rs-dpp versions (HYGI-18).
   sdk-pins:
