@@ -22,6 +22,7 @@ use crate::fmt::{short, short_identity};
 use crate::git;
 use forge_core::rules::merge_audit::{AuditVerdict, MergeAudit, UncountedBypass};
 use forge_core::rules::v2::CheckState;
+use forge_core::user_error::{codes, UserError};
 
 /// `git merge-base --is-ancestor a b`: `Some(true)` (exit 0) or `Some(false)` (exit 1), `None`
 /// when it could not answer: an object is missing, the walk failed, or the repository is shallow
@@ -187,6 +188,45 @@ pub(crate) fn scratch_for_check(
     Ok(scratch)
 }
 
+/// Return an E504 integrity error when merge content is `Missing` or branch rules at merge are
+/// `Unmet`, so scripts can rely on `dg pr verify`'s exit code.
+fn verify_error(
+    number: u64,
+    content: &MergeContent,
+    audit: Option<&MergeAudit>,
+) -> Option<UserError> {
+    let content_missing = content.verdict == MergeVerdict::Missing;
+    let rules_unmet = audit.is_some_and(|a| a.verdict == AuditVerdict::Unmet);
+    match (content_missing, rules_unmet) {
+        (true, true) => Some(
+            UserError::new(
+                codes::INTEGRITY,
+                format!("PR #{number} failed merge verification"),
+            )
+            .cause(format!(
+                "{}; {}",
+                verdict_words(content),
+                audit.map(audit_headline).unwrap_or_default()
+            )),
+        ),
+        (true, false) => Some(
+            UserError::new(
+                codes::INTEGRITY,
+                format!("PR #{number}'s recorded merge does not contain this PR's commits"),
+            )
+            .cause(verdict_words(content)),
+        ),
+        (false, true) => Some(
+            UserError::new(
+                codes::INTEGRITY,
+                format!("PR #{number} did not meet the branch rules at merge"),
+            )
+            .cause(audit.map(audit_headline).unwrap_or_default()),
+        ),
+        (false, false) => None,
+    }
+}
+
 /// `dg pr verify`: fetch the base's history and the PR head into a scratch repository and say
 /// whether the recorded merge contains the PR. A read: nothing is written or paid for.
 pub(crate) async fn run(ctx: &Ctx, repo: &str, number: u64) -> Result<()> {
@@ -202,15 +242,28 @@ pub(crate) async fn run(ctx: &Ctx, repo: &str, number: u64) -> Result<()> {
         return Ok(());
     }
     let (Some(merge_oid), Some(head)) = (checkable_merge(&view), merged_head(&view)) else {
-        let why = if view.state.merge_on_base == Some(false) {
+        let off_base = view.state.merge_on_base == Some(false);
+        let why = if off_base {
             "its merge commit was never a tip of the base branch"
         } else {
             "its merge names no commit"
         };
-        ctx.emit(
-            json!({ "pr": number, "merged": true, "mergeContent": null }),
-            || println!("PR #{number} is merged, but {why}, so there is nothing to check"),
-        );
+        let body = json!({ "pr": number, "merged": true, "mergeContent": null });
+        let human = || println!("PR #{number} is merged, but {why}, so there is nothing to check");
+        if off_base {
+            if !ctx.json {
+                human();
+            }
+            return Err(crate::errors::reported(
+                UserError::new(
+                    codes::INTEGRITY,
+                    format!("PR #{number}'s merge commit was never on the base branch"),
+                )
+                .cause(why),
+                body,
+            ));
+        }
+        ctx.emit(body, human);
         return Ok(());
     };
     if !ctx.json {
@@ -240,21 +293,35 @@ pub(crate) async fn run(ctx: &Ctx, repo: &str, number: u64) -> Result<()> {
         Ok(None) => serde_json::Value::Null,
         Err(e) => json!({ "error": e.to_string() }),
     };
-    ctx.emit(
-        json!({ "pr": number, "merged": true, "mergeContent": content_json(&merge_oid, &content), "rulesAtMerge": audit_json }),
-        || {
-            println!("{}", merge_line(&merge_oid, &content));
-            match &audit {
-                Ok(Some(a)) => {
-                    for line in audit_lines(a, &merger, &base) {
-                        println!("{line}");
-                    }
+    let body = json!({
+        "pr": number,
+        "merged": true,
+        "mergeContent": content_json(&merge_oid, &content),
+        "rulesAtMerge": audit_json,
+    });
+    let human = || {
+        println!("{}", merge_line(&merge_oid, &content));
+        match &audit {
+            Ok(Some(a)) => {
+                for line in audit_lines(a, &merger, &base) {
+                    println!("{line}");
                 }
-                Ok(None) => println!("branch rules at merge: not checked for a private repository yet"),
-                Err(e) => println!("branch rules at merge: could not be read: {e}"),
             }
-        },
-    );
+            Ok(None) => println!("branch rules at merge: not checked for a private repository yet"),
+            Err(e) => println!("branch rules at merge: could not be read: {e}"),
+        }
+    };
+    if let Some(err) = verify_error(
+        number,
+        &content,
+        audit.as_ref().ok().and_then(Option::as_ref),
+    ) {
+        if !ctx.json {
+            human();
+        }
+        return Err(crate::errors::reported(err, body));
+    }
+    ctx.emit(body, human);
     Ok(())
 }
 
@@ -746,5 +813,65 @@ mod tests {
         let got = parse_raw_diff(raw).unwrap();
         assert_eq!(got.get("src/a.rs").map(String::as_str), Some("bbbb"));
         assert_eq!(got.get("gone.txt").map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn verify_error_exits_nonzero_on_missing_content_or_unmet_rules() {
+        use forge_core::rules::merge_audit::{audit_merge, MergeAuditInput, ProtectionDoc};
+        let contains = MergeContent {
+            verdict: MergeVerdict::Contains,
+            combined: Vec::new(),
+        };
+        let missing = MergeContent {
+            verdict: MergeVerdict::Missing,
+            combined: Vec::new(),
+        };
+        let unknown = MergeContent {
+            verdict: MergeVerdict::Unknown,
+            combined: Vec::new(),
+        };
+        let met_audit = audit_merge(&MergeAuditInput {
+            merged_at: 100,
+            merger: "m".into(),
+            merge_oid: "b".repeat(40),
+            merge_head: "a".repeat(40),
+            pr_author: "auth".into(),
+            ..MergeAuditInput::default()
+        });
+        assert_eq!(met_audit.verdict, AuditVerdict::None);
+        let unmet_audit = audit_merge(&MergeAuditInput {
+            merged_at: 100,
+            merger: "gone".into(),
+            merge_oid: "b".repeat(40),
+            merge_head: "a".repeat(40),
+            pr_author: "auth".into(),
+            protection: vec![ProtectionDoc {
+                id: "c1".into(),
+                created_at: 1,
+                protected: true,
+            }],
+            ..MergeAuditInput::default()
+        });
+        assert_eq!(unmet_audit.verdict, AuditVerdict::Unmet);
+
+        // Passing verdicts return None.
+        assert!(verify_error(7, &contains, Some(&met_audit)).is_none());
+        assert!(verify_error(7, &contains, None).is_none());
+        assert!(verify_error(7, &unknown, Some(&met_audit)).is_none());
+
+        // Missing merge content -> E504.
+        let err = verify_error(7, &missing, Some(&met_audit)).expect("Missing must fail");
+        assert_eq!(err.code, codes::INTEGRITY);
+        assert_eq!(err.exit_code(), 5);
+
+        // Unmet branch rules -> E504.
+        let err = verify_error(7, &contains, Some(&unmet_audit)).expect("Unmet must fail");
+        assert_eq!(err.code, codes::INTEGRITY);
+        assert_eq!(err.exit_code(), 5);
+
+        // Both Missing and Unmet -> E504.
+        let err = verify_error(7, &missing, Some(&unmet_audit)).expect("Missing + Unmet must fail");
+        assert_eq!(err.code, codes::INTEGRITY);
+        assert_eq!(err.exit_code(), 5);
     }
 }

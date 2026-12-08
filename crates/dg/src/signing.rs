@@ -277,6 +277,48 @@ pub(crate) fn verdict_words(v: &SignatureVerdict, names: &impl Fn(&str) -> Strin
     }
 }
 
+/// Return an E504 integrity error whenever any requested commit is not `verified`, matching
+/// `git verify-commit`'s fail-closed exit-code semantics.
+fn verify_commits_error(rows: &[(String, String, Option<SignatureVerdict>)]) -> Option<UserError> {
+    let unverified: Vec<&Option<SignatureVerdict>> = rows
+        .iter()
+        .map(|(_, _, v)| v)
+        .filter(|v| !v.as_ref().is_some_and(SignatureVerdict::verified))
+        .collect();
+    if unverified.is_empty() {
+        return None;
+    }
+    let any_bad = unverified.iter().any(|v| {
+        v.as_ref()
+            .is_some_and(|v| matches!(v.reason.as_deref(), Some("bad_signature" | "malformed")))
+    });
+    if any_bad {
+        return Some(
+            UserError::new(codes::INTEGRITY, "a commit's signature does not match it")
+                .cause("the commit was changed after it was signed, or its signature is malformed or not git's"),
+        );
+    }
+    let mut reasons = std::collections::BTreeSet::new();
+    for v in &unverified {
+        reasons.insert(
+            v.as_ref()
+                .map_or("unsigned", |v| v.reason.as_deref().unwrap_or("unverified")),
+        );
+    }
+    let headline = if unverified.len() == 1 {
+        "a commit signature could not be verified".to_string()
+    } else {
+        format!(
+            "{} commit signatures could not be verified",
+            unverified.len()
+        )
+    };
+    Some(
+        UserError::new(codes::INTEGRITY, headline)
+            .cause(reasons.into_iter().collect::<Vec<_>>().join(", ")),
+    )
+}
+
 /// `dg verify-commit <REV>... [-R <repo>]`: each commit's verdict.
 pub async fn verify_commits(
     ctx: &Ctx,
@@ -315,30 +357,73 @@ pub async fn verify_commits(
             verify_commit_signature(&raw, &signers, sha256),
         ));
     }
-    let any_bad = rows.iter().any(|(_, _, v)| {
-        v.as_ref()
-            .is_some_and(|v| v.reason.as_deref() == Some("bad_signature"))
+    let body = json!({
+        "repo": r.repo.display(),
+        "commits": rows.iter().map(|(rev, oid, v)| json!({"rev": rev, "oid": oid, "signature": v})).collect::<Vec<_>>(),
     });
-    ctx.emit(
-        json!({
-            "repo": r.repo.display(),
-            "commits": rows.iter().map(|(rev, oid, v)| json!({"rev": rev, "oid": oid, "signature": v})).collect::<Vec<_>>(),
-        }),
-        || {
-            for (_, oid, v) in &rows {
-                let short = &oid[..oid.len().min(12)];
-                match v {
-                    None => println!("{short}  unsigned"),
-                    Some(v) => println!("{short}  {}", verdict_words(v, &|id: &str| safe(id).into_owned())),
-                }
+    let human = || {
+        for (_, oid, v) in &rows {
+            let short = &oid[..oid.len().min(12)];
+            match v {
+                None => println!("{short}  unsigned"),
+                Some(v) => println!(
+                    "{short}  {}",
+                    verdict_words(v, &|id: &str| safe(id).into_owned())
+                ),
             }
-        },
-    );
-    if any_bad {
-        bail!(
-            UserError::new(codes::INTEGRITY, "a commit's signature does not match it")
-                .cause("the commit was changed after it was signed, or its signature is not git's")
-        );
+        }
+    };
+    if let Some(err) = verify_commits_error(&rows) {
+        if !ctx.json {
+            human();
+        }
+        return Err(crate::errors::reported(err, body));
     }
+    ctx.emit(body, human);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(rev: &str, v: Option<SignatureVerdict>) -> (String, String, Option<SignatureVerdict>) {
+        (rev.into(), "a".repeat(40), v)
+    }
+
+    fn verdict(status: &str, reason: Option<&str>) -> SignatureVerdict {
+        SignatureVerdict {
+            status: status.into(),
+            reason: reason.map(str::to_string),
+            format: "ssh".into(),
+            key: Some("SHA256:abc".into()),
+            signer: (status == "verified").then(|| "alice".into()),
+        }
+    }
+
+    #[test]
+    fn verify_commits_exits_zero_only_when_every_commit_is_verified() {
+        let ok = vec![
+            row("HEAD", Some(verdict("verified", None))),
+            row("HEAD~1", Some(verdict("verified", None))),
+        ];
+        assert!(verify_commits_error(&ok).is_none());
+
+        for case in [
+            None,
+            Some(verdict("unverified", Some("unknown_key"))),
+            Some(verdict("unverified", Some("ambiguous_key"))),
+            Some(verdict("unverified", Some("bad_signature"))),
+            Some(verdict("unverified", Some("unsupported"))),
+            Some(verdict("unverified", Some("malformed"))),
+        ] {
+            let rows = vec![
+                row("HEAD", Some(verdict("verified", None))),
+                row("HEAD~1", case),
+            ];
+            let err = verify_commits_error(&rows).expect("any non-verified commit must fail");
+            assert_eq!(err.code, codes::INTEGRITY);
+            assert_eq!(err.exit_code(), 5);
+        }
+    }
 }
