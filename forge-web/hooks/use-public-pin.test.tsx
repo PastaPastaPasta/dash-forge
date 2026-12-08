@@ -15,7 +15,7 @@ vi.mock('./use-async', () => ({ useAsync: () => ({ data: state.status, error: st
 vi.mock('@/lib/spend-toast', () => ({ spendAction: async (_: unknown, work: (tag: (v: unknown) => unknown) => Promise<unknown>) => work((v) => v) }))
 vi.mock('@/lib/repo/pack-mirrors', async (load) => ({ ...await load<object>(), deleteMirror: state.del }))
 vi.mock('@/lib/storage/pin-copies', async (load) => ({ ...await load<object>(), pinPacks: state.pin, readPinStatus: state.read }))
-import { usePinnable, usePublicPin } from './use-public-pin'
+import { usePinnable, usePrivatePinnable, usePublicPin } from './use-public-pin'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const repo = { forge: { core: 'core' }, repoId: 'r', ownerId: 'owner', name: 'repo', visibility: 'public' } as RepoRef
 const COST = { credits: 1, dash: 0.00001 } as never
@@ -116,9 +116,7 @@ describe('a public pin', () => {
 
 describe('usePinnable', () => {
   let seen: boolean | null | undefined
-  let subject = repo
-  function Pinnable() { seen = usePinnable(subject); return null }
-  beforeEach(() => { subject = repo })
+  function Pinnable() { seen = usePinnable(repo); return null }
   it('offers Pin when the read failed: the dialog reads again and says what it finds', async () => {
     state.status = null; state.asyncError = 'DAPI timeout'
     await act(async () => root.render(<Pinnable />))
@@ -129,13 +127,26 @@ describe('usePinnable', () => {
     await act(async () => root.render(<Pinnable />))
     expect(seen).toBeNull()
   })
-  it('checks a private repo through an open member session, and offers Pin without one', async () => {
-    state.status = null
-    subject = { ...repo, visibility: 'private', session: { id: 's', closed: false } } as unknown as RepoRef
-    await act(async () => root.render(<Pinnable />))
-    expect(seen).toBeNull()
-    subject = { ...repo, visibility: 'private', session: { id: 's', closed: true } } as unknown as RepoRef
-    await act(async () => root.render(<Pinnable />))
-    expect(seen).toBe(true)
+})
+
+describe('usePrivatePinnable', () => {
+  let seen: boolean | null | undefined
+  const priv = (closed: boolean) => ({ ...repo, visibility: 'private', session: { id: 's', closed } }) as unknown as RepoRef
+  let subject = priv(false)
+  function Pinnable() { seen = usePrivatePinnable(subject); return null }
+  const run = async (data: unknown, s = priv(false)) => { state.status = data; subject = s; await act(async () => root.render(<Pinnable />)) }
+  it('hides Pin when every git pack is on Platform and there is no release', async () => {
+    await run({ releases: 0, gitPacks: { platform: 10, external: 0 } }); expect(seen).toBe(false)
+    await run({ releases: 0, gitPacks: { platform: 0, external: 0 } }); expect(seen).toBe(false)
+  })
+  it('offers Pin for packs outside Platform, any release, or a total it could not read', async () => {
+    await run({ releases: 0, gitPacks: { platform: 10, external: 5 } }); expect(seen).toBe(true)
+    await run({ releases: 1, gitPacks: { platform: 10, external: 0 } }); expect(seen).toBe(true)
+    await run({ releases: null, gitPacks: { platform: 10, external: 0 } }); expect(seen).toBe(true)
+    await run({ releases: 0, gitPacks: null }); expect(seen).toBe(true)
+  })
+  it('is unknown while reading, and offers Pin without an open session', async () => {
+    await run(null); expect(seen).toBeNull()
+    await run(null, priv(true)); expect(seen).toBe(true)
   })
 })

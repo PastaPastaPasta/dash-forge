@@ -14,7 +14,7 @@ import type { PinProgress, PinSummary } from '@/lib/storage/pin'
 import { pinCost, pinLabel, type CopyRow } from '@/lib/storage/pin-copies'
 import { DOCS } from '@/lib/docs-links'
 import { useRepoPin } from '@/hooks/use-repo-pin'
-import { usePinnable, usePublicPin } from '@/hooks/use-public-pin'
+import { usePinnable, usePrivatePinnable, usePublicPin } from '@/hooks/use-public-pin'
 import { formatBytes, plural } from '@/lib/view/format'
 import { Button, buttonClass } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
@@ -45,9 +45,9 @@ export function PinButton({ repo, member }: { repo: RepoRef; member: boolean }):
   return identity !== null && member ? <PrivatePin repo={repo} /> : null
 }
 
-/** A member's Pin on a private repo, unless Platform keeps every pack (held in place, unseen, while that is read). */
+/** A member's Pin on a private repo, unless Platform keeps every pack and there is no release (held in place, unseen, while that is read). */
 function PrivatePin({ repo }: { repo: RepoRef }): JSX.Element | null {
-  const pinnable = usePinnable(repo)
+  const pinnable = usePrivatePinnable(repo)
   return pinnable === false ? null : <PrivatePinButton repo={repo} hidden={pinnable === null} />
 }
 

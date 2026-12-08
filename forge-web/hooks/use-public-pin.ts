@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useAuth } from '@/contexts/auth-context'
-import { contentKey, repoContractIds, type RepoRef } from '@/lib/repo/contract'
+import { repoContractIds, repoKey, type RepoRef } from '@/lib/repo/contract'
 import { DOC_PACK_MIRROR, deleteMirror, forgetMirrorsBy } from '@/lib/repo/pack-mirrors'
 import { writeContractKind } from '@/lib/layout'
 import { newIntent, type CostPreview } from '@/lib/sdk'
@@ -11,25 +11,38 @@ import { spendAction } from '@/lib/spend-toast'
 import { redactSecrets } from '@/lib/redact'
 import { copyableProfiles, needsPin, pinPacks, readPinStatus, repoPacks, type CopyRow, type CopySummary } from '@/lib/storage/pin-copies'
 import { readBrowseManifests } from '@/lib/repo/packs'
+import { readAboutTotals } from '@/lib/view/repo-facts'
 import { useAsync } from './use-async'
 import { useSdk } from './use-sdk'
 import { useStorageConfig } from './use-storage-config'
 import { useWriteGuard } from './use-write-guard'
 
 /**
- * Whether Pin has anything to keep (null while reading): false when every pack is kept on
- * Platform, which stores it permanently. A private repo is checked only through a member's open
- * session; without one it reads nothing and offers Pin, whose dialog says what it finds.
+ * Whether Pin has anything to keep for a public repo, signed in or not (null while reading): false
+ * when every pack is kept on Platform, which stores it permanently.
  */
 export function usePinnable(repo: RepoRef): boolean | null {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
-  const readable = repo.visibility === 'public' || (repo.session !== undefined && !repo.session.closed)
-  const state = useAsync(async () => needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network }))), [ready, network, repo.visibility === 'public' ? repo.repoId : contentKey(repo)], {
-    enabled: ready && sdk !== null && readable,
+  const state = useAsync(async () => needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network }))), [ready, network, repo.repoId], {
+    enabled: ready && sdk !== null && repo.visibility === 'public',
   })
-  if (!readable) return true
   // A failed read offers Pin: its dialog reads the repo again and says what it finds.
   return state.error !== null ? true : (state.data ?? null)
+}
+
+/**
+ * Whether a member's Pin on a private repo has anything to keep (null while reading), from the
+ * About card's session-cached totals: false when no git pack is stored outside Platform and there
+ * is no release. Without an open session it reads nothing and offers Pin; a failed read offers Pin too.
+ */
+export function usePrivatePinnable(repo: RepoRef): boolean | null {
+  const { sdk, ready, network } = useSdk(repoContractIds(repo))
+  const open = repo.session !== undefined && !repo.session.closed
+  const state = useAsync(() => readAboutTotals(sdk!, repo, network), [ready, network, repoKey(repo)], { enabled: open && ready && sdk !== null })
+  if (!open || state.error !== null) return true
+  const t = state.data
+  if (t === null) return null
+  return t.gitPacks === null || t.releases === null || t.gitPacks.external > 0 || t.releases > 0
 }
 
 /** A public repo's pin: the signer's records against its packs, and the copy and unpin runs. */

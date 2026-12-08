@@ -18,7 +18,7 @@ vi.mock('@/hooks/use-repo-pin', () => ({ useRepoPin: () => ({
 }) }))
 vi.mock('@/hooks/use-route', () => ({ usePathname: () => '/repo/', useSearchParams: () => new URLSearchParams('owner=owner&name=repo') }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: state.check, disabledReason: null }) }))
-vi.mock('@/hooks/use-public-pin', () => ({ usePublicPin: () => state.pub, usePinnable: () => state.pinnable }))
+vi.mock('@/hooks/use-public-pin', () => ({ usePublicPin: () => state.pub, usePinnable: () => state.pinnable, usePrivatePinnable: () => state.pinnable }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: ({ cost }: { cost: { credits: number } }) => <span data-testid="cost">{cost.credits}</span> }))
 import { PinButton } from './pin-button'
