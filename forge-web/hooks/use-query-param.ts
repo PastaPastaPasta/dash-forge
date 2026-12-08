@@ -10,7 +10,9 @@
 import { useSearchParams } from './use-route'
 
 import { SEALED_PARAMS, isExpiredToken, openParam, sealParams } from '@/lib/view/private-nav'
-import { MAX_ITEM_NUMBER } from '@/lib/view/upstream'
+import { parseItemNumber } from '@/lib/view/item-number'
+
+export { parseItemNumber }
 
 /**
  * Read a single query param (or a fallback). A private repo's `path` / `ref` / `oid` travel as
@@ -20,14 +22,6 @@ export function useParam(name: string, fallback = ''): string {
   const params = useSearchParams()
   const raw = params.get(name)
   return raw === null ? fallback : openParam(name, raw)
-}
-
-/** An issue or PR number from the URL, or NaN when it is not one the contracts can hold. */
-export function parseItemNumber(raw: string): number {
-  const trimmed = raw.trim()
-  if (!/^\d+$/.test(trimmed)) return Number.NaN
-  const n = Number(trimmed)
-  return Number.isInteger(n) && n >= 1 && n <= MAX_ITEM_NUMBER ? n : Number.NaN
 }
 
 /**

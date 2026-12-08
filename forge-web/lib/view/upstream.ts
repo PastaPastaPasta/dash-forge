@@ -15,9 +15,9 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import { DOC, num, repoSource, str, type RepoRef } from '../repo'
 import { RoleOracle, trustedUpstreamNumber, type Membership } from '../rules/v2'
 import { queryAllDocuments } from '../sdk'
+import { MAX_ITEM_NUMBER } from './item-number'
 
-/** The largest issue or PR number the contracts accept (`$defs.num`: 1 to u32 max). */
-export const MAX_ITEM_NUMBER = 4_294_967_295
+export { MAX_ITEM_NUMBER }
 
 /** The upstream number to show beside `#number`, or null (none, or not from a trusted writer). */
 export function shownUpstreamNumber(
