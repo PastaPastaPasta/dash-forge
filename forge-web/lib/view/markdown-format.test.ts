@@ -68,6 +68,12 @@ describe('applyFormat', () => {
     expect(applyFormat('- [x] done', 0, 10, 'taskList')).toEqual({ value: 'done', start: 0, end: 4 })
     expect(applyFormat('- one\n- two', 0, 11, 'taskList')).toEqual({ value: '- [ ] one\n- [ ] two', start: 6, end: 19 })
     expect(applyFormat('1. one\n2. two', 0, 13, 'bulletList')).toEqual({ value: '- one\n- two', start: 2, end: 11 })
+
+    // Indented nested list items preserve leading whitespace instead of getting a second marker.
+    expect(applyFormat('  - nested', 0, 10, 'bulletList')).toEqual({ value: '  nested', start: 0, end: 8 })
+    expect(applyFormat('- parent\n  - nested', 0, 19, 'bulletList')).toEqual({ value: 'parent\n  nested', start: 0, end: 15 })
+    expect(applyFormat('  - nested\nplain', 0, 16, 'bulletList')).toEqual({ value: '  - nested\n- plain', start: 0, end: 18 })
+    expect(applyFormat('  - nested', 4, 10, 'taskList')).toEqual({ value: '  - [ ] nested', start: 8, end: 14 })
   })
 
   it('wraps and unwraps fenced code blocks with clean line breaks', () => {
@@ -75,15 +81,23 @@ describe('applyFormat', () => {
     expect(applyFormat('```\nlet x = 1\n```', 4, 13, 'codeBlock')).toEqual({ value: 'let x = 1', start: 0, end: 9 })
     expect(applyFormat('```ts\nlet x = 1\n```', 6, 15, 'codeBlock')).toEqual({ value: 'let x = 1', start: 0, end: 9 })
     expect(applyFormat('```ts\nlet x = 1\n```', 0, 19, 'codeBlock')).toEqual({ value: 'let x = 1', start: 0, end: 9 })
+    expect(applyFormat('````\nx\n````', 5, 6, 'codeBlock')).toEqual({ value: 'x', start: 0, end: 1 })
     expect(applyFormat('x\ny', 0, 2, 'codeBlock')).toEqual({ value: '```\nx\n```\ny', start: 4, end: 5 })
     expect(applyFormat('hi', 2, 2, 'codeBlock')).toEqual({ value: 'hi\n```\n\n```', start: 7, end: 7 })
-    // Two separate fenced blocks selected together are not treated as a single block to unwrap.
-    const two = '```\na\n```\nmid\n```\nb\n```'
+    // Content containing three-backtick fences wraps in a collision-safe 4-backtick fence and round-trips cleanly.
+    const nested = 'a\n```\nb'
+    const wrapped = applyFormat(nested, 0, nested.length, 'codeBlock')
+    expect(wrapped).toEqual({ value: '````\na\n```\nb\n````', start: 5, end: 5 + nested.length })
+    expect(applyFormat(wrapped.value, wrapped.start, wrapped.end, 'codeBlock')).toEqual({ value: nested, start: 0, end: nested.length })
+    // Two separate fenced blocks (whether selected fully or from inside block 1 to inside block 2) are not unwrapped.
+    const two = '```\na\n```\n\n```\nb\n```'
     expect(applyFormat(two, 0, two.length, 'codeBlock')).toEqual({
-      value: `\`\`\`\n${two}\n\`\`\``,
-      start: 4,
-      end: 4 + two.length,
+      value: `\`\`\`\`\n${two}\n\`\`\`\``,
+      start: 5,
+      end: 5 + two.length,
     })
+    const across = applyFormat(two, 4, 16, 'codeBlock')
+    expect(across.value.startsWith('```\n````\na\n```')).toBe(true)
   })
 
   it('maps keys to formats', () => {

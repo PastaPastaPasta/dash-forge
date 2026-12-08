@@ -29,12 +29,14 @@ const INLINE_MARKS: Readonly<Record<'bold' | 'italic' | 'code', string>> = {
 }
 
 interface LineFormatSpec {
-  /** Length of this format's own prefix on `line`, or 0 when absent. */
+  /** Length of this format's own prefix on `line` (after preserved indent), or 0 when absent. */
   readonly own: (line: string) => number
   /** Length of a competing prefix to swap out rather than stack, or 0 when absent. */
   readonly replace?: (line: string) => number
   /** Recompute every non-blank line's prefix when adding (keeps numbered lists sequential). */
   readonly renumber?: boolean
+  /** Keep leading spaces/tabs ahead of list markers so nested items toggle in place. */
+  readonly preserveIndent?: boolean
   /** Prefix to insert for the `itemIndex`-th formatted line (0-based). */
   readonly prefix: (itemIndex: number) => string
 }
@@ -54,17 +56,20 @@ const LINE_FORMATS: Readonly<
   bulletList: {
     own: (line) => /^[-*+]\s(?!\[[ xX]\](?:\s|$))/.exec(line)?.[0].length ?? 0,
     replace: (line) => /^(?:[-*+]\s\[[ xX]\](?:\s|$)|\d+\.\s)/.exec(line)?.[0].length ?? 0,
+    preserveIndent: true,
     prefix: () => '- ',
   },
   numberedList: {
     own: (line) => /^\d+\.\s/.exec(line)?.[0].length ?? 0,
     replace: (line) => /^[-*+]\s(?:\[[ xX]\](?:\s|$))?/.exec(line)?.[0].length ?? 0,
     renumber: true,
+    preserveIndent: true,
     prefix: (i) => `${i + 1}. `,
   },
   taskList: {
     own: (line) => /^[-*+]\s\[[ xX]\](?:\s|$)/.exec(line)?.[0].length ?? 0,
     replace: (line) => /^(?:[-*+]\s|\d+\.\s)/.exec(line)?.[0].length ?? 0,
+    preserveIndent: true,
     prefix: () => '- [ ] ',
   },
 }
@@ -100,7 +105,9 @@ function toggleLineLines(value: string, start: number, end: number, spec: LineFo
   const blockEnd = nextNl === -1 ? value.length : nextNl
   const lines = value.slice(blockStart, blockEnd).split('\n')
   const multiLine = lines.length > 1
-  const ownLens = lines.map(spec.own)
+  const indents = lines.map((line) => (spec.preserveIndent ? /^[ \t]*/.exec(line)![0] : ''))
+  const rests = lines.map((line, i) => line.slice(indents[i]!.length))
+  const ownLens = rests.map(spec.own)
   const isBlank = lines.map((line) => line.trim() === '')
   const activeIndices = lines.map((_, i) => i).filter((i) => !multiLine || !isBlank[i])
   const remove = activeIndices.length > 0 && activeIndices.every((i) => ownLens[i]! > 0)
@@ -114,6 +121,9 @@ function toggleLineLines(value: string, start: number, end: number, spec: LineFo
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
+    const indent = indents[i]!
+    const rest = rests[i]!
+    const at = indent.length
     const lineStart = offset
     const lineEnd = lineStart + line.length
     let oldLen = 0
@@ -126,28 +136,27 @@ function toggleLineLines(value: string, start: number, end: number, spec: LineFo
       } else {
         const candidate = spec.prefix(itemIndex++)
         if (ownLen > 0) {
-          if (spec.renumber && line.slice(0, ownLen) !== candidate) {
+          if (spec.renumber && rest.slice(0, ownLen) !== candidate) {
             oldLen = ownLen
             newPrefix = candidate
           }
         } else {
-          oldLen = spec.replace?.(line) ?? 0
+          oldLen = spec.replace?.(rest) ?? 0
           newPrefix = candidate
         }
       }
     }
 
     const delta = newPrefix.length - oldLen
-    outLines.push(oldLen === 0 && newPrefix === '' ? line : `${newPrefix}${line.slice(oldLen)}`)
+    outLines.push(oldLen === 0 && newPrefix === '' ? line : `${indent}${newPrefix}${rest.slice(oldLen)}`)
 
-    if (start >= lineStart && start <= lineEnd) {
-      const col = start - lineStart
-      newStart = lineStart + shift + newPrefix.length + Math.max(0, col - oldLen)
+    const mapPos = (pos: number): number => {
+      const col = pos - lineStart
+      const nextCol = col < at ? col : at + newPrefix.length + Math.max(0, col - at - oldLen)
+      return lineStart + shift + nextCol
     }
-    if (end >= lineStart && end <= lineEnd) {
-      const col = end - lineStart
-      newEnd = lineStart + shift + newPrefix.length + Math.max(0, col - oldLen)
-    }
+    if (start >= lineStart && start <= lineEnd) newStart = mapPos(start)
+    if (end >= lineStart && end <= lineEnd) newEnd = mapPos(end)
     shift += delta
     offset = lineEnd + 1
   }
@@ -158,11 +167,49 @@ function toggleLineLines(value: string, start: number, end: number, spec: LineFo
   return { value: out, start: newStart, end: Math.max(newStart, newEnd) }
 }
 
-const OPEN_FENCE_BEFORE = /(?:^|\n)(```[^\n`]*\n)$/
-const CLOSE_FENCE_AFTER = /^\n```(?=\n|$)/
-const CLOSE_FENCE_BARE = /^```(?=\n|$)/
-const WRAPPED_SINGLE_FENCE = /^```[^\n`]*\n([\s\S]*?)\n```$/
-const EMPTY_SINGLE_FENCE = /^```[^\n`]*\n```$/
+const OPEN_FENCE_LINE = /^ {0,3}(`{3,})[^\n`]*$/
+const OPEN_FENCE_BEFORE = /(?:^|\n)( {0,3}(`{3,})[^\n`]*\n)$/
+const CLOSE_FENCE_LINE = /^ {0,3}(`{3,})[ \t]*$/
+const CLOSE_FENCE_AFTER = /^\n( {0,3}(`{3,})[ \t]*)(?=\n|$)/
+const CLOSE_FENCE_BARE = /^( {0,3}(`{3,})[ \t]*)(?=\n|$)/
+
+function isClosingFenceLine(line: string, minTicks: number): boolean {
+  const m = CLOSE_FENCE_LINE.exec(line)
+  return m !== null && m[1]!.length >= minTicks
+}
+
+function hasClosingFenceLine(text: string, minTicks: number): boolean {
+  return text.split('\n').some((line) => isClosingFenceLine(line, minTicks))
+}
+
+function closingFenceLen(after: string, minTicks: number, leadingNewline: boolean): number {
+  const m = (leadingNewline ? CLOSE_FENCE_AFTER : CLOSE_FENCE_BARE).exec(after)
+  if (m === null || m[2]!.length < minTicks) return 0
+  return m[0].length
+}
+
+/** Extract the body of a single line-aligned fenced block, or null if `trimmed` is not one. */
+function unwrapWholeBlock(trimmed: string): string | null {
+  const firstNl = trimmed.indexOf('\n')
+  if (firstNl === -1) return null
+  const open = OPEN_FENCE_LINE.exec(trimmed.slice(0, firstNl))
+  if (open === null) return null
+  const openTicks = open[1]!.length
+  const lastNl = trimmed.lastIndexOf('\n')
+  if (!isClosingFenceLine(trimmed.slice(lastNl + 1), openTicks)) return null
+  if (lastNl === firstNl) return ''
+  const inner = trimmed.slice(firstNl + 1, lastNl)
+  return hasClosingFenceLine(inner, openTicks) ? null : inner
+}
+
+/** Pick a backtick fence strictly longer than any backtick run inside `body` (at least 3). */
+function pickFence(body: string): string {
+  let maxTicks = 2
+  for (const m of body.matchAll(/`+/g)) {
+    if (m[0].length > maxTicks) maxTicks = m[0].length
+  }
+  return '`'.repeat(maxTicks + 1)
+}
 
 /** Wrap or unwrap a fenced code block around `[start, end)`. */
 function applyCodeBlock(value: string, start: number, end: number): Edited {
@@ -170,18 +217,25 @@ function applyCodeBlock(value: string, start: number, end: number): Edited {
   const before = value.slice(0, start)
   const after = value.slice(end)
 
-  // Unwrap when fences (with or without a language tag) sit directly around the selection.
+  // Unwrap when matching fences (3+ backticks, with or without a language tag) directly surround the selection.
   const openBefore = OPEN_FENCE_BEFORE.exec(before)
   if (openBefore !== null) {
     const openLen = openBefore[1]!.length
-    if (CLOSE_FENCE_AFTER.test(after)) {
-      const out = `${before.slice(0, -openLen)}${selected}${after.slice(4)}`
-      return { value: out, start: start - openLen, end: end - openLen }
-    }
-    if (selected.endsWith('\n') && CLOSE_FENCE_BARE.test(after)) {
-      const inner = selected.slice(0, -1)
-      const out = `${before.slice(0, -openLen)}${inner}${after.slice(3)}`
-      return { value: out, start: start - openLen, end: start - openLen + inner.length }
+    const openTicks = openBefore[2]!.length
+    if (!hasClosingFenceLine(selected, openTicks)) {
+      const closeAfter = closingFenceLen(after, openTicks, true)
+      if (closeAfter > 0) {
+        const out = `${before.slice(0, -openLen)}${selected}${after.slice(closeAfter)}`
+        return { value: out, start: start - openLen, end: end - openLen }
+      }
+      if (selected.endsWith('\n')) {
+        const closeBare = closingFenceLen(after, openTicks, false)
+        if (closeBare > 0) {
+          const inner = selected.slice(0, -1)
+          const out = `${before.slice(0, -openLen)}${inner}${after.slice(closeBare)}`
+          return { value: out, start: start - openLen, end: start - openLen + inner.length }
+        }
+      }
     }
   }
 
@@ -191,19 +245,19 @@ function applyCodeBlock(value: string, start: number, end: number): Edited {
   const atLineEnd = selectedTrailNl || after.length === 0 || after.startsWith('\n')
   if (atLineStart && atLineEnd) {
     const trimmed = selectedTrailNl ? selected.slice(0, -1) : selected
-    const wrapped = WRAPPED_SINGLE_FENCE.exec(trimmed)
-    const inner = wrapped !== null ? wrapped[1]! : EMPTY_SINGLE_FENCE.test(trimmed) ? '' : null
-    if (inner !== null && !/^```/m.test(inner)) {
+    const inner = unwrapWholeBlock(trimmed)
+    if (inner !== null) {
       const trail = selectedTrailNl ? '\n' : ''
       const out = `${before}${inner}${trail}${after}`
       return { value: out, start, end: start + inner.length }
     }
   }
 
-  // Wrap: keep a trailing newline outside the closing fence so it doesn't leave a blank line inside.
+  // Wrap: keep a trailing newline outside the closing fence and pick a collision-safe fence length.
   const body = selectedTrailNl ? selected.slice(0, -1) : selected
-  const openFence = '```\n'
-  const closeFence = '\n```'
+  const fence = pickFence(body)
+  const openFence = `${fence}\n`
+  const closeFence = `\n${fence}`
   const lead = before.length > 0 && !before.endsWith('\n') ? '\n' : ''
   const trail = selectedTrailNl || (after.length > 0 && !after.startsWith('\n')) ? '\n' : ''
   const inserted = `${lead}${openFence}${body}${closeFence}${trail}`

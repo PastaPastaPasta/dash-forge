@@ -330,7 +330,7 @@ export function MarkdownEditor({
             aria-keyshortcuts={onSubmit ? 'Meta+Enter Control+Enter' : undefined}
             aria-describedby={onSubmit ? cueId : undefined}
             placeholder={placeholder}
-            className="block min-h-[120px] rounded-t-none"
+            className="block min-h-[120px] rounded-t-none coarse:min-h-[120px]"
             autoFocus={autoFocus}
           />
         </div>

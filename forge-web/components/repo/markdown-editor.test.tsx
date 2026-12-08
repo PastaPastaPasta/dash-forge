@@ -143,6 +143,7 @@ describe('MarkdownEditor', () => {
     expect(toolbar).not.toBeNull()
     expect(writePanel.contains(toolbar)).toBe(true)
     expect(toolbar.className).toContain('overflow-x-auto')
+    expect(field().className).toContain('coarse:min-h-[120px]')
     expect(toolbar.getAttribute('role')).toBe('toolbar')
     expect(toolbar.getAttribute('aria-controls')).toBe('f')
 
