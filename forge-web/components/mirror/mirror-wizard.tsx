@@ -21,7 +21,7 @@ import { useStorageConfig } from '@/hooks/use-storage-config'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { previewRepoCreate, repoCreationFirsts, resolveAnyRepoWith } from '@/lib/repo'
-import { exportPrivateRepoKey, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
+import { exportPrivateRepoKey, privateRefsFingerprint, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
 import { errorMessage } from '@/lib/utils'
 import { KEY_REGISTER_CREDITS, PUSH_COST_DASH, previewCredits, sumPreviews } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
@@ -264,7 +264,13 @@ export function MirrorWizard(): JSX.Element {
     void (async () => {
       try {
         const resolved = await resolveAnyRepoWith(sdk, forge, { owner: identity, name: exportFor.name, repoId: exportFor.repoId })
-        if (!live || !resolved) return
+        if (!live) return
+        if (!resolved) {
+          if (identityRef.current === identity) {
+            setRepoKeyState({ identity, repoId: exportFor.repoId, result: { status: 'error', reason: 'Could not load this repository from Platform. Export the key with dg below.' } })
+          }
+          return
+        }
         const result = await exportPrivateRepoKey(sdk, signer, resolved.repo, ACTIVE_NETWORK.network)
         if (live && identityRef.current === identity) setRepoKeyState({ identity, repoId: exportFor.repoId, result })
       } catch (e) {
@@ -284,13 +290,17 @@ export function MirrorWizard(): JSX.Element {
     let live = true
     void (async () => {
       const result = await readMirrorRefs(sdk, forge, ACTIVE_NETWORK.network, identity, baselineFor)
-      const fp = result?.refs ? refsFingerprint(result.refs) : null
+      const fp = result?.refs
+        ? result.visibility === 'private'
+          ? await privateRefsFingerprint(result.refs)
+          : refsFingerprint(result.refs)
+        : null
       if (live && fp !== null && progressRef.current.repo?.repoId === baselineFor.repoId) update({ refsBefore: fp }, true)
     })().catch(() => undefined)
     return () => {
       live = false
     }
-  }, [baselineFor, sdk, forge, identity, update])
+  }, [baselineFor, sdk, forge, identity, unlockScope, update])
 
   if (!isForgeDeployed() || forge === null) return <NotDeployedState />
 

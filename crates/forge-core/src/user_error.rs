@@ -2398,7 +2398,7 @@ fn redact_tokens(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut token = String::new();
     for c in s.chars() {
-        if c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | '(' | ')') {
+        if c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | '(' | ')' | '&' | ';') {
             out.push_str(&redact_token(&token));
             token.clear();
             out.push(c);
@@ -2411,13 +2411,6 @@ fn redact_tokens(s: &str) -> String {
 }
 
 fn redact_token(t: &str) -> String {
-    // `…=value`: judge the value on its own (`KEY=<wif>`).
-    if let Some(eq) = t.rfind('=') {
-        let (head, value) = t.split_at(eq + 1);
-        if !value.is_empty() && !head.ends_with("dfk1:=") && !head.ends_with("dfrk1:=") {
-            return format!("{head}{}", redact_token(value));
-        }
-    }
     if let Some(pos) = t.find("dfrk1:") {
         let (lead, rest) = t.split_at(pos);
         if lead
@@ -2471,6 +2464,13 @@ fn redact_token(t: &str) -> String {
                 );
             }
             return format!("{lead}dfk1:{REDACTED}");
+        }
+    }
+    // `…=value`: judge the value on its own (`KEY=<wif>`).
+    if let Some(eq) = t.rfind('=') {
+        let (head, value) = t.split_at(eq + 1);
+        if !value.is_empty() && !head.ends_with("dfk1:=") && !head.ends_with("dfrk1:=") {
+            return format!("{head}{}", redact_token(value));
         }
     }
     let core = t.trim_end_matches(['.', ':', ';']);
@@ -4481,6 +4481,9 @@ mod tests {
             format!("dfk1:<testnet>:8hJm:3:{wif}"),
             format!("dfk1:…:{wif}"),
             format!("dfrk1:<repoId>:0:{dfrk_hex}"),
+            format!("?key=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex}&foo=1"),
+            format!("DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex};FOO=bar"),
+            format!("dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex}=x"),
         ] {
             let out = redact(&leak);
             assert!(

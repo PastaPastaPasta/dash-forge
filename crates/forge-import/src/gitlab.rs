@@ -234,10 +234,18 @@ pub struct GlNamespace {
 
 impl GlProject {
     /// Whether the project is private or internal (anything other than `public`).
+    /// When `authenticated` is true and `visibility` is absent, fails closed as private so an
+    /// unexpected authenticated payload never lands in a public destination.
+    pub fn is_private_for(&self, authenticated: bool) -> bool {
+        match self.visibility.as_deref() {
+            Some(v) => !v.eq_ignore_ascii_case("public"),
+            None => authenticated,
+        }
+    }
+
+    /// Whether the project explicitly reports non-public visibility.
     pub fn is_private(&self) -> bool {
-        self.visibility
-            .as_deref()
-            .is_some_and(|v| !v.eq_ignore_ascii_case("public"))
+        self.is_private_for(false)
     }
 
     /// The licence GitLab reports, as a run shows it.
@@ -635,6 +643,10 @@ pub trait GlApi {
     fn get(&self, url: &str) -> Result<GlResponse>;
     /// `git ls-remote <url> <pattern>` output (`<oid>\t<ref>` lines).
     fn ls_remote(&self, url: &str, pattern: &str) -> Result<String>;
+    /// Whether requests carry a `GITLAB_TOKEN`.
+    fn is_authenticated(&self) -> bool {
+        false
+    }
 }
 
 /// The API over `curl` (already a dependency of every git install that speaks https). The
@@ -741,6 +753,10 @@ impl GlApi for Curl {
             );
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn is_authenticated(&self) -> bool {
+        self.token.is_some()
     }
 }
 
@@ -883,6 +899,11 @@ impl GitlabClient {
     /// The project.
     pub fn repo(&self) -> &GitlabRepoRef {
         &self.repo
+    }
+
+    /// Whether requests carry a `GITLAB_TOKEN`.
+    pub fn is_authenticated(&self) -> bool {
+        self.api.is_authenticated()
     }
 
     fn url(&self, rest: &str) -> String {

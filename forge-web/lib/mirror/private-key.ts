@@ -16,6 +16,7 @@ import { ownRawEpochKey } from '@/lib/repo/private-members'
 import { loadPrivateSessionCached, loadPrivateSessionUncached, sessionUnwrapper } from '@/lib/repo/private-session'
 import type { WriteAuth } from '@/lib/sdk'
 import { dfrk1 } from './wizard'
+import { refsFingerprint } from './progress'
 
 export type ExportedRepoKey =
   | { readonly status: 'ok'; readonly value: string; readonly epoch: number }
@@ -62,6 +63,20 @@ export interface MirrorRefsResult {
   readonly refs: readonly ResolvedRef[] | null
   readonly visibility: 'public' | 'private'
   readonly locked: boolean
+  readonly keyState?: 'open' | 'locked' | 'none'
+}
+
+/**
+ * Hash a private repository's resolved refs before storing `refsBefore` in IndexedDB so
+ * plaintext private branch and tag names are never persisted outside the vault.
+ */
+export async function privateRefsFingerprint(refs: readonly ResolvedRef[]): Promise<string> {
+  const raw = refsFingerprint(refs)
+  if (raw === '') return ''
+  const bytes = new TextEncoder().encode(raw)
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  const hex = Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `sha256:${hex}`
 }
 
 /**
@@ -83,13 +98,13 @@ export async function readMirrorRefs(
   }
   const state = await encryptionKeyState(network, identity)
   if (state !== 'open') {
-    return { refs: null, visibility: 'private', locked: state === 'locked' }
+    return { refs: null, visibility: 'private', locked: state === 'locked', keyState: state }
   }
   const ops = await encryptionOps(sdk, network, identity, contractOf(forge, DOC.repoKey))
   if (ops === null) {
-    return { refs: null, visibility: 'private', locked: true }
+    return { refs: null, visibility: 'private', locked: true, keyState: 'locked' }
   }
   const session = await loadPrivateSessionCached(sdk, resolved.repo, network, identity, sessionUnwrapper(ops))
   const refs = await readRefs(sdk, { ...resolved.repo, session }, undefined, Promise.resolve(session.configHistory))
-  return { refs, visibility: 'private', locked: false }
+  return { refs, visibility: 'private', locked: false, keyState: 'open' }
 }

@@ -129,7 +129,7 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
   if (!res.ok) throw new GithubCheckError('unexpected', `GitHub answered ${res.status} for ${repo.owner}/${repo.name}. Try again in a moment.`)
   const body = (await res.json()) as Record<string, unknown>
   if (body['private'] === true || (typeof body['visibility'] === 'string' && body['visibility'] !== 'public')) {
-    throw new GithubCheckError('private', `github.com/${repo.owner}/${repo.name} is not public. The wizard mirrors public repositories only.`)
+    throw new GithubCheckError('private', `github.com/${repo.owner}/${repo.name} is not public. Switch to Private above to mirror it into a private Forge repository.`)
   }
   const fullName = typeof body['full_name'] === 'string' ? body['full_name'] : `${repo.owner}/${repo.name}`
   // A renamed or transferred repository redirects: GitHub's full name is the current one.

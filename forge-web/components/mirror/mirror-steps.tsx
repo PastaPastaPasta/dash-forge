@@ -35,7 +35,7 @@ import { parseDashAmount } from '@/lib/auth'
 import { encryptionKeyState, encryptionOps } from '@/lib/auth/encryption-key'
 import { contractOf, createRepo, DOC, normalizeRepoName, previewRepoCreate, branchesOf, tagsOf, resolveAnyRepoWith, type CreateRepoStep, type PrivateCreate, type RepoCreationFirsts } from '@/lib/repo'
 import { createEpochZero } from '@/lib/repo/private-members'
-import { readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
+import { privateRefsFingerprint, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
 import { CREDITS_PER_DASH, KEY_REGISTER_CREDITS, PUSH_COST_DASH, previewCredits } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { corsFix, PLATFORM_PROFILE, type StorageProfile } from '@/lib/storage'
@@ -848,6 +848,7 @@ export function WorkflowStep({
                 {v !== null ? <SecretValue label={`the ${s.name} value`} value={v} /> : null}
                 {s.name === 'DASH_FORGE_REPO_KEY' ? (
                   <>
+                    {repoKeyResult === null ? <Hint>Loading this repository&apos;s encryption key…</Hint> : null}
                     {repoKeyResult?.status === 'locked' ? (
                       <UnlockMore title="Unlock this tab to reveal this repository's encryption key" testId="mirror-repokey-unlock" />
                     ) : null}
@@ -857,7 +858,12 @@ export function WorkflowStep({
                         <CopyRow text={exportRepoKeyCmd} label="Copy the dg repo keys export command" />
                       </div>
                     ) : null}
-                    {repoKeyResult?.status === 'error' ? <Hint tone="danger">{repoKeyResult.reason}</Hint> : null}
+                    {repoKeyResult?.status === 'error' ? (
+                      <div className="space-y-1">
+                        <Hint tone="danger">{repoKeyResult.reason}</Hint>
+                        <CopyRow text={exportRepoKeyCmd} label="Copy the dg repo keys export command" />
+                      </div>
+                    ) : null}
                     <Hint>Scoped to this repository only — never exposes your other private repositories. If you rotate this repository&apos;s key later, update this secret.</Hint>
                   </>
                 ) : null}
@@ -980,9 +986,11 @@ export function WaitStep({
   // The repository already had refs, and none has changed yet.
   const [unchanged, setUnchanged] = useState(0)
   const [needsUnlock, setNeedsUnlock] = useState(false)
+  const [noKeyInBrowser, setNoKeyInBrowser] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mirroredAt = progress.mirroredAt
   const before = progress.refsBefore
+  const isPrivateDest = progress.repo?.visibility === 'private' || github.private === true
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
@@ -1001,17 +1009,20 @@ export function WaitStep({
         setError(null)
         if (result.refs === null) {
           setNeedsUnlock(result.locked)
+          setNoKeyInBrowser(!result.locked && result.keyState === 'none')
           return
         }
         setNeedsUnlock(false)
+        setNoKeyInBrowser(false)
         const all = result.refs
-        const now = refsFingerprint(all)
+        const fp = result.visibility === 'private' ? await privateRefsFingerprint(all) : refsFingerprint(all)
+        if (stop) return
         if (before === null) {
           // Take what is there now as the starting point, and wait for a change from it.
-          onBaseline(now)
+          onBaseline(fp)
           return
         }
-        if (now !== '' && now !== before) {
+        if (fp !== '' && fp !== before) {
           setRefs({ branches: branchesOf(all).length, tags: tagsOf(all).length })
           if (mirroredAt === null) onMirrored(Date.now())
           return
@@ -1056,12 +1067,23 @@ export function WaitStep({
   }
   return (
     <div className="space-y-3" data-testid="mirror-waiting">
-      <p className="flex items-center gap-2 text-dense">
-        <Loader2 className="h-4 w-4 animate-spin text-forge-600" aria-hidden /> Waiting for the first mirror run to push to <span className="font-mono">{repo.name}</span>…
-      </p>
-      <Hint>
-        Checking Platform every {POLL_MS / 1000} s{progress.startedAt > 0 ? `, ${minutes(now - progress.startedAt)} since you opened this page` : ''}. The first run compiles Dash Forge&apos;s tools before it mirrors.
-      </Hint>
+      {noKeyInBrowser ? (
+        <>
+          <p className="text-dense">
+            This browser does not hold your encryption key, so it cannot watch <span className="font-mono">{repo.name}</span>&apos;s private branches here.
+          </p>
+          <Hint>Watch the first run on GitHub Actions, then clone or check the repository with dg once it finishes.</Hint>
+        </>
+      ) : (
+        <>
+          <p className="flex items-center gap-2 text-dense">
+            <Loader2 className="h-4 w-4 animate-spin text-forge-600" aria-hidden /> Waiting for the first mirror run to push to <span className="font-mono">{repo.name}</span>…
+          </p>
+          <Hint>
+            Checking Platform every {POLL_MS / 1000} s{progress.startedAt > 0 ? `, ${minutes(now - progress.startedAt)} since you opened this page` : ''}. The first run compiles Dash Forge&apos;s tools before it mirrors.
+          </Hint>
+        </>
+      )}
       {sdk === null ? <Hint>Connecting to Dash Platform…</Hint> : null}
       {needsUnlock ? <UnlockMore title="Unlock this tab to watch this private repository's branches" testId="mirror-wait-unlock" /> : null}
       {unchanged > 0 ? (
@@ -1074,6 +1096,11 @@ export function WaitStep({
         <LinkButton href={workflowRunsUrl(github)} testId="mirror-runs-link">
           <ExternalLink className="h-4 w-4" aria-hidden /> Watch the run on GitHub
         </LinkButton>
+        {noKeyInBrowser ? (
+          <Link href={href} className={linkButtonClass(false)}>
+            Open {repo.name}
+          </Link>
+        ) : null}
       </div>
       <details className="text-dense">
         <summary className="cursor-pointer text-anvil-600 dark:text-anvil-300">
@@ -1083,6 +1110,11 @@ export function WaitStep({
           <li>
             <span className="font-mono">DASH_FORGE_KEY is empty</span>: the secret is missing or misnamed. Add it, then re-run the job.
           </li>
+          {isPrivateDest ? (
+            <li>
+              <span className="font-mono">E306</span> or <span className="font-mono">E310</span>: add or update the <span className="font-mono">DASH_FORGE_REPO_KEY</span> secret from step 7 (or run <span className="font-mono">dg repo keys export</span>), then re-run the job.
+            </li>
+          ) : null}
           <li>
             <span className="font-mono">cap_exceeded</span>: the first run needs more than the cost cap. Raise <span className="font-mono">cost-cap</span> in the workflow and run it again from the Actions tab.
           </li>
@@ -1163,12 +1195,14 @@ export function ActionStep({ onDone }: { onDone: (later: boolean) => void }): JS
 }
 
 /** Shared by the public CLI path and the ready card's existing, owner-qualified repo. */
-export function CliStep({ github, settings, onSettings, ownerId }: {
+export function CliStep({ github, settings, onSettings, ownerId, privateDest }: {
   github: GithubRepo
   settings: MirrorCliSettings
   onSettings: (settings: MirrorCliSettings) => void
   ownerId?: string
+  privateDest?: boolean
 }): JSX.Element {
+  const isPrivateDest = privateDest === true || github.private === true
   let nameError: string | null = null
   try {
     normalizeRepoName(settings.name)
@@ -1192,7 +1226,7 @@ export function CliStep({ github, settings, onSettings, ownerId }: {
           <span>
             Issues and pull requests too
             <span className="block text-[12px] text-fg-muted">
-              {github.private === true
+              {isPrivateDest
                 ? 'Takes longer and costs more on a busy repo. Encrypted to this private repository’s members.'
                 : 'Takes longer and costs more on a busy repo. Every issue, comment and review becomes a permanent public copy.'}
             </span>
@@ -1230,7 +1264,7 @@ export function CliStep({ github, settings, onSettings, ownerId }: {
             <Heading className="text-dense font-medium">c. Bring it up to date</Heading>
             <p className="text-dense">Run the same command again. It copies only what changed, and costs nothing when nothing changed. To run it on a schedule, see <Link href={DOCS.mirrorKeepInSync} className="underline">Keep it in sync</Link>.</p>
           </section>
-          {github.private === true ? (
+          {isPrivateDest ? (
             <p className="text-dense">dg prints the private repo&apos;s address when it&apos;s done.</p>
           ) : (
             <p className="text-dense">dg prints the repo&apos;s address when it&apos;s done. Copies with the GitHub name also appear at <Link href={alias} className="break-all text-forge-700 underline dark:text-forge-400">{alias}</Link>.</p>
@@ -1244,7 +1278,7 @@ export function CliStep({ github, settings, onSettings, ownerId }: {
 export function ReadyCard({ identity, github, repo, onSetup }: {
   identity: string
   github: GithubRepo
-  repo: { name: string }
+  repo: { name: string; visibility?: 'public' | 'private' }
   onSetup: () => void
 }): JSX.Element {
   const [settings, setSettings] = useState<MirrorCliSettings>({ name: repo.name, collab: false, cap: '0.2' })
@@ -1256,7 +1290,7 @@ export function ReadyCard({ identity, github, repo, onSetup }: {
         <Button variant="outline" onClick={onSetup}>Set up the Action</Button>
       </div>
       <h3 className="text-dense font-medium">Fill it now from the command line</h3>
-      <CliStep github={github} settings={settings} onSettings={setSettings} ownerId={identity} />
+      <CliStep github={github} settings={settings} onSettings={setSettings} ownerId={identity} privateDest={repo.visibility === 'private'} />
     </li>
   )
 }

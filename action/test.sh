@@ -263,6 +263,12 @@ if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY="raw
 fi
 expect log 'DASH_FORGE_REPO_KEY must start with dfrk1:'
 [ ! -e "$tmp/args" ] || fail "forge-import ran with non-dfrk1 DASH_FORGE_REPO_KEY"
+if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY="dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:$rk_hex:"; then
+    fail "trailing-colon dfrk1 was accepted"
+fi
+if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY=$'dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:'"$rk_hex"$'\nextra'; then
+    fail "multiline dfrk1 was accepted"
+fi
 
 case="mirror json refused without the opt-in"
 if mirror DASH_FORGE_KEY='{"identityId":"Id1","identityKeys":[{"privateKeyWif":"cJSONsecret"}]}'; then

@@ -413,6 +413,11 @@ impl EpochResolution {
             walk_chain(repo_id, epoch, &first, &commits_to, &mut keys, &mut all);
         }
         self.burned = burned_epochs(repo_id, &first, &keys);
+        if let Some(repair) = self.repair.as_mut() {
+            if self.current_epoch.is_some_and(|e| self.burned.contains(&e)) {
+                repair.rotate = true;
+            }
+        }
         let leaked = self
             .repair
             .as_ref()

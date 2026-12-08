@@ -64,12 +64,10 @@ repo_key=${repo_key%"${repo_key##*[![:space:]]}"}
 if [ -n "$repo_key" ]; then
     case "$repo_key" in
         dfrk1:*)
-            IFS=: read -r _ rk_repo rk_epoch rk_hex rk_extra <<<"$repo_key"
-            if [ -n "${rk_extra:-}" ] || [ -z "${rk_repo:-}" ] || [ -z "${rk_epoch:-}" ] ||
-                ! [[ "${rk_epoch:-}" =~ ^[0-9]+$ ]] ||
-                ! [[ "${rk_hex:-}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            if ! [[ "$repo_key" =~ ^dfrk1:[1-9A-HJ-NP-Za-km-z]{40,44}:[0-9]+:([0-9a-fA-F]{64})$ ]]; then
                 die "DASH_FORGE_REPO_KEY is malformed (expected dfrk1:<repoId>:<epoch>:<64-hex>). Export one with 'dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1'."
             fi
+            rk_hex=${BASH_REMATCH[1]}
             echo "::add-mask::$rk_hex"
             export DASH_FORGE_REPO_KEY="$repo_key"
             ;;
@@ -78,7 +76,7 @@ if [ -n "$repo_key" ]; then
             ;;
     esac
 fi
-unset repo_key rk_repo rk_epoch rk_hex rk_extra
+unset repo_key rk_hex
 
 # --- Git configuration for this step only -------------------------------------------
 # GIT_CONFIG_COUNT/KEY_n/VALUE_n is git's "command" scope: it reaches git-remote-dash

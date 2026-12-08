@@ -69,7 +69,7 @@ impl Source for GitlabSource {
 
     fn meta(&self) -> Result<SourceMeta> {
         let p = self.gl.project()?;
-        let private = p.is_private();
+        let private = p.is_private_for(self.gl.is_authenticated());
         Ok(SourceMeta {
             license: p.licence(),
             owner: p

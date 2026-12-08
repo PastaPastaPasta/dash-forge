@@ -78,8 +78,9 @@ pub struct RepoMeta {
     #[serde(default)]
     pub owner: Option<GhOwner>,
     /// Whether the repository is private (`GET /repos/{owner}/{repo}` `private`).
+    /// Absent fails closed (`is_private()` treats an unknown visibility as private).
     #[serde(default)]
-    pub private: bool,
+    pub private: Option<bool>,
     /// Repository visibility (`public`, `private`, `internal`), when returned.
     #[serde(default)]
     pub visibility: Option<String>,
@@ -105,9 +106,11 @@ pub struct GhOwner {
 }
 
 impl RepoMeta {
-    /// Whether the repository is private (or internal — anything not public).
+    /// Whether the repository is private (or internal — anything not explicitly public).
+    /// Fails closed when `private` is absent so an unexpected payload never lands in a public
+    /// destination.
     pub fn is_private(&self) -> bool {
-        self.private
+        self.private != Some(false)
             || self
                 .visibility
                 .as_deref()

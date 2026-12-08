@@ -272,10 +272,12 @@ pub fn no_encryption_key(member: &str, action: &str) -> Error {
 /// web app create key 4) and the source is the limited signing key `dg auth login` and
 /// `dg auth new` store (QW-040: it said the identity had none, and offered file-only routes).
 pub fn no_encryption_key_held(action: &str) -> Error {
-    no_encryption_key_held_because(
+    let mut err = no_encryption_key_held_user(
         action,
         "private repositories encrypt their content to each member's identity ENCRYPTION key",
-    )
+    );
+    err = err.fix("for CI on one private repo: `dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1` and pass it as DASH_FORGE_REPO_KEY");
+    err.into()
 }
 
 /// [`no_encryption_key_held`] for members-only content of a public repository (DESIGN D25: no
@@ -290,6 +292,10 @@ pub fn no_members_encryption_key_held(action: &str) -> Error {
 /// [`no_encryption_key_held`] for an operation that needs the key for `why` (a webhook's secret
 /// is encrypted from it, QW-071); the rest of the message and the fixes are the same.
 pub fn no_encryption_key_held_because(action: &str, why: &str) -> Error {
+    no_encryption_key_held_user(action, why).into()
+}
+
+fn no_encryption_key_held_user(action: &str, why: &str) -> UserError {
     UserError::new(
         codes::NO_ENCRYPTION_KEY,
         format!("{action}: the key stored on this computer holds no encryption key"),
@@ -301,7 +307,6 @@ pub fn no_encryption_key_held_because(action: &str, why: &str) -> Error {
     ))
     .fix("for one command: DASH_FORGE_KEY=<identity file>")
     .fix(format!("if it has none: `{FIX_ADD_ENCRYPTION_KEY}` (from the recovery phrase)"))
-    .into()
 }
 
 /// A member's highest-id enabled `ENCRYPTION` key (`ECDSA_SECP256K1`, unbound or bound to
