@@ -308,13 +308,17 @@ impl Indexer {
             .into_iter()
             .map(|f| f.repo_id)
             .collect();
+        let participating = self.store.participating_repos(&s.identity)?;
         let found = self.chain.addressed(&s.identity, since).await?;
         let mut cursor = since;
         for a in found {
             cursor = cursor.max(a.created_at);
-            // Only notify for repositories the subscriber follows/watches or belongs to, so a
-            // stranger on an unfollowed repo cannot phish them or drain quotas.
-            if !followed.contains(&a.repo_id) {
+            // `event` docs (`!via_author`) are contract-gated to repo maintainers and writers, so
+            // they still reach outside contributors, org members, and users past `max_repos_per_user`.
+            // Only `authorEvent` (`via_author`) lets a non-member PR author request a review, so
+            // require the subscriber to follow or participate in that repo to stop stranger phishing.
+            if a.via_author && !followed.contains(&a.repo_id) && !participating.contains(&a.repo_id)
+            {
                 continue;
             }
             // forge-web's inbox rules: an assignment is a member's `event`; a review request

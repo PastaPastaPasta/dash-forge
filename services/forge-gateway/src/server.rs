@@ -1420,11 +1420,11 @@ async fn feed_route(
     } else {
         None
     };
-    let web = format!("{}/{owner}/{name}", state.cfg.web_base());
+    let (owner_key, _) = canonical_owner(&info, &owner);
+    let web = format!("{}/{owner_key}/{name}", state.cfg.web_base());
     let net = state.mirrors.upstream().network();
     let feed_id = format!("urn:dash-forge:{net}:{}:{kind}", info.repo_id);
-    let self_url = format!("{}/feed/{owner}/{name}/{file}", state.cfg.public_base());
-    let (owner_key, _) = canonical_owner(&info, &owner);
+    let self_url = format!("{}/feed/{owner_key}/{name}/{file}", state.cfg.public_base());
     let key = format!("feed:{}:{kind}:{owner_key}", info.repo_id);
     let s = Arc::clone(&state);
     let kind = kind.to_string();
@@ -1436,7 +1436,7 @@ async fn feed_route(
             let entries = feed_entries(&s, &info, &kind, slot, &web, &net).await?;
             let xml = Feed {
                 id: feed_id,
-                title: format!("{owner}/{name} {kind}"),
+                title: format!("{owner_key}/{name} {kind}"),
                 self_url,
                 link: web,
                 entries,
@@ -1556,18 +1556,17 @@ fn pin_ok(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() && !b"0OIl".contains(&b))
 }
 
-/// Canonical cache-key owner and card display owner for a resolved repository.
+/// Canonical cache-key owner and display owner for a resolved repository.
 /// Identity ids stay exact (case-sensitive base58); DPNS names are lowercased with `.dash`
-/// stripped for display and homograph-folded in the cache key so `Alice`/`aLice`/`alice.dash`
-/// share one cache entry and cannot bust the render cache.
+/// stripped so `Alice`/`aLice`/`alice.dash` share one cache entry and deterministic card/feed
+/// spelling without letting a lookalike spelling (`a1ice`) poison another spelling's cached render.
 fn canonical_owner(info: &RepoInfo, owner: &str) -> (String, String) {
     if owner == info.owner_id || forge_core::resolve::looks_like_identity_id(owner) {
         (info.owner_id.clone(), og::short_owner(&info.owner_id))
     } else {
         let lower = owner.to_ascii_lowercase();
         let label = lower.strip_suffix(".dash").unwrap_or(&lower);
-        let key = forge_core::platform::identity::dpns_normalize(label);
-        (key, og::short_owner(label))
+        (label.to_string(), og::short_owner(label))
     }
 }
 
@@ -1808,6 +1807,10 @@ async fn repo_png_of(state: &Arc<AppState>, ip: IpAddr, info: RepoInfo, owner: &
         Lookup::Miss => None,
     };
     if let Err(wait) = state.png_rate.check(ip) {
+        if let Some((r, age)) = expired {
+            Metrics::inc(&state.metrics.stale_renders);
+            return mark_stale(respond(r, 60), age);
+        }
         Metrics::inc(&state.metrics.rate_limited);
         return too_many(
             wait,
@@ -1885,6 +1888,10 @@ async fn item_png(
         Lookup::Miss => None,
     };
     if let Err(wait) = state.png_rate.check(ip) {
+        if let Some((r, age)) = expired {
+            Metrics::inc(&state.metrics.stale_renders);
+            return mark_stale(respond(r, 60), age);
+        }
         Metrics::inc(&state.metrics.rate_limited);
         return too_many(
             wait,
@@ -2192,8 +2199,8 @@ mod tests {
             assert_eq!(k, k0, "{variant} must share one cache key");
             assert_eq!(l, l0, "{variant} must share canonical display label");
         }
-        // Homograph spelling shares the same cache key.
-        assert_eq!(canonical_owner(&info, "a1ice").0, k0);
+        // Lookalike spelling must NOT collide with alice's cache key so it cannot poison alice's card/feed.
+        assert_ne!(canonical_owner(&info, "a1ice").0, k0);
         // Identity IDs remain case-sensitive exact.
         let (kid, lid) = canonical_owner(&info, id);
         assert_eq!(kid, id);

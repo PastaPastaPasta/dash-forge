@@ -296,11 +296,15 @@ impl Router {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .mentioned(body);
-            // Scope @mentions to subscribers who follow/watch or belong to this repository so
-            // strangers on unfollowed repos cannot phish subscribers or drain instance quotas.
+            // Scope @mentions so strangers cannot phish uninvolved subscribers or drain quotas,
+            // while still reaching followers, participants in the repo, and anyone mentioned by
+            // a repository member.
+            let repo_participants = self.store.repo_participants(repo_id)?;
+            let author_is_member = followers.get(&notice.actor) == Some(&FollowReason::Member);
             for who in mentioned {
-                if let Some(&follow) = followers.get(&who) {
-                    add(who, Reason::Mentioned, Some(follow));
+                let follow = followers.get(&who).copied();
+                if follow.is_some() || repo_participants.contains(&who) || author_is_member {
+                    add(who, Reason::Mentioned, follow);
                 }
             }
         }

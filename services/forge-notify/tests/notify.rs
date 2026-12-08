@@ -63,6 +63,8 @@ struct StubChain {
     latest: Mutex<u64>,
     /// Who wrote in each private-activity window.
     writers: Mutex<BTreeSet<String>>,
+    /// Optional extra addressed events injected by specific tests.
+    extra_addressed: Mutex<Vec<Addressed>>,
 }
 
 impl Chain for StubChain {
@@ -106,35 +108,26 @@ impl Chain for StubChain {
             created_at: 2_000_000_000_000,
             via_author,
         };
-        Box::pin(async move {
-            Ok(vec![
-                ev("EvReview1", KIND_REVIEW_REQUEST, TARGET, true),
-                // Dropped: a review request on an issue asks nothing; a thread of another
-                // repository; an assignment that is not a member's `event`; or an event on a
-                // stranger's unfollowed repository.
-                ev("EvReview2", KIND_REVIEW_REQUEST, ISSUE, true),
-                ev("EvReview3", KIND_REVIEW_REQUEST, FOREIGN, false),
-                ev("EvAssign1", KIND_ASSIGN, TARGET, true),
-                Addressed {
-                    doc_id: "EvStrangerReview".into(),
-                    kind: KIND_REVIEW_REQUEST,
-                    repo_id: STRANGER_REPO.into(),
-                    target_id: STRANGER_PR.into(),
-                    author: BOB.into(),
-                    created_at: 2_000_000_000_001,
-                    via_author: true,
-                },
-                Addressed {
-                    doc_id: "EvStrangerAssign".into(),
-                    kind: KIND_ASSIGN,
-                    repo_id: STRANGER_REPO.into(),
-                    target_id: STRANGER_PR.into(),
-                    author: BOB.into(),
-                    created_at: 2_000_000_000_002,
-                    via_author: false,
-                },
-            ])
-        })
+        let mut items = vec![
+            ev("EvReview1", KIND_REVIEW_REQUEST, TARGET, true),
+            // Dropped: a review request on an issue asks nothing; a thread of another
+            // repository; an assignment that is not a member's `event`; or a non-member
+            // `authorEvent` on a stranger's unfollowed repository.
+            ev("EvReview2", KIND_REVIEW_REQUEST, ISSUE, true),
+            ev("EvReview3", KIND_REVIEW_REQUEST, FOREIGN, false),
+            ev("EvAssign1", KIND_ASSIGN, TARGET, true),
+            Addressed {
+                doc_id: "EvStrangerReview".into(),
+                kind: KIND_REVIEW_REQUEST,
+                repo_id: STRANGER_REPO.into(),
+                target_id: STRANGER_PR.into(),
+                author: BOB.into(),
+                created_at: 2_000_000_000_001,
+                via_author: true,
+            },
+        ];
+        items.extend(self.extra_addressed.lock().unwrap().iter().cloned());
+        Box::pin(async move { Ok(items) })
     }
     fn target(&self, id: &str) -> Read<'_, Option<TargetInfo>> {
         let t = TargetInfo {
@@ -245,6 +238,7 @@ fn world_with(pusher: Arc<dyn Pusher>, capture: Arc<CapturePusher>, daily_budget
     let chain = Arc::new(StubChain {
         latest: Mutex::new(1_000),
         writers: Mutex::new(BTreeSet::from([BOB.to_string()])),
+        extra_addressed: Mutex::new(Vec::new()),
     });
     let indexer = Indexer::new(
         store.clone(),
@@ -708,17 +702,62 @@ async fn stranger_unfollowed_repo_cannot_spam_via_mentions_or_addressed() {
         "unfollowed stranger repo @mention must not push subscriber"
     );
 
-    // Addressed poller: StubChain returns both followed REPO's EvReview1 and unfollowed
-    // STRANGER_REPO's EvStrangerReview / EvStrangerAssign. Only REPO's event is delivered.
+    // Addressed poller: StubChain returns followed REPO's EvReview1, unfollowed STRANGER_REPO's
+    // via_author EvStrangerReview (dropped when unfollowed/non-participating), and member-written
+    // EvMemberAssignUnfollowed (delivered so outside contributors/org members are not dropped).
+    w.chain.extra_addressed.lock().unwrap().push(Addressed {
+        doc_id: "EvMemberAssignUnfollowed".into(),
+        kind: KIND_ASSIGN,
+        repo_id: STRANGER_REPO.into(),
+        target_id: STRANGER_PR.into(),
+        author: BOB.into(),
+        created_at: 2_000_000_000_002,
+        via_author: false,
+    });
     w.indexer.poll_addressed().await.unwrap();
     let before_addr = mails(&w).len();
     w.indexer.poll_addressed().await.unwrap();
     let got = mails(&w);
-    assert_eq!(got.len(), before_addr + 1);
-    assert!(got.last().unwrap().subject.contains("Fix the parser"));
+    let new_mails = &got[before_addr..];
+    assert_eq!(new_mails.len(), 2);
+    assert!(new_mails
+        .iter()
+        .any(|m| m.subject.contains("Fix the parser")));
     assert!(
-        got.iter().all(|m| !m.subject.contains("URGENT phishing")),
-        "unfollowed stranger repo review/assignment must never be delivered"
+        new_mails
+            .iter()
+            .any(|m| m.subject.contains("assigned you") && m.subject.contains("URGENT phishing")),
+        "member-written assignment (via_author: false) must still reach non-followers"
+    );
+    assert!(
+        new_mails
+            .iter()
+            .all(|m| !(m.subject.contains("requested your review")
+                && m.subject.contains("URGENT phishing"))),
+        "stranger via_author review request on unfollowed repo must be dropped"
+    );
+
+    // Once Alice has participated in a thread of STRANGER_REPO, @mentions in another thread
+    // of that repo DO reach her.
+    let before_part = mails(&w).len();
+    w.app
+        .store
+        .add_participant(STRANGER_REPO, "issue:1", ALICE)
+        .unwrap();
+    let participant_mention = issues_event(
+        &stranger_meta,
+        "PartDoc2",
+        "opened",
+        &issue(BOB, "Thanks @alice for reporting earlier"),
+    );
+    w.router
+        .route(STRANGER_REPO, &participant_mention)
+        .await
+        .unwrap();
+    assert_eq!(
+        mails(&w).len(),
+        before_part + 1,
+        "repo participant @mention must still be delivered"
     );
 }
 

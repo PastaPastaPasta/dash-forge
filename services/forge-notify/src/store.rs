@@ -803,6 +803,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<BTreeSet<String>>>()?)
     }
 
+    /// Subscribers who have taken part in any thread of `repo_id`.
+    pub fn repo_participants(&self, repo_id: &str) -> Result<BTreeSet<String>> {
+        let db = self.db();
+        let mut st = db.prepare("SELECT DISTINCT identity FROM participant WHERE repo_id = ?1")?;
+        let rows = st.query_map([repo_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<BTreeSet<String>>>()?)
+    }
+
     /// Queue a digest item, capped at [`MAX_DIGEST_ITEMS_PER_USER`] waiting items per subscriber.
     /// Returns `false` when the subscriber's digest queue is already full.
     pub fn push_digest(&self, identity: &str, item: &str) -> Result<bool> {
