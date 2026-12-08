@@ -26,6 +26,7 @@ use std::process::{Command, Stdio};
 use anyhow::{bail, Context as _, Result};
 
 use crate::config::{Config, RepoConfig};
+use crate::run::{is_valid_oid, validate_oid};
 
 /// What a job asks to push.
 #[derive(Debug, Clone)]
@@ -259,9 +260,11 @@ pub fn cli(cfg: &Config, repo: &RepoConfig, a: &CliArgs<'_>) -> Result<()> {
     } else {
         Some(a.members_input_people.iter().cloned().collect())
     };
+    let commit = a.commit.to_ascii_lowercase();
+    validate_oid(&commit, "commit")?;
     let req = PushRequest {
         branch: a.branch.to_owned(),
-        commit: a.commit.to_ascii_lowercase(),
+        commit,
         members_input,
         proper: !a.not_member,
     };
@@ -327,17 +330,24 @@ pub enum Pushed {
 /// [`decide`] allows it. The helper checks the bot's grant again and runs the publication
 /// guard, ledger and secret scan.
 pub fn push(cfg: &Config, repo: &RepoConfig, git_dir: &Path, req: &PushRequest) -> Result<Pushed> {
+    validate_oid(&req.commit, "commit")?;
     let full = full_branch(&req.branch);
     let bot = own_id(cfg)?;
     let list = dg_json(cfg, &["bot", "list", &repo.repo], "dg bot list")?;
     let access = access_of(&list, &bot);
     let tip = tip_now(cfg, repo, &full)?;
+    if let Some(t) = &tip {
+        validate_oid(t, "branch tip")?;
+    }
     let tip = tip.as_deref();
     let ff = |old: &str, new: &str| {
+        if !is_valid_oid(old) || !is_valid_oid(new) {
+            return false;
+        }
         Command::new(&cfg.bin.git)
             .arg("--git-dir")
             .arg(git_dir)
-            .args(["merge-base", "--is-ancestor", old, new])
+            .args(["merge-base", "--is-ancestor", "--", old, new])
             .stderr(Stdio::null())
             .status()
             .is_ok_and(|s| s.success())
@@ -363,7 +373,9 @@ pub fn push(cfg: &Config, repo: &RepoConfig, git_dir: &Path, req: &PushRequest) 
     if public {
         cmd.args(["-o", "public"]);
     }
-    cmd.arg(repo.url()).arg(format!("{}:{full}", req.commit));
+    cmd.arg("--")
+        .arg(repo.url())
+        .arg(format!("{}:{full}", req.commit));
     run(cfg, cmd, "git push")?;
     Ok(Pushed::Pushed {
         branch: full,
@@ -475,5 +487,54 @@ mod tests {
         assert_eq!(a.granted.len(), 2);
         assert!(a.fast_forward_only && !a.suspended);
         assert_eq!(access_of(&v, "C"), Access::default());
+    }
+
+    #[test]
+    fn push_and_cli_reject_invalid_commit_before_invoking_git() {
+        let cfg = Config::parse(
+            "state_dir = \"/s\"\n[bin]\ngit = \"/nonexistent/git\"\ndg = \"/nonexistent/dg\"\n[[repo]]\nrepo = \"a/b\"",
+        )
+        .unwrap();
+        let repo = &cfg.repos[0];
+        let dir = Path::new("/nonexistent");
+        for bad in [
+            "--upload-pack=evil",
+            "-f",
+            "c2",
+            "HEAD",
+            &"A".repeat(40),
+            &"a".repeat(39),
+            &"a".repeat(41),
+            &"g".repeat(40),
+        ] {
+            let r = PushRequest {
+                branch: "bot/b/x".into(),
+                commit: bad.into(),
+                members_input: None,
+                proper: true,
+            };
+            let err = format!("{:#}", push(&cfg, repo, dir, &r).unwrap_err());
+            assert!(
+                err.contains("lowercase hex commit id"),
+                "bad={bad:?}, err={err}"
+            );
+        }
+        let err = format!(
+            "{:#}",
+            cli(
+                &cfg,
+                repo,
+                &CliArgs {
+                    branch: "bot/b/x",
+                    commit: "--exec=evil",
+                    git_dir: dir,
+                    members_input: false,
+                    members_input_people: &[],
+                    not_member: false,
+                },
+            )
+            .unwrap_err()
+        );
+        assert!(err.contains("lowercase hex commit id"), "{err}");
     }
 }

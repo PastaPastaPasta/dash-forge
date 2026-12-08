@@ -549,7 +549,7 @@ pub fn work(
     let ran = run_agent(a, &row.id, dir, endpoints, service_env)?;
     out.exit = ran.exit;
     out.timed_out = ran.timed_out;
-    out.egress = egress::summary(&ran.egress);
+    out.egress = egress::summary_with_overflow(&ran.egress, ran.egress_overflow);
     if ran.timed_out || ran.exit != Some(0) {
         out.refused = Some(if ran.timed_out {
             "the agent ran out of time; nothing was posted".into()
@@ -697,8 +697,10 @@ fn prepare_code(
     if mode == Mode::Members && !t.pack_files.is_empty() {
         let head = t
             .head
-            .clone()
-            .context("the letter hands on code but names no head")?;
+            .as_deref()
+            .context("the letter hands on code but names no head")?
+            .to_ascii_lowercase();
+        run::validate_oid(&head, "letter head")?;
         git_anon(
             cfg,
             work,
@@ -707,6 +709,7 @@ fn prepare_code(
                 "fetch",
                 "-q",
                 "--no-tags",
+                "--",
                 &repo.url(),
                 "+refs/heads/*:refs/public/*",
             ],
@@ -729,7 +732,19 @@ fn prepare_code(
                 "git index-pack of a shared pack failed"
             );
         }
-        git_anon(cfg, work, anon, &["checkout", "-q", "--detach", &head])?;
+        git_anon(
+            cfg,
+            work,
+            anon,
+            &[
+                "checkout",
+                "-q",
+                "--detach",
+                "--end-of-options",
+                &head,
+                "--",
+            ],
+        )?;
         return Ok(Some(head));
     }
     if t.is_pull() {
@@ -737,6 +752,8 @@ fn prepare_code(
         let Some(src) = pr.source_ref_name.as_deref().filter(|_| pr.is_public()) else {
             return Ok(None);
         };
+        let head = pr.head_oid.to_ascii_lowercase();
+        run::validate_oid(&head, "PR head_oid")?;
         let url = repo.pull_source_url(&pr);
         // `sourceRefName` is the full ref (`refs/heads/feature`); a bare name is a branch
         let spec = if src.starts_with("refs/") {
@@ -744,14 +761,30 @@ fn prepare_code(
         } else {
             format!("+refs/heads/{src}:refs/forge-runner/pr")
         };
-        git_anon(cfg, work, anon, &["fetch", "-q", "--no-tags", &url, &spec])?;
+        git_anon(
+            cfg,
+            work,
+            anon,
+            &["fetch", "-q", "--no-tags", "--", &url, &spec],
+        )?;
         let tip = git_anon(cfg, work, anon, &["rev-parse", "refs/forge-runner/pr"])?;
-        let head = pr.head_oid.to_ascii_lowercase();
         anyhow::ensure!(
             tip.trim() == head,
             "{src} moved past the pull request's head"
         );
-        git_anon(cfg, work, anon, &["checkout", "-q", "--detach", &head])?;
+        git_anon(
+            cfg,
+            work,
+            anon,
+            &[
+                "checkout",
+                "-q",
+                "--detach",
+                "--end-of-options",
+                &head,
+                "--",
+            ],
+        )?;
         return Ok(Some(head));
     }
     let branch = run::default_branch_name(cfg, repo)?;
@@ -760,13 +793,20 @@ fn prepare_code(
         cfg,
         work,
         anon,
-        &["fetch", "-q", "--no-tags", &repo.url(), &spec],
+        &["fetch", "-q", "--no-tags", "--", &repo.url(), &spec],
     )?;
     git_anon(
         cfg,
         work,
         anon,
-        &["checkout", "-q", "--detach", "refs/forge-runner/head"],
+        &[
+            "checkout",
+            "-q",
+            "--detach",
+            "--end-of-options",
+            "refs/forge-runner/head",
+            "--",
+        ],
     )?;
     Ok(Some(
         git_anon(cfg, work, anon, &["rev-parse", "HEAD"])?
@@ -796,6 +836,7 @@ struct AgentRun {
     exit: Option<i32>,
     timed_out: bool,
     egress: Vec<egress::Attempt>,
+    egress_overflow: u64,
 }
 
 /// `docker` with `args`, its stdout; `Err` when it fails.
@@ -805,15 +846,73 @@ fn docker(a: &Agents, args: &[&str]) -> Result<String> {
     run::output(&mut c, &format!("docker {}", args.first().unwrap_or(&"")))
 }
 
+/// Write the per-job authenticated proxy env file (`<dir>/proxy.env`) with mode `0600` at
+/// creation time so credentials never appear in `docker run` argv (`ps`) or in `docker`'s own
+/// process environment.
+fn write_proxy_env(dir: &Path, proxy_url: &str) -> Result<PathBuf> {
+    use std::io::Write as _;
+    let path = dir.join("proxy.env");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut f = opts
+        .open(&path)
+        .with_context(|| format!("creating {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    for var in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+        writeln!(f, "{var}={proxy_url}")?;
+    }
+    f.sync_all()?;
+    Ok(path)
+}
+
+/// The hardened `docker run` arguments for the `socat` egress relay container.
+fn relay_args(a: &Agents, name: &str, uplink: &str, proxy_port: u16) -> Vec<String> {
+    vec![
+        "run".into(),
+        "-d".into(),
+        "--rm".into(),
+        "--name".into(),
+        name.into(),
+        "--network".into(),
+        uplink.into(),
+        "--add-host".into(),
+        "host.docker.internal:host-gateway".into(),
+        "--cap-drop".into(),
+        "ALL".into(),
+        "--security-opt".into(),
+        "no-new-privileges".into(),
+        "--pids-limit".into(),
+        "64".into(),
+        "--memory".into(),
+        "64m".into(),
+        "--cpus".into(),
+        "0.5".into(),
+        "--read-only".into(),
+        a.relay_image.clone(),
+        "TCP-LISTEN:3128,fork,reuseaddr".into(),
+        format!("TCP:{}:{proxy_port}", a.proxy_host),
+    ]
+}
+
 /// The `docker run` arguments of the agent's container: on network `net` only, no capabilities,
-/// no outside DNS, the proxy as `HTTPS_PROXY`, the job's three directories, and nothing from the
-/// runner's environment but the service's own `env_file`.
+/// no outside DNS, the per-job authenticated proxy env file (`proxy_env`), the job's three
+/// directories, and nothing from the runner's environment but the service's own `env_file`.
 fn agent_args(
     a: &Agents,
     name: &str,
     net: &str,
     dir: &Path,
     env_file: Option<&Path>,
+    proxy_env: &Path,
     user: Option<String>,
 ) -> Vec<String> {
     let mount = |sub: &str, at: &str, ro: bool| {
@@ -823,7 +922,6 @@ fn agent_args(
             if ro { ",readonly" } else { "" }
         )
     };
-    let proxy = "http://egress:3128";
     let mut v: Vec<String> = vec![
         "run".into(),
         "--rm".into(),
@@ -850,12 +948,12 @@ fn agent_args(
         "-e".into(),
         "HOME=/tmp".into(),
     ];
-    for var in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
-        v.extend(["-e".into(), format!("{var}={proxy}")]);
-    }
+    // Service credentials first, then proxy.env so the per-job authenticated proxy URL always
+    // wins and never appears on the command line.
     if let Some(f) = env_file {
         v.extend(["--env-file".into(), f.display().to_string()]);
     }
+    v.extend(["--env-file".into(), proxy_env.display().to_string()]);
     if let Some(u) = user {
         v.extend(["--user".into(), u]);
     }
@@ -991,25 +1089,9 @@ fn run_agent(
             ],
         )?;
         docker(a, &["network", "create", &uplink])?;
-        docker(
-            a,
-            &[
-                "run",
-                "-d",
-                "--rm",
-                "--name",
-                &relay,
-                "--network",
-                &uplink,
-                "--add-host",
-                "host.docker.internal:host-gateway",
-                "--cap-drop",
-                "ALL",
-                &a.relay_image,
-                "TCP-LISTEN:3128,fork,reuseaddr",
-                &format!("TCP:{}:{}", a.proxy_host, proxy.port()),
-            ],
-        )?;
+        let r_args = relay_args(a, &relay, &uplink, proxy.port());
+        let r_refs: Vec<&str> = r_args.iter().map(String::as_str).collect();
+        docker(a, &r_refs)?;
         docker(
             a,
             &["network", "connect", "--alias", "egress", &net, &relay],
@@ -1020,7 +1102,14 @@ fn run_agent(
         cleanup();
         return Err(e.context("the agent's network could not be set up"));
     }
-    let args = agent_args(a, &agent, &net, dir, env_file, job_user(dir));
+    let proxy_env = match write_proxy_env(dir, &proxy.proxy_url("egress", 3128)) {
+        Ok(p) => p,
+        Err(e) => {
+            cleanup();
+            return Err(e);
+        }
+    };
+    let args = agent_args(a, &agent, &net, dir, env_file, &proxy_env, job_user(dir));
     let mut child = match Command::new(&a.docker)
         .args(&args)
         .stdin(Stdio::null())
@@ -1057,6 +1146,7 @@ fn run_agent(
         exit: status.and_then(|s| s.code()),
         timed_out,
         egress: proxy.attempts(),
+        egress_overflow: proxy.overflow(),
     })
 }
 
@@ -1403,14 +1493,26 @@ mod tests {
     #[test]
     fn the_agent_container_gets_no_route_out_and_no_runner_environment() {
         let a = agents();
-        let args = agent_args(&a, "n", "net", Path::new("/j"), None, Some("1:2".into()));
+        let args = agent_args(
+            &a,
+            "n",
+            "net",
+            Path::new("/j"),
+            None,
+            Path::new("/j/proxy.env"),
+            Some("1:2".into()),
+        );
         let s = args.join(" ");
         assert!(
             s.contains("--network net --dns 192.0.2.1 --cap-drop ALL"),
             "{s}"
         );
         assert!(s.contains("--memory 2g --cpus 2"), "{s}");
-        assert!(s.contains("HTTPS_PROXY=http://egress:3128"), "{s}");
+        assert!(s.contains("--env-file /j/proxy.env"), "{s}");
+        assert!(
+            !s.contains("HTTPS_PROXY="),
+            "proxy credentials go via 0600 env-file, never argv: {s}"
+        );
         assert!(s.contains("source=/j/in,target=/in,readonly"), "{s}");
         assert!(!s.contains("DASH_FORGE"), "{s}");
         assert!(!args.iter().any(|x| x == "--env"), "{s}");
@@ -1523,5 +1625,64 @@ mod tests {
         let left = fresh(rows, 5, &seen);
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].id, "j2");
+    }
+
+    #[test]
+    fn socat_relay_container_has_hardening_flags_and_pinned_image() {
+        let a = agents();
+        let args = relay_args(&a, "forge-agent-1-relay", "forge-agent-1-up", 31280);
+        let s = args.join(" ");
+        for flag in [
+            "--cap-drop ALL",
+            "--security-opt no-new-privileges",
+            "--pids-limit 64",
+            "--memory 64m",
+            "--cpus 0.5",
+            "--read-only",
+        ] {
+            assert!(s.contains(flag), "missing {flag:?} in: {s}");
+        }
+        assert!(s.contains(crate::config::DEFAULT_RELAY_IMAGE), "{s}");
+        assert!(!s.contains(":latest"), "{s}");
+    }
+
+    #[test]
+    fn proxy_env_file_holds_credentials_privately_and_overrides_service_env() {
+        let d = tempfile::tempdir().unwrap();
+        let url = "http://forge:SECRETTOKEN1234@egress:3128";
+        let path = write_proxy_env(d.path(), url).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for var in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            assert!(text.contains(&format!("{var}={url}")), "{text}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let a = agents();
+        let args = agent_args(
+            &a,
+            "n",
+            "net",
+            d.path(),
+            Some(Path::new("/etc/service.env")),
+            &path,
+            None,
+        );
+        assert!(
+            !args.iter().any(|x| x.contains("SECRETTOKEN1234")),
+            "{args:?}"
+        );
+        let svc_pos = args.iter().position(|x| x == "/etc/service.env").unwrap();
+        let proxy_pos = args
+            .iter()
+            .position(|x| x == &path.display().to_string())
+            .unwrap();
+        assert!(
+            svc_pos < proxy_pos,
+            "proxy.env must come after service_env so proxy settings win"
+        );
     }
 }

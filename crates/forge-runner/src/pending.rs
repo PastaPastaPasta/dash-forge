@@ -80,6 +80,35 @@ fn private(p: &Path, mode: u32) {
     let _ = (p, mode);
 }
 
+/// Create (or truncate) a file with mode `0600` at creation time on Unix, avoiding a TOCTOU
+/// permission window where another local user could open it before `chmod`.
+fn create_private_file(p: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let f = opts.open(p)?;
+    private(p, 0o600);
+    Ok(f)
+}
+
+/// Create a directory with mode `0700` at creation time on Unix.
+fn create_private_dir(p: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(p)?;
+    private(p, 0o700);
+    Ok(())
+}
+
 fn save(p: &Path, all: &[Pending]) -> Result<()> {
     if all.is_empty() {
         return match std::fs::remove_file(p) {
@@ -91,14 +120,22 @@ fn save(p: &Path, all: &[Pending]) -> Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = p.with_extension(format!("json.{}.tmp", std::process::id()));
-    {
+    let write_res: Result<()> = (|| {
         use std::io::Write as _;
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = create_private_file(&tmp)?;
         f.write_all(&serde_json::to_vec_pretty(all)?)?;
         f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
-    private(&tmp, 0o600);
-    std::fs::rename(&tmp, p).with_context(|| format!("writing {}", p.display()))
+    if let Err(e) = std::fs::rename(&tmp, p) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("writing {}", p.display()));
+    }
+    Ok(())
 }
 
 /// Keep `r`, a completed report that could not be delivered, for the next polls: its result
@@ -115,12 +152,28 @@ pub fn keep(cfg: &Config, r: &Report<'_>) -> Result<()> {
     if let Some(log) = &r.log {
         use sha2::{Digest as _, Sha256};
         let dir = cfg.state_dir.join("pending-logs");
-        std::fs::create_dir_all(&dir)?;
-        private(&dir, 0o700);
+        create_private_dir(&dir)?;
         let id = hex::encode(Sha256::digest(format!("{}\n{}", r.external_id, r.name)));
         let copy = dir.join(format!("{id}.log"));
-        std::fs::copy(log, &copy).with_context(|| format!("keeping {}", log.display()))?;
-        private(&copy, 0o600);
+        let tmp_copy = dir.join(format!("{id}.{}.tmp", std::process::id()));
+        let copy_res: Result<()> = (|| {
+            let mut src =
+                std::fs::File::open(log).with_context(|| format!("keeping {}", log.display()))?;
+            let mut dst = create_private_file(&tmp_copy)
+                .with_context(|| format!("keeping {}", log.display()))?;
+            std::io::copy(&mut src, &mut dst)
+                .with_context(|| format!("keeping {}", log.display()))?;
+            dst.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = copy_res {
+            let _ = std::fs::remove_file(&tmp_copy);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp_copy, &copy) {
+            let _ = std::fs::remove_file(&tmp_copy);
+            return Err(e).with_context(|| format!("keeping {}", log.display()));
+        }
         bare.log = Some(copy);
     }
     let entry = Pending {
@@ -316,5 +369,35 @@ mod tests {
             !a.iter().any(|a| a == "--log" || a == "--artifact"),
             "{a:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_files_and_log_copies_are_created_mode_0600() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = tempfile::tempdir().unwrap();
+        let c = cfg(d.path());
+        let run_log = d.path().join("run.log");
+        std::fs::write(&run_log, "members-only secret output").unwrap();
+        std::fs::set_permissions(&run_log, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        keep(&c, &report(Some(run_log), Vec::new())).unwrap();
+
+        let pending_file = path(d.path(), "alice/project");
+        let pending_mode = std::fs::metadata(&pending_file)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(pending_mode, 0o600);
+
+        let logs_dir = d.path().join("pending-logs");
+        let dir_mode = std::fs::metadata(&logs_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+
+        let kept = load(&pending_file).unwrap();
+        let log_copy = kept[0].log.as_ref().unwrap();
+        let copy_mode = std::fs::metadata(log_copy).unwrap().permissions().mode() & 0o777;
+        assert_eq!(copy_mode, 0o600);
     }
 }
