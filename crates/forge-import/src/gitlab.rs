@@ -627,21 +627,70 @@ pub trait GlApi {
     fn ls_remote(&self, url: &str, pattern: &str) -> Result<String>;
 }
 
+/// Maximum response size read from GitLab's API (`32 MiB`) to prevent OOM on hostile responses.
+const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum stderr bytes captured from `curl` error diagnostics (`64 KiB`).
+const MAX_STDERR_BYTES: u64 = 64 * 1024;
+
 /// The API over `curl` (already a dependency of every git install that speaks https). The
 /// token goes in a header read from stdin (`-H @-`), never on the command line; no redirect
 /// is followed, so it never reaches another URL.
 pub struct Curl {
     token: Option<String>,
     base: String,
+    allow_http: bool,
 }
 
 impl Curl {
-    /// For the instance at `base`, with `GITLAB_TOKEN` when it is set.
+    /// For the instance at `base`, with `GITLAB_TOKEN` when it is set. Plain `http` is only
+    /// permitted when `base` itself starts with `http://` (which `GitlabRepoRef::parse` allows
+    /// only under `--allow-http`).
     pub fn from_env(base: &str) -> Self {
         Self {
             token: gitlab_token(),
+            allow_http: base.starts_with("http://"),
             base: base.to_string(),
         }
+    }
+}
+
+/// Arguments passed to `curl` for a single GitLab API GET.
+fn curl_args(url: &str, allow_http: bool) -> [&str; 17] {
+    [
+        "-q",
+        "-sS",
+        "-g",
+        "--proto",
+        if allow_http { "=https,http" } else { "=https" },
+        "--max-redirs",
+        "0",
+        "--max-time",
+        "120",
+        "-D",
+        "-",
+        "-H",
+        "Accept: application/json",
+        "-H",
+        "@-",
+        "--",
+        url,
+    ]
+}
+
+/// Read at most `limit` bytes from `reader`, returning `Ok(None)` if the stream exceeds `limit`.
+fn read_capped<R: std::io::Read>(mut reader: R, limit: usize) -> std::io::Result<Option<Vec<u8>>> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let n = reader.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(Some(buf));
+        }
+        if buf.len().saturating_add(n) > limit {
+            return Ok(None);
+        }
+        buf.extend_from_slice(&chunk[..n]);
     }
 }
 
@@ -673,31 +722,15 @@ pub fn gitlab_token() -> Option<String> {
 
 impl GlApi for Curl {
     fn get(&self, url: &str) -> Result<GlResponse> {
-        use std::io::Write as _;
+        use std::io::{Read as _, Write as _};
         let mut cmd = Command::new("curl");
-        // `-q` first: ignore any ~/.curlrc (it could add options, a proxy, a netrc). No
-        // redirects: a moved project answers 3xx and is reported, never followed.
-        cmd.args([
-            "-q",
-            "-sS",
-            "--proto",
-            "=https,http",
-            "--max-redirs",
-            "0",
-            "--max-time",
-            "120",
-            "-D",
-            "-",
-            "-H",
-            "Accept: application/json",
-            "-H",
-            "@-",
-            "--",
-            url,
-        ])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        // `-q` first: ignore any ~/.curlrc (it could add options, a proxy, a netrc). `-g`
+        // disables URL globbing. No redirects: a moved project answers 3xx and is reported,
+        // never followed. `--proto =https` unless `--allow-http` selected an `http://` base.
+        cmd.args(curl_args(url, self.allow_http))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
         let mut child = cmd.spawn().context("running curl (is it installed?)")?;
         {
             let mut stdin = child.stdin.take().expect("piped");
@@ -705,17 +738,38 @@ impl GlApi for Curl {
                 writeln!(stdin, "Authorization: Bearer {t}")?;
             }
         }
-        let out = child.wait_with_output().context("running curl")?;
-        if !out.status.success() {
-            let why = format!("GET {url}: {}", String::from_utf8_lossy(&out.stderr).trim());
+        let stdout = child.stdout.take().expect("piped");
+        let stderr = child.stderr.take().expect("piped");
+        let (stdout_res, stderr_bytes) = std::thread::scope(|scope| {
+            let err_handle = scope.spawn(move || {
+                let mut err_buf = Vec::new();
+                let _ = stderr.take(MAX_STDERR_BYTES).read_to_end(&mut err_buf);
+                err_buf
+            });
+            let out_res = read_capped(stdout, MAX_RESPONSE_BYTES);
+            if matches!(out_res, Ok(None) | Err(_)) {
+                let _ = child.kill();
+            }
+            let err_bytes = err_handle.join().unwrap_or_default();
+            (out_res, err_bytes)
+        });
+        let status = child.wait().context("running curl")?;
+        let Some(stdout_bytes) = stdout_res.context("reading curl output")? else {
+            bail!("GET {url}: response exceeded {MAX_RESPONSE_BYTES}-byte limit");
+        };
+        if !status.success() {
+            let why = format!(
+                "GET {url}: {}",
+                String::from_utf8_lossy(&stderr_bytes).trim()
+            );
             // No answer came: 6 no DNS, 7 no connection, 16 HTTP/2 framing, 28 timeout,
             // 52 empty reply, 55 send failed, 56 connection dropped, 92 HTTP/2 stream reset.
-            return Err(match out.status.code() {
+            return Err(match status.code() {
                 Some(6 | 7 | 16 | 28 | 52 | 55 | 56 | 92) => Transient(why).into(),
                 _ => anyhow!(why),
             });
         }
-        Ok(split_response(&out.stdout))
+        Ok(split_response(&stdout_bytes))
     }
 
     fn ls_remote(&self, url: &str, pattern: &str) -> Result<String> {
@@ -1425,5 +1479,31 @@ mod tests {
         assert_eq!(p.members_only(), ["issues"]);
         let anon: GlProject = serde_json::from_str(r#"{"issues_access_level":null}"#).unwrap();
         assert!(anon.members_only().is_empty());
+    }
+
+    #[test]
+    fn curl_args_disable_globbing_and_restrict_protocol() {
+        let https = curl_args(
+            "https://gitlab.com/api/v4/projects/1/issues?labels[]=a",
+            false,
+        );
+        assert!(https.contains(&"-g"));
+        let proto_pos = https.iter().position(|&a| a == "--proto").unwrap();
+        assert_eq!(https[proto_pos + 1], "=https");
+
+        let http = curl_args("http://127.0.0.1:8080/api/v4/projects/1", true);
+        assert!(http.contains(&"-g"));
+        let proto_pos = http.iter().position(|&a| a == "--proto").unwrap();
+        assert_eq!(http[proto_pos + 1], "=https,http");
+    }
+
+    #[test]
+    fn read_capped_stops_at_limit() {
+        let data = vec![b'x'; 100];
+        assert_eq!(
+            read_capped(data.as_slice(), 100).unwrap(),
+            Some(data.clone())
+        );
+        assert_eq!(read_capped(data.as_slice(), 99).unwrap(), None);
     }
 }

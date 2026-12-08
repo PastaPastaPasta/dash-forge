@@ -182,14 +182,14 @@ async fn run_inner<'a>(
     }
 
     // Git data.
-    let work = cfg.work_dir.clone().unwrap_or_else(|| {
-        std::env::temp_dir().join(format!(
-            "forge-import-{}-{}",
-            src.default_name(),
-            std::process::id()
-        ))
-    });
-    let _cleanup = cfg.work_dir.is_none().then(|| TempDir(work.clone()));
+    let (_work_guard, work) = if let Some(dir) = &cfg.work_dir {
+        (None, dir.clone())
+    } else {
+        let tmp =
+            private_tempdir("forge-import-").context("creating temporary working directory")?;
+        let path = tmp.path().to_path_buf();
+        (Some(tmp), path)
+    };
     let pushes = planned_pushes(cfg.classes, collab_src.open_pulls.as_deref());
     if cfg.classes.code {
         src.sync_mirror(&work).context("mirroring the git data")?;
@@ -698,7 +698,7 @@ fn proof_repo(
     work: &Path,
     collab: &crate::model::SrcCollab,
     warnings: &mut Vec<String>,
-) -> (Option<ProofRepo>, Option<TempDir>) {
+) -> (Option<ProofRepo>, Option<tempfile::TempDir>) {
     if classes.code {
         let proof = ProofRepo {
             dir: work.to_path_buf(),
@@ -732,12 +732,18 @@ fn proof_repo(
     let (dir, treeless, guard) = if work.join("HEAD").exists() {
         (work.to_path_buf(), false, None)
     } else {
-        let dir = std::env::temp_dir().join(format!(
-            "forge-import-proof-{}-{}",
-            src.default_name(),
-            std::process::id()
-        ));
-        (dir.clone(), true, Some(TempDir(dir)))
+        match private_tempdir("forge-import-proof-") {
+            Ok(tmp) => {
+                let dir = tmp.path().to_path_buf();
+                (dir, true, Some(tmp))
+            }
+            Err(e) => {
+                warnings.push(format!(
+                    "creating a temporary proof directory failed ({e}), so merged PRs cannot be proved and are recorded as closed"
+                ));
+                return (None, None);
+            }
+        }
     };
     let why = match src.fetch_bases(&dir, &bases, treeless) {
         Ok(unfetched) if unfetched.len() < bases.len() => {
@@ -760,13 +766,16 @@ fn proof_repo(
     (None, guard)
 }
 
-/// Removes a temporary directory on drop.
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+/// Create an unpredictable temporary directory restricted to the current user (`0700` on Unix).
+fn private_tempdir(prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
+    builder.tempdir()
 }
 
 #[cfg(test)]
@@ -977,6 +986,21 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(!proof.pushed);
         assert!(!proof.dir.starts_with(&work), "{}", proof.dir.display());
+        let predictable = std::env::temp_dir().join(format!(
+            "forge-import-proof-{}-{}",
+            source.default_name(),
+            std::process::id()
+        ));
+        assert_ne!(
+            proof.dir, predictable,
+            "proof dir must not use predictable pid path"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&proof.dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "temporary proof dir must be owner-only");
+        }
         assert!(!work.exists(), "the work dir is untouched");
         drop(guard);
         assert!(

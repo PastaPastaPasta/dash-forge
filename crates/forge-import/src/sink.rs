@@ -1677,7 +1677,7 @@ impl<'a, C: Chain> Sink<'a, C> {
             None => BTreeMap::new(),
         };
         let targets = self.release_targets().await?;
-        let fetch = crate::assets::Https::default();
+        let fetch = crate::assets::Https::new()?;
         let mut budget = crate::assets::RUN_BYTES;
         let dry = self.dry_run;
         // Newest first (the source's order): the hashing budget goes to the newest releases.

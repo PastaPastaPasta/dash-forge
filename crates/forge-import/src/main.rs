@@ -135,7 +135,7 @@ struct NetArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Check a GitHub author claim (signed gist challenge).
+    /// Disabled until cryptographic on-chain author-claim verification is implemented (issue #915).
     Claim {
         /// The GitHub login being claimed.
         login: String,
@@ -209,12 +209,10 @@ async fn main() -> ExitCode {
 async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Some(Command::Claim { login, gist }) => {
-            let c = forge_import::claim::verify(&login, &gist)?;
-            println!(
-                "author claim verified: github {} → dash identity {}",
-                c.github_login, c.identity_id
-            );
-            Ok(ExitCode::SUCCESS)
+            let Err(err) = forge_import::claim::verify(&login, &gist) else {
+                anyhow::bail!("{}", forge_import::claim::DISABLED_REASON);
+            };
+            Err(err)
         }
         None => {
             let spec = cli.source.context(
@@ -347,5 +345,18 @@ mod tests {
         ])
         .unwrap();
         assert!(source::parse("a/b", &allowed.run.gitlab).is_ok());
+    }
+
+    #[tokio::test]
+    async fn claim_subcommand_refuses_and_never_succeeds() {
+        let cli =
+            Cli::try_parse_from(["forge-import", "claim", "octocat", "--gist", "abc123"]).unwrap();
+        let err = run(cli).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("disabled"), "{msg}");
+        assert!(
+            msg.contains("https://github.com/PastaPastaPasta/dash-forge/issues/915"),
+            "{msg}"
+        );
     }
 }

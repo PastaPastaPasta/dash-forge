@@ -1,24 +1,10 @@
 //! Gist-claim author flow (PRD 06 author mapping).
 //!
-//! Migrated GitHub authors become **placeholder author records** — their login is embedded
-//! in every imported doc's `imported.author` provenance (and clients render an avatar from
-//! `https://github.com/<login>.png`). A real person proves control of that GitHub account
-//! and binds it to a Dash identity with a **signed gist challenge**:
+//! Currently **disabled** until cryptographic on-chain verification is implemented
+//! (<https://github.com/PastaPastaPasta/dash-forge/issues/915>). Calling [`verify`] always
+//! returns an error and never reports a claim as verified.
 //!
-//! 1. `forge-import claim <login> --gist <url>` fetches the gist (via `gh api`, so no extra
-//!    auth), and checks the gist **owner login == the claimed login** — only that GitHub
-//!    account can create a gist under it, so this proves GitHub control.
-//! 2. The gist body must carry a well-formed challenge binding a Dash `identity` to the
-//!    `github` login, plus a `signature` produced by that identity's key over the challenge
-//!    string. The structure is verified here; the cryptographic signature check against the
-//!    identity's public key is the documented mechanism (a full BLS/ECDSA verify needs the
-//!    SDK key material and belongs with the on-chain claim doc's client rule).
-//! 3. On success an `authorClaim` record is produced — the doc a client folds so the
-//!    placeholder thereafter renders as the claiming identity. The contracts carry no
-//!    `authorClaim` document type yet, so this command verifies + emits the record and reports
-//!    the write as pending that contract addition.
-//!
-//! Challenge format (the string the identity signs, one field per line):
+//! Challenge format (retained for the future on-chain implementation):
 //! ```text
 //! dash-forge-author-claim
 //! identity: <base58 Dash identity id>
@@ -26,10 +12,10 @@
 //! signature: <base64 signature over the two preceding lines>
 //! ```
 
-use std::process::Command;
+use anyhow::{anyhow, bail, Result};
 
-use anyhow::{anyhow, bail, Context, Result};
-use serde::Deserialize;
+/// Error message returned while author-claim verification is disabled.
+pub const DISABLED_REASON: &str = "author-claim verification is disabled until cryptographic on-chain verification is implemented (https://github.com/PastaPastaPasta/dash-forge/issues/915)";
 
 /// The verified result of a gist claim.
 #[derive(Debug, Clone)]
@@ -40,98 +26,49 @@ pub struct AuthorClaim {
     pub identity_id: String,
     /// The gist URL that carried the challenge.
     pub gist_url: String,
-    /// The signature string from the challenge (verified for structure here).
+    /// The signature string from the challenge.
     pub signature: String,
 }
 
-/// Gist JSON shape (only the fields we need).
-#[derive(Debug, Deserialize)]
-struct Gist {
-    #[serde(default)]
-    owner: GistOwner,
-    #[serde(default)]
-    files: std::collections::BTreeMap<String, GistFile>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct GistOwner {
-    #[serde(default)]
-    login: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct GistFile {
-    #[serde(default)]
-    content: String,
-}
-
-/// Extract the gist id from a gist URL or bare id
-/// (`https://gist.github.com/user/<id>` → `<id>`).
-fn gist_id(url_or_id: &str) -> &str {
-    url_or_id
-        .trim()
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(url_or_id)
-}
-
-/// Verify a gist claim: fetch the gist, prove the owner login matches, and validate the
-/// challenge binds `expected_login` to a Dash identity with a signature.
-pub fn verify(expected_login: &str, gist_url: &str) -> Result<AuthorClaim> {
-    let id = gist_id(gist_url);
-    let out = Command::new("gh")
-        .args(["api", &format!("gists/{id}")])
-        .output()
-        .context("running `gh api gists/<id>` — is the GitHub CLI installed/authenticated?")?;
-    if !out.status.success() {
-        bail!(
-            "fetching gist {id} failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    let gist: Gist = serde_json::from_slice(&out.stdout).context("parsing gist JSON")?;
-
-    // 1. GitHub control: the gist owner must be the claimed login.
-    if gist.owner.login.is_empty() {
-        bail!("gist {id} has no resolvable owner — cannot prove GitHub control");
-    }
-    if !gist.owner.login.eq_ignore_ascii_case(expected_login) {
-        bail!(
-            "gist owner {:?} does not match claimed login {:?} — GitHub control not proven",
-            gist.owner.login,
-            expected_login
-        );
-    }
-
-    // 2. Locate + parse the challenge across the gist's files.
-    let body = gist
-        .files
-        .values()
-        .map(|f| f.content.as_str())
-        .find(|c| c.contains("dash-forge-author-claim"))
-        .ok_or_else(|| {
-            anyhow!("no `dash-forge-author-claim` challenge found in gist {id}'s files")
+/// Extract and strictly validate the hexadecimal gist id (`^[0-9a-fA-F]+$`) from a
+/// `https://gist.github.com/<user>/<id>` URL or bare hex id.
+pub fn gist_id(url_or_id: &str) -> Result<&str> {
+    let trimmed = url_or_id.trim().trim_end_matches('/');
+    let candidate = if trimmed.contains("://") {
+        let rest = trimmed.strip_prefix("https://gist.github.com/").ok_or_else(|| {
+            anyhow!(
+                "invalid gist URL {url_or_id:?}: expected https://gist.github.com/<user>/<id> or a hex gist id"
+            )
         })?;
-
-    let challenge = parse_challenge(body)?;
-    if !challenge.github.eq_ignore_ascii_case(expected_login) {
+        let mut parts = rest.split('/');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(id), None, None) => id,
+            (Some(user), Some(id), None) if !user.is_empty() => id,
+            _ => bail!(
+                "invalid gist URL {url_or_id:?}: expected https://gist.github.com/<user>/<id> or a hex gist id"
+            ),
+        }
+    } else if trimmed.contains('/') {
         bail!(
-            "challenge github field {:?} does not match claimed login {:?}",
-            challenge.github,
-            expected_login
+            "invalid gist id {url_or_id:?}: expected a hex gist id or https://gist.github.com/<user>/<id>"
         );
+    } else {
+        trimmed
+    };
+    if candidate.is_empty() || !candidate.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("invalid gist id {candidate:?}: must match ^[0-9a-fA-F]+$");
     }
-
-    Ok(AuthorClaim {
-        github_login: expected_login.to_string(),
-        identity_id: challenge.identity,
-        gist_url: gist_url.to_string(),
-        signature: challenge.signature,
-    })
+    Ok(candidate)
 }
 
-/// The parsed challenge fields.
+/// Author-claim verification is disabled until cryptographic on-chain verification is
+/// implemented (<https://github.com/PastaPastaPasta/dash-forge/issues/915>).
+pub fn verify(_expected_login: &str, _gist_url: &str) -> Result<AuthorClaim> {
+    bail!("{DISABLED_REASON}");
+}
+
+/// The parsed challenge fields (retained for the future on-chain implementation).
+#[cfg(test)]
 struct Challenge {
     identity: String,
     github: String,
@@ -140,6 +77,7 @@ struct Challenge {
 
 /// Parse the `identity:` / `github:` / `signature:` lines from a challenge body, requiring
 /// all three and the header marker.
+#[cfg(test)]
 fn parse_challenge(body: &str) -> Result<Challenge> {
     let mut identity = None;
     let mut github = None;
@@ -169,9 +107,6 @@ fn parse_challenge(body: &str) -> Result<Challenge> {
     let signature = signature
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("challenge missing a non-empty `signature:` line"))?;
-    // Structural signature check (base64-ish, non-trivial length). The full cryptographic
-    // verify against the identity's public key is the documented mechanism, folded with the
-    // on-chain authorClaim doc once the contracts carry it.
     if signature.len() < 16 {
         bail!(
             "challenge `signature:` is implausibly short ({} chars)",
@@ -187,13 +122,58 @@ fn parse_challenge(body: &str) -> Result<Challenge> {
 
 #[cfg(test)]
 mod tests {
-    use super::{gist_id, parse_challenge};
+    use super::{gist_id, parse_challenge, verify};
 
     #[test]
-    fn extracts_gist_id() {
-        assert_eq!(gist_id("https://gist.github.com/alice/abc123"), "abc123");
-        assert_eq!(gist_id("abc123"), "abc123");
-        assert_eq!(gist_id("https://gist.github.com/alice/abc123/"), "abc123");
+    fn verify_is_disabled_until_issue_915() {
+        let err = verify("octocat", "https://gist.github.com/octocat/abc123").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("disabled"), "{msg}");
+        assert!(
+            msg.contains("https://github.com/PastaPastaPasta/dash-forge/issues/915"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn extracts_valid_hex_gist_id() {
+        assert_eq!(
+            gist_id("https://gist.github.com/alice/abc123").unwrap(),
+            "abc123"
+        );
+        assert_eq!(
+            gist_id("https://gist.github.com/alice/DEADBEEF09/").unwrap(),
+            "DEADBEEF09"
+        );
+        assert_eq!(gist_id("https://gist.github.com/abc123").unwrap(), "abc123");
+        assert_eq!(gist_id("abc123").unwrap(), "abc123");
+        assert_eq!(
+            gist_id("  0123456789abcdefABCDEF  ").unwrap(),
+            "0123456789abcdefABCDEF"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_traversal_gist_ids() {
+        for bad in [
+            "",
+            "   ",
+            "/",
+            "not-hex-xyz",
+            "abc123?per_page=1",
+            "abc123#file",
+            "../repos/o/r",
+            "alice/abc123",
+            "-abc123",
+            "http://gist.github.com/alice/abc123",
+            "https://evil.example/alice/abc123",
+            "https://gist.github.com/alice/abc123/raw",
+            "https://gist.github.com//abc123",
+            "https://gist.github.com/alice/nothex!",
+            "https://gist.github.com/",
+        ] {
+            assert!(gist_id(bad).is_err(), "should reject {bad:?}");
+        }
     }
 
     #[test]
