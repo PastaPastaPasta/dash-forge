@@ -130,8 +130,10 @@ test('m1. signed out: choose a path, copy CLI commands and resume their settings
 
   await checkGithub(page, 'someone/private-thing')
   // A 404 may be a typo or a private repo: offers to switch directly into private mode.
-  await expect(step(page, 'github').getByRole('alert')).toHaveText("GitHub doesn't show this repo publicly. Check its owner and name.")
-  await expect(step(page, 'github')).toContainText('GitHub hides private repositories from anonymous browser checks.')
+  await expect(step(page, 'github').getByRole('alert')).toHaveCount(0)
+  await expect(step(page, 'github').getByTestId('mirror-github-hidden').getByRole('status')).toHaveText(
+    'Not found as a public repo. If it is private, continue as private; if not, check its owner and name.',
+  )
   await expect(step(page, 'github').getByTestId('mirror-github-as-private')).toBeVisible()
   await checkGithub(page, 'not a repo')
   await expect(step(page, 'github').getByRole('alert')).toContainText('owner/name')

@@ -5,6 +5,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -12,6 +13,8 @@ import { NETWORKS } from '../constants'
 import { shellWord } from '../view/repo-commands'
 import type { StorageProfile } from '../storage/profiles'
 import {
+  LATEST_RELEASE,
+  PRIVATE_MIRROR_RELEASE,
   GithubCheckError,
   mirrorCliCommands,
   PLATFORM_STORAGE,
@@ -436,9 +439,23 @@ describe('mirrorCliCommands', () => {
       privateRepo: true,
     })
     expect(y).toContain('DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}')
+    expect(y).toContain("sync: 'code'")
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: PLATFORM_STORAGE, collab: true, costCap: '0.1', commit: SHA, privateRepo: true })).toContain("sync: 'code,labels,issues,prs'")
+    const bucket: UsableMirrorStorage = { ok: true, kind: 's3', inputs: [['storage-kind', 's3']], secrets: [] }
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: bucket, collab: false, costCap: '0.1', commit: SHA, privateRepo: true })).toContain("sync: 'code,releases'")
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: PLATFORM_STORAGE, collab: false, costCap: '0.1', commit: SHA })).toContain("sync: 'code,releases'")
 
     const cli = mirrorCliCommands({ ...options, github: priv, name: 'secretapp' })
     expect(cli.createPrivate).toBe('dg repo create secretapp --private --network devnet --devnet-name sakura')
     expect(cli.copy).toContain('dg import github.com/acme/SecretApp --repo secretapp')
+  })
+})
+
+describe('LATEST_RELEASE', () => {
+  it("matches action/action.yml's version default, and a later release names PRIVATE_MIRROR_RELEASE", () => {
+    const yml = readFileSync(resolve(__dirname, '../../../action/action.yml'), 'utf8')
+    const version = /\n  version:\n(?:    .*\n)*?    default: "([^"]*)"/.exec(yml)?.[1]
+    expect(`v${version}`).toBe(LATEST_RELEASE)
+    if (LATEST_RELEASE !== 'v0.3.2') expect(PRIVATE_MIRROR_RELEASE).not.toBeNull()
   })
 })

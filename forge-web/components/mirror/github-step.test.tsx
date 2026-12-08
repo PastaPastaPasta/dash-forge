@@ -163,10 +163,13 @@ describe('GithubStep: informational hints and private sources', () => {
     answers.next = new GithubCheckError('not-found', 'not found publicly')
     const done = vi.fn()
     await act(async () => root.render(<GithubStep initial={null} way="cli" prefill="alice/private" onDone={done} />))
-    expect(host.textContent).toContain('GitHub hides private repositories from anonymous browser checks.')
-    expect(host.textContent).toContain('Check its owner and name.')
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Not found as a public repo. If it is private, continue as private')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
     const btn = host.querySelector<HTMLButtonElement>('[data-testid="mirror-github-as-private"]')!
     expect(btn).not.toBeNull()
+    expect(btn.className).toContain('bg-forge-700')
+    const checkBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Check on GitHub'))!
+    expect(checkBtn.className).not.toContain('bg-forge-700')
     await act(async () => btn.click())
     expect(host.querySelector('[data-testid="mirror-github-private"]')).not.toBeNull()
     const cont = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Continue')!
@@ -179,7 +182,8 @@ describe('GithubStep: informational hints and private sources', () => {
     answers.next = new GithubCheckError('private', 'is not public')
     await act(async () => root.render(<GithubStep initial={null} way="cli" prefill="alice/private" onDone={() => undefined} />))
     expect(host.querySelector('[data-testid="mirror-github-as-private"]')).not.toBeNull()
-    expect(host.textContent).not.toContain('Check its owner and name.')
+    expect(host.textContent).not.toContain('check its owner and name')
+    expect(host.textContent).toContain('This repo is private on GitHub.')
   })
 
   it('lets a user enter a private GitHub repository without calling GitHub anonymously', async () => {
@@ -196,7 +200,12 @@ describe('GithubStep: informational hints and private sources', () => {
       branch.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(answers.checks).toBe(0)
+    const summary = host.querySelector('[data-testid="mirror-github-private-summary"]')!
+    expect(summary.className).not.toMatch(/verify/)
+    expect(summary.querySelector('svg')).toBeNull()
     const submit = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Mirror acme/secret-app (private)'))!
+    expect(submit.className).toContain('whitespace-normal')
+    expect(submit.className).not.toContain('whitespace-nowrap')
     expect(submit.disabled).toBe(true)
     const box = host.querySelector<HTMLInputElement>('[data-testid="mirror-rights"] input[type="checkbox"]')!
     await act(async () => box.click())
