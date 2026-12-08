@@ -227,9 +227,10 @@ function BlobBody({
 }): JSX.Element {
   const { data, loading, error, cause } = useAsync(() => loadBlob(reader, tip, path), [tip.oid, path])
   const [deleting, setDeleting] = useState(false)
+  const holding = deleting && editAccess.allowed
   useEffect(() => {
-    onHoldChange?.(deleting)
-  }, [deleting, onHoldChange])
+    onHoldChange?.(holding)
+  }, [holding, onHoldChange])
   useEffect(() => () => onHoldChange?.(false), [onHoldChange])
   const router = useRouter()
   const isDir = cause instanceof IsDirectory
