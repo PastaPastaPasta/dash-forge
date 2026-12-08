@@ -84,6 +84,22 @@ describe('a thin members-only pack over the public context', () => {
     expect(reader.isMembersOnlyObject(gitOidHex('blob', secret))).toBe(true)
     expect(reader.isMembersOnlyObject(gitOidHex('blob', base))).toBe(false)
     expect(pub.reader.isMembersOnlyObject(gitOidHex('blob', base))).toBe(false)
+
+    // History-walk readers over a non-inMemory public index (large repos, e.g. TagCommit) wrap
+    // MembersIndex in WalkIndex and must preserve isMembersOnlyObject.
+    const pubIdx = new FragmentedIndex([pub.locator])
+    const rangedPub = {
+      count: pubIdx.count,
+      inMemory: false,
+      lookup: (oid: Uint8Array) => pubIdx.lookup(oid),
+      peek: (oid: Uint8Array) => pubIdx.peek(oid),
+      findByPrefix: (prefix: string, limit?: number) => pubIdx.findByPrefix(prefix, limit),
+      atOffset: (packRef: number, offset: number) => pubIdx.atOffset(packRef, offset),
+      preload: () => pubIdx.preload(),
+    }
+    const walkReader = new BrowseReader(new MembersIndex(rangedPub, members), membersPackSource(pub.packs, members)).forHistoryWalk()
+    expect(walkReader.isMembersOnlyObject(gitOidHex('blob', secret))).toBe(true)
+    expect(walkReader.isMembersOnlyObject(gitOidHex('blob', base))).toBe(false)
   })
 
   it('a base the public side does not hold fails the index, as a missing base does', async () => {
