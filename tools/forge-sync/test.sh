@@ -355,7 +355,7 @@ out=$(PATH="$root/ci-bin:$PATH" CI_LOG="$root/ci-log" CI_TRACK="$root/ci-track" 
 check "$out" "ready" "ci-import.sh preflight"
 passed=$((passed + 1))
 
-# 8 valid CIDs: all confirmed with `--`, routing provide bounded to <= 4 concurrent jobs.
+# 8 valid CIDs: all confirmed with `--`, detached routing provide bounded to <= 4 concurrent jobs.
 import_lines=""
 for c in "$CID_A" "$CID_B" "$CID_C" "$CID_D" "$CID_E" "$CID_F" "$CID_RAW" "$CID_V0"; do
     import_lines="${import_lines}$(printf 'Pinned root\t%s\tsuccess\n' "$c")"$'\n'
@@ -364,6 +364,13 @@ out=$(printf 'CAR' | PATH="$root/ci-bin:$PATH" CI_LOG="$root/ci-log" CI_TRACK="$
     FAKE_IMPORT_OUT="$import_lines" sh "$here/ci-import.sh")
 check "$(printf '%s\n' "$out" | grep -c '^confirmed	')" "8" "ci-import.sh confirmed 8 CIDs"
 grep -q -- "-- $CID_A" "$root/ci-log/pin" || { echo "FAIL: ci-import.sh must pass -- before CID in pin ls"; exit 1; }
+# Wait for the detached backgrounded xargs pool to finish all 8 provides.
+waited=0
+while [ ! -f "$root/ci-log/provide" ] || [ "$(wc -l <"$root/ci-log/provide" | tr -d ' ')" -lt 8 ]; do
+    waited=$((waited + 1))
+    [ "$waited" -le 50 ] || { echo "FAIL: detached ci-import.sh routing provide timed out"; exit 1; }
+    sleep 0.1
+done
 grep -q -- "-- $CID_A" "$root/ci-log/provide" || { echo "FAIL: ci-import.sh must pass -- before CID in routing provide"; exit 1; }
 check "$(wc -l <"$root/ci-log/provide" | tr -d ' ')" "8" "ci-import.sh provided all 8 CIDs"
 max_conc=$(sort -n "$root/ci-log/concurrency" | tail -n 1)

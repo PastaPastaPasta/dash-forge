@@ -137,18 +137,18 @@ expect out 'status=ok'
 expect out 'spent-dash=0'
 reject ann 'expires soon'
 
-# HTML escaping in GITHUB_STEP_SUMMARY: <, >, & are escaped in all untrusted summary fields.
+# HTML escaping in GITHUB_STEP_SUMMARY: plain Markdown cells escape <, >, &; code spans
+# keep literal characters while neutralizing backticks so nothing breaks out of the span.
 case=summary-html-escape
-printf '{"status":"error","source":"a<script>&b","repo":{"url":"dash://o/r><img>"},"sourceLicense":"MIT & <custom>","error":"fail <img src=x> & boom","counts":{}}' \
+printf '{"status":"error","source":"a`<b>&c","repo":{"url":"dash://o/r`<img>"},"sourceLicense":"MIT & <custom>","error":"fail <img src=x> & boom","counts":{}}' \
     >"$here/testdata/.xss.json"
 run_summary .xss.json || fail "exited non-zero"
 rm -f "$here/testdata/.xss.json"
-expect md 'a&lt;script&gt;&amp;b'
-expect md 'dash://o/r&gt;&lt;img&gt;'
+expect md '`a'\''<b>&c` → `dash://o/r'\''<img>`'
 expect md 'Source licence: MIT &amp; &lt;custom&gt;'
 expect md '**Error:** fail &lt;img src=x&gt; &amp; boom'
-reject md '<script>'
-reject md '<img'
+reject md 'Source licence: MIT & <custom>'
+reject md '**Error:** fail <img'
 
 # validate.sh: every INPUT_* is set explicitly; one override per case.
 validate() {
@@ -261,6 +261,19 @@ good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.c
 good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=https://127.0.0.1:5001
 bad INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=https://169.254.169.254:5001
 bad INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://10.0.0.1:5001
+# Opt-in allow-private-endpoints allows self-hosted RFC1918/service-container hosts while still blocking metadata/malformed hosts.
+good INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://10.0.0.5:9000 INPUT_S3_BUCKET=forge
+good INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://minio:9000 INPUT_S3_BUCKET=forge
+good INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://ipfs:5001
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://169.254.169.254/latest/meta-data INPUT_S3_BUCKET=forge
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://metadata.google.internal INPUT_S3_BUCKET=forge
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://0xa9fea9fe INPUT_S3_BUCKET=forge
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=maybe
+# Attestation input validation (default require; auto/skip for self-hosted/GHES runners).
+good INPUT_ATTESTATION=require
+good INPUT_ATTESTATION=auto
+good INPUT_ATTESTATION=skip
+bad INPUT_ATTESTATION=off
 
 # mirror.sh with stub binaries that record their arguments and environment.
 mkdir -p "$tmp/bin"
@@ -404,8 +417,10 @@ workspace_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/
 [[ -n "$workspace_version" && "$(default_of version)" == "$workspace_version" ]] ||
     fail "version defaults to '$(default_of version)', not the workspace version '$workspace_version' (bump both when cutting a release)"
 [ "$(default_of build-cache)" = true ] || fail "build-cache defaults to '$(default_of build-cache)'"
-grep -q 'DASH_FORGE_ATTESTATION: require' "$here/action.yml" || fail "DASH_FORGE_ATTESTATION must default to require"
-grep -q 'DASH_FORGE_ATTESTATION: auto' "$here/action.yml" && fail "DASH_FORGE_ATTESTATION must not be auto"
+[ "$(default_of attestation)" = require ] || fail "attestation input must default to require"
+[ "$(default_of allow-private-endpoints)" = false ] || fail "allow-private-endpoints input must default to false"
+grep -q 'DASH_FORGE_ATTESTATION: \${{ inputs\.attestation }}' "$here/action.yml" || fail "action.yml must pass inputs.attestation to DASH_FORGE_ATTESTATION"
+grep -q 'DASH_FORGE_ATTESTATION: auto' "$here/action.yml" && fail "DASH_FORGE_ATTESTATION must not hardcode auto"
 grep -q 'dash-forge-build@' "$here/action.yml" && fail "action.yml must not have broad dash-forge-build@ restore-keys"
 # The defaults pass validation as they are.
 good INPUT_NETWORK="$(default_of network)" INPUT_DEVNET_NAME="$devnet_default" INPUT_VERSION="$(default_of version)"

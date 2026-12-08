@@ -40,6 +40,16 @@ cell() {
     s=${s//|/\\|}
     printf '%s' "$s"
 }
+# Value inside a Markdown backtick code span: GFM escapes HTML inside backticks, so only
+# neutralize newlines, backticks and pipes (avoid rendering literal &amp; inside code spans).
+code_cell() {
+    local s=$1
+    s=${s//$'\r'/ }
+    s=${s//$'\n'/ }
+    s=${s//\`/\'}
+    s=${s//|/\\|}
+    printf '%s' "$s"
+}
 
 if ! jq -e 'type == "object"' "$json" >/dev/null 2>&1; then
     annotate error "Forge mirror failed" "no run summary was written (forge-import did not start, or failed before writing one); see the log above."
@@ -96,7 +106,7 @@ esac
 {
     printf '### %s\n\n' "$heading"
     # shellcheck disable=SC2016 # literal backticks: Markdown code spans
-    printf '`%s` → `%s`%s\n\n' "$(cell "${source:-?}")" "$(cell "${url:-?}")" "$([ "$created" = true ] && echo ' (repository created by this run)')"
+    printf '`%s` → `%s`%s\n\n' "$(code_cell "${source:-?}")" "$(code_cell "${url:-?}")" "$([ "$created" = true ] && echo ' (repository created by this run)')"
     case "$status" in
         dry_run) printf '| Would write | |\n|---|---:|\n' ;;
         # What a failed or capped run wrote before it stopped is on chain and paid for.

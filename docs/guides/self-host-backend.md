@@ -35,8 +35,8 @@ Not included: the [git-over-HTTPS gateway](../hosting/forge-gateway.md), which l
 
 The command does this, and is safe to run again:
 
-1. Installs Docker with Docker's own script if Docker is missing and it runs as root. Otherwise it asks you to install it.
-2. Writes everything into `~/forge-backend`, owned by the user who ran `sudo` (or `/opt/forge-backend` when run as root directly):
+1. Checks that Docker with Compose v2 is installed (if missing, it prints install instructions for your OS package manager and stops).
+2. Writes everything into `/opt/forge-backend` owned by `root:root` (`0700`) when run as root or via `sudo` (or `~/forge-backend` when run as a non-root user). If an older `sudo` install already exists at `~/forge-backend`, it stops and tells you how to pass `--dir` or move it to `/opt/forge-backend`:
 
    | File | What it is |
    |---|---|
@@ -73,7 +73,8 @@ Pass options after `sh -s --`, for example `… | sudo sh -s -- --domain ipfs.ex
 The script prints these lines with your own addresses filled in. Run them on the computer you push from:
 
 ```sh
-export FORGE_BACKEND_AUTH="$(ssh you@192.168.1.20 cat /home/you/forge-backend/forge-auth)"
+export FORGE_BACKEND_AUTH="$(ssh you@192.168.1.20 sudo -n cat /opt/forge-backend/forge-auth)"
+# If sudo asks for a password, run `sudo cat /opt/forge-backend/forge-auth` on the server and export its value.
 dg storage add forge-backend --kind ipfs-kubo --api http://192.168.1.20:5001 --gateway http://192.168.1.20:8080 --api-auth env:FORGE_BACKEND_AUTH
 dg storage test forge-backend && dg storage use forge-backend --global
 ```

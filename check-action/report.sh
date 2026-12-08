@@ -25,6 +25,16 @@ cell() {
   s="${s//|/\\|}"
   printf '%s' "$s"
 }
+# Value inside a Markdown backtick code span: GFM escapes HTML inside backticks, so only
+# neutralize newlines, backticks and pipes.
+code_cell() {
+  local s=$1
+  s="${s//$'\r'/ }"
+  s="${s//$'\n'/ }"
+  s="${s//\`/\'}"
+  s="${s//|/\\|}"
+  printf '%s' "$s"
+}
 write_output() {
   local name=$1 val=$2
   if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
@@ -91,7 +101,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "|---|---|"
     echo "| Check | $(cell "$(jq -r '.name' "$out")") |"
     echo "| Result | $(cell "$(jq -r '.conclusion // .checkStatus' "$out")") |"
-    echo "| Commit | \`$(cell "$(jq -r '.headOid' "$out")")\` |"
+    echo "| Commit | \`$(code_cell "$(jq -r '.headOid' "$out")")\` |"
     echo "| Cost | $(cell "$(jq -r '.cost.dash' "$out")") DASH |"
     echo "| On Forge | $(cell "$url") |"
   } >>"$GITHUB_STEP_SUMMARY"

@@ -102,6 +102,7 @@ case "$network" in
 esac
 
 case "${INPUT_INSTALL:-true}" in true|source|false) ;; *) die "install must be true, source or false";; esac
+case "${INPUT_ATTESTATION:-require}" in require|auto|skip) ;; *) die "attestation must be require, auto or skip";; esac
 case "${INPUT_BUILD_CACHE:-true}" in true|false) ;; *) die "build-cache must be true or false";; esac
 if [[ -n "${INPUT_VERSION:-}" ]]; then
   [[ "$INPUT_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] ||

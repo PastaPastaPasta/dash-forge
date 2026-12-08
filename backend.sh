@@ -495,7 +495,8 @@ print_next() {
     say "Next, on the computer you push from (needs dg: $INSTALL_DG_URL):"
     say ""
     if [ "$(id -u)" -eq 0 ] && [ -n "$OWNER_USER" ]; then
-        say "  export FORGE_BACKEND_AUTH=\"\$(ssh $me@$where sudo cat $DIR/forge-auth)\""
+        say "  export FORGE_BACKEND_AUTH=\"\$(ssh $me@$where sudo -n cat $DIR/forge-auth)\""
+        say "  # If sudo asks for a password, run \`sudo cat $DIR/forge-auth\` on the server and export its value."
     else
         say "  export FORGE_BACKEND_AUTH=\"\$(ssh $me@$where cat $DIR/forge-auth)\""
     fi
@@ -778,6 +779,13 @@ main() {
         DIR=$FORGE_BACKEND_DIR
     elif [ "$(id -u)" -eq 0 ]; then
         DIR=/opt/forge-backend
+        if [ -n "$OWNER_USER" ] && [ ! -e "$DIR/settings.env" ]; then
+            home=$(getent passwd "$OWNER_USER" 2>/dev/null | cut -d: -f6 || true)
+            legacy="${home:-/home/$OWNER_USER}/forge-backend"
+            if [ -e "$legacy/settings.env" ] || [ -e "$legacy/compose.yaml" ]; then
+                die "existing install found at $legacy (root/sudo installs now default to $DIR so a non-root user cannot replace container scripts). Pass --dir $legacy to manage that install, or migrate it as root: sudo mv $legacy $DIR && sudo chown -R root:root $DIR && sudo chmod 700 $DIR"
+            fi
+        fi
     else
         DIR="${HOME:?HOME is not set}/forge-backend"
     fi

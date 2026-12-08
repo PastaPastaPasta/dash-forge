@@ -86,8 +86,9 @@ workspace_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/
   fail "version defaults to '$(default_of version)', not the workspace version '$workspace_version'"
 [[ "$(default_of install)" == true ]] || fail "install defaults to '$(default_of install)'"
 [[ "$(default_of build-cache)" == true ]] || fail "build-cache defaults to '$(default_of build-cache)'"
-grep -q 'DASH_FORGE_ATTESTATION: require' "$here/action.yml" || fail "DASH_FORGE_ATTESTATION must default to require"
-grep -q 'DASH_FORGE_ATTESTATION: auto' "$here/action.yml" && fail "DASH_FORGE_ATTESTATION must not be auto"
+[[ "$(default_of attestation)" == require ]] || fail "attestation defaults to '$(default_of attestation)', not require"
+grep -q 'DASH_FORGE_ATTESTATION: \${{ inputs\.attestation }}' "$here/action.yml" || fail "check-action/action.yml must pass inputs.attestation to DASH_FORGE_ATTESTATION"
+grep -q 'DASH_FORGE_ATTESTATION: auto' "$here/action.yml" && fail "DASH_FORGE_ATTESTATION must not hardcode auto"
 grep -q 'dash-forge-build@' "$here/action.yml" && fail "check-action/action.yml must not have broad dash-forge-build@ restore-keys"
 
 case="matrix legs are separate checks"
@@ -150,6 +151,11 @@ refuse "details url in capitals" INPUT_JOB_STATUS=success INPUT_DETAILS_URL=HTTP
 refuse "devnet without a name" INPUT_JOB_STATUS=success INPUT_NETWORK=devnet
 refuse "devnet name with odd characters" INPUT_JOB_STATUS=success INPUT_NETWORK=devnet 'INPUT_DEVNET_NAME=a b'
 refuse "bad install" INPUT_JOB_STATUS=success INPUT_INSTALL=yes
+refuse "bad attestation" INPUT_JOB_STATUS=success INPUT_ATTESTATION=off
+case="valid attestation modes"
+for att in require auto skip; do
+  resolve INPUT_JOB_STATUS=success INPUT_ATTESTATION="$att" || fail "attestation=$att failed"
+done
 refuse "bad build-cache" INPUT_JOB_STATUS=success INPUT_BUILD_CACHE=maybe
 refuse "bad version" INPUT_JOB_STATUS=success INPUT_VERSION=latest
 refuse "a version that is a path" INPUT_JOB_STATUS=success INPUT_VERSION=../../x

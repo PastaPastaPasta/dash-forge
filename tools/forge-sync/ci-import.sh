@@ -43,6 +43,12 @@ while IFS= read -r cid; do
   printf 'confirmed\t%s\n' "$cid"
 done <"$cids_file"
 if [ -s "$cids_file" ]; then
-  # shellcheck disable=SC2016 # $1 is expanded by the inner sh invoked by xargs
-  xargs -n 1 -P 4 sh -c 'docker exec forge-ipfs ipfs routing provide -- "$1" >/dev/null 2>&1 || true' sh <"$cids_file" || true
+  # Detach so slow DHT provides never push the SSH session past replicate.sh's timeout.
+  # Open "$cids_file" on fd 3 synchronously before EXIT cleanup unlinks its path, then
+  # dup fd 3 onto stdin on the backgrounded command (POSIX forces bare `&` stdin to /dev/null).
+  (
+    exec 3<"$cids_file" >/dev/null 2>&1
+    # shellcheck disable=SC2016 # $1 is expanded by the inner sh invoked by xargs
+    xargs -n 1 -P 4 sh -c 'docker exec forge-ipfs ipfs routing provide -- "$1" >/dev/null 2>&1 || true' sh <&3 3<&- &
+  )
 fi

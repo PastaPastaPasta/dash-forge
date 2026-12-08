@@ -54,6 +54,9 @@ inputs:
   install:
     description: "true: install release `version`, or build dg from this action's own source (the ref in uses:) when `version` is empty. source: always build from source. false: use the dg already on PATH."
     default: "true"
+  attestation:
+    description: "Build provenance attestation check when installing a release: require (default; needs gh), auto (check when gh is logged in), or skip (SHA256SUMS only). Set auto on self-hosted runners without gh or GHES."
+    default: "require"
   build-cache:
     description: "A source build reuses compiled dependencies from actions/cache, trusted like any other cache of this repository. false: compile everything every run."
     default: "true"
@@ -102,6 +105,7 @@ runs:
         INPUT_NETWORK: ${{ inputs.network }}
         INPUT_DEVNET_NAME: ${{ inputs.devnet-name }}
         INPUT_INSTALL: ${{ inputs.install }}
+        INPUT_ATTESTATION: ${{ inputs.attestation }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_BUILD_CACHE: ${{ inputs.build-cache }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -121,6 +125,7 @@ runs:
       shell: bash
       env:
         INPUT_INSTALL: ${{ inputs.install }}
+        INPUT_ATTESTATION: ${{ inputs.attestation }}
         INPUT_VERSION: ${{ inputs.version }}
         FORGE_BINARIES: dg
         FORGE_INSTALL_SEVERITY: ${{ inputs.fail-on-error == 'true' && 'error' || 'warning' }}
@@ -146,12 +151,12 @@ runs:
         DASH_FORGE_VERSION: ${{ inputs.version }}
         DASH_FORGE_INSTALL_DIR: ${{ steps.plan.outputs.dir }}
         DASH_FORGE_BINARIES: dg
-        DASH_FORGE_ATTESTATION: require
+        DASH_FORGE_ATTESTATION: ${{ inputs.attestation }}
         GH_TOKEN: ${{ github.token }}
       # A failed install is reported by the report step, which honours fail-on-error.
       run: |
         if ! sh "$GITHUB_ACTION_PATH/../install.sh" >&2; then
-          echo "failed=dg $DASH_FORGE_VERSION could not be installed (if that release is not published, set install: 'source')" >>"$GITHUB_OUTPUT"
+          echo "failed=dg $DASH_FORGE_VERSION could not be installed (if attestation failed on a self-hosted/GHES runner without gh, set attestation: 'auto'; if that release is not published, set install: 'source')" >>"$GITHUB_OUTPUT"
         fi
 
     # A source build. Its compiled dependencies are cached across runs (build-cache) by exact

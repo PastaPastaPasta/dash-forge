@@ -112,6 +112,25 @@ check "script never curls get.docker.com" '! grep -q "get\.docker\.com" "$SCRIPT
 check "script never chowns DIR to OWNER_USER" '! grep -qE "chown.*OWNER_USER" "$SCRIPT"'
 check "script does not pass ipfs --api-auth on argv" '! grep -q "ipfs --api-auth" "$SCRIPT"'
 
+# SEC-H12 upgrade safety: under sudo, an existing ~$SUDO_USER/forge-backend install is never silently replaced by /opt/forge-backend.
+mkdir -p "$WORK/legacy-bin" "$WORK/legacy-home/forge-backend"
+: >"$WORK/legacy-home/forge-backend/settings.env"
+for cmd in uname printf cat sed awk grep tr od mktemp chmod mv rm mkdir ls stat dirname head cut find; do
+    p=$(command -v "$cmd" 2>/dev/null || true)
+    [ -n "$p" ] && ln -sf "$p" "$WORK/legacy-bin/$cmd"
+done
+printf '#!/bin/sh\necho 0\n' >"$WORK/legacy-bin/id"
+printf '#!/bin/sh\necho "alice:x:1000:1000::%s:/bin/sh"\n' "$WORK/legacy-home" >"$WORK/legacy-bin/getent"
+chmod +x "$WORK/legacy-bin/id" "$WORK/legacy-bin/getent"
+for subcmd in "" status down; do
+    # shellcheck disable=SC2086 # subcmd is intentionally empty or one word
+    if PATH="$WORK/legacy-bin" SUDO_USER=alice "$real_sh" "$SCRIPT" --no-start $subcmd >"$WORK/out" 2>"$WORK/err"; then
+        bad "sudo refuses to ignore legacy install (${subcmd:-up})"
+    else
+        check "sudo refuses to ignore legacy install (${subcmd:-up})" 'grep -qF -- "--dir $WORK/legacy-home/forge-backend" "$WORK/err"'
+    fi
+done
+
 # SEC-H12: partial secrets.env.XXXXXX temp file is cleaned up on failure/exit.
 mkdir -p "$WORK/trap-bin" "$WORK/trap-dir"
 real_chmod=$(command -v chmod)

@@ -84,6 +84,12 @@ inputs:
   install:
     description: "true: install release `version`, or build the Action's own source (the ref in uses:) when `version` is empty. source: always build the Action's own source. false: use dg, git-remote-dash and forge-import already on PATH."
     default: "true"
+  attestation:
+    description: "Build provenance attestation check when installing a release: require (default; needs gh), auto (check when gh is logged in), or skip (SHA256SUMS only). Set auto on self-hosted runners without gh or GHES."
+    default: "require"
+  allow-private-endpoints:
+    description: "true: allow s3-endpoint, s3-public-url, pinning-endpoint and ipfs-api on private IPs or single-label service-container hostnames (for self-hosted MinIO, Garage, RustFS or kubo). Cloud metadata IPs remain refused."
+    default: "false"
   build-cache:
     description: "A source build reuses compiled dependencies from actions/cache, trusted like any other cache of this repository. false: compile everything every run."
     default: "true"
@@ -128,6 +134,8 @@ runs:
         INPUT_GITHUB_REPO: ${{ inputs.github-repo }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_INSTALL: ${{ inputs.install }}
+        INPUT_ATTESTATION: ${{ inputs.attestation }}
+        INPUT_ALLOW_PRIVATE_ENDPOINTS: ${{ inputs.allow-private-endpoints }}
         INPUT_BUILD_CACHE: ${{ inputs.build-cache }}
         INPUT_STATE_CACHE: ${{ inputs.state-cache }}
         INPUT_FAIL_ON_PARTIAL: ${{ inputs.fail-on-partial }}
@@ -165,13 +173,13 @@ runs:
         DASH_FORGE_VERSION: ${{ inputs.version }}
         DASH_FORGE_INSTALL_DIR: ${{ steps.paths.outputs.bin }}
         DASH_FORGE_BINARIES: dg git-remote-dash forge-import
-        DASH_FORGE_ATTESTATION: require
+        DASH_FORGE_ATTESTATION: ${{ inputs.attestation }}
         GH_TOKEN: ${{ github.token }}
       # install.sh ships with this action (same ref): it checks the archive's sha256
       # against SHA256SUMS and verifies the build provenance attestation with gh.
       run: |
         sh "$GITHUB_ACTION_PATH/../install.sh" || {
-          echo "::error title=Dash Forge install::Dash Forge v${DASH_FORGE_VERSION#v} could not be installed (the log above says why). If that release is not published, set install: 'source' to build from the Action's own source."
+          echo "::error title=Dash Forge install::Dash Forge v${DASH_FORGE_VERSION#v} could not be installed (the log above says why). If attestation verification failed on a self-hosted or GHES runner without gh, set attestation: 'auto'; if the release is not published, set install: 'source'."
           exit 1
         }
 
