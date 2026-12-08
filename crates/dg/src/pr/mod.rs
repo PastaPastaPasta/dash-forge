@@ -89,13 +89,7 @@ pub async fn run(ctx: &Ctx, cmd: &PrCommand) -> Result<()> {
     match cmd {
         PrCommand::Status { repo } => crate::status::pr_status(ctx, repo).await,
         PrCommand::Create(args) => create(ctx, args).await,
-        PrCommand::List {
-            repo,
-            limit,
-            state,
-            include_hidden,
-            audience,
-        } => list(ctx, repo, *limit, *state, *include_hidden, *audience).await,
+        PrCommand::List(args) => list(ctx, args).await,
         PrCommand::View {
             repo,
             number,
@@ -561,6 +555,10 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
             .ok_or_else(|| crate::errors::usage("pass --title (the head commit is not local)"))?,
     };
 
+    let body_text = match &args.body_file {
+        Some(path) => inline::read_body_file(path)?,
+        None => args.body.clone(),
+    };
     // A body longer than the field is stored as a repository artifact (forge-v2.md §6.3); the
     // PR carries its first part and the line naming it.
     let planned = crate::long_body::Planned::new(
@@ -571,7 +569,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
             source_ref_name: &head_ref,
         },
         None,
-        &args.body,
+        &body_text,
         audience,
     )?;
     let mut input = PatchInput {
@@ -1004,20 +1002,86 @@ fn same_head_and_base(v: &PatchView, source_id: &str, head_ref: &str, base: &str
 // list / view
 // ---------------------------------------------------------------------------
 
+fn ref_matches(actual: &str, want: &str) -> bool {
+    short_branch_name(actual) == short_branch_name(want)
+}
+
+fn pr_row_matches_filters(
+    args: &crate::PrListArgs,
+    author: Option<&str>,
+    assignee: Option<&Option<String>>,
+    row: &PrRow,
+) -> bool {
+    if !args.audience.is_none_or(|a| a.matches(row.audience())) {
+        return false;
+    }
+    match row {
+        PrRow::Pr((v, _)) => {
+            author.is_none_or(|a| v.patch.author == a)
+                && args.labels.iter().all(|l| v.state.labels.contains(l))
+                && match assignee {
+                    None => true,
+                    Some(None) => v.state.assignees.is_empty(),
+                    Some(Some(a)) => v.state.assignees.contains(a),
+                }
+                && args
+                    .base
+                    .as_deref()
+                    .is_none_or(|b| ref_matches(&v.merge_base.ref_name, b))
+                && args.head.as_deref().is_none_or(|h| {
+                    v.patch
+                        .source_ref_name
+                        .as_deref()
+                        .is_some_and(|s| ref_matches(s, h))
+                })
+                && args.draft.is_none_or(|want| v.state.draft == want)
+        }
+        PrRow::Sealed(x) => {
+            args.labels.is_empty()
+                && assignee.is_none()
+                && args.base.is_none()
+                && args.head.is_none()
+                && args.draft.is_none()
+                && author.is_none_or(|a| x.placeholder.author == a)
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)] // the reads, then the JSON and the human list
-async fn list(
-    ctx: &Ctx,
-    repo: &str,
-    limit: u32,
-    state: crate::PrStateArg,
-    include_hidden: bool,
-    audience: Option<crate::AudienceArg>,
-) -> Result<()> {
+async fn list(ctx: &Ctx, args: &crate::PrListArgs) -> Result<()> {
+    if args.page == 0 {
+        return Err(crate::errors::usage("--page starts at 1"));
+    }
+    let repo = args.repo.as_str();
+    let state = args.state;
+    let include_hidden = args.include_hidden;
     let s = Reader::open_discussion(ctx, repo).await?;
+    let author = match &args.author {
+        Some(a) => Some(crate::meta::identity_arg(&s.client, || s.me(ctx), a).await?),
+        None => None,
+    };
+    let assignee = match args.assignee.as_deref() {
+        Some("none") => Some(None),
+        Some(a) => Some(Some(
+            crate::meta::identity_arg(&s.client, || s.me(ctx), a).await?,
+        )),
+        None => None,
+    };
     let handle = &s.repo;
     let collab = s.collab();
+    let filtered = args.author.is_some()
+        || !args.labels.is_empty()
+        || args.assignee.is_some()
+        || args.base.is_some()
+        || args.head.is_some()
+        || args.draft.is_some();
+    let fetch_limit = if filtered || args.page > 1 || args.sort == crate::PrSortArg::Oldest {
+        0
+    } else {
+        args.limit
+    };
     // A fixed number of requests for the whole page (D-500: it was about 9 per PR).
-    let (page, sealed) = collab.list_patch_views_read(handle, limit).await?;
+    let (page, sealed) = collab.list_patch_views_read(handle, fetch_limit).await?;
     // A public repo's members-only PRs this reader cannot open are rows of their own ("#4 ·
     // members-only pull request by @alice · open", DESIGN D14), filtered and moderated like
     // the others; malformed ones are counted.
@@ -1038,20 +1102,34 @@ async fn list(
         };
     let (hidden, more) = (page.hidden - sealed.len(), page.more);
     let read = page.rows.len() + sealed.len();
-    let mut rows: Vec<PrRow> = page
+    let mut matching_non_state: Vec<PrRow> = page
         .rows
         .into_iter()
         .map(PrRow::Pr)
         .chain(sealed.into_iter().map(PrRow::Sealed))
-        .filter(|r| {
-            let (open, merged) = r.open_merged();
-            state.matches(open, merged) && audience.is_none_or(|a| a.matches(r.audience()))
-        })
+        .filter(|r| pr_row_matches_filters(args, author.as_deref(), assignee.as_ref(), r))
         .collect();
-    // newest first, the two kinds interleaved by number
-    rows.sort_by_key(|r| std::cmp::Reverse(r.number()));
-    // The PRs the state filter left out, for the empty list's hint.
-    let others = read - rows.len();
+    let matched_all_states = matching_non_state.len();
+    matching_non_state.retain(|r| {
+        let (open, merged) = r.open_merged();
+        state.matches(open, merged)
+    });
+    let mut rows = matching_non_state;
+    match args.sort {
+        crate::PrSortArg::Newest => rows.sort_by_key(|r| std::cmp::Reverse(r.number())),
+        crate::PrSortArg::Oldest => rows.sort_by_key(PrRow::number),
+    }
+    // The PRs the state filter left out (among those matching the other filters), for the empty hint.
+    let others = matched_all_states.saturating_sub(rows.len());
+    let per = if args.limit == 0 {
+        100
+    } else {
+        args.limit as usize
+    };
+    let start = (args.page as usize - 1).saturating_mul(per);
+    let has_more_pages = start.saturating_add(per) < rows.len();
+    let rows: Vec<PrRow> = rows.into_iter().skip(start).take(per).collect();
+    let more = more || has_more_pages;
     // RC2 MOD: the PRs a maintainer hid, from the events already read (the feed).
     let threads: Vec<(forge_core::collab::v2::Target, &[forge_core::rules::Event])> =
         rows.iter().map(|r| (r.target(), r.events())).collect();

@@ -1859,6 +1859,15 @@ async fn log(ctx: &Ctx, repo: &str, sha: &str, name: &str, output: Option<&Path>
             json!({ "name": name, "bytes": bytes.len(), "output": p.display().to_string() }),
             || println!("✓ {} bytes written to {}", bytes.len(), p.display()),
         );
+    } else if ctx.json {
+        ctx.emit(
+            json!({
+                "name": name,
+                "bytes": bytes.len(),
+                "log": String::from_utf8_lossy(&bytes),
+            }),
+            || {},
+        );
     } else {
         use std::io::Write as _;
         std::io::stdout().write_all(&bytes)?;

@@ -1,6 +1,7 @@
-//! `forge-import`: mirror a GitHub repository or a GitLab project into forge-v2 (once, or
-//! incrementally from CI), or run the gist author-claim check.
+//! `forge-import`: mirror a GitHub repository or a GitLab project into Dash Forge (once, or
+//! incrementally from CI).
 
+use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -18,7 +19,7 @@ use forge_import::summary::{Status, Summary};
 #[command(
     name = "forge-import",
     version = env!("DASH_FORGE_VERSION"),
-    about = "Mirror a GitHub repository or a GitLab project into Dash Forge (forge-v2)",
+    about = "Mirror a GitHub repository or a GitLab project into Dash Forge",
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
@@ -37,7 +38,7 @@ struct Cli {
 #[derive(Debug, clap::Args)]
 #[allow(clippy::struct_excessive_bools)] // independent command-line flags
 struct RunArgs {
-    /// Destination forge-v2 repository: `owner/name`, `dash://owner/name`, a repo id, or a
+    /// Destination Dash Forge repository: `owner/name`, `dash://owner/name`, a repo id, or a
     /// bare name (yours). Created when missing and you are the owner. Default: the source's
     /// name.
     #[arg(long, alias = "repo-name")]
@@ -52,7 +53,7 @@ struct RunArgs {
     gitlab: source::GitlabOptions,
 
     /// Incremental state file: only items updated at the source since the last successful
-    /// run are read. Optional; what is already mirrored is always decided on chain. The
+    /// run are read. Optional; what is already mirrored is always checked on Dash Platform. The
     /// source read is also kept beside it (`<state>.source.json`, up to a day) until a run
     /// completes, so a restarted run reads only what changed since instead of everything.
     #[arg(long)]
@@ -191,8 +192,12 @@ fn finish(summary: &Summary, json: Option<&PathBuf>) -> ExitCode {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // Runs unattended (the Mirror Action): a sealed key file needs DASH_FORGE_PASSPHRASE.
-    forge_core::sealed::forbid_prompts();
+    // Unattended/CI runs (no interactive terminal, or CI env set) must never block on a
+    // passphrase prompt: a sealed key file needs DASH_FORGE_PASSPHRASE there. Interactive
+    // terminal runs may prompt cleanly.
+    if !std::io::stdin().is_terminal() || std::env::var_os("CI").is_some() {
+        forge_core::sealed::forbid_prompts();
+    }
     forge_core::logging::init_cli();
     match Box::pin(run(Cli::parse())).await {
         Ok(code) => code,

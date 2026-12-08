@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/ci-log.schema.json",
   "title": "dg ci log --json",
-  "description": "A check run's log written to a file (`-o`; without it the log is printed as it is).",
+  "description": "A check run's log: written to a file when `-o` is given (`output`), or returned inline as UTF-8 text (`log`) otherwise.",
   "type": "object",
   "properties": {
     "schemaVersion": {
@@ -16,13 +16,15 @@
     },
     "output": {
       "type": "string"
+    },
+    "log": {
+      "type": "string"
     }
   },
   "required": [
     "schemaVersion",
     "name",
-    "bytes",
-    "output"
+    "bytes"
   ],
   "additionalProperties": true
 }

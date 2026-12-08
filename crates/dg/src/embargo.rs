@@ -45,7 +45,7 @@ pub enum EmbargoCommand {
         /// The issue or pull request number that carries the date.
         number: u64,
         /// The repository (`owner/name`; default: this clone's).
-        #[arg(long)]
+        #[arg(short = 'R', long)]
         repo: Option<String>,
     },
     /// The release bot: publish every date that has come, in a clone of the repository.
@@ -999,6 +999,7 @@ async fn tag_and_release(
                 tag: tag.to_string(),
                 name: tag.to_string(),
                 notes,
+                notes_file: None,
                 yanked: None,
                 assets: Vec::new(),
                 storage: None,
