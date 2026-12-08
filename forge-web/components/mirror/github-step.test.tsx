@@ -183,6 +183,7 @@ describe('GithubStep: informational hints and private sources', () => {
     await act(async () => root.render(<GithubStep initial={null} way="cli" prefill="alice/private" onDone={() => undefined} />))
     expect(host.querySelector('[data-testid="mirror-github-as-private"]')).not.toBeNull()
     expect(host.textContent).not.toContain('check its owner and name')
+    expect(host.textContent).toContain('This repo is private on GitHub.')
   })
 
   it('lets a user enter a private GitHub repository without calling GitHub anonymously', async () => {

@@ -56,6 +56,7 @@ import {
   dfk1,
   latestCommit,
   LATEST_RELEASE,
+  PRIVATE_MIRROR_RELEASE,
   LFS_NOTE,
   licenseNotice,
   mirrorRepoInput,
@@ -860,7 +861,7 @@ export function WorkflowStep({
                     {repoKeyResult?.status === 'none' ? (
                       <Hint>
                         This browser does not hold your encryption key. Add it in{' '}
-                        <Link href={PRIVATE_REPOS_SETTINGS} className="font-medium text-forge-700 underline dark:text-forge-400">Settings → Members-only and private content</Link>, then come back: the value shows here.
+                        <Link href={PRIVATE_REPOS_SETTINGS} target="_blank" rel="noopener" className="font-medium text-forge-700 underline dark:text-forge-400">Settings → Members-only and private content</Link> (opens a new tab), then reload this page: the value shows here.
                       </Hint>
                     ) : null}
                     {repoKeyResult?.status === 'error' ? <Hint tone="danger">{repoKeyResult.reason}</Hint> : null}
@@ -919,7 +920,7 @@ export function WorkflowStep({
             </span>
           </span>
         </label>
-        {noReleases ? <Hint>Releases are left out: a private repo&apos;s release files need storage of your own, and on Platform every run would end partial.</Hint> : null}
+        {noReleases ? <Hint>Releases are left out: a private repo&apos;s release files need storage of your own, and on Platform a release with files would leave every run partial.</Hint> : null}
         {yaml.error ? <Hint tone="danger">{yaml.error}</Hint> : null}
         {yaml.text ? (
           <>
@@ -936,10 +937,10 @@ export function WorkflowStep({
             </div>
             <Hint>
               The first run builds the tools from this site&apos;s commit, which takes a few minutes. Later runs reuse the cache.{' '}
-              {privateRepo ? (
+              {privateRepo && PRIVATE_MIRROR_RELEASE === null ? (
                 <>Keep this commit: private mirrors need a release newer than {LATEST_RELEASE}, and there is none yet.</>
               ) : (
-                <>Or use prebuilt binaries: pin a release tag (<span className="font-mono">action@{LATEST_RELEASE}</span> or later) and remove the <span className="font-mono">install</span> line.</>
+                <>Or use prebuilt binaries: pin a release tag (<span className="font-mono">action@{privateRepo ? PRIVATE_MIRROR_RELEASE : LATEST_RELEASE}</span> or later) and remove the <span className="font-mono">install</span> line.</>
               )}
             </Hint>
           </>
@@ -969,10 +970,14 @@ function RepoKeyExportFallback({ repo, github }: { repo: string; github: GithubN
         Or export it with dg
       </summary>
       <div className="mt-1 space-y-1">
-        <p>
-          Needs a dg newer than {LATEST_RELEASE}, from source:{' '}
-          <span className="font-mono">cargo install --locked --git https://github.com/{DASH_FORGE_REPO.owner}/{DASH_FORGE_REPO.name} dg</span>
-        </p>
+        {PRIVATE_MIRROR_RELEASE === null ? (
+          <p>
+            Needs a dg newer than {LATEST_RELEASE}, from source:{' '}
+            <span className="font-mono">cargo install --locked --git https://github.com/{DASH_FORGE_REPO.owner}/{DASH_FORGE_REPO.name} dg</span>
+          </p>
+        ) : (
+          <p>Needs dg {PRIVATE_MIRROR_RELEASE} or later.</p>
+        )}
         <CopyBlock text={lines} label="Copy the dg export commands" />
       </div>
     </details>

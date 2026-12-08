@@ -78,6 +78,13 @@ describe('mirror fiat costs and budgets', () => {
     expect(field('runner-budget').querySelector('[data-testid="fiat-note"]')).toBeNull()
   })
 
+  it('says a private source budget is sized for a small repo', async () => {
+    await render(<KeyStep identity="identity" github={github} record={null} secret={null} suggestedBudget="0.5" onCreated={() => {}} onDone={() => {}} />)
+    expect(field('runner-budget').textContent).not.toContain('Sized for a small repo')
+    await render(<KeyStep identity="identity" github={{ ...github, private: true }} record={null} secret={null} suggestedBudget="0.5" onCreated={() => {}} onDone={() => {}} />)
+    expect(field('runner-budget').textContent).toContain("Sized for a small repo, since a private repo's size can't be read from here.")
+  })
+
   it('prices the registered runner key budget as a bound', async () => {
     await render(<KeyStep identity="identity" github={github} record={runnerKey} secret="fake-runner-secret" suggestedBudget="0.5" onCreated={() => {}} onDone={() => {}} />)
     expect(host.textContent).toContain('Key 3 is on your identity: 0.5 DASH budget (≤ $20.00 on mainnet), until')

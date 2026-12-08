@@ -142,6 +142,16 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect([...host.querySelectorAll('a')].some((a) => a.getAttribute('href')?.includes('#private-repos'))).toBe(true)
   })
 
+  it('shows a key export failure with the collapsed dg fallback', async () => {
+    await act(async () => {
+      root.render(
+        <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} repoName="project" privateRepo repoKeyResult={{ status: 'error', reason: 'Could not load this repository' }} storage={S3} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
+      )
+    })
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load this repository')
+    expect(host.querySelector<HTMLDetailsElement>('details[data-testid="mirror-repokey-dg"]')?.open).toBe(false)
+  })
+
   it('keeps the prebuilt-binaries hint for a public mirror', async () => {
     await render()
     expect(host.textContent).toContain('action@v0.3.2')

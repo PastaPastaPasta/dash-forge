@@ -375,11 +375,14 @@ export interface WorkflowOptions {
   readonly privateRepo?: boolean
 }
 
-/**
- * The newest Dash Forge release, and the last whose Action and dg predate private mirrors
- * (`DASH_FORGE_REPO_KEY`, `dg repo keys export`): a private mirror builds from a commit instead.
- */
+/** The newest Dash Forge release: its Action and binaries can be pinned instead of a commit. */
 export const LATEST_RELEASE = 'v0.3.2'
+
+/**
+ * The first release whose Action and dg have private mirrors (`DASH_FORGE_REPO_KEY`,
+ * `dg repo keys export`), or null while none does: until then a private mirror builds from a commit.
+ */
+export const PRIVATE_MIRROR_RELEASE: string | null = null
 
 /**
  * The Action's `sync`. A private repository's releases are sealed, and a release with files
