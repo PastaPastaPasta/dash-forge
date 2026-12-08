@@ -286,46 +286,40 @@ export function MarkdownEditor({
             Preview
           </button>
         </div>
-        {tab === 'write' || tools ? (
-          <div className="ml-auto flex flex-wrap items-center gap-1 pb-1">
-            {tab === 'write' ? (
-              <div
-                role="toolbar"
-                aria-label="Formatting"
-                aria-controls={id}
-                className="flex flex-wrap items-center gap-0.5"
-                onKeyDown={onToolbarKeyDown}
-                data-testid="markdown-toolbar"
-              >
-                {TOOLBAR_ITEMS.map((item, i) => {
-                  const Icon = item.icon
-                  const title = item.shortcutKey ? `${item.label} (${mod}+${item.shortcutKey})` : item.label
-                  return (
-                    <button
-                      key={item.format}
-                      type="button"
-                      tabIndex={i === activeTool ? 0 : -1}
-                      aria-label={item.label}
-                      aria-keyshortcuts={item.shortcutKey ? `${mac ? 'Meta' : 'Control'}+${item.shortcutKey}` : undefined}
-                      title={title}
-                      data-testid={`md-tool-${item.format}`}
-                      onFocus={() => setActiveTool(i)}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => runFormat(item.format)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded text-anvil-600 transition-colors hover:bg-anvil-100 hover:text-anvil-900 coarse:h-11 coarse:w-11 dark:text-anvil-300 dark:hover:bg-anvil-800 dark:hover:text-anvil-50"
-                    >
-                      <Icon className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  )
-                })}
-              </div>
-            ) : null}
-            {tools}
-          </div>
-        ) : null}
+        {tools ? <div className="ml-auto pb-1">{tools}</div> : null}
       </div>
       {tab === 'write' ? (
         <div id={writePanelId} role="tabpanel" aria-labelledby={writeTabId}>
+          <div
+            role="toolbar"
+            aria-label="Formatting"
+            aria-controls={id}
+            className="flex items-center gap-0.5 overflow-x-auto overscroll-x-contain rounded-t-md rounded-tl-none border border-b-0 border-anvil-300 bg-anvil-50 px-1.5 py-1.5 [scrollbar-width:none] dark:border-anvil-700 dark:bg-anvil-900 [&::-webkit-scrollbar]:hidden"
+            onKeyDown={onToolbarKeyDown}
+            data-testid="markdown-toolbar"
+          >
+            {TOOLBAR_ITEMS.map((item, i) => {
+              const Icon = item.icon
+              const title = item.shortcutKey ? `${item.label} (${mod}+${item.shortcutKey})` : item.label
+              return (
+                <button
+                  key={item.format}
+                  type="button"
+                  tabIndex={i === activeTool ? 0 : -1}
+                  aria-label={item.label}
+                  aria-keyshortcuts={item.shortcutKey ? `${mac ? 'Meta' : 'Control'}+${item.shortcutKey}` : undefined}
+                  title={title}
+                  data-testid={`md-tool-${item.format}`}
+                  onFocus={() => setActiveTool(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => runFormat(item.format)}
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-anvil-700 transition-colors hover:bg-anvil-200/70 hover:text-anvil-900 coarse:h-11 coarse:w-11 dark:text-anvil-300 dark:hover:bg-anvil-800 dark:hover:text-anvil-50"
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              )
+            })}
+          </div>
           <label htmlFor={id} className="sr-only">{label}</label>
           <Textarea
             ref={setFieldRef}
@@ -336,7 +330,7 @@ export function MarkdownEditor({
             aria-keyshortcuts={onSubmit ? 'Meta+Enter Control+Enter' : undefined}
             aria-describedby={onSubmit ? cueId : undefined}
             placeholder={placeholder}
-            className="min-h-[120px] rounded-tl-none"
+            className="block min-h-[120px] rounded-t-none"
             autoFocus={autoFocus}
           />
         </div>
@@ -348,7 +342,7 @@ export function MarkdownEditor({
           aria-labelledby={previewTabId}
           tabIndex={0}
           onKeyDown={onPreviewKey}
-          className="min-h-[120px] rounded-md rounded-tl-none border border-anvil-300 px-3 py-2 dark:border-anvil-700"
+          className="min-h-[161px] rounded-md rounded-tl-none border border-anvil-300 px-3 py-2 coarse:min-h-[177px] dark:border-anvil-700"
           data-testid="markdown-preview"
         >
           {value.trim() === '' ? <p className="italic text-anvil-500 dark:text-anvil-400">Nothing to preview.</p> : <MarkdownView source={value} links={links} suggestion={suggestion} />}

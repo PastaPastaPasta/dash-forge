@@ -136,15 +136,19 @@ describe('MarkdownEditor', () => {
     expect(writeTab!.getAttribute('aria-selected')).toBe('true')
   })
 
-  it('renders an accessible formatting toolbar in Write mode with roving focus and hides it in Preview', () => {
+  it('renders an accessible formatting toolbar inside the Write panel with roving focus and hides it in Preview', () => {
     act(() => root.render(<Harness initial="hello world" />))
+    const writePanel = el.querySelector<HTMLDivElement>('#f-write-panel')!
     const toolbar = el.querySelector<HTMLDivElement>('[data-testid="markdown-toolbar"]')!
     expect(toolbar).not.toBeNull()
+    expect(writePanel.contains(toolbar)).toBe(true)
+    expect(toolbar.className).toContain('overflow-x-auto')
     expect(toolbar.getAttribute('role')).toBe('toolbar')
     expect(toolbar.getAttribute('aria-controls')).toBe('f')
 
     const buttons = [...toolbar.querySelectorAll<HTMLButtonElement>('button')]
     expect(buttons.length).toBe(10)
+    expect(buttons.every((b) => b.className.includes('shrink-0'))).toBe(true)
     expect(buttons.map((b) => b.tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1, -1, -1, -1])
 
     // ArrowRight / ArrowLeft / End / Home move roving focus within the toolbar.

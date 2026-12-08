@@ -42,10 +42,48 @@ describe('applyFormat', () => {
     expect(applyFormat('1. first\n2. second', 3, 18, 'numberedList')).toEqual({ value: 'first\nsecond', start: 0, end: 12 })
   })
 
+  it('leaves blank lines untouched and avoids prefix stacking on mixed selections', () => {
+    // Blank lines inside a multi-line selection are ignored when deciding remove and left unprefixed.
+    expect(applyFormat('- a\n\n- b', 0, 8, 'bulletList')).toEqual({ value: 'a\n\nb', start: 0, end: 4 })
+    expect(applyFormat('a\n\nb', 0, 4, 'bulletList')).toEqual({ value: '- a\n\n- b', start: 2, end: 8 })
+    expect(applyFormat('a\n   \nb', 0, 7, 'bulletList')).toEqual({ value: '- a\n   \n- b', start: 2, end: 11 })
+    expect(applyFormat('a\n\nb', 0, 4, 'numberedList')).toEqual({ value: '1. a\n\n2. b', start: 3, end: 10 })
+    expect(applyFormat('1. a\n\n2. b', 0, 10, 'numberedList')).toEqual({ value: 'a\n\nb', start: 0, end: 4 })
+    expect(applyFormat('> a\n>\n> b', 0, 9, 'quote')).toEqual({ value: 'a\n\nb', start: 0, end: 4 })
+    expect(applyFormat('> a\n\n> b', 0, 8, 'quote')).toEqual({ value: 'a\n\nb', start: 0, end: 4 })
+
+    // Single blank line still inserts a prefix at the caret.
+    expect(applyFormat('', 0, 0, 'bulletList')).toEqual({ value: '- ', start: 2, end: 2 })
+    expect(applyFormat('a\n', 2, 2, 'quote')).toEqual({ value: 'a\n> ', start: 4, end: 4 })
+
+    // Mixed already-prefixed and plain lines complete the format without doubling.
+    expect(applyFormat('- a\nb', 0, 5, 'bulletList')).toEqual({ value: '- a\n- b', start: 0, end: 7 })
+    expect(applyFormat('> a\nb', 0, 5, 'quote')).toEqual({ value: '> a\n> b', start: 0, end: 7 })
+    expect(applyFormat('1. a\n- b', 0, 8, 'numberedList')).toEqual({ value: '1. a\n2. b', start: 0, end: 9 })
+    expect(applyFormat('- a\n1. b', 0, 8, 'numberedList')).toEqual({ value: '1. a\n2. b', start: 3, end: 9 })
+
+    // Competing heading or list prefixes swap cleanly instead of stacking.
+    expect(applyFormat('## Title', 3, 8, 'heading')).toEqual({ value: '### Title', start: 4, end: 9 })
+    expect(applyFormat('- [ ] todo', 0, 10, 'bulletList')).toEqual({ value: '- todo', start: 2, end: 6 })
+    expect(applyFormat('- [x] done', 0, 10, 'taskList')).toEqual({ value: 'done', start: 0, end: 4 })
+    expect(applyFormat('- one\n- two', 0, 11, 'taskList')).toEqual({ value: '- [ ] one\n- [ ] two', start: 6, end: 19 })
+    expect(applyFormat('1. one\n2. two', 0, 13, 'bulletList')).toEqual({ value: '- one\n- two', start: 2, end: 11 })
+  })
+
   it('wraps and unwraps fenced code blocks with clean line breaks', () => {
     expect(applyFormat('let x = 1', 0, 9, 'codeBlock')).toEqual({ value: '```\nlet x = 1\n```', start: 4, end: 13 })
     expect(applyFormat('```\nlet x = 1\n```', 4, 13, 'codeBlock')).toEqual({ value: 'let x = 1', start: 0, end: 9 })
+    expect(applyFormat('```ts\nlet x = 1\n```', 6, 15, 'codeBlock')).toEqual({ value: 'let x = 1', start: 0, end: 9 })
+    expect(applyFormat('```ts\nlet x = 1\n```', 0, 19, 'codeBlock')).toEqual({ value: 'let x = 1', start: 0, end: 9 })
+    expect(applyFormat('x\ny', 0, 2, 'codeBlock')).toEqual({ value: '```\nx\n```\ny', start: 4, end: 5 })
     expect(applyFormat('hi', 2, 2, 'codeBlock')).toEqual({ value: 'hi\n```\n\n```', start: 7, end: 7 })
+    // Two separate fenced blocks selected together are not treated as a single block to unwrap.
+    const two = '```\na\n```\nmid\n```\nb\n```'
+    expect(applyFormat(two, 0, two.length, 'codeBlock')).toEqual({
+      value: `\`\`\`\n${two}\n\`\`\``,
+      start: 4,
+      end: 4 + two.length,
+    })
   })
 
   it('maps keys to formats', () => {
