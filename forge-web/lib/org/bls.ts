@@ -42,12 +42,23 @@ export function evalCommitments(commitmentsHex: readonly string[], x: number): G
 }
 
 export function lagrangeAtZero(i: number, indices: readonly number[]): bigint {
+  if (!Number.isSafeInteger(i) || i <= 0 || indices.length === 0) {
+    throw new Error('Lagrange index must be a positive integer')
+  }
+  const seen = new Set<number>()
   let num = 1n
   let den = 1n
   for (const j of indices) {
+    if (!Number.isSafeInteger(j) || j <= 0 || seen.has(j)) {
+      throw new Error('Lagrange indices must be distinct positive integers')
+    }
+    seen.add(j)
     if (j === i) continue
     num = mod(num * BigInt(j))
     den = mod(den * BigInt(j - i))
+  }
+  if (!seen.has(i)) {
+    throw new Error('Lagrange index not in evaluation set')
   }
   return mod(num * Fr.inv(den))
 }
@@ -75,9 +86,11 @@ export function combineShares(sharesByIndex: Readonly<Record<number, string>>): 
     .sort((a, b) => a - b)
   let acc: ReturnType<typeof sigs.Signature.fromBytes> | null = null
   for (const i of indices) {
-    const term = sigs.Signature.fromBytes(unhex(sharesByIndex[i] as string)).multiply(lagrangeAtZero(i, indices))
+    const point = sigs.Signature.fromBytes(unhex(sharesByIndex[i] as string))
+    if (point.equals(G2.ZERO)) throw new Error('identity share signature')
+    const term = point.multiply(lagrangeAtZero(i, indices))
     acc = acc ? acc.add(term) : term
   }
-  if (acc === null) throw new Error('no shares to combine')
+  if (acc === null || acc.equals(G2.ZERO)) throw new Error('no shares to combine')
   return hex(sigs.Signature.toBytes(acc))
 }

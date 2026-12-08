@@ -92,6 +92,16 @@ export function forgetOrg(network: string, orgId: string): void {
     network,
     read(network).filter((r) => r.orgId !== orgId),
   )
+  const dKey = dismissedKey(network, orgId)
+  const hadDismissed = dismissed.delete(dKey)
+  try {
+    globalThis.localStorage?.removeItem(dKey)
+  } catch {
+    /* ignore storage cleanup error */
+  }
+  if (hadDismissed) {
+    for (const l of dismissListeners) l()
+  }
 }
 
 export function subscribeOrgs(listener: () => void): () => void {

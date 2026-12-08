@@ -81,17 +81,31 @@ pub fn eval_commitments(commitments: &[G1Projective], x: u64) -> G1Projective {
     acc
 }
 
-pub fn lagrange_at_zero(i: u64, indices: &[u64]) -> Scalar {
+/// Lagrange coefficient `λ_i(0)` over distinct, non-zero evaluation points `indices` containing `i`.
+/// Returns `None` if `i == 0`, any index is `0`, `indices` contains duplicates, or `i` is absent.
+pub fn lagrange_at_zero(i: u64, indices: &[u64]) -> Option<Scalar> {
+    if i == 0 || indices.is_empty() {
+        return None;
+    }
+    let mut seen_i = false;
     let mut num = Scalar::ONE;
     let mut den = Scalar::ONE;
-    for &j in indices {
+    for (pos, &j) in indices.iter().enumerate() {
+        if j == 0 || indices[..pos].contains(&j) {
+            return None;
+        }
         if j == i {
+            seen_i = true;
             continue;
         }
         num *= Scalar::from(j);
         den *= Scalar::from(j) - Scalar::from(i);
     }
-    num * Option::<Scalar>::from(den.invert()).expect("distinct indices")
+    if !seen_i {
+        return None;
+    }
+    let inv = Option::<Scalar>::from(den.invert())?;
+    Some(num * inv)
 }
 
 pub fn hash_to_g2(message: &[u8]) -> G2Projective {
@@ -122,12 +136,52 @@ pub fn verify(signature: &[u8], message: &[u8], public_key: &str) -> bool {
         == pairing(&pk.to_affine(), &hash_to_g2(message).to_affine())
 }
 
-/// `Σ λⱼ·σⱼ` over the given `(index, share signature)` pairs.
+/// `Σ λⱼ·σⱼ` over the given distinct, non-zero `(index, share signature)` pairs.
 pub fn combine(shares: &[(u64, Vec<u8>)]) -> Option<[u8; 96]> {
+    if shares.is_empty() {
+        return None;
+    }
     let indices: Vec<u64> = shares.iter().map(|(i, _)| *i).collect();
     let mut acc = G2Projective::IDENTITY;
     for (i, sig) in shares {
-        acc += g2_from_bytes(sig)? * lagrange_at_zero(*i, &indices);
+        let point = g2_from_bytes(sig)?;
+        if bool::from(point.is_identity()) {
+            return None;
+        }
+        acc += point * lagrange_at_zero(*i, &indices)?;
+    }
+    if bool::from(acc.is_identity()) {
+        return None;
     }
     Some(g2_bytes(&acc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lagrange_and_combine_reject_duplicates_zero_and_empty() {
+        assert!(lagrange_at_zero(1, &[]).is_none());
+        assert!(lagrange_at_zero(0, &[0, 1]).is_none());
+        assert!(lagrange_at_zero(1, &[0, 1]).is_none());
+        assert!(lagrange_at_zero(1, &[1, 1, 2]).is_none());
+        assert!(lagrange_at_zero(2, &[1, 1, 2]).is_none());
+        assert!(lagrange_at_zero(3, &[1, 2]).is_none());
+
+        assert!(combine(&[]).is_none());
+        let s1 = Scalar::from(7u64);
+        let s2 = Scalar::from(11u64);
+        let coeffs = [s1, s2];
+        let msg = b"dash-forge threshold test";
+        let sig1 = sign_share(&eval_poly(&coeffs, 1), msg).to_vec();
+        let sig2 = sign_share(&eval_poly(&coeffs, 2), msg).to_vec();
+        // Duplicate index returns None instead of panicking or corrupting the signature.
+        assert!(combine(&[(1, sig1.clone()), (1, sig1.clone())]).is_none());
+        assert!(combine(&[(1, sig1.clone()), (1, sig1.clone()), (2, sig2.clone())]).is_none());
+        assert!(combine(&[(0, sig1.clone()), (1, sig2.clone())]).is_none());
+        // Valid 2-of-2 combination verifies against the group public key g1(coeffs[0]).
+        let combined = combine(&[(1, sig1), (2, sig2)]).expect("valid combine");
+        assert!(verify(&combined, msg, &g1_hex(&g1(&coeffs[0]))));
+    }
 }

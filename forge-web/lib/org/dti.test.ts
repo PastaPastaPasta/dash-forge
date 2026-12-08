@@ -200,4 +200,28 @@ describe('dti/1 negatives', () => {
     const bc = sealEnvelope(stranger, V.room, 'broadcast', { proposalId: ONE, result: { ok: true, confirmed: true } })
     expect(reduce([...base, V.approvals.m1, V.approvals.m3, bc]).proposals[ONE]!.status).toBe('ready')
   })
+
+  it('rejects extra top-level envelope fields, small-order Ed25519 keys, and invalid BLS indices', async () => {
+    const { lagrangeAtZero, combineShares } = await import('./bls')
+    const { ed25519 } = await import('@noble/curves/ed25519.js')
+    const { canonical, hex, utf8 } = await import('./util')
+
+    // Signed envelope carrying an unknown top-level field must be rejected.
+    const keys = participantKeys(new Uint8Array(64).fill(7))
+    const unsignedExtra = { v: 1, room: V.room, type: 'hello', from: keys.authPub, at: '2026-11-24T19:30:31.000Z', body: {}, extra: 'x'.repeat(512) }
+    const sig = hex(ed25519.sign(utf8(`dti/1|envelope|${canonical(unsignedExtra)}`), keys.authSecret))
+    expect(verifyEnvelope({ ...unsignedExtra, sig })).toBe(false)
+
+    // Small-order identity point (0100...00) must fail strict verification.
+    const smallOrder = `01${'00'.repeat(31)}`
+    const fakeSig = `01${'00'.repeat(63)}`
+    expect(verifyEnvelope({ v: 1, room: V.room, type: 'hello', from: smallOrder, at: '2026-11-24T19:30:31.000Z', body: {}, sig: fakeSig })).toBe(false)
+
+    // Duplicate, zero, negative, or missing Lagrange indices must throw instead of silently corrupting weights.
+    expect(() => lagrangeAtZero(1, [1, 1, 2])).toThrow()
+    expect(() => lagrangeAtZero(0, [0, 1])).toThrow()
+    expect(() => lagrangeAtZero(1, [0, 1])).toThrow()
+    expect(() => lagrangeAtZero(3, [1, 2])).toThrow()
+    expect(() => combineShares({})).toThrow()
+  })
 })

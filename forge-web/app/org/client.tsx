@@ -196,14 +196,15 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
 
   if (record === null) return <VisitorOrgPage orgId={orgId} />
 
-  if (isForgeRoom(record)) return <ForgeOrgPage orgId={orgId} record={record} requestId={requestId} />
+  if (isForgeRoom(record)) return <ForgeOrgPage orgId={orgId} record={record} requestId={requestId} sent={sent} />
   const shownRecord = view?.record ?? record
   const visible = view?.requests.filter((r) => !dismissed.has(r.request.id)) ?? []
   const isOpen = (r: RequestView): boolean => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid'
   const open = visible.filter((r) => isOpen(r) && !finished.has(r.request.id))
-  const earlier = visible.filter((r) => !isOpen(r))
   const linked = view && requestId !== '' ? findRequest(view.requests, requestId) : null
   const focused = linked && !dismissed.has(linked.request.id) ? linked : null
+  const shownLinked = focused !== null && !open.includes(focused) ? focused : null
+  const earlier = visible.filter((r) => !isOpen(r) && r !== shownLinked)
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
@@ -246,7 +247,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
           </p>
         ) : null}
         {view !== null && open.length === 0 && linked === null ? <p className="text-dense text-anvil-500 dark:text-anvil-400">Nothing waiting.</p> : null}
-        {view !== null && focused !== null && !open.includes(focused) ? <RequestCard view={view} request={focused} highlight /> : null}
+        {view !== null && shownLinked !== null ? <RequestCard view={view} request={shownLinked} highlight /> : null}
         {view !== null ? open.map((r) => <RequestCard key={r.request.id} view={view} request={r} highlight={r.request.id === requestId} />) : null}
         {view !== null && earlier.length > 0 ? (
           <details>
@@ -348,7 +349,7 @@ function useOrgRepos(orgId: string) {
  * none, with Add a member as a secondary one; else Add a member), the change in progress, open
  * requests, and the rest collapsed.
  */
-function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: OrgRecord; requestId: string }): JSX.Element {
+function ForgeOrgPage({ orgId, record, requestId, sent }: { orgId: string; record: OrgRecord; requestId: string; sent: boolean }): JSX.Element {
   const { view, error, reload } = useOrgView(orgId)
   const forge = useForgeOrg(orgId, record.room, { seeds: record.identityId ? [record.identityId] : [] })
   const repos = useOrgRepos(orgId)
@@ -359,21 +360,43 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
   const size = current?.config.participants.length ?? view?.roster.members.length ?? record.members.length
   const { signer } = useAuth()
   const records = useOrgRecords()
+  const dismissed = useDismissed(orgId)
   // A done change stays while this member's tab still has its share to keep (Finish).
   const active = forge.changes.filter((c) => (c.stage !== 'done' && c.stage !== 'stale') || (c.stage === 'done' && changeNeedsMyKey(c, signer?.identityId ?? null, isRecorded(records, orgId, c))))
   const noRepos = repos.data !== null && repos.data.owned.length === 0
   const finished = useFinishedIds(orgId)
-  const open = (view?.requests ?? []).filter((r) => (r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid') && !finished.has(r.request.id))
+  const visible = view?.requests.filter((r) => !dismissed.has(r.request.id)) ?? []
+  const isOpen = (r: RequestView): boolean => r.status === 'collecting' || r.status === 'ready' || r.status === 'invalid'
+  const open = visible.filter((r) => isOpen(r) && !finished.has(r.request.id))
   const linked = view !== null && requestId !== '' ? findRequest(view.requests, requestId) : null
-  const shownLinked = linked !== null && !open.includes(linked) ? linked : null
+  const focused = linked !== null && !dismissed.has(linked.request.id) ? linked : null
+  const shownLinked = focused !== null && !open.includes(focused) ? focused : null
+  const earlier = visible.filter((r) => !isOpen(r) && r !== shownLinked)
+  const showRequestError = error !== null && view === null && (read !== null || forge.error !== error)
+  const showRequestsSection =
+    showRequestError ||
+    (view !== null &&
+      (open.length > 0 ||
+        shownLinked !== null ||
+        earlier.length > 0 ||
+        view.unreadLogs > 0 ||
+        (linked !== null && focused === null)))
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl" data-testid="org-title">
         {label} · Organization · {signersText(threshold, size)}
       </h1>
+      {sent && requestId !== '' && (linked === null || focused !== null) ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-forge-500 p-4" data-testid="org-send">
+          <p className="text-dense">Send this to your co-signers. They sign it from this page.</p>
+          <CopyRequestLink orgId={orgId} requestId={focused?.request.id ?? requestId} />
+        </div>
+      ) : null}
       {read === null && forge.error === null ? <LoadingBlock label="Reading the organization" /> : null}
       {forge.error !== null && read === null ? <ErrorState message={forge.error} onRetry={forge.reload} /> : null}
       {read !== null ? active.map((c) => <KeyChangeCard key={c.change.id} view={c} read={read} />) : null}
+      {view !== null && active.length === 0 ? <PublishOrg view={view} /> : null}
+      {view !== null ? <OrgProfileEditor view={view} /> : null}
       {read !== null && current !== null && active.length === 0 && repos.data !== null ? (
         <OrgNextStep orgId={orgId} noRepos={noRepos}>
           {(close) => (
@@ -385,16 +408,37 @@ function ForgeOrgPage({ orgId, record, requestId }: { orgId: string; record: Org
         </OrgNextStep>
       ) : null}
       <FinishedNotes orgId={orgId} />
-      {(open.length > 0 || shownLinked !== null) && view !== null ? (
+      {showRequestsSection ? (
         <section className="space-y-3" aria-label="Open requests">
           <h2 className="text-prose">Open requests</h2>
-          {shownLinked !== null ? <RequestCard view={view} request={shownLinked} highlight /> : null}
-          {open.map((r) => (
-            <RequestCard key={r.request.id} view={view} request={r} highlight={r === linked} />
-          ))}
+          {showRequestError ? <ErrorState message={error} onRetry={reload} /> : null}
+          {view !== null && view.unreadLogs > 0 ? (
+            <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="org-unread-logs">
+              {view.unreadLogs === 1 ? "One member's messages" : `${view.unreadLogs} members' messages`} could not be read just now, so some signatures may be missing. Forge tries again shortly.
+            </p>
+          ) : null}
+          {linked !== null && focused === null ? (
+            <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="org-dismissed">
+              Dismissed ·{' '}
+              <Link href={`/org/?id=${encodeURIComponent(orgId)}`} className="text-forge-700 underline dark:text-forge-400">
+                Back to {label}
+              </Link>
+            </p>
+          ) : null}
+          {view !== null && shownLinked !== null ? <RequestCard view={view} request={shownLinked} highlight /> : null}
+          {view !== null ? open.map((r) => <RequestCard key={r.request.id} view={view} request={r} highlight={r === linked} />) : null}
+          {view !== null && earlier.length > 0 ? (
+            <details>
+              <summary className="cursor-pointer text-dense text-anvil-600 dark:text-anvil-300">Earlier requests ({earlier.length})</summary>
+              <div className="mt-3 space-y-3">
+                {earlier.map((r) => (
+                  <RequestCard key={r.request.id} view={view} request={r} />
+                ))}
+              </div>
+            </details>
+          ) : null}
         </section>
       ) : null}
-      {error !== null && view === null && read === null ? <ErrorState message={error} onRetry={reload} /> : null}
       <ReposSection orgId={orgId} canCreate={!noRepos} repos={repos} />
       <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-signers">
         <summary className="cursor-pointer text-prose">

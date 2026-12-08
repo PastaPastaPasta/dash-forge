@@ -164,6 +164,15 @@ pub struct PublicOnlyResolver {
     trusted: Arc<Trusted>,
 }
 
+impl PublicOnlyResolver {
+    /// A resolver that drops every non-public address, with no trusted private-host exceptions.
+    pub fn public_only() -> Self {
+        Self {
+            trusted: Arc::new(Trusted::default()),
+        }
+    }
+}
+
 impl Resolve for PublicOnlyResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().trim_end_matches('.').to_ascii_lowercase();
