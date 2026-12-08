@@ -34,9 +34,10 @@ export interface WriteGuard {
    * policies (default `'core'`); for a type forge-meta takes on a four-contract set, pass
    * `writeContractKind(forge, type)` (`lib/layout.ts`). A flow that writes to several names each;
    * the first one this session holds no grant for is asked for.
-   * `action`: what the click does, for the sign-in sheet when signed out (`star this repo`).
+   * `action`: what the click does, for the sign-in sheet when signed out (`star this repo`);
+   * `about`: one line on what that is, for an action its name alone does not explain.
    */
-  readonly check: (need: WriteNeed, contract?: ForgeContractKind | readonly ForgeContractKind[], action?: string) => boolean
+  readonly check: (need: WriteNeed, contract?: ForgeContractKind | readonly ForgeContractKind[], action?: string, about?: string) => boolean
   /** Run when a write throws: opens the fix it calls for and returns the message to show. */
   readonly failed: (e: unknown) => string
   /** Why every write button is disabled (empty state), or null. */
@@ -55,7 +56,7 @@ export function useWriteGuard(): WriteGuard {
   const openTopUp = useUiStore((s) => s.openTopUp)
 
   const check = useCallback(
-    (need: WriteNeed, contract: ForgeContractKind | readonly ForgeContractKind[] = 'core', action?: string): boolean => {
+    (need: WriteNeed, contract: ForgeContractKind | readonly ForgeContractKind[] = 'core', action?: string, about?: string): boolean => {
       // The devnet is moving: nothing written now would survive it, whoever is signed in.
       const paused = writesPausedReason()
       if (paused !== null) {
@@ -71,7 +72,7 @@ export function useWriteGuard(): WriteGuard {
         // Opens on Unlock when this browser holds a key (a locked session), else the sign-in tiles,
         // naming what the click was for and its cost (L-62).
         const credits = typeof need === 'number' ? need : need.credits
-        openLogin(undefined, action ? { action, ...(credits > 0 ? { credits } : {}) } : undefined)
+        openLogin(undefined, action ? { action, ...(credits > 0 ? { credits } : {}), ...(about ? { about } : {}) } : undefined)
         return false
       }
       const kinds = typeof contract === 'string' ? [contract] : contract

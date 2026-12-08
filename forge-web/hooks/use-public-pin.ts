@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useAuth } from '@/contexts/auth-context'
-import { repoContractIds, type RepoRef } from '@/lib/repo/contract'
+import { repoContractIds, repoKey, type RepoRef } from '@/lib/repo/contract'
 import { DOC_PACK_MIRROR, deleteMirror, forgetMirrorsBy } from '@/lib/repo/pack-mirrors'
 import { writeContractKind } from '@/lib/layout'
 import { newIntent, type CostPreview } from '@/lib/sdk'
@@ -11,6 +11,7 @@ import { spendAction } from '@/lib/spend-toast'
 import { redactSecrets } from '@/lib/redact'
 import { copyableProfiles, needsPin, pinPacks, readPinStatus, repoPacks, type CopyRow, type CopySummary } from '@/lib/storage/pin-copies'
 import { readBrowseManifests } from '@/lib/repo/packs'
+import { readAboutTotals, readPrivateReleaseList } from '@/lib/view/repo-facts'
 import { useAsync } from './use-async'
 import { useSdk } from './use-sdk'
 import { useStorageConfig } from './use-storage-config'
@@ -27,6 +28,28 @@ export function usePinnable(repo: RepoRef): boolean | null {
   })
   // A failed read offers Pin: its dialog reads the repo again and says what it finds.
   return state.error !== null ? true : (state.data ?? null)
+}
+
+/**
+ * Whether a member's Pin on a private repo has anything to keep (null while reading), from what
+ * the About card and releases list keep for the session: false when no git pack is stored outside
+ * Platform and the decrypted release list holds no revision (drafts and superseded ones count, as
+ * the private planner pins them). Only git packs (kind 0) are summed: other pack kinds go with the
+ * same pushes, and reading them would be a new query. Without an open session it reads nothing
+ * and offers Pin; a failed read offers Pin too.
+ */
+export function usePrivatePinnable(repo: RepoRef): boolean | null {
+  const { sdk, ready, network } = useSdk(repoContractIds(repo))
+  const open = repo.session !== undefined && !repo.session.closed
+  const state = useAsync(
+    () => Promise.all([readAboutTotals(sdk!, repo, network), readPrivateReleaseList(sdk!, repo, network)]),
+    [ready, network, repoKey(repo)],
+    { enabled: open && ready && sdk !== null },
+  )
+  if (!open || state.error !== null) return true
+  if (state.data === null) return null
+  const [totals, releases] = state.data
+  return totals.gitPacks === null || totals.gitPacks.external > 0 || releases.current.length + releases.previous.length > 0
 }
 
 /** A public repo's pin: the signer's records against its packs, and the copy and unpin runs. */

@@ -15,7 +15,7 @@ vi.mock('./use-async', () => ({ useAsync: () => ({ data: state.status, error: st
 vi.mock('@/lib/spend-toast', () => ({ spendAction: async (_: unknown, work: (tag: (v: unknown) => unknown) => Promise<unknown>) => work((v) => v) }))
 vi.mock('@/lib/repo/pack-mirrors', async (load) => ({ ...await load<object>(), deleteMirror: state.del }))
 vi.mock('@/lib/storage/pin-copies', async (load) => ({ ...await load<object>(), pinPacks: state.pin, readPinStatus: state.read }))
-import { usePinnable, usePublicPin } from './use-public-pin'
+import { usePinnable, usePrivatePinnable, usePublicPin } from './use-public-pin'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const repo = { forge: { core: 'core' }, repoId: 'r', ownerId: 'owner', name: 'repo', visibility: 'public' } as RepoRef
 const COST = { credits: 1, dash: 0.00001 } as never
@@ -126,5 +126,32 @@ describe('usePinnable', () => {
     state.status = null
     await act(async () => root.render(<Pinnable />))
     expect(seen).toBeNull()
+  })
+})
+
+describe('usePrivatePinnable', () => {
+  let seen: boolean | null | undefined
+  const priv = (closed: boolean) => ({ ...repo, visibility: 'private', session: { id: 's', closed } }) as unknown as RepoRef
+  let subject = priv(false)
+  function Pinnable() { seen = usePrivatePinnable(subject); return null }
+  const run = async (data: unknown, s = priv(false)) => { state.status = data; subject = s; await act(async () => root.render(<Pinnable />)) }
+  const list = (current: number, previous = 0) => ({ current: Array(current).fill({}), previous: Array(previous).fill({}) })
+  const packs = (external: number) => ({ releases: 0, gitPacks: { platform: 10, external } })
+  it('hides Pin when every git pack is on Platform and there is no release', async () => {
+    await run([packs(0), list(0)]); expect(seen).toBe(false)
+    await run([{ releases: 0, gitPacks: { platform: 0, external: 0 } }, list(0)]); expect(seen).toBe(false)
+  })
+  it('offers Pin for packs outside Platform, any release revision (drafts and superseded too), or a size it could not read', async () => {
+    await run([packs(5), list(0)]); expect(seen).toBe(true)
+    await run([packs(0), list(1)]); expect(seen).toBe(true)
+    await run([packs(0), list(0, 1)]); expect(seen).toBe(true)
+    await run([{ releases: 0, gitPacks: null }, list(0)]); expect(seen).toBe(true)
+  })
+  it('offers Pin when the release list cannot be read', async () => {
+    state.asyncError = 'DAPI timeout'; await run(null); expect(seen).toBe(true)
+  })
+  it('is unknown while reading, and offers Pin without an open session', async () => {
+    await run(null); expect(seen).toBeNull()
+    await run(null, priv(true)); expect(seen).toBe(true)
   })
 })

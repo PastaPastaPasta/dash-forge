@@ -27,6 +27,8 @@ export interface SignInIntent {
   /** Completes "Sign in to …": `star this repo`, `fork this repo`, `open an issue`. */
   readonly action: string
   readonly credits?: number
+  /** One line on what the action is, shown before its cost. */
+  readonly about?: string
   /**
    * The sheet opened to read a private repo (QW2-016): Import keeps the identity's encryption
    * key by default ("Read and write members-only and private content" ticked), so the member lands on readable content.
