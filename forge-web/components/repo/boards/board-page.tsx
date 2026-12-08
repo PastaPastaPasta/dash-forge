@@ -134,11 +134,19 @@ export function BoardPage({ home, addr }: { home: RepoHome; addr: RepoAddress })
   const key = /^\d{1,10}$/.test(b) ? Number(b) : 0
   // only where the network's forge-meta has the board types
   const deployed = useBoardsDeployed(home.repo.forge)
-  if (deployed === null) return <LoadingBlock label="Reading the board" />
-  if (!deployed) return <BoardsUnavailable />
+  if (deployed === null) {
+    return (
+      <>
+        <h1 className="sr-only">Board</h1>
+        <LoadingBlock label="Reading the board" />
+      </>
+    )
+  }
+  if (!deployed) return <BoardsUnavailable heading="h1" />
   if (key < 1 || key > 4294967295) {
     return (
       <EmptyState
+        heading="h1"
         icon={KanbanSquare}
         title="No board addressed"
         body="Pick a board from this repo's boards."
@@ -165,11 +173,26 @@ function BoardScreen({ home, addr, boardKey }: { home: RepoHome; addr: RepoAddre
   const raw = useBoard(home.repo, boardKey, { label, sessionOf })
   const [state, crossRepoDialog] = useGuardedBoard(raw, home.repo)
 
-  if (state.loading) return <LoadingBlock label="Reading the board" />
-  if (state.error !== null && state.board === null) return <ErrorState message={state.error} onRetry={state.refresh} />
+  if (state.loading) {
+    return (
+      <>
+        <h1 className="sr-only">Board</h1>
+        <LoadingBlock label="Reading the board" />
+      </>
+    )
+  }
+  if (state.error !== null && state.board === null) {
+    return (
+      <>
+        <h1 className="sr-only">Board</h1>
+        <ErrorState message={state.error} onRetry={state.refresh} />
+      </>
+    )
+  }
   if (state.notFound || state.board === null) {
     return (
       <EmptyState
+        heading="h1"
         icon={KanbanSquare}
         title="Board not found"
         body="No board with this number in this repo. It may have been deleted, or it is not visible yet."
@@ -182,14 +205,17 @@ function BoardScreen({ home, addr, boardKey }: { home: RepoHome; addr: RepoAddre
     )
   }
   if (state.board.state === 'deleted') {
-    return <EmptyState icon={KanbanSquare} title="This board was deleted" body="Its cards stay on Platform, but the board no longer shows." />
+    return <EmptyState heading="h1" icon={KanbanSquare} title="This board was deleted" body="Its cards stay on Platform, but the board no longer shows." />
   }
   const spec = state.board.spec
   if (spec === null) {
     return state.board.specError === 'unreadable' ? (
-      <EmptyState icon={Lock} title="Members-only board" body="This board is encrypted. Only members of this private repo can read it." />
+      <EmptyState heading="h1" icon={Lock} title="Members-only board" body="This board is encrypted. Only members of this private repo can read it." />
     ) : (
-      <ErrorState title="This board can't be shown" message="Its definition is not one this version of Forge reads. A member can fix it in the board's settings." onRetry={state.refresh} />
+      <>
+        <h1 className="sr-only">Board</h1>
+        <ErrorState title="This board can't be shown" message="Its definition is not one this version of Forge reads. A member can fix it in the board's settings." onRetry={state.refresh} />
+      </>
     )
   }
   return (

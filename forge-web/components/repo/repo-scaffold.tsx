@@ -217,7 +217,7 @@ function ScaffoldBody({
     return (
       <>
         {offline}
-        <RepoHeader home={home} addr={addr} />
+        <RepoHeader home={home} addr={addr} hasBody={false} />
         <EmptyState
           icon={GitBranch}
           title="This link only works in the tab that opened it"
@@ -239,7 +239,7 @@ function ScaffoldBody({
     return (
       <>
         {offline}
-        <RepoHeader home={home} addr={addr} />
+        <RepoHeader home={home} addr={addr} hasBody={false} />
         <InviteBanner repo={home.repo} />
         <PrivateBanner home={home} />
         <PrivateRepoState repo={home.repo} addr={addr} access={home.private?.access ?? 'outsider'} />

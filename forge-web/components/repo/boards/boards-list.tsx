@@ -39,8 +39,8 @@ import { boardHref, boardSettingsHref } from './board-fields'
 export const BOARDS_BLURB = 'Boards lay out issues and pull requests in columns, so the team can see and move work through its stages.'
 
 /** What a page of boards shows on a network whose forge-meta has no boards yet. */
-export function BoardsUnavailable(): JSX.Element {
-  return <EmptyState icon={KanbanSquare} title="No boards on this network" body="Boards aren't available on this network yet." />
+export function BoardsUnavailable({ heading = 'h3' }: { heading?: 'h1' | 'h2' | 'h3' } = {}): JSX.Element {
+  return <EmptyState heading={heading} icon={KanbanSquare} title="No boards on this network" body="Boards aren't available on this network yet." />
 }
 
 export function BoardsList({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {

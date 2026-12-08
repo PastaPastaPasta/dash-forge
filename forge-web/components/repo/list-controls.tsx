@@ -385,13 +385,24 @@ export function FilterBar({ active, sort, children }: { active: number; sort?: R
   )
 }
 
-export function StateTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }): JSX.Element {
+export function StateTab({
+  active,
+  fallbackTabStop = false,
+  onClick,
+  children,
+}: {
+  active: boolean
+  /** Keep this tab in the Tab order when none of the group's tabs match the current filter state (e.g. `is:unmerged`). */
+  fallbackTabStop?: boolean
+  onClick: () => void
+  children: ReactNode
+}): JSX.Element {
   return (
     <button
       type="button"
       role="tab"
       aria-selected={active}
-      tabIndex={active ? 0 : -1}
+      tabIndex={active || fallbackTabStop ? 0 : -1}
       onClick={onClick}
       className={cn(
         // min-h-6 / min-w-6: 24 px with a mouse too (WCAG 2.5.8, QW2-071).

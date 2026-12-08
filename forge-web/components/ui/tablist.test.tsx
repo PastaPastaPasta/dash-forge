@@ -110,4 +110,28 @@ describe('tablist keyboard navigation', () => {
     expect(document.activeElement).toBe(extra)
     expect(pick).not.toHaveBeenCalled()
   })
+
+  it('activates the target tab on rapid Right -> Left even before aria-selected updates', () => {
+    const clicks: string[] = []
+    act(() =>
+      root.render(
+        <div role="tablist" aria-label="Async" onKeyDown={onTabListKeyDown}>
+          <button type="button" role="tab" aria-selected tabIndex={0} onClick={() => clicks.push('a')}>
+            A
+          </button>
+          <button type="button" role="tab" aria-selected={false} tabIndex={-1} onClick={() => clicks.push('b')}>
+            B
+          </button>
+        </div>,
+      ),
+    )
+    const [tabA, tabB] = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    tabA!.focus()
+    key(tabA!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabB)
+    // Before aria-selected flips asynchronously, ArrowLeft returns to A and still clicks it.
+    key(tabB!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(tabA)
+    expect(clicks).toEqual(['b', 'a'])
+  })
 })

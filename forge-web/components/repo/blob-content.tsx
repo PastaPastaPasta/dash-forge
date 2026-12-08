@@ -663,6 +663,19 @@ export function useLineGutterNav(
   const tabStop = activeLine >= from + 1 && activeLine <= to ? activeLine : Math.min(Math.max(1, lineCount), from + 1)
 
   useEffect(() => {
+    // If the user explicitly focuses something outside this line gutter before a deferred scroll
+    // finishes mounting the target row, cancel the deferred focus so we never steal focus back.
+    const onFocusIn = (e: FocusEvent): void => {
+      if (pendingFocus.current === null) return
+      const table = tableRef.current
+      if (e.target instanceof Element && table !== null && table.contains(e.target) && e.target.matches('a[data-line-number]')) return
+      pendingFocus.current = null
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [tableRef])
+
+  useEffect(() => {
     if (pendingFocus.current === null) return
     const link = tableRef.current?.querySelector<HTMLAnchorElement>(`#L${pendingFocus.current} a[data-line-number]`)
     if (link) {
@@ -670,6 +683,11 @@ export function useLineGutterNav(
       link.focus()
     }
   }, [from, to, tableRef])
+
+  const onFocusLine = (n: number): void => {
+    if (pendingFocus.current !== null && pendingFocus.current !== n) pendingFocus.current = null
+    setFocusedLine(n)
+  }
 
   const moveTo = (next: number): void => {
     const target = Math.min(Math.max(1, lineCount), Math.max(1, next))
@@ -713,7 +731,7 @@ export function useLineGutterNav(
     }
   }
 
-  return { tabStop, onFocusLine: setFocusedLine, onLineKeyDown }
+  return { tabStop, onFocusLine, onLineKeyDown }
 }
 
 export function TextLines({ text, name, permalink }: { text: string; name: string; permalink: string | null }): JSX.Element {

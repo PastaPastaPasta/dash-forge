@@ -24,5 +24,7 @@ export function onTabListKeyDown(e: KeyboardEvent<HTMLElement>): void {
   e.preventDefault()
   const next = tabs[index]!
   next.focus()
-  if (next.getAttribute('aria-selected') !== 'true') next.click()
+  // Activate unconditionally when changing tabs (even if `aria-selected` has not yet updated from
+  // an earlier async router navigation), so rapid Right -> Left supersedes the pending navigation.
+  if (index !== at) next.click()
 }
