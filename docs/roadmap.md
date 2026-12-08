@@ -1,13 +1,20 @@
-# Dash Forge — Product Roadmap (refreshed to `master` on 2026-10-16)
+# Dash Forge — Product Roadmap (refreshed to `master` @ `9388a4758`, 2026-12-07)
 
-**The promise:** git hosting that nobody can take down. Refs, issues, PRs and access control live on Dash Platform under the users' own keys. Bulk pack data lives on Platform, or on cheap storage providers (S3, IPFS, HTTPS, other git hosts) that it is checked against by hash. No server is ever trusted, and every server can be replaced.
+**The promise:** git hosting that nobody can take down. Refs, issues, pull requests, and access control live on Dash Platform under users' own keys. Bulk pack data lives in storage the repository owner chooses (S3-compatible buckets, IPFS, HTTPS) or on Platform, verified against Platform proofs and content hashes. Every convenience host is optional and replaceable; hosted web users verify the static build (`dg verify-app`) or self-host the IPFS release, and CLI proof verification currently relies on one HTTPS quorum service until independent quorum verification lands (D-C).
 
-Sections 1 to 5 keep the 2026-09-24 baseline and decisions as history; §6 (the plan and its execution tracker), §7 (launch criteria) and the testnet launch table were refreshed against `master` on 2026-10-16. Only the Phase 6a and Phase 6 checkboxes, and the storage-profiles line above Phase 1, were updated since, on 2026-11-25, after the testnet (2026-10-26) and mainnet (2026-11-24) registrations.
+Sections 1 and 2 preserve the project history and the 2026-09-24 forge-v1 baseline as dated history. Everything else — Current State, §3 (who it is for), §4 (ethos), §5 (decisions), §6 (roadmap and execution tracker), §7 (launch criteria), and §8 (risks) — reflects `master` at `9388a4758` (2026-12-07). Smaller accepted follow-ups live in [BACKLOG.md](../BACKLOG.md).
 
-This document covers three things:
-- where the project actually stands, checked against the code on `master` and not against the tracker's status lines;
-- the owner's decisions, and the questions still open;
-- the ordered plan that turns a testnet proof-of-concept into something real users would choose.
+## Current state (2026-12-07)
+
+| Area | Status on `master` (`9388a4758`) |
+|---|---|
+| **Mainnet** | Live since 2026-11-24 at [forge.dashhq.org](https://forge.dashhq.org) and `git-forge.dashhq.org` (Platform protocol 14, chain `evo1`). Contract group `H5gXhGVabbSdDdZMesVXevfbvNU8CgSCcHdhx6ekL2eJ` holds `forge-core`, `forge-collab`, `forge-community`, `forge-meta`, and `forge-user` (registered 2026-11-26). Real DASH. |
+| **Testnet** | Live since 2026-10-26 at [testnet-forge.dashhq.org](https://testnet-forge.dashhq.org) and `testnet-git-forge.dashhq.org` (Platform protocol 15 since 2026-11-25 19:41:30Z, chain `dash-testnet-51`). Contract group `EXgzBMpwC7RMjSU4WQghLAnfboswsssMGiXRtiV1hmBC` holds the four core contracts (`forge-meta` updated in place to v3), `forge-user` (2026-11-25), and `forge-org` (2026-11-28). |
+| **Releases & defaults** | Binaries shipped for Linux, macOS, and Windows across `v0.2.0` (2026-11-22), `v0.3.0` (2026-11-26), `v0.3.1` (2026-11-26), and `v0.3.2` (2026-11-27), with `install.sh`, `cargo binstall`, `SHA256SUMS`, GitHub provenance attestations, container images (`forge-relay`, `forge-gateway`), and reproducible IPFS web builds. Testnet remains the default network of `dg`, `git-remote-dash`, and the GitHub Actions until `v0.4.0` (#804). |
+| **Platform SDK** | `v5.1.0` pinned in lockstep across Rust (`Cargo.toml`) and JS (`@dashevo/evo-sdk@5.1.0`, `@dashevo/wasm-sdk@5.1.0`), speaking protocol 14 (mainnet) and protocols 14/15 (testnet). |
+| **Wallet & identity** | App Connect v2 (`dashpay://connect`) live in `forge-web` and `dg auth login` (v1 DashConnect removed 2026-11-23). Passkey Vault (`forge-meta` `vaultEntry`), identity-synced settings, and repo-scoped maintainer storage sharing (`forge-user`) are live on both testnet and mainnet. DashPay Android v11.9.2 passed end-to-end verification on a testnet emulator (2026-11-22, before protocol 15 broke testnet wallet sign-in); Dash Wallet iOS v9.1.4 and mainnet real-device verification remain open. |
+| **Product features** | Public and private repos, mixed visibility (members-only issues, PRs, branches, environments, bots/agents, make-public, publication dates — Beta items labelled in `forge-web/lib/beta.ts`), and Boards (`forge-meta` `board`/`card`, Kanban/Table/Roadmap web + `dg board`) are live on testnet and mainnet. Organizations (`forge-org`, N-of-M BLS12-381, in-Forge creation and growth) are live on testnet and held on mainnet pending owner approval (#855). |
+| **Storage, hosting & ops** | Managed local IPFS (`dg ipfs up`/`pin`/`connect`), one-command Docker backend (`backend.sh`), browser P2P IPFS reads (`libp2p`) with `ipfs.dashhq.org` as the first default gateway, repo pinning and fork copies (`dg repo pin`, `dg repo fork`, web **Pin**/**Fork**), `forge-gateway`, optional `forge-notify` (not yet operated by dashhq), `dash.site` static build, Cloudflare Workers static assets dual-deploy alongside GitHub Pages, and 6-hourly mainnet mirroring (`forge-sync` → `forg3/dash-forge`). |
 
 ---
 
@@ -15,260 +22,262 @@ This document covers three things:
 
 | When | What happened |
 |---|---|
-| 2026-07-22 | Design brief (`../INIT.md`), then a full planning suite in one day: research, architecture, contracts, 6 PRDs and an economics model. Nine de-risking spikes (throughput, chunk sizing, proofs, token ACL, browse plane, query cursors, helper transport) led to Design Freeze #1, verdict **GO**. Testnet registry deployed. |
-| 2026-07-22 → 23 | Stages 2–6 built in about 36 hours: `forge-core`, `git-remote-dash` (**M1**: byte-identical `git clone`/`git push` round-trip on testnet), `dg` plus `forge-relay` (**M2**: push → webhook → CI check written back), `forge-web` plus `forge-import` (**M3**: web app live, GitHub import within 1.1% of the cost estimate), backends and repack/GC (**M4**), CLI and Playwright e2e suites. The registry was redeployed to fix a `$createdAt` index defect. `EXECUTION.md` declared "ALL STAGES COMPLETE". |
-| 2026-08-06 → 26 | Maintenance: a watchdog for stalled pushes in the importer, GFM tables, a persistent in-browser clone cache, and moving the web app to `forge.dashhq.org`. A web PR-diff renderer was written on `fix/pull-request-diff` but **never merged**. |
-| 2026-09-10 → 22 | An honesty and correctness pass (PRs #1–#4):<br>• **#1** The Rust workspace did not even parse, and the nightly had been passing without running anything.<br>• **#2** Every read was silently capped at 100 rows. That made folds confidently wrong: issues showed open after being closed, branches froze at push #100, packs were read from the wrong index, and branch protection turned itself off.<br>• **#3** Three PR commands reported success for work they never did, and review verdicts were written but never read.<br>• **#4** No code path ever published the browse index (open). |
-| 2026-09-24 → 26 | forge-v2 (D-A) registered on devnet moutai and built out in the CLI, web app, importer, relay and Mirror Action. forge-v1 removed with no backwards compatibility (D-M); forge.dashhq.org and the nightly moved to moutai. |
-| 2026-10-01 → 16 | Devnet sakura replaced bonsia and was reset three times (each time Forge's contracts came back with the same ids). The parity wave P1 (#343–#356), `packMirror` (#411) and mixed visibility (Phase 5b, #445–#488) landed; v0.1.0 was tagged on 2026-10-04 but never published. A release audit (2026-10-16) found testnet running Platform 5.0.0-rc.3 and defined the testnet launch (Phase 6a, criteria L1–L12 in §7). |
+| 2026-07-22 | Design brief (`INIT.md`), planning suite (research, architecture, contracts, 6 PRDs, economics model), and nine de-risking spikes led to Design Freeze #1 (**GO**). Testnet forge-v1 registry deployed. |
+| 2026-07-22 → 23 | Stages 2–6 built: `forge-core`, `git-remote-dash` (**M1**: byte-identical `git clone`/`git push` round-trip on testnet), `dg` plus `forge-relay` (**M2**: push → webhook → CI check written back), `forge-web` plus `forge-import` (**M3**: web app live, GitHub import within 1.1% of cost estimate), backends and repack/GC (**M4**), and CLI/Playwright e2e suites. |
+| 2026-08-06 → 26 | Maintenance: stalled-push watchdog in the importer, GFM tables, persistent in-browser clone cache, and web app moved to `forge.dashhq.org`. |
+| 2026-09-10 → 22 | Honesty and correctness pass (PRs #1–#4): repaired broken Rust workspace and silent nightly pass (#1), removed silent 100-row read cap across folds (#2), fixed PR commands that reported unperformed work (#3), and added browse-index publication on push (#4). |
+| 2026-09-24 → 26 | `forge-v2` (D-A) registered on devnet moutai and built across CLI, web, importer, relay, and Mirror Action. `forge-v1` removed with no backwards compatibility (D-M). |
+| 2026-10-01 → 16 | Devnet sakura replaced bonsia (both now retired; sakura went down on 2026-10-24). Parity wave P1 (#343–#356), `packMirror` (#411), and mixed visibility (Phase 5b, #445–#488) landed. `v0.1.0` was tagged on 2026-10-04 and never published. The 2026-10-16 release audit defined testnet launch criteria L1–L12 (§7). |
+| 2026-10-26 → 11-22 | Production four-contract set registered on testnet (2026-10-26); `forge-meta` updated in place for Passkey Vault (`vaultEntry`, v2, 2026-10-26) and Boards (`board`/`card`, v3, 2026-10-27). Managed IPFS (`dg ipfs`), App Connect v2, and `forge-gateway` landed. `v0.2.0` published (2026-11-22) as the first public release. |
+| 2026-11-23 → 27 | v1 DashConnect removed (2026-11-23). Mainnet contracts registered (2026-11-24): `forge.dashhq.org` moved to mainnet and testnet moved to `testnet-forge.dashhq.org`. `forge-user` registered on testnet (2026-11-25) and mainnet (2026-11-26). Testnet upgraded to protocol 15 (2026-11-25). `v0.3.0`, `v0.3.1` (Platform SDK `v5.1.0`), and `v0.3.2` shipped. `git-forge.dashhq.org` switched to mainnet (2026-11-27). |
+| 2026-11-28 → 12-07 | `forge-org` registered on testnet (2026-11-28, #785) with in-Forge organization creation and growth. Cloudflare Workers static assets dual-deploy (#815) and cutover runbook (#851) landed. `forge-sync` switched to 6-hourly batched mainnet mirrors (`forg3/dash-forge`, #909). |
 
-**What the history tells us.** The architecture is sound and the hard protocol problems are solved. Consensus-enforced ACLs work: a frozen push is rejected with 40702. Proof-verified reads, resumable pushes, and a cross-client rules engine with 70 conformance vectors are all in place. The build log's "complete", though, meant *demonstrated once on testnet*, not *usable by a stranger*. Every audit since has found product claims the code doesn't back up. The first job is to make the product true. The second is to make it wanted.
+**What the history shows.** The protocol architecture works on mainnet: consensus-enforced ACLs, proof-verified reads, resumable pushes, encrypted private and members-only content, bring-your-own storage, and cross-client rules verified against shared conformance vectors are live. The next job is security hardening, operational finish (Workers cutover, security headers, legal notices, default network flip), and daily-driver polish.
 
-## 2. Where it stood (verified on `master` @ `b0bc7bb`, 2026-09-24)
+---
 
-> This is the forge-v1 baseline the plan started from. Gaps 1 and 2 are closed by forge-v2 (D-A, D-M): contract ids come from per-network deployment records, a repository costs about 0.001 DASH, and v1 no longer exists. The execution tracker (§6) has the current state.
+## 2. Historical baseline (verified on `master` @ `b0bc7bb`, 2026-09-24)
 
-### Works
-- `git clone`/`git push` over `dash://<ownerId>/<repo>`: resumable push, partial clone, jj compatibility, consensus-rejected unauthorized pushes.
-- `dg`: issues, PRs (list/view/review/checkout/diff), releases, collaborator grant/suspend/revoke, cost estimate and audit, repack, reseed, doctor.
-- `forge-import`: GitHub import of code, issues, PRs, releases, labels and milestones, with a spending cap, a dry run and resume.
-- Web: browsing code (tree, blob, README, highlighting, branch switcher), issues (create/comment/close), repo creation with a cost preview, collaborator management, an in-browser fallback clone.
+> **Historical record.** This section preserves the `forge-v1` starting point that the roadmap was written to fix. Every gap below except the CLI single-source quorum check (gap 6, tracked under D-C) is closed on `master` today.
 
-### Gaps that stop real users (ordered by severity)
-1. **Testnet only.** There is no mainnet registry. The CLI, relay and doctor hard-code `TESTNET_REGISTRY_CONTRACT_ID` (`crates/forge-core/src/repo.rs:51`), and the web app's mainnet ids are `null`.
-2. **A repo costs ~1.18 DASH (~$40), with no refund.** This is structural, not waste. Platform's contract registration fees (`rs-platform-version/.../data_contract_registration/v2.rs`) charge 0.1 base + 0.02 per document type + 0.01 per index + 0.1 per token. For repo-v1 (15 types, 28 indices, 2 tokens) that comes to **0.88 DASH in fees alone**, plus storage. Trimming the template can't get this under ~0.5 DASH, and a fork costs the same again.
-3. **The headline feature is not wired into pushes.** `git push` always stores packs on Platform (`storage: 0`, `crates/git-remote-dash/src/helper.rs:518`) whatever the repo's backend setting says. Cheap storage only happens through `dg repack`/`reseed`. S3 has no SigV4, so authenticated buckets (AWS, R2, B2) don't work. There is no IPFS pinning service, and reads are pinned to the single `ipfs.io` gateway.
-4. **No path in for a new user.** No release binaries (users must build a large Rust tree with protoc), no DPNS names (URLs need 44-character base58 ids), plaintext key files, no identity creation in the web app, and login means pasting a raw private key.
-5. **The web app says things that aren't true.** The trust panel hard-codes `refs: 'verified', packs: 'verified'` (`components/repo/repo-rail.tsx:35`). "Merge" records an event but merges nothing, and it is shown to users who can't merge. Star/follow buttons always start un-set. The Archive button does nothing.
-6. **The trust story has single points of failure.** The web app is served from GitHub Pages behind one domain. Both the CLI and the web app get quorum keys from one HTTPS endpoint: the docs say the CLI is "fully trustless", but it uses `TrustedHttpContextProvider` (`crates/forge-core/src/platform.rs:219`). There is one IPFS gateway. Identity bootstrap points at one bridge site.
-7. **No real code review.** No PR diff on `master`, no line-level commit diffs, no inline comments, no approve/request-changes in the web app, no opening a PR or merging from the browser. `dg repo fork` is a stub.
-8. **CI is red.** The testnet nightly has failed every night since 2026-09-11, which is the first night it actually ran. The causes: a landing-page contrast (a11y) failure, scenario 07 hitting the 60-minute timeout, and transport flakes turning scenarios 02 and 04 into SKIPs.
+### What worked on 2026-09-24
+- `git clone`/`git push` over `dash://<ownerId>/<repo>`: resumable push, partial clone, `jj` compatibility, consensus-rejected unauthorized pushes.
+- `dg`: issues, PRs, releases, collaborator grant/suspend/revoke, cost estimate and audit, repack, reseed, doctor.
+- `forge-import`: GitHub import of code, issues, PRs, releases, labels, and milestones with spending cap, dry run, and resume.
+- Web: code browsing (tree, blob, README, highlighting, branch switcher), issues, repo creation with cost preview, collaborator management, in-browser fallback clone.
+
+### Gaps that blocked real users on 2026-09-24 (closed unless noted)
+1. **Testnet only (closed):** no mainnet registry, hard-coded testnet ids. Closed by per-network deployment records (`forge-contracts/deployments/*.json`) and the 2026-11-24 mainnet registration.
+2. **~1.18 DASH per repo with no refund (closed):** structural fee of one contract per repo in `forge-v1`. Closed by shared `forge-v2` contracts (~0.0027 DASH for a public repo create with members-only enabled, [economics.md §5](economics.md)) and removal of `forge-v1`.
+3. **Storage backends not wired into push (closed):** `git push` always wrote Platform chunks, S3 lacked SigV4, IPFS lacked pinning and multi-gateway fallback. Closed in Phase 1 (`git push` honors configured storage, SigV4 S3, IPFS/pinning, `dg ipfs`, `backend.sh`, browser `libp2p`, `packMirror`).
+4. **No path in for a new user (closed):** no binaries, no DPNS names, raw key paste. Closed by `v0.2.0`–`v0.3.2` binaries and `install.sh`, DPNS everywhere, App Connect v2 wallet sign-in, and Passkey Vault.
+5. **Misleading web UI (closed):** hard-coded "verified" chips, fake "Merge" button, broken star/follow/archive controls. Closed in Phase 0 and Phase 5.
+6. **Single points of failure in trust and hosting (mostly closed; CLI quorum check open):** GitHub Pages single host, single IPFS gateway, single quorum HTTPS endpoint in web and CLI. Web now cross-checks two quorum sources, supports browser `libp2p` IPFS plus multi-gateway fallback, ships reproducible IPFS and `dash.site` builds, and dual-deploys to Cloudflare Workers. CLI two-source quorum check and SPV remain open (D-C).
+7. **No real code review (closed):** no PR diffs, inline comments, web reviews, web PRs/merges, or working forks. Closed in Phase 5.
+8. **Red CI nightly (closed for root causes; 14-day mainnet beta gate open):** contrast failure, scenario 07 hang, and transport SKIPs fixed (#10, #14); weekly mainnet smoke run remains open.
+
+---
 
 ## 3. Who it's for (the beachhead)
 
-**Forge hosts nothing.** It is a static frontend (GitHub Pages) plus a CLI. A user brings exactly one thing: an S3-compatible bucket (AWS, R2, B2, MinIO…), an IPFS node or pinning account, or Platform credits (highest cost, maximum decentralization). Forge never runs infrastructure on anyone's behalf: no default replicas, no public relay, no sponsored identities.
+**Users keep custody of their keys and code.** Forge is a static web app plus a CLI and git remote helper. A repository owner chooses where bulk git packs live: an S3-compatible bucket (AWS, R2, B2, RustFS, Garage, MinIO), an IPFS node or pinning service (`dg ipfs up` or `backend.sh`), or Dash Platform credits (highest cost, no external storage). Refs, issues, PRs, releases, and access control live on Dash Platform under users' own keys.
 
-Trust has to come before commitment. Nobody moves their main repo to a new host on day one, but plenty will add a **mirror that can't be taken down** if it takes one YAML file and their own bucket.
+Optional dashhq convenience hosts (`forge.dashhq.org` / `testnet-forge.dashhq.org`, `git-forge.dashhq.org` / `testnet-git-forge.dashhq.org`, `ipfs.dashhq.org`) make reading, cloning over plain HTTPS, and first visits fast, without entering the trust path. Any user or team can ignore them, verify them against Platform, or run their own copies.
+
+Trust comes before commitment. Teams do not move their primary repository to a new host on day one; they add a takedown-resistant mirror first with one workflow file and their own bucket.
 
 | Persona | Why they care | First product they touch |
 |---|---|---|
-| **OSS maintainer at risk of takedown** (privacy tools, crypto, anything near DMCA or sanctions) | GitHub has removed repos like theirs before | **Forge Mirror Action**: a continuous GitHub → Forge mirror into their own bucket |
-| **Dash ecosystem** (launch partner: **dashpay mirrors on mainnet**) | Dogfooding; a credible "we host ourselves" | Mirror, then primary hosting |
-| **Developers who want to own their setup** | Their identity, their bucket, their history | `dg` + `git-remote-dash` |
-| **Teams with sensitive code** | Private repos with no host who can read them | Private repos (encrypted to recipients) |
-| **Visitors / contributors** | Read, clone, file an issue, send a PR | forge web |
+| **OSS maintainer at risk of takedown** (privacy tools, crypto, anything near DMCA or sanctions) | Centralized hosts remove repositories without recourse | **Forge Mirror Action**: continuous GitHub → Forge mirror into their own storage |
+| **Dash ecosystem** (target: **`dashpay` mainnet mirrors**) | Dogfooding; credible self-hosting on Dash Platform | Mainnet mirror (`forg3/dash-forge`, `dashpay/*`), then primary hosting |
+| **Developers who own their infrastructure** | Own identity, own bucket or NAS (`backend.sh`), own history | `dg` + `git-remote-dash` |
+| **Teams with sensitive code** | Private repositories and members-only threads that no host can read | Private repos and mixed-visibility repos (encrypted to members) |
+| **Organizations with shared custody** | Repository ownership governed by N-of-M BLS12-381 signatures | `dg org` + `/org` (live on testnet; mainnet gated on #855) |
+| **Visitors and contributors** | Browse, clone, file issues, open and review PRs | `forge-web` + plain HTTPS gateway or `dash://` |
 
-**How it grows:** first a mirror (insurance), then Forge's own issues and PRs (a second home), then Forge as the primary host with GitHub as the mirror.
+**Adoption path:** first a mirror (insurance), then Forge issues, PRs, and boards (a second home), then Forge mainnet as primary host with GitHub as the mirror.
+
+---
 
 ## 4. Non-negotiable invariants (the ethos)
 
-Every roadmap item must keep all of these true:
-1. **We host nothing.** No feature may require infrastructure operated by the Forge project. Anything that looks hosted is either a static asset or something the user runs.
-2. **No server in the trust path.** Anything the product contacts (web host, DAPI node, gateway, relay, bucket) may lie or disappear. Correctness comes from proofs and hashes, and availability from redundancy the user controls.
-3. **No moderation.** The contracts are registered without Platform contract moderation, so no one can ban identities or delete content at the protocol level.
-4. **The UI shows only what was verified.** A "verified" badge comes from a check that actually passed, and a button's label says what the click actually does.
-5. **Cost honesty.** Show an estimate before every paid write, split into deposit and burn, with DASH primary. No surprise spend, including on `git push`.
-6. **Zero workflow change.** Plain git, and jj through the same remote helper; `dg` mirrors `gh`.
+Every feature and operational change preserves all six invariants:
+
+1. **Zero trusted servers (optional, replaceable convenience hosts only).** No core capability depends on infrastructure run by the Forge project. Reading, writing, cloning, pushing, verifying, and self-hosted CI all run directly against Dash Platform and user-controlled storage (`dash://` via `git-remote-dash`, direct browser `libp2p` IPFS fetches, self-hosted or IPFS static web builds, user-run `forge-relay` and `forge-runner`). Optional convenience services operated by dashhq — static web hosting (`forge.dashhq.org` / `testnet-forge.dashhq.org` on Cloudflare Workers and GitHub Pages), the read-only HTTPS git gateway (`git-forge.dashhq.org` / `testnet-git-forge.dashhq.org`, [forge-gateway.md](hosting/forge-gateway.md)), the default `ipfs.dashhq.org` gateway, and any optional `forge-notify` instance ([forge-notify.md](hosting/forge-notify.md)) — hold no user keys, own no state, and can vanish or be replaced at any time without data loss.
+2. **No server in the data trust path.** Any data host a client talks to (DAPI node, IPFS gateway, HTTPS git gateway, relay, notification service, storage bucket) can lie or disappear. Data correctness comes from Dash Platform cryptographic proofs and content hashes, and availability comes from replication the user controls. Two remaining host-trust boundaries are disclosed explicitly: (a) a compromised static web host can serve modified JavaScript to access unlocked browser keys, so users who do not trust a hosted origin verify the attested static build (`dg verify-app`) or self-host the reproducible IPFS build; (b) CLI proof verification currently reads quorum keys from one HTTPS service until two-source and SPV quorum verification land (D-C).
+3. **No protocol moderation.** Forge contracts are registered without Platform contract moderation, so no party can ban identities or delete content at the protocol level. Hosted web builds apply only a transparent, build-time operator curation list (`forge-contracts/config/curation.json`, [hosted-curation.md](hosted-curation.md)) that hides entries from that build's discovery pages without altering Platform state or `dash://` access.
+4. **The UI shows only what was verified.** Every verification chip comes from a check that ran and passed, and every button label states exactly what the click performs.
+5. **Cost honesty.** Quote every paid write before signing, split into deposit and burn, with DASH primary and optional fiat display. Never spend silently, including on `git push` and `dg org` commands.
+6. **Zero workflow change.** Plain `git` and `jj` work through `git-remote-dash`; `dg` mirrors `gh`.
+
+---
 
 ## 5. Decisions
 
-### Decided (owner, 2026-09-24)
-| # | Decision |
-|---|---|
-| D-A | **One shared forge-v2 contract pair (forge-core + forge-collab, in one PV14 contract group) with PV14 writer gates.** Membership docs (`maintainer`/`writer`, keyed by repo and member) are granted by the repo owner only. Write-path types declare `ownerRefersTo` lookups, and `event` is gated too so authorization survives revocation. Refs, manifests, config and events can't be deleted, because PV14 doesn't check references on deletes. The owner enrolls themselves as a maintainer at creation. **The per-repo "sovereign" tier is dropped:** anyone who wants their own rules registers their own copy of the template. Reviewed by a protocol architect (Fable 5.1), 2026-09-24. Spec: `docs/contracts/forge-v2.md`. *The pair has since become three contracts in the group: forge-core, forge-collab and forge-community (#154).* |
-| D-B | **Bring your own storage.** A repo's packs go to the backends its owner configures (S3-compatible, IPFS) or to Platform. Manifests and refs always stay on Platform. No Forge-run defaults. |
-| D-F | **No moderation** on the contracts. |
-| D-G | **Users fund their own identities.** No sponsored grants and no faucet in the product (the testnet/devnet faucet links are only for development). |
-| D-H | **Private repos are in the first release.** |
-| D-I | **Hosting = GitHub Pages only** (plus a published IPFS build users can pin themselves). |
-| D-J | **Mainnet contracts are registered by the owner** once PV14 is active on mainnet. All PV14 development happens on a devnet until then: **devnet sakura** (protocol 14) since 2026-10-01, now on drive 5.0.0-beta.6 after resets on 2026-10-06 (beta.2), 10-08 (beta.3) and 10-13 (beta.6); devnet bonsia (drive 4.2.0-beta.7) from 2026-09-29 and devnet moutai before that are retired. As of 2026-10-16 testnet runs Platform 5.0.0-rc.3 (protocol 14); Forge is **not** registered there yet ([Deploying Forge to a network](deploying-to-a-network.md), launch table in §7). |
-| D-L | **Sign in with a mobile Dash wallet (yappr / App Connect style)** is a launch requirement (owner, 2026-09-26). A user scans a QR (or taps a deep link on mobile) with the Dash Wallet app on iOS or Android, approves on the phone, and is signed in with a limited, contract-group-bound key. No key file and no key paste in the browser. See Phase 4. |
-| D-K | External accounts (Apple signing, pinning services, cloud buckets) are **out of scope for now**. S3 and IPFS are tested against local MinIO and kubo only. |
-| D-M | **2026-09-26: forge-v1 removed, no backwards compatibility; forge-v2 only.** The registry contract, the per-repo contract template, token ACLs, v1 read compatibility (`dash://<contract id>`, `?contract=` routes), the registry overrides and `dg collab suspend/unsuspend` are gone, and there is no migration path. The v1 data on testnet and on forge.dashhq.org was test data only the owner used. The hosted web app is built for the PV14 devnet (moutai, then bonsia, now sakura) until forge-v2 is registered on testnet (when PV14 reaches it) and mainnet. |
+### Decided (owner)
 
-### Still open
-| # | Question | Default until decided |
+| # | Decision | Status (2026-12-07) |
 |---|---|---|
-| D-D | Who owns the mainnet forge-v2 contracts and contract group (identity and key custody)? | The owner decides before registering. The deploy script takes the owner identity as input. |
-| D-C | Trust anchor: web app and CLI take quorum keys from a known HTTPS endpoint. | Cross-check ≥2 endpoints, disclose honestly in the trust panel; SPV quorum verification in the CLI later. |
-| D-E | Should opening a PR require a token? | No: anyone may open one, with client-side spam filtering. |
+| D-A | **Shared `forge-v2` contracts in one contract group with PV14 writer gates** ([forge-v2.md](contracts/forge-v2.md)). Owner-only `maintainer`/`writer` membership docs; `ownerRefersTo` write gates; non-deletable audit types; no per-repo sovereign contract tier. | **Shipped.** Four core contracts (`forge-core`, `forge-collab`, `forge-community`, `forge-meta`) plus `forge-user` are live on testnet and mainnet; `forge-org` is live on testnet and pending mainnet approval (#855). |
+| D-B | **Bring your own storage.** Repository packs go to owner-configured backends (S3-compatible, IPFS) or Platform. Manifests and refs stay on Platform. No Forge-run pack hosting defaults. | **Shipped.** Enforced across `git-remote-dash`, `dg`, `forge-web`, `dg ipfs`, `backend.sh`, repo pinning, and fork copies. |
+| D-D | **Dedicated deployer identity owns mainnet contracts.** Offline-escrowed identity used exclusively for Forge contract registrations and updates. | **Shipped.** Mainnet deployer `CL4UTHLAyjYDvWNSgzmY7cXiBBba6fDt4BarAqt2XT3y` (contract group `H5gXhGVabbSdDdZMesVXevfbvNU8CgSCcHdhx6ekL2eJ`, no group admins); testnet deployer `3pjHaytsQJg5aKZj3VeqwBPccN7uN3bCJiUNkT8KUBwM`. |
+| D-F | **No protocol moderation** on any Forge contract. | **Shipped.** Verified on all testnet and mainnet contracts. |
+| D-G | **Users fund their own identities.** No sponsored grants and no mainnet faucet in the product. | **Shipped.** Mainnet onboarding points users to DashPay; faucet links show only on testnet. |
+| D-H | **Private repositories ship from the start.** | **Shipped.** Encrypted packs, issues, PRs, comments, reviews, releases, and boards live on testnet and mainnet; independent implementation review open (Criterion 6 / L4). |
+| D-I | **Static web hosting only** (no backend runtime), plus reproducible IPFS and `dash.site` builds users can verify and self-host. | **In transition.** Dual-deploying to GitHub Pages and Cloudflare Workers static assets ([hosting.md §9](hosting.md#9-cloudflare-workers-static-assets)); DNS cutover to Workers and Pages retirement precede January 2027 ([workers-cutover.md](launch/workers-cutover.md)). |
+| D-J | **Production contracts registered by the owner on testnet and mainnet.** | **Shipped.** Testnet registered 2026-10-26; mainnet registered 2026-11-24 ([networks.md](networks.md)). Retired devnets (moutai, bonsia, sakura) are gone. |
+| D-K | **No required external vendor accounts for CI or core testing.** S3 and IPFS tests run against local RustFS and kubo; macOS signing/notarization deferred. | **Active.** macOS release binaries remain unsigned; `SHA256SUMS` and GitHub build-provenance attestations cover every archive. |
+| D-L | **Mobile Dash wallet sign-in (App Connect v2) is primary on web and CLI.** | **Shipped in Forge; real-device mainnet + iOS verification open.** `dashpay://connect` shipped in `forge-web` and `dg auth login`; v1 DashConnect removed 2026-11-23 ([wallet-login.md](design/wallet-login.md), [wallet-primary.md](design/wallet-primary.md)). |
+| D-M | **`forge-v1` removed with no backwards compatibility** (2026-09-26). | **Done.** |
+
+### Open decisions
+
+| # | Question | Current behavior until decided |
+|---|---|---|
+| D-C | **CLI trust anchor for quorum keys.** Web cross-checks two HTTPS quorum sources; CLI reads one (`TrustedHttpContextProvider`). | Disclose honestly in `dg doctor` and Verification card; add two-source quorum cross-check in CLI, then SPV quorum verification. |
+| D-E | **PR opening spam control.** | Open to any identity with client-side filtering; no token gate. |
+| D-N | **Mainnet `forge-org` deployment (#855) and `MEMBER_DOCS_BOUND`.** Approve mainnet registration of `forge-org` and settle the per-member-key `orgMember` lookup cap (`MEMBER_DOCS_BOUND = 1000` in `crates/forge-core/src/org/session.rs`). | Organizations stay enabled on testnet and disabled on mainnet until owner approval. |
+| D-O | **Private-repo plaintext label definitions.** `label` already carries `enc`/`epoch` in `forge-core`, while label definitions stay plaintext today (label event values are encrypted). Decide whether to encrypt label definitions or keep plaintext definitions explicitly disclosed. | Disclosed as plaintext in private-repo documentation and UI; sealed private labels stay on the product roadmap pending decision. |
+| D-P | **Default network flip to `mainnet` in `v0.4.0` (#804).** | `dg`, `git-remote-dash`, Mirror Action, check action, and GitLab template default to `testnet` until `v0.4.0` ships with the announcement. |
+| D-Q | **Durability/risk statement, Terms of Service, and Privacy Notice (L10).** | Owner sign-off required before publishing final legal and risk notices on `forge.dashhq.org`. |
+
+---
 
 ## 6. Roadmap
 
-Sizes: S ≈ days, M ≈ 1–2 weeks, L ≈ 3+ weeks of focused work. Phase 0 comes first. Phases 1 and 2 then run in parallel. Phase 2 targets devnet sakura now (bonsia until 2026-10-01, moutai until 2026-09-29) and moves to testnet when PV14 activates there.
+### Completed foundation (Phases 0–5, 5b, and 6a core)
 
-### Phase 0 — Make it true and green (S–M) · *gate: nightly green 7 days, zero misleading UI*
-- [x] Land PR #4 (browse index on push). Rebase and land `fix/pull-request-diff` (PR diff renderer).
-- [ ] Fix the nightly: the landing-page contrast failure; the scenario 07 hang/timeout; transport flakes retried until they give a verdict rather than a SKIP. *Partial: the fixes landed (#10, #14), but the gate of 7 green nights in a row is not met yet.*
-- [x] Trust panel driven by actual verification state, with "unverified" and "partial" states; remove the hard-coded "verified" chips.
-- [x] Show "Merge" only to writers and maintainers and label it for what it does until Phase 4. Star/follow read their initial state; Archive is implemented or removed.
-- [x] Network config: contract ids per network (testnet, **devnet** with a name such as `moutai`, mainnet) loaded from `forge-contracts/deployments/<network>.json` in forge-core, dg, the relay, doctor and web. No hard-coded ids.
-- [x] Docs: correct the CLI trust mode, the README status and domain, `EXECUTION.md` → this roadmap.
+#### Phase 0 — Make it true and green
+- [x] Browse index on push (#4) and PR/commit diff renderer (#8).
+- [x] Verification card driven by real proof/hash checks (`verified`, `partial`, `unverified`), removing hard-coded badges (#6, #34).
+- [x] Honest write controls: Merge gated to writers/maintainers, star/follow read live state, archive implemented (#6).
+- [x] Per-network contract configuration loaded from `forge-contracts/deployments/<network>.json` with zero hard-coded ids (#11).
+- [x] Nightly root-cause fixes: a11y contrast, scenario 07 timeout, and transport retry verdicts (#10, #14). *(Continuous 14-night mainnet public-beta gate stays tracked in §7.)*
 
-### Phase 1 — Bring your own storage, for real (L) · *gate: the survivability drill passes*
-- [x] `git push` honors the repo's storage config: packs go to the owner's backends, the manifest records every URI plus the hash, refs go to Platform. Platform chunks are used only when Platform is the configured tier.
-- [x] Storage profiles the user supplies once (`dg storage add`, and the web app's settings): S3-compatible with **SigV4** (AWS/R2/B2/MinIO), IPFS via their kubo API or any Pinning Service API endpoint they choose. Credentials stay local (OS keychain / browser-encrypted vault); on testnet, a wallet sign-in can also sync an encrypted copy through forge-user (#729).
-- [x] Browser push: the web app uploads to the user's bucket directly (presigned or SigV4 in-browser; CORS setup guide), so web-only users can publish without the CLI. *The browser uploads the packs of its merges and pull-request branch commits, and release assets. Publishing new code still needs `git push` or the Mirror Action, since web editing is not started (Phase 5).*
-- [x] A replication policy chosen by the user (N targets; the push fails if fewer than N confirm).
-- [x] `packMirror` document so anyone can record extra mirrors on-chain (`dg storage mirror add`). Readers race every recorded URI plus a user-configurable gateway list, with Platform chunks as the last resort. *Done (#411): the devnet set's forge-core has the `packMirror` type, and the production set has it in forge-meta; `crates/dg/src/pack_mirror.rs` and `forge-web/lib/repo/pack-mirrors.ts` write and read it. Recording a copy at a new address with `dg reseed --profile` still needs repo membership; a `packMirror` does not.*
-- [ ] Web app IPFS build published on each release (users pin it themselves), reproducible, with its hash recorded on-chain so the loaded app can be verified. *Partial: the pipeline is built, and v0.2.0 published the first build (its CAR and CID are release assets); its on-chain record is still to come.* `release.yml` builds the IPFS variant (runs from `/ipfs/<cid>/` and subdomain gateways) twice, x86_64 and arm64, in pinned images (`forge-web/scripts/ipfs-release.sh`, `.github/workflows/web-ipfs.yml`), refuses differing CIDs, and attaches the CAR and CID; the footer shows the commit and the loaded CID. The on-chain record is a Forge `release` of the same tag on Forge's own mirror, whose `assets` carry the CAR's and CID file's SHA-256: written by the owner with `dg release create` (no Forge key in CI). The on-chain record of a published build is still to come. Guide: [docs/guides/verify-the-app.md](guides/verify-the-app.md).
-- [x] **Survivability drill** in CI (local S3 + kubo): delete the bucket, stop a gateway, take down the web host, kill the relay. Clone and browse must still work from the remaining sources and must say why. `.github/workflows/survivability.yml` (`make survivability`): the bucket is really deleted and kubo really stopped; the web host is killed and the app served from a second host and as an IPFS build; the relay is shown to be off the read path by the dependency graph, so a dead relay cannot affect either. The S3 store is RustFS, since the MinIO images no longer pull.
+#### Phase 1 — Bring your own storage, for real
+- [x] `git push` honors repository storage config (S3 SigV4, IPFS/pinning, Platform fallback) and replication policy (N confirmed targets) (#12).
+- [x] Storage profiles in CLI (`dg storage add`, OS keychain / sealed fallback) and web settings, plus encrypted identity sync (`forge-user`) and repo-scoped maintainer storage sharing (`dg storage share`) on testnet and mainnet (#37, #41, #729, #750, #766).
+- [x] Browser uploads directly to user storage for public merges, PR branch updates, and release assets.
+- [x] `packMirror` on-chain mirror records (`dg storage mirror add`, #411), repo pinning (`dg repo pin` / web **Pin**), and fork pack copies (`dg repo fork` / web **Fork**, #718, #720).
+- [x] Managed local IPFS (`dg ipfs up`/`pin`/`connect`), one-command Docker storage backend (`backend.sh`, #719), browser P2P IPFS reads (`libp2p`, #717), and `ipfs.dashhq.org` as first default gateway (#702).
+- [x] Survivability drill in CI (`.github/workflows/survivability.yml`, `make survivability`): deletes RustFS bucket, stops kubo, serves app from alternate host and IPFS build, and verifies gateway/relay stay off the `dash://` read path (#192).
+- [ ] **On-chain IPFS web release recording:** `release.yml` builds and attests reproducible x86_64/arm64 IPFS CAR, CID, and manifest assets on every release (`v0.2.0`–`v0.3.2`, [verify-the-app.md](guides/verify-the-app.md)); recording each release's CAR and CID SHA-256 on Platform with `dg release create` on `forg3/dash-forge` remains open.
 
-### Phase 2 — Shared contract on PV14 (L) · *gate: repo create ≤ 0.01 DASH on moutai; consensus rejects a revoked writer*
-- [x] Bump the Platform SDK pins to `v4.2.0-beta.4` (Rust git tag + `@dashevo/evo-sdk@4.2.0-beta.4`); add `--network devnet --devnet-name moutai` (DAPI addresses + `quorums.moutai.networks.dash.org`). *The pins have since moved on; `forge-contracts/sdk-v2/package.json` and the clients now pin Platform `5.0.0-rc.3`.*
-- [x] `forge-v2` shared contract: `repo`, `writer`/`maintainer` membership docs keyed `(repoId, memberId)`, with the owner-only grant enforced by a `$ownerId` `propertyAgreement` against the repo doc; `ownerRefersTo` writer gates on ref/pack/manifest/release/config types; no moderation; `readonly` once final. Validated offline against rs-dpp beta.4, then registered on moutai.
-- [x] If the schema exceeds 16 KiB, split it into core and collab contracts that reference each other, joined by a PV14 contract group. *It is now three contracts: forge-core, forge-collab and forge-community (`forge-contracts/contracts/`).*
-- [x] forge-core, the web app and the conformance vectors on the new model. Cross-repo queries arrive for free (my PRs, activity, issue search), and forks point at parent packs.
-- [x] Remove forge-v1 (registry, per-repo contracts, token ACL) entirely, with no read compatibility and no migration (D-M).
-- [x] e2e on moutai: grant → push → revoke → the push is rejected at consensus, plus everything from the CLI suite. *`e2e/cli/scenarios/04-revoked-writer-push.sh`, run by the nightly.*
-- [x] `git push` cost guard (`dash.costWarnThreshold`, `dash.confirm`).
-- [x] PV14 extras: **budget- and expiry-limited keys** bound to the forge contract for web login and CI runners (in place of raw key paste); `encryptedFor` for relay webhook secrets; `indexOnly` stars/follows.
+#### Phase 2 — Shared contracts on PV14/PV15
+- [x] Shared contract group (`forge-core`, `forge-collab`, `forge-community`, `forge-meta`, plus `forge-user`, plus `forge-org` on testnet), consensus-enforced `maintainer`/`writer` gates, `forge-v1` removed (#38), and `git push` cost guard.
+- [x] Platform SDK pinned to `v5.1.0` in lockstep across Rust and JS (#756, #758), supporting protocol 14 (mainnet) and protocols 14/15 (testnet), plus unconfirmed state-transition settlement (#759).
+- [x] Limited keys (budget + expiry + contract-group or `--scope core` bounds, #713), `encryptedFor` webhook secrets, and `indexOnly` stars/follows/watches.
 
-### Phase 3 — Private repos (L) · *gate: an outsider with full bucket + chain access learns nothing but sizes and timing*
-- [x] Design (security-reviewed): a per-repo content key that encrypts packs and the private collab docs. The key is wrapped per member to their identity encryption key (ECDH, PV14 `encryptedFor` envelope where it fits). Key rotation on member removal re-wraps and re-encrypts future pushes; past content stays readable to past members (stated plainly).
-- [x] Encrypted packs in the user's bucket and on Platform; encrypted issue/PR bodies; ref names hashed.
-- [x] CLI and web decrypt paths; the trust panel shows the "private" state. *The Verification card has a "Private content" / "Members-only content" row (what is encrypted, what an outsider still sees, and "Not deployed" where the Forge contracts are missing); it is a disclosure, not a check.*
+#### Phase 3 — Private repositories
+- [x] Reviewed cryptographic design ([private-repos.md](security/private-repos.md)): per-repo epoch keys wrapped per member via ECDH, key rotation on member removal, encrypted packs/issues/PRs/comments/reviews/releases/boards, hashed ref names, late-content cut-off (#288), CLI and web decrypt paths, and Verification card disclosure.
+- [ ] **Independent client/crypto implementation security review** of private repositories and members-only content (Mainnet Launch Criterion 6 / L4).
+- [ ] **Owner decision on private-repo plaintext labels** (D-O) and sealing remaining private metadata (milestones, labels).
 
-### Phase 4 — Adoptable (L) · *gate: public beta on testnet/moutai*
-- [x] Release pipeline: `dg` + `git-remote-dash` binaries for Linux, macOS and Windows as GitHub Release assets (unsigned on macOS for now), plus a checksummed install script, `cargo binstall`, and a Docker image for the relay that users run themselves. *Done: `release.yml`, `install.sh`, binstall metadata and the relay image. v0.1.0 was tagged on 2026-10-04 but never published; the first published release is [v0.2.0](https://github.com/PastaPastaPasta/dash-forge/releases/tag/v0.2.0) ([v0.1.0 draft notes](releases/v0.1.0.md), [v0.2.0 notes](releases/v0.2.0.md), [CHANGELOG](../CHANGELOG.md), [versioning](VERSIONING.md)).*
-- [x] `dg auth`: OS keychain, 0600 fallback files; `dg auth new` guides the user through funding their own identity (QR asset lock; the faucet on test networks). DPNS username registration.
-- [x] DPNS everywhere: `dash://alice/project`, web `/alice/project`, collaborator grants by name, profile names.
-- [x] Web onboarding: create an identity in the browser from the user's own funds (QR asset lock), an encrypted key vault (passphrase/passkey), and limited keys (Phase 2).
-- [x] **Forge Mirror Action**: a GitHub Action that pushes every GitHub push into Forge using the repo's own bucket and a runner identity with a limited key. Issue/PR sync is incremental. *Pinned to a release tag, its default `install: 'true'` downloads that release's binaries.*
-- [ ] `dg import` → forge-import, plus a continuous mirror mode. *Partial: `dg import` is done. Continuous mirroring runs only through the Mirror Action or the GitLab CI template's schedule; there is no built-in loop and no `--since`.*
-- [x] User docs: quick start, "bring your bucket" guides (R2, B2, S3, MinIO, kubo), migrating from GitHub, how to verify the forge isn't lying to you, key backup and recovery.
+#### Phase 4 — Adoptable & mobile wallet sign-in (D-L)
+- [x] Release pipeline (`v0.2.0`–`v0.3.2`), checksummed `install.sh`, `cargo binstall`, GitHub provenance attestations, and `forge-relay` / `forge-gateway` container images.
+- [x] `dg auth` with OS keychain, sealed 0600 fallback, key backups on replace/logout (#741, #771), DPNS everywhere, and Passkey Vault (`forge-meta` `vaultEntry`, #605, #608).
+- [x] App Connect v2 (`dashpay://connect`) live in `forge-web` and `dg auth login` (#655, #663, #712); v1 DashConnect removed 2026-11-23 ([wallet-login.md](design/wallet-login.md), [wallet-primary.md](design/wallet-primary.md)). DashPay Android v11.9.2 verified end-to-end on a testnet emulator (2026-11-22, before protocol 15 broke testnet wallet sign-in).
+- [x] Forge Mirror Action, GitHub and GitLab `dg import`, GitLab CI mirror template, `/mirror` wizard, and full user guide suite.
+- [ ] **Real-device wallet verification:** complete end-to-end App Connect v2 sign-in and write verification on DashPay Android v11.9.2+ (mainnet) and Dash Wallet iOS v9.1.4+ (mainnet and testnet).
+- [ ] **Upstream wallet proposals (`docs/upstream/`):** file and land responder authentication (`app-connect-responder-auth.md`), key-rotation salt, and Dash Forge's known-app branding/callback entry in `dashpay/dash-wallet` and `dashpay/dashwallet-ios`.
+- [ ] **Continuous `dg import` loop / `--since` mode:** continuous mirroring currently runs via the Mirror Action or GitLab CI schedule rather than a built-in `dg import` daemon loop.
 
-**Mobile wallet sign-in (D-L)**
+#### Phase 5 — Daily-driver parity
+- [x] Line-level diffs, inline review comments, approve/request-changes, re-review, suggestions, batch apply, and real browser merges for public repositories (fast-forward, 3-way xdiff merge commit, squash, and rebase merge).
+- [x] Web PR creation, forks, releases with assets (plus edit/yank/unpublish/restore for sealed releases), Boards (Kanban, Table, Roadmap + `dg board`, #611), labels, assignees, milestones, commit pagination, xdiff-parity blame with edit-aware rename detection, in-repo code search (#345), poll-based inbox, `forge-relay`, `forge-runner`, `forge-gateway`, optional `forge-notify`, and parity wave P1 (#343–#356).
+- [ ] **Web file editing** (CodeMirror → commit → push).
+- [ ] **Private-repo browser merges and private-to-private mirroring:** open (`forge-web/lib/merge/runner.ts:248` refuses private repositories and directs maintainers to `dg pr merge`).
+- [ ] **Public release edit, yank, and restore in the web app** (`dg release` supports `--yanked`; web UI covers sealed releases only).
 
-The user scans a QR code (or taps a `dash-key:` deep link on the phone itself), approves in the Dash Wallet app, and the browser is signed in. No key file, no key paste. This is the QR key exchange yappr implements (`yappr/components/auth/key-exchange-*.tsx`, `@pastapastapasta/platform-auth`); Forge re-implemented it in `forge-web/lib/auth/wallet-protocol.ts` (v1; removed 2026-11-23 in favour of App Connect v2, `app-connect-v2.ts`).
+#### Phase 5b — Mixed visibility (members-only content in public repositories)
+- [x] Members-only issues, comments, reviews, letters, maintainer bundles, author **Make public**, environments (`dg env`), Read role, SECURITY.md page, members-only branches and PRs (`dg publish`), narrower branches, branch sharing, bots and agents (`dg bot`, runner agents mode), whole-repo **Make public**, and publication dates (`dg embargo`), with Beta surfaces labelled in `forge-web/lib/beta.ts` (#445–#488, #511).
+- [ ] **Graduate Beta features** (`forge-web/lib/beta.ts`: narrower branches, branch sharing, bots and runners, access notices and read letters, agents, bot push access, make this repo public, publication dates).
+- [ ] **Deferred mixed-visibility gaps:** members-only releases; PRs from/into narrower branches and web publishing of narrower branches; web UI for branch shares and exposure ledger; embargo reminders from `forge-notify`; `dg` polish (`dg issue comment --public`, `make-public --check` pricing on converted repos, live tests for E812 and deleted-history secrets, required check matching on members-only PRs); Phase 6 audience model (scopes, mounts, `dg publish --to`, `dg repack --publish`, `dg repo private-copy`, time-lock encryption, `.forge/audiences.toml`); upstream Platform asks A1, A3, and A5–A9.
 
-What exists today, checked 2026-09-26:
-- **Forge web (PR #43):** the wallet tile emits a `dash-key:` request for one Forge contract (forge-core; forge-collab takes a second approval), reads both the legacy key-exchange contract and the PV14 App Connect system contract `H8F9mP1BM55TE1ShsxPZHzhyinaMdY9bMmP85mkDhcJJ`, shows the `dash-st:` registration QR on a first login, and verifies the granted key on chain. It accepts the wallets' keys without budget or expiry, with a warning. It shows the full identity and DPNS name for confirmation; two answerers are refused on App Connect only. See [wallet-login](design/wallet-login.md).
-- **Dash Wallet Android** (`dash-wallet`, "DashConnect", `PlatformDashConnectRepository`) and **iOS** (`dashwallet-ios`, `Sources/Models/DashConnect`) both implement the yappr key exchange, including the `dash-st:` first-login key registration. Today they are **testnet-only** and **unreleased** (on `master`/`develop`, not in dash-wallet v11.9.0 or dashwallet-ios v9.0.2); iOS internal builds can also use a devnet with the contract entered by hand. They publish `loginKeyResponse` to yappr's own key-exchange contract `7UaqHGBJBbRLJ4fUWS45cnud8PPUugJWoGTt1SKwHJ2P`, not the PV14 system contract, and their request layout is `version ‖ appEphemeralPub ‖ contractId(32) ‖ labelLen ‖ label`. The wallet binds the key to that one contract.
+#### Phase 6a — Testnet launch
+- [x] Four-contract production set registered on testnet (2026-10-26), followed by `forge-meta` v2/v3, `forge-user` (2026-11-25), and `forge-org` (2026-11-28).
+- [x] `v0.2.0`–`v0.3.2` published; `testnet-forge.dashhq.org` and `testnet-git-forge.dashhq.org` live; testnet nightly running.
+- [ ] **Durability/risk statement, Terms of Service, and Privacy Notice** (L10) — carried into Phase 6 launch readiness below.
 
-The gap: no released wallet has DashConnect, and Forge is not on testnet (protocol 13), so no user can complete a wallet sign-in on a network Forge runs on today. The wallets' keys carry no budget or expiry.
+---
 
-Work:
-- [x] **Talk to both formats.** Read responses from both the PV14 App Connect system contract and the legacy key-exchange contract, behind one interface; the verification rules stay the same.
-  - Accept a key bound to forge-core **or** to the group, whichever the wallet grants. Its contract bounds limit what it can sign: a forge-core-only key covers repos and pushes, so collab writes need a second grant or a group-bound key.
-  - Use `platform-auth`'s `yappr-protocol` as the reference implementation, or depend on it directly.
-- [x] **First-login key registration (`dash-st:`).** When the wallet has no suitable key yet, show the second QR carrying the unsigned IdentityUpdate that adds the key bound to the requested contract. The wallets drop any budget or expiry (Android also the bound); limits wait on the upstream work below.
-- [x] **Mobile-browser UX.** On a phone, show an "Open in DashPay (Dash Wallet)" deep link instead of a QR. Show a countdown, then offer to protect the session with a passkey (as yappr does).
-- [ ] **Wallet side (upstream, dashpay):** request group-scoped grants (the Forge contract group) and publish to the PV14 system contract on protocol 14 / mainnet. File issues and PRs against `dashpay/dash-wallet` and `dashpay/dashwallet-ios`, with a spec note agreed with the App Connect authors. Until they ship, Forge supports the legacy contract on testnet. *Partial: drafts are in `docs/upstream/`; none is filed yet.*
-- [ ] **Test on real devices.** A scripted e2e with a simulated wallet responder (both formats), plus a manual check with the Dash Wallet Android testnet build and the iOS simulator (`run-ios-simulator`), recorded as evidence. *Partial: the scripted responder covers the legacy format only, App Connect has only a mocked unit test, and there is no real-device run yet.*
+### Active work — Phase 6: Mainnet launch hardening & operations
 
-**Gate:** a user on Dash Wallet (Android or iOS) signs in to Forge on testnet or moutai by scanning a QR code and does a write, with no key file anywhere. Until wallets grant group-bound keys it is one approval per Forge contract (up to four on iOS, each first one with a second code to register the key; Android's unbound key covers them all), which the web app asks for in one guided sequence right after the first sign-in. On mainnet this is gated on the wallets supporting group-scoped grants on protocol 14.
+Shipped on mainnet:
+- [x] Mainnet contracts registered (2026-11-24, `forge-contracts/deployments/mainnet.json`) and `forge-user` registered on mainnet (2026-11-26, #750).
+- [x] `forge.dashhq.org` and `git-forge.dashhq.org` serving mainnet; `testnet-forge.dashhq.org` and `testnet-git-forge.dashhq.org` serving testnet (#678, #685).
+- [x] `v0.3.0`, `v0.3.1` (Platform SDK `v5.1.0`), and `v0.3.2` (mainnet `forge-user` + sync key rotation) shipped.
+- [x] Cloudflare Workers static assets dual-deploy (`forge-web-mainnet`, `forge-web-testnet`, split `< 20 MiB` WASM chunks, shared attestations) and `dash.site` static build (#726, #815).
+- [x] 6-hourly mainnet mirror of Dash Forge (`forge-sync` → `forg3/dash-forge`, #710, #907, #909).
 
-### Phase 5 — Daily-driver parity (L) · *gate: a maintainer runs a real project from the web app for a month*
-- [x] Line-level commit/PR diffs, inline review comments, approve/request-changes, re-review on new heads.
-- [x] Real merges from the browser, pushed to the user's bucket, respecting protected refs. Forge has its own merge engine (`forge-web/lib/merge/engine.ts`): fast-forward, a merge commit, and squash. A file both sides changed is merged line by line with a port of git's xdiff (`merge3.ts`, `xdiff.ts`), byte for byte git's result (proven against `git merge-file` and `git merge-tree` by the parity suites); what git would conflict on, and renames or moved directories, go to `dg pr merge`. Rebase and merge (`lib/merge/rebase.ts`, `dg pr merge --rebase`) replays the PR's commits as `git rebase --merge` does, commit for commit (the `rebase.parity.test.ts` suite); what the browser cannot prove matches git (a merge commit in the PR, a commit the base may already hold, a conflict) goes to `dg pr merge --rebase`.
-- [x] Open a PR from the browser; forks (`dg repo fork` = a few documents on forge-v2).
-- [x] Releases page with assets in the user's bucket; labels and assignees UI; history pagination, blame; a poll-based notification inbox (local state).
-- [ ] Web editing (CodeMirror → commit → push). *Not started. Web commits to a PR's branch exist for suggestions and Update branch (public repositories).*
-- [x] In-repo code search (#345): `forge-web/app/repo/search` builds the index in the browser (`lib/view/code-search.worker.ts`). Search across repositories stays name prefix, topic and owner.
-- [x] Relay: users run it (Docker), with `encryptedFor` webhook secrets and a check-run write-back Action.
-- [x] Parity wave P1 (#343–#356): `dg` parity with `gh` and `dg pr status` / `dg issue status` / `dg search` (#343, #356), fork sync (#344), code search (#345), profiles and signed-commit badges (#346, #348), branch and tag admin (#347), long bodies (#350), CI re-run and schedules (#351, #354), CODEOWNERS (#352), issue and PR templates (#353), rebase merge (#355).
+Open launch hardening & operational work (priority order):
+- [ ] **P0 security hardening wave:** land fixes across all six lanes — runner (`forge-runner`), core/transport (`forge-core` / `git-remote-dash`), web (`forge-web`), CLI/import (`dg` / `forge-import`), gateway/notify (`forge-gateway` / `forge-notify`), and scripts/CI — and disable `forge-import claim` pending cryptographic on-chain verification (#915).
+- [ ] **Cloudflare Workers cutover, 6 HTTP security headers, and GitHub Pages retirement before January 2027:** execute [workers-cutover.md](launch/workers-cutover.md) (testnet first, then mainnet), enforce all six security headers (`Strict-Transport-Security`, `X-Content-Type-Options`, `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`; [hosting.md §7](hosting.md#7-security-headers)), and retire GitHub Pages before January 2027 (Pages certificates expire 2027-02-18 mainnet and 2027-02-22 testnet, and DNS renewal stops after cutover).
+- [ ] **Independent client/crypto security review & label decision:** complete independent client and cryptographic implementation review of private repositories and members-only content (Mainnet Criterion 6 / L4) and resolve the owner decision on private-repo plaintext labels (D-O).
+- [ ] **Mainnet `forge-org` deployment (#855) & `MEMBER_DOCS_BOUND` decision:** settle `MEMBER_DOCS_BOUND` (currently 1,000 `orgMember` docs per member key in `crates/forge-core/src/org/session.rs`), obtain owner approval, register `forge-org` on mainnet, and enable mainnet organizations.
+- [ ] **Published legal and durability notices (L10):** publish the owner-approved durability/risk statement, Terms of Service, and Privacy Notice on `forge.dashhq.org` alongside live abuse/privacy/security contacts.
+- [ ] **On-chain IPFS web release recording:** publish each release's IPFS CAR and CID SHA-256 on Platform with `dg release create` on `forg3/dash-forge`.
+- [ ] **Mainnet real-device wallet verification:** verify App Connect v2 sign-in and a write on mainnet with DashPay Android v11.9.2+ and Dash Wallet iOS v9.1.4+.
+- [ ] **Mainnet curation, smoke automation, and `v0.4.0` default flip:** populate `SHOWCASE` (`forge-web/lib/view/showcase.ts`), launch `dashpay` mainnet mirrors, enable a weekly mainnet smoke run from a user-funded CI identity, and flip the default network of `dg`, `git-remote-dash`, and the GitHub Actions to `mainnet` in `v0.4.0` (#804).
 
-### Phase 5b — Mixed visibility (members-only content in public repositories) (L) · *gate: no screen claims more than was verified; the beta features are labelled*
+### Product & engineering roadmap (next & later)
 
-Added after the 2026-10-01 baseline (owner request 2026-10-04): public and members-only issues, comments, reviews, branches and pull requests in one repository, with bots and agents. The design is in [security/private-repos.md §17–§24](security/private-repos.md#17-mixed-repositories-members-only-content-in-a-public-repository) and [security/audiences.md](security/audiences.md); the user-facing guides are [Who can read what](security/audiences.md), [Collaborating](guides/collaborating.md#members-only-content-in-a-public-repository) and [Bots and agents](guides/bots.md).
+- [ ] **Web file editing:** CodeMirror editor → commit → push from the browser.
+- [ ] **Private-repo browser merges and private-to-private mirroring:** open (`forge-web/lib/merge/runner.ts:248` refuses private repositories and directs maintainers to `dg pr merge`).
+- [ ] **Sealed private milestones and labels:** encrypt private milestones and (pending D-O) label definitions.
+- [ ] **Public release edit, yank, and restore in `forge-web`:** match CLI and sealed-release web parity.
+- [ ] **Next.js 14 → 15 upgrade:** upgrade `forge-web` from Next.js `14.2.35` to Next.js 15.
+- [ ] **Upstream wallet & Platform proposals (`docs/upstream/`):** responder authentication, login-key rotation salt, Dash Forge known-app branding/callback list, and Platform contract asks A1, A3, and A5–A9.
+- [ ] **Beta feature graduation:** polish rough edges and remove Beta badges in `forge-web/lib/beta.ts`.
+- [ ] **CLI trust hardening (D-C):** two-source quorum cross-check in `forge-core`/`dg`, followed by SPV quorum verification.
+- [ ] **Git LFS pointers:** large file support through content-addressed pointers to user storage.
+- [ ] **SHA-256 repositories:** full support for Git SHA-256 object format.
+- [ ] **macOS binary signing and notarization:** Apple Developer signing and notarization for release archives.
+- [ ] **Self-host Dash Forge primary development on mainnet:** move Dash Forge's primary home from GitHub to `forg3/dash-forge` on mainnet, with GitHub as the mirror.
+- [ ] **Later platform evolution:** contract/template versioning, audit-log compaction, and an optional user-run indexer for global cross-repo code search.
 
-Built on `master`:
-- [x] Members-only issues, comments and reviews with a members key; messages to specific people (letters, #466); a maintainer's bundle and an author's **Make public** (#467, #445); environments (#458, `dg env`); roles including Read (#449); SECURITY.md and the security policy page (#450); members-only counts and unlock affordances in the label lists (#446).
-- [x] Members-only branches and pull requests, published with `dg publish`: core (#469), the git helper (#473), `dg` (#471), the web app (#474), the runner (#475), the gateway (#470); narrower branches (3F, #480) and branch sharing (3G, #477); polish (#478).
-- [x] Bots and agents: bots and the post key (4A, #482), access notices and read letters (4B, #481), runner checks on members-only branches and agents mode (4C, #485), environments in CI (4D, #476), bot push grants (4E, #486).
-- [x] Making a whole repository public, Code only or Everything (5A, #483; web, 5B, #488) and publication dates for coordinated fixes (5C, #484, `dg embargo run`).
-- [x] Labelled **Beta** in the apps and in [Known limitations](guides/collaborating.md#known-limitations): narrower branches, branch sharing, bots and runners, access notices and read letters, agents, bot push access, make this repo public, publication dates (`forge-web/lib/beta.ts`, #511).
+### Execution tracker (updated 2026-12-07)
 
-Deferred, none blocking a testnet launch (stated as known limitations, not promised):
-- [ ] Members-only releases (no envelope yet; a public release needs a public tag).
-- [ ] Pull requests from or into narrower branches; publishing a narrower branch from the web; reading one outside the members through the helper.
-- [ ] Branch shares in the web app; the exposure ledger in the web; embargo reminders from the notify service.
-- [ ] `dg` labels everything-opened content "members-only", and `dg issue comment` has no `--public`; `make-public --check` over-prices an already converted repository; E812 and the deleted-history secret case are not live-tested; required checks on members-only pull requests match opaque names.
-- [ ] Phase 6 of the design: scopes, mounts, `dg publish --to`, `dg repack --publish`, `dg repo private-copy`, time-lock encryption and `.forge/audiences.toml`.
-- [ ] Upstream Platform asks A1, A3 and A5–A9 are not filed; the rules they would enforce stay client rules.
+**Landed through 2026-10-16:**
+- **Phases 0–2:** browse index (#4), honest UI (#6), diffs (#8), per-network config (#11), nightly fixes (#10, #14), BYO storage on push (#12, #37, #41), survivability drill (#192), reproducible IPFS web build (#233), `forge-v2` contracts and removal of `forge-v1` (#5, #7, #9, #15–#39, #154).
+- **Phases 3–5 & 5b:** private repos (#21, #29, #47, #51, #67, #68, #200, #211, #215, #288), limited-key web/CLI auth and Mirror Action (#24, #31, #32, #42, #43, #60, #230), review/merge/blame/code-search parity (#34, #40, #58, #61, #81, #96–#133, #343–#356), `forge-runner` CI (#148, #157, #160, #232, #235, #241), `packMirror` (#411), mixed visibility (#445–#488, #511), and release hardening (`rel1`, #490–#530).
 
-### Phase 6a — Testnet launch (M) · *gate: criteria L1–L12 in §7*
-- [x] Register the four-contract production set on testnet after the owner signs the contract hashes ([Deploying Forge to a network](deploying-to-a-network.md)); commit `deployments/testnet.json`, the frozen `registered/testnet/` copies and the snapshot.
-- [x] Tag and publish the first release (v0.2.0), with the default network changed to a deployed one; move the hosted app, the gateway, the Actions and the nightly to testnet.
-- [ ] Durability and risk statement, terms, privacy notice and an announcement channel (owner-approved); the soft-launch period; the announcement.
+**Landed 2026-10-17 → 2026-12-07:**
+- **Testnet launch & `v0.2.0`:** four-contract registration on testnet (2026-10-26), Passkey Vault `vaultEntry` (`forge-meta` v2, #605, #608), Boards `board`/`card` (`forge-meta` v3, #611), managed `dg ipfs` (#589, #594), `forge-gateway`, `forge-notify` wallet-key & expiry hardening (#659, #662), and first published release `v0.2.0` (2026-11-22).
+- **Wallet primary & mainnet launch:** App Connect v2 (`dashpay://connect`) in web and `dg auth login` (#655, #663, #712), removal of v1 DashConnect (2026-11-23), mainnet QA pass ([mainnet-qa-2026-11-24.md](launch/mainnet-qa-2026-11-24.md)), mainnet contract registration (2026-11-24, #700), dual mainnet/testnet web sites (#678, #685), and `v0.3.0` (2026-11-26).
+- **SDK `v5.1.0`, `forge-user`, and `v0.3.1`–`v0.3.2`:** Platform SDK `v5.1.0` across Rust and JS for protocol 14/15 (#756, #758), unconfirmed write settlement (#759), `forge-user` identity-synced settings and maintainer storage sharing on testnet (#729, #740) and mainnet (#750), sync key rotation (`dg storage sync move-key` / `add-key`, #766), key backup safety (#741, #771), `v0.3.1` (2026-11-26), and `v0.3.2` (2026-11-27).
+- **Storage, hosting & organizations:** browser `libp2p` IPFS (#717), `ipfs.dashhq.org` default gateway (#702), `backend.sh` (#719), repo pinning and fork copies (#718, #720, #910, #911, #914), `dash.site` static build (#726, #728), `forge-org` N-of-M BLS12-381 organizations and in-Forge creation/growth on testnet (#723, #724, #785, #786, #788, #789, #821, #822, #824, #825, #848, #849, #892, #906), Cloudflare Workers static assets dual-deploy and cutover runbook (#815, #851), and 6-hourly `forge-sync` mainnet mirroring (#710, #907, #909).
 
-### Phase 6 — Mainnet launch (S, gated on PV14 mainnet)
-- [x] The owner registers the forge-v2 contracts (D-D); commit `deployments/mainnet.json`; mainnet web build (network switch retained). *Done 2026-11-24: forge.dashhq.org serves mainnet, testnet moved to testnet-forge.dashhq.org ([networks.md](networks.md)). v0.3.0 is the first release with the mainnet contracts; v0.2.0 is testnet only.*
-- [x] Tag and publish v0.3.0, the first release whose `dg` and `git-remote-dash` know the mainnet contracts; the default network stays testnet.
-- [ ] dashpay mirrors on mainnet; Dash Forge hosts itself on Forge with GitHub as its mirror. *Partial: this repository is mirrored to mainnet Forge every 6 hours (`forge-sync`), but its home is still GitHub.*
-- [ ] Weekly mainnet smoke run from a user-funded CI identity.
+Launch UX/DX remains specified in [docs/design/ux-dx-spec.md](design/ux-dx-spec.md) §11.
 
-### Later
-Organizations (multi-member admin sets, key custody guide), template versioning, audit-log compaction, large files through pointers to the user's bucket, SHA-256 repos, optional user-run indexer for global search.
+---
 
-### Execution tracker (updated 2026-10-16)
-Landed:
-- **Phase 0:** #4 browse index · #6 honest UI · #8 PR/commit diffs · #10 + #14 nightly green (CLI and Playwright, fixture isolation, keyset ref reads) · #11 per-network config.
-- **Phase 1:** #12 bring-your-own storage on push (SigV4 S3, IPFS/pinning, replication, `dg storage`, `dg reseed --from-local`) · #37 web storage wizard, credentials in the browser vault, and the browser upload path · #41 `dg storage add` prompts with the OS keychain, `dg init` / `dg repo create --push` (storage chosen before any spend, E508) · #192 the survivability drill in CI · #233 the reproducible IPFS web build (nothing published until the first tag).
-- **Phase 2 (forge-v2 on devnet moutai):** #5 devnet tooling · #7 forge-v2 contracts · #9 FORGE_RULES_V2 + authorEvent · #15 SDK 4.2 · #18 CLI data plane (repo create ≈0.0013 DASH, consensus-enforced membership) · #17 web reads · #25 moutai re-registration · #22 CLI issues/PRs/real merges/releases/forks/stars · #23 web writes and cost UX (previews, spend ledger) · #26 web fork reads · #27 relay (chain-encrypted webhook secrets) · #39 relay durable retry queue · #30 forge-import on v2 (`dg import`) · #33 import estimate calibrated as an upper bound · #35 v2 rule parity (ref-name hashes, protected merges) and the concurrent-write hang fix · #154 the split into three contracts (forge-core, forge-collab, forge-community).
-- **Phase 3 (private repos):** #21 cryptographic design (reviewed) · #29 crypto core and the contract fields · #47 private repos in forge-core and the CLI (create, push/fetch, members, rotation) · #51 web reads and members · #67 web create and sealed writes · #68 sealed issues, PRs, comments and reviews in the CLI · #200, #211, #215 sealed releases · #288 the late-content cut-off.
-- **Phase 4:** #24 web limited-key sign-in, vault and in-browser identity creation · #31 GitHub Mirror Action · #32 key top-up in place (`IdentityKeyLimitsUpdate`) · #42 `dg auth new/login/status/keys/name/export/logout`: limited keys on the OS keychain (passphrase-sealed fallback), `dfk1:` runner keys, DPNS registration · #43 mobile Dash wallet sign-in (D-L) speaking the shipped wallets' key exchange on both response contracts, with a second approval for forge-collab and warnings for their unlimited keys ([design/wallet-login.md](design/wallet-login.md); upstream drafts in `docs/upstream/`) · #60 GitLab as an import source, and a GitLab CI mirror template · #230 the `/mirror` setup wizard.
-- **Phase 5:** #32 local notifications inbox, Explore, header with jump box · #34 Verification card with the two-source quorum-key cross-check, repo home, clone box with zip, short URLs, releases pages · #40 publish a release with assets from the browser · #58 open PRs, inline comments and forks in the browser · #61 browser merges (fast-forward and disjoint-path merge commits) · #96, #103, #112, #113 the review flow: PR tabs, drafts, reviewers, pending reviews, suggestions and batch apply, the merge box with squash, policy and checks · #81 issues parity · #131 commit paging, path history and blame · #133 Explore trending, watch, topics, milestones, pin and lock.
-- **CI:** #148 `dg ci` (runners, check runs, checkRun-only keys, verified logs) · #157 `forge-runner`, a self-hosted runner on nektos/act · #160 the check-run Action for GitHub Actions · #232 relay wake-up for the runner · #235 `pull_request` workflows · #241 job artifacts.
-- **Adoption:** #13 release pipeline + install.sh (the first tag, v0.1.0, was never published; the first published release is v0.2.0) · #16 actionable errors (`docs/errors.md`) and `dg doctor` sections · #19 user guides, refreshed for the forge-v2 product.
-- **D-M:** #38 forge-v1 removed. forge.dashhq.org and the nightly ("Devnet Nightly") later moved from moutai to bonsia (#187, #223).
+## 7. Launch criteria (public beta on mainnet)
 
-Landed since 2026-10-01:
-- **Parity wave P1:** #343–#356 (see Phase 5) · **packMirror** #411 · gaps1 product gaps #459–#462 · sakura beta.6 bring-up #463.
-- **Mixed visibility:** #445–#488 (Phase 5b).
-- **Release hardening (rel1):** the Platform 5.0.0-rc.3 SDK lockstep (#490), contract freeze tooling (#493, #517, #520, #530), the CLI network and storage-ask fixes (#526), hosted web and gateway changes (#494, #496, #510, #511), license notices (#514) and release engineering (#519).
+Public beta is complete when all seven criteria below hold on **mainnet** and the open testnet carryover criteria (L4, L6, L10, L11, L12) are closed:
 
-Launch checklist (`ux-dx-spec.md` §11 P0), as it stood on 2026-10-01: done 1–9, 11–16 and 18–20 (8: the web spend ledger and `dg cost audit`'s identity spend estimate are both done; forge-v2 keeps no on-chain ledger, so `dg cost audit` totals from proved document counts × each type's flat create cost rather than reconciling a local ledger against actuals) · partial: 10 (the Verification card has no "private" or "not deployed" state, and the CLI does not cross-check two quorum sources) and 17 (the release pipeline is built; v0.1.0 was tagged but never published).
-
-Next:
-- **Open:** a final security sign-off on private repos (launch criterion 6; [docs/security/private-repos.md](security/private-repos.md) §13 lists contract changes required before mainnet registration) · the wallet-side changes D-L needs on mainnet (group-scoped, limited grants through App Connect; a signed responder), drafted for dashpay in `docs/upstream/` (not yet filed) · the D-L gate (a real Dash Wallet sign-in on a device, then a write) is not yet run · 7 green nights in a row (Phase 0), then 14 (launch criterion 4).
-- **Not started:** web file editing.
-- **Networks:** register the production set on testnet (Phase 6a; PV14 reached testnet), then move the nightly and the web build there; mainnet after PV14 (Phase 6, D-D, D-J).
-
-Launch UX/DX is specified in [docs/design/ux-dx-spec.md](design/ux-dx-spec.md) §11. Its **P0 backlog is the launch checklist** and supersedes the per-phase bullet lists below where they overlap.
-
-## 7. Launch criteria (what "real users would want it" means)
-
-Public beta ships when all of these hold on **mainnet**:
-1. A user signs in with their mobile Dash wallet by scanning a QR code (D-L): one approval per Forge contract until wallets grant group-bound keys, then one.
-2. A GitHub user with their own bucket goes from nothing to a continuously synced mirror that can't be taken down in **under 10 minutes**, without building from source and without any Forge-run service.
-3. The **survivability drill** passes in CI: any single host, bucket, gateway, relay or domain can disappear and clone and browse still work.
-4. Nothing in the UI claims more than was verified. The nightly has been green for 14 days.
-5. Creating a repo costs **≤ 0.01 DASH**. A 100 KiB push to the user's own bucket costs **< $0.05** in Platform fees.
-6. Private repos pass their security review.
-7. dashpay and Dash Forge itself are on Forge mainnet.
-
-### Testnet launch criteria (L1 to L12)
-
-The criteria above were written for mainnet. For the testnet launch, the release plan treats L1 to L12 below as the definition of done unless the owner amends them (OD-15). **Copied from the Dash Forge testnet release plan** (§1, kept by the maintainers and not in this repository); the plan, not this copy, is the source if the two differ. "(waivable)" items may be waived by the owner in writing.
-
-| # | Criterion | Evidence |
+| # | Criterion | Status (2026-12-07) |
 |---|---|---|
-| L1 | The four contracts on testnet are byte-equal to the Freeze Sheet JSON whose sha256 the owner signed; group owner and the four memberships verified; `dg doctor --network testnet` green | C1 output committed with `deployments/testnet.json` and `registered/testnet/*.v1.json` |
-| L2 | Pins at the version testnet runs; rc1-live, mv-live (all groups incl. fees), empty-aggregates and fee-probe 100 % on a testnet scratch registration of the same JSON | rehearsal logs (Stage A1-A4) |
-| L3 | Stage A (A5-A15) complete; the launch triage list has zero open S1/S2 and zero open blocker/high without a signed waiver | the launch triage list |
-| L4 | Security sign-off: consensus-rule review before the freeze, client and crypto review before the announcement, no open high; vulnerability reporting, secret scanning, push protection and Dependabot on | the security review reports |
-| L5 | A final (non-pre-release) GitHub Release built from a commit that contains the testnet record; `install.sh` and `gh attestation verify` pass on clean macOS and Linux from the published archives; the Mirror Action with default inputs mirrors a throwaway repo to testnet | install-check run log |
-| L6 | forge.dashhq.org serves the testnet build (`forge-manifest.json` network=testnet); `dg verify-app` green from a GitHub runner; the six documented headers and CAA live | nightly, curl, dig |
-| L7 | The gateway reports network=testnet on /readyz; HTTPS clone, badge, feed and card work for a public repo; deny list in place | Stage C5 log |
-| L8 | Stage C smoke (C1-C8) passes; kill switch and Pages rollback rehearsed once with times recorded | smoke logs, runbook |
-| L9 | The required PR check is network-neutral and runs on testnet; the testnet nightly (read fixture, write smoke, verify-app) is green 3 consecutive nights | gh run list |
-| L10 | No user-facing "sakura" outside history and developer pages (CI grep gate); durability and risk statement, terms, privacy notice, abuse contact and licence notices published; abuse@/privacy@/security@ deliver | docs PR, live URLs, a test mail |
-| L11 | Incident runbook with SEV table and on-call (or a published "best effort, one maintainer"); credential inventory without values; announcement channel named in README and SECURITY.md; hosted hide list and gateway deny list live; official names and mirrors pinned in `SHOWCASE['testnet']` before any public link | runbook, deploy |
-| L12 (waivable) | D-L real-device run on iOS 9.1.3 and the Android 11.9.1 testnet APK against testnet with a Forge write afterwards: pass, or the owner's beta waiver recorded | video + notes |
+| 1 | A user signs in with their mobile Dash wallet via QR code (D-L) and performs a write. | **Partial.** App Connect v2 (`dashpay://connect`) shipped in web and `dg auth login` (one approval per device). Android v11.9.2 passed on a testnet emulator (2026-11-22); iOS v9.1.4 and mainnet real-device verification remain open. |
+| 2 | A GitHub user with their own bucket sets up a takedown-resistant continuous mirror in **under 10 minutes**, without building from source and without any Forge-run service. | **Met.** `v0.3.2` binaries, `install.sh`, `/mirror` wizard, and Mirror Action ship end-to-end. |
+| 3 | The **survivability drill** passes in CI: for a repository with a second copy (IPFS or Platform) of its packs, any single host, bucket, gateway, relay, or domain disappears and clone and browse keep working. | **Met** for replicated repositories. `.github/workflows/survivability.yml` (`make survivability`) enforces this in CI. Repositories with only one bucket copy are not covered. |
+| 4 | Nothing in the UI claims more than was verified; nightly stays green for 14 consecutive days. | **Partial.** Verification card reflects live proof/hash state; 14 consecutive green nights plus weekly mainnet smoke run remain open. |
+| 5 | Creating a repo costs **≤ 0.01 DASH**; a 100 KiB push to the user's own bucket costs **< $0.05** in Platform fees. | **Partial.** Public repo create costs ~0.0027 DASH (≤ 0.01 DASH met); a 100 KiB push to own storage costs ~0.004–0.0055 DASH (~$0.12–$0.17 in [economics.md §5](economics.md); recorded pushes in `crates/forge-import/src/gitsync.rs` paid 0.0014–0.0028 DASH), above the $0.05 bound. |
+| 6 | Private repos pass independent security review. | **Open.** Design review complete; independent client/crypto implementation review (L4) and owner plaintext-label decision remain open. |
+| 7 | `dashpay` and Dash Forge itself run on Forge mainnet. | **Partial.** Dash Forge mirrors `master` and tags to `forg3/dash-forge` every 6 hours (`forge-sync`), while GitHub stays primary; `dashpay` mainnet mirrors and `SHOWCASE` curation remain open. |
 
-Deferred to mainnet, not applied to the testnet launch: push < $0.05 (criterion 5 above; tDASH has no price, restated as "every spend is quoted before signing"), 14 days green (replaced by L9's 3 nights), macOS notarisation, the CLI two-source quorum check, and the Platform-stored dashpay/dash showcase mirror and its large-repo budgets (unless funded; published as known limits instead).
+### Testnet launch criteria (L1 to L12) — status & mainnet carryover
+
+The testnet release plan defined L1–L12 as its release gate. Criteria that remain open carry directly into mainnet public-beta readiness:
+
+| # | Criterion | Status (2026-12-07) |
+|---|---|---|
+| L1 | Four production contracts byte-equal to owner-signed Freeze Sheet JSON; group verified; `dg doctor` green. | **Met** on both testnet (2026-10-26) and mainnet (2026-11-24). |
+| L2 | SDK pins match live network; live contract and fee suites 100% green. | **Met** (`v5.1.0` lockstep across protocol 14 mainnet and protocol 15 testnet). |
+| L3 | Rehearsal stages complete; zero open S1/S2 blockers without signed waiver. | **Met** for testnet and mainnet registration; P0 security hardening wave active for mainnet public beta. |
+| L4 | Security sign-off: consensus-rule review before freeze, independent client/crypto review before announcement, vulnerability reporting, secret scanning, push protection, and Dependabot enabled. | **Partial.** Consensus review and repo security controls done; independent client/crypto implementation review remains **open**. |
+| L5 | Final GitHub Release with live contract records; `install.sh` and `gh attestation verify` pass on Linux and macOS; Mirror Action mirrors cleanly. | **Met** (`v0.2.0`–`v0.3.2`). |
+| L6 | Hosted site serves attested build (`dg verify-app` green), six security headers (`hosting.md §7`), and CAA live. | **Partial.** `dg verify-app` green on mainnet and testnet; six HTTP security headers remain **open** pending Cloudflare Workers cutover ([workers-cutover.md](launch/workers-cutover.md)). |
+| L7 | Gateway `/readyz` matches network; HTTPS clone, badges, feeds, cards, and deny list live. | **Met** (`git-forge.dashhq.org` mainnet, `testnet-git-forge.dashhq.org` testnet). |
+| L8 | Smoke suite passes; kill switch (`PAGES_NOTICE`) and rollback rehearsed. | **Met.** |
+| L9 | Required PR checks network-neutral; testnet nightly green 3 consecutive nights. | **Met** for testnet launch; 14-night gate and weekly mainnet smoke run remain open for mainnet beta. |
+| L10 | No user-facing `sakura` outside history and developer pages (`tools/audit/no-devnet-copy.sh`); durability/risk statement, Terms of Service, Privacy Notice, abuse contact, and license notices published. | **Partial.** `no-devnet-copy.sh` and license notices live; owner-approved durability/risk statement, Terms of Service, and Privacy Notice remain **open**. |
+| L11 | Incident runbook, credential inventory, announcement channel, curation hide list, gateway deny list, and pinned `SHOWCASE` entries live. | **Partial.** Runbooks, curation list, and deny list live; `SHOWCASE` (`forge-web/lib/view/showcase.ts`) remains empty and **open**. |
+| L12 | Real-device wallet run (Android 11.9.2+ and iOS 9.1.4+) completing sign-in and a Forge write. | **Partial.** Android 11.9.2 passed on testnet emulator (2026-11-22); iOS 9.1.4 and mainnet real-device runs remain **open**. |
+
+---
 
 ## 8. Risks
 
 | Risk | Mitigation |
 |---|---|
-| PV14 semantics shift before mainnet (4.2 is beta), or the devnet is reset | Pin the SDK tag, keep the forge-v2 schema in tests validated against each new 4.2 tag, and script the full moutai deploy so a reset costs minutes. |
-| A revoked member can still delete their own deletable documents (Platform does not reference-check deletes) | Every history-bearing type (refs, packs, chunks, config, events, issues, PRs) is non-deletable. The residual case is a revoked maintainer deleting a release they published; readers fall back to the next-newest release for that tag ([forge-v2.md §4](contracts/forge-v2.md#4-non-deletable-audit-types)). |
-| Private-repo key handling mistakes | A separate design doc, an independent security review, test vectors, and no "private" label in the UI until it passes. |
-| A user's bucket disappears (unpaid, deleted) | Replication to N targets the user chooses, `dg reseed --from-local` to restore a lost copy at its recorded address from any clone that has the pack (it needs write access to that storage), a storage-status warning when a pack's live copies drop below N, and Platform as a fallback tier. Anyone can record another copy at a new address as a `packMirror` document (`dg storage mirror add`; in forge-meta on the production set), while `dg reseed --profile` still needs repo membership. |
-| Testnet instability makes CI flaky | Tell transport flakes apart from real failures, retry with backoff, and record flake rates. |
-| Platform SDK / protocol churn (fee schedule v3, SDK tags) | Pin SDK tags, run a nightly against the next tag, and keep the fee model read from the live platform version. |
-| DASH price volatility | DASH-primary pricing, an optional user-selected price source, and bring-your-own storage keeping Platform spend small. |
-| Mainnet deploy mistakes cannot be undone | Rehearse the exact deploy on moutai and then testnet; a runbook canary; a contract-group version pointer so a successor contract can be adopted. |
+| **Platform protocol upgrades break older clients or wallets** (testnet moved to protocol 15 on 2026-11-25, breaking `v0.3.0` and testnet wallet sign-in) | Pin SDK tags in lockstep (`tools/check-sdk-pins.sh`), keep SDK auto-detecting protocol version from proved responses (`v5.1.0`), test against prerelease Platform versions before mainnet activation, and ship patch releases rapidly (`v0.3.1`). |
+| **GitHub Pages certificates expire before Pages retirement** (2027-02-18 mainnet, 2027-02-22 testnet; DNS renewal stops after Workers cutover) | Complete Workers DNS cutover, verify live headers and `dg verify-app`, and retire GitHub Pages before January 2027 ([workers-cutover.md](launch/workers-cutover.md)). |
+| **Client or cryptographic bugs in private repos or members-only content** | Complete the independent client/crypto security review (Criterion 6 / L4), keep shared Rust/TS conformance vectors pinning every envelope and cut-off rule, and settle the owner decision on plaintext label definitions (D-O). |
+| **Security gaps across runner, transport, web, CLI, gateway, and CI** | Execute the six-lane P0 security hardening wave before public beta announcement and disable `forge-import claim` pending cryptographic on-chain verification (#915). |
+| **Revoked member deletes their own deletable documents** (Platform does not reference-check deletes) | Every history-bearing type (refs, packs, chunks, config, events, issues, PRs, releases) is non-deletable ([forge-v2.md §4](contracts/forge-v2.md#4-non-deletable-audit-types)). |
+| **Single-endpoint quorum trust in CLI** | Web cross-checks two quorum sources; disclose CLI single-source mode honestly until two-source quorum checking and SPV land (D-C). |
+| **User storage bucket or IPFS node disappears** | User-chosen N-target replication, `dg reseed --from-local` to restore recorded addresses, `packMirror` (`dg storage mirror add`, `dg repo pin`), fork copies, storage-health warnings, and Platform fallback storage. |
+| **Testnet instability disrupts CI** | Distinguish transport flakes from real failures, retry with backoff, and keep required PR checks network-neutral while tracking nightly stability separately. |
+| **DASH price volatility** | DASH-primary pricing, optional fiat display, and bring-your-own storage keeping Platform spend small. |
+| **Mainnet contract changes cannot be undone** | Rehearse every contract addition or update on testnet first (`forge-org` soaked on testnet since 2026-11-28 before #855), keep dedicated offline-escrowed deployer keys, and register additive contracts (`forge-user`, `forge-org`) rather than mutating live core contracts. |
