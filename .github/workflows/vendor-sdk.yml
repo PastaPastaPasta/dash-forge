@@ -257,6 +257,7 @@ jobs:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment: release
     permissions:
       contents: write # create the release and upload its assets
       id-token: write # Sigstore OIDC token for the provenance attestation

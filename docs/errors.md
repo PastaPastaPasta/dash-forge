@@ -359,6 +359,10 @@ A fork records its parent's packs where the parent's pusher stored them. When th
 
 `dg verify-app <url>` stops with E504 when the site **does not match a published build**: it serves no `forge-manifest.json`, GitHub holds no attestation of the one it serves from this repository's CI, or a file the manifest lists is missing or has other bytes (each is named). What to do: don't unlock a private repository on that copy. Use a release's IPFS build, or check the copy against a manifest you trust with `--manifest <file>` ([Verify the app you loaded](guides/verify-the-app.md#check-a-deployed-copy-dg-verify-app)).
 
+`dg verify-commit` exits with E504 when any checked commit is **not verified** (unsigned, bad signature, or signed by an unrecognized key). What to do: inspect the printed verification status and ensure the committer's signing key is published on their profile before trusting the commit.
+
+`dg pr verify` exits with E504 when a merged pull request's **merge content is missing** from the target branch or **branch protection rules were unmet** at merge time. What to do: inspect the printed merge and rule details with `dg pr view` before relying on the merge.
+
 ## E505
 
 **Storage credentials unavailable.** A profile's secret reference does not resolve: the `env:` variable is unset in the environment that git or `dg` runs in, or the `keychain:` entry does not exist.

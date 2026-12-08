@@ -709,16 +709,16 @@ On forge.dashhq.org, signed in with a limited key ([Identity and keys](identity-
 
 | You can | Not yet (coming soon) |
 |---|---|
-| Browse code, commits, branches, tags and PR diffs; download a branch as a zip | Web editing of files |
+| Browse code, commits, branches, tags and PR diffs; download a branch as a zip; create, edit, delete and upload files in public repositories | Editing or committing files directly to branches in private repositories (use `dg`) |
 | Create and delete branches on the **Branches** page (maintainers and writers) | Deleting tags (use `git push <remote> :refs/tags/<tag>`) |
-| File issues, comment, close and reopen; label them and put them in milestones, and manage the repo's labels and milestones (members) | In a private repository: merging its PRs, committing to its branches, Update branch and applying suggestions (use `dg`) |
+| File issues, comment, close and reopen; label them and put them in milestones, and manage the repo's labels and milestones (members) | In a private repository: committing to its branches, Update branch and applying suggestions (use `dg`) |
 | Open a PR from a branch you have already pushed, in the repository or your fork | Merging when both sides changed the same lines, or renamed or moved what the other changed (use `dg pr merge`) |
 | Review a PR: approve, request changes or comment, with inline comments, suggestions and a pending review | |
 | Merge a PR (see below) | |
 | Create a repository (public or private), or fork one, with a cost preview; sync a fork with its parent (fast-forward) | Syncing a fork whose branch has commits of its own (open the pull request it offers) |
 | Add and remove members (owner) | |
 | Read and write members-only issues, comments and reviews, and send them to specific people (members, after one unlock per tab); make posts public (an author's own, a maintainer's anyone's); turn members-only content on (maintainers); read members-only branches and open, review and publish members-only pull requests; Settings → Environments | Starting or pushing a members-only branch (use `git push` after `dg branch new --members`); publishing a branch for fewer people than all members, and sharing one outside the members (use `dg`); members-only releases |
-| Publish a release with assets, creating its tag when it does not exist (maintainers) | |
+| Publish, edit, yank (unpublish) and restore releases with assets, creating a tag when it does not exist (maintainers) | |
 | Star repositories and follow people | |
 | See your repositories, issues, PRs and stars in **Explore**, and new activity in **Notifications** | |
 
@@ -732,7 +732,7 @@ Every write shows its price before you sign, and a toast shows what it actually 
 
 **Notifications** are computed in your browser from the chain: new issues and PRs in your repositories, state changes, comments and reviews on your threads, and optionally pushes and starred repositories. There is no email, no push notification and no sync across devices, because there is no server to send them.
 
-**Coming soon:** editing files in the browser, and browser branch commits, Update branch and applying suggestions for private repositories (use `dg` meanwhile; the web app says so where you create a private repository).
+**Coming soon:** browser branch commits, Update branch and applying suggestions for private repositories (use `dg` meanwhile; the web app says so where you create a private repository). Public repositories already support creating, editing, deleting and uploading files from the browser.
 
 ---
 

@@ -59,6 +59,9 @@ concurrency:
   group: testnet-nightly
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   web-read-paths:
     name: playwright (read-only, live testnet)
@@ -76,6 +79,8 @@ jobs:
       E2E_NETWORK: testnet
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
           version: 11
@@ -166,6 +171,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
@@ -221,17 +228,20 @@ jobs:
       # funding key the next step writes (its default E2E_IDENTITY_DIR, testnet-scratch).
       DASH_FORGE_NETWORK: testnet
       E2E_LIVE_TARGET: '1'
-      ID_OWNER_JSON: ${{ secrets.FORGE_TESTNET_IDENTITY_OWNER }}
-      ID_COLLAB_JSON: ${{ secrets.FORGE_TESTNET_IDENTITY_COLLAB }}
-      ID_CONTRIB_JSON: ${{ secrets.FORGE_TESTNET_IDENTITY_CONTRIB }}
-      ID_CI_RUNNER_JSON: ${{ secrets.FORGE_TESTNET_IDENTITY_CI_RUNNER }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
-      # The funding key lives only in this step's environment; the suite reads it from the file
-      # (config.sh accepts a testnet key named testnet-funding.wif).
+      # The identity secrets and funding key live only in this step's environment, not the job's;
+      # the suite reads them from the 0600 files materialized here (config.sh accepts a testnet
+      # key named testnet-funding.wif).
       - name: Materialize fixture identities and the funding key
         env:
+          ID_OWNER_JSON: ${{ secrets.FORGE_TESTNET_IDENTITY_OWNER }}
+          ID_COLLAB_JSON: ${{ secrets.FORGE_TESTNET_IDENTITY_COLLAB }}
+          ID_CONTRIB_JSON: ${{ secrets.FORGE_TESTNET_IDENTITY_CONTRIB }}
+          ID_CI_RUNNER_JSON: ${{ secrets.FORGE_TESTNET_IDENTITY_CI_RUNNER }}
           MINT_FUNDING_WIF: ${{ secrets.FORGE_TESTNET_MINT_FUNDING_WIF }}
         run: |
           dir="${HOME}/.config/dash-forge/test-identities"
@@ -316,9 +326,12 @@ jobs:
       - name: Install protoc
         env:
           PROTOC_VERSION: '28.3'
+          PROTOC_SHA256: '0ad949f04a6a174da83cdcbdb36dee0a4925272a5b6d83f79a6bf9852076d53f'
         run: |
-          curl -sSLo /tmp/protoc.zip \
+          set -euo pipefail
+          curl -fsSLo /tmp/protoc.zip \
             "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
+          echo "${PROTOC_SHA256}  /tmp/protoc.zip" | sha256sum -c -
           sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
           sudo chmod +x /usr/local/bin/protoc
           protoc --version
@@ -494,23 +507,28 @@ jobs:
           if-no-files-found: ignore
 
   verify-app:
-    name: verify-app (forge.dashhq.org)
-    # The hosted web app, file by file, against the manifest this repository's Pages deploy
-    # attested (docs/guides/verify-the-app.md). A failure means the site serves bytes no build
-    # of this repository made: treat it as an incident (docs/hosting.md).
+    name: verify-app (mainnet + testnet)
+    # The hosted web apps, file by file, against the manifests this repository's deploy workflows
+    # attested (docs/guides/verify-the-app.md). A failure means a site serves bytes no build of
+    # this repository made: treat it as an incident (docs/hosting.md).
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       # The tenderdash proto-compiler needs a modern protoc (see cli-suite).
       - name: Install protoc
         env:
           PROTOC_VERSION: '28.3'
+          PROTOC_SHA256: '0ad949f04a6a174da83cdcbdb36dee0a4925272a5b6d83f79a6bf9852076d53f'
         run: |
-          curl -sSLo /tmp/protoc.zip \
+          set -euo pipefail
+          curl -fsSLo /tmp/protoc.zip \
             "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
+          echo "${PROTOC_SHA256}  /tmp/protoc.zip" | sha256sum -c -
           sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
           sudo chmod +x /usr/local/bin/protoc
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -520,7 +538,7 @@ jobs:
       - name: Build dg
         timeout-minutes: 30
         run: cargo build --locked -p dg
-      - name: dg verify-app
+      - name: dg verify-app (mainnet)
         env:
           # GitHub's attestation lookup, past the shared runners' anonymous rate limit.
           GITHUB_TOKEN: ${{ github.token }}
@@ -528,7 +546,18 @@ jobs:
         # side by side.
         run: |
           target/debug/dg verify-app https://forge.dashhq.org || {
-            echo "::warning::verify-app failed; retrying in 5 minutes in case a deploy was propagating"
+            echo "::warning::verify-app (mainnet) failed; retrying in 5 minutes in case a deploy was propagating"
             sleep 300
             target/debug/dg verify-app https://forge.dashhq.org
+          }
+      - name: dg verify-app (testnet)
+        if: vars.TESTNET_SITE_ENABLED == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TESTNET_SITE_URL: ${{ vars.TESTNET_SITE_URL || 'https://testnet-forge.dashhq.org' }}
+        run: |
+          target/debug/dg verify-app "$TESTNET_SITE_URL" || {
+            echo "::warning::verify-app (testnet) failed; retrying in 5 minutes in case a deploy was propagating"
+            sleep 300
+            target/debug/dg verify-app "$TESTNET_SITE_URL"
           }

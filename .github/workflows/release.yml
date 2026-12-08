@@ -718,9 +718,10 @@ jobs:
           retention-days: 7
 
   # Publishing only, and only after the release itself was published: push the image built
-  # above to ghcr.io/<owner>/forge-relay:<version> and, for a non-pre-release, :latest. Behind
-  # the same `release` environment gate as `publish`. With `gateway-image-push`, one of the two
-  # jobs with `packages: write`; neither checks out code.
+  # above to ghcr.io/<owner>/forge-relay:<version> and, for a non-pre-release, :latest, and
+  # attest its build provenance (Sigstore, keyless, stored with the image in the registry).
+  # Behind the same `release` environment gate as `publish`. With `gateway-image-push`, one of
+  # the two jobs with `packages: write`; neither checks out code.
   relay-image-push:
     name: push forge-relay image
     needs: [plan, relay-image, publish]
@@ -730,7 +731,9 @@ jobs:
     environment: release
     permissions:
       contents: read
-      packages: write
+      packages: write # push the image to ghcr.io
+      id-token: write # Sigstore OIDC token for the provenance attestation
+      attestations: write # store the attestation in this repository
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
@@ -739,6 +742,7 @@ jobs:
           name: forge-relay-image
           path: image
       - name: Push to ghcr.io
+        id: push
         env:
           GH_TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
@@ -748,12 +752,30 @@ jobs:
           gunzip -c image/forge-relay-image.tar.gz | docker load
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           docker push "${IMAGE}:${VERSION}"
+          # The registry's digest of what was just pushed (not parsed from push's progress output).
+          digest=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "::error::no digest for ${IMAGE}:${VERSION}: $digest"; exit 1; }
           # A pre-release does not move :latest.
           case "$VERSION" in
             *-*) ;;
             *) docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"; docker push "${IMAGE}:latest" ;;
           esac
-          docker logout ghcr.io
+          echo "name=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### forge-relay image (\`$VERSION\`)"
+            echo
+            echo "Deploy by digest: \`RELAY_IMAGE=${IMAGE}@${digest}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true # stores it next to the image, with the login above
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io
 
   # The forge-gateway container image (services/forge-gateway/Dockerfile), built from this
   # commit's source: unlike the relay, the gateway is not one of the release archives' binaries

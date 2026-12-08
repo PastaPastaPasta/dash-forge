@@ -45,6 +45,9 @@ concurrency:
   group: rust-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   # Decides whether the heavy jobs run. Always runs and always reports. On a pull request it
   # diffs the merge commit against its first parent (the base tip) and matches the paths that
@@ -112,6 +115,8 @@ jobs:
           echo "::error::the changes job ended '$CHANGES_RESULT'; refusing to skip this required check"
           exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # The storage fixture (RustFS + kubo + nginx, infra/docker-compose.yml), started
       # first: a fresh runner has no cached images, so this is what proves the pinned images
@@ -130,9 +135,12 @@ jobs:
       - name: Install protoc
         env:
           PROTOC_VERSION: '28.3'
+          PROTOC_SHA256: '0ad949f04a6a174da83cdcbdb36dee0a4925272a5b6d83f79a6bf9852076d53f'
         run: |
-          curl -sSLo /tmp/protoc.zip \
+          set -euo pipefail
+          curl -fsSLo /tmp/protoc.zip \
             "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
+          echo "${PROTOC_SHA256}  /tmp/protoc.zip" | sha256sum -c -
           sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
           sudo chmod +x /usr/local/bin/protoc
           protoc --version
@@ -231,6 +239,8 @@ jobs:
           echo "::error::the changes job ended '$CHANGES_RESULT'; refusing to skip this required check"
           exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The Platform monorepo's paths exceed MAX_PATH under the default CARGO_HOME.
       - name: Shorten CARGO_HOME
         run: |
@@ -247,12 +257,15 @@ jobs:
           : > "$dir/unistd.h"
           printf '%s\n' "CFLAGS_x86_64_pc_windows_msvc=-I$dir" >> "$GITHUB_ENV"
       - name: Install protoc
+        env:
+          PROTOC_SHA256: 'ce64f49bdeddef49ce4bd313a8f59bcf92fcf67b5831efbf66170386d2e66948'
         run: |
           set -euo pipefail
           tmp="${RUNNER_TEMP}/protoc"
           mkdir -p "$tmp"
           curl -fsSLo "$tmp/protoc.zip" \
             "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-win64.zip"
+          echo "${PROTOC_SHA256}  $tmp/protoc.zip" | sha256sum -c -
           7z x -y -bso0 -bsp0 "-o$tmp" "$tmp/protoc.zip"
           echo "$tmp/bin" >> "$GITHUB_PATH"
           echo "PROTOC=$tmp/bin/protoc.exe" >> "$GITHUB_ENV"

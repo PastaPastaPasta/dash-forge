@@ -123,9 +123,12 @@ jobs:
       - name: Install protoc
         env:
           PROTOC_VERSION: '28.3'
+          PROTOC_SHA256: '0ad949f04a6a174da83cdcbdb36dee0a4925272a5b6d83f79a6bf9852076d53f'
         run: |
-          curl -sSLo /tmp/protoc.zip \
+          set -euo pipefail
+          curl -fsSLo /tmp/protoc.zip \
             "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
+          echo "${PROTOC_SHA256}  /tmp/protoc.zip" | sha256sum -c -
           sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
           sudo chmod +x /usr/local/bin/protoc
 
