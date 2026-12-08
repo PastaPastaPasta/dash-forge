@@ -330,6 +330,9 @@ cmd('repo keys repair', 'Keys shared again, or the key rotated, so every member 
     'skipped': ANY, 'postKeys': ANY, 'cost': COST,
 }, ['status'])
 cmd('repo keys rotate', 'A new key epoch.', {'status': E('rotated'), 'rotation': R('rotation'), 'cost': COST}, ['status'])
+cmd('repo keys export', 'A private repository\'s current epoch key written as `dfrk1:` for CI (`DASH_FORGE_REPO_KEY`).', {
+    'status': E('exported'), 'path': S, 'repo': S, 'repoId': S, 'epoch': I, 'format': E('dfrk1'), 'network': S,
+}, ['status', 'path', 'repo', 'repoId', 'epoch', 'format', 'network'])
 cmd('repo members enable', 'Members-only content turned on. When it is on already and the key needs a repair (a '
     'member with no key yet, a rotation), the command repairs it and prints what `dg repo keys repair` prints.', {
     'status': S, 'repo': S, 'epoch': ANY, 'wrapped': ANY, 'skipped': ANY, 'postKeys': ANY, 'cost': COST,
