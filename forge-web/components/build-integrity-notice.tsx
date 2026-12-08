@@ -72,7 +72,7 @@ export function BuildIntegrityNotice({ className }: { className?: string }): JSX
       >
         {state === 'checking' ? 'Checking build on GitHub…' : 'Check build attestation (queries GitHub)'}
       </button>
-      {state === 'unknown' ? <span>Could not reach GitHub.</span> : null}
+      {state === 'unknown' ? <span>Could not check build attestation. Try again.</span> : null}
       <a href={verifyGuideUrl()} target="_blank" rel="noreferrer" className="hit-area underline hover:text-anvil-900 dark:hover:text-anvil-100">
         Verify guide
       </a>

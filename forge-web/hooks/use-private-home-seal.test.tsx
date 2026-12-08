@@ -14,7 +14,8 @@ import type { RepoAddress } from '@/hooks/use-query-param'
 
 const state = vi.hoisted(() => ({
   withMembersRefs: null as null | ((sdk: unknown, home: RepoHome) => Promise<RepoHome>),
-  sealed: [] as Array<{ addr: unknown; refs: string[]; oids: string[]; publicOids: string[] }>,
+  generation: 0,
+  sealed: [] as Array<{ addr: unknown; refs: string[]; oids: string[]; publicOids: string[]; publicRefs: string[] }>,
 }))
 
 vi.mock('@/contexts/auth-context', () => ({
@@ -33,7 +34,7 @@ vi.mock('@/lib/repo/private-session', () => ({
   loadPrivateSessionCached: async () => ({ id: 'lane1', closed: false, resolution: { keys: new Map([[0, {}]]) } }),
   loadPublishedSessionCached: async () => null,
   onPrivateSessionsClosed: () => () => undefined,
-  privateSessionGeneration: () => 0,
+  privateSessionGeneration: () => state.generation,
   peekPublishedSession: () => undefined,
   sessionUnwrapper: () => null,
 }))
@@ -58,8 +59,8 @@ vi.mock('@/lib/view/retry', () => ({ retryUntil: (load: () => Promise<unknown>) 
 vi.mock('@/lib/view/private-nav', () => ({
   forgetPrivateNav: () => undefined,
   sealRepoUrls: () => undefined,
-  sealMembersRefs: (addr: unknown, refs: string[], oids: string[], publicOids: string[]) => {
-    state.sealed.push({ addr, refs, oids, publicOids })
+  sealMembersRefs: (addr: unknown, refs: string[], oids: string[], publicOids: string[], publicRefs: string[] = []) => {
+    state.sealed.push({ addr, refs, oids, publicOids, publicRefs })
   },
 }))
 
@@ -74,8 +75,8 @@ const ADDR = { owner: 'alice', name: 'demo' } as unknown as RepoAddress
 let host: HTMLDivElement
 let root: Root
 
-function Probe({ home }: { home: RepoHome }): null {
-  usePrivateHome(home, ADDR)
+function Probe({ home, addr = ADDR }: { home: RepoHome; addr?: RepoAddress }): null {
+  usePrivateHome(home, addr)
   return null
 }
 
@@ -92,6 +93,7 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   state.withMembersRefs = null
+  state.generation = 0
   state.sealed = []
 })
 
@@ -120,10 +122,65 @@ describe('usePrivateHome members-only ref sealing', () => {
     })
     act(() => root.render(<Probe home={base} />))
     await flush()
-    expect(state.sealed).toHaveLength(1)
+    expect(state.sealed.length).toBeGreaterThanOrEqual(1)
     expect(state.sealed[0]?.refs).toEqual(['refs/heads/secret-fix'])
     expect(state.sealed[0]?.oids).toEqual([SEC_OID])
     expect(state.sealed[0]?.publicOids).toEqual([PUB_OID])
+    expect(state.sealed[0]?.publicRefs).toEqual(['refs/heads/main'])
+  })
+
+  it('rejects stale withMembersRefs results if the vault locked in flight', async () => {
+    const base = {
+      repo: { repoId: 'R-lock', ownerId: 'alice', name: 'demo', visibility: 'public', forge: {} },
+      branches: [{ refName: 'refs/heads/main', state: { state: 'resolved', oid: PUB_OID } }],
+      tags: [],
+    } as unknown as RepoHome
+    state.withMembersRefs = async (_sdk, h) => {
+      state.generation += 1
+      return {
+        ...h,
+        branches: [
+          ...h.branches,
+          {
+            refName: 'refs/heads/secret-fix',
+            audience: { kind: 'members' },
+            state: { state: 'resolved', oid: SEC_OID },
+          } as unknown as RepoHome['branches'][number],
+        ],
+      }
+    }
+    act(() => root.render(<Probe home={base} />))
+    await flush()
+    expect(state.sealed).toHaveLength(0)
+  })
+
+  it('synchronously seals warm-cache hits under a new address form (e.g. with ?repo=)', async () => {
+    const base = {
+      repo: { repoId: 'R-warm', ownerId: 'alice', name: 'demo', visibility: 'public', forge: {} },
+      branches: [{ refName: 'refs/heads/main', state: { state: 'resolved', oid: PUB_OID } }],
+      tags: [],
+    } as unknown as RepoHome
+    state.withMembersRefs = async (_sdk, h) => ({
+      ...h,
+      branches: [
+        ...h.branches,
+        {
+          refName: 'refs/heads/secret-fix',
+          audience: { kind: 'members' },
+          state: { state: 'resolved', oid: SEC_OID },
+        } as unknown as RepoHome['branches'][number],
+      ],
+    })
+    act(() => root.render(<Probe home={base} addr={ADDR} />))
+    await flush()
+    state.sealed = []
+    // Remount the same repo under a different address form (`?repo=R-warm`): warm seed returns
+    // synchronously on first render and must seal the new address before any link renders.
+    const pinnedAddr = { owner: 'alice', name: 'demo', repoId: 'R-warm' } as unknown as RepoAddress
+    act(() => root.unmount())
+    root = createRoot(host)
+    act(() => root.render(<Probe home={base} addr={pinnedAddr} />))
+    expect(state.sealed.some((s) => (s.addr as RepoAddress).repoId === 'R-warm' && s.refs.includes('refs/heads/secret-fix'))).toBe(true)
   })
 
   it('does not clear sealed registrations when withMembersRefs fails transiently', async () => {

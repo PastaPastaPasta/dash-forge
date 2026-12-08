@@ -16,7 +16,7 @@ import { ArrowLeftRight, GitCompare, GitPullRequest } from 'lucide-react'
 import type { BrowseReader } from '@/lib/browse'
 import { repoKey } from '@/lib/repo'
 import { branchName, plural, selectedTip, selectRef, shortOid, type RepoHome, type SelectedRef } from '@/lib/view'
-import { isSealedSelectedRef, isSealedView, sealMembersOids } from '@/lib/view/private-nav'
+import { isSealedMembersRef, isSealedRepo, isSealedSelectedRef, isSealedView, sealMembersOids } from '@/lib/view/private-nav'
 import { loadComparison } from '@/lib/view/compare'
 import { MergeBaseCancelledError } from '@/lib/view/pull-diff'
 import { resolveTip, type PeeledTip } from '@/lib/view/tip'
@@ -45,7 +45,20 @@ export function CompareContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const base = shownAs(selectRef(home.branches, home.tags, home.defaultBranch, baseAncestry.rev), baseParam, baseAncestry)
   const head = headParam ? shownAs(selectRef(home.branches, home.tags, home.defaultBranch, headAncestry.rev), headParam, headAncestry) : null
   const missing = [base, head].find((s): s is SelectedRef => s !== null && selectedTip(s) === null)
-  const sealedCompare = isSealedView(addr, home.repo.visibility, base) || (head !== null && isSealedView(addr, home.repo.visibility, head))
+  const baseSealed = isSealedView(addr, home.repo.visibility, base)
+  const headSealed = head !== null && isSealedView(addr, home.repo.visibility, head)
+  const sealedCompare = baseSealed || headSealed
+  const includeBase = baseGiven !== '' || baseSealed
+  const canSealCompare =
+    isSealedRepo(addr) ||
+    isSealedMembersRef(addr, headParam) ||
+    (includeBase && isSealedMembersRef(addr, baseParam))
+  const sealedCompareHref =
+    sealedCompare && headParam
+      ? canSealCompare
+        ? repoHref('/repo/compare', addr, { head: headParam, ...(includeBase ? { base: baseParam } : {}) })
+        : null
+      : undefined
   return (
     <div className="space-y-4">
       <div>
@@ -53,8 +66,16 @@ export function CompareContent({ home, addr }: { home: RepoHome; addr: RepoAddre
           <h1 className="flex items-center gap-2 text-xl">
             <GitCompare className="h-5 w-5 text-anvil-500 dark:text-anvil-400" aria-hidden /> Compare changes
           </h1>
-          {/* GitHub's `/owner/name/compare/base...head` (QW-058). */}
-          {headParam ? <CopyLinkButton repo={addr} target={{ kind: 'compare', head: headParam, ...(baseGiven ? { base: baseGiven } : {}) }} visibility={sealedCompare ? 'private' : home.repo.visibility} className="ml-auto" /> : null}
+          {/* GitHub's `/owner/name/compare/base...head` (QW-058); sealed compares use tokenized canonical links. */}
+          {headParam && sealedCompareHref !== null ? (
+            <CopyLinkButton
+              repo={addr}
+              target={{ kind: 'compare', head: headParam, ...(baseGiven ? { base: baseGiven } : {}) }}
+              visibility={sealedCompare ? 'private' : home.repo.visibility}
+              sealedHref={sealedCompareHref}
+              className="ml-auto"
+            />
+          ) : null}
         </div>
         <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300">
           Compare two branches, tags, or commits (<span className="font-mono">master~5</span>, <span className="font-mono">HEAD^</span>).

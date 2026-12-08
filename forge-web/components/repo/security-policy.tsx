@@ -20,6 +20,7 @@ import { BrowseBoundary } from '@/components/repo/browse-boundary'
 import { useDefaultBranchReader } from '@/components/repo/issue-templates'
 import { MarkdownView, type MarkdownRepoContext } from '@/components/markdown-view'
 import { CopyLinkButton } from '@/components/ui/copy-link'
+import { isSealedView } from '@/lib/view/private-nav'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { repoKey } from '@/lib/repo'
 import { selectRef, tipOidOf, type RepoHome } from '@/lib/view'
@@ -153,13 +154,14 @@ export function SecurityHint({ home, addr, enabled, membersOffered = false }: { 
 export function SecurityPolicyContent({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, '')
   const tipOid = tipOidOf(selected.ref) || null
+  const sealed = isSealedView(addr, home.repo.visibility, selected)
   return (
     <div className="max-w-4xl space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="flex items-center gap-2 text-xl">
           <ShieldCheck className="h-5 w-5 text-anvil-500 dark:text-anvil-400" aria-hidden /> Security policy
         </h1>
-        <CopyLinkButton repo={addr} target={{ kind: 'security' }} visibility={home.repo.visibility} className="ml-auto" />
+        <CopyLinkButton repo={addr} target={{ kind: 'security' }} visibility={sealed ? 'private' : home.repo.visibility} className="ml-auto" />
       </div>
       {home.repo.visibility !== 'public' ? (
         <NoPolicy isPrivate />
@@ -167,7 +169,7 @@ export function SecurityPolicyContent({ home, addr }: { home: RepoHome; addr: Re
         <NoPolicy />
       ) : (
         <BrowseBoundary repo={home.repo} addr={addr}>
-          {(reader) => <PolicyBody home={home} reader={reader} tipOid={tipOid} branch={selected.name} addr={addr} />}
+          {(reader) => <PolicyBody home={home} reader={reader} tipOid={tipOid} branch={selected.name} addr={addr} sealed={sealed} />}
         </BrowseBoundary>
       )}
     </div>
@@ -179,7 +181,7 @@ function NoPolicy({ isPrivate = false }: { isPrivate?: boolean }): JSX.Element {
   return <EmptyState icon={ShieldCheck} title={title} body="To report a vulnerability, contact a maintainer privately." />
 }
 
-function PolicyBody({ home, reader, tipOid, branch, addr }: { home: RepoHome; reader: BrowseReader; tipOid: string; branch: string; addr: RepoAddress }): JSX.Element {
+function PolicyBody({ home, reader, tipOid, branch, addr, sealed }: { home: RepoHome; reader: BrowseReader; tipOid: string; branch: string; addr: RepoAddress; sealed: boolean }): JSX.Element {
   const found = useAsync(() => lookUp(home, reader, tipOid), [tipOid], { initial: () => settledLookup(foundKey(home, tipOid)) })
   const file = found.data?.file ?? null
   const text = useAsync(() => readSecurityPolicy(reader, file!), [file?.oid ?? ''], { enabled: file !== null })
@@ -189,7 +191,7 @@ function PolicyBody({ home, reader, tipOid, branch, addr }: { home: RepoHome; re
   if (found.error) return <ErrorState message={found.error} onRetry={found.reload} />
   if (!found.settled) return <LoadingBlock label="Reading the security policy" />
   if (file === null) return <NoPolicy />
-  const blobHref = repoHref('/repo/blob', addr, { path: file.path })
+  const blobHref = repoHref('/repo/blob', addr, sealed ? { ref: branch, path: file.path } : { path: file.path })
   return (
     <section aria-label="Security policy" className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800" data-testid="security-policy">
       <div className="flex items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense font-medium dark:border-anvil-800 dark:bg-anvil-900">
@@ -204,7 +206,7 @@ function PolicyBody({ home, reader, tipOid, branch, addr }: { home: RepoHome; re
         ) : text.data === null ? (
           <LoadingBlock label="Reading the security policy" />
         ) : text.data.kind === 'text' ? (
-          <MarkdownView source={text.data.text} images={home.repo.visibility === 'private' ? 'ask' : 'auto'} repo={markdownRepo} />
+          <MarkdownView source={text.data.text} images={sealed ? 'ask' : 'auto'} repo={markdownRepo} />
         ) : (
           <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="security-policy-unshown">
             {text.data.kind === 'tooLarge' ? 'This file is too large to show here.' : 'This file is not text, so it cannot be shown here.'}{' '}

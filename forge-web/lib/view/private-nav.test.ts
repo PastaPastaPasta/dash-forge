@@ -119,4 +119,33 @@ describe('private route params', () => {
     expect(isSealedMembersRef(PUBLIC, tip)).toBe(false)
     expect(isSealedMembersRef(PUBLIC, older)).toBe(false)
   })
+
+  it('matches 4-to-6 char OID prefixes and preserves branch/tag namespaces', () => {
+    const secretOid = 'deadbeef'.repeat(5)
+    sealMembersRefs(
+      PUBLIC,
+      ['refs/tags/release', 'refs/heads/secret-branch'],
+      [secretOid],
+      [],
+      ['refs/heads/release', 'refs/heads/dead'],
+    )
+    // 4-to-6 char OID prefixes accepted by selectRef/resolveCommitOid are sealed.
+    expect(isSealedMembersRef(PUBLIC, 'deadbe')).toBe(true)
+    expect(isSealedSelectedRef(PUBLIC, { ref: undefined, pinned: 'deadbe' })).toBe(true)
+    expect(isSealedMembersRef(PUBLIC, 'deadb')).toBe(true)
+    // A public branch literally named `dead` shadows the 4-char OID prefix, matching selectRef.
+    expect(isSealedMembersRef(PUBLIC, 'dead')).toBe(false)
+    expect(isSealedMembersRef(PUBLIC, 'heads/dead')).toBe(false)
+    // Explicit branch vs tag namespace: public branch `refs/heads/release` stays shareable even
+    // when a members-only tag `refs/tags/release` shares the bare name.
+    expect(isSealedMembersRef(PUBLIC, 'refs/heads/release')).toBe(false)
+    expect(isSealedMembersRef(PUBLIC, 'heads/release')).toBe(false)
+    expect(isSealedMembersRef(PUBLIC, 'release')).toBe(false)
+    expect(isSealedMembersRef(PUBLIC, 'refs/tags/release')).toBe(true)
+    expect(isSealedMembersRef(PUBLIC, 'tags/release')).toBe(true)
+    // Explicit tag does not match a members-only branch of the same name.
+    expect(isSealedMembersRef(PUBLIC, 'tags/secret-branch')).toBe(false)
+    expect(isSealedMembersRef(PUBLIC, 'heads/secret-branch')).toBe(true)
+    expect(isSealedMembersRef(PUBLIC, 'secret-branch')).toBe(true)
+  })
 })

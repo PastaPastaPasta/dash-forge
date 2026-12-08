@@ -74,7 +74,7 @@ describe('BuildIntegrityNotice', () => {
     await act(async () => {
       resolveCheck('unknown')
     })
-    expect(host.textContent).toContain('Could not reach GitHub.')
+    expect(host.textContent).toContain('Could not check build attestation. Try again.')
   })
 
   it('ignores late check resolution after unmount', async () => {

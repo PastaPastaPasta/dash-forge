@@ -184,6 +184,9 @@ function RootBody({
   const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [key, tipOid])
   const updated = useUpdatedNote(preview, tipOid, data !== null)
   const sealedRef = isSealedSelectedRef(addr, selected)
+  if (sealedRef && reader.isMembersOnlyObject?.(tipOid) === true) {
+    sealMembersOids(addr, [tipOid])
+  }
   const sealedView = isSealedView(addr, home.repo.visibility, selected)
   // `y` pins the home to this commit (README and all), as GitHub's `/tree/<oid>` does.
   usePermalinkKey(pinnedHref(addr, 'home', tipOid, '', sealedView))

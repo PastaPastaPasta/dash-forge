@@ -82,4 +82,27 @@ describe('CopyLinkButton', () => {
     expect(el.querySelector('[data-testid="copy-link"] span')!.className).toBe('')
     expect(el.querySelector('[data-testid="copy-link"]')!.className).not.toContain('coarse:min-w-11')
   })
+
+  it('uses the sealed canonical href when sealedHref is provided, bypassing short URLs and gateway', () => {
+    names.read = () => 'alice.dash'
+    gateway.value = { url: 'https://git-forge.dashhq.org', label: 'dashhq gateway' }
+    try {
+      act(() =>
+        root.render(
+          <CopyLinkButton
+            repo={{ owner: ID, name: 'project' }}
+            target={{ kind: 'compare', base: 'main', head: 'embargo-fix' }}
+            visibility="private"
+            sealedHref="/repo/compare/?owner=alice&name=project&base=~0123456789abcdef&head=~fedcba9876543210"
+          />,
+        ),
+      )
+      const b = el.querySelector('[data-testid="copy-link"]')!
+      expect(b.getAttribute('data-href')).toBe(`${window.location.origin}/repo/compare/?owner=alice&name=project&base=~0123456789abcdef&head=~fedcba9876543210`)
+      expect(b.getAttribute('data-href')).not.toContain('embargo')
+      expect(b.getAttribute('title')).toBeNull()
+    } finally {
+      gateway.value = null
+    }
+  })
 })

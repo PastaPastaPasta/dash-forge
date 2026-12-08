@@ -128,6 +128,7 @@ export interface Unlocked {
 const unlocked = new Map<string, Unlocked>()
 const unlockListeners = new Set<() => void>()
 let unlockVersion = 0
+let lockVersion = 0
 
 export class NotAMemberError extends Error {
   constructor() {
@@ -171,6 +172,7 @@ export function lockAll(): void {
     u.keys.transportSecret.fill(0)
   }
   unlocked.clear()
+  lockVersion++
   unlockVersion++
   for (const l of unlockListeners) l()
 }
@@ -185,6 +187,7 @@ export function subscribeUnlock(listener: () => void): () => void {
 }
 
 export const unlockGeneration = (): number => unlockVersion
+export const lockGeneration = (): number => lockVersion
 
 const ceremonyKey = (network: string, orgId: string): string => `forge:org-ceremony:${network}:${orgId}`
 
