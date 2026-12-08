@@ -41,10 +41,10 @@ import { publicObjectUrl, s3Uri } from '../storage/s3'
 import { sha256Hex } from '../storage/sigv4'
 import type { RepoRef } from './contract'
 import { requireMaintainer } from './members'
-import { readReleases, type ReleaseAssetView } from './releases'
+import { readReleases, type ReleaseAssetView, type ReleaseList, type ReleaseView } from './releases'
 import type { ResolvedSealedRelease, SealedReleaseEvent, SealedReleaseWarning } from './sealed-release'
 import { ensureTag, readRefNow } from './ref-admin'
-import { createRelease, releaseAssetsJson, type ReleaseAsset } from './writes'
+import { createRelease, releaseAssetsJson, unpublishRelease, type ReleaseAsset } from './writes'
 import { isLongBody, longBodyField } from './long-body'
 import { isRc1TagName } from '../rules'
 import { ASSET_NAME_WHY, assetNamesProblem, sameFileKey } from '../rules/asset-name'
@@ -217,6 +217,15 @@ export async function releaseIntent(
 }
 
 /**
+ * The newest revision of `tag` in `list`: its live release when published, else its newest
+ * history revision (including an unpublish revision, which carries every field forward so
+ * restoring the tag keeps its title, notes and assets).
+ */
+export function newestReleaseRevision(list: ReleaseList, tag: string): ReleaseView | null {
+  return list.current.find((r) => r.tagName === tag) ?? list.previous.find((r) => r.tagName === tag) ?? null
+}
+
+/**
  * The current release's assets a new revision of the same tag keeps (D-504): all of them,
  * except any a new upload of the same name replaces. The newest release per tag wins, so a
  * revision that left them out (a yank, an edit of the notes) would drop the files. Returned in
@@ -275,6 +284,10 @@ export interface ResolvedRelease {
   readonly assets: readonly ReleaseAsset[]
   /** A private repo's revision: its sealed fields and write key, re-signed as they are. */
   readonly sealed?: ResolvedSealedRelease
+  /** A public repo's unpublish revision (`delta: -1`), re-signed as it was built on retry. */
+  readonly unpublishProps?: Readonly<Record<string, unknown>>
+  /** The deterministic intent bound to an unconfirmed public unpublish write. */
+  readonly unpublishIntent?: string
 }
 
 /** What a publish wrote. */
@@ -315,6 +328,8 @@ interface PublishInput {
   readonly yanked?: boolean
   /** A private repo's sealed-only flags. */
   readonly sealed?: SealedFlags
+  /** Public only: write a `delta: -1` unpublish revision carrying the newest live revision verbatim. */
+  readonly unpublish?: boolean
   /**
    * Create the tag at this commit (hex) first, when it does not exist (a lightweight tag). A tag
    * that exists at another commit refuses the publish before anything uploads.
@@ -437,13 +452,51 @@ export async function publishRelease(
   onEvent?: (e: PublishEvent) => void,
 ): Promise<Published> {
   if (repo.visibility === 'private') return publishSealedRelease(sdk, auth, repo, input, storage, onEvent)
+  if (input.unpublish === true) {
+    const tagErr = tagProblem(input.tagName)
+    if (tagErr) throw new Error(tagErr)
+    onEvent?.({ step: 'role' })
+    await requireMaintainer(sdk, repo, auth.identityId, auth.network)
+    onEvent?.({ step: 'release' })
+    const intent =
+      input.stored?.unpublishIntent ??
+      `${input.draft}:${(await sha256Hex(new TextEncoder().encode(JSON.stringify([input.tagName, 'unpublish'])))).slice(0, 32)}`
+    let resolvedProps: Record<string, unknown> | null = input.stored?.unpublishProps ? { ...input.stored.unpublishProps } : null
+    try {
+      const { release } = await unpublishRelease(sdk, auth, repo, {
+        tagName: input.tagName,
+        intent,
+        ...(input.stored?.unpublishProps ? { storedProps: input.stored.unpublishProps } : {}),
+        onProps: (props) => {
+          resolvedProps = props
+        },
+      })
+      return { release, assets: [] }
+    } catch (e) {
+      if (resolvedProps !== null) {
+        const props = resolvedProps as Record<string, unknown>
+        throw new ReleaseWriteError(
+          e,
+          {
+            name: typeof props['name'] === 'string' ? props['name'] : '',
+            notes: typeof props['notes'] === 'string' ? props['notes'] : '',
+            assets: [],
+            unpublishProps: props,
+            unpublishIntent: intent,
+          },
+          0,
+        )
+      }
+      throw e
+    }
+  }
   const early = tagProblem(input.tagName) ?? (input.stored ? null : assetFilesProblem(input.files))
   if (early) throw new Error(early)
   onEvent?.({ step: 'role' })
   await requireMaintainer(sdk, repo, auth.identityId, auth.network)
-  // The release this one supersedes, read now (never a list the page may not have loaded):
-  // its assets, title and notes carry forward unless given (D-504, as `dg release create`).
-  const existing = input.stored ? null : ((await readReleases(sdk, repo)).current.find((r) => r.tagName === input.tagName) ?? null)
+  // The release this one supersedes (or restores after an unpublish), read now (never a list the
+  // page may not have loaded): its assets, title and notes carry forward unless given (D-504).
+  const existing = input.stored ? null : newestReleaseRevision(await readReleases(sdk, repo), input.tagName)
   const name = input.stored?.name ?? (input.name || existing?.name || '')
   const typed = input.stored?.notes ?? (input.notes || existing?.notes || '')
   // New notes longer than the field are stored whole first (forge-v2.md §6.3); carried notes and a

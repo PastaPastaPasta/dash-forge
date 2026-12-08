@@ -139,7 +139,7 @@ export function ReleasesContent({ home, addr }: { home: RepoHome; addr: RepoAddr
                   isLatest={r.id === latest?.id}
                   stateUnknown={data.unknownTags?.includes(r.tagName) === true}
                   altered={altered.has(r.tagName)}
-                  actions={r.sealed ? <EditReleaseButton home={home} tag={r.tagName} onEdit={editor.edit} /> : null}
+                  actions={<EditReleaseButton home={home} tag={r.tagName} onEdit={editor.edit} />}
                 />
               </li>
             ))}
@@ -161,14 +161,7 @@ export function ReleasesContent({ home, addr }: { home: RepoHome; addr: RepoAddr
             Unpublished
           </h2>
           <p className="mb-2 text-[12px] text-anvil-500 dark:text-anvil-400">
-            Taken down by a maintainer, every field kept: publishing the tag again restores it
-            {home.repo.visibility === 'public' ? (
-              <>
-                {' '}
-                (<code className="font-mono">dg release create {home.repo.ownerId}/{home.repo.name} --tag &lt;tag&gt; {dgNetworkFlags(ACTIVE_NETWORK)}</code>)
-              </>
-            ) : null}
-            .
+            Taken down by a maintainer, every field kept: publishing the tag again restores it.
           </p>
           <ul className="space-y-3">
             {unpublished.map((r) => (
@@ -179,9 +172,8 @@ export function ReleasesContent({ home, addr }: { home: RepoHome; addr: RepoAddr
                   addr={addr}
                   links={links}
                   previous
-                  // A stale list (newer revisions under a key not held yet) may already have it back. A
-                  // public release is published again with dg.
-                  actions={data.stale === true || !r.sealed ? null : <EditReleaseButton home={home} tag={r.tagName} onEdit={editor.edit} restore />}
+                  // A stale sealed list (newer revisions under a key not held yet) may already have it back.
+                  actions={data.stale === true ? null : <EditReleaseButton home={home} tag={r.tagName} onEdit={editor.edit} restore />}
                 />
               </li>
             ))}
@@ -316,15 +308,19 @@ function ReleasePage({
   const release = data.current.find((r) => r.tagName === tag)
   const previous = data.previous.filter((r) => r.tagName === tag)
   if (release === undefined) {
+    const takenDown = unpublishedTags(data).find((r) => r.tagName === tag)
     return (
       <EmptyState
         icon={Tag}
-        title="Release not found"
-        body={`No release is published for ${tag}.`}
+        title={takenDown ? 'Release unpublished' : 'Release not found'}
+        body={takenDown ? `${tag} was unpublished by a maintainer. Every field is kept; restoring publishes it again.` : `No release is published for ${tag}.`}
         action={
-          <Link href={repoHref('/repo/releases', addr)} className={buttonClass({ variant: 'primary' })}>
-            All releases
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {takenDown && data.stale !== true ? <EditReleaseButton home={home} tag={tag} onEdit={onEdit} restore /> : null}
+            <Link href={repoHref('/repo/releases', addr)} className={buttonClass({ variant: 'primary' })}>
+              All releases
+            </Link>
+          </div>
         }
       />
     )
@@ -344,7 +340,7 @@ function ReleasePage({
         tagTip={releaseTagTip(home, tag)}
         isLatest={release.id === latestRelease(data)?.id}
         stateUnknown={data.unknownTags?.includes(tag) === true}
-        actions={release.sealed ? <EditReleaseButton home={home} tag={tag} onEdit={onEdit} /> : null}
+        actions={<EditReleaseButton home={home} tag={tag} onEdit={onEdit} />}
       />
       {isUnpublish(release) ? null : <ReleaseProvenanceCard home={home} addr={addr} list={data} tag={tag} />}
       {previous.length > 0 ? (
