@@ -248,19 +248,17 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     const session = withMembersSession(base, lane.session, lane.access)
     const out = await withMembersRefs(sdk!, session).catch(() => session)
     const secretRefs = [...out.branches, ...out.tags].filter((r) => !isPublicRef(r))
-    if (secretRefs.length > 0) {
-      sealMembersRefs(
-        addr,
-        secretRefs.map((r) => r.refName),
-        secretRefs.flatMap((r) =>
-          r.state.state === 'resolved'
-            ? [r.state.oid]
-            : r.state.state === 'diverged'
-              ? r.state.heads.map((h) => h.oid)
-              : [],
-        ),
-      )
-    }
+    sealMembersRefs(
+      addr,
+      secretRefs.map((r) => r.refName),
+      secretRefs.flatMap((r) =>
+        r.state.state === 'resolved'
+          ? [r.state.oid]
+          : r.state.state === 'diverged'
+            ? r.state.heads.map((h) => h.oid)
+            : [],
+      ),
+    )
     keepWarm(key, repoId, written, out)
     return out
   }

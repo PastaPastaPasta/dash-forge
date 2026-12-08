@@ -27,6 +27,18 @@ describe('org seed vault lock hygiene', () => {
     expect(unlocked.keys.transportSecret.every((b) => b === 0)).toBe(true)
   })
 
+  it('returns the existing live entry on duplicate unlock without zeroing keys held by in-flight callers', () => {
+    const expected = participantKeys(seedFromMnemonic(PHRASE, ''))
+    const first = unlockPhrase(PHRASE, '', [expected.authPub])
+    const seedSnapshot = new Uint8Array(first.seed)
+    const authSnapshot = new Uint8Array(first.keys.authSecret)
+
+    const second = unlockPhrase(PHRASE, '', [expected.authPub])
+    expect(second).toBe(first)
+    expect(first.seed).toEqual(seedSnapshot)
+    expect(first.keys.authSecret).toEqual(authSnapshot)
+  })
+
   it('rejects a non-member phrase without leaving an unlocked entry', () => {
     expect(() => unlockPhrase(PHRASE, '', ['0'.repeat(64)])).toThrow(NotAMemberError)
     const keys = participantKeys(seedFromMnemonic(PHRASE, ''))

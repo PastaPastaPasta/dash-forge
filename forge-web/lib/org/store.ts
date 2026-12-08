@@ -147,9 +147,12 @@ export function unlockPhrase(phrase: string, passphrase: string, members: readon
   }
   const prev = unlocked.get(u.keys.authPub)
   if (prev !== undefined) {
-    prev.seed.fill(0)
-    prev.keys.authSecret.fill(0)
-    prev.keys.transportSecret.fill(0)
+    // Keep the existing live entry so any in-flight signer holding it is never zeroed out
+    // underneath itself, and wipe the redundant fresh copy instead.
+    seed.fill(0)
+    u.keys.authSecret.fill(0)
+    u.keys.transportSecret.fill(0)
+    return prev
   }
   unlocked.set(u.keys.authPub, u)
   unlockVersion++

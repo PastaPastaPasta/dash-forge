@@ -24,7 +24,6 @@ import {
   commitRootTree,
   decodeTextBlob,
   isLive,
-  isPublicRef,
   pickReadme,
   readBlob,
   readTree,
@@ -33,6 +32,7 @@ import {
   selectedTip,
   type TreeEntry,
 } from '@/lib/view'
+import { isSealedSelectedRef, isSealedView, sealMembersOids } from '@/lib/view/private-nav'
 import { historyWalker } from '@/lib/view/commit-log'
 import {
   CommitCell,
@@ -183,8 +183,8 @@ function RootBody({
   const key = repoKey(home.repo)
   const { data, loading, error, cause, reload } = useAsync(() => loadRoot(reader, tipOid), [key, tipOid])
   const updated = useUpdatedNote(preview, tipOid, data !== null)
-  const sealedRef = selected.ref !== undefined && !isPublicRef(selected.ref)
-  const sealedView = home.repo.visibility === 'private' || sealedRef
+  const sealedRef = isSealedSelectedRef(addr, selected)
+  const sealedView = isSealedView(addr, home.repo.visibility, selected)
   // `y` pins the home to this commit (README and all), as GitHub's `/tree/<oid>` does.
   usePermalinkKey(pinnedHref(addr, 'home', tipOid, '', sealedView))
   // The README, the commit column and the count load after the list paints and never block it.
@@ -200,6 +200,12 @@ function RootBody({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const walker = useMemo(() => historyWalker(reader), [reader, tipOid])
   const lastCommits = useLastCommits(reader, tipOid, '', names, walker)
+  if (sealedRef && lastCommits.found.size > 0) {
+    sealMembersOids(
+      addr,
+      [...lastCommits.found.values()].map((c) => c.oid),
+    )
+  }
   const commits = useAsync(
     (signal) => countWithHistory(reader, tipOid, HOME_COMMIT_COUNT_CAP, { walker, signal }),
     [tipOid],

@@ -18,6 +18,7 @@ import { Check, Copy, Download, ExternalLink, FileText, Link2, MoreHorizontal, P
 import { MODE_TREE, type BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
 import { rootTreeOf, type PeeledTip } from '@/lib/view/tip'
+import { isSealedSelectedRef, sealMembersOids } from '@/lib/view/private-nav'
 import type { RepoRef } from '@/lib/repo'
 import {
   blobDisplay,
@@ -26,7 +27,6 @@ import {
   formatBytes,
   highlightBlob,
   isMissingPathError,
-  isPublicRef,
   lineHash,
   parseLineHash,
   readBlob,
@@ -169,28 +169,32 @@ export function BlobContent({
       <BrowseBoundary repo={home.repo} addr={addr} hold={hold}>
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="any" label="Reconstructing blob">
-            {(tip) => (
-              <>
-                {/* `t`: another file at this ref (QW2-043). */}
-                <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
-                <BlobBody
-                  key={`${tip.oid}:${path}`}
-                  reader={reader}
-                  retry={retry}
-                  tip={tip}
-                  path={path}
-                  addr={addr}
-                  refParam={refParam}
-                  home={home}
-                  repo={home.repo}
-                  sealedRef={selected.ref !== undefined && !isPublicRef(selected.ref)}
-                  editAccess={editAccess}
-                  reload={reload}
-                  onBlameable={setCanBlame}
-                  onHoldChange={setHold}
-                />
-              </>
-            )}
+            {(tip) => {
+              const sealedRef = isSealedSelectedRef(addr, selected)
+              if (sealedRef) sealMembersOids(addr, [tip.oid])
+              return (
+                <>
+                  {/* `t`: another file at this ref (QW2-043). */}
+                  <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
+                  <BlobBody
+                    key={`${tip.oid}:${path}`}
+                    reader={reader}
+                    retry={retry}
+                    tip={tip}
+                    path={path}
+                    addr={addr}
+                    refParam={refParam}
+                    home={home}
+                    repo={home.repo}
+                    sealedRef={sealedRef}
+                    editAccess={editAccess}
+                    reload={reload}
+                    onBlameable={setCanBlame}
+                    onHoldChange={setHold}
+                  />
+                </>
+              )
+            }}
           </ResolvedTip>
         )}
       </BrowseBoundary>

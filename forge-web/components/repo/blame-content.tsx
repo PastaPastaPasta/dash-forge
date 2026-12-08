@@ -17,7 +17,8 @@ import { PathActions } from '@/components/repo/path-actions'
 import type { BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
 import type { RepoRef } from '@/lib/repo'
-import { highlightBlob, isPublicRef, lineHash, selectedTip, selectLine, selectRef, timeAgo } from '@/lib/view'
+import { highlightBlob, lineHash, selectedTip, selectLine, selectRef, timeAgo } from '@/lib/view'
+import { isSealedSelectedRef, isSealedView, sealMembersOids } from '@/lib/view/private-nav'
 import { ROW_PX, scrollToRow, useRowWindow } from '@/hooks/use-row-window'
 import { BLAME_MAX_COMMITS, BLAME_MAX_VERSIONS, BlameRefusedError, BlameStoppedError, blameFile, type BlameCursor, type BlameProgress, type BlameResult } from '@/lib/view/blame'
 import { BlobToolbar, useLineGutterNav, useLineSelection } from '@/components/repo/blob-content'
@@ -64,21 +65,24 @@ export function BlameContent({
       <BrowseBoundary repo={home.repo} addr={addr}>
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading the file’s history">
-            {(tip) => (
-              <>
-                {/* `t`: another file at this ref (QW2-043). */}
-                <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
-                <BlameBody
-                  key={`${tip.oid}\0${path}`}
-                  reader={reader}
-                  tipOid={tip.oid}
-                  path={path}
-                  addr={addr}
-                  privateRepo={home.repo.visibility === 'private' || (selected.ref !== undefined && !isPublicRef(selected.ref))}
-                  repo={home.repo}
-                />
-              </>
-            )}
+            {(tip) => {
+              if (isSealedSelectedRef(addr, selected)) sealMembersOids(addr, [tip.oid])
+              return (
+                <>
+                  {/* `t`: another file at this ref (QW2-043). */}
+                  <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
+                  <BlameBody
+                    key={`${tip.oid}\0${path}`}
+                    reader={reader}
+                    tipOid={tip.oid}
+                    path={path}
+                    addr={addr}
+                    privateRepo={isSealedView(addr, home.repo.visibility, selected)}
+                    repo={home.repo}
+                  />
+                </>
+              )
+            }}
           </ResolvedTip>
         )}
       </BrowseBoundary>
@@ -174,6 +178,10 @@ export function BlameBody({
     if (run.error instanceof BlameRefusedError) return <EmptyState icon={FileText} title="Can't blame this file" body={run.error.message} />
     // Retry runs the same job again: a failed continuation keeps the walk it was continuing.
     return <ReadErrorState cause={run.error} retry={() => setJob((j) => ({ ...j }))} addr={addr} repo={repo} />
+  }
+  const blameResult = run.kind === 'done' ? run.result : run.kind === 'cancelled' ? run.partial : run.shown
+  if (privateRepo && blameResult !== null) {
+    sealMembersOids(addr, blameResult.commits.keys())
   }
   if (run.kind === 'cancelled' && run.partial !== null) {
     // Cancel keeps what was worked out (L-23): the table, marked stopped, and a way to run again (a

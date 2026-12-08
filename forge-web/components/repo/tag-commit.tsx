@@ -14,6 +14,7 @@
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { formatDate, shortOid, timeAgo } from '@/lib/view'
+import { isSealedMembersRef, sealMembersOids } from '@/lib/view/private-nav'
 import { historyWalker } from '@/lib/view/commit-log'
 import { peelCached, peekDeclared, tipDateCached } from '@/lib/view/tip'
 import type { ObjectReader } from '@/lib/view/tree-nav'
@@ -93,6 +94,9 @@ export function TagCommit({ peeler, tip, addr }: { peeler: TagPeeler; tip: strin
   }, [seen, reader, tip, commit])
   // No index will be ready to peel through: the tip as it is.
   const shown = commit ?? (peeler.settled ? tip : null)
+  if (shown !== null && shown !== tip && isSealedMembersRef(addr, tip)) {
+    sealMembersOids(addr, [shown])
+  }
   return (
     <Link
       ref={ref}

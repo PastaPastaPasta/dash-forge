@@ -10,7 +10,8 @@ import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import type { BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
-import { isMissingPathError, isPublicRef, readTree, selectedTip, selectRef, treeAtPath, type TreeEntry } from '@/lib/view'
+import { isMissingPathError, readTree, selectedTip, selectRef, treeAtPath, type TreeEntry } from '@/lib/view'
+import { isSealedSelectedRef, sealMembersOids } from '@/lib/view/private-nav'
 import { rootTreeOf, type PeeledTip } from '@/lib/view/tip'
 import { repoKey, type RepoRef } from '@/lib/repo'
 import { useAsync } from '@/hooks/use-async'
@@ -81,19 +82,23 @@ export function TreeContent({
       <BrowseBoundary repo={home.repo} addr={addr}>
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="tree" label="Reading tree">
-            {(tip) => (
-              <DirBody
-                reader={reader}
-                retry={retry}
-                tip={tip}
-                path={path}
-                addr={addr}
-                refParam={refParam}
-                repo={home.repo}
-                sealedRef={selected.ref !== undefined && !isPublicRef(selected.ref)}
-                goToFileSlot={goToFileSlot}
-              />
-            )}
+            {(tip) => {
+              const sealedRef = isSealedSelectedRef(addr, selected)
+              if (sealedRef) sealMembersOids(addr, [tip.oid])
+              return (
+                <DirBody
+                  reader={reader}
+                  retry={retry}
+                  tip={tip}
+                  path={path}
+                  addr={addr}
+                  refParam={refParam}
+                  repo={home.repo}
+                  sealedRef={sealedRef}
+                  goToFileSlot={goToFileSlot}
+                />
+              )
+            }}
           </ResolvedTip>
         )}
       </BrowseBoundary>
@@ -126,6 +131,12 @@ function DirBody({
   usePermalinkKey(tip.type === 'commit' ? pinnedHref(addr, 'tree', tip.oid, path, repo.visibility === 'private' || sealedRef) : null)
   const names = useMemo(() => (data === null || tip.type !== 'commit' ? null : data.map((e) => e.name)), [data, tip.type])
   const lastCommits = useLastCommits(reader, tip.oid, path, names)
+  if (sealedRef && lastCommits.found.size > 0) {
+    sealMembersOids(
+      addr,
+      [...lastCommits.found.values()].map((c) => c.oid),
+    )
+  }
   const rootTree = useCallback(() => rootTreeOf(reader, tip), [reader, tip])
   if (loading) return <LoadingBlock label="Reading tree" />
   if (isMissingPathError(error)) {

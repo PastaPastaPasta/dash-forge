@@ -55,4 +55,45 @@ describe('BuildIntegrityNotice', () => {
     expect(checkThisBuild).toHaveBeenCalledTimes(1)
     expect(host.textContent).toContain('Published build attestation found on GitHub.')
   })
+
+  it('shows an offline note on unknown and deduplicates rapid double-clicks', async () => {
+    let resolveCheck!: (v: BuildCheck) => void
+    checkThisBuild.mockImplementationOnce(
+      () =>
+        new Promise<BuildCheck>((resolve) => {
+          resolveCheck = resolve
+        }),
+    )
+    act(() => root.render(<BuildIntegrityNotice />))
+    const btn = host.querySelector('[data-testid="build-integrity-check"]') as HTMLButtonElement
+    act(() => {
+      btn.click()
+      btn.click()
+    })
+    expect(checkThisBuild).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      resolveCheck('unknown')
+    })
+    expect(host.textContent).toContain('Could not reach GitHub.')
+  })
+
+  it('ignores late check resolution after unmount', async () => {
+    let resolveCheck!: (v: BuildCheck) => void
+    checkThisBuild.mockImplementationOnce(
+      () =>
+        new Promise<BuildCheck>((resolve) => {
+          resolveCheck = resolve
+        }),
+    )
+    act(() => root.render(<BuildIntegrityNotice />))
+    const btn = host.querySelector('[data-testid="build-integrity-check"]') as HTMLButtonElement
+    act(() => {
+      btn.click()
+    })
+    act(() => root.unmount())
+    await act(async () => {
+      resolveCheck('unpublished')
+    })
+    expect(checkThisBuild).toHaveBeenCalledTimes(1)
+  })
 })

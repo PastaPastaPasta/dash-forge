@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 export function BuildIntegrityNotice({ className }: { className?: string }): JSX.Element {
   const [state, setState] = useState<BuildCheck | 'idle' | 'checking'>('idle')
   const live = useRef(true)
+  const checking = useRef(false)
   useEffect(() => {
     live.current = true
     return () => {
@@ -23,9 +24,11 @@ export function BuildIntegrityNotice({ className }: { className?: string }): JSX
   }, [])
 
   const onCheck = (): void => {
-    if (state === 'checking') return
+    if (checking.current) return
+    checking.current = true
     setState('checking')
     void checkThisBuild().then((s) => {
+      checking.current = false
       if (live.current) setState(s)
     })
   }

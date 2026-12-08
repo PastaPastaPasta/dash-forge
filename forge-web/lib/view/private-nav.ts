@@ -42,24 +42,42 @@ export function isSealedRepo(addr: { readonly owner: string; readonly name: stri
   return sealedRepos.has(addressKey(addr))
 }
 
-/** Normalized forms of a ref name (`refs/heads/foo`, `refs/tags/v1`, `tags/v1`, `foo`). */
+/**
+ * Strip a git ancestry suffix (`~5`, `^2`, `~`, `^`) from a ref or oid expression so
+ * `embargo-fix~5` and `HEAD^` resolve to their base ref before matching.
+ */
+function stripAncestry(raw: string): string {
+  const cut = raw.search(/[~^]/)
+  return cut === -1 ? raw : raw.slice(0, cut)
+}
+
+/** Normalized forms of a ref name (`refs/heads/foo`, `heads/foo`, `refs/tags/v1`, `tags/v1`, `foo`). */
 function refForms(raw: string): string[] {
-  if (raw === '') return []
-  const forms = [raw]
-  if (raw.startsWith('refs/heads/')) forms.push(raw.slice('refs/heads/'.length))
-  else if (raw.startsWith('refs/tags/')) {
-    const short = raw.slice('refs/tags/'.length)
+  const base = stripAncestry(raw)
+  if (base === '') return []
+  const forms = [base]
+  if (base.startsWith('refs/heads/')) {
+    const short = base.slice('refs/heads/'.length)
+    forms.push(`heads/${short}`, short)
+  } else if (base.startsWith('heads/')) {
+    const short = base.slice('heads/'.length)
+    forms.push(`refs/heads/${short}`, short)
+  } else if (base.startsWith('refs/tags/')) {
+    const short = base.slice('refs/tags/'.length)
     forms.push(`tags/${short}`, short)
-  } else if (raw.startsWith('tags/')) {
-    forms.push(raw.slice('tags/'.length), `refs/${raw}`)
+  } else if (base.startsWith('tags/')) {
+    forms.push(base.slice('tags/'.length), `refs/${base}`)
   }
   return forms
 }
 
+const HEX_PREFIX = /^[0-9a-f]{7,64}$/
+
 /**
  * Register a public repo's members-only refs and tip OIDs so links targeting those branches/tags
  * seal their route params into per-tab tokens just like a private repo, while public branches keep
- * shareable URLs.
+ * shareable URLs. Seen OIDs accumulate across refreshes (cleared on vault lock) so a push to a
+ * members-only branch never unseals its previous tip.
  */
 export function sealMembersRefs(
   addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
@@ -74,15 +92,32 @@ export function sealMembersRefs(
   if (refSet.size > 0) sealedMembersRefs.set(key, refSet)
   else sealedMembersRefs.delete(key)
 
-  const oidSet = new Set<string>()
-  for (const o of oids) {
-    if (o !== '') oidSet.add(o.toLowerCase())
-  }
-  if (oidSet.size > 0) sealedMembersOids.set(key, oidSet)
-  else sealedMembersOids.delete(key)
+  sealMembersOids(addr, oids)
 }
 
-/** Whether `raw` (a ref name or commit OID) belongs to a registered members-only lane of `addr`. */
+/**
+ * Accumulate additional commit or tag OIDs discovered while browsing a members-only lane (peeled
+ * annotated tags, commit log entries, parent links, compare ranges) so links to historical
+ * members-only commits and their changed files stay sealed in this tab until vault lock.
+ */
+export function sealMembersOids(
+  addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
+  oids: Iterable<string>,
+): void {
+  const key = addressKey(addr)
+  let oidSet = sealedMembersOids.get(key)
+  for (const o of oids) {
+    const norm = stripAncestry(o).toLowerCase()
+    if (norm === '') continue
+    if (oidSet === undefined) {
+      oidSet = new Set<string>()
+      sealedMembersOids.set(key, oidSet)
+    }
+    oidSet.add(norm)
+  }
+}
+
+/** Whether `raw` (a ref name, ancestry expression, full or short commit OID) belongs to a registered members-only lane of `addr`. */
 export function isSealedMembersRef(
   addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
   raw: string,
@@ -92,8 +127,35 @@ export function isSealedMembersRef(
   const refs = sealedMembersRefs.get(key)
   if (refs !== undefined && refForms(raw).some((f) => refs.has(f))) return true
   const oids = sealedMembersOids.get(key)
-  if (oids !== undefined && oids.has(raw.toLowerCase())) return true
+  if (oids !== undefined) {
+    const base = stripAncestry(raw).toLowerCase()
+    if (oids.has(base)) return true
+    if (HEX_PREFIX.test(base)) {
+      for (const oid of oids) {
+        if (oid.startsWith(base)) return true
+      }
+    }
+  }
   return false
+}
+
+/** Whether a selected ref or pinned commit targets a members-only lane of `addr`. */
+export function isSealedSelectedRef(
+  addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
+  selected: { readonly ref?: { readonly audience?: unknown }; readonly pinned?: string },
+): boolean {
+  if (selected.ref !== undefined && selected.ref.audience !== undefined) return true
+  if (selected.pinned !== undefined && isSealedMembersRef(addr, selected.pinned)) return true
+  return false
+}
+
+/** Whether a browse view on a repo with `visibility` targeting `selected` shows private or members-only content. */
+export function isSealedView(
+  addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
+  visibility: 'public' | 'private',
+  selected: { readonly ref?: { readonly audience?: unknown }; readonly pinned?: string },
+): boolean {
+  return visibility === 'private' || isSealedSelectedRef(addr, selected)
 }
 
 /** The token standing for `value` in this tab (the same value keeps its token). */

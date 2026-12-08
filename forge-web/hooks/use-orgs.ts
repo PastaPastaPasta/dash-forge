@@ -120,15 +120,21 @@ export function useOrgPoller(): void {
   const { identity, unlockScope } = useAuth()
   const forge = NETWORKS[DEFAULT_NETWORK].v2
   const signedIn = useRef(identity !== null)
+  const prevIdentity = useRef(identity)
   const prevScope = useRef(unlockScope)
 
   useEffect(() => {
-    if ((signedIn.current && identity === null) || (prevScope.current === 'full' && unlockScope !== 'full')) {
+    const locked = (signedIn.current && identity === null) || (prevScope.current === 'full' && unlockScope !== 'full')
+    const identityChanged = prevIdentity.current !== identity
+    if (locked) {
       lockAll()
     }
     signedIn.current = identity !== null
+    prevIdentity.current = identity
     prevScope.current = unlockScope
-    useOrgsStore.setState({ views: {}, errors: {} })
+    if (locked || identityChanged) {
+      useOrgsStore.setState({ views: {}, errors: {} })
+    }
   }, [identity, unlockScope])
 
   useEffect(() => {
