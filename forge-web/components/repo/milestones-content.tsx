@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { StateTab } from '@/components/repo/list-controls'
 import { TriageNav } from '@/components/repo/triage-nav'
 import { inputProblem } from '@/lib/utils'
@@ -283,7 +284,7 @@ export function MilestonesContent({ home, addr }: { home: RepoHome; addr: RepoAd
       ) : null}
 
       <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
-        <div className="flex items-center gap-3 border-b border-anvil-200 bg-anvil-50 px-4 py-2 dark:border-anvil-800 dark:bg-anvil-900" role="tablist" aria-label="Milestone state">
+        <div className="flex items-center gap-3 border-b border-anvil-200 bg-anvil-50 px-4 py-2 dark:border-anvil-800 dark:bg-anvil-900" role="tablist" aria-label="Milestone state" onKeyDown={onTabListKeyDown}>
           <StateTab active={state === 'open'} onClick={() => setState('open')}>
             <MilestoneIcon className="h-3.5 w-3.5" aria-hidden /> {data === null ? '' : `${open.length} `}Open
           </StateTab>

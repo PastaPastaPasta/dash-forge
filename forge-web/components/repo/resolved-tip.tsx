@@ -91,8 +91,8 @@ function TagTargetState({ peeled, name, addr, refParam }: { peeled: PeeledTip; n
       body={`${name} is a tag of ${isTree ? 'a directory tree' : 'a single file'} (${shortOid(peeled.oid)}), not of a commit, so it has no history.`}
       action={
         refParam ? (
-          <Link href={target}>
-            <Button variant="primary">{isTree ? 'Browse its files' : 'View the file'}</Button>
+          <Link href={target} className={buttonClass({ variant: 'primary' })}>
+            {isTree ? 'Browse its files' : 'View the file'}
           </Link>
         ) : undefined
       }

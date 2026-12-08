@@ -11,7 +11,7 @@ import { GitBranch } from 'lucide-react'
 import Link from 'next/link'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { UnreachableBanner } from '@/components/ui/platform-status'
 import { RepoLoading } from '@/components/repo/repo-loading'
 import { RepoHeader } from '@/components/repo/repo-header'
@@ -146,7 +146,7 @@ function ScaffoldBody({
           icon={GitBranch}
           title="No repo addressed"
           body="This page needs ?owner= and &name= in the URL."
-          action={<Link href="/"><Button variant="primary">Discover repos</Button></Link>}
+          action={<Link href="/" className={buttonClass({ variant: 'primary' })}>Discover repos</Link>}
         />
       </>
     )
@@ -222,7 +222,7 @@ function ScaffoldBody({
           icon={GitBranch}
           title="This link only works in the tab that opened it"
           body="File and branch names of a private repo are kept out of links. Open the repo and browse to it again."
-          action={<Link href={repoHref('/repo', addr)}><Button variant="primary">Open the repo</Button></Link>}
+          action={<Link href={repoHref('/repo', addr)} className={buttonClass({ variant: 'primary' })}>Open the repo</Link>}
         />
       </>
     )

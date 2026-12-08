@@ -6,7 +6,7 @@ import { useEffect } from 'react'
 import Link from 'next/link'
 import { KeyRound } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/states'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
@@ -30,7 +30,7 @@ export default function LoginPage(): JSX.Element {
           action={
             <div className="flex items-center gap-3">
               <IdentityPill identityId={identity} />
-              <Link href="/"><Button variant="primary">Go to discovery</Button></Link>
+              <Link href="/" className={buttonClass({ variant: 'primary' })}>Go to discovery</Link>
             </div>
           }
         />

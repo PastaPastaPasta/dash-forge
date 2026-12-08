@@ -48,9 +48,9 @@ test('s1. MinIO passes every browser check, and the profile is sealed in the vau
   const page = await signedIn(browser, 'MAINTAINER', '/settings/storage/')
   // A rerun: remove what an earlier run saved, so this one starts from an empty list.
   await expect(page.getByRole('heading', { name: 'Your storage' })).toBeVisible({ timeout: 30_000 })
-  page.on('dialog', (d) => void d.accept())
   while ((await page.getByRole('button', { name: /^remove /i }).count()) > 0) {
     await page.getByRole('button', { name: /^remove /i }).first().click()
+    await page.getByTestId('confirm-action').click()
     await page.waitForTimeout(500)
   }
   await shot(page, 'a-01-storage-empty')

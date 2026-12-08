@@ -38,7 +38,7 @@ import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { Author } from '@/components/author'
 import { MarkdownView, type MarkdownLinks } from '@/components/markdown-view'
 import { sourceUrl, useRepoLinks } from '@/components/repo/target-href'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { CopyLinkButton } from '@/components/ui/copy-link'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { EditReleaseButton, NewReleaseButton, useReleaseEditor } from '@/components/repo/new-release'
@@ -322,8 +322,8 @@ function ReleasePage({
         title="Release not found"
         body={`No release is published for ${tag}.`}
         action={
-          <Link href={repoHref('/repo/releases', addr)}>
-            <Button variant="primary">All releases</Button>
+          <Link href={repoHref('/repo/releases', addr)} className={buttonClass({ variant: 'primary' })}>
+            All releases
           </Link>
         }
       />

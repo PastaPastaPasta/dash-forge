@@ -73,6 +73,7 @@ import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Button } from '@/components/ui/button'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Dialog } from '@/components/ui/dialog'
+import { useConfirmAction } from '@/components/ui/confirm-action'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { cn } from '@/lib/utils'
@@ -230,6 +231,7 @@ function NewReleaseDialog({
   const { sdk, network } = useSdk()
   const { signer } = useAuth()
   const guard = useWriteGuard()
+  const [confirm, confirmDialog] = useConfirmAction()
   const { config: ownConfig, needsUnlock: storageNeedsUnlock } = useStorageConfig()
   // A maintainer's assets here also reach the storage the owner shared with them (this repo only).
   const config = useGrantedStorage(repo, ownConfig)
@@ -448,16 +450,26 @@ function NewReleaseDialog({
   const busy = phase === 'publishing'
   const close = (): void => {
     if (busy) return
-    const closing = sealedRepo
-      ? 'The release write may still land. Close anyway? Publishing again after closing, even with the same content, seals and signs a new revision (its files and asset list are encrypted afresh); retry here to finish this one.'
-      : 'The release write may still land. Close anyway? Reopening with other content signs a new release; retry here to finish this one.'
-    if (phase === 'unconfirmed' && !window.confirm(closing)) return
+    if (phase === 'unconfirmed') {
+      const closing = sealedRepo
+        ? 'The release write may still land. Publishing again after closing, even with the same content, seals and signs a new revision (its files and asset list are encrypted afresh); retry here to finish this one.'
+        : 'The release write may still land. Reopening with other content signs a new release; retry here to finish this one.'
+      void confirm({
+        title: 'Close while release is unconfirmed?',
+        body: closing,
+        confirmLabel: 'Close anyway',
+      }).then((ok) => {
+        if (ok) onClose()
+      })
+      return
+    }
     onClose()
   }
   const shownProblem = touched || trimmedTag !== '' ? problem : null
   const disabledReason = guard.disabledReason ?? (shownProblem ?? (problem !== null ? 'fill in the tag' : null))
 
   return (
+    <>
     <Dialog
       open
       onClose={close}
@@ -685,6 +697,8 @@ function NewReleaseDialog({
         ) : null}
       </div>
     </Dialog>
+    {confirmDialog}
+    </>
   )
 }
 

@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 
 /** A tab's box along the strip, from the strip's content start. */
 export interface TabBox {
@@ -198,6 +199,7 @@ export function TabStrip({
         ref={ref as React.RefObject<HTMLDivElement>}
         role={role}
         aria-label={label}
+        onKeyDown={role === 'tablist' ? onTabListKeyDown : undefined}
         onScroll={measure}
         className="flex gap-1 overflow-x-auto overscroll-x-contain border-b border-anvil-200 [scrollbar-width:none] dark:border-anvil-800 [&::-webkit-scrollbar]:hidden"
       >

@@ -672,11 +672,15 @@ function RankedGrid({ repos, unit }: { repos: RankedRepos['repos']; unit: string
   return (
     <ol className="grid grid-cols-1 gap-3 sm:auto-rows-fr sm:grid-cols-2 lg:grid-cols-3" data-testid="ranked-grid">
       {repos.map((r, i) => (
-        <li key={r.key} className="relative" data-testid="ranked-row" data-repo-id={r.key} data-count={r.rankCount}>
-          <span className="absolute right-2 top-2 z-10 rounded bg-anvil-100 px-1.5 font-mono text-[11px] text-anvil-600 dark:bg-anvil-800 dark:text-anvil-300" aria-label={`rank ${i + 1}, ${plural(r.rankCount, unit)}`}>
-            #{i + 1} · {plural(r.rankCount, unit)}
-          </span>
-          <RepoCard repo={r} />
+        <li key={r.key} data-testid="ranked-row" data-repo-id={r.key} data-count={r.rankCount}>
+          <RepoCard
+            repo={r}
+            badge={
+              <span className="rounded bg-anvil-100 px-1.5 py-0.5 font-mono text-[11px] text-anvil-600 dark:bg-anvil-800 dark:text-anvil-300" aria-label={`rank ${i + 1}, ${plural(r.rankCount, unit)}`}>
+                #{i + 1} · {plural(r.rankCount, unit)}
+              </span>
+            }
+          />
         </li>
       ))}
     </ol>

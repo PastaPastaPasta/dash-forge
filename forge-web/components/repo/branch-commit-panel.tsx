@@ -43,6 +43,7 @@ import { usePrefs } from '@/hooks/use-prefs'
 import { useAuth } from '@/contexts/auth-context'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Button } from '@/components/ui/button'
+import { useConfirmAction } from '@/components/ui/confirm-action'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Input } from '@/components/ui/input'
@@ -557,6 +558,7 @@ export function useSuggestions({
 }): {
   actions: SuggestionActions
   bar: JSX.Element | null
+  confirmDialog: JSX.Element | null
   runner: ReturnType<typeof useBranchCommit>
   /**
    * The viewer can move the PR's branch AND its head: write access to the source branch, and
@@ -568,6 +570,7 @@ export function useSuggestions({
   who: { name: string; email: string } | null
 } {
   const { sdk, network } = useSdk()
+  const [confirm, confirmDialog] = useConfirmAction()
   const [batch, setBatch] = useState<ReadonlySet<string>>(new Set())
   const who = useCommitIdentity()
   const branchWrite = useSourceWrite(pull.state.open ? source ?? (pull.sourceId === repo.repoId ? repo : null) : null, pull.sourceRefName)
@@ -617,14 +620,33 @@ export function useSuggestions({
   // Apply reads the latest reader, identity and suggestions through a ref: the actions object
   // below stays the same between renders unless what it shows changes (the diff's lines are
   // re-rendered only then).
+  const runConfirmedRef = useRef<(ids: ReadonlySet<string>, expectedHead: string, at: BranchRunAt) => void>(() => undefined)
+  runConfirmedRef.current = (ids, expectedHead, at) => {
+    if (headReader === null || who === null || sdk === null || runner.busy || pull.headOid !== expectedHead) return
+    const chosen = suggestive.filter((c) => ids.has(c.id)).map(asSuggestion)
+    if (chosen.length === 0) return
+    const key = `suggest:${pull.headOid}:${chosen.map((c) => c.id).sort().join(',')}`
+    void runner.run(key, `Apply ${chosen.length} suggestion${chosen.length === 1 ? '' : 's'}`, () => buildSuggestionCommit(sdk, network, headReader, pull.headOid, chosen, who), at)
+  }
   const applyRef = useRef<(ids: readonly string[], at: BranchRunAt) => void>(() => undefined)
   applyRef.current = (ids, at) => {
     if (headReader === null || who === null || sdk === null) return
     const chosen = suggestive.filter((c) => ids.includes(c.id)).map(asSuggestion)
+    const chosenIds = new Set(chosen.map((c) => c.id))
+    const expectedHead = pull.headOid
     // A members-only comment's suggestion becomes part of a public commit: the committer says so first.
-    if (chosen.some((c) => c.audience === 'members') && !window.confirm(MEMBERS_SUGGESTION_CONFIRM)) return
-    const key = `suggest:${pull.headOid}:${chosen.map((c) => c.id).sort().join(',')}`
-    void runner.run(key, `Apply ${chosen.length} suggestion${chosen.length === 1 ? '' : 's'}`, () => buildSuggestionCommit(sdk, network, headReader, pull.headOid, chosen, who), at)
+    if (chosen.some((c) => c.audience === 'members')) {
+      void confirm({
+        title: 'Apply members-only suggestion to a public commit?',
+        body: MEMBERS_SUGGESTION_CONFIRM,
+        confirmLabel: chosen.length === 1 ? 'Apply suggestion' : `Apply ${chosen.length} suggestions`,
+        tone: 'primary',
+      }).then((ok) => {
+        if (ok) runConfirmedRef.current(chosenIds, expectedHead, at)
+      })
+      return
+    }
+    runConfirmedRef.current(chosenIds, expectedHead, at)
   }
   const actions = useMemo<SuggestionActions>(
     () => ({
@@ -675,5 +697,5 @@ export function useSuggestions({
         ) : null}
       </div>
     )
-  return { actions, bar, runner, write, branchWrite, who }
+  return { actions, bar, confirmDialog, runner, write, branchWrite, who }
 }

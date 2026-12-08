@@ -31,6 +31,7 @@ import { Button, buttonClass } from '@/components/ui/button'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { Input } from '@/components/ui/input'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { useAuth } from '@/contexts/auth-context'
 import { useAsync } from '@/hooks/use-async'
 import { useBoard, useBoardsDeployed, type BoardHookState } from '@/hooks/use-board'
@@ -490,7 +491,7 @@ function ViewTabs({ spec, active, dirty, onPick, actions }: { spec: BoardSpec; a
   const views = savedViews(spec)
   return (
     <div className="flex flex-wrap items-end gap-x-3 border-b border-anvil-200 dark:border-anvil-800">
-      <div role="tablist" aria-label="Views" className="-mb-px flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]">
+      <div role="tablist" aria-label="Views" className="-mb-px flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]" onKeyDown={onTabListKeyDown}>
         {views.map((v) => {
           const Icon = LAYOUT_ICON[v.layout]
           const on = v.id === active
@@ -500,6 +501,7 @@ function ViewTabs({ spec, active, dirty, onPick, actions }: { spec: BoardSpec; a
               type="button"
               role="tab"
               aria-selected={on}
+              tabIndex={on ? 0 : -1}
               onClick={() => onPick(v.id)}
               className={cn(
                 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-1.5 text-dense coarse:min-h-11',

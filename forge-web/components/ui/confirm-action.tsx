@@ -25,7 +25,11 @@ export interface ConfirmActionOptions {
   readonly tone?: 'danger' | 'primary'
 }
 
-export function useConfirmAction(): readonly [(options: ConfirmActionOptions) => Promise<boolean>, JSX.Element | null] {
+export function useConfirmAction(): readonly [
+  (options: ConfirmActionOptions) => Promise<boolean>,
+  JSX.Element | null,
+  () => void,
+] {
   const [open, setOpen] = useState<ConfirmActionOptions | null>(null)
   const settle = useRef<((ok: boolean) => void) | null>(null)
 
@@ -38,11 +42,15 @@ export function useConfirmAction(): readonly [(options: ConfirmActionOptions) =>
     })
   }, [])
 
-  const finish = (ok: boolean): void => {
+  const finish = useCallback((ok: boolean): void => {
     settle.current?.(ok)
     settle.current = null
     setOpen(null)
-  }
+  }, [])
+
+  const dismiss = useCallback((): void => {
+    finish(false)
+  }, [finish])
 
   const element = open ? (
     <Dialog
@@ -64,5 +72,5 @@ export function useConfirmAction(): readonly [(options: ConfirmActionOptions) =>
     </Dialog>
   ) : null
 
-  return [confirm, element] as const
+  return [confirm, element, dismiss] as const
 }

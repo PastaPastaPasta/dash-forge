@@ -5,6 +5,7 @@
  * (open and closed) when read.
  */
 
+import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { GitBranch, Lock, MessageSquare, Star } from 'lucide-react'
 import type { DiscoveredRepo } from '@/lib/view'
@@ -23,10 +24,13 @@ export function shortenIds(text: string): string {
 export function RepoCard({
   repo,
   showOwner = true,
+  badge,
 }: {
   repo: DiscoveredRepo
   /** False on the owner's own profile, where every card's owner is the page's (L-86). */
   showOwner?: boolean
+  /** Optional right-aligned header badge (e.g. a ranked Explore row's `#1 · 5 stars`). */
+  badge?: ReactNode
 }): JSX.Element {
   // Every card pins the repo it shows by its repo id, so another repo answering to the same
   // owner and name can never stand in for it.
@@ -39,12 +43,17 @@ export function RepoCard({
         ) : (
           <GitBranch className="h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
         )}
-        <Link href={href} className="truncate font-mono text-prose text-anvil-900 hover:text-forge-800 coarse:-my-3 coarse:min-w-11 coarse:py-3 dark:text-anvil-50 dark:hover:text-forge-400">
+        <Link href={href} className="min-w-0 truncate font-mono text-prose text-anvil-900 hover:text-forge-800 coarse:-my-3 coarse:min-w-11 coarse:py-3 dark:text-anvil-50 dark:hover:text-forge-400">
           {repo.name}
         </Link>
-        {repo.role ? (
-          <span className="ml-auto shrink-0 rounded bg-forge-500/10 px-1.5 py-0.5 text-[11px] text-forge-800 dark:text-forge-300">
-            {repo.role}
+        {repo.role || badge ? (
+          <span className="ml-auto flex shrink-0 items-center gap-1.5">
+            {repo.role ? (
+              <span className="rounded bg-forge-500/10 px-1.5 py-0.5 text-[11px] text-forge-800 dark:text-forge-300">
+                {repo.role}
+              </span>
+            ) : null}
+            {badge}
           </span>
         ) : null}
       </div>

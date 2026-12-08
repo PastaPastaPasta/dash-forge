@@ -57,3 +57,13 @@ describe('RepoCard owner', () => {
     expect(renderToStaticMarkup(<RepoCard repo={repo} showOwner={false} />)).not.toContain('data-owner')
   })
 })
+
+describe('RepoCard badge', () => {
+  const repo = { key: 'k', ownerId: 'o', name: 'very-long-repository-name', slug: 'very-long-repository-name', description: '', createdAt: 0, visibility: 'public', stars: null, issues: null, pushedAt: null } as unknown as DiscoveredRepo
+  it('renders an inline header badge cleanly without absolute positioning', () => {
+    const html = renderToStaticMarkup(<RepoCard repo={repo} badge={<span data-testid="rank-badge">#1 · 5 stars</span>} />)
+    expect(html).toContain('data-testid="rank-badge"')
+    expect(html).toContain('#1 · 5 stars')
+    expect(html).not.toContain('absolute')
+  })
+})

@@ -116,7 +116,18 @@ export function settingsTabFor(role: ViewerRole, orgMember: boolean): 'settings'
 }
 
 /** Routes whose view renders its own h1 (an issue's title, a commit's subject): the repo name is not the page's heading there. */
-const VIEWS_WITH_OWN_H1 = ['/repo/issue', '/repo/pull', '/repo/pulls/new', '/repo/commit', '/repo/compare', '/repo/releases', '/repo/stargazers', '/repo/security']
+export const VIEWS_WITH_OWN_H1 = [
+  '/repo/issue',
+  '/repo/pull',
+  '/repo/pulls/new',
+  '/repo/commit',
+  '/repo/compare',
+  '/repo/releases',
+  '/repo/stargazers',
+  '/repo/security',
+  '/repo/board',
+  '/repo/activity',
+]
 
 
 export function RepoHeader({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {

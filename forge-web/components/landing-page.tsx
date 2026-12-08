@@ -16,7 +16,7 @@ import { FiatNote } from '@/components/ui/fiat-note'
 import { creditsAsDash } from '@/lib/view/format'
 import { AppShell } from '@/components/app-shell'
 import { RepoCard } from '@/components/repo-card'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { VerificationChip } from '@/components/ui/verification-chip'
 import { ErrorState, Spinner } from '@/components/ui/states'
 import { ForgeIntro } from '@/components/forge-intro'
@@ -94,20 +94,14 @@ export function LandingPage(): JSX.Element {
           Git repositories, issues and pull requests on Dash Platform, verified in your browser. Reading and cloning are free.
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-          <Link href="/mirror/" data-testid="hero-mirror">
-            <Button variant="primary" size="lg">
-              <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
-            </Button>
+          <Link href="/mirror/" className={buttonClass({ variant: 'primary', size: 'lg' })} data-testid="hero-mirror">
+            <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
           </Link>
-          <Link href="/explore/">
-            <Button variant="outline" size="lg">
-              <Compass className="h-4 w-4" aria-hidden /> Explore
-            </Button>
+          <Link href="/explore/" className={buttonClass({ variant: 'outline', size: 'lg' })}>
+            <Compass className="h-4 w-4" aria-hidden /> Explore
           </Link>
-          <Link href="/start/" data-testid="hero-getting-started">
-            <Button variant="ghost" size="lg">
-              <BookOpen className="h-4 w-4" aria-hidden /> Getting started
-            </Button>
+          <Link href="/start/" className={buttonClass({ variant: 'ghost', size: 'lg' })} data-testid="hero-getting-started">
+            <BookOpen className="h-4 w-4" aria-hidden /> Getting started
           </Link>
           <VerificationChip
             segments={[

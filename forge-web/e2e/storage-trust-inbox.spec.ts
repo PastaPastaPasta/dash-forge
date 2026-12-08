@@ -96,6 +96,7 @@ async function removeAllProfiles(page: Page): Promise<void> {
   const remove = page.getByRole('button', { name: /^remove /i })
   for (let n = await remove.count(); n > 0; n = await remove.count()) {
     await remove.first().click()
+    await page.getByTestId('confirm-action').click()
     await expect(remove).toHaveCount(n - 1, { timeout: 30_000 })
   }
 }
@@ -171,7 +172,6 @@ test.afterAll(() => {
 test('g1. a new S3 profile is the default at once; Save is disabled with nothing ticked (L-10)', async ({ browser }) => {
   const page = await signedIn(browser, 'OWNER', '/settings/storage/')
   await expect(page.getByRole('heading', { name: 'Your storage' })).toBeVisible({ timeout: 60_000 })
-  page.on('dialog', (d) => void d.accept())
   await removeAllProfiles(page)
   await page.getByTestId('tile-minio').click()
   await page.getByLabel('Profile name', { exact: true }).fill(PROFILE)
