@@ -135,4 +135,16 @@ describe('the Storage row', () => {
     expect(box.closest('label')?.querySelector('[data-testid="cost-preview"]')).toBeNull()
     expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/DASH/)
   })
+
+  it('names the run that asks, and can price the cap as plain text for a caller whose total includes it', () => {
+    const choice = { label: 'Dash Platform (no storage configured)', platform: { kind: 'only', reason: 'r' }, platformCredits: 1_000_000, allowByDefault: true } as const
+    act(() => root.render(<StorageRow choice={choice} allowed onAllow={() => undefined} />))
+    expect(host.textContent).toContain('Unchecked, the merge asks when it gets there, with the price.')
+    expect(host.querySelector('[data-testid="cost-preview"]')).not.toBeNull()
+    act(() => root.render(<StorageRow choice={choice} allowed onAllow={() => undefined} noun="commit" priceChip={false} />))
+    expect(host.textContent).toContain('Unchecked, the commit asks when it gets there, with the price.')
+    expect(host.textContent).not.toContain('merge')
+    expect(host.querySelector('[data-testid="cost-preview"]')).toBeNull()
+    expect(host.querySelector('[data-testid="storage-row"]')?.textContent).toMatch(/~[\d.]+ DASH/)
+  })
 })

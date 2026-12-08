@@ -18,7 +18,7 @@ import { estimateChunkCredits } from '@/lib/sdk/cost'
 import { policyForRepo, storeArtifact, type PlatformQuestion } from '@/lib/storage'
 import { fragmentBytes, remainingPreAgreement, storageChoice, type PackEstimate, type StorageChoice } from '@/lib/storage/merge-choice'
 import type { UploadPack } from '@/lib/merge/runner'
-import { formatBytes, plural } from '@/lib/view'
+import { creditsAsDash, formatBytes, plural } from '@/lib/view'
 import { useStorageConfig } from '@/hooks/use-storage-config'
 import { useRepoGrant } from '@/hooks/use-repo-share'
 import { withGrantedStorage } from '@/lib/user-sync/maintainers'
@@ -198,6 +198,8 @@ export function StorageRow({
   onAllow,
   disabled = false,
   ownerUnset = false,
+  noun = 'merge',
+  priceChip = true,
 }: {
   choice: StorageChoice | null
   /** The maintainer line: the owner set no storage for this repo, so this merge uses the merger's own. */
@@ -206,6 +208,10 @@ export function StorageRow({
   onAllow: (allowed: boolean) => void
   /** While a run is going: its cap was fixed when it started. */
   disabled?: boolean
+  /** What runs and asks when unchecked ("merge", "commit"). */
+  noun?: string
+  /** The cap as its own cost chip; false: plain text, for a caller whose total includes it. */
+  priceChip?: boolean
 }): JSX.Element | null {
   const priceId = useId()
   if (choice === null) return null
@@ -233,10 +239,16 @@ export function StorageRow({
               Allow storing on Platform, up to
             </label>
             <span id={priceId}>
-              {choice.platformCredits !== null ? <CostPreview cost={previewCredits(choice.platformCredits)} /> : <>the pack&apos;s price (sized when the merge is checked)</>}
+              {choice.platformCredits === null ? (
+                <>the pack&apos;s price (sized when the {noun} is checked)</>
+              ) : priceChip ? (
+                <CostPreview cost={previewCredits(choice.platformCredits)} />
+              ) : (
+                <>~{creditsAsDash(choice.platformCredits)} DASH</>
+              )}
             </span>
           </div>
-          <p>Unchecked, the merge asks when it gets there, with the price.</p>
+          <p>Unchecked, the {noun} asks when it gets there, with the price.</p>
         </>
       ) : null}
     </div>

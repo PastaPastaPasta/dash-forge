@@ -17,10 +17,11 @@ import type { ObjectReader, RepoHome } from '@/lib/view'
 import { serializeTree } from '@/lib/view/git-objects'
 
 const pushMock = vi.fn()
+const replaceMock = vi.fn()
 const privateCloseListeners = new Set<() => void>()
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+  useRouter: () => ({ push: pushMock, replace: replaceMock }),
 }))
 
 vi.mock('next/link', () => ({
@@ -137,6 +138,7 @@ let root: Root
 
 beforeEach(() => {
   pushMock.mockReset()
+  replaceMock.mockReset()
   privateCloseListeners.clear()
   window.localStorage.clear()
   window.sessionStorage.clear()
@@ -290,7 +292,9 @@ describe('FileEditorBody', () => {
     act(() => {
       q('confirm-discard-changes')?.click()
     })
-    expect(pushMock).toHaveBeenCalledWith('/repo/blob/?owner=alice&name=project&path=a.txt')
+    // The Back guard's duplicate history entry is replaced, so Back from the file takes one press.
+    expect(replaceMock).toHaveBeenCalledWith('/repo/blob/?owner=alice&name=project&path=a.txt')
+    expect(pushMock).not.toHaveBeenCalled()
   })
 
   it('intercepts internal link clicks while dirty and navigates only after discard confirmation', () => {
@@ -335,7 +339,7 @@ describe('FileEditorBody', () => {
     act(() => {
       q('confirm-discard-changes')?.click()
     })
-    expect(pushMock).toHaveBeenCalledWith('/repo/?owner=alice&name=project')
+    expect(replaceMock).toHaveBeenCalledWith('/repo/?owner=alice&name=project')
   })
 
   it('never persists private repo drafts to Web Storage and wipes in-memory state on onPrivateSessionsClosed', () => {
@@ -531,5 +535,99 @@ describe('FileEditorBody', () => {
       )
     })
     expect(q('editor-meta')?.textContent).toContain('CR line endings (saves as LF)')
+  })
+
+  it('guards browser Back while dirty with the discard dialog, and reports the hold that keeps the editor mounted', () => {
+    const orig = new TextEncoder().encode('alpha\n')
+    const decoded = decodeEditableText(orig)!
+    const pushState = vi.spyOn(window.history, 'pushState')
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined)
+    const holds: boolean[] = []
+    try {
+      act(() => {
+        root.render(
+          <FileEditorBody
+            mode="edit"
+            home={makeHome('public')}
+            addr={addr}
+            refParam=""
+            access={makeAccess()}
+            reader={{ readObject: vi.fn() }}
+            initialPath="a.txt"
+            originalBytes={orig}
+            originalMode={0o100644}
+            decoded={decoded}
+            cancelHref="/repo/blob/?owner=alice&name=project&path=a.txt"
+            onHoldChange={(h) => holds.push(h)}
+          />,
+        )
+      })
+      expect(pushState).not.toHaveBeenCalled()
+      expect(holds.at(-1)).toBe(false)
+
+      act(() => {
+        setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'beta\n')
+      })
+      expect(holds.at(-1)).toBe(true)
+      expect(pushState).toHaveBeenCalledTimes(1)
+
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      expect(q('confirm-discard-changes')).not.toBeNull()
+      expect(back).not.toHaveBeenCalled()
+
+      const keep = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Keep editing')
+      act(() => keep?.click())
+      expect(q('confirm-discard-changes')).toBeNull()
+      expect(pushState).toHaveBeenCalledTimes(2)
+      expect((q('file-content-textarea') as HTMLTextAreaElement).value).toBe('beta\n')
+
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate', { state: { forgeEditBackGuard: true } }))
+      })
+      expect(q('confirm-discard-changes')).toBeNull()
+
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      act(() => q('confirm-discard-changes')?.click())
+      expect(back).toHaveBeenCalledTimes(1)
+      expect(pushMock).not.toHaveBeenCalled()
+    } finally {
+      pushState.mockRestore()
+      back.mockRestore()
+    }
+  })
+
+  it('says a rename-only preview has no content changes, without "yet"', () => {
+    const orig = new TextEncoder().encode('alpha\n')
+    const decoded = decodeEditableText(orig)!
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="edit"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess()}
+          reader={null}
+          initialPath="a.txt"
+          originalBytes={orig}
+          originalMode={0o100644}
+          decoded={decoded}
+          cancelHref="/repo/blob/?owner=alice&name=project&path=a.txt"
+        />,
+      )
+    })
+    act(() => q('editor-tab-preview')?.click())
+    expect(q('editor-no-content-changes')?.textContent).toBe('No content changes yet.')
+    act(() => q('editor-tab-edit')?.click())
+    act(() => {
+      setNativeValue(q('file-path-input') as HTMLInputElement, 'b.txt')
+    })
+    act(() => q('editor-tab-preview')?.click())
+    expect(q('editor-rename-banner')).not.toBeNull()
+    expect(q('editor-no-content-changes')?.textContent).toBe('No content changes.')
   })
 })

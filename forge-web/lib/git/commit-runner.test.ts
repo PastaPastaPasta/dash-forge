@@ -318,6 +318,54 @@ describe('runFileCommit', () => {
     expect(events.some((e) => e.step === 'index' && e.state === 'skipped')).toBe(true)
   })
 
+  it('goes on without a browse index that stalls before writing, and never cuts one off mid-write', async () => {
+    vi.useFakeTimers()
+    try {
+      let gate!: () => boolean
+      const events: CommitStepEvent[] = []
+      const stalled = runFileCommit(
+        makeDeps({
+          publishIndex: (_p, _h, beginWrite) => {
+            gate = beginWrite
+            return new Promise<string>(() => undefined)
+          },
+          indexTimeoutMs: 5_000,
+        }),
+        null,
+        (e) => events.push(e),
+      )
+      await vi.advanceTimersByTimeAsync(5_000)
+      const run = await stalled
+      expect(run.done).toEqual(['verify', 'upload', 'manifest', 'index', 'ref'])
+      expect(events.find((e) => e.step === 'index' && e.state === 'skipped')?.detail).toMatch(/didn't finish/)
+      expect(calls.some((c) => c.startsWith('ref:REPO1'))).toBe(true)
+      expect(gate()).toBe(false)
+
+      calls.length = 0
+      let finishWrite!: (v: string) => void
+      const writing = runFileCommit(
+        makeDeps({
+          publishIndex: (_p, _h, beginWrite) => {
+            expect(beginWrite()).toBe(true)
+            return new Promise<string>((resolve) => {
+              finishWrite = resolve
+            })
+          },
+          indexTimeoutMs: 5_000,
+        }),
+        null,
+        () => undefined,
+      )
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(calls.some((c) => c.startsWith('ref:REPO1'))).toBe(false)
+      finishWrite('fragment at packRef 1')
+      const done = await writing
+      expect(done.done).toEqual(['verify', 'upload', 'manifest', 'index', 'ref'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reuses the built commit and uploaded pack on resumable retry via runKeyedFileCommit', async () => {
     const runs: FileCommitRuns = new Map()
     let buildCount = 0

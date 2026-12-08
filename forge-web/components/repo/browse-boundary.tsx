@@ -9,12 +9,12 @@
  * local memory. The state machine itself is {@link useBrowseReader}.
  */
 
-import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AlertTriangle, HardDriveDownload, PackageOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { BrowseLoading } from '@/components/repo/browse-loading'
-import { useBrowseReader } from '@/hooks/use-browse-reader'
+import { useBrowseReader, type BrowseReaderState } from '@/hooks/use-browse-reader'
 import { useTrustView } from '@/hooks/use-trust-view'
 import type { BrowseReader } from '@/lib/browse'
 import { repoKey, type RepoRef } from '@/lib/repo'
@@ -86,6 +86,8 @@ export function PackNotices({ packs }: { packs: readonly UnavailablePack[] }): J
   )
 }
 
+type ReadyState = Extract<BrowseReaderState, { kind: 'ready' }>
+
 /** Automatic re-reads after outages that each ended in another outage, before asking the viewer. */
 const MAX_FRUITLESS_RECOVERIES = 3
 
@@ -126,6 +128,7 @@ export function BrowseBoundary({
   addr,
   unreachable,
   loading,
+  hold = false,
   children,
 }: {
   repo: RepoRef
@@ -138,6 +141,11 @@ export function BrowseBoundary({
   unreachable?: (card: JSX.Element) => JSX.Element
   /** What shows while the browse context resolves, instead of the spinner. */
   loading?: ReactNode
+  /**
+   * Keep the view already shown mounted on its reader while true (an editor with unsaved text or
+   * a commit running): a write of this tab re-resolving the repo must not remount it.
+   */
+  hold?: boolean
   /**
    * The view over a ready reader. `retry` is its "Try again": it drops the repo's browse context,
    * so the view is rebuilt on a freshly resolved reader. Re-running on the same reader fails the
@@ -153,6 +161,39 @@ export function BrowseBoundary({
   const shared = state.kind === 'ready' ? state.reader : null
   const reader = useMemo(() => shared?.forView(view) ?? null, [shared, view])
   const recovery = useReadRecovery(key)
+  const shown = useRef<{ state: ReadyState; reader: BrowseReader; epoch: number } | null>(null)
+  if (hold && shown.current !== null) return renderReady(shown.current.state, shown.current.reader, shown.current.epoch)
+  shown.current = state.kind === 'ready' ? { state, reader: reader ?? state.reader, epoch: recovery.epoch } : null
+
+  function renderReady(ready: ReadyState, readyReader: BrowseReader, epoch: number): JSX.Element {
+    // Keyed by the reader: one resolved from a newer pack list (a push, a merge) replaces the
+    // view, whose reads then run against it, instead of keeping what the old one showed.
+    // And by the recovery epoch: once a read outage is over, the view reads again (L-10).
+    const body = (
+      <>
+        {recovery.stalled ? (
+          <div role="status" data-testid="read-recovery-stalled" className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-caution/40 bg-caution/5 px-3 py-2 text-dense text-anvil-700 dark:text-anvil-200">
+            Parts of this page could not be loaded: the connection keeps dropping.
+            <button type="button" onClick={recovery.resume} className="underline coarse:min-h-11">
+              Try again
+            </button>
+          </div>
+        ) : null}
+        <Fragment key={`${ready.version}:${epoch}`}>{children(readyReader, retry)}</Fragment>
+      </>
+    )
+    if (!ready.local) return body
+    return (
+      <div>
+        <p className="mb-3 text-dense text-anvil-500 dark:text-anvil-400">
+          Viewing a copy loaded into your browser — this repo&apos;s browse index{' '}
+          {ready.unreachable ? 'could not be fetched or read right now' : ready.behind ? "doesn't cover everything stored yet" : "hasn't been published yet"}.
+        </p>
+        <PackNotices packs={ready.unavailable} />
+        {body}
+      </div>
+    )
+  }
 
   switch (state.kind) {
     case 'loading':
@@ -171,35 +212,8 @@ export function BrowseBoundary({
           body="This repo has no stored packs. Push with the helper or via dash:// to populate it."
         />
       )
-    case 'ready': {
-      // Keyed by the reader: one resolved from a newer pack list (a push, a merge) replaces the
-      // view, whose reads then run against it, instead of keeping what the old one showed.
-      // And by the recovery epoch: once a read outage is over, the view reads again (L-10).
-      const body = (
-        <>
-          {recovery.stalled ? (
-            <div role="status" data-testid="read-recovery-stalled" className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-caution/40 bg-caution/5 px-3 py-2 text-dense text-anvil-700 dark:text-anvil-200">
-              Parts of this page could not be loaded: the connection keeps dropping.
-              <button type="button" onClick={recovery.resume} className="underline coarse:min-h-11">
-                Try again
-              </button>
-            </div>
-          ) : null}
-          <Fragment key={`${state.version}:${recovery.epoch}`}>{children(reader ?? state.reader, retry)}</Fragment>
-        </>
-      )
-      if (!state.local) return body
-      return (
-        <div>
-          <p className="mb-3 text-dense text-anvil-500 dark:text-anvil-400">
-            Viewing a copy loaded into your browser — this repo&apos;s browse index{' '}
-            {state.unreachable ? 'could not be fetched or read right now' : state.behind ? "doesn't cover everything stored yet" : "hasn't been published yet"}.
-          </p>
-          <PackNotices packs={state.unavailable} />
-          {body}
-        </div>
-      )
-    }
+    case 'ready':
+      return renderReady(state, reader ?? state.reader, recovery.epoch)
     case 'offer':
       return (
         <EmptyState
