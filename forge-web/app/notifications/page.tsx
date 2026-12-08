@@ -84,9 +84,16 @@ export default function NotificationsPage(): JSX.Element {
     return groupThreads(items).map((t) => ({ thread: t, reasons: threadReasons(t, index) }))
   }, [items, subs])
   const counts = subs ? watchCounts(subs) : null
-  const byReason = reason === null ? threads : threads.filter((t) => matchesFilter(t.reasons, reason))
+  const byReason = useMemo(
+    () => (reason === null ? threads : threads.filter((t) => matchesFilter(t.reasons, reason))),
+    [threads, reason],
+  )
   const shown = filter === 'unread' ? byReason.filter((t) => t.thread.unread > 0) : byReason
   const unread = byReason.filter((t) => t.thread.unread > 0).length
+  const visibleUnreadIds = useMemo(
+    () => byReason.flatMap((t) => t.thread.items.filter((i) => !i.read).map((i) => i.id)),
+    [byReason],
+  )
 
   if (!isForgeDeployed()) {
     return (
@@ -122,8 +129,14 @@ export default function NotificationsPage(): JSX.Element {
             <Button variant="ghost" size="sm" onClick={pollNow} disabled={polling}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Check now
             </Button>
-            <Button variant="outline" size="sm" onClick={() => void markAllRead()} disabled={unread === 0}>
-              <CheckCheck className="h-3.5 w-3.5" aria-hidden /> Mark all read
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void (reason === null ? markAllRead() : markRead(visibleUnreadIds))}
+              disabled={unread === 0}
+              data-testid="inbox-mark-read"
+            >
+              <CheckCheck className="h-3.5 w-3.5" aria-hidden /> {reason === null ? 'Mark all read' : 'Mark shown read'}
             </Button>
           </div>
         </div>
@@ -168,6 +181,19 @@ export default function NotificationsPage(): JSX.Element {
             })}
           </div>
         </div>
+
+        {error && items.length > 0 ? (
+          <div
+            role="alert"
+            data-testid="inbox-refresh-error"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-dense text-danger-700 dark:text-danger-400"
+          >
+            <span className="min-w-0 flex-1 break-words">Could not refresh notifications: {error}</span>
+            <Button variant="outline" size="sm" onClick={pollNow} disabled={polling}>
+              Try again
+            </Button>
+          </div>
+        ) : null}
 
         {error && items.length === 0 ? (
           <ErrorState message={error} onRetry={pollNow} />

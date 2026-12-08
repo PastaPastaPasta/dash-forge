@@ -60,7 +60,7 @@ export default function NetworksPage(): JSX.Element {
   const here = rows.find((r) => r.key === ACTIVE_NETWORK.key)
   const [faucet, ...otherFaucets] = faucetUrls()
   return (
-    <AppShell>
+    <AppShell staticContent>
       <div className="mx-auto max-w-3xl space-y-4" data-testid="networks">
         <div>
           <h1 className="text-2xl">Networks</h1>

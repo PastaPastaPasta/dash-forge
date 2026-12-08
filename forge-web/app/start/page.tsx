@@ -27,7 +27,7 @@ function Guide({ href, children }: { href: string; children: ReactNode }): JSX.E
 export default function GettingStartedPage(): JSX.Element {
   const { identity } = useAuth()
   return (
-    <AppShell>
+    <AppShell staticContent>
       <div className="mx-auto max-w-2xl space-y-6" data-testid="getting-started">
         <div>
           <h1 className="text-2xl">Getting started</h1>

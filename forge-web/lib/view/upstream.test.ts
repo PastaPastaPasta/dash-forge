@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest'
 import type { RepoRef } from '../repo'
 import type { DocumentQuery } from '../sdk'
 import type { Membership } from '../rules/v2'
-import { bodyRefsUpstream, numberLabel, resolveUpstreamNumber, shownUpstreamNumber } from './upstream'
+import { parseItemNumber } from '../../hooks/use-query-param'
+import { bodyRefsUpstream, MAX_ITEM_NUMBER, numberLabel, resolveUpstreamNumber, shownUpstreamNumber } from './upstream'
 
 const REPO: RepoRef = { forge: { core: 'CORE', collab: 'COLLAB', community: 'COLLAB', group: 'GROUP' }, repoId: 'R', ownerId: 'owner', name: 'r', visibility: 'public' }
 const MEMBERS: Membership[] = [{ identity: 'maint', role: 'maintainer', createdAt: 1 }]
@@ -78,5 +79,19 @@ describe('resolveUpstreamNumber', () => {
     expect(await resolveUpstreamNumber(sdk({ patch: [{ $id: 'p', $ownerId: 'maint', $createdAt: 1, number: 4, upstreamNumber: 88 }] }), REPO, 88, MEMBERS)).toEqual({ type: 'patch', number: 4 })
     expect(await resolveUpstreamNumber(sdk({ issue: [{ $id: 'a', $ownerId: 'mallory', $createdAt: 1, number: 2, upstreamNumber: 5 }] }), REPO, 5, MEMBERS)).toBeNull()
     expect(await resolveUpstreamNumber(sdk({}), REPO, 0, MEMBERS)).toBeNull()
+
+    const seen: DocumentQuery[] = []
+    expect(await resolveUpstreamNumber(sdk({}, seen), REPO, MAX_ITEM_NUMBER + 1, MEMBERS)).toBeNull()
+    expect(await resolveUpstreamNumber(sdk({}, seen), REPO, Number.MAX_SAFE_INTEGER, MEMBERS)).toBeNull()
+    expect(seen).toEqual([])
+  })
+
+  it('parseItemNumber enforces strict positive u32 integers without trailing garbage', () => {
+    expect(parseItemNumber('1')).toBe(1)
+    expect(parseItemNumber('4294967295')).toBe(4294967295)
+    expect(Number.isNaN(parseItemNumber('0'))).toBe(true)
+    expect(Number.isNaN(parseItemNumber('4294967296'))).toBe(true)
+    expect(Number.isNaN(parseItemNumber('99999999999999999999'))).toBe(true)
+    expect(Number.isNaN(parseItemNumber('12abc'))).toBe(true)
   })
 })

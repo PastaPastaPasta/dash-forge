@@ -15,6 +15,9 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import { DOC, num, repoSource, str, type RepoRef } from '../repo'
 import { RoleOracle, trustedUpstreamNumber, type Membership } from '../rules/v2'
 import { queryAllDocuments } from '../sdk'
+import { MAX_ITEM_NUMBER } from './item-number'
+
+export { MAX_ITEM_NUMBER }
 
 /** The upstream number to show beside `#number`, or null (none, or not from a trusted writer). */
 export function shownUpstreamNumber(
@@ -45,7 +48,7 @@ export async function resolveUpstreamNumber(
   upstream: number,
   members: readonly Membership[],
 ): Promise<{ readonly type: 'issue' | 'patch'; readonly number: number } | null> {
-  if (!Number.isInteger(upstream) || upstream <= 0) return null
+  if (!Number.isInteger(upstream) || upstream <= 0 || upstream > MAX_ITEM_NUMBER) return null
   const oracle = new RoleOracle([...members])
   const source = repoSource(repo)
   const found = await Promise.all(

@@ -199,4 +199,34 @@ describe('Disable one key, and the passkeys that hold it', () => {
     await sign()
     expect(auth.disableIdentityKey).toHaveBeenCalledWith({ mnemonic: WORDS }, 10)
   })
+
+  it('clears rows and ignores stale in-flight key loads when the active identity switches', async () => {
+    let resolveFirst!: (rows: KeyRow[]) => void
+    auth.identityKeys.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        }),
+    )
+    session.identity = ID
+    await render()
+    expect(host.querySelector('[data-testid="key-rows"]')).toBeNull()
+
+    // Switch identity before first request resolves
+    const otherRows = [row(0, 'master', { level: 0 }), row(22, 'forge', { thisBrowser: true, current: true })]
+    auth.identityKeys.mockImplementationOnce(async () => otherRows)
+    session.identity = 'OTHER_IDENTITY_ID'
+    await render()
+    await settle()
+    expect(host.querySelector('[data-key-id="22"]')).not.toBeNull()
+
+    // Now the stale first identity load resolves — must NOT overwrite OTHER_IDENTITY_ID's rows
+    await act(async () => {
+      resolveFirst(rows)
+      await Promise.resolve()
+    })
+    expect(host.querySelector('[data-key-id="22"]')).not.toBeNull()
+    expect(host.querySelector('[data-key-id="9"]')).toBeNull()
+    session.identity = ID
+  })
 })

@@ -9,6 +9,7 @@
 
 import { useEffect } from 'react'
 import { autoReload, isLoadFailure } from '@/lib/auto-reload'
+import { runtimeBasePath } from '@/lib/short-url'
 import { scheduleReconnect } from '@/lib/view/reconnect'
 import { errorMessage } from '@/lib/utils'
 import './globals.css'
@@ -33,7 +34,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
               Try again
             </button>
             <a
-              href="/"
+              href={`${runtimeBasePath()}/`}
               className="inline-flex h-9 items-center justify-center rounded-md border border-anvil-300 px-3.5 text-dense font-medium hover:bg-anvil-100 coarse:min-h-11 dark:border-anvil-700 dark:hover:bg-anvil-800"
             >
               Go home
