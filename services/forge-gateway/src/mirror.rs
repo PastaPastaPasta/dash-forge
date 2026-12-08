@@ -226,6 +226,10 @@ struct SlotState {
     failed_fp: Option<u64>,
     /// When the snapshot of a repository in backoff was last looked at.
     last_probe: Option<Instant>,
+    /// Whether this slot has already reported a `Gone` transition (kept true across transient
+    /// Platform errors so `mirrors_gone` / `on_gone` do not double-fire and `on_recovered` fires
+    /// once the repository comes back).
+    gone_notified: bool,
 }
 
 impl Slot {
@@ -296,6 +300,7 @@ pub struct Mirrors {
     pinned_refreshes: Semaphore,
     trash_seq: AtomicU64,
     gone_listeners: Mutex<Vec<GoneListener>>,
+    recovered_listeners: Mutex<Vec<GoneListener>>,
 }
 
 /// Told the repository whose mirror was removed because Platform proved it gone.
@@ -338,6 +343,7 @@ impl Mirrors {
             slots: Mutex::default(),
             trash_seq: AtomicU64::new(0),
             gone_listeners: Mutex::default(),
+            recovered_listeners: Mutex::default(),
         })
     }
 
@@ -345,6 +351,15 @@ impl Mirrors {
     /// (the server drops its cached resolutions and renders of it).
     pub fn on_gone(&self, f: impl Fn(&RepoInfo) + Send + Sync + 'static) {
         self.gone_listeners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Box::new(f));
+    }
+
+    /// Call `f` with each pinned repository whose mirror recovered after previously being proved
+    /// gone (the server drops cached negative resolutions for its name).
+    pub fn on_recovered(&self, f: impl Fn(&RepoInfo) + Send + Sync + 'static) {
+        self.recovered_listeners
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(Box::new(f));
@@ -453,6 +468,7 @@ impl Mirrors {
                     attempt_fp: None,
                     failed_fp: None,
                     last_probe: None,
+                    gone_notified: false,
                 }),
                 done: Notify::new(),
             })
@@ -538,6 +554,12 @@ impl Mirrors {
             if s.refreshing {
                 return;
             }
+            if s.last_err == Some(Unavailable::Gone)
+                && s.backoff_until.is_some_and(|t| Instant::now() < t)
+                && !wake
+            {
+                return;
+            }
             let probing = s.backoff_until.is_some_and(|t| Instant::now() < t);
             if probing && !wake && s.last_probe.is_some_and(|t| t.elapsed() < PROBE_EVERY) {
                 return;
@@ -567,20 +589,25 @@ impl Mirrors {
                 // Still marked refreshing: no eviction or other refresh of this slot meanwhile.
                 this.forget(&slot);
             }
-            {
+            let recovered = {
                 let mut s = slot.state();
                 s.refreshing = false;
                 match &outcome {
                     Ok(Refreshed::Done(_)) => {
+                        let was_gone = std::mem::replace(&mut s.gone_notified, false);
                         s.last_ok = Some(Instant::now());
                         s.last_err = None;
                         s.failures = 0;
                         s.backoff_until = None;
                         s.failed_fp = None;
+                        was_gone
                     }
                     // The snapshot that failed is still the one served: nothing was fetched,
                     // and the wait goes on.
-                    Ok(Refreshed::StillFailing) => s.last_probe = Some(Instant::now()),
+                    Ok(Refreshed::StillFailing) => {
+                        s.last_probe = Some(Instant::now());
+                        false
+                    }
                     Err(e) => {
                         if blames_repo(e) {
                             s.failures = s.failures.saturating_add(1);
@@ -593,7 +620,18 @@ impl Mirrors {
                             s.last_probe = Some(Instant::now());
                         }
                         s.last_err = Some(e.clone());
+                        false
                     }
+                }
+            };
+            if recovered {
+                for f in this
+                    .recovered_listeners
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .iter()
+                {
+                    f(&slot.repo);
                 }
             }
             slot.done.notify_waiters();
@@ -772,69 +810,93 @@ impl Mirrors {
         self.slots().values().cloned().collect()
     }
 
-    /// Remove `slot`: no longer served or polled, its files deleted once the clones it is
-    /// serving end, and the [`Self::on_gone`] listeners told. A slot that is no longer the
-    /// current one for its repository (evicted meanwhile) owns no directory: only the
-    /// listeners are told.
+    /// Remove `slot`: no longer served, its files deleted once the clones it is serving end, and
+    /// the [`Self::on_gone`] listeners told. Pinned (`--repos`) mirrors proved [`Removal::Gone`]
+    /// stay registered with exponential backoff (capped at [`PINNED_BACKOFF_MAX`]) so they recover
+    /// automatically without a restart once the repository exists again; [`Removal::Denied`] and
+    /// unpinned mirrors are dropped from the table. A slot that is no longer the current one for
+    /// its repository (evicted meanwhile) owns no directory: only the listeners are told.
     fn remove(&self, slot: &Arc<Slot>, why: Removal) {
-        let removed = {
+        let (removed, first_gone, keep_pinned) = {
             let mut slots = self.slots();
             let current = slots
                 .get(&slot.repo.repo_id)
                 .is_some_and(|c| Arc::ptr_eq(c, slot));
-            let pinned = {
+            let (pinned, was_gone) = {
                 let mut s = slot.state();
+                let was_gone = s.gone_notified;
                 s.manifest = None;
                 s.size = 0;
+                s.last_ok = None;
+                s.failed_fp = None;
                 s.last_err = Some(match why {
                     Removal::Gone => Unavailable::Gone,
                     Removal::Denied => {
                         Unavailable::Failed("removed by the gateway's operator".into())
                     }
                 });
-                s.pinned
+                if why == Removal::Gone {
+                    s.gone_notified = true;
+                }
+                if s.pinned && why == Removal::Gone {
+                    s.failures = s.failures.saturating_add(1);
+                    let wait = backoff(s.failures).min(PINNED_BACKOFF_MAX);
+                    s.backoff_until = Some(Instant::now() + wait);
+                    s.last_probe = Some(Instant::now());
+                }
+                (s.pinned, was_gone)
             };
+            let keep_pinned = pinned && why == Removal::Gone;
             if pinned {
                 match why {
-                    Removal::Gone => {
-                        tracing::error!(repo = %slot.repo.repo_id, name = %slot.repo.name, "a repository in GATEWAY_REPOS is gone from Platform; it is no longer mirrored (restart the gateway once it exists again)");
+                    Removal::Gone if !was_gone => {
+                        tracing::error!(repo = %slot.repo.repo_id, name = %slot.repo.name, "a repository in GATEWAY_REPOS is gone from Platform; its mirror was cleared and will retry automatically with backoff");
                     }
+                    Removal::Gone => {}
                     Removal::Denied => {
                         tracing::warn!(repo = %slot.repo.repo_id, name = %slot.repo.name, "a repository in GATEWAY_REPOS is in the deny list; it is no longer mirrored");
                     }
                 }
             }
-            if current {
+            if current && !keep_pinned {
                 slots.remove(&slot.repo.repo_id);
             }
             // Moved aside under the lock, as eviction does: a new mirror of the same id never
             // finds these files. A clone being served keeps reading them (git works inside the
             // directory it opened).
-            current.then(|| {
+            let moved = (current && !(keep_pinned && was_gone)).then(|| {
                 let n = self.trash_seq.fetch_add(1, Ordering::Relaxed);
                 let trash = self.root.join(format!(".trash-{}-{n}", slot.repo.repo_id));
                 std::fs::rename(&slot.dir, &trash).is_ok().then_some(trash)
-            })
+            });
+            (moved, !was_gone, keep_pinned)
         };
         if removed.is_some() {
             match why {
-                Removal::Gone => {
+                Removal::Gone if first_gone => {
                     Metrics::inc(&self.metrics.mirrors_gone);
-                    tracing::info!(repo = %slot.repo.repo_id, "Platform proved the repository gone; mirror removed");
+                    if keep_pinned {
+                        tracing::info!(repo = %slot.repo.repo_id, "Platform proved the pinned repository gone; mirror cleared and kept pinned for recovery");
+                    } else {
+                        tracing::info!(repo = %slot.repo.repo_id, "Platform proved the repository gone; mirror removed");
+                    }
                 }
+                Removal::Gone => {}
                 Removal::Denied => {
                     Metrics::inc(&self.metrics.mirrors_purged);
                     tracing::info!(repo = %slot.repo.repo_id, "the deny list names the repository; mirror deleted");
                 }
             }
         }
-        for f in self
-            .gone_listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-        {
-            f(&slot.repo);
+        if first_gone || why == Removal::Denied {
+            for f in self
+                .gone_listeners
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+            {
+                f(&slot.repo);
+            }
         }
         if let Some(trash) = removed.flatten() {
             let slot = Arc::clone(slot);

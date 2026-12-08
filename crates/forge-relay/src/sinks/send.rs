@@ -330,10 +330,11 @@ fn http_error(e: reqwest::Error) -> SendError {
 }
 
 /// The client every HTTP sink shares: rustls, no redirects (a redirect would carry a token to
-/// another host), a 15 s budget per request.
+/// another host), no environment proxies, a 15 s budget per request.
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
         .timeout(Duration::from_secs(15))
         .user_agent(concat!(
             "forge-relay/",
@@ -497,5 +498,33 @@ mod tests {
         assert!(subject.starts_with("[alice/x] bob commented"));
         assert!(text.contains("\n> line *one*\n"));
         assert!(text.ends_with("-- \nfooter\n"));
+    }
+
+    #[tokio::test]
+    async fn sink_http_client_does_not_follow_redirects() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        // Start a local server that answers 302 redirect to a different host.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(
+                        b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/never\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+
+        let client = http_client();
+        let resp = client
+            .get(format!("http://{addr}/hook"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 302);
     }
 }

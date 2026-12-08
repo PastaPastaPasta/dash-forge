@@ -199,8 +199,17 @@ impl AppState {
                 Arc::clone(&tips),
                 Arc::clone(&counts),
             );
+            let resolved_recovered = Arc::clone(&resolved);
             mirrors.on_gone(move |repo| {
                 forget_repo(&renders, &resolved, &tips, &counts, &repo.repo_id);
+            });
+            mirrors.on_recovered(move |repo| {
+                resolved_recovered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .retain(|(_, name), (_, info)| {
+                        info.is_some() || !name.eq_ignore_ascii_case(&repo.name)
+                    });
             });
         }
         let hidden = Hidden::embedded(&mirrors.upstream().network());

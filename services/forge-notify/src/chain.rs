@@ -80,18 +80,32 @@ pub struct TargetInfo {
     pub title: Option<String>,
 }
 
-/// The most addressed documents read per type and poll.
-const ADDRESSED_PAGE: u32 = 50;
+/// The most addressed documents read per type and page.
+pub(crate) const ADDRESSED_PAGE: u32 = 50;
+
+/// At most how many pages of same-millisecond addressed documents one poll drains via
+/// `start_after` before yielding, bounding memory and work against single-block bursts.
+pub(crate) const ADDRESSED_SAME_MS_PAGES: usize = 5;
 
 /// Merge two pages read past the same cursor, oldest first. A full page may have more after
 /// it, so nothing newer than its last item is kept: the next poll's cursor then stops there,
 /// and the rest is read next time instead of being skipped.
 pub fn merge_pages(a: Vec<Addressed>, b: Vec<Addressed>) -> Vec<Addressed> {
-    let full = |p: &[Addressed]| p.len() >= ADDRESSED_PAGE as usize;
-    let horizon = [&a, &b]
+    let a_more = a.len() >= ADDRESSED_PAGE as usize;
+    let b_more = b.len() >= ADDRESSED_PAGE as usize;
+    merge_bounded_pages((a, a_more), (b, b_more))
+}
+
+/// [`merge_pages`] with explicit truncation flags (so a multi-page same-millisecond drain whose
+/// final page was short is not mistaken for a truncated page).
+pub fn merge_bounded_pages(
+    (a, a_more): (Vec<Addressed>, bool),
+    (b, b_more): (Vec<Addressed>, bool),
+) -> Vec<Addressed> {
+    let horizon = [(&a, a_more), (&b, b_more)]
         .into_iter()
-        .filter(|p| full(p))
-        .filter_map(|p| p.iter().map(|x| x.created_at).max())
+        .filter(|(_, more)| *more)
+        .filter_map(|(p, _)| p.iter().map(|x| x.created_at).max())
         .min();
     let mut out: Vec<Addressed> = a
         .into_iter()
@@ -102,6 +116,17 @@ pub fn merge_pages(a: Vec<Addressed>, b: Vec<Addressed>) -> Vec<Addressed> {
     out
 }
 
+/// One poll's addressed documents plus whether draining same-millisecond pages hit the cap
+/// without advancing past `since`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressedPage {
+    /// Merged `event` and `authorEvent` items, oldest first.
+    pub items: Vec<Addressed>,
+    /// True when a document type filled all [`ADDRESSED_SAME_MS_PAGES`] pages at `since` (counted
+    /// from raw Drive rows, so malformed documents cannot wedge the cursor).
+    pub same_ms_capped: bool,
+}
+
 /// The reads the service needs.
 pub trait Chain: Send + Sync {
     /// The repos `identity` watches (public `watch` documents).
@@ -110,9 +135,20 @@ pub trait Chain: Send + Sync {
     fn member_repos(&self, identity: &str) -> Read<'_, Vec<String>>;
     /// A repository.
     fn repo(&self, repo_id: &str) -> Read<'_, Option<RepoInfo>>;
-    /// Assignments and review requests addressed to `identity` after `since` (ms), oldest
-    /// first, at most 50.
+    /// Assignments and review requests addressed to `identity` at or after `since` (ms), oldest
+    /// first.
     fn addressed(&self, identity: &str, since: u64) -> Read<'_, Vec<Addressed>>;
+    /// [`Self::addressed`] with whether the same-millisecond drain hit its page cap.
+    fn addressed_page(&self, identity: &str, since: u64) -> Read<'_, AddressedPage> {
+        let identity = identity.to_string();
+        Box::pin(async move {
+            let items = self.addressed(&identity, since).await?;
+            Ok(AddressedPage {
+                items,
+                same_ms_capped: false,
+            })
+        })
+    }
     /// An issue or PR by document id.
     fn target(&self, target_id: &str) -> Read<'_, Option<TargetInfo>>;
     /// The writes in a repo after `since` (ms), oldest first, up to a page of each kind of
@@ -199,34 +235,44 @@ impl PlatformChain {
             .collect())
     }
 
+    /// Read addressed documents of `doc_type` at or after `since` (inclusive, so sibling events
+    /// sharing the boundary millisecond/block are never skipped). If a full page stays at `since`,
+    /// follow `start_after` (up to [`ADDRESSED_SAME_MS_PAGES`]) so a same-timestamp burst drains
+    /// cleanly instead of wedging the cursor. Returns `(items, truncated, same_ms_capped)`.
     async fn addressed_of(
         &self,
         doc_type: &str,
         identity: &str,
         since: u64,
-    ) -> Result<Vec<Addressed>> {
+    ) -> Result<(Vec<Addressed>, bool, bool)> {
         let filters = [
             QueryFilter::eq("refId", id_value(identity)?),
             QueryFilter {
                 field: "$createdAt".into(),
-                op: QueryOp::Gt,
+                op: QueryOp::Gte,
                 value: FieldValue::uint64(since),
             },
         ];
-        let docs = self
-            .client
-            .query_documents(
-                &self.contracts.community,
-                doc_type,
-                &filters,
-                &[QueryOrder::asc("$createdAt")],
-                ADDRESSED_PAGE,
-                None,
-            )
-            .await?;
-        Ok(docs
-            .iter()
-            .filter_map(|d| {
+        let mut out = Vec::new();
+        let mut after: Option<String> = None;
+        let mut more = false;
+        let mut same_ms_capped = false;
+        for page in 0..ADDRESSED_SAME_MS_PAGES {
+            let docs = self
+                .client
+                .query_documents(
+                    &self.contracts.community,
+                    doc_type,
+                    &filters,
+                    &[QueryOrder::asc("$createdAt")],
+                    ADDRESSED_PAGE,
+                    after.as_deref(),
+                )
+                .await?;
+            let full = docs.len() >= ADDRESSED_PAGE as usize;
+            let last_id = docs.last().map(|d| d.id.clone());
+            let last_at = docs.last().and_then(|d| d.created_at);
+            out.extend(docs.iter().filter_map(|d| {
                 Some(Addressed {
                     doc_id: d.id.clone(),
                     kind: d.field_u64("kind")?,
@@ -236,8 +282,19 @@ impl PlatformChain {
                     created_at: d.created_at?,
                     via_author: doc_type == "authorEvent",
                 })
-            })
-            .collect())
+            }));
+            more = full;
+            let stuck_at_since = full && last_at.is_none_or(|t| t <= since);
+            if !stuck_at_since || last_id.is_none() {
+                break;
+            }
+            if page + 1 == ADDRESSED_SAME_MS_PAGES {
+                same_ms_capped = true;
+                break;
+            }
+            after = last_id;
+        }
+        Ok((out, more, same_ms_capped))
     }
 }
 
@@ -311,16 +368,25 @@ impl Chain for PlatformChain {
 
     fn addressed(&self, identity: &str, since: u64) -> Read<'_, Vec<Addressed>> {
         let identity = identity.to_string();
+        Box::pin(async move { Ok(self.addressed_page(&identity, since).await?.items) })
+    }
+
+    fn addressed_page(&self, identity: &str, since: u64) -> Read<'_, AddressedPage> {
+        let identity = identity.to_string();
         Box::pin(async move {
-            let events = self.addressed_of("event", &identity, since).await?;
-            let author_events = match self.addressed_of("authorEvent", &identity, since).await {
-                Ok(more) => more,
-                Err(e) => {
-                    tracing::debug!(error = %e, "authorEvent by addressee: not read");
-                    Vec::new()
-                }
-            };
-            Ok(merge_pages(events, author_events))
+            let (ev, ev_more, ev_capped) = self.addressed_of("event", &identity, since).await?;
+            let (ae, ae_more, ae_capped) =
+                match self.addressed_of("authorEvent", &identity, since).await {
+                    Ok(more) => more,
+                    Err(e) => {
+                        tracing::debug!(error = %e, "authorEvent by addressee: not read");
+                        (Vec::new(), false, false)
+                    }
+                };
+            Ok(AddressedPage {
+                items: merge_bounded_pages((ev, ev_more), (ae, ae_more)),
+                same_ms_capped: ev_capped || ae_capped,
+            })
         })
     }
 
@@ -444,5 +510,12 @@ mod tests {
         let got = merge_pages(full, vec![at(90), at(20)]);
         assert_eq!(got.len(), ADDRESSED_PAGE as usize + 1);
         assert_eq!(got.last().unwrap().created_at, 50);
+
+        // A drained multi-page burst whose final page was short (`more == false`) does not hold
+        // back newer items from the other document type.
+        let drained: Vec<Addressed> = (0..=ADDRESSED_PAGE).map(|_| at(50)).collect();
+        let got = merge_bounded_pages((drained, false), (vec![at(90)], false));
+        assert_eq!(got.len(), ADDRESSED_PAGE as usize + 2);
+        assert_eq!(got.last().unwrap().created_at, 90);
     }
 }

@@ -2004,6 +2004,104 @@ async fn pinned_mirrors_refresh_on_permits_that_unpinned_ones_cannot_take() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pinned_repo_proved_gone_clears_mirror_and_recovers_without_restart() {
+    let gw = start(|_| {}).await;
+    let src = source(&gw.tmp);
+    let pinned = gw.stub.add("alice", "pinned", true, &src);
+    let slot = gw.mirrors.pin(&pinned);
+    assert_eq!(gw.refresh(&pinned).await, None);
+    assert!(slot.ready());
+    let dir = slot.dir.clone();
+    assert!(dir.exists());
+
+    // Platform says the pinned repo is gone: mirror files and manifest are cleared, HTTP answers
+    // 404, and the slot stays registered (pinned + warm) with backoff instead of vanishing forever.
+    gw.stub.remove("alice", "pinned");
+    assert_eq!(gw.refresh(&pinned).await, Some(Unavailable::Gone));
+    assert!(!slot.ready());
+    assert!(slot.gone());
+    assert!(
+        gw.mirrors.known(&pinned.repo_id),
+        "pinned slot must remain tracked after Removal::Gone"
+    );
+    assert!(
+        gw.mirrors
+            .warm()
+            .iter()
+            .any(|s| s.repo.repo_id == pinned.repo_id),
+        "pinned slot must remain in warm() for automatic retry"
+    );
+    eventually("the cleared mirror's files are deleted", || !dir.exists()).await;
+    let (s, _, _) = gw.get("/alice/pinned.git/forge-manifest.json").await;
+    assert_eq!(s, 404);
+
+    // A non-wake trigger during backoff does not hammer Platform.
+    let snaps_before = gw.stub.world().snapshots;
+    gw.mirrors.trigger(&slot);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(gw.stub.world().snapshots, snaps_before);
+
+    // A transient Platform error followed by another Gone probe must NOT double-count
+    // `mirrors_gone` or double-fire `gone_listeners`, and recovery afterward must still clear the
+    // cached negative resolution.
+    let gone_events = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let gone_events_cb = Arc::clone(&gone_events);
+    gw.mirrors.on_gone(move |_| {
+        gone_events_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    let gone_metric_before = gw
+        .state
+        .metrics
+        .mirrors_gone
+        .load(std::sync::atomic::Ordering::Relaxed);
+    gw.stub.world().down = true;
+    gw.mirrors.trigger_wake(&slot);
+    eventually("transient Platform error recorded", || {
+        slot.refresh_failing()
+    })
+    .await;
+    gw.stub.world().down = false;
+    gw.mirrors.trigger_wake(&slot);
+    eventually("second Gone probe completes", || slot.gone()).await;
+    assert_eq!(
+        gw.state
+            .metrics
+            .mirrors_gone
+            .load(std::sync::atomic::Ordering::Relaxed),
+        gone_metric_before,
+        "transient Platform error between Gone probes must not double-count mirrors_gone"
+    );
+    assert_eq!(
+        gone_events.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "transient Platform error between Gone probes must not re-fire gone_listeners"
+    );
+
+    // Put another transient Platform error right before recovery to prove `on_recovered` still
+    // fires and evicts the cached 404 resolution.
+    gw.stub.world().down = true;
+    gw.mirrors.trigger_wake(&slot);
+    eventually("transient Platform error before recovery", || {
+        slot.refresh_failing()
+    })
+    .await;
+    gw.stub.world().down = false;
+
+    // Once the repository exists again, a wake (or post-backoff poll) recovers it automatically.
+    gw.stub
+        .add_id(&pinned.repo_id, "alice", "pinned", true, &src);
+    gw.mirrors.trigger_wake(&slot);
+    eventually("the pinned mirror recovers automatically", || slot.ready()).await;
+    assert!(!slot.gone());
+    let (s, _, _) = gw.get("/alice/pinned.git/forge-manifest.json").await;
+    assert_eq!(s, 200);
+
+    // Operator deny (`Removal::Denied`) still removes a pinned mirror permanently.
+    assert!(gw.mirrors.purge(&pinned.repo_id));
+    assert!(!gw.mirrors.known(&pinned.repo_id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn unpinned_repositories_have_a_lower_size_cap_than_pinned_ones() {
     let gw = start(|c| {
         c.repo_max_bytes = 8 << 20;
