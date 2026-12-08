@@ -82,13 +82,18 @@ function dropWarm(repoId: string): void {
   for (const k of warm.keys()) if (k.includes(`:${repoId}:`)) warm.delete(k)
 }
 
-// This tab moved a ref or stored a pack (a merge, a commit, a branch delete): the decrypted homes
-// name the old tips. The session stays open (its keys did not change) but reads its refs again.
+// This tab moved a ref or stored a pack (a merge, a commit, a branch delete): the session stays
+// open (its keys did not change) but reads its refs again. The warm homes still seed the next
+// paint (the page stays mounted) while every reader re-reads them.
 onRepoContentWritten((repo) => {
   writes.set(repo.repoId, (writes.get(repo.repoId) ?? 0) + 1)
-  dropWarm(repo.repoId)
   forgetPrivateRefs(repo)
 })
+
+/** Keep `home` warm unless this tab wrote to its repo since its read started (`written`). */
+function keepWarm(key: string, repoId: string, written: number, home: RepoHome): void {
+  if ((writes.get(repoId) ?? 0) === written) warm.set(key, home)
+}
 
 const refreshListeners = new Set<(repoId: string) => void>()
 
@@ -210,7 +215,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
    * A public repo's home for this viewer: with their members-key session when they hold one (a
    * current member, or a member removed since who holds earlier key shares: `former`).
    */
-  const membersHome = async (generation: number): Promise<RepoHome> => {
+  const membersHome = async (generation: number, written: number): Promise<RepoHome> => {
     // Without a members-key session of their own, a reader opens the earlier history with the
     // published keys (`outsider`).
     const { base, outsider } = publishedHome as NonNullable<typeof publishedHome>
@@ -239,7 +244,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     // Members-only branches and tags join the public ones (phase 3); a failed read leaves the public refs.
     const session = withMembersSession(base, lane.session, lane.access)
     const out = await withMembersRefs(sdk!, session).catch(() => session)
-    warm.set(key, out)
+    keepWarm(key, repoId, written, out)
     return out
   }
   /** `h` with this viewer's letter reader, when their browser holds an encryption key. */
@@ -253,9 +258,10 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     async () => {
       const base = home as RepoHome
       const generation = privateSessionGeneration()
+      const written = writes.get(repoId) ?? 0
       if (!isPrivate) {
-        const out = await withLetters(await membersHome(generation), generation)
-        if (out.lane?.access === 'member' || out.lane?.access === 'former') warm.set(key, out)
+        const out = await withLetters(await membersHome(generation, written), generation)
+        if (out.lane?.access === 'member' || out.lane?.access === 'former') keepWarm(key, repoId, written, out)
         return out
       }
       if (identity === null) return { ...base, private: { access: 'signed-out' } }
@@ -269,13 +275,12 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
       // an interactive unlock in this tab first.
       if (controller.unlockScope() === 'signing') return { ...base, private: { access: 'locked' } }
       const session = await loadPrivateSessionCached(sdk!, base.repo, network, identity, sessionUnwrapper(ops))
-      const written = writes.get(repoId) ?? 0
       const decrypted = await withLetters(await readOwnMoves(base.repo, () => loadPrivateHome(sdk!, base, session)), generation)
       // A lock while this ran ended the session: nothing decrypted may be kept or shown.
       if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read this private repo')
       // From here on, this repo's links carry tokens instead of decrypted names.
       sealRepoUrls(addr)
-      if ((writes.get(repoId) ?? 0) === written) warm.set(key, decrypted)
+      keepWarm(key, repoId, written, decrypted)
       return decrypted
     },
     // An unlock in this tab (inline, or from the sign-in sheet) re-resolves the repo.
