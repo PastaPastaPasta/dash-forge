@@ -42,7 +42,13 @@ function CopyProgressList({ rows }: { rows: readonly CopyRow[] }): JSX.Element |
 export function PinButton({ repo, member }: { repo: RepoRef; member: boolean }): JSX.Element | null {
   const { identity } = useAuth()
   if (repo.visibility === 'public') return <PublicPin repo={repo} signedIn={identity !== null} />
-  return identity !== null && member ? <PrivatePinButton repo={repo} /> : null
+  return identity !== null && member ? <PrivatePin repo={repo} /> : null
+}
+
+/** A member's Pin on a private repo, unless Platform keeps every pack (held in place, unseen, while that is read). */
+function PrivatePin({ repo }: { repo: RepoRef }): JSX.Element | null {
+  const pinnable = usePinnable(repo)
+  return pinnable === false ? null : <PrivatePinButton repo={repo} hidden={pinnable === null} />
 }
 
 /** Pin on a public repo, unless Platform already keeps every pack (held in place, unseen, while that is read). */
@@ -52,10 +58,12 @@ function PublicPin({ repo, signedIn }: { repo: RepoRef; signedIn: boolean }): JS
   return <PublicPinButton repo={repo} pinnable={pinnable} />
 }
 
+const PIN_ABOUT = 'Pinning keeps a copy of this repo’s files on your own storage (a bucket or an IPFS node), so it stays available. Each copy is recorded on Dash Platform so readers can find it.'
+
 /** Anyone can pin a public repo: signed out, the button opens the sign-in sheet, as Fork does. */
 function SignedOutPinButton({ hidden }: { hidden: boolean }): JSX.Element {
   const guard = useWriteGuard()
-  return <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => guard.check(0, 'core', 'pin this repo')} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? 'Pin this repository'} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
+  return <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => guard.check(0, 'core', 'pin this repo', PIN_ABOUT)} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? 'Pin this repository'} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
 }
 
 function PublicPinButton({ repo, pinnable }: { repo: RepoRef; pinnable: boolean | null }): JSX.Element | null {
@@ -148,10 +156,10 @@ function privateSkipped(p: NonNullable<ReturnType<typeof useRepoPin>['plan']['da
   return (p.unreadableSkipped ?? 0) + (p.invalidCidsSkipped ?? 0) + (p.conflictingCidsSkipped ?? 0) + (p.notOnIpfs ?? 0) + (p.unverifiableSkipped ?? 0) + (p.membersOnlySkipped ?? 0)
 }
 
-function PrivatePinButton({ repo }: { repo: RepoRef }): JSX.Element {
+function PrivatePinButton({ repo, hidden }: { repo: RepoRef; hidden: boolean }): JSX.Element {
   const [open, setOpen] = useState(false)
   return <>
-    <Button size="sm" onClick={() => setOpen(true)}><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
+    <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => setOpen(true)} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
     {open ? <PrivatePinDialog repo={repo} onClose={() => setOpen(false)} /> : null}
   </>
 }
@@ -163,17 +171,22 @@ function PrivatePinDialog({ repo, onClose }: { repo: RepoRef; onClose: () => voi
   useEffect(() => setSetup(kuboUpCommand(location.origin, location.pathname)), [])
   const p = pin.plan.data
   const canPin = !!p && !!pin.profile && !pin.storage.needsUnlock && consent
-  return <Dialog open onClose={() => { pin.cancel(); onClose() }} title="Keep a copy of this repo's files on your IPFS node" footer={<>
-    {pin.running ? <Button onClick={pin.cancel}>Cancel pinning</Button> : <Button variant="primary" disabled={!canPin || p?.targets.length === 0} onClick={() => void pin.start(consent)}>Pin</Button>}
-    <Button variant="ghost" onClick={() => { pin.cancel(); onClose() }}>Close</Button>
+  const close = (): void => { pin.cancel(); onClose() }
+  const nothing = p?.targets.length === 0 && !pin.running
+  return <Dialog open onClose={close} title="Keep a copy of this repo's files on your IPFS node" footer={nothing ? <Button variant="primary" onClick={close}>Done</Button> : <>
+    {pin.running ? <Button onClick={pin.cancel}>Cancel pinning</Button> : <Button variant="primary" disabled={!canPin} onClick={() => void pin.start(consent)}>Pin</Button>}
+    <Button variant="ghost" onClick={close}>Close</Button>
   </>}>
     <div className="space-y-3 text-dense">
+      {nothing && p ? <p data-testid="pin-state">{privateSkipped(p) === 0 ? 'This repository has no files to pin yet.' : p.notOnIpfs === privateSkipped(p) ? 'None of this repository’s files are on IPFS, so there is nothing to pin to your node.' : 'There is nothing your node can pin: see Details for why each file was skipped.'}</p>
+        : <>
       {p ? <p>{plural(p.targets.length, 'file')} · {formatBytes(pinPlanBytes(p))} · cost 0 DASH (uses your disk){privateSkipped(p) > 0 ? ` · ${privateSkipped(p)} skipped (see Details)` : ''}</p> : <p>{pin.plan.error ?? 'Reading the repository’s files…'}</p>}
       <label className="flex items-start gap-2"><input type="checkbox" checked={consent} disabled={pin.running} onChange={(e) => setConsent(e.target.checked)} />My IP address will be listed on IPFS as holding this private repo&apos;s encrypted files.</label>
       {pin.storage.needsUnlock ? <UnlockMore title="Unlock this tab to use your IPFS node" /> : pin.storage.error ? <p role="alert">{pin.storage.error}</p> : pin.storage.loading ? <p>Opening your storage profiles…</p> : pin.profiles.length === 0 ? <>
         {setup ? <CopyBlock text={setup} label="Copy the node setup command" /> : <p>Open Forge from its own address to connect a node.</p>}
         <Link className="underline" href="/settings/storage/">Connect a node in Settings → Storage</Link>
       </> : <label className="block">IPFS node<select aria-label="IPFS node" className="ml-2 rounded border bg-transparent p-1" value={pin.profile?.name ?? ''} disabled={pin.running} onChange={(e) => pin.setChosen(e.target.value)}>{pin.profiles.map((profile) => <option key={profile.name} value={profile.name}>{profile.name}</option>)}</select></label>}
+      </>}
       {pin.error ? <p role="alert" className="text-danger-700 dark:text-danger-400">{pin.error}</p> : null}
       <PinProgressList rows={pin.rows} summary={pin.summary} />
       <details className="rounded-md border border-anvil-200 px-3 py-2 dark:border-anvil-800">

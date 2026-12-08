@@ -28,9 +28,15 @@ describe('PinBackNote', () => {
     expect(back?.getAttribute('href')).toBe('/owner/repo?repo=r#pin')
   })
 
-  it('stays hidden before such a profile exists, and for other arrivals', async () => {
+  it('says why you are here before such a profile exists', async () => {
+    await render(`/settings/storage/?next=${encodeURIComponent('/repo/?owner=o&name=tools#pin')}`, [])
+    expect(host.querySelector('[data-testid="pin-why"]')?.textContent).toBe("Set up storage others can read to pin tools. Once it is saved, a button here takes you back.")
+    expect(host.querySelector('a')).toBeNull()
     await render(`/settings/storage/?next=${encodeURIComponent('/owner/repo?repo=r#pin')}`, [])
-    expect(host.textContent).toBe('')
+    expect(host.textContent).toBe("Set up storage others can read to pin this repo. Once it is saved, a button here takes you back.")
+  })
+
+  it('stays hidden for other arrivals', async () => {
     await render(`/settings/storage/?next=${encodeURIComponent('/org/?id=Org1')}#sync`, [PUBLIC])
     expect(host.textContent).toBe('')
   })

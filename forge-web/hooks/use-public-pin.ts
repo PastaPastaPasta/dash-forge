@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useAuth } from '@/contexts/auth-context'
-import { repoContractIds, type RepoRef } from '@/lib/repo/contract'
+import { contentKey, repoContractIds, type RepoRef } from '@/lib/repo/contract'
 import { DOC_PACK_MIRROR, deleteMirror, forgetMirrorsBy } from '@/lib/repo/pack-mirrors'
 import { writeContractKind } from '@/lib/layout'
 import { newIntent, type CostPreview } from '@/lib/sdk'
@@ -17,14 +17,17 @@ import { useStorageConfig } from './use-storage-config'
 import { useWriteGuard } from './use-write-guard'
 
 /**
- * Whether Pin has anything to keep for a public repo, signed in or not (null while reading): false
- * when every pack is kept on Platform, which stores it permanently.
+ * Whether Pin has anything to keep (null while reading): false when every pack is kept on
+ * Platform, which stores it permanently. A private repo is checked only through a member's open
+ * session; without one it reads nothing and offers Pin, whose dialog says what it finds.
  */
 export function usePinnable(repo: RepoRef): boolean | null {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
-  const state = useAsync(async () => needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network }))), [ready, network, repo.repoId], {
-    enabled: ready && sdk !== null && repo.visibility === 'public',
+  const readable = repo.visibility === 'public' || (repo.session !== undefined && !repo.session.closed)
+  const state = useAsync(async () => needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network }))), [ready, network, repo.visibility === 'public' ? repo.repoId : contentKey(repo)], {
+    enabled: ready && sdk !== null && readable,
   })
+  if (!readable) return true
   // A failed read offers Pin: its dialog reads the repo again and says what it finds.
   return state.error !== null ? true : (state.data ?? null)
 }

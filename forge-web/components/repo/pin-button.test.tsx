@@ -7,12 +7,12 @@ import type { RepoRef } from '@/lib/repo/contract'
 const pack = (n: number, size = 1048576) => ({ packHash: String(n).repeat(64).slice(0, 64), sizeBytes: size, source: {} })
 const state = vi.hoisted(() => ({
   identity: 'me' as string | null, start: vi.fn(), cancel: vi.fn(), requiresConsent: false, profile: true, unavailable: 0, invalid: 0,
-  pub: {} as Record<string, unknown>, check: vi.fn(), pinnable: true as boolean | null,
+  pub: {} as Record<string, unknown>, check: vi.fn(), pinnable: true as boolean | null, targets: [{ size: 1048576 }] as unknown[], notOnIpfs: 0,
 }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: state.identity }) }))
 vi.mock('@/hooks/use-repo-pin', () => ({ useRepoPin: () => ({
   storage: { needsUnlock: false, loading: false, error: null },
-  plan: { data: { targets: [{ size: 1048576 }], needsConsent: state.requiresConsent, notOnIpfs: 0, membersOnlySkipped: 0, unreadableSkipped: state.unavailable, invalidCidsSkipped: state.invalid }, error: null },
+  plan: { data: { targets: state.targets, needsConsent: state.requiresConsent, notOnIpfs: state.notOnIpfs, membersOnlySkipped: 0, unreadableSkipped: state.unavailable, invalidCidsSkipped: state.invalid }, error: null },
   profiles: state.profile ? [{ name: 'kubo' }] : [], profile: state.profile ? { name: 'kubo' } : null, rows: [], summary: null, error: null, running: false,
   start: state.start, cancel: state.cancel, setChosen: vi.fn(),
 }) }))
@@ -36,7 +36,7 @@ function publicPin(over: Record<string, unknown> = {}, status: unknown = { packs
 }
 let host: HTMLDivElement; let root: Root
 beforeEach(() => {
-  state.pinnable = true; state.identity = 'me'; state.requiresConsent = false; state.profile = true; state.unavailable = 0; state.invalid = 0; state.start.mockReset(); state.cancel.mockReset()
+  state.pinnable = true; state.targets = [{ size: 1048576 }]; state.notOnIpfs = 0; state.identity = 'me'; state.requiresConsent = false; state.profile = true; state.unavailable = 0; state.invalid = 0; state.start.mockReset(); state.cancel.mockReset()
   publicPin()
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
@@ -50,7 +50,7 @@ describe('Pin on a public repo', () => {
   it('is shown signed out too, and asks to sign in like Fork', async () => {
     state.identity = null; state.check.mockReset(); await render(); await open()
     expect(header().textContent?.trim()).toBe('Pin')
-    expect(state.check).toHaveBeenCalledWith(0, 'core', 'pin this repo')
+    expect(state.check).toHaveBeenCalledWith(0, 'core', 'pin this repo', expect.stringContaining('keeps a copy of this repo’s files on your own storage'))
     expect(host.querySelector('[role="dialog"]')).toBeNull()
   })
 
@@ -191,6 +191,23 @@ describe('Pin on a private repo (IPFS only, members)', () => {
   it('is shown only to members', async () => {
     await render(priv); expect(buttons('Pin')).toHaveLength(0)
     await render(priv, true); expect(buttons('Pin')).toHaveLength(1)
+  })
+
+  it('is not offered when Platform keeps every file, and holds its place while that is read', async () => {
+    state.pinnable = false; await render(priv, true); expect(host.querySelector('button')).toBeNull()
+    state.pinnable = null; await render(priv, true)
+    expect(header().className).toContain('invisible')
+    expect(header().getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('says plainly when nothing can be pinned, with no consent box or disabled Pin', async () => {
+    state.targets = []; state.notOnIpfs = 14; await render(priv, true); await openPrivate()
+    expect(host.querySelector('[data-testid="pin-state"]')?.textContent).toBe('None of this repository’s files are on IPFS, so there is nothing to pin to your node.')
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull()
+    expect(host.textContent).not.toContain('dg ipfs up')
+    expect(buttons('Pin')).toHaveLength(1)
+    expect(buttons('Done')).toHaveLength(1)
+    await act(async () => buttons('Done')[0]!.click()); expect(state.cancel).toHaveBeenCalledOnce()
   })
 
   it('requires explicit consent before pinning', async () => {

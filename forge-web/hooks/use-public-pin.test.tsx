@@ -116,7 +116,9 @@ describe('a public pin', () => {
 
 describe('usePinnable', () => {
   let seen: boolean | null | undefined
-  function Pinnable() { seen = usePinnable(repo); return null }
+  let subject = repo
+  function Pinnable() { seen = usePinnable(subject); return null }
+  beforeEach(() => { subject = repo })
   it('offers Pin when the read failed: the dialog reads again and says what it finds', async () => {
     state.status = null; state.asyncError = 'DAPI timeout'
     await act(async () => root.render(<Pinnable />))
@@ -126,5 +128,14 @@ describe('usePinnable', () => {
     state.status = null
     await act(async () => root.render(<Pinnable />))
     expect(seen).toBeNull()
+  })
+  it('checks a private repo through an open member session, and offers Pin without one', async () => {
+    state.status = null
+    subject = { ...repo, visibility: 'private', session: { id: 's', closed: false } } as unknown as RepoRef
+    await act(async () => root.render(<Pinnable />))
+    expect(seen).toBeNull()
+    subject = { ...repo, visibility: 'private', session: { id: 's', closed: true } } as unknown as RepoRef
+    await act(async () => root.render(<Pinnable />))
+    expect(seen).toBe(true)
   })
 })

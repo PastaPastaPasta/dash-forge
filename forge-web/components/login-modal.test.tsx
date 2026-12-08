@@ -517,6 +517,14 @@ describe('QA wave 2 (bonsia): sign-in intent and polish', () => {
     expect(tile?.textContent).toMatch(/yZWGfAbCdE/)
   })
 
+  it('says what an action is before its cost when the click names it', async () => {
+    auth.vaults = []
+    act(() => useUiStore.getState().openLogin(undefined, { action: 'pin this repo', about: 'Pinning keeps a copy.' }))
+    await flush()
+    expect(q('[data-testid="signin-intent-about"]')!.textContent).toBe('Pinning keeps a copy.')
+    expect(q('[data-testid="signin-intent"]')!.textContent).toMatch(/you see what it costs and confirm/)
+  })
+
   it('QW2-016: signing in to read a private repo says so and ticks the encryption-key box', async () => {
     auth.vaults = []
     act(() => useUiStore.getState().openLogin(undefined, { action: 'read this private repo', privateRepo: true }))

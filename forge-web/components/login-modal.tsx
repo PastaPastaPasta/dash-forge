@@ -136,6 +136,7 @@ export function LoginModal(): JSX.Element {
     <Dialog open={open} onClose={close} title={title} description={description} className="max-w-lg">
       {intent && view !== 'welcome' ? (
         <p data-testid="signin-intent" className="mb-3 rounded-md bg-anvil-100 px-3 py-2 text-dense text-anvil-700 dark:bg-anvil-800 dark:text-anvil-200">
+          {intent.about ? <span className="mb-1 block" data-testid="signin-intent-about">{intent.about}</span> : null}
           {intent.privateRepo
             ? 'Private repos are encrypted for their members. Import your identity with "Read and write members-only and private content" ticked: this browser then keeps your encryption key and opens the private repos you are a member of. Reading costs nothing.'
             : intent.credits !== undefined
