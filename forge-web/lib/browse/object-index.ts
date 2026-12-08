@@ -58,6 +58,8 @@ export interface ObjectIndex {
   atOffset(packRef: number, offset: number): LocatorEntry | null | undefined
   /** Read every ranged part whole: for a walk that will look up most objects. */
   preload(): Promise<void>
+  /** Whether `oidHex` lives only in a members-only pack overlay (absent from public packs). */
+  isMembersOnly?(oidHex: string): boolean
 }
 
 /** Where a {@link RangedLocator} reads its fragment from. */

@@ -18,6 +18,7 @@ import { Check, Copy, Download, ExternalLink, FileText, Link2, MoreHorizontal, P
 import { MODE_TREE, type BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
 import { rootTreeOf, type PeeledTip } from '@/lib/view/tip'
+import { isSealedSelectedRef, sealMembersOids } from '@/lib/view/private-nav'
 import type { RepoRef } from '@/lib/repo'
 import {
   blobDisplay,
@@ -168,27 +169,32 @@ export function BlobContent({
       <BrowseBoundary repo={home.repo} addr={addr} hold={hold}>
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="any" label="Reconstructing blob">
-            {(tip) => (
-              <>
-                {/* `t`: another file at this ref (QW2-043). */}
-                <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
-                <BlobBody
-                  key={`${tip.oid}:${path}`}
-                  reader={reader}
-                  retry={retry}
-                  tip={tip}
-                  path={path}
-                  addr={addr}
-                  refParam={refParam}
-                  home={home}
-                  repo={home.repo}
-                  editAccess={editAccess}
-                  reload={reload}
-                  onBlameable={setCanBlame}
-                  onHoldChange={setHold}
-                />
-              </>
-            )}
+            {(tip) => {
+              const sealedRef = isSealedSelectedRef(addr, selected)
+              if (sealedRef && reader.isMembersOnlyObject(tip.oid)) sealMembersOids(addr, [tip.oid])
+              return (
+                <>
+                  {/* `t`: another file at this ref (QW2-043). */}
+                  <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
+                  <BlobBody
+                    key={`${tip.oid}:${path}`}
+                    reader={reader}
+                    retry={retry}
+                    tip={tip}
+                    path={path}
+                    addr={addr}
+                    refParam={refParam}
+                    home={home}
+                    repo={home.repo}
+                    sealedRef={sealedRef}
+                    editAccess={editAccess}
+                    reload={reload}
+                    onBlameable={setCanBlame}
+                    onHoldChange={setHold}
+                  />
+                </>
+              )
+            }}
           </ResolvedTip>
         )}
       </BrowseBoundary>
@@ -205,6 +211,7 @@ function BlobBody({
   refParam,
   home,
   repo,
+  sealedRef,
   editAccess,
   reload,
   onBlameable,
@@ -218,6 +225,7 @@ function BlobBody({
   refParam: string
   home: RepoHome
   repo: RepoRef
+  sealedRef: boolean
   editAccess: FileEditAccess
   reload?: () => void
   /** Told whether the file can be blamed, once it is read. */
@@ -225,6 +233,7 @@ function BlobBody({
   /** Whether the Delete file dialog is open: the page must not remount it mid-commit. */
   onHoldChange?: (hold: boolean) => void
 }): JSX.Element {
+  const sealedView = repo.visibility === 'private' || sealedRef
   const { data, loading, error, cause } = useAsync(() => loadBlob(reader, tip, path), [tip.oid, path])
   const [deleting, setDeleting] = useState(false)
   const holding = deleting && editAccess.allowed
@@ -242,7 +251,7 @@ function BlobBody({
   }, [treeHref, router])
   // Only a commit pins (`?ref=` takes commits): a tag of a tree or a blob keeps its name.
   const tipOid = tip.type === 'commit' ? tip.oid : null
-  usePermalinkKey(tipOid === null ? null : pinnedHref(addr, 'blob', tipOid, path, repo.visibility === 'private'))
+  usePermalinkKey(tipOid === null ? null : pinnedHref(addr, 'blob', tipOid, path, sealedView))
   const name = path.split('/').pop() ?? path
   const [renderLarge, setRenderLarge] = useState(false)
   // An image that is also text (SVG), or a Markdown file, can be read as code too, as on GitHub.
@@ -286,7 +295,7 @@ function BlobBody({
   if (!data || !display) return <LoadingBlock />
 
   // The link at this commit (null in the instant a private repo's vault locks, or with no commit).
-  const pinned = tipOid === null ? null : permalinkPath(addr, 'blob', tipOid, path, repo.visibility === 'private')
+  const pinned = tipOid === null ? null : permalinkPath(addr, 'blob', tipOid, path, sealedView)
   const permalink = pinned === null ? null : `${typeof window === 'undefined' ? '' : window.location.origin}${pinned}`
   const canEdit = editAccess.allowed && validateEditPath(path) === null && checkEditableBlob(data.mode, data.bytes).ok
   const editHref = canEdit ? repoHref('/repo/edit', addr, { path, ...(refParam ? { ref: refParam } : {}) }) : null
@@ -360,6 +369,7 @@ function BlobBody({
           rawHref={rawHref}
           permalink={permalink}
           markdownRepo={markdownRepo}
+          remoteImages={sealedView ? 'ask' : 'auto'}
           onRenderLarge={() => setRenderLarge(true)}
         />
       </div>
@@ -493,6 +503,7 @@ function BlobView({
   rawHref,
   permalink,
   markdownRepo,
+  remoteImages,
   onRenderLarge,
 }: {
   display: BlobDisplay | { readonly kind: 'markdown'; readonly text: string }
@@ -502,13 +513,14 @@ function BlobView({
   rawHref: string | null
   permalink: string | null
   markdownRepo: MarkdownRepoContext
+  remoteImages: 'auto' | 'ask'
   onRenderLarge: () => void
 }): JSX.Element {
   switch (display.kind) {
     case 'markdown':
       return (
         <article className="px-5 py-4 sm:px-8 sm:py-6" data-testid="blob-markdown">
-          <MarkdownView source={display.text} images="auto" repo={markdownRepo} />
+          <MarkdownView source={display.text} images={remoteImages} repo={markdownRepo} />
         </article>
       )
     case 'image':

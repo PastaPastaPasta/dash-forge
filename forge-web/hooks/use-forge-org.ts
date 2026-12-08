@@ -17,6 +17,7 @@ import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { orgNetworkName } from '@/lib/org/gate'
 import { advance, keyChangeViews, readForgeOrg, type ForgeOrgRead, type GrowContext, type KeyChangeView } from '@/lib/org/grow-service'
 import { orgPortFor } from '@/lib/org/service'
+import { lockGeneration } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
 import { errorMessage } from '@/lib/utils'
 
@@ -116,8 +117,9 @@ export function useForgeOrg(orgId: string, room: string, opts: { readonly seeds?
         const mine = (change: string): boolean => signer !== null && isChangeApproved(orgId, change, signer.identityId)
         const takesPart = signer !== null && fresh.changes.some((c) => mine(c.id) && (c.body.members.includes(signer.identityId) || c.authorIdentity === signer.identityId))
         if (takesPart && k.state === 'ready' && signer !== null) {
+          const gen = lockGeneration()
           const phrase = await k.existing()
-          if (phrase !== null && !cancelled) {
+          if (phrase !== null && !cancelled && gen === lockGeneration()) {
             const ctx: GrowContext = { ...base, forge, auth: signer }
             setWorking(true)
             const { openPhrase } = await import('@/lib/org/grow-service')

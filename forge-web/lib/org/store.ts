@@ -1,3 +1,4 @@
+import { onVaultLock } from '../auth/vault'
 import { isPublicHttpsUrl } from '../net'
 import { participantKeys, seedFromMnemonic, type MemberKeys } from './derive'
 import { effectiveRaw, notePrefWrite } from '../user-sync/overlay'
@@ -127,6 +128,7 @@ export interface Unlocked {
 const unlocked = new Map<string, Unlocked>()
 const unlockListeners = new Set<() => void>()
 let unlockVersion = 0
+let lockVersion = 0
 
 export class NotAMemberError extends Error {
   constructor() {
@@ -140,7 +142,18 @@ export function unlockPhrase(phrase: string, passphrase: string, members: readon
   const u = { seed, keys: participantKeys(seed) }
   if (!members.includes(u.keys.authPub)) {
     seed.fill(0)
+    u.keys.authSecret.fill(0)
+    u.keys.transportSecret.fill(0)
     throw new NotAMemberError()
+  }
+  const prev = unlocked.get(u.keys.authPub)
+  if (prev !== undefined) {
+    // Keep the existing live entry so any in-flight signer holding it is never zeroed out
+    // underneath itself, and wipe the redundant fresh copy instead.
+    seed.fill(0)
+    u.keys.authSecret.fill(0)
+    u.keys.transportSecret.fill(0)
+    return prev
   }
   unlocked.set(u.keys.authPub, u)
   unlockVersion++
@@ -159,9 +172,14 @@ export function lockAll(): void {
     u.keys.transportSecret.fill(0)
   }
   unlocked.clear()
+  lockVersion++
   unlockVersion++
   for (const l of unlockListeners) l()
 }
+
+// Always wipe unlocked org seeds when the browser vault locks (manual lock, auto-lock, sign-out,
+// or another tab locking), even if no org view is mounted.
+onVaultLock(lockAll)
 
 export function subscribeUnlock(listener: () => void): () => void {
   unlockListeners.add(listener)
@@ -169,6 +187,7 @@ export function subscribeUnlock(listener: () => void): () => void {
 }
 
 export const unlockGeneration = (): number => unlockVersion
+export const lockGeneration = (): number => lockVersion
 
 const ceremonyKey = (network: string, orgId: string): string => `forge:org-ceremony:${network}:${orgId}`
 

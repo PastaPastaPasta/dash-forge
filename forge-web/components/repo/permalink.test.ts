@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(), useRouter: () => ({ replace: () => undefined }) }))
 
 import { RESERVED_SEGMENTS, shortUrlShimScript } from '@/lib/short-url'
-import { sealRepoUrls } from '@/lib/view/private-nav'
+import { forgetPrivateNav, sealMembersOids, sealMembersRefs, sealRepoUrls } from '@/lib/view/private-nav'
 import { permalinkPath, pinnedHref } from './permalink'
 
 const OID = '0123456789abcdef0123456789abcdef01234567'
@@ -89,5 +89,33 @@ describe('permalinkPath', () => {
 
   it('pins the repo home to the home route, so `y` keeps the README', () => {
     expect(route(pinnedHref(ALICE, 'home', OID, '', false))).toEqual({ path: '/repo/', params: { owner: 'alice', name: 'project', ref: OID }, hash: '' })
+  })
+
+  it('seals permalinks for a members-only branch commit on a public repo', () => {
+    const pub = { owner: 'alice', name: 'mixed' }
+    const membersTip = 'fe'.repeat(20)
+    sealMembersRefs(pub, ['refs/heads/embargo-fix'], [membersTip])
+    try {
+      const link = permalinkPath(pub, 'blob', membersTip, 'cve/exploit.txt', true)
+      expect(link).not.toBeNull()
+      expect(link).not.toContain('exploit.txt')
+      expect(link).not.toContain(membersTip)
+      const parsed = route(link)
+      expect(parsed?.path).toBe('/repo/blob/')
+      expect(parsed?.params['path']).toMatch(/^~[0-9a-f]{16}$/)
+      expect(parsed?.params['ref']).toMatch(/^~[0-9a-f]{16}$/)
+      // Peeled annotated tag or historical commit OID registered via `sealMembersOids` also gets a sealed permalink.
+      const peeledCommit = 'dc'.repeat(20)
+      sealMembersOids(pub, [peeledCommit])
+      const peeledLink = permalinkPath(pub, 'blob', peeledCommit, 'cve/exploit.txt', true)
+      expect(peeledLink).not.toBeNull()
+      expect(peeledLink).not.toContain('exploit.txt')
+      expect(route(peeledLink)?.params['ref']).toMatch(/^~[0-9a-f]{16}$/)
+
+      // An unregistered historical commit on a members-only view fails closed rather than leaking a short URL.
+      expect(permalinkPath(pub, 'blob', OID, 'cve/exploit.txt', true)).toBeNull()
+    } finally {
+      forgetPrivateNav()
+    }
   })
 })

@@ -504,7 +504,7 @@ function ReleaseCard({
       {notes && (full || !previous) ? (
         <div className={cn('mt-3 text-prose', !full && 'line-clamp-6')}>
           {/* A mirror's release notes are the source's (its import copied them): their mentions are that forge's. */}
-          <MarkdownView source={notes} images="auto" links={links} imported={sourceUrl(links)} />
+          <MarkdownView source={notes} images={r.sealed || repo.visibility === 'private' ? 'ask' : 'auto'} links={links} imported={sourceUrl(links)} />
           {full ? (
             <>
               <LongBodyLoading loading={longNotes.loading} />

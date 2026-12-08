@@ -27,10 +27,11 @@ describe('pageTitle (L-59)', () => {
     expect(pageTitle('/repo/pulls', q(`owner=${ID}&name=dash`))).toBe('Pull requests · Bdx8pb9…ajRDB/dash · Dash Forge')
   })
 
-  it('never shows a private repo’s sealed path or ref', () => {
+  it('never shows a private repo’s sealed path, ref, or compare branches', () => {
     expect(pageTitle('/repo/blob/', q('owner=alice&name=p&path=~0a1b2c3d4e5f6a7b&ref=~ffeeddccbbaa9988'))).toBe('p · Dash Forge')
     expect(pageTitle('/repo/edit/', q('owner=alice&name=p&path=~0a1b2c3d4e5f6a7b&ref=~ffeeddccbbaa9988'))).toBe('p · Dash Forge')
     expect(pageTitle('/repo/new/', q('owner=alice&name=p&ref=~ffeeddccbbaa9988'))).toBe('p · Dash Forge')
+    expect(pageTitle('/repo/compare/', q('owner=alice&name=p&base=~0a1b2c3d4e5f6a7b&head=~ffeeddccbbaa9988'))).toBe('p · Dash Forge')
   })
 
   it('titles site pages and profiles', () => {

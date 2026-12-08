@@ -101,9 +101,10 @@ export function pageTitle(pathname: string, query: Query, ownerName?: string | n
   const owner = query.get('owner') ?? ''
   const name = query.get('name') ?? ''
   if (route !== undefined && owner !== '' && name !== '') {
-    // A private repo's path, ref and oid travel as `~…` tokens: its title is the repo name
-    // alone, with no view, path, ref or owner (a tab title ends up in history and screen shares).
-    const sealed = ['path', 'ref', 'oid', 'query'].some((k) => query.get(k)?.startsWith('~'))
+    // A private repo's or members-only branch's path, ref, base/head and oid travel as `~…`
+    // tokens: its title is the repo name alone, with no view, path, ref or owner (a tab title
+    // ends up in history and screen shares).
+    const sealed = ['path', 'ref', 'oid', 'base', 'head', 'query'].some((k) => query.get(k)?.startsWith('~'))
     return withSite(sealed ? name : route(query, `${ownerLabel(owner, ownerName)}/${name}`))
   }
   const profile = PROFILE_TITLES[path]
