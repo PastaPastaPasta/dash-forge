@@ -35,6 +35,7 @@ import {
   shortRef,
   type RefNow,
 } from '../repo/ref-admin'
+import { readRefs } from '../repo/refs'
 import { isPlainBranchRef, isRc1RefName } from '../rules'
 import { collisionReason, refCollision, type Role } from '../rules/v2'
 import type { WriteAuth } from '../sdk'
@@ -130,6 +131,8 @@ export interface CommitRunDeps {
   readonly verifyPack: (pack: Uint8Array, commitOid: string, baseTip: string) => Promise<readonly string[]>
   /** Fresh ref and protected-pattern reader; defaults to `readRefNow(sdk, repo, refName)`. */
   readonly readRefNow?: (refName: string) => Promise<RefNow>
+  /** Live branch ref list reader for checking parent/child name collisions on branch creation. */
+  readonly readBranchRefs?: () => Promise<readonly string[]>
   /** Deterministic idempotency prefix for this commit's Platform writes. */
   readonly intent: string
 }
@@ -159,7 +162,7 @@ function stepFailureMessage(run: FileCommitRun, step: CommitStepId, reason: stri
   const uploaded = run.done.includes('upload')
   const recorded = run.done.includes('manifest')
   if (!uploaded) {
-    return `Could not upload changes: ${reason}. You weren't charged. Try again.`
+    return `Could not upload changes: ${reason}. Retry to try again.`
   }
   if (!recorded) {
     return `Changes were uploaded, but recording the upload failed: ${reason}. Retry to finish without uploading again.`
@@ -255,6 +258,10 @@ function checkRefStateBeforeWrite(
     return 'already-landed'
   }
 
+  if (now.archived) {
+    throw new CommitStopped(`This repository is archived. ${chargeNote}`)
+  }
+
   if (target.kind === 'create') {
     const block = refWriteBlock(target.role, refName, now.patterns, 'create this branch')
     if (block !== null) throw new CommitStopped(`${block} ${chargeNote}`)
@@ -311,7 +318,33 @@ export async function runFileCommit(
     : { baseTip, targetRef: refName, commitOid: built.commit, done: [] }
 
   const readRef = deps.readRefNow ?? ((r: string) => defaultReadRefNow(deps.sdk, deps.repo, r))
+  const readLiveBranches: (() => Promise<readonly string[]>) | null =
+    deps.target.kind !== 'create'
+      ? null
+      : (deps.readBranchRefs ??
+        (deps.readRefNow !== undefined
+          ? null
+          : async () =>
+              (await readRefs(deps.sdk, deps.repo))
+                .filter((r) => r.refName.startsWith(BRANCH_PREFIX) && r.state.state !== 'unborn')
+                .map((r) => r.refName)))
   const forgetSeal = deps.forgetSeal ?? ((bytes: Uint8Array) => forgetSealedArtifact(deps.auth, deps.repo, bytes))
+
+  const checkLiveBranchCollisions = async (
+    step: CommitStepId,
+    phase: 'pre-upload' | 'pre-ref',
+    landed: boolean,
+  ): Promise<void> => {
+    if (landed || deps.target.kind !== 'create' || readLiveBranches === null) return
+    const liveRefs = await attempt(step, () => readLiveBranches())
+    const hit = refCollision(liveRefs, refName)
+    if (hit !== null) {
+      const chargeNote = phase === 'pre-upload' ? "You weren't charged." : "Changes were stored, but the branch didn't move."
+      throw new CommitStopped(
+        `Branch name conflicts with ${shortRef(hit)}: ${collisionReason(deps.target.branchName, shortRef(hit))}. ${chargeNote}`,
+      )
+    }
+  }
 
   let lastSealed: Uint8Array | null = null
   const trackingSeal: SealArtifact | null =
@@ -380,12 +413,15 @@ export async function runFileCommit(
     }
   }
 
-  // Pre-upload fresh ref check (free before any storage spend or Platform write)
+  // Pre-spend fresh ref check (runs before upload, and also on resumed runs before recording manifest/index)
   let alreadyLanded = false
-  if (!run.done.includes('upload') && deps.upload !== null) {
-    const now = await attempt('upload', () => readRef(refName))
-    const verdict = checkRefStateBeforeWrite(deps.target, refName, now, built.commit, 'pre-upload')
+  if (!run.done.includes('manifest') && (run.done.includes('upload') || deps.upload !== null)) {
+    const checkStep: CommitStepId = run.done.includes('upload') ? 'manifest' : 'upload'
+    const checkPhase: 'pre-upload' | 'pre-ref' = run.done.includes('upload') ? 'pre-ref' : 'pre-upload'
+    const now = await attempt(checkStep, () => readRef(refName))
+    const verdict = checkRefStateBeforeWrite(deps.target, refName, now, built.commit, checkPhase)
     if (verdict === 'already-landed') alreadyLanded = true
+    await checkLiveBranchCollisions(checkStep, checkPhase, alreadyLanded)
   }
 
   // Step 2: upload pack (sealed for private repos)
@@ -455,6 +491,7 @@ export async function runFileCommit(
   if (!run.done.includes('ref')) {
     const now = await attempt('ref', () => readRef(refName))
     const verdict = checkRefStateBeforeWrite(deps.target, refName, now, built.commit, 'pre-ref')
+    await checkLiveBranchCollisions('ref', 'pre-ref', verdict === 'already-landed')
     if (verdict === 'already-landed') {
       repoContentWritten(deps.repo, { refName, newOid: built.commit.toLowerCase() })
       mark('ref', {}, 'done', 'already updated')
@@ -473,6 +510,13 @@ export async function runFileCommit(
           options,
         ),
       )
+      // Best-effort post-write check: detect concurrent-push divergence without failing on a lagging node.
+      const after = await readRef(refName).catch(() => null)
+      if (after?.state?.state === 'diverged') {
+        throw new CommitStopped(
+          `${shortRef(refName)} diverged from a concurrent push while updating. Changes were stored; merge its heads with git.`,
+        )
+      }
       mark('ref', { refDocumentId: w.documentId }, 'done', shortRef(refName))
     }
   }

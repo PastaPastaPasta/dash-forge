@@ -293,6 +293,51 @@ describe('FileEditorBody', () => {
     expect(pushMock).toHaveBeenCalledWith('/repo/blob/?owner=alice&name=project&path=a.txt')
   })
 
+  it('intercepts internal link clicks while dirty and navigates only after discard confirmation', () => {
+    const orig = new TextEncoder().encode('alpha\n')
+    const decoded = decodeEditableText(orig)!
+
+    act(() => {
+      root.render(
+        <div>
+          <a href="/repo/?owner=alice&name=project" data-testid="nav-code-tab">
+            Code
+          </a>
+          <FileEditorBody
+            mode="edit"
+            home={makeHome('public')}
+            addr={addr}
+            refParam=""
+            access={makeAccess()}
+            reader={{ readObject: vi.fn() }}
+            initialPath="a.txt"
+            originalBytes={orig}
+            originalMode={0o100644}
+            decoded={decoded}
+            cancelHref="/repo/blob/?owner=alice&name=project&path=a.txt"
+          />
+        </div>,
+      )
+    })
+
+    act(() => {
+      setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'changed\n')
+    })
+
+    const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    act(() => {
+      q('nav-code-tab')?.dispatchEvent(clickEv)
+    })
+    expect(clickEv.defaultPrevented).toBe(true)
+    expect(q('confirm-discard-changes')).not.toBeNull()
+    expect(pushMock).not.toHaveBeenCalled()
+
+    act(() => {
+      q('confirm-discard-changes')?.click()
+    })
+    expect(pushMock).toHaveBeenCalledWith('/repo/?owner=alice&name=project')
+  })
+
   it('never persists private repo drafts to Web Storage and wipes in-memory state on onPrivateSessionsClosed', () => {
     act(() => {
       root.render(
@@ -466,5 +511,25 @@ describe('FileEditorBody', () => {
     expect(q('editor-meta')?.textContent).toContain('mixed line endings (saves as CRLF)')
     expect((q('commit-summary') as HTMLInputElement).value).toBe('Update  notes.txt ')
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+
+    const crOnly = new TextEncoder().encode('a\rb\r')
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="edit"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess()}
+          reader={{ readObject: vi.fn() }}
+          initialPath="legacy.txt"
+          originalBytes={crOnly}
+          originalMode={0o100644}
+          decoded={decodeEditableText(crOnly)!}
+          cancelHref="/repo/blob/?owner=alice&name=project"
+        />,
+      )
+    })
+    expect(q('editor-meta')?.textContent).toContain('CR line endings (saves as LF)')
   })
 })

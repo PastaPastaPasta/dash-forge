@@ -109,7 +109,7 @@ export function suggestPatchBranch(
       return candidate
     }
   }
-  return `${clean}-patch-1`
+  return ''
 }
 
 /**
@@ -193,6 +193,13 @@ export function fileEditAccess({
   const shortBranch = shortRef(refName)
   const isProtected = matchesProtected(refName, patterns)
   const canDirect = role === 'maintainer' || !isProtected
+  const suggestedBranch = suggestPatchBranch(shortBranch, existingBranchRefs, patterns, role)
+  if (!canDirect && suggestedBranch === '') {
+    return {
+      allowed: false,
+      reason: 'Branch protection rules block writers from creating branches here. Ask a maintainer to commit this change.',
+    }
+  }
   const reviewRequired = policyRequiresReview(policy)
   const defaultMode: CommitMode = !canDirect || (role === 'maintainer' && reviewRequired) ? 'propose' : 'direct'
 
@@ -210,6 +217,6 @@ export function fileEditAccess({
     policyRequiresReview: reviewRequired,
     protectedPatterns: patterns,
     existingBranchRefs,
-    suggestedBranch: suggestPatchBranch(shortBranch, existingBranchRefs, patterns, role),
+    suggestedBranch,
   }
 }

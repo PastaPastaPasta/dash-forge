@@ -49,6 +49,8 @@ export interface DecodedEditableFile {
   readonly lineEnding: LineEnding
   /** Whether the original file mixed CRLF and LF endings (saving normalizes them to `lineEnding`). */
   readonly mixedLineEndings?: boolean
+  /** Whether the original file used only legacy CR (`\r`) line endings (saving normalizes them to LF). */
+  readonly crOnlyLineEndings?: boolean
 }
 
 /** A tree mutation applied by {@link applyTreeEdits}. */
@@ -115,8 +117,12 @@ export function validateEditPath(path: string, { allowSpecial = false }: { reado
   return null
 }
 
-/** Detect whether `text` predominantly uses CRLF line endings, and whether endings are mixed. */
-function detectLineEnding(text: string): { readonly lineEnding: LineEnding; readonly mixedLineEndings: boolean } {
+/** Detect whether `text` predominantly uses CRLF line endings, and whether endings are mixed or CR-only. */
+function detectLineEnding(text: string): {
+  readonly lineEnding: LineEnding
+  readonly mixedLineEndings: boolean
+  readonly crOnlyLineEndings: boolean
+} {
   let crlf = 0
   let lfOnly = 0
   let loneCr = 0
@@ -130,8 +136,9 @@ function detectLineEnding(text: string): { readonly lineEnding: LineEnding; read
     }
   }
   const lineEnding: LineEnding = crlf > 0 && crlf >= lfOnly ? 'crlf' : 'lf'
-  const mixedLineEndings = (crlf > 0 && lfOnly > 0) || loneCr > 0
-  return { lineEnding, mixedLineEndings }
+  const crOnlyLineEndings = loneCr > 0 && crlf === 0 && lfOnly === 0
+  const mixedLineEndings = !crOnlyLineEndings && ((crlf > 0 && lfOnly > 0) || loneCr > 0)
+  return { lineEnding, mixedLineEndings, crOnlyLineEndings }
 }
 
 /**
@@ -149,9 +156,10 @@ export function decodeEditableText(bytes: Uint8Array): DecodedEditableFile | nul
   } catch {
     return null
   }
-  const { lineEnding, mixedLineEndings } = detectLineEnding(raw)
+  const { lineEnding, mixedLineEndings, crOnlyLineEndings } = detectLineEnding(raw)
   // Always normalize CRLF/CR to LF for `<textarea>` so jsdom and real browsers agree.
   const text = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  if (crOnlyLineEndings) return { text, bom, lineEnding, crOnlyLineEndings: true }
   return mixedLineEndings ? { text, bom, lineEnding, mixedLineEndings: true } : { text, bom, lineEnding }
 }
 
@@ -223,6 +231,13 @@ async function ensureLoaded(reader: ObjectReader | null, node: MutableTree): Pro
   if (reader === null) throw new FileEditError('Cannot read repository tree objects.')
   const obj = await reader.readObject(node.oid)
   if (obj.type !== 'tree') throw new FileEditError('Expected a tree object while reading path.')
+  try {
+    checkTree(node.oid, obj.bytes)
+  } catch (e) {
+    throw new FileEditError(
+      `Cannot edit this directory in the browser (${e instanceof Error ? e.message : String(e)}). Use git instead.`,
+    )
+  }
   for (const e of parseTree(obj.bytes)) {
     node.entries.set(e.name, e)
   }
@@ -502,12 +517,15 @@ export async function buildFileCommit(
 
 /**
  * Check whether creating or renaming a file to `path` on `baseTip` collides with an existing file,
- * folder, or file blocking a parent directory segment. Returns a user-facing sentence or `null`.
+ * folder, or file blocking a parent directory segment. Pass `ignorePath` (the source file being
+ * renamed) so moving `a.txt` to `a.txt/b.txt` is not rejected by its own intermediate segment.
+ * Returns a user-facing sentence or `null`.
  */
 export async function pathConflictAtCommit(
   reader: ObjectReader | null,
   baseTip: string | null,
   path: string,
+  ignorePath?: string,
 ): Promise<string | null> {
   if (reader === null || !baseTip || baseTip === '') return null
   if (validateEditPath(path) !== null) return null
@@ -525,6 +543,7 @@ export async function pathConflictAtCommit(
     if (i < segments.length - 1) {
       if (entry.mode !== MODE_TREE) {
         const prefix = segments.slice(0, i + 1).join('/')
+        if (ignorePath !== undefined && prefix === ignorePath) return null
         return `Cannot use ${prefix} as a folder because a file already exists there.`
       }
       treeOid = entry.oid
@@ -535,4 +554,43 @@ export async function pathConflictAtCommit(
     }
   }
   return null
+}
+
+/**
+ * Determine the deepest ancestor directory of `deletedPath` that will still exist after deleting
+ * `deletedPath` from `baseTip` (since {@link applyTreeEdits} prunes directories that become empty).
+ * Returns `''` when the repository root is the nearest surviving location.
+ */
+export async function survivingParentDirAfterDelete(
+  reader: ObjectReader | null,
+  baseTip: string | null,
+  deletedPath: string,
+): Promise<string> {
+  const segments = deletedPath.split('/').filter(Boolean)
+  if (segments.length <= 1 || reader === null || !baseTip) return ''
+  try {
+    const commitObj = await reader.readObject(baseTip.toLowerCase())
+    if (commitObj === undefined || commitObj.type !== 'commit') return ''
+    let treeOid = parseCommit(commitObj.bytes).tree
+    const dirCounts: { readonly dir: string; readonly count: number }[] = []
+    for (let i = 0; i < segments.length - 1; i++) {
+      if (treeOid === EMPTY_TREE_OID) return ''
+      const treeObj = await reader.readObject(treeOid)
+      if (treeObj === undefined || treeObj.type !== 'tree') return ''
+      const seg = segments[i] as string
+      const next = parseTree(treeObj.bytes).find((e) => e.name === seg && e.mode === MODE_TREE)
+      if (next === undefined) return ''
+      const childTreeObj = await reader.readObject(next.oid)
+      if (childTreeObj === undefined || childTreeObj.type !== 'tree') return ''
+      dirCounts.push({ dir: segments.slice(0, i + 1).join('/'), count: parseTree(childTreeObj.bytes).length })
+      treeOid = next.oid
+    }
+    for (let i = dirCounts.length - 1; i >= 0; i--) {
+      const item = dirCounts[i] as { readonly dir: string; readonly count: number }
+      if (item.count > 1) return item.dir
+    }
+    return ''
+  } catch {
+    return ''
+  }
 }

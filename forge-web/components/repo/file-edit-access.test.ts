@@ -159,6 +159,27 @@ describe('fileEditAccess', () => {
 
     // Without allowEmptyRepo, unborn default branch is blocked (e.g. /repo/edit)
     expect(fileEditAccess({ home: empty, role: 'maintainer', selected, allowEmptyRepo: false }).allowed).toBe(false)
+
+    // Empty repo whose default branch looks like a hex commit prefix (`cafe`) works with explicit branch selection
+    const hexEmpty = makeHome({ defaultBranch: 'cafe', branches: [], tags: [], config: { defaultBranch: 'cafe', protectedPatterns: [], archived: false, backendUris: [], backendMode: 0 } })
+    expect(
+      fileEditAccess({
+        home: hexEmpty,
+        role: 'maintainer',
+        selected: { name: 'cafe', ref: undefined, isTag: false },
+        allowEmptyRepo: true,
+      }),
+    ).toMatchObject({ allowed: true, isInitial: true, refName: 'refs/heads/cafe' })
+  })
+
+  it('refuses writers cleanly when protected patterns block every branch they could create', () => {
+    const locked = makeHome({
+      config: { defaultBranch: 'main', protectedPatterns: ['refs/heads/**'], archived: false, backendUris: [], backendMode: 0 },
+    })
+    const main = selectRef(locked.branches, locked.tags, locked.defaultBranch, 'main')
+    const access = fileEditAccess({ home: locked, role: 'writer', selected: main })
+    expect(access.allowed).toBe(false)
+    if (!access.allowed) expect(access.reason).toContain('maintainer')
   })
 })
 
@@ -166,6 +187,7 @@ describe('suggestPatchBranch and validateNewBranchName', () => {
   it('increments past existing branches and respects collisions and protected patterns', () => {
     expect(suggestPatchBranch('main', ['refs/heads/main', 'refs/heads/main-patch-1', 'refs/heads/main-patch-2'])).toBe('main-patch-3')
     expect(suggestPatchBranch('release/v1', ['refs/heads/release/v1'], ['refs/heads/release/*'], 'writer')).toBe('patch-1')
+    expect(suggestPatchBranch('main', ['refs/heads/main'], ['refs/heads/**'], 'writer')).toBe('')
   })
 
   it('validates syntax, duplicates, collisions, and protected patterns', () => {

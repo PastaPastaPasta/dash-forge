@@ -32,7 +32,7 @@ import { usePrefs } from '@/hooks/use-prefs'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
 import { useSdk } from '@/hooks/use-sdk'
-import { MODE_TREE, type BrowseReader } from '@/lib/browse'
+import { MODE_TREE, ObjectTooLargeError, type BrowseReader } from '@/lib/browse'
 import {
   buildFileCommit,
   checkEditableBlob,
@@ -67,6 +67,7 @@ import {
   treeAtPath,
   type ObjectReader,
   type RepoHome,
+  type SelectedRef,
   type TextDiffLine,
 } from '@/lib/view'
 import { DIFF_PALETTES } from '@/lib/view/prefs'
@@ -86,7 +87,7 @@ async function loadEditableBlob(reader: BrowseReader, tip: PeeledTip, path: stri
   const entry = findEntry(entries, name)
   if (!entry) throw new Error(`file not found: ${path}`)
   if (entry.mode === MODE_TREE) throw new Error(`path is a directory: ${path}`)
-  const bytes = await readBlob(reader, entry.oid)
+  const bytes = await readBlob(reader, entry.oid, MAX_EDIT_BYTES)
   return { mode: entry.mode, bytes }
 }
 
@@ -118,8 +119,9 @@ export function FileEditor({
     liveBranches.length === 0 &&
     (refParam === '' || refParam === home.defaultBranch || refParam === `refs/heads/${home.defaultBranch}`)
 
-  const effectiveRefParam = isEmptyDefaultTarget ? '' : refParam
-  const selected = selectRef(home.branches, home.tags, home.defaultBranch, effectiveRefParam)
+  const selected: SelectedRef = isEmptyDefaultTarget
+    ? { name: home.defaultBranch, ref: undefined, isTag: false }
+    : selectRef(home.branches, home.tags, home.defaultBranch, refParam)
   const tipOid = selectedTip(selected)
 
   if (!isEmptyDefaultTarget) {
@@ -307,6 +309,20 @@ function ExistingFileLoader({
       />
     )
   }
+  if (cause instanceof ObjectTooLargeError) {
+    return (
+      <EmptyState
+        icon={FileCode2}
+        title="File cannot be edited here"
+        body="Files over 1 MiB cannot be edited in the browser."
+        action={
+          <Link href={cancelHref} className={buttonClass({ variant: 'primary' })}>
+            Back to file
+          </Link>
+        }
+      />
+    )
+  }
   if (error) return <ReadErrorState cause={cause} retry={retry} addr={addr} repo={home.repo} />
   if (!data) return <LoadingBlock />
 
@@ -388,12 +404,16 @@ export function FileEditorBody({
 
   const [path, setPath] = useState(startingPath)
   const [pathTouched, setPathTouched] = useState(mode === 'edit')
-  const [conflictState, setConflictState] = useState<{ readonly path: string; readonly message: string } | null>(null)
+  const [conflictState, setConflictState] = useState<{
+    readonly baseTip: string
+    readonly path: string
+    readonly message: string
+  } | null>(null)
   const [text, setText] = useState(decoded.text)
   const [tab, setTab] = useState<'edit' | 'preview'>('edit')
   const [previewKind, setPreviewKind] = useState<'diff' | 'markdown'>('diff')
   const [busy, setBusy] = useState(false)
-  const [confirmCancel, setConfirmCancel] = useState(false)
+  const [pendingHref, setPendingHref] = useState<string | null>(null)
   const [editVersion, setEditVersion] = useState(0)
   const committedRef = useRef(false)
 
@@ -404,6 +424,7 @@ export function FileEditorBody({
       committedRef.current = true
       setPath('')
       setConflictState(null)
+      setPendingHref(null)
       setText('')
     })
   }, [home.repo.visibility])
@@ -418,10 +439,12 @@ export function FileEditorBody({
       return
     }
     let cancelled = false
+    const checkedTip = access.baseTip
     const checkedPath = trimmedPath
-    void pathConflictAtCommit(reader, access.baseTip, checkedPath)
+    const ignorePath = mode === 'edit' ? initialPath : undefined
+    void pathConflictAtCommit(reader, checkedTip, checkedPath, ignorePath)
       .then((message) => {
-        if (!cancelled) setConflictState(message === null ? null : { path: checkedPath, message })
+        if (!cancelled) setConflictState(message === null ? null : { baseTip: checkedTip, path: checkedPath, message })
       })
       .catch(() => {
         if (!cancelled) setConflictState(null)
@@ -429,9 +452,12 @@ export function FileEditorBody({
     return () => {
       cancelled = true
     }
-  }, [needsConflictCheck, reader, access.isInitial, access.baseTip, trimmedPath])
+  }, [needsConflictCheck, reader, access.isInitial, access.baseTip, trimmedPath, mode, initialPath])
 
-  const pathConflict = needsConflictCheck && conflictState?.path === trimmedPath ? conflictState.message : null
+  const pathConflict =
+    needsConflictCheck && conflictState?.baseTip === access.baseTip && conflictState?.path === trimmedPath
+      ? conflictState.message
+      : null
   const pathError = pathSyntaxError ?? pathConflict
   const showPathError = (pathTouched && pathSyntaxError !== null) || pathConflict !== null
 
@@ -452,8 +478,33 @@ export function FileEditorBody({
       e.preventDefault()
       e.returnValue = ''
     }
+    const onDocumentClick = (e: MouseEvent): void => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+      if (!anchor || anchor.hasAttribute('download')) return
+      const targetAttr = anchor.getAttribute('target')
+      if (targetAttr && targetAttr !== '_self') return
+      const hrefAttr = anchor.getAttribute('href')
+      if (!hrefAttr || hrefAttr.startsWith('#')) return
+      let url: URL
+      try {
+        url = new URL(anchor.href, window.location.href)
+      } catch {
+        return
+      }
+      if (url.origin !== window.location.origin) return
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return
+      e.preventDefault()
+      e.stopPropagation()
+      setPendingHref(`${url.pathname}${url.search}${url.hash}`)
+    }
     window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+    document.addEventListener('click', onDocumentClick, true)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      document.removeEventListener('click', onDocumentClick, true)
+    }
   }, [dirty])
 
   const isUnfinishedFolderPrefix = mode === 'new' && !pathTouched && cleanDir !== '' && path === startingPath
@@ -515,7 +566,7 @@ export function FileEditorBody({
 
   const handleCancel = useCallback(() => {
     if (dirty) {
-      setConfirmCancel(true)
+      setPendingHref(cancelHref)
     } else {
       router.push(cancelHref)
     }
@@ -638,11 +689,13 @@ export function FileEditorBody({
             ) : null}
             <span data-testid="editor-meta">
               {formatBytes(nextBytes.length)}
-              {decoded.mixedLineEndings
-                ? ` · mixed line endings (saves as ${decoded.lineEnding === 'crlf' ? 'CRLF' : 'LF'})`
-                : decoded.lineEnding === 'crlf'
-                  ? ' · CRLF'
-                  : ''}
+              {decoded.crOnlyLineEndings
+                ? ' · CR line endings (saves as LF)'
+                : decoded.mixedLineEndings
+                  ? ` · mixed line endings (saves as ${decoded.lineEnding === 'crlf' ? 'CRLF' : 'LF'})`
+                  : decoded.lineEnding === 'crlf'
+                    ? ' · CRLF'
+                    : ''}
               {decoded.bom ? ' · UTF-8 BOM' : ''}
               {originalMode === 0o100755 ? ' · executable' : ''}
             </span>
@@ -720,21 +773,22 @@ export function FileEditorBody({
       />
 
       <Dialog
-        open={confirmCancel}
-        onClose={() => setConfirmCancel(false)}
+        open={pendingHref !== null}
+        onClose={() => setPendingHref(null)}
         title="Discard unsaved changes?"
         description="Your edits will be lost if you leave now."
         footer={
           <>
-            <Button variant="ghost" onClick={() => setConfirmCancel(false)}>
+            <Button variant="ghost" onClick={() => setPendingHref(null)}>
               Keep editing
             </Button>
             <Button
               variant="danger"
               onClick={() => {
+                const dest = pendingHref ?? cancelHref
                 committedRef.current = true
-                setConfirmCancel(false)
-                router.push(cancelHref)
+                setPendingHref(null)
+                router.push(dest)
               }}
               data-testid="confirm-discard-changes"
             >

@@ -143,9 +143,10 @@ export function FileCommitPanel({
   const [steps, setSteps] = useState<Partial<Record<CommitStepId, StepState>>>({})
   const [details, setDetails] = useState<Partial<Record<CommitStepId, string>>>({})
   const [error, setError] = useState<string | null>(null)
-  const [canRetry, setCanRetry] = useState(false)
+  const [failedActionKey, setFailedActionKey] = useState<string | null>(null)
   const savedRuns = useRef<FileCommitRuns>(new Map())
   const runningRef = useRef(false)
+  const privateSessionGenRef = useRef(0)
 
   useEffect(() => {
     if (!summaryTouched) setSummary(defaultSummary)
@@ -165,9 +166,11 @@ export function FileCommitPanel({
   useEffect(() => {
     if (home.repo.visibility !== 'private') return
     return onPrivateSessionsClosed(() => {
+      privateSessionGenRef.current += 1
       setSummary('')
       setDescription('')
       setNewBranch('')
+      setFailedActionKey(null)
       savedRuns.current.clear()
     })
   }, [home.repo.visibility])
@@ -197,19 +200,30 @@ export function FileCommitPanel({
 
   const targetRef = creatingBranch ? `${BRANCH_PREFIX}${trimmedBranch}` : access.refName
   const targetProtected = matchesProtected(targetRef, access.protectedPatterns)
+  const currentTargetKind: CommitTarget['kind'] = access.isInitial ? 'initial' : creatingBranch ? 'create' : 'update'
+  const currentMessage = trimmedDesc !== '' ? `${trimmedSummary}\n\n${trimmedDesc}` : trimmedSummary
+  const currentActionKey = `${draftKey}:${currentTargetKind}:${targetRef}:${currentMessage}`
+  const canRetry =
+    failedActionKey !== null && failedActionKey === currentActionKey && savedRuns.current.has(currentActionKey)
 
-  const cost = useMemo(
+  const refUpdateCost = useMemo(
     () =>
-      sumPreviews([
-        previewCreate('packManifest', {}, access.isInitial ? {} : EXISTING),
-        previewCreate(
-          targetProtected ? 'protectedRefUpdate' : 'refUpdate',
-          {},
-          creatingBranch ? NEW_REF : access.isInitial ? {} : EXISTING,
-        ),
-      ]),
+      previewCreate(
+        targetProtected ? 'protectedRefUpdate' : 'refUpdate',
+        {},
+        creatingBranch ? NEW_REF : access.isInitial ? {} : EXISTING,
+      ),
     [access.isInitial, creatingBranch, targetProtected],
   )
+
+  const manifestAndRefCost = useMemo(
+    () => sumPreviews([previewCreate('packManifest', {}, access.isInitial ? {} : EXISTING), refUpdateCost]),
+    [access.isInitial, refUpdateCost],
+  )
+
+  const isManifestedRetry =
+    canRetry && savedRuns.current.get(currentActionKey)?.run.done.includes('manifest') === true
+  const cost = isManifestedRetry ? refUpdateCost : manifestAndRefCost
 
   const packEstimate = useMemo(() => {
     const commitBytesLen = new TextEncoder().encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 256
@@ -244,13 +258,17 @@ export function FileCommitPanel({
     if (upload === null) return
     if (!access.isInitial && reader === null) return
 
+    const sessionGen = privateSessionGenRef.current
+    const sessionClosed = (): boolean =>
+      home.repo.visibility === 'private' && privateSessionGenRef.current !== sessionGen
+
     runningRef.current = true
     setBusy(true)
     setError(null)
-    setCanRetry(false)
+    setFailedActionKey(null)
     setStarted(true)
 
-    const message = trimmedDesc !== '' ? `${trimmedSummary}\n\n${trimmedDesc}` : trimmedSummary
+    const message = currentMessage
     const target: CommitTarget = access.isInitial
       ? { kind: 'initial', refName: access.refName, role: access.role }
       : creatingBranch
@@ -263,8 +281,9 @@ export function FileCommitPanel({
           }
         : { kind: 'update', refName: access.refName, baseTip: access.baseTip, role: access.role }
 
-    const actionKey = `${draftKey}:${target.kind}:${targetRef}:${message}`
+    const actionKey = currentActionKey
     if (!savedRuns.current.has(actionKey)) {
+      savedRuns.current.clear()
       setSteps({})
       setDetails({})
     }
@@ -322,6 +341,10 @@ export function FileCommitPanel({
         forgetPrivateHome(home.repo)
       }
 
+      // If the private session closed while the write was awaiting confirmation, suppress any
+      // post-commit draft write or navigation carrying decrypted branch names or paths.
+      if (sessionClosed()) return
+
       if (creatingBranch) {
         savePrDraft(home.repo, {
           title: trimmedSummary,
@@ -340,14 +363,15 @@ export function FileCommitPanel({
       })
 
       if (creatingBranch) {
-        router.push(repoHref('/repo/pulls/new', addr, { base: access.shortBranch, head: trimmedBranch }))
+        router.push(repoHref('/repo/pulls/new', addr, { base: access.refName, head: targetRef }))
       }
     } catch (e) {
+      if (sessionClosed()) return
       if (e instanceof CommitStepError) {
         guard.failed(e.failure)
         setSteps((s) => ({ ...s, [e.step]: 'failed' }))
         setError(e.message)
-        setCanRetry(true)
+        setFailedActionKey(actionKey)
       } else if (e instanceof CommitStopped || e instanceof FileEditError) {
         setError(e.message)
       } else {
@@ -375,7 +399,8 @@ export function FileCommitPanel({
     trimmedSummary,
     creatingBranch,
     trimmedBranch,
-    draftKey,
+    currentActionKey,
+    currentMessage,
     targetRef,
     begin,
     preAgreedCredits,

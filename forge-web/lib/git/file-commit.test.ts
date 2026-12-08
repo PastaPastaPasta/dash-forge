@@ -17,6 +17,7 @@ import {
   isNoOpEdit,
   MAX_EDIT_BYTES,
   pathConflictAtCommit,
+  survivingParentDirAfterDelete,
   validateEditPath,
 } from './file-commit'
 
@@ -151,6 +152,9 @@ describe('text, encoding, and editability helpers', () => {
 
     const loneCr = decodeEditableText(enc('a\rb\n'))
     expect(loneCr).toEqual({ text: 'a\nb\n', bom: false, lineEnding: 'lf', mixedLineEndings: true })
+
+    const crOnly = decodeEditableText(enc('a\rb\r'))
+    expect(crOnly).toEqual({ text: 'a\nb\n', bom: false, lineEnding: 'lf', crOnlyLineEndings: true })
   })
 
   it('refuses binary (NUL), invalid UTF-8, > 1 MiB, symlinks, and submodules for text edit', () => {
@@ -378,8 +382,52 @@ describe('applyTreeEdits and buildFileCommit', () => {
     expect(await pathConflictAtCommit(repo, baseTip, 'a.txt/child.txt')).toBe(
       'Cannot use a.txt as a folder because a file already exists there.',
     )
+    expect(await pathConflictAtCommit(repo, baseTip, 'a.txt/child.txt', 'a.txt')).toBeNull()
     expect(await pathConflictAtCommit(repo, baseTip, 'dir/fresh.txt')).toBeNull()
     expect(await pathConflictAtCommit(repo, baseTip, 'src/')).toBeNull()
     expect(await pathConflictAtCommit(repo, null, 'a.txt')).toBeNull()
+  })
+
+  it('validates original tree bytes with checkTree before decoding entry names', async () => {
+    const repo = new MemoryRepo()
+    const okOid = repo.putBlob('ok\n')
+    const oidBytes = new Uint8Array(20).fill(0x11)
+    const header = enc('100644 ')
+    // Non-UTF-8 byte 0xff in sibling entry name
+    const badEntry = new Uint8Array([...header, 0x62, 0xff, 0x00, ...oidBytes])
+    const goodTree = serializeTree([{ mode: 0o100644, name: 'README.md', oid: okOid }])
+    const badTreeBytes = new Uint8Array([...goodTree, ...badEntry])
+    const badTreeOid = repo.put('tree', badTreeBytes)
+
+    await expect(
+      applyTreeEdits(repo, badTreeOid, [{ kind: 'put', path: 'README.md', bytes: enc('edited\n') }]),
+    ).rejects.toThrow(FileEditError)
+  })
+
+  it('finds the deepest surviving ancestor directory after deleting a file', async () => {
+    const repo = new MemoryRepo()
+    const f1 = repo.putBlob('1')
+    const f2 = repo.putBlob('2')
+    const onlyTree = repo.putTree([{ mode: 0o100644, name: 'only.txt', oid: f1 }])
+    const sharedTree = repo.putTree([
+      { mode: 0o100644, name: 'a.txt', oid: f1 },
+      { mode: 0o100644, name: 'b.txt', oid: f2 },
+    ])
+    const docsTree = repo.putTree([
+      { mode: MODE_TREE, name: 'empty-soon', oid: onlyTree },
+      { mode: 0o100644, name: 'keep.md', oid: f2 },
+    ])
+    const loneNested = repo.putTree([{ mode: MODE_TREE, name: 'inner', oid: onlyTree }])
+    const rootTree = repo.putTree([
+      { mode: MODE_TREE, name: 'docs', oid: docsTree },
+      { mode: MODE_TREE, name: 'lone', oid: loneNested },
+      { mode: MODE_TREE, name: 'shared', oid: sharedTree },
+    ])
+    const tip = repo.putCommit(rootTree, [], 'Base')
+
+    expect(await survivingParentDirAfterDelete(repo, tip, 'shared/a.txt')).toBe('shared')
+    expect(await survivingParentDirAfterDelete(repo, tip, 'docs/empty-soon/only.txt')).toBe('docs')
+    expect(await survivingParentDirAfterDelete(repo, tip, 'lone/inner/only.txt')).toBe('')
+    expect(await survivingParentDirAfterDelete(repo, tip, 'README.md')).toBe('')
   })
 })

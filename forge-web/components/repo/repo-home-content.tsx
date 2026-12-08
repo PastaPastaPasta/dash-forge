@@ -418,7 +418,7 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
   const emptyEditAccess = fileEditAccess({
     home,
     role: emptyRole,
-    selected: selectRef(home.branches, home.tags, home.defaultBranch, ''),
+    selected: { name: home.defaultBranch, ref: undefined, isTag: false },
     allowEmptyRepo: true,
   })
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'

@@ -130,6 +130,7 @@ describe('runFileCommit', () => {
       `index:${PLAIN_HASH}`,
       'readRef:refs/heads/main',
       `ref:REPO1:refs/heads/main:${BASE}->${COMMIT}`,
+      'readRef:refs/heads/main',
     ])
     expect(manifestHashes).toEqual([PLAIN_HASH])
   })
@@ -345,7 +346,80 @@ describe('runFileCommit', () => {
     )
     expect(buildCount).toBe(1)
     expect(res.commit.commit).toBe(COMMIT)
-    expect(calls).toEqual(['readRef:refs/heads/main', `ref:REPO1:refs/heads/main:${BASE}->${COMMIT}`])
+    expect(calls).toEqual([
+      'readRef:refs/heads/main',
+      `ref:REPO1:refs/heads/main:${BASE}->${COMMIT}`,
+      'readRef:refs/heads/main',
+    ])
     expect(runs.size).toBe(0)
+  })
+
+  it('rechecks archived status, resumed-manifest staleness, live branch collisions, and post-write divergence', async () => {
+    // Archived repo stops free before upload
+    refNow = { state: { state: 'resolved', oid: BASE, author: 'me', createdAt: 1 }, patterns: [], routing: [], archived: true }
+    await expect(runFileCommit(makeDeps(), null, () => undefined)).rejects.toThrow(/archived.*You weren't charged/i)
+    expect(calls.filter((c) => c.startsWith('upload:'))).toEqual([])
+
+    // Resumed manifest checks target ref before spending on manifest/index
+    calls.length = 0
+    refNow = { state: { state: 'resolved', oid: 'dd'.repeat(20), author: 'other', createdAt: 2 }, patterns: [], routing: [] }
+    const partialAfterUpload: FileCommitRun = {
+      baseTip: BASE,
+      targetRef: 'refs/heads/main',
+      commitOid: COMMIT,
+      done: ['verify', 'upload'],
+      stored: { storage: 1, chunkCount: 0, uris: ['https://storage.example/p.pack'], packHash: PLAIN_HASH, sizeBytes: PLAIN_PACK.length },
+    }
+    await expect(runFileCommit(makeDeps(), partialAfterUpload, () => undefined)).rejects.toThrow(CommitStopped)
+    expect(calls.filter((c) => c.startsWith('manifest:') || c.startsWith('index:') || c.startsWith('ref:'))).toEqual([])
+
+    // Live branch namespace collision (`topic` created concurrently blocks `topic/fix`)
+    calls.length = 0
+    refNow = { state: null, patterns: [], routing: [] }
+    await expect(
+      runFileCommit(
+        makeDeps({
+          target: { kind: 'create', branchName: 'topic/fix', baseTip: BASE, existingRefs: ['refs/heads/main'], role: 'maintainer' },
+          readBranchRefs: async () => ['refs/heads/main', 'refs/heads/topic'],
+        }),
+        null,
+        () => undefined,
+      ),
+    ).rejects.toThrow(/conflicts with topic/i)
+    expect(calls.filter((c) => c.startsWith('upload:'))).toEqual([])
+
+    // Upload failure does not claim "You weren't charged" (partial chunk writes may have charged)
+    fail.add('upload')
+    refNow = { state: { state: 'resolved', oid: BASE, author: 'me', createdAt: 1 }, patterns: [], routing: [] }
+    await expect(runFileCommit(makeDeps(), null, () => undefined)).rejects.toThrow(/^Could not upload changes:.*Retry to try again\.$/)
+    fail.clear()
+
+    // Post-write divergence stops without retrying the ref write
+    let readCount = 0
+    await expect(
+      runFileCommit(
+        makeDeps({
+          readRefNow: async () => {
+            readCount += 1
+            if (readCount <= 2) {
+              return { state: { state: 'resolved', oid: BASE, author: 'me', createdAt: 1 }, patterns: [], routing: [] }
+            }
+            return {
+              state: {
+                state: 'diverged',
+                heads: [
+                  { oid: COMMIT, author: 'me', createdAt: 2, id: '1' },
+                  { oid: 'ee'.repeat(20), author: 'other', createdAt: 2, id: '2' },
+                ],
+              },
+              patterns: [],
+              routing: [],
+            }
+          },
+        }),
+        null,
+        () => undefined,
+      ),
+    ).rejects.toThrow(CommitStopped)
   })
 })
