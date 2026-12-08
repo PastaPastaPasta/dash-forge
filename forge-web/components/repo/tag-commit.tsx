@@ -94,7 +94,7 @@ export function TagCommit({ peeler, tip, addr }: { peeler: TagPeeler; tip: strin
   }, [seen, reader, tip, commit])
   // No index will be ready to peel through: the tip as it is.
   const shown = commit ?? (peeler.settled ? tip : null)
-  if (shown !== null && shown !== tip && isSealedMembersRef(addr, tip)) {
+  if (shown !== null && shown !== tip && isSealedMembersRef(addr, tip) && peeler.reader?.isMembersOnlyObject?.(shown) === true) {
     sealMembersOids(addr, [shown])
   }
   return (

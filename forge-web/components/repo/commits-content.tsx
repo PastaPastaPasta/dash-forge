@@ -92,7 +92,7 @@ export function CommitsContent({
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Walking history">
             {(tip) => {
               const sealedRef = isSealedSelectedRef(addr, selected)
-              if (sealedRef) sealMembersOids(addr, [tip.oid])
+              if (sealedRef && reader.isMembersOnlyObject(tip.oid)) sealMembersOids(addr, [tip.oid])
               return (
                 <LogBody
                   key={`${tip.oid}\0${path}\0${firstParent}`}
@@ -410,7 +410,7 @@ function LogBody({
   if (sealedRef && state.entries.length > 0) {
     sealMembersOids(
       addr,
-      state.entries.map((e) => e.oid),
+      state.entries.map((e) => e.oid).filter((o) => reader.isMembersOnlyObject(o)),
     )
   }
 

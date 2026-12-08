@@ -80,6 +80,10 @@ describe('a thin members-only pack over the public context', () => {
     expect(Array.from((await reader.readObject(gitOidHex('blob', secret))).bytes)).toEqual(Array.from(secret))
     expect(Array.from((await reader.readObject(gitOidHex('blob', base))).bytes)).toEqual(Array.from(base))
     expect(await index.findByPrefix(gitOidHex('blob', secret).slice(0, 6))).toEqual([gitOidHex('blob', secret)])
+    // Members-only objects report true; public bases and public-only readers stay false so public URLs stay shareable.
+    expect(reader.isMembersOnlyObject(gitOidHex('blob', secret))).toBe(true)
+    expect(reader.isMembersOnlyObject(gitOidHex('blob', base))).toBe(false)
+    expect(pub.reader.isMembersOnlyObject(gitOidHex('blob', base))).toBe(false)
   })
 
   it('a base the public side does not hold fails the index, as a missing base does', async () => {

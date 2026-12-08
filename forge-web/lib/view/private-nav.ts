@@ -77,12 +77,14 @@ const HEX_PREFIX = /^[0-9a-f]{7,64}$/
  * Register a public repo's members-only refs and tip OIDs so links targeting those branches/tags
  * seal their route params into per-tab tokens just like a private repo, while public branches keep
  * shareable URLs. Seen OIDs accumulate across refreshes (cleared on vault lock) so a push to a
- * members-only branch never unseals its previous tip.
+ * members-only branch never unseals its previous tip; any OID in `publicOids` is excluded (and
+ * removed if it became public) so public branch tips never lose shareable links.
  */
 export function sealMembersRefs(
   addr: { readonly owner: string; readonly name: string; readonly repoId?: string },
   refs: Iterable<string>,
   oids: Iterable<string> = [],
+  publicOids: Iterable<string> = [],
 ): void {
   const key = addressKey(addr)
   const refSet = new Set<string>()
@@ -92,7 +94,24 @@ export function sealMembersRefs(
   if (refSet.size > 0) sealedMembersRefs.set(key, refSet)
   else sealedMembersRefs.delete(key)
 
-  sealMembersOids(addr, oids)
+  const pubSet = new Set<string>()
+  for (const p of publicOids) {
+    const norm = stripAncestry(p).toLowerCase()
+    if (norm !== '') pubSet.add(norm)
+  }
+  const filtered: string[] = []
+  for (const o of oids) {
+    const norm = stripAncestry(o).toLowerCase()
+    if (norm !== '' && !pubSet.has(norm)) filtered.push(norm)
+  }
+  sealMembersOids(addr, filtered)
+  if (pubSet.size > 0) {
+    const cur = sealedMembersOids.get(key)
+    if (cur !== undefined) {
+      for (const p of pubSet) cur.delete(p)
+      if (cur.size === 0) sealedMembersOids.delete(key)
+    }
+  }
 }
 
 /**

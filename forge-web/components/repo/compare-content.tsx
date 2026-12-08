@@ -165,8 +165,11 @@ function Resolve({
   const [b, h] = tips.data
   const notCommit = ([[b, base], [h, head]] as const).find(([tip]) => tip.type !== 'commit')?.[1]
   if (notCommit !== undefined) return <EmptyState icon={GitCompare} title={`${notCommit.name} is not a commit`} body="Only commits (a branch, a tag of a commit, a commit id) have a history to compare." />
-  const sealedSide = isSealedSelectedRef(addr, base) || isSealedSelectedRef(addr, head)
-  if (sealedSide) sealMembersOids(addr, [b.oid, h.oid])
+  const baseSealed = isSealedSelectedRef(addr, base)
+  const headSealed = isSealedSelectedRef(addr, head)
+  const sealedSide = baseSealed || headSealed
+  if (baseSealed && reader.isMembersOnlyObject(b.oid)) sealMembersOids(addr, [b.oid])
+  if (headSealed && reader.isMembersOnlyObject(h.oid)) sealMembersOids(addr, [h.oid])
   // Other pages take no ancestry suffix: their links name a stepped-back side by its commit id.
   const linked = [steps[0].length > 0 ? b.oid : params[0], steps[1].length > 0 ? h.oid : params[1]] as const
   // A stepped-back side is a commit, not its branch: no pull request is offered from or into it.
@@ -262,7 +265,7 @@ function Compared({
   if (sealedSide && commits.commits.length > 0) {
     sealMembersOids(
       addr,
-      commits.commits.map((c) => c.oid),
+      commits.commits.map((c) => c.oid).filter((o) => reader.isMembersOnlyObject(o)),
     )
   }
   const commitCount = plural(commits.total ?? `${commits.commits.length}+`, 'commit')

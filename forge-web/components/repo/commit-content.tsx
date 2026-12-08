@@ -19,7 +19,7 @@ import { blindBook } from '@/lib/repo/members-blinds'
 import { isApprover } from '@/lib/rules/v2'
 import type { DiffSides, RepoHome } from '@/lib/view'
 import { commitSubject, loadCommitChanges, PackUnavailableError, type CommitObject } from '@/lib/view'
-import { isSealedMembersRef, sealMembersOids } from '@/lib/view/private-nav'
+import { sealMembersOids } from '@/lib/view/private-nav'
 import { commitPeople } from '@/lib/view/commit-people'
 import { Time } from '@/components/repo/byline'
 import { useAsync } from '@/hooks/use-async'
@@ -97,8 +97,11 @@ function Body({ reader, retry, oid, addr, repo, description }: { reader: BrowseR
   const missing = new Set(data.missingParents ?? [])
   const firstParentMissing = commit.parents[0] !== undefined && missing.has(commit.parents[0])
   const full = data.oid
-  if (isSealedMembersRef(addr, oid) || isSealedMembersRef(addr, full)) {
-    sealMembersOids(addr, [oid, full, ...commit.parents])
+  if (reader.isMembersOnlyObject(full)) {
+    sealMembersOids(
+      addr,
+      [full, ...commit.parents.filter((p) => reader.isMembersOnlyObject(p))],
+    )
   }
   const tagNames = tags.map((t) => t.tag).filter((t) => t !== '')
   const body = commit.message.split('\n').slice(1).join('\n').trim()

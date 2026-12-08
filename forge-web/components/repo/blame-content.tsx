@@ -66,7 +66,7 @@ export function BlameContent({
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading the file’s history">
             {(tip) => {
-              if (isSealedSelectedRef(addr, selected)) sealMembersOids(addr, [tip.oid])
+              if (isSealedSelectedRef(addr, selected) && reader.isMembersOnlyObject(tip.oid)) sealMembersOids(addr, [tip.oid])
               return (
                 <>
                   {/* `t`: another file at this ref (QW2-043). */}
@@ -181,7 +181,10 @@ export function BlameBody({
   }
   const blameResult = run.kind === 'done' ? run.result : run.kind === 'cancelled' ? run.partial : run.shown
   if (privateRepo && blameResult !== null) {
-    sealMembersOids(addr, blameResult.commits.keys())
+    sealMembersOids(
+      addr,
+      [...blameResult.commits.keys()].filter((o) => reader.isMembersOnlyObject(o)),
+    )
   }
   if (run.kind === 'cancelled' && run.partial !== null) {
     // Cancel keeps what was worked out (L-23): the table, marked stopped, and a way to run again (a

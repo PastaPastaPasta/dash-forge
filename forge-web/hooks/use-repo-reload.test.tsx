@@ -70,6 +70,7 @@ vi.mock('@/lib/view', () => ({
     return { repo: { repoId: 'R', name: 'demo', visibility: 'public', forge: {} }, branches: [], tags: [] }
   },
   invalidateBrowseContext: (key: string) => void state.invalidated.push(key),
+  isPublicRef: () => true,
   loadBrowseContextCached: async () => null,
   loadPrivateHome: async () => null,
   withLetterReader: (h: unknown) => h,

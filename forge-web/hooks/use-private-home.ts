@@ -244,21 +244,36 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     })
     if (lane === null) return outsider
     if (lane.access !== 'member' && lane.access !== 'former') return { ...outsider, lane }
-    // Members-only branches and tags join the public ones (phase 3); a failed read leaves the public refs.
+    // Members-only branches and tags join the public ones (phase 3); a failed read leaves the public refs
+    // and must NOT clear previously registered members-only ref names (fail closed while stale data shows).
     const session = withMembersSession(base, lane.session, lane.access)
-    const out = await withMembersRefs(sdk!, session).catch(() => session)
-    const secretRefs = [...out.branches, ...out.tags].filter((r) => !isPublicRef(r))
-    sealMembersRefs(
-      addr,
-      secretRefs.map((r) => r.refName),
-      secretRefs.flatMap((r) =>
-        r.state.state === 'resolved'
-          ? [r.state.oid]
-          : r.state.state === 'diverged'
-            ? r.state.heads.map((h) => h.oid)
-            : [],
-      ),
-    )
+    let out = session
+    let readOk = false
+    try {
+      out = await withMembersRefs(sdk!, session)
+      readOk = true
+    } catch {
+      out = session
+    }
+    if (readOk) {
+      const tipOidsOf = (list: readonly { readonly state: { readonly state: string; readonly oid?: string; readonly heads?: readonly { readonly oid: string }[] } }[]) =>
+        list.flatMap((r) =>
+          r.state.state === 'resolved' && r.state.oid !== undefined
+            ? [r.state.oid]
+            : r.state.state === 'diverged' && r.state.heads !== undefined
+              ? r.state.heads.map((h) => h.oid)
+              : [],
+        )
+      const allRefs = [...out.branches, ...out.tags]
+      const secretRefs = allRefs.filter((r) => !isPublicRef(r))
+      const publicRefs = allRefs.filter((r) => isPublicRef(r))
+      sealMembersRefs(
+        addr,
+        secretRefs.map((r) => r.refName),
+        tipOidsOf(secretRefs),
+        tipOidsOf(publicRefs),
+      )
+    }
     keepWarm(key, repoId, written, out)
     return out
   }

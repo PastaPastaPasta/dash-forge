@@ -634,6 +634,11 @@ export class BrowseReader {
     return this.caches
   }
 
+  /** Shared by readers of the same objects and memos (see `memoScope`). */
+  isMembersOnlyObject(oidHex: string): boolean {
+    return this.index.isMembersOnly?.(oidHex) ?? false
+  }
+
   private noteRead(packRef: number): void {
     if (this.view !== undefined) this.opts.onRead?.(packRef, this.copyOf.get(packRef), this.view)
   }

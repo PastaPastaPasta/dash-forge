@@ -171,7 +171,7 @@ export function BlobContent({
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="any" label="Reconstructing blob">
             {(tip) => {
               const sealedRef = isSealedSelectedRef(addr, selected)
-              if (sealedRef) sealMembersOids(addr, [tip.oid])
+              if (sealedRef && reader.isMembersOnlyObject(tip.oid)) sealMembersOids(addr, [tip.oid])
               return (
                 <>
                   {/* `t`: another file at this ref (QW2-043). */}

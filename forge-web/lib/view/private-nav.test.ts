@@ -96,6 +96,17 @@ describe('private route params', () => {
     expect(oldCommitFile['path']).toMatch(/^~[0-9a-f]{16}$/)
     expect(oldCommitFile['ref']).toMatch(/^~[0-9a-f]{16}$/)
 
+    // Public tip OIDs passed to sealMembersRefs are never sealed (even if a new members-only branch
+    // starts at main's tip or a commit is later published to main), keeping public permalinks shareable.
+    const mainTip = '11'.repeat(20)
+    sealMembersRefs(PUBLIC, ['refs/heads/embargo-fix'], [nextTip, mainTip], [mainTip])
+    expect(isSealedMembersRef(PUBLIC, mainTip)).toBe(false)
+    expect(isSealedView(PUBLIC, 'public', { ref: undefined, pinned: mainTip })).toBe(false)
+    expect(sealParams(PUBLIC, { ref: mainTip, path: 'README.md' })).toEqual({ ref: mainTip, path: 'README.md' })
+    // Publishing a previously-members-only tip to a public branch unseals that OID.
+    sealMembersRefs(PUBLIC, ['refs/heads/embargo-fix'], [], [nextTip])
+    expect(isSealedMembersRef(PUBLIC, nextTip)).toBe(false)
+
     // Deleting the last members-only ref clears ref-name registration while keeping seen OIDs sealed
     // until vault lock.
     sealMembersRefs(PUBLIC, [], [])

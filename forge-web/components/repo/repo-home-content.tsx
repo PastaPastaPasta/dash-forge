@@ -203,7 +203,7 @@ function RootBody({
   if (sealedRef && lastCommits.found.size > 0) {
     sealMembersOids(
       addr,
-      [...lastCommits.found.values()].map((c) => c.oid),
+      [...lastCommits.found.values()].map((c) => c.oid).filter((o) => reader.isMembersOnlyObject(o)),
     )
   }
   const commits = useAsync(
