@@ -212,7 +212,7 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
           {error && hidden === null ? <Hint tone="danger">{error}</Hint> : null}
           {hidden !== null ? (
             <div className="space-y-2 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="mirror-github-hidden">
-              <p className="text-dense">
+              <p role="status" className="text-dense">
                 {hidden === 'not-found' ? 'Not found as a public repo. If it is private, continue as private; if not, check its owner and name.' : 'This repo is private on GitHub.'}
               </p>
               <Hint>A private source mirrors only into a private Forge repo.</Hint>
@@ -729,7 +729,7 @@ export function KeyStep({
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <Field label="Budget (DASH)" htmlFor="runner-budget" hint={<>The most the key can ever spend{credits !== null ? <FiatNote dash={creditsToDash(Number(credits))} kind="bound" /> : null}.{github.private === true ? ' Sized for a small repo, since a private repo\'s size can\'t be read from here.' : ''}</>}>
+              <Field label="Budget (DASH)" htmlFor="runner-budget" hint={<>The most the key can ever spend{credits !== null ? <FiatNote dash={creditsToDash(Number(credits))} kind="bound" /> : null}.{github.private === true ? ' Sized for a small repo, since a private repo\'s size can\'t be read from here. For a large repo, set it higher now: the budget is fixed when the key is made.' : ''}</>}>
                 <Input id="runner-budget" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} className="font-mono" autoComplete="off" aria-invalid={budgetError !== null} />
               </Field>
               {budgetError ? <Hint tone="danger">{budgetError}</Hint> : null}
@@ -861,12 +861,12 @@ export function WorkflowStep({
                     {repoKeyResult?.status === 'none' ? (
                       <Hint>
                         This browser does not hold your encryption key. Add it in{' '}
-                        <Link href={PRIVATE_REPOS_SETTINGS} target="_blank" rel="noopener" className="font-medium text-forge-700 underline dark:text-forge-400">Settings → Members-only and private content</Link> (opens a new tab), then reload this page: the value shows here.
+                        <Link href={PRIVATE_REPOS_SETTINGS} target="_blank" rel="noopener" className="font-medium text-forge-700 underline dark:text-forge-400">Settings → Members-only and private content</Link> (opens a new tab), then reload this page and unlock it: the value shows here.
                       </Hint>
                     ) : null}
                     {repoKeyResult?.status === 'error' ? <Hint tone="danger">{repoKeyResult.reason}</Hint> : null}
                     {repoKeyResult?.status === 'none' || repoKeyResult?.status === 'error' ? (
-                      <RepoKeyExportFallback repo={`${identity}/${repoName}`} github={github} />
+                      <RepoKeyExportFallback repo={`${identity}/${repoName}`} github={github} commit={commit.trim()} />
                     ) : null}
                     <Hint>Scoped to this repository only — never exposes your other private repositories. If you rotate this repository&apos;s key later, update this secret.</Hint>
                   </>
@@ -957,10 +957,16 @@ export function WorkflowStep({
   )
 }
 
-/** Exporting the repo key with dg: `dg repo keys export` is newer than the latest release. */
-function RepoKeyExportFallback({ repo, github }: { repo: string; github: GithubName }): JSX.Element {
+/**
+ * Exporting the repo key with dg. Until {@link PRIVATE_MIRROR_RELEASE}, `dg repo keys export` is
+ * only in a source build, which still reports the last release's version: run it by its cargo path
+ * so a released dg on PATH does not shadow it.
+ */
+function RepoKeyExportFallback({ repo, github, commit }: { repo: string; github: GithubName; commit: string }): JSX.Element {
+  const fromSource = PRIVATE_MIRROR_RELEASE === null
+  const rev = /^[0-9a-f]{40}$/.test(commit) ? ` --rev ${commit}` : ''
   const lines = [
-    `dg repo keys export ${repo} --reveal-secrets -o repo.dfrk1 ${dgNetworkFlags(ACTIVE_NETWORK)}`,
+    `${fromSource ? '~/.cargo/bin/dg' : 'dg'} repo keys export ${repo} --reveal-secrets -o repo.dfrk1 ${dgNetworkFlags(ACTIVE_NETWORK)}`,
     `gh secret set DASH_FORGE_REPO_KEY --repo ${github.owner}/${github.name} < repo.dfrk1`,
     'rm repo.dfrk1',
   ].join('\n')
@@ -970,11 +976,14 @@ function RepoKeyExportFallback({ repo, github }: { repo: string; github: GithubN
         Or export it with dg
       </summary>
       <div className="mt-1 space-y-1">
-        {PRIVATE_MIRROR_RELEASE === null ? (
-          <p>
-            Needs a dg newer than {LATEST_RELEASE}, from source:{' '}
-            <span className="font-mono">cargo install --locked --git https://github.com/{DASH_FORGE_REPO.owner}/{DASH_FORGE_REPO.name} dg</span>
-          </p>
+        {fromSource ? (
+          <>
+            <p>Needs dg built from source, at the commit the workflow pins:</p>
+            <CopyRow text={`cargo install --locked --git https://github.com/${DASH_FORGE_REPO.owner}/${DASH_FORGE_REPO.name}${rev} dg`} label="Copy the cargo install command" />
+            <p>
+              Needs Rust 1.98+ and protoc 25+ (<Link href={DOCS.building} className="underline">Building from source</Link>).
+            </p>
+          </>
         ) : (
           <p>Needs dg {PRIVATE_MIRROR_RELEASE} or later.</p>
         )}

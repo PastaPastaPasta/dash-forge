@@ -163,7 +163,7 @@ describe('GithubStep: informational hints and private sources', () => {
     answers.next = new GithubCheckError('not-found', 'not found publicly')
     const done = vi.fn()
     await act(async () => root.render(<GithubStep initial={null} way="cli" prefill="alice/private" onDone={done} />))
-    expect(host.textContent).toContain('Not found as a public repo. If it is private, continue as private')
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Not found as a public repo. If it is private, continue as private')
     expect(host.querySelector('[role="alert"]')).toBeNull()
     const btn = host.querySelector<HTMLButtonElement>('[data-testid="mirror-github-as-private"]')!
     expect(btn).not.toBeNull()

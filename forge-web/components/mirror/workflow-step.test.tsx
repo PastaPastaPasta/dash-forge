@@ -132,11 +132,19 @@ describe('WorkflowStep defaults (QW4-045)', () => {
         <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} repoName="project" privateRepo repoKeyResult={{ status: 'none' }} storage={S3} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
       )
     })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
     const details = host.querySelector<HTMLDetailsElement>('details[data-testid="mirror-repokey-dg"]')!
     expect(details).not.toBeNull()
     expect(details.open).toBe(false)
-    expect(details.textContent).toContain('newer than v0.3.2')
-    expect(details.textContent).toContain('dg repo keys export IdentityAAA/project --reveal-secrets -o repo.dfrk1')
+    expect(details.textContent).toContain('dg built from source')
+    expect(details.textContent).not.toContain('newer than v0.3.2')
+    expect(details.textContent).toContain(`cargo install --locked --git https://github.com/PastaPastaPasta/dash-forge --rev ${COMMIT} dg`)
+    expect(details.textContent).toContain('Rust 1.98+ and protoc 25+')
+    expect(details.querySelector('a[href*="/docs/building"]')).not.toBeNull()
+    expect(details.textContent).toContain('~/.cargo/bin/dg repo keys export IdentityAAA/project --reveal-secrets -o repo.dfrk1')
+    expect(host.textContent).toContain('reload this page and unlock it')
     expect(details.textContent).toContain('gh secret set DASH_FORGE_REPO_KEY --repo alice/project < repo.dfrk1')
     expect(details.textContent).toContain('rm repo.dfrk1')
     expect([...host.querySelectorAll('a')].some((a) => a.getAttribute('href')?.includes('#private-repos'))).toBe(true)

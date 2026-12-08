@@ -83,6 +83,7 @@ describe('mirror fiat costs and budgets', () => {
     expect(field('runner-budget').textContent).not.toContain('Sized for a small repo')
     await render(<KeyStep identity="identity" github={{ ...github, private: true }} record={null} secret={null} suggestedBudget="0.5" onCreated={() => {}} onDone={() => {}} />)
     expect(field('runner-budget').textContent).toContain("Sized for a small repo, since a private repo's size can't be read from here.")
+    expect(field('runner-budget').textContent).toContain('For a large repo, set it higher now: the budget is fixed when the key is made.')
   })
 
   it('prices the registered runner key budget as a bound', async () => {

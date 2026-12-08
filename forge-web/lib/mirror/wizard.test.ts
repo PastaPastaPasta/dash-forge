@@ -5,6 +5,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -12,6 +13,8 @@ import { NETWORKS } from '../constants'
 import { shellWord } from '../view/repo-commands'
 import type { StorageProfile } from '../storage/profiles'
 import {
+  LATEST_RELEASE,
+  PRIVATE_MIRROR_RELEASE,
   GithubCheckError,
   mirrorCliCommands,
   PLATFORM_STORAGE,
@@ -445,5 +448,14 @@ describe('mirrorCliCommands', () => {
     const cli = mirrorCliCommands({ ...options, github: priv, name: 'secretapp' })
     expect(cli.createPrivate).toBe('dg repo create secretapp --private --network devnet --devnet-name sakura')
     expect(cli.copy).toContain('dg import github.com/acme/SecretApp --repo secretapp')
+  })
+})
+
+describe('LATEST_RELEASE', () => {
+  it("matches action/action.yml's version default, and a later release names PRIVATE_MIRROR_RELEASE", () => {
+    const yml = readFileSync(resolve(__dirname, '../../../action/action.yml'), 'utf8')
+    const version = /\n  version:\n(?:    .*\n)*?    default: "([^"]*)"/.exec(yml)?.[1]
+    expect(`v${version}`).toBe(LATEST_RELEASE)
+    if (LATEST_RELEASE !== 'v0.3.2') expect(PRIVATE_MIRROR_RELEASE).not.toBeNull()
   })
 })

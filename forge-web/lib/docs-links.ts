@@ -12,6 +12,8 @@ export const DOCS = {
   guides: '/docs/',
   quickStart: '/docs/quick-start/',
   install: '/docs/install/',
+  /** Building dg and the rest from source: the Rust and protoc minimums. */
+  building: '/docs/building/',
   /** Plain-git HTTPS clones through dashhq's read-only gateway (the Clone card's About). */
   plainGitClone: '/docs/faq/#can-i-clone-with-plain-git',
   identity: '/docs/identity-and-keys/',
