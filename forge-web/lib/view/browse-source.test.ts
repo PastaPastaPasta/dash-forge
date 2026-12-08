@@ -471,6 +471,13 @@ describe('packRef ordering (assumption a)', () => {
     // The pack pushed after the locator (t=300) is outside its packRef space.
     await expect(src.fetchRange(2, 0, 1)).rejects.toThrow(/out of range/)
   })
+
+  it("leaves a private repo's pack sizes unknown: sizeBytes is the sealed length, past the plaintext the offsets address", () => {
+    const packs = [gitPack('aa', 100, 'x')]
+    expect(buildPackSource(sdk, REPO, packs).sizeOf?.(0)).toBe(packs[0]!.sizeBytes)
+    const priv = { ...REPO, visibility: 'private', session: {} } as unknown as RepoRef
+    expect(buildPackSource(sdk, priv, packs).sizeOf?.(0)).toBeUndefined()
+  })
 })
 
 // ---------------------------------------------------------------------------

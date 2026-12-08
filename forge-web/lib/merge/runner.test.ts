@@ -1,4 +1,6 @@
 import type { EvoSDK } from '@dashevo/evo-sdk'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RepoRef } from '../repo'
@@ -6,11 +8,13 @@ import type { WriteAuth } from '../sdk'
 import { failureMessage, MergeStepError, mergeSteps, MergeStopped, newRun, runFor, runMergeSteps, type MergeRun, type MergeRunDeps, type StepEvent } from './runner'
 
 const calls: string[] = []
+const intents: string[] = []
 const fail = new Set<string>()
 
 vi.mock('../repo/push', () => ({
-  writePackManifest: vi.fn(async (_s: unknown, _a: unknown, _r: unknown, input: { packHash: string; storage: number; uris: readonly string[] }) => {
+  writePackManifest: vi.fn(async (_s: unknown, _a: unknown, _r: unknown, input: { packHash: string; sizeBytes: number; storage: number; uris: readonly string[] }, intent: string) => {
     calls.push(`manifest:${input.packHash}:${input.storage}:${input.uris.join(',')}`)
+    intents.push(`${intent}:${input.sizeBytes}`)
     if (fail.has('manifest')) throw new Error('manifest refused')
     return { documentId: 'M1', confirmed: true, cost: { credits: 0, dash: 0, tokenAmount: 0 }, actualCredits: null }
   }),
@@ -76,18 +80,81 @@ function deps(extra: Partial<MergeRunDeps> = {}): MergeRunDeps {
 
 beforeEach(() => {
   calls.length = 0
+  intents.length = 0
   fail.clear()
 })
 
+const PRIVATE = { repoId: 'R', visibility: 'private' } as RepoRef
+const SEALED = new Uint8Array([0x44, 0x46, 0x50, 0x4b, 0x01, 0, 0, 0, 0, 0, 0, 1, 9, 9])
+
 describe('merge step runner', () => {
-  it('refuses a private repo before anything runs: no worker, no upload, no write', async () => {
-    // Its pack would have to be encrypted; the plaintext browser merge must never store one.
-    const d = deps({ repo: { repoId: 'R', visibility: 'private' } as RepoRef })
+  it('refuses a private repo with no sealer before anything runs: no worker, no upload, no write', async () => {
+    // Its pack must be stored sealed; the browser merge must never store a plaintext one.
+    const d = deps({ repo: PRIVATE })
     const events: StepEvent[] = []
     await expect(runMergeSteps(d, newRun({ baseTip: BASE, headOid: HEAD }), (e) => events.push(e))).rejects.toThrow(MergeStopped)
-    await expect(runMergeSteps(d, newRun({ baseTip: BASE, headOid: HEAD }), () => undefined)).rejects.toThrow(/Private repositories are merged with `dg pr merge`/)
+    await expect(runMergeSteps({ ...d, seal: null }, newRun({ baseTip: BASE, headOid: HEAD }), () => undefined)).rejects.toThrow(/can't be sealed here; nothing was written/)
     expect(calls).toEqual([])
     expect(events).toEqual([])
+  })
+
+  it('stores and records a private repo\'s pack sealed: the sealed bytes, their hash and size', async () => {
+    const sealedHash = bytesToHex(sha256(SEALED))
+    const sealed: Uint8Array[] = []
+    const done = await runMergeSteps(
+      deps({
+        repo: PRIVATE,
+        seal: async (plain) => {
+          sealed.push(plain)
+          return SEALED
+        },
+      }),
+      newRun({ baseTip: BASE, headOid: HEAD }),
+      () => undefined,
+    )
+    expect(sealed).toEqual([PACK])
+    expect(calls).toEqual([
+      'worker',
+      'verify',
+      'tip',
+      `upload:${SEALED.length}:2`,
+      `manifest:${sealedHash}:1:https://pub/p.pack`,
+      `index:${sealedHash}`,
+      'tip',
+      `ref:refs/heads/main:${BASE}->${TIP}:fresh`,
+      `event:merge:${TIP}`,
+    ])
+    // The manifest's intent names the sealed bytes: a re-seal after a rotation is a new record.
+    expect(intents).toEqual([`merge:P:bb:manifest:${sealedHash}:${SEALED.length}`])
+    expect(done.stored).toMatchObject({ packHash: sealedHash, sizeBytes: SEALED.length })
+  })
+
+  it('resumes a private manifest under the stored seal, or stores again once the key rotated', async () => {
+    const sealedHash = bytesToHex(sha256(SEALED))
+    fail.add('manifest')
+    const d = deps({ repo: PRIVATE, seal: async () => SEALED })
+    const err = (await runMergeSteps(d, newRun({ baseTip: BASE, headOid: HEAD }), () => undefined).catch((e: unknown) => e)) as MergeStepError
+    expect(err).toBeInstanceOf(MergeStepError)
+    expect(err.run.stored?.packHash).toBe(sealedHash)
+    fail.delete('manifest')
+    // Same key: the manifest records the stored bytes, nothing is uploaded again.
+    calls.length = 0
+    await runMergeSteps(d, err.run, () => undefined)
+    expect(calls.filter((c) => c.startsWith('upload:'))).toEqual([])
+    expect(calls).toContain(`manifest:${sealedHash}:1:https://pub/p.pack`)
+    // Rotated: the sealer gives other bytes, so the pack is stored again and those are recorded.
+    const rotated = new Uint8Array([...SEALED, 1])
+    calls.length = 0
+    await runMergeSteps({ ...d, seal: async () => rotated }, err.run, () => undefined)
+    expect(calls.filter((c) => c.startsWith('upload:'))).toEqual([`upload:${rotated.length}:2`])
+    expect(calls).toContain(`manifest:${bytesToHex(sha256(rotated))}:1:https://pub/p.pack`)
+  })
+
+  it('refuses a private pack the sealer returned unsealed, before a byte is stored', async () => {
+    const err = await runMergeSteps(deps({ repo: PRIVATE, seal: async (plain) => plain }), newRun({ baseTip: BASE, headOid: HEAD }), () => undefined).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(MergeStopped)
+    expect(String(err)).toMatch(/was not sealed; nothing was stored/)
+    expect(calls.some((c) => c.startsWith('upload:') || c.startsWith('manifest:') || c.startsWith('ref:'))).toBe(false)
   })
 
   it('refuses to resume a run made for the other merge method (--no-ff vs fast-forward)', async () => {

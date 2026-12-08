@@ -452,7 +452,7 @@ describe('storeArtifact', () => {
     expect(net.puts).toHaveLength(1)
   })
 
-  it('a private-repo browser merge stores nothing: the runner refuses, and the real upload refuses its plaintext pack', async () => {
+  it('a private-repo browser merge with no sealer stores nothing: the runner refuses, and the real upload refuses its plaintext pack', async () => {
     const net = fakeNetwork()
     vi.stubGlobal('fetch', net.fetchMock)
     const priv = { ...REPO, visibility: 'private' as const }
@@ -480,7 +480,7 @@ describe('storeArtifact', () => {
       readBaseRef: async () => 'refs/heads/main',
       intent: 'merge:P',
     }
-    await expect(runMergeSteps(deps, newRun({ baseTip: base, headOid: head }), () => undefined)).rejects.toThrow(/dg pr merge/)
+    await expect(runMergeSteps(deps, newRun({ baseTip: base, headOid: head }), () => undefined)).rejects.toThrow(/can't be sealed here/)
     // The backstop, should anything call the upload step directly for a private repo.
     await expect(upload(pack)).rejects.toThrow(/unencrypted artifact for a private repo/)
     expect(net.puts).toHaveLength(0)

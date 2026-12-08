@@ -12,6 +12,7 @@
 
 import { estimateChunkCredits } from '../sdk/cost'
 import { FANOUT_LEN, LOCATOR_ROW_LEN } from '../browse'
+import { WRITER_SEG_LOG2, sealedLength } from '../private/pack'
 import type { StoragePolicy, StorageProfile } from './profiles'
 
 /** An upper bound on a pack the run will store, from the merge check (bytes and object count). */
@@ -47,15 +48,20 @@ export function fragmentBytes(objectCount: number): number {
   return FANOUT_LEN + LOCATOR_ROW_LEN * objectCount
 }
 
-/** Where `policy` would store a pack of `estimate`, and what Platform would cost. */
+/**
+ * Where `policy` would store a pack of `estimate`, and what Platform would cost. `sealed`: a
+ * private repo stores the pack and its fragment sealed, each longer than its plaintext.
+ */
 export function storageChoice(
   policy: StoragePolicy | null,
   profiles: readonly StorageProfile[],
   estimate: PackEstimate | null,
+  sealed = false,
 ): StorageChoice {
   const byName = new Map(profiles.map((p) => [p.name, p]))
   const isPlatform = (name: string): boolean => byName.get(name)?.settings.kind === 'platform'
-  const price = estimate === null ? null : estimateChunkCredits(estimate.bytes) + estimateChunkCredits(fragmentBytes(estimate.objectCount))
+  const stored = (plain: number): number => (sealed ? sealedLength(plain, WRITER_SEG_LOG2) : plain)
+  const price = estimate === null ? null : estimateChunkCredits(stored(estimate.bytes)) + estimateChunkCredits(stored(fragmentBytes(estimate.objectCount)))
   if (policy === null || policy.targets.length === 0) {
     return {
       label: 'Dash Platform (no storage configured)',

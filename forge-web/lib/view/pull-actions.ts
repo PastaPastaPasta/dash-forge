@@ -34,7 +34,6 @@ import { isApprover, linkedIssues, type Approvals, type ChecksState, type CodeOw
 import type { MergeContent } from '../rules/merge-content'
 import type { PullView } from '../repo'
 import type { ProvedVerdicts } from '../repo/verdicts'
-import { PRIVATE_MERGE_REASON } from './private-limits'
 import { branchName, plural } from './format'
 
 /** What the viewer may do from the PR page, and why not when not. */
@@ -291,8 +290,6 @@ export type MergeButton =
 export interface MergeButtonInputs {
   /** From {@link pullActions}: the viewer is a current maintainer or writer and the PR is open. */
   readonly canMerge: boolean
-  /** Private repos are not merged in the browser yet (their packs must be encrypted). */
-  readonly isPublic: boolean
   /** Why the PR's base or head cannot be merged at all (not a plain branch, no tip, bad oid), or null. */
   readonly refProblem: string | null
   /** The base repo's own reader is loaded (the merge never reads the base side from the fork). */
@@ -333,7 +330,6 @@ export function mergePacksNothing(i: {
 
 export function mergeButton(i: MergeButtonInputs): MergeButton {
   if (!i.canMerge) return { kind: 'hidden' }
-  if (!i.isPublic) return { kind: 'unavailable', reason: PRIVATE_MERGE_REASON }
   if (i.refProblem !== null) return { kind: 'unavailable', reason: i.refProblem }
   if (i.baseProtected && !i.isMaintainer) return { kind: 'protected', label: 'Protected branch — maintainers only' }
   if (i.narrow) return { kind: 'mobile', label: 'Use a desktop browser for this step' }

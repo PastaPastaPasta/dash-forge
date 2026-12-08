@@ -18,6 +18,8 @@
  */
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 
 import { setTargetState, type PullView, type RepoRef } from '../repo'
 import { writePackManifest, writeRefUpdate } from '../repo/push'
@@ -25,6 +27,7 @@ import type { WriteAuth } from '../sdk'
 import type { MergeInput } from './engine'
 import type { MergeResult } from './protocol'
 import { mergeRefProblem } from '../view/pull-actions'
+import { sniff } from '../private/pack'
 import { branchName, formatBytes, plural } from '../view/format'
 
 export type MergeStepId = 'fetch' | 'merge' | 'pack' | 'upload' | 'manifest' | 'index' | 'ref' | 'event' | 'bypass'
@@ -51,6 +54,42 @@ export interface StoredPack {
   readonly storage: 0 | 1
   readonly chunkCount: number
   readonly uris: readonly string[]
+}
+
+/** A stored pack and the hash and size of the bytes stored (a private repo's: the sealed bytes). */
+export interface StoredArtifactPack extends StoredPack {
+  readonly packHash: string
+  readonly sizeBytes: number
+}
+
+/**
+ * Seal an artifact for a private repo (`private-repos.md` §3), the same bytes on a retry
+ * (`sealArtifact`, `lib/repo/private-writes.ts`), so a resumed upload keeps its `packHash`.
+ */
+export type SealArtifact = (plain: Uint8Array) => Promise<Uint8Array>
+
+/**
+ * Store `plain` (an artifact whose plaintext hash is `plainHash`) through `upload`: as it is in a
+ * public repo, sealed first in a private one. A private repo with no sealer is refused before a
+ * byte is stored, so no caller can store a plaintext pack for one.
+ */
+export async function storeSealed(
+  repo: Pick<RepoRef, 'visibility'>,
+  seal: SealArtifact | null | undefined,
+  upload: UploadPack,
+  plain: Uint8Array,
+  info: { readonly packHash: string; readonly objectCount: number },
+): Promise<StoredArtifactPack> {
+  let bytes = plain
+  let packHash = info.packHash
+  if (repo.visibility !== 'public') {
+    if (seal == null) throw new MergeStopped("this private repository's pack can't be sealed here; nothing was stored")
+    bytes = await seal(plain)
+    if (sniff(bytes).kind !== 'sealed') throw new MergeStopped("this private repository's pack was not sealed; nothing was stored")
+    packHash = bytesToHex(sha256(bytes))
+  }
+  const stored = await upload(bytes, { packHash, objectCount: info.objectCount })
+  return { ...stored, packHash, sizeBytes: bytes.length }
 }
 
 /**
@@ -82,7 +121,7 @@ export interface MergeRun {
   readonly rebase?: true
   readonly done: readonly MergeStepId[]
   readonly result?: Extract<MergeResult, { kind: 'fast-forward' | 'merge' | 'squash' | 'rebase' }>
-  readonly stored?: StoredPack
+  readonly stored?: StoredArtifactPack
   readonly manifestId?: string
   readonly refDocumentId?: string
   readonly eventId?: string
@@ -134,6 +173,8 @@ export interface MergeRunDeps {
   /** Runs the merge and builds the pack (the worker). */
   readonly merge: (input: MergeInput, onPhase: (phase: 'analyse' | 'merge' | 'pack') => void) => Promise<MergeResult>
   readonly upload: UploadPack | null
+  /** A private repo's sealer ({@link storeSealed}); a private merge without one is refused. */
+  readonly seal?: SealArtifact | null
   /**
    * Publish the browse-index fragment for the recorded pack; resolves with a note for the step
    * list (published at packRef n, or why it was skipped). Best effort: a throw is reported.
@@ -167,6 +208,14 @@ export interface MergeRunDeps {
 }
 
 export type StepEvent = { readonly step: MergeStepId; readonly state: 'running' | 'done' | 'skipped'; readonly detail?: string }
+
+/**
+ * A manifest's intent: a sealed artifact's names its stored bytes, so a re-seal (after a key
+ * rotation) records its own pack, never replays the record of the earlier seal.
+ */
+export function manifestIntent(intent: string, plainHash: string, packHash: string): string {
+  return packHash === plainHash ? intent : `${intent}:${packHash}`
+}
 
 /** A merge that cannot go on (conflicts, nothing to merge): not retryable. */
 export class MergeStopped extends Error {}
@@ -243,9 +292,8 @@ function reasonOf(e: unknown): string {
  * {@link MergeStepError} (carrying the run so far) or a {@link MergeStopped}.
  */
 export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: (e: StepEvent) => void): Promise<MergeRun> {
-  // A private repo's pack must be encrypted, which the browser merge does not do: refused
-  // here too, not only by the panel, so no caller can store a plaintext pack for one.
-  if (deps.repo.visibility !== 'public') throw new MergeStopped('Private repositories are merged with `dg pr merge` for now.')
+  // A private repo's pack is stored sealed: without a sealer nothing is built or paid for.
+  if (deps.repo.visibility !== 'public' && deps.seal == null) throw new MergeStopped("this private repository's pack can't be sealed here; nothing was written")
   const otherBase = from.baseRef !== undefined && from.baseRef !== deps.pull.baseRefName
   if (otherBase || !runMatches(from, deps.input)) {
     throw new MergeStopped('the base branch, the PR head or the merge method changed since this merge started; merge again')
@@ -255,6 +303,8 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
   const refProblem = mergeRefProblem(deps.pull.baseRefName, deps.input.baseTip, deps.input.headOid)
   if (refProblem !== null) throw new MergeStopped(refProblem)
   let run: MergeRun = from
+  // A private repo's page keeps the refs its session read: it sees the new tip after a reload.
+  const mergeAgain = deps.repo.visibility === 'public' ? 'Merge again' : 'Reload the page and merge again'
   const mark = (step: MergeStepId, patch: Partial<MergeRun> = {}, state: 'done' | 'skipped' = 'done', detail?: string): void => {
     run = { ...run, ...patch, done: [...run.done, step] }
     onStep({ step, state, ...(detail ? { detail } : {}) })
@@ -309,6 +359,19 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
   const result = run.result as NonNullable<MergeRun['result']>
   const empty = result.objectCount === 0
 
+  // A private pack stored but not yet recorded: if the key rotated since, its seal is under a key
+  // a removed member may hold. The sealer gives the same bytes only while they open under the
+  // current key, so other bytes mean a rotation: store the pack again under the new one.
+  const seal = deps.seal
+  if (deps.repo.visibility !== 'public' && seal != null && run.stored !== undefined && run.done.includes('upload') && !run.done.includes('manifest')) {
+    const stored = run.stored
+    const again = await attempt('manifest', async () => bytesToHex(sha256(await seal(result.pack))))
+    if (again !== stored.packHash) {
+      const { stored: _stale, ...rest } = run
+      run = { ...rest, done: run.done.filter((s) => s !== 'upload') }
+    }
+  }
+
   // Before anything is paid for: a base that has diverged, or moved since the merge was built,
   // would be refused at the ref step below, after the pack was stored and recorded for nothing.
   // (A merge that adds no objects pays nothing before the ref step.)
@@ -322,7 +385,7 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
     }
     const tipNow = heads[0] ?? ''
     if (tipNow !== run.baseTip) {
-      throw new MergeStopped(`the base branch moved to ${tipNow.slice(0, 9) || '(deleted)'} since this merge was built; nothing was written. Merge again`)
+      throw new MergeStopped(`the base branch moved to ${tipNow.slice(0, 9) || '(deleted)'} since this merge was built; nothing was written. ${mergeAgain}`)
     }
   }
 
@@ -335,7 +398,7 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
       onStep({ step: 'upload', state: 'running', detail: `${formatBytes(result.pack.length)}, ${plural(result.objectCount, 'object')}` })
       const stored = await attempt('upload', async () => {
         if (upload === null) throw new Error('this build cannot upload packs from the browser yet; merge with `dg pr merge`')
-        return upload(result.pack, { packHash: result.packHash, objectCount: result.objectCount })
+        return storeSealed(deps.repo, deps.seal, upload, result.pack, { packHash: result.packHash, objectCount: result.objectCount })
       })
       mark('upload', { stored })
     }
@@ -345,14 +408,14 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
     if (empty) {
       mark('manifest', {}, 'skipped')
     } else {
-      const stored = run.stored as StoredPack
+      const stored = run.stored as StoredArtifactPack
       const w = await attempt('manifest', () =>
         writePackManifest(
           deps.sdk,
           deps.auth,
           deps.repo,
-          { packHash: result.packHash, kind: 0, sizeBytes: result.pack.length, objectCount: result.objectCount, ...stored },
-          `${deps.intent}:manifest`,
+          { ...stored, kind: 0, objectCount: result.objectCount },
+          manifestIntent(`${deps.intent}:manifest`, result.packHash, stored.packHash),
         ),
       )
       mark('manifest', { manifestId: w.documentId })
@@ -366,7 +429,7 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
     } else {
       onStep({ step: 'index', state: 'running' })
       try {
-        mark('index', {}, 'done', await publish(result.pack, result.packHash))
+        mark('index', {}, 'done', await publish(result.pack, (run.stored as StoredArtifactPack).packHash))
       } catch (e) {
         mark('index', {}, 'skipped', `not published (${reasonOf(e)}); the repo browses by the in-browser clone until the next push`)
       }
@@ -398,7 +461,7 @@ export async function runMergeSteps(deps: MergeRunDeps, from: MergeRun, onStep: 
     }
     const tipNow = heads[0] ?? ''
     if (tipNow !== run.baseTip) {
-      throw new MergeStopped(`the base branch moved to ${tipNow.slice(0, 9) || '(deleted)'} since this merge was built; the pack stays stored and unused. Merge again`)
+      throw new MergeStopped(`the base branch moved to ${tipNow.slice(0, 9) || '(deleted)'} since this merge was built; the pack stays stored and unused. ${mergeAgain}`)
     }
     const w = await attempt('ref', () =>
       writeRefUpdate(

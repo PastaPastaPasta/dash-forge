@@ -42,7 +42,7 @@ Also:
 
 These guides describe what is on `master` today. Features that are specified but not built yet are marked **Coming soon**, and nothing marked that way works yet. The main ones:
 
-- editing files in the browser, and, for private repositories, merges, branch commits, Update branch and applying suggestions in the browser (the CLI has them);
+- editing files in the browser, and, for private repositories, branch commits, Update branch and applying suggestions in the browser (the CLI has them);
 - members-only releases in a public repository (a private repository's releases are encrypted and work);
 - in the web app, starting or pushing a members-only branch, publishing a branch for fewer people than all members, and sharing a members-only branch outside the members (`dg` has them).
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { estimateChunkCredits } from '../sdk/cost'
 import { fragmentBytes, remainingPreAgreement, storageChoice, widenEstimate, withinPreAgreement } from './merge-choice'
 import type { StorageProfile } from './profiles'
+import { WRITER_SEG_LOG2, sealedLength } from '../private/pack'
 
 const platform = { name: 'chain', settings: { kind: 'platform', provider: 'platform' }, secrets: {} } as unknown as StorageProfile
 const bucket = { name: 'r2', settings: { kind: 's3', provider: 'r2' }, secrets: {} } as unknown as StorageProfile
@@ -32,6 +33,13 @@ describe('where a merge will store its pack, decided before it starts', () => {
 
   it('external targets without a fallback never touch Platform', () => {
     expect(storageChoice({ targets: ['r2'], replicas: 1, platformFallback: false }, [bucket], estimate)).toEqual({ label: 'r2', platform: { kind: 'never' }, platformCredits: null, allowByDefault: false })
+  })
+
+  it("a private repo's price is the sealed pack's and the sealed fragment's", () => {
+    const big = { bytes: 200_000, objectCount: 900 }
+    const sealed = storageChoice(null, [], big, true).platformCredits as number
+    expect(sealed).toBe(estimateChunkCredits(sealedLength(200_000, WRITER_SEG_LOG2)) + estimateChunkCredits(sealedLength(fragmentBytes(900), WRITER_SEG_LOG2)))
+    expect(sealed).toBeGreaterThan(storageChoice(null, [], big).platformCredits as number)
   })
 
   it('without an estimate yet the row still says where, with no price', () => {
