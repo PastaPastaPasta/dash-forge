@@ -325,14 +325,16 @@ It **refuses** a branch or tag that adds one of these, with [E807](../errors.md#
 - a PEM private key (`-----BEGIN … PRIVATE KEY-----` with a key inside)
 - an AWS access key ID together with its secret
 - a GitHub or GitLab token whose built-in checksum is valid
+- a Dash Forge secret key (`dfk1:`, `dfrk1:`, or `fue1:`)
+- a Dash or Bitcoin private key in WIF form whose checksum is valid
+- a 12- or 24-word English BIP-39 recovery phrase whose checksum is valid
 
 It **warns** and pushes anyway for:
 
 - a direnv `.envrc` that sets a variable
 - a value that looks random, assigned to a name like `API_TOKEN` or `password`
-- a Dash or Bitcoin private key in WIF form (the test vectors many wallets ship)
 - a GitHub or GitLab token it cannot verify
-- a private key, AWS key or token that would be refused, when it is in a `test`, `tests`, `testdata` or `fixtures` folder (test keys are common there; a `.env` is not)
+- a private key, AWS key, token, Forge key, WIF, or recovery phrase that would be refused, when it is in a `test`, `tests`, `testdata` or `fixtures` folder or a colocated test file (`*.test.*`, `*.spec.*`, `*_test.*`, `*_tests.*`, `test.*`, `tests.*`) — test keys are common there; a `.env` is not
 - anything that would be refused, when it is only in history older than the repository on Forge: commits made more than a day before you created the repo, or anything `forge-import` mirrors
 
 ```

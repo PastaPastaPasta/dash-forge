@@ -2312,10 +2312,11 @@ fn redact_key_values(s: &str) -> String {
             while i < chars.len() && !ends_value(chars[i]) {
                 i += 1;
             }
-            // A `dfk1:` or `dfrk1:` value is left to `redact_tokens`, which keeps its
+            // A `dfk1:`, `dfrk1:`, or `fue1:` value is left to `redact_tokens`, which keeps its
             // non-secret prefix and drops only the secret material.
             let dfk1 = chars[val_start..i].starts_with(&['d', 'f', 'k', '1', ':'])
-                || chars[val_start..i].starts_with(&['d', 'f', 'r', 'k', '1', ':']);
+                || chars[val_start..i].starts_with(&['d', 'f', 'r', 'k', '1', ':'])
+                || chars[val_start..i].starts_with(&['f', 'u', 'e', '1', ':']);
             // `DASH_FORGE_KEY=<identity file>` in a fix line is a placeholder, not a value: `<`,
             // lowercase words only, then `>` or a space. A bracketed credential (`<cVt4…>`,
             // `<ghp_x1>`) has digits or capitals and is still redacted.
@@ -2436,40 +2437,47 @@ fn redact_token(t: &str) -> String {
             return format!("{lead}dfrk1:{REDACTED}");
         }
     }
-    if let Some(pos) = t.find("dfk1:") {
-        let (lead, rest) = t.split_at(pos);
-        if lead
-            .chars()
-            .last()
-            .is_none_or(|c| !c.is_ascii_alphanumeric())
-        {
-            let body = &rest["dfk1:".len()..];
-            let parts: Vec<&str> = body.splitn(4, ':').collect();
-            // A fix line's template (`dfk1:…`, `dfk1:<network>:<identityId>:<keyId>:<wif>`)
-            // is shown as written: only a WIF that is itself a placeholder is kept.
-            let wif = parts.get(3).copied().unwrap_or(body);
-            let template = wif.trim_end_matches('>') == "…"
-                || (wif.starts_with('<')
-                    && wif.ends_with('>')
-                    && wif[1..wif.len() - 1]
-                        .chars()
-                        .all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '_')));
-            if template {
-                return t.to_string();
+    for prefix in ["dfk1:", "fue1:"] {
+        if let Some(pos) = t.find(prefix) {
+            let (lead, rest) = t.split_at(pos);
+            if lead
+                .chars()
+                .last()
+                .is_none_or(|c| !c.is_ascii_alphanumeric())
+            {
+                let body = &rest[prefix.len()..];
+                let parts: Vec<&str> = body.splitn(4, ':').collect();
+                // A fix line's template (`dfk1:…`, `dfk1:<network>:<identityId>:<keyId>:<wif>`,
+                // `fue1:<network>:<identity>:<keyId>:<hex>`) is shown as written: only a secret
+                // that is itself a placeholder is kept.
+                let secret = parts.get(3).copied().unwrap_or(body);
+                let template = secret.trim_end_matches('>') == "…"
+                    || (secret.starts_with('<')
+                        && secret.ends_with('>')
+                        && secret[1..secret.len() - 1]
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '_' | ' ')));
+                if template {
+                    return t.to_string();
+                }
+                if parts.len() == 4 {
+                    return format!(
+                        "{lead}{prefix}{}:{}:{}:{REDACTED}",
+                        parts[0], parts[1], parts[2]
+                    );
+                }
+                return format!("{lead}{prefix}{REDACTED}");
             }
-            if parts.len() == 4 {
-                return format!(
-                    "{lead}dfk1:{}:{}:{}:{REDACTED}",
-                    parts[0], parts[1], parts[2]
-                );
-            }
-            return format!("{lead}dfk1:{REDACTED}");
         }
     }
     // `…=value`: judge the value on its own (`KEY=<wif>`).
     if let Some(eq) = t.rfind('=') {
         let (head, value) = t.split_at(eq + 1);
-        if !value.is_empty() && !head.ends_with("dfk1:=") && !head.ends_with("dfrk1:=") {
+        if !value.is_empty()
+            && !head.ends_with("dfk1:=")
+            && !head.ends_with("dfrk1:=")
+            && !head.ends_with("fue1:=")
+        {
             return format!("{head}{}", redact_token(value));
         }
     }
@@ -2485,7 +2493,10 @@ fn redact_token(t: &str) -> String {
     };
     if (51..=52).contains(&core.len())
         && is_base58(core)
-        && matches!(core.chars().next(), Some('5' | 'K' | 'L' | 'c' | '9'))
+        && matches!(
+            core.chars().next(),
+            Some('5' | 'K' | 'L' | '7' | 'X' | 'c' | '9')
+        )
     {
         return format!("{REDACTED}{}", &t[core.len()..]);
     }
@@ -4418,7 +4429,7 @@ mod tests {
             )),
             "DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:[redacted]"
         );
-        // A bare WIF (testnet, compressed: 52 chars starting with c).
+        // Bare WIF (testnet compressed `c`).
         assert_eq!(
             redact("key cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy."),
             "key [redacted]."
@@ -4498,5 +4509,32 @@ mod tests {
         let u = UserError::new(codes::UNEXPECTED, "x").cause("https://a:b@h/");
         assert!(!u.render("", false).contains("a:b"));
         assert!(!u.to_json().to_string().contains("a:b"));
+    }
+
+    #[test]
+    fn redaction_scrubs_sync_keys_and_mainnet_wifs() {
+        let hex_key = "ab".repeat(32);
+        assert_eq!(
+            redact(&format!(
+                "SYNC_KEY=fue1:mainnet:8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB:4:{hex_key}"
+            )),
+            "SYNC_KEY=fue1:mainnet:8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB:4:[redacted]"
+        );
+        assert_eq!(
+            redact(&format!(
+                "bad sync key fue1:mainnet:8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB:4:{hex_key}"
+            )),
+            "bad sync key fue1:mainnet:8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB:4:[redacted]"
+        );
+        let tmpl = "expected fue1:<network>:<identityId>:<keyId>:<hex>";
+        assert_eq!(redact(tmpl), tmpl);
+        assert_eq!(
+            redact("key XK9kG3y8JeDgSNrXdomWiCiBMs7D2eNJSrux1rx7GuGLWpMxEH3w."),
+            "key [redacted]."
+        );
+        assert_eq!(
+            redact("key 7sUh9RiHaovsNoNToDz3gfSzbETZBodKCY8ZkLtxbDdcEueuNdd."),
+            "key [redacted]."
+        );
     }
 }

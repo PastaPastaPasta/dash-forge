@@ -17,10 +17,11 @@
 //!   exactly its own canonical form (key order, spacing, duplicate keys, unknown keys or another
 //!   `v`) is no record, so both stacks read the same bytes the same way.
 //!
-//! A **schedule** counts only when its writer is the repository owner, or a maintainer or role-1
-//! writer at its `$createdAt`; consensus admits triage's too on the live contracts. A
-//! cancellation or completion always counts: consensus admitted its writer as a member, and it
-//! only stops a publication, so a later removal of its writer never brings a date back
+//! A **schedule** or **completion** counts only when its writer is the repository owner, or a
+//! maintainer or role-1 writer at its `$createdAt`; consensus admits triage's too on the live
+//! contracts, so a triage member cannot forge a schedule or a `done` completion. A
+//! **cancellation** always counts: consensus admitted its writer as a member, and it only stops a
+//! publication, so a later removal of its writer never brings a date back
 //! ([`record_counts`]). Per target, the newest counted schedule is the embargo, and a newer
 //! cancellation or completion ends it ([`embargo_of`]).
 //!
@@ -312,14 +313,15 @@ pub fn embargo_record(repo_id: &str, e: &EmbargoEvent) -> Option<EmbargoRecord> 
     })
 }
 
-/// Whether `rec` counts. A schedule counts when its writer is the repository `owner`, or held a
-/// maintainer or role-1 writer document at its `$createdAt` (`oracle`: the repository's current
-/// memberships). A withdrawal or a completion always counts: consensus admitted its writer as a
-/// member when it was written, and it only ever stops a publication, so removing its writer
-/// later (which deletes their membership document) never brings a withdrawn date back.
+/// Whether `rec` counts. A schedule or completion counts only when its writer is the repository
+/// `owner`, or held a maintainer or role-1 writer document at its `$createdAt` (`oracle`: the
+/// repository's current memberships), so a triage or read-only member cannot forge a schedule or
+/// a `done` completion. A withdrawal (`Cancel`) always counts: consensus admitted its writer as a
+/// member when it was written, and it only ever stops a publication, so removing its writer later
+/// (which deletes their membership document) never brings a withdrawn date back.
 #[must_use]
 pub fn record_counts(rec: &EmbargoRecord, owner: &str, oracle: &RoleOracle) -> bool {
-    !matches!(rec.value, EmbargoValue::Schedule(_))
+    matches!(rec.value, EmbargoValue::Cancel)
         || rec.actor == owner
         || oracle.approver_at(&rec.actor, rec.created_at)
 }
@@ -672,6 +674,20 @@ mod tests {
         let mut w = embargo_record("R", &ev("b", &c, 6)).unwrap();
         w.actor = "gone".into();
         assert!(record_counts(&w, "O", &oracle));
+        // a completion requires owner, maintainer, or role-1 writer: triage cannot forge Done
+        let done = EmbargoValue::Done {
+            commit: "ab".repeat(20),
+        }
+        .encode()
+        .unwrap();
+        let mut done_rec = embargo_record("R", &ev("c", &done, 7)).unwrap();
+        done_rec.actor = "T".into();
+        assert!(
+            !record_counts(&done_rec, "O", &oracle),
+            "a triage member's done"
+        );
+        done_rec.actor = "O".into();
+        assert!(record_counts(&done_rec, "O", &oracle));
     }
 
     #[test]

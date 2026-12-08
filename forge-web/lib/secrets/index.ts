@@ -7,13 +7,15 @@
  * {@link scanUnread} a path and the git blob id of a file that was not read.
  *
  * Rules (severity): `env_file` (refuse), `envrc` (warn), `private_key` (refuse), `aws_key_pair`
- * (refuse), `github_token` (refuse), `gitlab_token` (refuse), `unverified_token` (warn), `wif`
- * (warn), `secret_assignment` (warn). A file over {@link MAX_SCAN_BYTES}, or with a NUL in its
- * first {@link BINARY_SNIFF_BYTES} bytes, is matched by name only.
+ * (refuse), `github_token` (refuse), `gitlab_token` (refuse), `unverified_token` (warn),
+ * `forge_key` (refuse), `wif` (refuse), `mnemonic` (refuse), `secret_assignment` (warn). A file
+ * over {@link MAX_SCAN_BYTES}, or with a NUL in its first {@link BINARY_SNIFF_BYTES} bytes, is
+ * matched by name only.
  *
  * {@link verdict} warns instead of refusing for content rules under a test folder
- * ({@link TEST_DIRS}) and for anything in history; the `env_file` name rule is never downgraded by
- * a test folder. {@link decide} applies an {@link AllowList}: a listed fingerprint silences a
+ * ({@link TEST_DIRS}) or colocated test file (`*.test.*`, `*.spec.*`, `*_test.*`, `*_tests.*`,
+ * `test.*`, `tests.*`), and for anything in history; the `env_file` name rule is never downgraded
+ * by a test path. {@link decide} applies an {@link AllowList}: a listed fingerprint silences a
  * finding, a path glob only turns a refusal into a warning (`allowed_path`).
  *
  * A fingerprint is the first {@link FINGERPRINT_HEX} hex digits of
@@ -34,6 +36,7 @@ export {
   BINARY_SNIFF_BYTES,
   ENV_TEMPLATE_SUFFIXES,
   FINGERPRINT_HEX,
+  FORGE_KEY_PREFIXES,
   GITHUB_FINE_GRAINED_PREFIX,
   GITHUB_PREFIXES,
   GITLAB_PREFIXES,
