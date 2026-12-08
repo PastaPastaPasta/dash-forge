@@ -21,6 +21,7 @@ import { CONSENT_LAG_RETRIES, acceptInvite, findConsent, readConsents, readMembe
 import type { Role } from '@/lib/rules/v2'
 import { ROLE_LABEL, ROLE_SUMMARY, grantableRoles } from '@/lib/rules/roles'
 import { repoHref } from '@/hooks/use-query-param'
+import { withBasePath } from '@/lib/short-url'
 import { CopyRow } from '@/components/ui/copy-row'
 import { previewCreate } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
@@ -272,7 +273,10 @@ export function Invitations({
     }
   }, [polling, reload, known])
   const pending = members === null ? [] : (consents.data ?? []).filter((id) => id !== repo.ownerId && !members.includes(id))
-  const link = typeof window === 'undefined' ? '' : new URL(repoHref('/repo', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role }), window.location.origin).toString()
+  const link =
+    typeof window === 'undefined'
+      ? ''
+      : new URL(withBasePath(repoHref('/repo', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role })), window.location.origin).toString()
   return (
     <>
       {awaiting !== null ? (

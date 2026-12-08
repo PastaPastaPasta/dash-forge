@@ -1,3 +1,4 @@
+import { isPublicHttpsUrl } from '../net'
 import { participantKeys, seedFromMnemonic, type MemberKeys } from './derive'
 import { effectiveRaw, notePrefWrite } from '../user-sync/overlay'
 
@@ -35,7 +36,7 @@ function validRecord(r: unknown): r is OrgRecord {
     typeof o.orgId === 'string' &&
     typeof o.room === 'string' &&
     typeof o.relay === 'string' &&
-    /^https:\/\//.test(o.relay) &&
+    isPublicHttpsUrl(o.relay) &&
     typeof o.authPub === 'string' &&
     typeof o.label === 'string' &&
     Number.isInteger(o.threshold) &&

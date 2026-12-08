@@ -16,6 +16,14 @@ import type { PeopleView } from '@/lib/env/view'
 vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => undefined }))
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span data-testid="author">{identityId}</span> }))
 vi.mock('@/components/confirm-dialog', () => ({ ConfirmDialog: () => <p data-testid="confirm">confirm</p> }))
+const guardState = { disabledReason: null as string | null, allow: true }
+vi.mock('@/hooks/use-write-guard', () => ({
+  useWriteGuard: () => ({
+    disabledReason: guardState.disabledReason,
+    check: () => guardState.allow,
+    failed: (e: unknown) => String(e),
+  }),
+}))
 
 import { EnvChangeDialog, audienceOf, choiceOf, type EnvChangeContext } from './environment-editor'
 
@@ -41,6 +49,8 @@ const PEOPLE: PeopleView = {
 let root: Root
 let host: HTMLDivElement
 beforeEach(() => {
+  guardState.disabledReason = null
+  guardState.allow = true
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -107,6 +117,21 @@ describe('New environment', () => {
     type(q('[data-testid="env-value-input"]'), '1')
     click(q('[data-audience="members"]'))
     expect(q('[data-testid="env-too-many"]')?.textContent).toBe('All members is 81 people. An environment can be shared with at most 64. Choose a smaller group or specific people.')
+    expect(save().disabled).toBe(true)
+  })
+
+  it('respects useWriteGuard before opening SaveConfirm', () => {
+    guardState.allow = false
+    act(() => root.render(<EnvChangeDialog mode={{ kind: 'create' }} ctx={ctx(PEOPLE)} onClose={() => undefined} onSaved={() => undefined} />))
+    type(q('[data-testid="env-new-name"]'), 'prod')
+    click(q('[data-testid="env-add-row"]'))
+    type(q('[data-testid="env-name-input"]'), 'KEY')
+    type(q('[data-testid="env-value-input"]'), 'val')
+    click(q('[data-audience="maintainers"]'))
+    click(save())
+    expect(q('[data-testid="confirm"]')).toBeNull()
+    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    act(() => root.render(<EnvChangeDialog mode={{ kind: 'create' }} ctx={ctx(PEOPLE)} onClose={() => undefined} onSaved={() => undefined} />))
     expect(save().disabled).toBe(true)
   })
 })

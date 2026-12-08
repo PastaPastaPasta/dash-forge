@@ -81,3 +81,55 @@ describe('an organization request', () => {
     expect(document.querySelector('[data-testid="cost-preview"]')?.textContent).toBe('You pay ~0.01 DASH / The organization pays ~0.002044 DASH (fiat of 0.002044) for the change.')
   })
 })
+
+describe('ConfirmDialog auto-close timer lifecycle', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('cancels the 900ms auto-close timer on close and resets done when reopened', async () => {
+    vi.useFakeTimers()
+    const onClose = vi.fn()
+    const onConfirm = vi.fn(async () => undefined)
+    const render = (open: boolean) =>
+      act(() => root.render(<ConfirmDialog open={open} onClose={onClose} title="Save?" cost={null} confirmLabel="Save" onConfirm={onConfirm} />))
+
+    render(true)
+    const save = () => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save' || b.textContent?.trim() === 'Done')!
+    await act(async () => {
+      save().click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(save().textContent?.trim()).toBe('Done')
+    expect(save().disabled).toBe(true)
+
+    // Close and immediately reopen before the 900ms auto-close fires.
+    render(false)
+    render(true)
+    expect(save().textContent?.trim()).toBe('Save')
+    expect(save().disabled).toBe(false)
+
+    // Advancing past 900ms must NOT fire the stale timer on the reopened dialog.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500)
+    })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('cancels the 900ms auto-close timer on unmount', async () => {
+    vi.useFakeTimers()
+    const onClose = vi.fn()
+    act(() => root.render(<ConfirmDialog open onClose={onClose} title="Save?" cost={null} confirmLabel="Save" onConfirm={async () => undefined} />))
+    const save = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save')!
+    await act(async () => {
+      save.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    act(() => root.unmount())
+    root = createRoot(host)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500)
+    })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+})

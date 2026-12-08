@@ -19,7 +19,8 @@ import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, CalendarDays, CheckCircle2, Milestone as MilestoneIcon, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
-import { invalidateRepoFeed, issueMilestoneItems, pullMilestoneItems, repoContractIds, repoKey } from '@/lib/repo'
+import { DOC, invalidateRepoFeed, issueMilestoneItems, pullMilestoneItems, repoContractIds, repoKey } from '@/lib/repo'
+import { writeContractKind } from '@/lib/layout'
 import { MILESTONE_LIMITS, checkMilestoneInput, dayOf, defineMilestone, deleteMilestone, dueOnOf, readMilestoneDefs, type MilestoneDocRef } from '@/lib/repo/milestones'
 import { foldMilestonesV2, type Milestone } from '@/lib/rules/parity'
 import { previewCreate, previewDelete, sumPreviews, type CostPreview as Cost } from '@/lib/sdk'
@@ -27,6 +28,7 @@ import { readUntil } from '@/lib/view/retry'
 import { invalidateSessionCache } from '@/lib/view/session-cache'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useAuth } from '@/contexts/auth-context'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
 import { capabilitiesOf, whoCan } from '@/lib/rules/roles'
@@ -142,6 +144,8 @@ export function MilestonesContent({ home, addr }: { home: RepoHome; addr: RepoAd
   const repo = home.repo
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   const { signer, identity } = useAuth()
+  const guard = useWriteGuard()
+  const milestoneContract = writeContractKind(repo.forge, DOC.milestone)
   const { role } = useViewerRole(repo)
   const privateRepo = repo.visibility === 'private'
   // Writers and triage define milestones (consensus: `milestone` r 1..2); a reader cannot.
@@ -180,16 +184,30 @@ export function MilestonesContent({ home, addr }: { home: RepoHome; addr: RepoAd
   const closed = all.filter((m) => m.closed)
   const shown = state === 'open' ? open : closed
   const taken = useMemo(() => new Set(all.map((m) => m.title)), [all])
-  const disabledReason = signer === null ? 'Sign in to change milestones' : null
+  const disabledReason = guard.disabledReason ?? (signer === null ? 'Sign in to change milestones' : null)
   const now = Date.now()
 
-  const cost: Cost | null =
-    pending === null
-      ? null
-      : pending.kind === 'define'
-        ? previewCreate('milestone', { title: pending.title, ...(pending.description ? { description: pending.description } : {}), ...(pending.dueOn !== null ? { dueOn: pending.dueOn } : {}), closed: pending.closed })
-        : // One delete per definition the signer wrote (create, each edit, each close/reopen).
-          sumPreviews(Array.from({ length: Math.max(1, data?.owners.get(pending.title)?.length ?? 1) }, () => previewDelete('milestone')))
+  const costOf = (p: Exclude<Pending, null>): Cost =>
+    p.kind === 'define'
+      ? previewCreate('milestone', { title: p.title, ...(p.description ? { description: p.description } : {}), ...(p.dueOn !== null ? { dueOn: p.dueOn } : {}), closed: p.closed })
+      : // One delete per definition the signer wrote (create, each edit, each close/reopen).
+        sumPreviews(Array.from({ length: Math.max(1, data?.owners.get(p.title)?.length ?? 1) }, () => previewDelete('milestone')))
+
+  const cost: Cost | null = pending === null ? null : costOf(pending)
+
+  const askPending = (p: Exclude<Pending, null>): void => {
+    const action =
+      p.kind === 'delete'
+        ? 'delete this milestone'
+        : p.verb === 'create'
+          ? 'create a milestone'
+          : p.verb === 'close'
+            ? 'close this milestone'
+            : p.verb === 'reopen'
+              ? 'reopen this milestone'
+              : 'edit this milestone'
+    if (guard.check(costOf(p), milestoneContract, action)) setPending(p)
+  }
 
   const run = async (intent: string): Promise<void> => {
     if (!sdk || !signer || pending === null) throw new Error('sign in to continue')
@@ -211,7 +229,7 @@ export function MilestonesContent({ home, addr }: { home: RepoHome; addr: RepoAd
   }
 
   const define = (m: Milestone, verb: 'close' | 'reopen'): void =>
-    setPending({ kind: 'define', verb, title: m.title, description: m.description, dueOn: m.dueOn, closed: verb === 'close' })
+    askPending({ kind: 'define', verb, title: m.title, description: m.description, dueOn: m.dueOn, closed: verb === 'close' })
 
   const confirm =
     pending === null
@@ -260,7 +278,7 @@ export function MilestonesContent({ home, addr }: { home: RepoHome; addr: RepoAd
           taken={taken}
           disabledReason={disabledReason}
           onCancel={() => setCreating(false)}
-          onSubmit={(v) => setPending({ kind: 'define', verb: 'create', closed: false, ...v })}
+          onSubmit={(v) => askPending({ kind: 'define', verb: 'create', closed: false, ...v })}
         />
       ) : null}
 
@@ -310,7 +328,7 @@ export function MilestonesContent({ home, addr }: { home: RepoHome; addr: RepoAd
                       taken={taken}
                       disabledReason={disabledReason}
                       onCancel={() => setEditing(null)}
-                      onSubmit={(v) => setPending({ kind: 'define', verb: 'edit', closed: m.closed, ...v })}
+                      onSubmit={(v) => askPending({ kind: 'define', verb: 'edit', closed: m.closed, ...v })}
                     />
                   ) : (
                     <div className="flex flex-col gap-3 md:flex-row md:items-start md:gap-6">
@@ -361,7 +379,7 @@ export function MilestonesContent({ home, addr }: { home: RepoHome; addr: RepoAd
                             </button>
                             <button
                               type="button"
-                              onClick={() => setPending({ kind: 'delete', title: m.title })}
+                              onClick={() => askPending({ kind: 'delete', title: m.title })}
                               disabled={disabledReason !== null || othersDefined}
                               title={othersDefined ? 'Another member also defined this milestone; only they can delete their definition. Close it instead.' : undefined}
                               className="inline-flex items-center gap-1 text-anvil-500 hover:text-danger-700 disabled:opacity-50 dark:text-anvil-400 dark:hover:text-danger-400 coarse:min-h-11"

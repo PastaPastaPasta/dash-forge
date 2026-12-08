@@ -424,3 +424,20 @@ describe('ConsentCheck for the signed-in member adding themselves', () => {
     expect(q('consent-missing-self')).toBeNull()
   })
 })
+
+describe('Invitations link on IPFS subpath gateways', () => {
+  it('preserves the /ipfs/<cid> prefix in the generated invite URL', async () => {
+    const cid = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
+    window.history.replaceState(null, '', `/ipfs/${cid}/repo/settings/?owner=${OWNER}&name=demo`)
+    consentLists = [[]]
+    consentListCalls = 0
+    try {
+      act(() => root.render(<Invitations repo={repo} members={[]} awaiting={null} disabled={false} role="writer" onPick={() => undefined} />))
+      await flush()
+      const linkText = q('invite-link')?.textContent ?? ''
+      expect(linkText).toContain(`/ipfs/${cid}/repo/?owner=${OWNER}&name=demo&invite=writer`)
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+})

@@ -1,7 +1,15 @@
+import { isPublicHttpsUrl } from '../net'
+
 const base = (relay: string, room: string): string => `${relay.replace(/\/$/, '')}/v1/rooms/${encodeURIComponent(room)}/messages`
 
 async function call(url: string, init?: RequestInit): Promise<unknown> {
-  const response = await fetch(url, { ...init, cache: 'no-store', credentials: 'omit' })
+  const response = await fetch(url, {
+    ...init,
+    cache: 'no-store',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'error',
+  })
   const text = await response.text()
   if (!response.ok) throw new Error(`the relay answered ${response.status}: ${text.slice(0, 200)}`)
   return JSON.parse(text) as unknown
@@ -19,6 +27,7 @@ export interface RoomLog {
 }
 
 export async function pullRoom(relay: string, room: string, from: RoomLog = { messages: [], cursor: 0 }): Promise<RoomLog> {
+  if (!isPublicHttpsUrl(relay)) throw new Error('the relay URL must be a public https address')
   const messages = [...from.messages]
   let after = from.cursor
   for (let pages = 0; pages < 200; pages++) {

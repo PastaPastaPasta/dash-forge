@@ -319,7 +319,11 @@ function BlobBody({
   )
 }
 
-function BlobMoreMenu({
+function liveLineHash(): string {
+  return typeof window !== 'undefined' && /^#L\d+(-L\d+)?$/.test(window.location.hash) ? window.location.hash : ''
+}
+
+export function BlobMoreMenu({
   oid,
   name,
   rawHref,
@@ -334,9 +338,9 @@ function BlobMoreMenu({
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  // A selected range (`#L2-L4` in the address) travels with the link, as the toolbar's does.
-  const range = typeof window !== 'undefined' && /^#L\d+(-L\d+)?$/.test(window.location.hash) ? window.location.hash : ''
-  const [copiedLink, copyLink] = useCopy(permalink === null ? '' : `${permalink}${range}`)
+  // A selected range (`#L2-L4` in the address) travels with the link, read live at click time.
+  const currentPermalink = (): string => (permalink === null ? '' : `${permalink}${liveLineHash()}`)
+  const [copiedLink, copyLink] = useCopy(currentPermalink)
   const close = (): void => setOpen(false)
   const itemCls =
     'flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-dense text-anvil-700 hover:bg-anvil-100 coarse:min-h-11 dark:text-anvil-200 dark:hover:bg-anvil-800'
@@ -386,7 +390,7 @@ function BlobMoreMenu({
                
                 onClick={() => void copyLink()}
                 data-testid="copy-permalink"
-                data-href={permalink}
+                data-href={currentPermalink()}
                 className={itemCls}
                 title="Copy a link to this file at this commit (press y to show it in the address bar)"
               >

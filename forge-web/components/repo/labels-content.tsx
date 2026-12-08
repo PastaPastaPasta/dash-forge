@@ -17,11 +17,13 @@ import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Pencil, Plus, RefreshCw, RotateCcw, Tag, Trash2 } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
-import { checkLabelInput, deleteLabel, defineLabel, invalidateRepoFeed, LABEL_COLORS, LABEL_LIMITS, planLabelDelete, readLabelDocs, readLabels, repoContractIds, repoKey, type LabelDef } from '@/lib/repo'
+import { checkLabelInput, deleteLabel, defineLabel, DOC, invalidateRepoFeed, LABEL_COLORS, LABEL_LIMITS, planLabelDelete, readLabelDocs, readLabels, repoContractIds, repoKey, type LabelDef } from '@/lib/repo'
+import { writeContractKind } from '@/lib/layout'
 import { previewCreate, previewDelete, sumPreviews, type CostPreview as Cost } from '@/lib/sdk'
 import { readUntil } from '@/lib/view/retry'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useAuth } from '@/contexts/auth-context'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
 import { capabilitiesOf, whoCan } from '@/lib/rules/roles'
@@ -168,6 +170,8 @@ export function LabelsContent({ home, addr }: { home: RepoHome; addr: RepoAddres
   const repo = home.repo
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   const { signer } = useAuth()
+  const guard = useWriteGuard()
+  const labelContract = writeContractKind(repo.forge, DOC.label)
   const { role } = useViewerRole(repo)
   // Writers and triage define labels (consensus: `label` r 1..2); a reader cannot.
   const canEdit = capabilitiesOf(role).canLabel && home.config?.archived !== true
@@ -198,7 +202,13 @@ export function LabelsContent({ home, addr }: { home: RepoHome; addr: RepoAddres
   const q = filter.trim().toLowerCase()
   const shown = q === '' ? live : live.filter((l) => l.name.toLowerCase().includes(q) || l.description.toLowerCase().includes(q))
   const taken = useMemo(() => new Map(labels.map((l) => [l.name.toLowerCase(), l.retired])), [labels])
-  const disabledReason = signer === null ? 'Sign in to change labels' : null
+  const disabledReason = guard.disabledReason ?? (signer === null ? 'Sign in to change labels' : null)
+
+  const deleteCostOf = (name: string, retire: boolean | null, deletes: number): Cost =>
+    sumPreviews([
+      ...(retire !== false ? [previewCreate('label', { name, retired: true })] : []),
+      ...Array.from({ length: deletes }, () => previewDelete('label')),
+    ])
 
   // A delete is priced as it will run: a retirement (a charge) when another member also defined
   // the name, then one refund per definition of the signer's.
@@ -207,19 +217,27 @@ export function LabelsContent({ home, addr }: { home: RepoHome; addr: RepoAddres
       ? null
       : pending.kind === 'define'
         ? previewCreate('label', { name: pending.name, color: pending.color, description: pending.description })
-        : sumPreviews([
-            ...(pending.retire !== false ? [previewCreate('label', { name: pending.name, retired: true })] : []),
-            ...Array.from({ length: pending.deletes }, () => previewDelete('label')),
-          ])
+        : deleteCostOf(pending.name, pending.retire, pending.deletes)
+
+  const askDefine = (p: Extract<Pending, { kind: 'define' }>): void => {
+    const need = previewCreate('label', { name: p.name, color: p.color, description: p.description })
+    const action = p.verb === 'create' ? 'create a label' : p.verb === 'restore' ? 'restore this label' : 'edit this label'
+    if (guard.check(need, labelContract, action)) setPending(p)
+  }
 
   const askDelete = async (name: string): Promise<void> => {
+    if (!guard.check(previewDelete('label'), labelContract, 'delete this label')) return
     if (!sdk || !signer) return
     setPlanning(name)
     try {
       const plan = planLabelDelete(await readLabelDocs(sdk, repo, name), signer.identityId)
-      setPending({ kind: 'delete', name, retire: plan.retire, deletes: plan.mine.length })
+      const next = { kind: 'delete', name, retire: plan.retire, deletes: plan.mine.length } as const
+      if (!guard.check(deleteCostOf(name, next.retire, next.deletes), labelContract, 'delete this label')) return
+      setPending(next)
     } catch {
-      setPending({ kind: 'delete', name, retire: null, deletes: 1 })
+      const next = { kind: 'delete', name, retire: null, deletes: 1 } as const
+      if (!guard.check(deleteCostOf(name, next.retire, next.deletes), labelContract, 'delete this label')) return
+      setPending(next)
     } finally {
       setPlanning(null)
     }
@@ -285,7 +303,7 @@ export function LabelsContent({ home, addr }: { home: RepoHome; addr: RepoAddres
           taken={taken}
           disabledReason={disabledReason}
           onCancel={() => setCreating(false)}
-          onSubmit={(v) => setPending({ kind: 'define', verb: 'create', ...v })}
+          onSubmit={(v) => askDefine({ kind: 'define', verb: 'create', ...v })}
         />
       ) : null}
 
@@ -314,7 +332,7 @@ export function LabelsContent({ home, addr }: { home: RepoHome; addr: RepoAddres
                     taken={taken}
                     disabledReason={disabledReason}
                     onCancel={() => setEditing(null)}
-                    onSubmit={(v) => setPending({ kind: 'define', verb: 'edit', ...v })}
+                    onSubmit={(v) => askDefine({ kind: 'define', verb: 'edit', ...v })}
                   />
                 ) : (
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -362,7 +380,7 @@ export function LabelsContent({ home, addr }: { home: RepoHome; addr: RepoAddres
                     taken={taken}
                     disabledReason={disabledReason}
                     onCancel={() => setRestoring(null)}
-                    onSubmit={(v) => setPending({ kind: 'define', verb: 'restore', ...v })}
+                    onSubmit={(v) => askDefine({ kind: 'define', verb: 'restore', ...v })}
                   />
                 </li>
               ) : (

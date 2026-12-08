@@ -4,6 +4,7 @@ import { base58Encode } from '../auth/base58'
 import type { Network } from '../constants'
 import type { ForgeIds } from '../deployments'
 import { rc1WriteProblem } from '../layout'
+import { isPublicHttpsUrl } from '../net'
 import { DOC } from '../repo/contract'
 import { authSdk } from '../sdk/facade'
 import { isNonceSpent, isNonceTooFar, nonceTip } from '../sdk/nonce'
@@ -224,7 +225,8 @@ async function keyEnabled(sdk: EvoSDK, orgId: string, keyId: number, groupKey: s
 async function rosterCeremonyFromRelay(record: OrgRecord, roster: Roster): Promise<RoomState | null> {
   const key = `${record.orgId}|${roster.cid}`
   if ((relayRetryAt.get(key) ?? 0) > Date.now()) return null
-  const relay = roster.relay?.startsWith('https://') ? roster.relay : record.relay
+  const relay = roster.relay !== null && isPublicHttpsUrl(roster.relay) ? roster.relay : isPublicHttpsUrl(record.relay) ? record.relay : null
+  if (relay === null) return null
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('the relay did not answer')), RELAY_WAIT_MS)
@@ -297,6 +299,11 @@ async function loadRoster(sdk: EvoSDK, port: OrgPort, record: OrgRecord): Promis
   let found = kept ? await resolves(kept) : null
   if (found && kept) ceremonyStates.set(record.orgId, kept)
   if (!found) {
+    if (!isPublicHttpsUrl(record.relay)) {
+      const grown = await forgeRoster(sdk, port, record).catch(() => null)
+      if (grown) return grown
+      throw new Error("This group's keys no longer control the organization's identity. Reconnect it from its invite.")
+    }
     const messages = ceremonyOnly((await pullRoom(record.relay, record.room)).messages)
     const fresh = reduce(messages, { room: record.room })
     found = await resolves(fresh)

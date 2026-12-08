@@ -16,11 +16,13 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, KanbanSquare, Lock, Plus, Settings2 } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
-import { boardTextBytes, checkBoardInput, type BoardView } from '@/lib/repo'
+import { boardTextBytes, checkBoardInput, DOC, type BoardView } from '@/lib/repo'
+import { writeContractKind } from '@/lib/layout'
 import { NAME_MAX } from '@/lib/rules/boards'
 import { priceBoardWrites } from '@/lib/sdk'
 import { plural, timeAgo } from '@/lib/view/format'
 import { useBoards, useBoardsDeployed } from '@/hooks/use-board'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
@@ -52,10 +54,15 @@ export function BoardsList({ home, addr }: { home: RepoHome; addr: RepoAddress }
 function BoardsListContent({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {
   const repo = home.repo
   const boards = useBoards(repo)
+  const guard = useWriteGuard()
   const archived = home.config?.archived === true
   const canCreate = boards.can.edit && !archived
   const [state, setState] = useState<'open' | 'closed'>(useParam('state') === 'closed' ? 'closed' : 'open')
   const [creating, setCreating] = useState(false)
+  const openCreate = (): void => {
+    const need = priceBoardWrites(1, 0, { type: 'board', sealed: repo.visibility === 'private' })
+    if (guard.check(need, writeContractKind(repo.forge, DOC.board), 'create a board')) setCreating(true)
+  }
   const all = useMemo(() => boards.data ?? [], [boards.data])
   const open = all.filter((b) => b.state === 'open')
   const closed = all.filter((b) => b.state === 'closed')
@@ -70,7 +77,7 @@ function BoardsListContent({ home, addr }: { home: RepoHome; addr: RepoAddress }
           <KanbanSquare className="h-4 w-4 text-fg-muted" aria-hidden /> Boards
         </h2>
         {canCreate ? (
-          <Button variant="primary" size="sm" onClick={() => setCreating(true)} data-testid="new-board">
+          <Button variant="primary" size="sm" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={openCreate} data-testid="new-board">
             <Plus className="h-3.5 w-3.5" aria-hidden /> New board
           </Button>
         ) : null}
@@ -99,7 +106,7 @@ function BoardsListContent({ home, addr }: { home: RepoHome; addr: RepoAddress }
               body={state === 'closed' ? 'A closed board shows here, read-only.' : canCreate ? BOARDS_BLURB : `${BOARDS_BLURB} Maintainers and members with Write create them.`}
               action={
                 state === 'open' && canCreate ? (
-                  <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+                  <Button variant="primary" size="sm" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={openCreate}>
                     <Plus className="h-3.5 w-3.5" aria-hidden /> New board
                   </Button>
                 ) : undefined

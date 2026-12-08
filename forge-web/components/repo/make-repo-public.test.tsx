@@ -17,8 +17,16 @@ import type { RepoHome } from '@/lib/view'
 import type { MakePublicCheck, MakePublicProgress, MakePublicStatus, MakePublicStep, StepState } from '@/lib/repo/make-public'
 
 const viewer: { id: string | null; scope: 'signing' | 'full' | null; context: boolean } = { id: 'owner', scope: 'signing', context: true }
+const guardState = { disabledReason: null as string | null, allow: true }
 vi.mock('@/contexts/auth-context', () => ({
-  useAuth: () => ({ unlockScope: viewer.scope, identity: viewer.id, signer: viewer.id === null ? null : { identityId: viewer.id } }),
+  useAuth: () => ({ unlockScope: viewer.scope, identity: viewer.id, signer: viewer.id === null ? null : { identityId: viewer.id }, balance: '100000000000', keyLimits: null }),
+}))
+vi.mock('@/hooks/use-write-guard', () => ({
+  useWriteGuard: () => ({
+    disabledReason: guardState.disabledReason,
+    check: () => guardState.allow,
+    failed: (e: unknown) => String(e),
+  }),
 }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet' }) }))
 vi.mock('@/hooks/use-dpns-name', () => ({ useSettledDpnsName: (id: string) => (id === 'owner' ? 'carol' : null) }))
@@ -98,6 +106,8 @@ let host: HTMLDivElement
 let root: Root
 const onSaved = vi.fn()
 beforeEach(() => {
+  guardState.disabledReason = null
+  guardState.allow = true
   pendingKeep.count = 0
   readPendingKeep.mockReset()
   readPendingKeep.mockImplementation(async () => pendingKeep.count)
@@ -827,5 +837,12 @@ describe('branches waiting to be kept for members', () => {
     pendingKeep.count = 2
     await act(async () => { root.render(<MakeRepoPublic home={home()} maintainer onSaved={onSaved} />) })
     expect(host.querySelector('[data-testid="make-public-keep-row"]')).toBeNull()
+  })
+
+  it('disables Make public when useWriteGuard reports writes disabled', async () => {
+    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    readMakePublicStatus.mockResolvedValue(aStatus())
+    await renderRow()
+    expect((tid('make-public-open') as HTMLButtonElement).disabled).toBe(true)
   })
 })

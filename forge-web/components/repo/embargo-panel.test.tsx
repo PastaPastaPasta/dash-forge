@@ -6,7 +6,18 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet' }) }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'alice', signer: { identityId: 'alice' } }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'alice', signer: { identityId: 'alice' }, balance: '100000000000', keyLimits: null }) }))
+const guardState = { disabledReason: null as string | null, allow: true, calls: [] as unknown[][] }
+vi.mock('@/hooks/use-write-guard', () => ({
+  useWriteGuard: () => ({
+    disabledReason: guardState.disabledReason,
+    check: (...args: unknown[]) => {
+      guardState.calls.push(args)
+      return guardState.allow
+    },
+    failed: (e: unknown) => String(e),
+  }),
+}))
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>@{identityId}</span> }))
 const writes: unknown[] = []
 vi.mock('@/lib/repo/review-writes', () => ({ setEmbargo: async (_sdk: unknown, _auth: unknown, _repo: unknown, input: unknown) => void writes.push(input) }))
@@ -48,6 +59,9 @@ beforeEach(() => {
   document.body.appendChild(el)
   root = createRoot(el)
   writes.length = 0
+  guardState.disabledReason = null
+  guardState.allow = true
+  guardState.calls.length = 0
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -147,6 +161,20 @@ describe('EmbargoPanel', () => {
     expect(text('confirm')).toContain('Withdraw the publication date?')
     await act(async () => (el.querySelector('[data-testid="confirm-go"]') as HTMLButtonElement).click())
     expect(writes).toEqual([{ target: { id: 'T', number: 12 }, value: { type: 'cancel' }, intent: 'intent' }])
+  })
+
+  it('respects useWriteGuard before opening set or withdraw confirms', () => {
+    guardState.allow = false
+    show({ embargo: embargo({ state: 'scheduled' }) })
+    act(() => (el.querySelector('[data-testid="embargo-set"]') as HTMLButtonElement).click())
+    expect(el.querySelector('[data-testid="confirm"]')).toBeNull()
+    act(() => (el.querySelector('[data-testid="embargo-withdraw"]') as HTMLButtonElement).click())
+    expect(el.querySelector('[data-testid="confirm"]')).toBeNull()
+    expect(guardState.calls).toHaveLength(2)
+    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    show({ embargo: embargo({ state: 'scheduled' }) })
+    expect((el.querySelector('[data-testid="embargo-set"]') as HTMLButtonElement).disabled).toBe(true)
+    expect((el.querySelector('[data-testid="embargo-withdraw"]') as HTMLButtonElement).disabled).toBe(true)
   })
 })
 
