@@ -117,3 +117,85 @@ describe('the sealed release editor', () => {
     expect(view?.getAttribute('href')).toContain('tag=v1')
   })
 })
+
+describe('the public release editor (Edit, Yank, Unpublish, Restore)', () => {
+  const publicHome = {
+    ...home,
+    repo: { ...home.repo, visibility: 'public' },
+  } as unknown as RepoHome
+  const pubRev = (id: string, opts: { yanked?: boolean; delta?: number } = {}): ReleaseView => ({
+    id,
+    tagName: 'v1',
+    name: 'One',
+    notes: 'First notes',
+    notesBody: 'First notes',
+    omitted: null,
+    published: null,
+    yanked: opts.yanked ?? false,
+    delta: opts.delta ?? 1,
+    assets: [],
+    badAssets: 0,
+    publisher: 'M',
+    createdAt: 1,
+  })
+
+  function PublicPage({ initial, restore = false }: { initial: ReleaseList; restore?: boolean }): JSX.Element {
+    const [list, setList] = useState(initial)
+    const editor = useReleaseEditor(publicHome, list, () => setList(initial))
+    return (
+      <>
+        <EditReleaseButton home={publicHome} tag="v1" onEdit={editor.edit} restore={restore} />
+        {editor.dialog}
+      </>
+    )
+  }
+
+  it('pre-ticks Yanked when editing a yanked public release so editing notes does not silently un-yank it, and unticking un-yanks', async () => {
+    publish.mockResolvedValue({ release: { documentId: 'NEW' }, assets: [] })
+    act(() => root.render(<PublicPage initial={{ current: [pubRev('R1', { yanked: true })], previous: [] }} />))
+    act(() => button(/Edit release v1/).click())
+    const yankedBox = document.querySelector<HTMLInputElement>('[data-testid="release-yanked"]')!
+    expect(yankedBox.checked).toBe(true)
+    await act(async () => button(/Sign & publish/).click())
+    expect(publish.mock.calls[0]![3]).toMatchObject({ tagName: 'v1', yanked: true })
+
+    // Re-open and untick Yanked -> explicitly writes yanked: false.
+    act(() => button(/^Close$/).click())
+    act(() => button(/Edit release v1/).click())
+    const yankedBox2 = document.querySelector<HTMLInputElement>('[data-testid="release-yanked"]')!
+    act(() => yankedBox2.click())
+    expect(yankedBox2.checked).toBe(false)
+    expect(document.body.textContent).toContain('un-yanks it')
+    await act(async () => button(/Sign & publish/).click())
+    expect(publish.mock.calls[1]![3]).toMatchObject({ tagName: 'v1', yanked: false })
+  })
+
+  it('supports Unpublish on a live public release (hides edit fields and passes unpublish: true)', async () => {
+    publish.mockResolvedValue({ release: { documentId: 'UNPUB' }, assets: [] })
+    act(() => root.render(<PublicPage initial={{ current: [pubRev('R1')], previous: [] }} />))
+    act(() => button(/Edit release v1/).click())
+    const unpubBox = document.querySelector<HTMLInputElement>('[data-testid="release-unpublish"]')!
+    expect(unpubBox.checked).toBe(false)
+    act(() => unpubBox.click())
+    expect(document.querySelector('#release-title')).toBeNull()
+    expect(document.querySelector('#release-notes')).toBeNull()
+    expect(document.querySelector('[data-testid="release-yanked"]')).toBeNull()
+    await act(async () => button(/Sign & unpublish/).click())
+    expect(publish.mock.calls[0]![3]).toMatchObject({ tagName: 'v1', unpublish: true })
+    expect(document.body.textContent).toContain('Release unpublished.')
+    expect(document.querySelector('[data-testid="release-done"]')?.textContent).toContain('off the list')
+  })
+
+  it('supports Restore on an unpublished public release (no Unpublish switch, button reads Sign & restore)', async () => {
+    publish.mockResolvedValue({ release: { documentId: 'RESTORED' }, assets: [] })
+    act(() => root.render(<PublicPage initial={{ current: [], previous: [pubRev('U1', { delta: -1 })] }} restore />))
+    act(() => button(/Restore release v1/).click())
+    expect(document.body.textContent).toContain('Restore release v1')
+    expect(document.querySelector('[data-testid="release-unpublish"]')).toBeNull()
+    expect(document.querySelector('[data-testid="release-public-carry"]')?.textContent).toContain('was unpublished')
+    await act(async () => button(/Sign & restore/).click())
+    expect(publish.mock.calls[0]![3]).toMatchObject({ tagName: 'v1', yanked: false })
+    expect(publish.mock.calls[0]![3].unpublish).toBeUndefined()
+    expect(document.body.textContent).toContain('Release restored.')
+  })
+})

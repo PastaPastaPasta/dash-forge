@@ -13,7 +13,9 @@ import type { RepoRef } from './contract'
 import type { ReleaseView } from './releases'
 
 const written: Record<string, unknown>[] = []
+const unpublished: Record<string, unknown>[] = []
 let failWrite = false
+let readList: { current: ReleaseView[]; previous: ReleaseView[] } = { current: [], previous: [] }
 const H = 'ab'.repeat(32)
 const current: ReleaseView = {
   id: 'r1',
@@ -44,7 +46,7 @@ vi.mock('./members', () => ({
 }))
 vi.mock('./releases', async (orig) => ({
   ...(await orig<typeof import('./releases')>()),
-  readReleases: async () => ({ current: [current], previous: [] }),
+  readReleases: async () => (readList.current.length > 0 || readList.previous.length > 0 ? readList : { current: [current], previous: [] }),
 }))
 vi.mock('./writes', async (orig) => ({
   ...(await orig<typeof import('./writes')>()),
@@ -52,6 +54,18 @@ vi.mock('./writes', async (orig) => ({
     written.push(input)
     if (failWrite) throw new Error('refused')
     return { documentId: 'D' }
+  },
+  unpublishRelease: async (
+    _sdk: unknown,
+    _auth: unknown,
+    _repo: unknown,
+    input: { tagName: string; intent?: string; storedProps?: Record<string, unknown>; onProps?: (p: Record<string, unknown>) => void },
+  ) => {
+    const props = input.storedProps ?? { tagName: input.tagName, name: current.name, notes: current.notes, yanked: current.yanked, delta: -1 }
+    input.onProps?.(props)
+    unpublished.push({ ...input, props })
+    if (failWrite) throw new Error('unconfirmed')
+    return { release: { documentId: 'U' }, props }
   },
 }))
 vi.mock('../storage', async (orig) => ({
@@ -132,5 +146,30 @@ describe('publishRelease superseding a release (D-504)', () => {
     // without a shown tip (the form had none), the tip read now is recorded
     await publishRelease(sdk, auth, repo, { ...input, tagTip: undefined }, storage)
     expect(written[written.length - 1]).toMatchObject({ targetOid: 'ef'.repeat(20) })
+  })
+
+  it('restoring an unpublished public release carries forward its assets, title and notes', async () => {
+    failWrite = false
+    written.length = 0
+    readList = { current: [], previous: [{ ...current, id: 'u1', delta: -1 }] }
+    const { assets } = await publishRelease(sdk, auth, repo, { tagName: 'v1', name: '', notes: '', draft: 'd3', files: [], yanked: false }, storage)
+    readList = { current: [], previous: [] }
+    expect(assets.map((a) => a.name)).toEqual(kept)
+    expect(written[0]).toMatchObject({ tagName: 'v1', name: 'One', notes: 'first notes' })
+  })
+
+  it('unpublishing a public release writes delta -1 and preserves exact props + intent on retry', async () => {
+    unpublished.length = 0
+    failWrite = true
+    const err = (await publishRelease(sdk, auth, repo, { tagName: 'v1', name: '', notes: '', draft: 'du', files: [], unpublish: true }, storage).catch((x: unknown) => x)) as InstanceType<typeof ReleaseWriteError>
+    expect(err).toBeInstanceOf(ReleaseWriteError)
+    expect(err.resolved.unpublishProps).toMatchObject({ tagName: 'v1', name: 'One', delta: -1 })
+    expect(err.resolved.unpublishIntent).toMatch(/^du:/)
+
+    failWrite = false
+    await publishRelease(sdk, auth, repo, { tagName: 'v1', name: '', notes: '', draft: 'du', files: [], unpublish: true, stored: err.resolved }, storage)
+    expect(unpublished).toHaveLength(2)
+    expect(unpublished[1]!['intent']).toBe(unpublished[0]!['intent'])
+    expect(unpublished[1]!['storedProps']).toEqual(err.resolved.unpublishProps)
   })
 })

@@ -77,7 +77,7 @@ import { contractOf, repoSource } from './source'
 import { MAX_PATTERN_CHARS } from './settings'
 import { starShape } from './star-shape'
 import { writeLock, writeTransition, type StateTarget } from './transitions'
-import { LAG_RETRY_MS, retryAfterLag } from './lag-retry'
+import { LAG_RETRY_MS, isRuleRefusal, retryAfterLag } from './lag-retry'
 import { sleep } from '../sdk/facade'
 import { retryWhileMissing } from '../view/retry'
 import { noteParticipation } from '../view/participation'
@@ -1118,10 +1118,81 @@ export async function readTagLive(sdk: EvoSDK, repo: RepoRef, tagName: string): 
 /**
  * The `release.delta` of a publish, an edit or a yank (RC1 O-04 `oneLive`): +1 when the tag has no
  * live release, 0 when it has one (the new document supersedes it). Releases are never deleted;
- * an unpublish (-1) is not offered here.
+ * {@link unpublishRelease} writes -1 to take a live public release down.
  */
 export function publishDelta(live: number): 1 | 0 {
   return live >= 1 ? 0 : 1
+}
+
+/**
+ * The document fields of a public release unpublish (`delta: -1`), carrying the tag's newest
+ * revision forward verbatim (parity with forge-core `unpublish_props`). Keeping `assets` as its
+ * raw JSON string preserves any extra keys a round-trip parse would drop.
+ */
+export function unpublishReleaseProps(tagName: string, newest: PlainDocument): Record<string, unknown> {
+  const fields: Record<string, unknown> = {
+    tagName,
+    yanked: newest['yanked'] === true,
+    delta: -1,
+  }
+  if (typeof newest['name'] === 'string' && newest['name'].length > 0) fields['name'] = newest['name']
+  if (typeof newest['notes'] === 'string' && newest['notes'].length > 0) fields['notes'] = newest['notes']
+  if (typeof newest['assets'] === 'string' && newest['assets'].length > 0) fields['assets'] = newest['assets']
+  return fields
+}
+
+/**
+ * Unpublish a live public release: writes a revision of `tagName` with `delta` −1 carrying its
+ * newest revision's fields verbatim (parity with forge-core `Collab::unpublish_release`).
+ * Maintainer-only at consensus; refused before signing when the tag is not currently live.
+ */
+export async function unpublishRelease(
+  sdk: EvoSDK,
+  auth: WriteAuth,
+  repo: RepoRef,
+  input: {
+    readonly tagName: string
+    readonly intent?: string
+    /** Exact props captured before an unconfirmed write so a retry finishes the same signed write. */
+    readonly storedProps?: Readonly<Record<string, unknown>>
+    readonly onProps?: (props: Record<string, unknown>) => void
+  },
+): Promise<{ readonly release: WriteResult; readonly props: Record<string, unknown> }> {
+  if (repo.visibility === 'private') {
+    throw new Error("unpublishRelease is for a public repo's release; private repos use createRelease with unpublished: true")
+  }
+  if (!isRc1TagName(input.tagName)) throw new Error(`${JSON.stringify(input.tagName)} is not a tag name git accepts`)
+  let props: Record<string, unknown>
+  if (input.storedProps !== undefined) {
+    props = { ...input.storedProps }
+  } else {
+    const docs = await queryAllDocuments(
+      sdk,
+      repoSource(repo).repoQuery(DOC.release, { where: [['tagName', '==', input.tagName]], orderBy: [['$createdAt', 'asc']] }),
+    )
+    const plain = docs.filter((d) => d['enc'] == null)
+    const live = plain.reduce((sum, d) => sum + (typeof d['delta'] === 'number' ? d['delta'] : 0), 0)
+    if (live < 1 || plain.length === 0) throw new Error(`release ${input.tagName} is not published`)
+    const newest = [...plain].sort((a, b) => {
+      const ac = typeof a['$createdAt'] === 'number' ? a['$createdAt'] : 0
+      const bc = typeof b['$createdAt'] === 'number' ? b['$createdAt'] : 0
+      if (bc !== ac) return bc - ac
+      const aid = typeof a['$id'] === 'string' ? a['$id'] : ''
+      const bid = typeof b['$id'] === 'string' ? b['$id'] : ''
+      return aid < bid ? 1 : aid > bid ? -1 : 0
+    })[0]!
+    props = unpublishReleaseProps(input.tagName, newest)
+  }
+  input.onProps?.(props)
+  try {
+    const release = await writeRepoDoc(sdk, auth, repo, DOC.release, props, input.intent)
+    return { release, props }
+  } catch (e) {
+    if (isRuleRefusal(e, ONE_LIVE_RULE)) throw new Error(`release ${input.tagName} is not published`)
+    throw e
+  } finally {
+    repoContentWritten(repo)
+  }
 }
 
 /** The fields of a release revision a writer states (the sealed-only ones on a private repo). */
