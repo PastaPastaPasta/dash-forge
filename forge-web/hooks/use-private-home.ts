@@ -119,7 +119,7 @@ export function refreshPrivateHome(repo: RepoHome['repo']): void {
  * A member's home, re-read (its session's refs dropped first) until it shows the ref moves this
  * tab made (L-09): a node a block behind still answers with the tip before a merge.
  */
-export async function readOwnMoves(repo: RepoHome['repo'], load: () => Promise<RepoHome>): Promise<RepoHome> {
+export async function readOwnMoves(repo: RepoHome['repo'], load: () => Promise<RepoHome>, signal?: AbortSignal): Promise<RepoHome> {
   const shows = (h: RepoHome): boolean => showsOwnRefMoves(h.repo, [...h.branches, ...h.tags])
   const attempts = awaitingOwnRefMoves() ? OWN_MOVE_ATTEMPTS : 0
   let first = true
@@ -131,8 +131,11 @@ export async function readOwnMoves(repo: RepoHome['repo'], load: () => Promise<R
     },
     shows,
     attempts,
+    undefined,
+    signal,
   )
-  if (attempts > 0 && !shows(home)) forgetOwnRefMoves(home.repo)
+  // Stopped early (unmounted, or a newer reload): the next read still waits for the move.
+  if (attempts > 0 && signal?.aborted !== true && !shows(home)) forgetOwnRefMoves(home.repo)
   return home
 }
 
@@ -255,7 +258,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     return withLetterReader(h, letters)
   }
   const state = useAsync<RepoHome>(
-    async () => {
+    async (signal) => {
       const base = home as RepoHome
       const generation = privateSessionGeneration()
       const written = writes.get(repoId) ?? 0
@@ -275,7 +278,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
       // an interactive unlock in this tab first.
       if (controller.unlockScope() === 'signing') return { ...base, private: { access: 'locked' } }
       const session = await loadPrivateSessionCached(sdk!, base.repo, network, identity, sessionUnwrapper(ops))
-      const decrypted = await withLetters(await readOwnMoves(base.repo, () => loadPrivateHome(sdk!, base, session)), generation)
+      const decrypted = await withLetters(await readOwnMoves(base.repo, () => loadPrivateHome(sdk!, base, session), signal), generation)
       // A lock while this ran ended the session: nothing decrypted may be kept or shown.
       if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read this private repo')
       // From here on, this repo's links carry tokens instead of decrypted names.

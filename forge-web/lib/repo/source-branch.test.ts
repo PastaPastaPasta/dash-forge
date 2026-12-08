@@ -6,13 +6,11 @@ import type { RefState } from '../rules'
 import type { RepoRef } from './contract'
 import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, readPrivateBranchState, type BranchWrite } from './source-branch'
 
-const resolveCalls = vi.hoisted(() => [] as { fresh: boolean | undefined }[])
-vi.mock('./config', () => ({ readConfigHistory: async () => [] }))
-vi.mock('./refs', () => ({
-  readRefUpdates: async () => [],
-  resolveRefByHash: async (_s: unknown, _r: unknown, _h: string, _c: unknown, _a: unknown, o: { fresh?: boolean } = {}) => {
-    resolveCalls.push({ fresh: o.fresh })
-    return { refName: 'refs/heads/feature', state: { state: 'resolved', oid: 'c'.repeat(40) } }
+const readNowCalls = vi.hoisted(() => [] as string[])
+vi.mock('./ref-admin', () => ({
+  readRefNow: async (_s: unknown, _r: unknown, refName: string) => {
+    readNowCalls.push(refName)
+    return { state: { state: 'resolved', oid: 'c'.repeat(40) }, patterns: [], routing: null }
   },
 }))
 
@@ -192,10 +190,13 @@ describe("readPrivateBranchState: a private repo's branch before the merge box d
     await expect(readPrivateBranchState(sdk, priv, 'refs/heads/feature')).rejects.toThrow(/sealed/)
   })
 
-  it("reads the branch fresh from the chain through the member's session", async () => {
-    resolveCalls.length = 0
+  it("reads the branch fresh from the chain through the member's session (readRefNow)", async () => {
+    readNowCalls.length = 0
     const state = await readPrivateBranchState(sdk, { ...priv, session: {} as never }, 'refs/heads/feature')
     expect(state).toEqual({ state: 'resolved', oid: 'c'.repeat(40) })
-    expect(resolveCalls).toEqual([{ fresh: true }])
+    expect(readNowCalls).toEqual(['refs/heads/feature'])
+    // Not a plain branch: nothing is read.
+    expect(await readPrivateBranchState(sdk, { ...priv, session: {} as never }, 'refs/mirror/pull/1/head')).toBeNull()
+    expect(readNowCalls).toHaveLength(1)
   })
 })

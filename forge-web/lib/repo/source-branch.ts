@@ -12,8 +12,7 @@ import { bytesToBase64 } from '../sdk'
 import type { RepoRef } from './contract'
 import { refNameHash } from './push'
 import { readRefNow } from './ref-admin'
-import { readConfigHistory } from './config'
-import { readRefUpdates, resolveRefByHash } from './refs'
+import { readRefUpdates } from './refs'
 
 /**
  * The branch's resolved state, or null when it cannot be known from here: not a plain branch
@@ -33,8 +32,7 @@ export async function readBranchState(sdk: EvoSDK, repo: RepoRef, refName: strin
 export async function readPrivateBranchState(sdk: EvoSDK, repo: RepoRef, refName: string): Promise<RefState | null> {
   if (repo.session === undefined) throw new Error("a private repo's branches are sealed: read it as a member first")
   if (!isPlainBranchRef(refName)) return null
-  const ref = await resolveRefByHash(sdk, repo, bytesToBase64(refNameHash(refName)), await readConfigHistory(sdk, repo), undefined, { fresh: true })
-  return ref?.state ?? null
+  return (await readRefNow(sdk, repo, refName)).state
 }
 
 /**

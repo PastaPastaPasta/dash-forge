@@ -47,7 +47,7 @@ vi.mock('@/lib/sdk', () => ({ queryDocuments: async () => [] }))
 vi.mock('@/lib/view', () => ({ loadPrivateHome: async () => null, withMembersSession: () => null }))
 
 import { readOwnMoves, usePrivateHome, type PrivateHomeState } from './use-private-home'
-import { awaitingOwnRefMoves, resetOwnRefMoves } from '@/lib/view/own-ref-moves'
+import { awaitingOwnRefMoves, OWN_MOVE_WAIT_MS, resetOwnRefMoves } from '@/lib/view/own-ref-moves'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -137,6 +137,35 @@ describe("a member's private home after this tab moved a ref (a browser merge)",
     await vi.advanceTimersByTimeAsync(2_000)
     expect((await out).branches[0]).toMatchObject({ state: { oid: NEW } })
     expect(n).toBe(2)
+    expect(awaitingOwnRefMoves()).toBe(false)
+  })
+
+  it('stops re-reading once aborted (unmounted, or a newer reload), and keeps waiting for the move', async () => {
+    vi.useFakeTimers()
+    for (const l of state.written) l({ repoId: 'R' }, { refName: 'refs/heads/main', newOid: NEW })
+    const abort = new AbortController()
+    let n = 0
+    const out = readOwnMoves(
+      homeAt(OLD).repo,
+      async () => {
+        n++
+        return homeAt(OLD)
+      },
+      abort.signal,
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    abort.abort()
+    await vi.advanceTimersByTimeAsync(20_000)
+    await out
+    expect(n).toBe(1)
+    expect(awaitingOwnRefMoves()).toBe(true)
+  })
+
+  it('stops waiting for a move nobody read before it lapsed', () => {
+    vi.useFakeTimers()
+    for (const l of state.written) l({ repoId: 'R' }, { refName: 'refs/heads/main', newOid: NEW })
+    expect(awaitingOwnRefMoves()).toBe(true)
+    vi.advanceTimersByTime(OWN_MOVE_WAIT_MS + 1)
     expect(awaitingOwnRefMoves()).toBe(false)
   })
 

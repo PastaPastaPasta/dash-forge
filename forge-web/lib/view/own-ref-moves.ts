@@ -25,8 +25,13 @@ onRepoContentWritten((repo, moved) => {
   expected.set(repo.repoId, tips)
 })
 
-/** Whether this tab waits for any ref move to show. */
+/** Whether this tab waits for any ref move to show. Lapsed moves are forgotten first (no read may come to judge them). */
 export function awaitingOwnRefMoves(): boolean {
+  const now = Date.now()
+  for (const [repoId, tips] of expected) {
+    for (const [refName, { until }] of tips) if (now > until) tips.delete(refName)
+    if (tips.size === 0) expected.delete(repoId)
+  }
   return expected.size > 0
 }
 
