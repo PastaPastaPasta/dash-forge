@@ -21,9 +21,10 @@ type RunKeyedHandler = (
   targetRef: string,
 ) => Promise<{ readonly commit: FileCommit; readonly run: FileCommitRun }>
 
-const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privateCloseListeners, runKeyedBox, prefsBox } =
+const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privateCloseListeners, runKeyedBox, prefsBox, platformKind } =
   vi.hoisted(() => ({
     prefsBox: { mergeName: 'Alice Example', mergeEmail: 'alice@example.com' },
+    platformKind: { kind: 'only' as 'only' | 'fallback' },
     pushMock: vi.fn(),
     savePrDraftMock: vi.fn(),
     forgetPrivateHomeMock: vi.fn(),
@@ -91,7 +92,7 @@ vi.mock('@/components/repo/merge-upload', () => ({
     upload: vi.fn(async () => ({ storage: 1 as const, chunkCount: 0, uris: ['https://example.test/p'] })),
     choiceFor: () => ({
       label: 'Dash Platform',
-      platform: { kind: 'only' as const, reason: 'Default' },
+      platform: { kind: platformKind.kind, reason: 'Default' },
       platformCredits: 1000,
       allowByDefault: true,
     }),
@@ -187,6 +188,7 @@ beforeEach(() => {
   forgetPrivateHomeMock.mockReset()
   guardCheckMock.mockReset().mockReturnValue(true)
   prefsBox.mergeName = 'Alice Example'
+  platformKind.kind = 'only'
   prefsBox.mergeEmail = 'alice@example.com'
   privateCloseListeners.clear()
   host = document.createElement('div')
@@ -469,5 +471,50 @@ describe('FileCommitPanel', () => {
     })
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
     expect(q('file-commit-disabled-reason')?.textContent).toBe('Set your commit name and email first.')
+  })
+  it('leaves a fallback-only storage cap out of the total, as the merge panel does', () => {
+    platformKind.kind = 'fallback'
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Update a.txt"
+          submitLabel="Commit changes"
+          estimatedBytes={100}
+          draftKey="d6"
+          buildCommit={vi.fn()}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+    const writes = sumPreviews([previewCreate('packManifest', {}, EXISTING), previewCreate('protectedRefUpdate', {}, EXISTING)])
+    const expected = document.createElement('div')
+    const expectedRoot = createRoot(expected)
+    act(() => expectedRoot.render(<CostPreview cost={writes} />))
+    expect(q('cost-preview')?.textContent).toBe(expected.textContent)
+    act(() => expectedRoot.unmount())
+  })
+
+  it('says the branch is loading when the reader is not ready yet', () => {
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+          reader={null}
+          defaultSummary="Update a.txt"
+          submitLabel="Commit changes"
+          estimatedBytes={100}
+          draftKey="d7"
+          buildCommit={vi.fn()}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+    expect(q('file-commit-disabled-reason')?.textContent).toBe('Loading the branch…')
   })
 })

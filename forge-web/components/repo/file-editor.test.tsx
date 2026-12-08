@@ -17,6 +17,7 @@ import type { ObjectReader, RepoHome } from '@/lib/view'
 import { serializeTree } from '@/lib/view/git-objects'
 
 const pushMock = vi.fn()
+const runBox: { hang: boolean } = { hang: false }
 const replaceMock = vi.fn()
 const privateCloseListeners = new Set<() => void>()
 
@@ -85,6 +86,19 @@ vi.mock('@/components/markdown-view', () => ({
   MarkdownView: ({ source }: { source: string }) => <div data-testid="rendered-markdown">{source}</div>,
 }))
 
+vi.mock('@/lib/spend-toast', () => ({
+  spendAction: async <T,>(_labels: unknown, fn: (tag: <S>(s: S) => S) => Promise<T>) => fn((s) => s),
+}))
+
+vi.mock('@/lib/git/commit-runner', async (orig) => {
+  const actual = await orig<typeof import('@/lib/git/commit-runner')>()
+  return {
+    ...actual,
+    runKeyedFileCommit: (...args: Parameters<typeof actual.runKeyedFileCommit>) =>
+      runBox.hang ? new Promise(() => undefined) : actual.runKeyedFileCommit(...args),
+  }
+})
+
 const { FileEditorBody } = await import('./file-editor')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -139,6 +153,8 @@ let root: Root
 beforeEach(() => {
   pushMock.mockReset()
   replaceMock.mockReset()
+  runBox.hang = false
+  window.history.replaceState(null, '', window.location.href)
   privateCloseListeners.clear()
   window.localStorage.clear()
   window.sessionStorage.clear()
@@ -577,6 +593,7 @@ describe('FileEditorBody', () => {
       expect(q('confirm-discard-changes')).not.toBeNull()
       expect(back).not.toHaveBeenCalled()
 
+      window.history.replaceState(null, '', window.location.href)
       const keep = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Keep editing')
       act(() => keep?.click())
       expect(q('confirm-discard-changes')).toBeNull()
@@ -629,5 +646,92 @@ describe('FileEditorBody', () => {
     act(() => q('editor-tab-preview')?.click())
     expect(q('editor-rename-banner')).not.toBeNull()
     expect(q('editor-no-content-changes')?.textContent).toBe('No content changes.')
+  })
+  function renderEdit(): void {
+    const orig = new TextEncoder().encode('alpha\n')
+    act(() => {
+      root.render(
+        <FileEditorBody
+          mode="edit"
+          home={makeHome('public')}
+          addr={addr}
+          refParam=""
+          access={makeAccess()}
+          reader={{ readObject: vi.fn() }}
+          initialPath="a.txt"
+          originalBytes={orig}
+          originalMode={0o100644}
+          decoded={decodeEditableText(orig)!}
+          cancelHref="/repo/blob/?owner=alice&name=project&path=a.txt"
+        />,
+      )
+    })
+  }
+
+  it('keeps the page on Back while a commit runs, with no Discard', async () => {
+    runBox.hang = true
+    const pushState = vi.spyOn(window.history, 'pushState')
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined)
+    try {
+      renderEdit()
+      act(() => {
+        setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'beta\n')
+      })
+      await act(async () => {
+        q('file-commit-submit')?.click()
+        await Promise.resolve()
+      })
+      expect((q('file-content-textarea') as HTMLTextAreaElement).disabled).toBe(true)
+      const pushes = pushState.mock.calls.length
+      window.history.replaceState(null, '', window.location.href)
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      expect(q('commit-running-notice')?.textContent).toContain('Stay on this page until it finishes.')
+      expect(q('confirm-discard-changes')).toBeNull()
+      expect(pushState.mock.calls.length).toBe(pushes + 1)
+      expect(back).not.toHaveBeenCalled()
+    } finally {
+      pushState.mockRestore()
+      back.mockRestore()
+    }
+  })
+
+  it('does not stack a second guard entry when the current one already is the guard', () => {
+    window.history.replaceState({ forgeEditBackGuard: true }, '', window.location.href)
+    const pushState = vi.spyOn(window.history, 'pushState')
+    try {
+      renderEdit()
+      act(() => {
+        setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'beta\n')
+      })
+      expect(pushState).not.toHaveBeenCalled()
+    } finally {
+      pushState.mockRestore()
+    }
+  })
+
+  it('leaves to the file when Discard after Back has no earlier page to go to', () => {
+    vi.useFakeTimers()
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined)
+    try {
+      renderEdit()
+      act(() => {
+        setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'beta\n')
+      })
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      act(() => q('confirm-discard-changes')?.click())
+      expect(back).toHaveBeenCalledTimes(1)
+      expect(replaceMock).not.toHaveBeenCalled()
+      act(() => {
+        vi.advanceTimersByTime(600)
+      })
+      expect(replaceMock).toHaveBeenCalledWith('/repo/blob/?owner=alice&name=project&path=a.txt')
+    } finally {
+      back.mockRestore()
+      vi.useRealTimers()
+    }
   })
 })

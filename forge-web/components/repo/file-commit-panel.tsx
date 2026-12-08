@@ -240,10 +240,10 @@ export function FileCommitPanel({
   const allowPlatform = allowTouched ?? choice?.allowByDefault ?? false
   const preAgreedCredits =
     choice !== null && choice.platform.kind !== 'never' && allowPlatform ? choice.platformCredits : null
+  const capInTotal = preAgreedCredits !== null && choice?.platform.kind !== 'fallback'
   const cost = useMemo(
-    () =>
-      preAgreedCredits !== null && !uploadPaid ? sumPreviews([writesCost, previewCredits(preAgreedCredits)]) : writesCost,
-    [preAgreedCredits, uploadPaid, writesCost],
+    () => (capInTotal && preAgreedCredits !== null && !uploadPaid ? sumPreviews([writesCost, previewCredits(preAgreedCredits)]) : writesCost),
+    [capInTotal, preAgreedCredits, uploadPaid, writesCost],
   )
 
   const unlockFirst = signer === null && sessionLocked
@@ -268,7 +268,8 @@ export function FileCommitPanel({
       (storageNeedsUnlock ? 'Unlock this tab to use your storage settings.' : null) ??
       (storageError !== null ? 'Fix your storage settings first.' : null) ??
       (unlockFirst ? null : guard.disabledReason) ??
-      (!unlockFirst && upload === null ? 'Reading your storage settings…' : null))
+      (!unlockFirst && upload === null ? 'Reading your storage settings…' : null) ??
+      (!access.isInitial && reader === null ? 'Loading the branch…' : null))
 
   const submit = useCallback(async (): Promise<void> => {
     if (runningRef.current || disabled || summaryProblem !== null || branchProblem !== null || who === null) return
@@ -586,7 +587,7 @@ export function FileCommitPanel({
           disabled={busy}
           ownerUnset={ownerStorageUnset}
           noun="commit"
-          priceChip={false}
+          priceChip={choice?.platform.kind === 'fallback'}
         />
       )}
 

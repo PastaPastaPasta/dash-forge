@@ -529,10 +529,15 @@ export function FileEditorBody({
   // Browser Back while dirty: a duplicate history entry absorbs it, and the discard dialog asks.
   const dirtyRef = useRef(dirty)
   dirtyRef.current = dirty
+  const busyRef = useRef(busy)
+  busyRef.current = busy
+  const [runningNotice, setRunningNotice] = useState(false)
   const backArmed = useRef(false)
+  const backFallback = useRef<ReturnType<typeof setTimeout> | null>(null)
   const armBack = useCallback(() => {
     if (backArmed.current) return
     backArmed.current = true
+    if ((window.history.state as Record<string, unknown> | null)?.[BACK_GUARD] === true) return
     window.history.pushState({ ...(window.history.state as object | null), [BACK_GUARD]: true }, '', window.location.href)
   }, [])
   const leave = useCallback(
@@ -548,18 +553,40 @@ export function FileEditorBody({
     [router],
   )
   useEffect(() => {
-    if (dirty) armBack()
-  }, [dirty, armBack])
+    if (dirty || busy) armBack()
+  }, [dirty, busy, armBack])
   useEffect(() => {
     const onPopState = (e: PopStateEvent): void => {
+      if (backFallback.current !== null) {
+        clearTimeout(backFallback.current)
+        backFallback.current = null
+      }
       if (!backArmed.current || (e.state as Record<string, unknown> | null)?.[BACK_GUARD] === true) return
       backArmed.current = false
-      if (dirtyRef.current) setPendingHref(BACK)
-      else window.history.back()
+      if (busyRef.current) {
+        armBack()
+        setRunningNotice(true)
+      } else if (dirtyRef.current) {
+        setPendingHref(BACK)
+      } else {
+        window.history.back()
+      }
     }
     window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [])
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      if (backFallback.current !== null) clearTimeout(backFallback.current)
+    }
+  }, [armBack])
+  // Back with nothing behind this page (a new tab, a deep link) goes nowhere: leave to the file instead.
+  const goBack = useCallback(() => {
+    setLeaving(true)
+    backFallback.current = setTimeout(() => {
+      backFallback.current = null
+      router.replace(cancelHref)
+    }, 500)
+    window.history.back()
+  }, [router, cancelHref])
 
   const keepEditing = useCallback(() => {
     if (pendingHref === BACK) armBack()
@@ -851,8 +878,7 @@ export function FileEditorBody({
                 committedRef.current = true
                 setPendingHref(null)
                 if (dest === BACK) {
-                  setLeaving(true)
-                  window.history.back()
+                  goBack()
                 } else {
                   leave(dest)
                 }
@@ -866,6 +892,21 @@ export function FileEditorBody({
       >
         <p className="text-dense text-anvil-600 dark:text-anvil-300">
           Nothing has been committed.
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={runningNotice}
+        onClose={() => setRunningNotice(false)}
+        title="A commit is running"
+        footer={
+          <Button variant="primary" onClick={() => setRunningNotice(false)} data-testid="commit-running-ok">
+            Stay on this page
+          </Button>
+        }
+      >
+        <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="commit-running-notice">
+          Stay on this page until it finishes.
         </p>
       </Dialog>
     </div>
