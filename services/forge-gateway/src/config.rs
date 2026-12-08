@@ -111,6 +111,10 @@ pub struct Config {
     #[arg(long, env = "GATEWAY_CLONES_PER_MIN", default_value_t = 30)]
     pub clones_per_min: u32,
 
+    /// Uncached link-preview PNG renders (`/og/*.png`) per minute per client address.
+    #[arg(long, env = "GATEWAY_PNG_RENDERS_PER_MIN", default_value_t = 30)]
+    pub png_renders_per_min: u32,
+
     /// Concurrent `git-upload-pack`s per client address.
     #[arg(long, env = "GATEWAY_CLONES_PER_CLIENT", default_value_t = 2)]
     pub clones_per_client: usize,
@@ -178,6 +182,7 @@ impl Config {
             p.filter(|v| !v.as_os_str().is_empty())
         }
         self.public_url = some(self.public_url);
+        self.web_url = self.web_url.trim().to_string();
         self.wake_url = some(self.wake_url);
         self.wake_secret_file = some_path(self.wake_secret_file);
         self.helper_dir = some_path(self.helper_dir);
@@ -194,10 +199,9 @@ impl Config {
             return Err("GATEWAY_CACHE_MAX must be at least GATEWAY_REPO_MAX".into());
         }
         if let Some(u) = &self.public_url {
-            if !(u.starts_with("https://") || u.starts_with("http://")) {
-                return Err("GATEWAY_PUBLIC_URL must be an http(s) URL".into());
-            }
+            validate_base_url("GATEWAY_PUBLIC_URL", u, true)?;
         }
+        validate_base_url("GATEWAY_WEB_URL", &self.web_url, false)?;
         Ok(self)
     }
 
@@ -244,6 +248,45 @@ impl Config {
         c.cold_wait_secs = 30;
         c
     }
+}
+
+/// Whether `host` names the local machine (`localhost`, `127.0.0.0/8`, `::1`).
+fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    h.eq_ignore_ascii_case("localhost")
+        || h.parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Check a configured base URL: must parse with a host, have no userinfo/query/fragment, and
+/// use `https://` (or `http://` when `allow_any_http` is set, or for loopback hosts in local
+/// tests).
+fn validate_base_url(field: &str, raw: &str, allow_any_http: bool) -> Result<(), String> {
+    let u = reqwest::Url::parse(raw.trim()).map_err(|_| format!("{field} must be a valid URL"))?;
+    let host = u
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| format!("{field} must have a host"))?;
+    let scheme_ok = match u.scheme() {
+        "https" => true,
+        "http" => allow_any_http || is_loopback_host(host),
+        _ => false,
+    };
+    if !scheme_ok {
+        return Err(if allow_any_http {
+            format!("{field} must be an http(s) URL")
+        } else {
+            format!("{field} must be an https URL (http is allowed for loopback only)")
+        });
+    }
+    if !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
+    {
+        return Err(format!("{field} must not have userinfo, query or fragment"));
+    }
+    Ok(())
 }
 
 /// `20G`, `512M`, `64K` or a plain byte count (powers of 1024; a trailing `B`/`iB` is allowed).
@@ -335,5 +378,34 @@ mod tests {
         assert_eq!(c.listen.ip().to_string(), "127.0.0.1");
         assert_eq!(c.trust_proxy, TrustProxy::None);
         assert_eq!(c.public_base(), "http://127.0.0.1:8080");
+    }
+
+    #[test]
+    fn web_url_requires_https_or_loopback_http() {
+        for ok in [
+            "https://forge.dashhq.org",
+            "https://forge.dashhq.org/sub/",
+            "http://127.0.0.1:3000",
+            "http://localhost:8080",
+            "http://[::1]:3000",
+        ] {
+            let mut c = Config::parse_from(["forge-gateway"]);
+            c.web_url = ok.into();
+            assert!(c.checked().is_ok(), "{ok} should be accepted");
+        }
+        for bad in [
+            "http://forge.dashhq.org",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+            "https://user:pass@forge.dashhq.org",
+            "https://forge.dashhq.org?x=1",
+            "https://forge.dashhq.org#frag",
+            "not-a-url",
+            "",
+        ] {
+            let mut c = Config::parse_from(["forge-gateway"]);
+            c.web_url = bad.into();
+            assert!(c.checked().is_err(), "{bad:?} should be rejected");
+        }
     }
 }

@@ -96,6 +96,8 @@ pub async fn run(cfg: Config) -> Result<()> {
         contact: cfg.contact.clone(),
         per_user_daily: cfg.limits.per_user_daily,
         daily_budget: cfg.limits.daily_send_budget,
+        push_hosts: cfg.push_hosts.clone(),
+        insecure_local: cfg.insecure_local,
     });
     let (feed_tx, feed_rx) = watch::channel(BTreeSet::new());
     let mentions = Arc::new(RwLock::new(MentionIndex::default()));
@@ -199,7 +201,11 @@ fn channels(cfg: &Config) -> Result<Channels> {
         secret_env("FORGE_NOTIFY_VAPID_PRIVATE_KEY")?,
         &cfg.vapid_subject,
     ) {
-        (Some(k), Some(subject)) => Some(Arc::new(WebPusher::new(k.as_str(), subject)?)),
+        (Some(k), Some(subject)) => Some(Arc::new(WebPusher::with_insecure_local(
+            k.as_str(),
+            subject,
+            cfg.insecure_local,
+        )?)),
         (None, None) => None,
         _ => {
             return Err(NotifyError::Config(

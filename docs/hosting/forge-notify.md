@@ -139,7 +139,7 @@ Every setting is a flag of `forge-notify serve` or the environment variable name
 | `FORGE_NOTIFY_DAILY_SEND_BUDGET` | 20000 | Mails (confirmation mails included) and pushes per day, in total |
 | `FORGE_NOTIFY_PER_USER_DAILY` | 200 | Instant notices per subscriber per day (more wait for the digest) |
 | `FORGE_NOTIFY_PER_IP_PER_MINUTE` | 60 | API requests per minute per client address |
-| `FORGE_NOTIFY_TRUST_PROXY` | `none` (`cloudflare` in the compose file) | Where the client address for rate limits comes from: `none` (the socket peer), `cloudflare` (`CF-Connecting-IP`, which Cloudflare overwrites) or `forwarded` (the **last** `X-Forwarded-For` entry, the one your proxy appended) |
+| `FORGE_NOTIFY_TRUST_PROXY` | `none` | Where the client address for rate limits comes from: `none` (the socket peer), `cloudflare` (`CF-Connecting-IP`, which Cloudflare overwrites; set in `.env` when behind Cloudflare) or `forwarded` (the **last** `X-Forwarded-For` entry, the one your proxy appended) |
 | `FORGE_NOTIFY_INSECURE_LOCAL` | `false` | Allow http and loopback URLs and push endpoints. Local tests only. |
 | `RUST_LOG` | `info` | Log level |
 

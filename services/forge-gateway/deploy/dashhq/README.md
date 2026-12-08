@@ -22,8 +22,8 @@ The gateways hold no keys and spend nothing. Nothing on the volume needs a backu
 Run on pasta1 as `pasta` (in the `docker` group). Only `caddy` needs sudo. ufw limits SSH, so batch the steps into one connection. Set `REV` to the commit to deploy.
 
 ```sh
-REV=<commit>
-ssh pasta1 "curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/$REV/services/forge-gateway/deploy/dashhq/deploy.sh -o ~/forge-gateway/deploy.sh --create-dirs \
+REV=<40-char commit SHA or release tag>
+ssh pasta1 "curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/$REV/services/forge-gateway/deploy/dashhq/deploy.sh -o ~/forge-gateway/deploy.sh --create-dirs \
   && chmod +x ~/forge-gateway/deploy.sh \
   && FORGE_REV=$REV ~/forge-gateway/deploy.sh up mainnet \
   && FORGE_REV=$REV ~/forge-gateway/deploy.sh up testnet \

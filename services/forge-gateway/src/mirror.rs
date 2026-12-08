@@ -1020,9 +1020,16 @@ impl Mirrors {
     fn isolated(&self, mut c: Command, dir: &Path) -> Command {
         c.current_dir(dir)
             .env("HOME", &self.home)
+            .env("XDG_CONFIG_HOME", self.home.join(".config"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env_remove("GIT_DIR")
+            .env_remove("HTTP_PROXY")
+            .env_remove("HTTPS_PROXY")
+            .env_remove("ALL_PROXY")
+            .env_remove("http_proxy")
+            .env_remove("https_proxy")
+            .env_remove("all_proxy")
             .stdin(Stdio::null())
             .kill_on_drop(true);
         c
@@ -1136,6 +1143,18 @@ impl Mirrors {
             c.env_remove(k);
         }
         c.envs(src.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        // Re-assert proxy scrubbing and isolated XDG_CONFIG_HOME for git-remote-dash.
+        c.env("XDG_CONFIG_HOME", self.home.join(".config"));
+        for k in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            c.env_remove(k);
+        }
         c.args(memory_args())
             .arg("-c")
             .arg(format!("dash.maxPackInput={cap}"));
@@ -1433,6 +1452,95 @@ mod tests {
             "refs/forge-gateway/r/refs/heads/main",
         ] {
             assert!(!servable_ref(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn git_subprocesses_scrub_proxy_env_and_isolate_xdg_config_home() {
+        use std::collections::HashMap;
+        use std::ffi::OsStr;
+
+        // Exercise `Mirrors::git` directly on a minimal stub upstream.
+        struct DummyUpstream;
+        #[async_trait::async_trait]
+        impl Upstream for DummyUpstream {
+            fn network(&self) -> String {
+                "devnet-test".into()
+            }
+            fn forge_core(&self) -> String {
+                "Core".into()
+            }
+            async fn resolve(&self, _: &str, _: &str) -> Result<Option<RepoInfo>> {
+                Ok(None)
+            }
+            async fn snapshot(&self, _: &RepoInfo) -> Result<Option<Snapshot>> {
+                Ok(None)
+            }
+            async fn exists(&self, _: &RepoInfo) -> Result<bool> {
+                Ok(false)
+            }
+            fn fetch_source(&self, _: &RepoInfo) -> crate::upstream::FetchSource {
+                crate::upstream::FetchSource::default()
+            }
+            async fn description(&self, _: &RepoInfo) -> Result<String> {
+                Ok(String::new())
+            }
+            async fn stars(&self, _: &RepoInfo) -> Result<u64> {
+                Ok(0)
+            }
+            async fn open_issues(&self, _: &RepoInfo) -> Result<crate::upstream::OpenIssues> {
+                Ok(crate::upstream::OpenIssues::default())
+            }
+            async fn checks(&self, _: &RepoInfo, _: &str) -> Result<Vec<crate::upstream::Check>> {
+                Ok(Vec::new())
+            }
+            async fn releases(&self, _: &RepoInfo) -> Result<Vec<crate::upstream::ReleaseEntry>> {
+                Ok(Vec::new())
+            }
+            async fn issues(
+                &self,
+                _: &RepoInfo,
+                _: usize,
+            ) -> Result<Vec<crate::upstream::IssueEntry>> {
+                Ok(Vec::new())
+            }
+            async fn item_count(&self, _: &RepoInfo) -> Result<u64> {
+                Ok(0)
+            }
+            async fn item(
+                &self,
+                _: &RepoInfo,
+                _: crate::upstream::ItemKind,
+                _: u32,
+            ) -> Result<Option<crate::upstream::Item>> {
+                Ok(None)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Arc::new(Config::for_tests(dir.path().to_path_buf()));
+        let mirrors =
+            Mirrors::new(cfg, Arc::new(DummyUpstream), Arc::new(Metrics::default())).unwrap();
+        let cmd = mirrors.git(dir.path());
+        let envs: HashMap<&OsStr, Option<&OsStr>> = cmd.as_std().get_envs().collect();
+        let expected_xdg = dir.path().join("home").join(".config");
+        assert_eq!(
+            envs.get(OsStr::new("XDG_CONFIG_HOME")).copied(),
+            Some(Some(expected_xdg.as_os_str()))
+        );
+        for var in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            assert_eq!(
+                envs.get(OsStr::new(var)).copied(),
+                Some(None),
+                "{var} must be explicitly removed from subprocess env"
+            );
         }
     }
 }

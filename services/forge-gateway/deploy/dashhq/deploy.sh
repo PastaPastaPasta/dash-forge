@@ -2,8 +2,10 @@
 # dashhq's forge-gateways on one Docker + Caddy host, behind the Cloudflare proxy.
 # Idempotent: run any step again at any time. See README.md next to this file.
 #
-#   deploy.sh up <mainnet|testnet>       start or update the gateway (no sudo: docker group)
-#   deploy.sh caddy <mainnet|testnet>... serve those hostnames through Caddy (sudo; only after
+#   FORGE_REV=<40-char commit SHA or release tag> deploy.sh up <mainnet|testnet>
+#                                        start or update the gateway (no sudo: docker group)
+#   FORGE_REV=<40-char commit SHA or release tag> deploy.sh caddy <mainnet|testnet>...
+#                                        serve those hostnames through Caddy (sudo; only after
 #                                        their DNS points at this host, so ACME can succeed)
 #   deploy.sh verify <mainnet|testnet>   readyz + a plain git clone on loopback, and over the
 #                                        host's public IPv4 and IPv6 once Caddy serves it
@@ -11,13 +13,19 @@
 #                                        then answers 502 until it is up again)
 set -euo pipefail
 
-REV=${FORGE_REV:-master}
+REV=${FORGE_REV:-}
 RAW="https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/$REV/services/forge-gateway"
 BASE=${FORGE_GATEWAY_HOME:-$HOME/forge-gateway}
 CADDY_INCLUDE=/etc/caddy/forge-gateway.caddy
 CADDYFILE=/etc/caddy/Caddyfile
 
 die() { echo "deploy.sh: $*" >&2; exit 1; }
+require_rev() {
+  [[ -n $REV ]] || die "FORGE_REV is required: pass an explicit 40-char commit SHA or release tag (e.g. FORGE_REV=v0.4.0); refusing mutable default"
+  if [[ ! $REV =~ ^[0-9a-fA-F]{40}$ && ! $REV =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z._-]+)?$ ]]; then
+    die "FORGE_REV must be an immutable 40-char commit SHA or release tag (vX.Y.Z); refusing '$REV'"
+  fi
+}
 net_ok() { [[ ${1:-} == mainnet || ${1:-} == testnet ]] || die "network must be mainnet or testnet"; }
 host_of() { [[ $1 == mainnet ]] && echo git-forge.dashhq.org || echo testnet-git-forge.dashhq.org; }
 snippet_of() { [[ $1 == mainnet ]] && echo forge_gateway_mainnet || echo forge_gateway; }
@@ -25,12 +33,17 @@ port_of() { [[ $1 == mainnet ]] && echo 18081 || echo 18082; }
 sample_of() { [[ $1 == mainnet ]] && echo "${FORGE_SAMPLE_REPO:-forg3/dash-forge}" || echo "${FORGE_SAMPLE_REPO:-AyvEsSQfK5qBotCsi2gZpePa7DcniqWzZ281TaNsJGv7/forge-v2-demo}"; }
 
 fetch() {
-  if ! curl -fsSL --retry 3 "$RAW/$1" -o "$2.tmp"; then rm -f "$2.tmp"; die "could not fetch $1 at $REV"; fi
+  require_rev
+  if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 "$RAW/$1" -o "$2.tmp"; then
+    rm -f "$2.tmp"
+    die "could not fetch $1 at $REV"
+  fi
   mv "$2.tmp" "$2"
 }
 
 up() {
   local net=$1 dir=$BASE/$1 port; port=$(port_of "$net")
+  require_rev
   mkdir -p "$dir/deny"
   fetch docker-compose.yml "$dir/docker-compose.yml"
   fetch deploy/dashhq/docker-compose.override.yml "$dir/docker-compose.override.yml"
@@ -52,6 +65,7 @@ up() {
 }
 
 caddy_step() {
+  require_rev
   local tmp added_import=0; tmp=$(mktemp)
   fetch deploy/dashhq/forge-gateway.caddy "$tmp"
   for net in "$@"; do
