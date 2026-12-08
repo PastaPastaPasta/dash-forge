@@ -212,6 +212,11 @@ describe('dti/1 negatives', () => {
     const sig = hex(ed25519.sign(utf8(`dti/1|envelope|${canonical(unsignedExtra)}`), keys.authSecret))
     expect(verifyEnvelope({ ...unsignedExtra, sig })).toBe(false)
 
+    // Non-ASCII type exceeding MAX_TYPE_LEN (64 UTF-8 bytes, even when <= 64 UTF-16 code units) must be rejected to match Rust.
+    const longUtf8Type = { v: 1, room: V.room, type: 'é'.repeat(40), from: keys.authPub, at: '2026-11-24T19:30:31.000Z', body: {} }
+    const longTypeSig = hex(ed25519.sign(utf8(`dti/1|envelope|${canonical(longUtf8Type)}`), keys.authSecret))
+    expect(verifyEnvelope({ ...longUtf8Type, sig: longTypeSig })).toBe(false)
+
     // Small-order identity point (0100...00) must fail strict verification.
     const smallOrder = `01${'00'.repeat(31)}`
     const fakeSig = `01${'00'.repeat(63)}`

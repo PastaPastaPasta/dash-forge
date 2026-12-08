@@ -202,7 +202,7 @@ it('turnedDone: only a transition seen on this page, and not for requests this t
   expect(turnedDone(before, [r('a', 'ready')], new Set())).toBe(false)
 })
 
-it('ForgeOrgPage shows sent banner, dismiss, PublishOrg, OrgProfileEditor, earlier requests, and unreadLogs', () => {
+it('ForgeOrgPage shows sent banner, dismiss, OrgProfileEditor (without PublishOrg), earlier requests, and unreadLogs', () => {
   const forgeRecord = { ...record, room: record.orgId }
   page.records = [forgeRecord]
   page.showStubs = true
@@ -221,7 +221,7 @@ it('ForgeOrgPage shows sent banner, dismiss, PublishOrg, OrgProfileEditor, earli
   act(() => root.render(<OrgClient />))
 
   expect(host.querySelector('[data-testid="org-send"]')).not.toBeNull()
-  expect(host.querySelector('[data-testid="stub-publish-org"]')).not.toBeNull()
+  expect(host.querySelector('[data-testid="stub-publish-org"]')).toBeNull()
   expect(host.querySelector('[data-testid="stub-org-profile-editor"]')).not.toBeNull()
   expect(host.querySelector('[data-testid="org-unread-logs"]')?.textContent).toContain("One member's messages")
   expect(host.textContent).toContain('Earlier requests (1)')
@@ -232,14 +232,17 @@ it('ForgeOrgPage shows sent banner, dismiss, PublishOrg, OrgProfileEditor, earli
   expect(host.querySelector('[data-testid="org-dismissed"]')?.textContent).toBe('Dismissed · Back to Acme')
 })
 
-it('ForgeOrgPage surfaces request-load errors even when the organization read succeeded', () => {
+it('ForgeOrgPage shows a loading state while requests load and surfaces request-load errors even when the org read succeeded', () => {
   const forgeRecord = { ...record, room: record.orgId }
   page.records = [forgeRecord]
   page.forgeRead = { current: null }
   page.view = null
-  page.viewError = 'Could not read requests from Platform'
+  page.viewError = null
   page.params = new URLSearchParams({ id: record.orgId })
   act(() => root.render(<OrgClient />))
+  expect(host.textContent).toContain("Reading the organization's requests")
 
+  page.viewError = 'Could not read requests from Platform'
+  act(() => root.render(<OrgClient />))
   expect(host.textContent).toContain('Could not read requests from Platform')
 })

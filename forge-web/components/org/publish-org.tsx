@@ -14,7 +14,7 @@ import { DOC_ORG } from '@/lib/org/platform'
 import { rosterFields } from '@/lib/org/roster'
 import { DOC } from '@/lib/repo/contract'
 import { previewCreate, previewReplace, sumPreviews } from '@/lib/sdk/cost'
-import { orgPortFor, type OrgView } from '@/lib/org/service'
+import { isForgeRoom, orgPortFor, type OrgView } from '@/lib/org/service'
 import { readProfile } from '@/lib/repo/profile'
 import { namedAction } from '@/lib/spend-toast'
 import { useOrgWriteGuard } from './use-org-guard'
@@ -39,7 +39,7 @@ export function PublishOrg({ view }: { view: OrgView }): JSX.Element | null {
   const profile = useAsync(() => readProfile(sdk!, forge!, record.orgId), [record.orgId, ready, roster.source, landedPublish], { enabled: ready && sdk !== null && forge !== null })
   const pending = view.requests.some((r) => (r.status === 'collecting' || r.status === 'ready') && writesOrgOrProfile(r))
   const declared = declaresRoster(profile.data?.fields.links ?? [], network, roster)
-  if (forge === null || published || view.reconnect || view.unreadLogs > 0 || !profile.settled || profile.error !== null || pending || (roster.source === 'org' && declared)) return null
+  if (forge === null || isForgeRoom(record) || published || view.reconnect || view.unreadLogs > 0 || !profile.settled || profile.error !== null || pending || (roster.source === 'org' && declared)) return null
   const size = record.members.length
   // Its writes, as the organization pays for them: the roster unless it was read from Platform, and the profile with its declared link.
   const link = declaredOrgLink(network, roster.threshold, size)

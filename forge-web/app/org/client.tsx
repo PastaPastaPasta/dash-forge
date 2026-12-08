@@ -372,8 +372,10 @@ function ForgeOrgPage({ orgId, record, requestId, sent }: { orgId: string; recor
   const focused = linked !== null && !dismissed.has(linked.request.id) ? linked : null
   const shownLinked = focused !== null && !open.includes(focused) ? focused : null
   const earlier = visible.filter((r) => !isOpen(r) && r !== shownLinked)
+  const showRequestLoading = read !== null && view === null && error === null
   const showRequestError = error !== null && view === null && (read !== null || forge.error !== error)
   const showRequestsSection =
+    showRequestLoading ||
     showRequestError ||
     (view !== null &&
       (open.length > 0 ||
@@ -395,7 +397,7 @@ function ForgeOrgPage({ orgId, record, requestId, sent }: { orgId: string; recor
       {read === null && forge.error === null ? <LoadingBlock label="Reading the organization" /> : null}
       {forge.error !== null && read === null ? <ErrorState message={forge.error} onRetry={forge.reload} /> : null}
       {read !== null ? active.map((c) => <KeyChangeCard key={c.change.id} view={c} read={read} />) : null}
-      {view !== null && active.length === 0 ? <PublishOrg view={view} /> : null}
+      {/* Forge-made orgs publish their roster/profile during creation and key changes, not via PublishOrg. */}
       {view !== null ? <OrgProfileEditor view={view} /> : null}
       {read !== null && current !== null && active.length === 0 && repos.data !== null ? (
         <OrgNextStep orgId={orgId} noRepos={noRepos}>
@@ -411,6 +413,7 @@ function ForgeOrgPage({ orgId, record, requestId, sent }: { orgId: string; recor
       {showRequestsSection ? (
         <section className="space-y-3" aria-label="Open requests">
           <h2 className="text-prose">Open requests</h2>
+          {showRequestLoading ? <LoadingBlock label="Reading the organization's requests" /> : null}
           {showRequestError ? <ErrorState message={error} onRetry={reload} /> : null}
           {view !== null && view.unreadLogs > 0 ? (
             <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="org-unread-logs">
