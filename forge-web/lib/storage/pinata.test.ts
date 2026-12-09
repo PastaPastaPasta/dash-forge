@@ -101,4 +101,27 @@ describe('a Pinata profile', () => {
     expect(() => pinataUploadUrl(PINATA_UPLOAD_API, 'https://evil.example/x')).toThrow('outside Pinata')
     expect(() => pinataUploadUrl(PINATA_UPLOAD_API, 'https://pinata.cloud.evil.example/x')).toThrow('outside Pinata')
   })
+
+  it('never deletes a file Pinata reports as a duplicate', async () => {
+    const bytes = new TextEncoder().encode('PACK pinata')
+    const fetchMock = vi.fn(async () => json({ data: { id: 'old-1', cid: cidV1RawLeaves(new Uint8Array([1])), is_duplicate: true } }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(addVerified(settings, PINATA.secrets, bytes)).rejects.toThrow("Delete it in Pinata's Files page")
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries the probe lookup, then says Pinata does not list it', async () => {
+    vi.useFakeTimers()
+    try {
+      const cid = cidV1RawLeaves(new TextEncoder().encode('probe'))
+      const fetchMock = vi.fn(async () => json({ data: { files: [] } }))
+      vi.stubGlobal('fetch', fetchMock)
+      const done = unpin(settings, PINATA.secrets, cid).catch((e: unknown) => e as Error)
+      await vi.runAllTimersAsync()
+      expect((await done)?.message).toContain('Pinata does not list')
+      expect(fetchMock).toHaveBeenCalledTimes(5)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

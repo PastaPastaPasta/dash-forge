@@ -269,7 +269,8 @@ async function probeIpfs(p: StorageProfile & { settings: IpfsSettings }, report:
   }
 
   report('gateway', 'running', '')
-  if (cid === '' || s.gateway === '') report('gateway', 'skipped', s.gateway === '' ? 'no gateway configured: uploads are verified by CID and pin only' : 'needs the probe')
+  if (pinata) report('gateway', 'skipped', 'verified by the CID check')
+  else if (cid === '' || s.gateway === '') report('gateway', 'skipped', s.gateway === '' ? 'no gateway configured: uploads are verified by CID and pin only' : 'needs the probe')
   else {
     const r = await readBack(gatewayUrl(s.gateway, cid), body, true)
     if (r.ok) report('gateway', 'ok', `re-read through ${new URL(s.gateway).host}`)

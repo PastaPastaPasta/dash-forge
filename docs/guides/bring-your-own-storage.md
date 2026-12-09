@@ -188,7 +188,7 @@ The repo's `infra/docker-compose.yml` runs a local RustFS whose `forge-byo` buck
 
 ## IPFS with no node: Pinata
 
-[Pinata](https://pinata.cloud) stores IPFS content for you, so nothing runs on your computer or in a GitHub job. Its free plan (December 2026) holds 500 files and 1 GB, with no card.
+[Pinata](https://pinata.cloud) stores IPFS content for you, so nothing runs on your computer or in a GitHub job. Its free plan needs no card; see [Pinata's pricing](https://pinata.cloud/pricing) for its limits.
 
 1. Sign up at [app.pinata.cloud](https://app.pinata.cloud), then **API Keys → New Key**. Leave Admin off and set **Files: Write**; nothing else is needed. Copy the **JWT** it shows once.
 2. Add it:
@@ -196,9 +196,9 @@ The repo's `infra/docker-compose.yml` runs a local RustFS whose `forge-byo` buck
    - **dg:** `dg storage add pinata --kind pinata --pinning-token env:PINATA_JWT` (or `dg storage add` and choose *IPFS: Pinata*), then `dg storage test pinata`.
    - **GitHub Action:** `storage-kind: ipfs-pinata` with the JWT in the `PINATA_JWT` secret ([mirror guide](mirror-a-github-repo.md#the-workflow)).
 
-Each pack goes to Pinata as a public file with CID version 1, which Pinata builds with the import parameters below ([kubo](#ipfs-your-own-kubo-node)). Forge derives the CID itself and refuses the upload when Pinata reports another one. Files over 64 MiB go up resumably in 48 MiB parts (Pinata takes one request of at most 100 MB). Readers fetch the `ipfs://` CID through the shared gateways, as for any IPFS copy; `dg storage test` checks that one of them serves the probe.
+Each pack goes to Pinata as a public file with CID version 1, which Pinata builds with the import parameters below ([kubo](#ipfs-your-own-kubo-node)). Forge derives the CID itself and refuses the upload when Pinata reports another one. Files over 64 MiB go up resumably in 48 MiB parts (Pinata's docs limit a single upload request to 100 MB). Readers fetch the `ipfs://` CID through the shared gateways, as for any IPFS copy; `dg storage test` checks that one of them serves the probe.
 
-A Pinata profile is saved as a pinning-service profile whose API is `https://uploads.pinata.cloud`, so settings sync and older builds read it. An older `dg` or web app cannot upload with it: its push to that profile fails and records nothing. `dg ipfs pin` does not use a Pinata profile, because a Files-only key cannot pin someone else's CID on Pinata.
+A Pinata profile is saved as a pinning-service profile whose API is `https://uploads.pinata.cloud`, so settings sync and older builds read it. An older `dg` cannot upload with it: v0.3.2 calls it as a kubo node, and its push stops with [E502](../errors.md#e502), writing nothing to Platform. `dg ipfs pin` does not use a Pinata profile, because a Files-only key cannot pin someone else's CID on Pinata.
 
 ## IPFS: your own kubo node
 
@@ -214,7 +214,7 @@ export PATH="$HOME/.local/bin:$PATH"   # if the installer says ~/.local/bin is n
 dg --version
 ```
 
-The script checks the download's SHA-256 and puts `dg` and `git-remote-dash` in `~/.local/bin`. To keep that folder on your `PATH`, add the `export` line to your shell's startup file (the installer prints the exact line). On macOS, Windows (use WSL) and older Linux, see [Installing](../INSTALL.md).
+The script checks the download's SHA-256 and puts `dg` and `git-remote-dash` in `~/.local/bin`. To keep that folder on your `PATH`, add the `export` line to your shell's startup file (the installer prints the exact line). On Windows (use WSL), older Linux, or to check the download further, see [Installing](../INSTALL.md).
 
 Then:
 

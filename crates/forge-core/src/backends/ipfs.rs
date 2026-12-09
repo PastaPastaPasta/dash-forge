@@ -466,7 +466,6 @@ impl IpfsBackend {
     pub async fn unpin(&self, cid: &str) -> Result<()> {
         Self::cid_of(&Uri(format!("ipfs://{cid}")))?;
         if self.pinata_api.is_some() {
-            // Pinata may list a fresh upload a moment after it answers the upload.
             for attempt in 0..5 {
                 let ids = self.pinata_files(cid).await?;
                 if !ids.is_empty() {
@@ -610,7 +609,6 @@ impl IpfsBackend {
                 .pinata_json::<PinataData<PinataFile>>("upload", req, None)
                 .await?
                 .data;
-            // A duplicate is the account's earlier file: never delete it below.
             (file.cid, (!file.is_duplicate).then_some(file.id))
         } else {
             (self.pinata_resumable(bytes, name).await?, None)
@@ -618,12 +616,15 @@ impl IpfsBackend {
         if super::cid::normalize_cid(&cid).is_some_and(|c| c == expected) {
             return Ok(expected);
         }
-        if let Some(id) = id {
+        let left = if let Some(id) = id {
             let _ = self.pinata_delete(&id).await;
-        }
+            ""
+        } else {
+            ". Delete it in Pinata's Files page"
+        };
         Err(Error::Io(format!(
             "Pinata returned CID {cid} but these bytes derive to {expected} under the pinned \
-             import parameters; refusing to record it"
+             import parameters; refusing to record it{left}"
         )))
     }
 
@@ -673,6 +674,7 @@ impl IpfsBackend {
                     "application/offset+octet-stream",
                 )
                 .body(chunk.to_vec())
+                .timeout(pinata_chunk_timeout(chunk.len()))
                 .send()
                 .await
                 .map_err(|e| transport_err("Pinata upload failed", &e))?;
@@ -705,6 +707,11 @@ impl IpfsBackend {
                 header_str(&resp, "upload-cid").filter(|_| matches!(status, None | Some("ready")))
             {
                 return Ok(cid.to_string());
+            }
+            if status == Some("ready") {
+                return Err(Error::Io(
+                    "Pinata finished the upload without reporting its CID".into(),
+                ));
             }
             if status == Some("failed") {
                 let why = header_str(&resp, "upload-error").unwrap_or("no reason given");
@@ -776,6 +783,11 @@ impl IpfsBackend {
         };
         client.wait_pinned(pending).await
     }
+}
+
+/// A chunk's whole-request deadline: one minute plus a minute per 8 MiB (a ~140 KB/s floor).
+fn pinata_chunk_timeout(len: usize) -> Duration {
+    Duration::from_secs(60 + 60 * (len as u64).div_ceil(8 * 1024 * 1024))
 }
 
 fn header_str<'a>(resp: &'a reqwest::Response, name: &str) -> Option<&'a str> {
@@ -1613,5 +1625,39 @@ mod tests {
         assert!(pinata_upload_url(api, "https://evil.example/x").is_err());
         assert!(pinata_upload_url(api, "http://x.pinata.cloud/x").is_err());
         assert!(pinata_upload_url(api, "https://pinata.cloud.evil.example/x").is_err());
+    }
+
+    #[tokio::test]
+    async fn pinata_never_deletes_a_duplicate_on_a_cid_mismatch() {
+        let bytes = b"pinata pack".to_vec();
+        let other = super::super::cid::cid_v1_raw_leaves(b"other");
+        let (base, seen) = scripted_server(vec![(
+            200,
+            format!(r#"{{"data":{{"id":"old-1","cid":"{other}","is_duplicate":true}}}}"#),
+        )]);
+        let err = pinata_backend(&base)
+            .put(&bytes, &PackMeta::for_bytes(&bytes))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Delete it in Pinata's Files page"), "{err}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pinata_unpin_retries_then_says_the_file_is_not_listed() {
+        let cid = super::super::cid::cid_v1_raw_leaves(b"probe");
+        let (base, seen) = scripted_server(
+            (0..5)
+                .map(|_| (200, r#"{"data":{"files":[]}}"#.to_string()))
+                .collect(),
+        );
+        let err = pinata_backend(&base)
+            .unpin(&cid)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Pinata does not list"), "{err}");
+        assert_eq!(seen.lock().unwrap().len(), 5);
     }
 }

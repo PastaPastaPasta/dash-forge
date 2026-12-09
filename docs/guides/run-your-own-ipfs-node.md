@@ -27,7 +27,7 @@ export PATH="$HOME/.local/bin:$PATH"   # if the installer says ~/.local/bin is n
 dg --version
 ```
 
-The script checks the download's SHA-256 and puts `dg` and `git-remote-dash` in `~/.local/bin`. To keep that folder on your `PATH`, add the `export` line to your shell's startup file (the installer prints the exact line). On macOS, Windows (use WSL) and older Linux, see [Installing](../INSTALL.md).
+The script checks the download's SHA-256 and puts `dg` and `git-remote-dash` in `~/.local/bin`. To keep that folder on your `PATH`, add the `export` line to your shell's startup file (the installer prints the exact line). On Windows (use WSL), older Linux, or to check the download further, see [Installing](../INSTALL.md).
 
 Then:
 

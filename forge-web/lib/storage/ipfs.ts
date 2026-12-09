@@ -138,7 +138,6 @@ export async function addVerified(s: IpfsSettings, secrets: ProfileSecrets, byte
 export async function unpin(s: IpfsSettings, secrets: ProfileSecrets, cid: string): Promise<void> {
   if (!isCid(cid)) throw new IpfsError('unpin', 'not a CID')
   if (isPinataUpload(s.api)) {
-    // Pinata may list a fresh upload a moment after it answers the upload.
     for (let attempt = 0; attempt < 5; attempt++) {
       const ids = await pinataFiles(secrets, cid)
       if (ids.length > 0) {
@@ -202,7 +201,6 @@ async function pinataUpload(s: IpfsSettings, secrets: ProfileSecrets, bytes: Uin
     form.append('file', new Blob([plain(bytes)]), 'pack')
     const data = pinataData(await pinata(secrets, 'upload', `${s.api.replace(/\/+$/, '')}/v3/files`, { method: 'POST', body: form }, bytes.length, signal))
     cid = typeof data['cid'] === 'string' ? data['cid'] : ''
-    // A duplicate is the account's earlier file: never delete it below.
     id = typeof data['id'] === 'string' && data['is_duplicate'] !== true ? data['id'] : ''
   } else {
     cid = await pinataResumable(s, secrets, bytes, signal)
@@ -210,7 +208,7 @@ async function pinataUpload(s: IpfsSettings, secrets: ProfileSecrets, bytes: Uin
   const expected = cidV1RawLeaves(bytes)
   if (!sameCid(cid, expected)) {
     if (PINATA_ID.test(id)) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${id}`, { method: 'DELETE' }).catch(() => undefined)
-    throw new IpfsError('upload', `Pinata returned CID ${cid || '(none)'} but these bytes derive to ${expected}; refusing to record it`)
+    throw new IpfsError('upload', `Pinata returned CID ${cid || '(none)'} but these bytes derive to ${expected}; refusing to record it${PINATA_ID.test(id) ? '' : ". Delete it in Pinata's Files page"}`)
   }
   return expected
 }
@@ -221,7 +219,9 @@ async function tus(secrets: ProfileSecrets, op: string, url: string, init: Reque
   if (!token || !isHeaderSafe(token)) throw new IpfsError(op, 'paste your Pinata JWT again')
   let resp: Response
   try {
-    resp = (await timedFetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}`, 'tus-resumable': '1.0.0' }, redirect: 'error', credentials: 'omit' }, { uploadBytes, signal })).resp
+    const r = await timedFetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}`, 'tus-resumable': '1.0.0' }, redirect: 'error', credentials: 'omit' }, { uploadBytes, signal })
+    r.discard()
+    resp = r.resp
   } catch (e) {
     const why = e instanceof TimeoutError ? e.message : 'unreachable'
     throw new IpfsError(op, `${op}: Pinata: ${why}`)
@@ -267,6 +267,7 @@ async function pinataResumable(s: IpfsSettings, secrets: ProfileSecrets, bytes: 
     const status = r.headers.get('upload-status')
     const ready = r.headers.get('upload-cid')
     if (ready && (status === null || status === 'ready')) return ready
+    if (status === 'ready') throw new IpfsError('upload', 'Pinata finished the upload without reporting its CID')
     if (status === 'failed') throw new IpfsError('upload', 'Pinata could not store the upload')
     if (Date.now() >= deadline) throw new IpfsError('upload', `Pinata was still processing the upload after ${PINATA_PROCESSING_MS / 1000}s`)
     await new Promise((resolve) => setTimeout(resolve, 2000))

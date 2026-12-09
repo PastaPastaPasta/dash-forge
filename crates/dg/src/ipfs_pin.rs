@@ -657,6 +657,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pinata_profile_is_never_picked_for_pinning() {
+        let profiles = StorageProfiles::parse("[profiles.pinata]\nkind='ipfs-pinning-service'\napi='https://uploads.pinata.cloud'\npinning_endpoint='https://api.pinata.cloud/psa'\npinning_token='env:PINATA_JWT'\n[profiles.node]\nkind='ipfs-kubo'\napi='http://127.0.0.1:5001'\n").unwrap();
+        assert_eq!(select_profile(&profiles, None, None).unwrap().0, "node");
+        assert!(select_profile(&profiles, None, Some("pinata")).is_err());
+    }
+
+    #[test]
     fn profile_selection_requires_an_unambiguous_ipfs_profile() {
         let profiles = StorageProfiles::parse("[profiles.one]\nkind='ipfs-kubo'\napi='http://127.0.0.1:5001'\n[profiles.two]\nkind='ipfs-kubo'\napi='http://127.0.0.1:5002'\n").unwrap();
         assert!(select_profile(&profiles, None, None).is_err());

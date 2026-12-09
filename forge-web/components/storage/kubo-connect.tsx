@@ -17,7 +17,6 @@ import { Input } from '@/components/ui/input'
 import { CopyBlock } from './copy-block'
 import { StorageTest, profileSnapshot } from './storage-test'
 
-/** The dg install steps (verified with the release install script on a clean Ubuntu 24.04). */
 const DG_INSTALL = [
   'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',
   'export PATH="$HOME/.local/bin:$PATH"',
