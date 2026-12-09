@@ -77,7 +77,7 @@ Removing v1 deleted nothing from users' browsers. A vault that holds v1 keys (a 
 - A write no held key covers still throws `MissingGrantError` before signing, but the sheet now opens **Replace this browser's key** (`wallet-replace`): an App Connect v2 request first, with "Use your identity file or recovery phrase instead" under it. There is no per-contract grant any more.
 - Settings → This browser's key keeps the "no spending limit" warning, and **Replace with a limited key** opens the same view. A key that covers part of Forge says so.
 - A v2 sign-in over such a vault keeps the old keys held never to sign (`holdOnly`), so the session is no longer flagged unlimited and the warning clears. A renewal with the identity file disables them; **Revoke on Platform** disables them with the new key and forgets the vault. The wallet does not disable them, since none is the key of a v2 grant for this connection id.
-- The encryption keys v1 sealed stay in the vault and keep opening wraps made to them. A v2 sign-in brings none: one the vault cannot carry over is reported as before.
+- The encryption keys v1 sealed stay in the vault and keep opening wraps made to them. A v2 sign-in adds the forge-user key beside them; one the vault cannot carry over is reported as before.
 
 ## App Connect v2: one approval for all of Forge
 
@@ -88,7 +88,7 @@ Status: implemented in forge-web, on protocol code vendored from platform-auth (
 `lib/auth/app-connect-v2.ts` builds one request per attempt:
 - **One binding**: `contractGroup(dash-forge group)`, AUTHENTICATION / **HIGH**, with Forge's default limits (`defaultLimits`: 0.05 DASH, 90 days) as a proposal. HIGH, not CRITICAL: Forge has no tokens and refuses anything but HIGH. The wallet clamps the proposal to its presets (0.1 DASH and up) and the chain records what was granted; the confirm step and Settings show the granted figures.
 - **`appId` is forge-core** (the group's owner owns it, which is what the profile's owner rule needs), label "Dash Forge".
-- **No encryption binding.** No Forge contract allows wallet-issued encryption keys, so a wallet would refuse one as invalid. A v2 sign-in therefore does not deliver the encryption key that a v1 sign-in registered (D27): members-only and private content are set up in Settings afterwards.
+- **The encryption key is forge-user's.** forge-core can't allow wallet-issued encryption keys (Platform forbids adding `requiresIdentityEncryptionBoundedKey` to a registered contract), so the request's one encryption binding names forge-user (`appId` is forge-user where it is registered). The key it delivers is the identity's usable encryption key for members-only and private content when the identity has none of its own (`docs/security/private-repos.md` §5.2), and it is held in the vault as one: a wallet sign-in needs no separate key setup (this replaces D27's "a v2 sign-in brings no encryption key").
 - **`CONNECTION_ID`**: 16 random bytes per network in localStorage, kept across sign-out and forget (`lib/auth/connection-id.ts`). A wallet that approves disables the key of its previous grant for the same (identity, app, connection id) in the same update, so signing in again or renewing never leaves this browser's old key live.
 - **Clocks**: `CREATED_AT` is this device's clock (the wallet compares it with its own); the proposed expiry and the verifier's "now" are chain time (`readChainClock`), falling back to the device clock.
 - **Only the phone's deep link carries `cb`** (`https://<site>/connect/?r=<hash160 of the ephemeral key>`). The QR leaves it out (a smaller code, and a phone scanning it has no Forge tab to return to). It is left out too on an IPFS build and when the page is not on the canonical site's origin: the return page can only reach tabs of its own origin.
@@ -125,7 +125,7 @@ Who answered is still not proven (anyone who saw the QR can answer from their ow
 
 - A wallet's list of known apps: wallets open `cb` and show branding only for hosts they associate with the `appId`, so forge-core and forge.dashhq.org have to be added to it, or a wallet may warn about an unknown app. Not pursued upstream yet.
 - Wiping the vault when the wallet revokes access (the profile suggests it); Forge only locks.
-- `MODE` = renew, and an encryption binding (it would need a contract that allows wallet-issued encryption keys).
+- `MODE` = renew.
 
 ## Compatibility matrix
 

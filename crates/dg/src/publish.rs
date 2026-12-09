@@ -873,11 +873,12 @@ async fn members_plan(
         return Ok(MembersPlan::Skipped);
     }
     let (bridge, identity) = ctx.signer_on(client).await?;
-    let core = &ctx.target.require_v2()?.core;
+    let forge = ctx.target.require_v2()?;
     let held = forge_core::keyring::EncryptionKeys::held(
         &bridge,
         &identity.public_keys(),
-        core,
+        &forge.core,
+        forge.user.as_deref(),
         client.network(),
     );
     Ok(if held.sender().is_some() {

@@ -137,7 +137,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
   const planned = (): PrivateWriteContext | null => (write.context === null ? null : { ...write.context, environmentsPlanned: envFlow.envsPlanned })
   const idError = person.error
   const keyCheck = useAsync(
-    () => hasUsableEncryptionKey(sdk!, repo.forge.core, trimmed),
+    () => hasUsableEncryptionKey(sdk!, repo.forge, trimmed),
     [ready, trimmed],
     { enabled: ready && sdk !== null && trimmed !== '' && idError === null },
   )
@@ -169,7 +169,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
     try {
       const exclude = effect === 'rotate-exclude' ? [removing.member] : []
       const from = chainFrom(session, removing.member, removing.role)
-      return { plan: planRotation(session, identity, exclude, repo.forge.core, write.context.ops.keyIds, from), error: null }
+      return { plan: planRotation(session, identity, exclude, repo.forge, write.context.ops.keyIds, from), error: null }
     } catch (e) {
       return { plan: null, error: e instanceof Error ? e.message : String(e) }
     }

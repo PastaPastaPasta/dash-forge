@@ -20,7 +20,7 @@ import type { EvoSDK, IdentityPublicKey } from '@dashevo/evo-sdk'
 
 import { base58Encode, decodeIdentifier } from '../auth/base58'
 import type { EncKeyLike, EncryptionOps } from '../auth/encryption-key'
-import { fetchIdentityKeys, heldKeysText, usableEncryptionKey } from '../auth/encryption-key'
+import { fetchIdentityKeys, heldKeysText, usableEncryptionKey, type EncKeyContracts } from '../auth/encryption-key'
 import type { Network } from '../constants'
 import {
   EpochKeys,
@@ -164,7 +164,7 @@ export function planRotation(
   session: PrivateSession,
   self: string,
   exclude: readonly string[],
-  coreId: string,
+  forge: EncKeyContracts,
   /**
    * The ids of the encryption keys this browser holds (one id: that key alone): only a self-wrap
    * to one of them can be resumed, and the rotator's newest usable key must be among them.
@@ -205,7 +205,7 @@ export function planRotation(
   const recipients: RotationRecipient[] = []
   const unreachable: string[] = []
   for (const id of ordered) {
-    const key = usableEncryptionKey(session.memberKeys.get(id) ?? [], coreId)
+    const key = usableEncryptionKey(session.memberKeys.get(id) ?? [], forge.core, forge.user)
     if (key === null) {
       if (id === self) throw new PrivateMembersError('your identity has no usable encryption key', 'E306')
       unreachable.push(id)
@@ -287,14 +287,14 @@ export function keyedRoleChangeCost(
   member: string,
   from: Role,
   to: Role,
-  coreId: string,
+  forge: EncKeyContracts,
   held: number | readonly number[] | null,
 ): CostPreview {
   const swap = roleChangeCost(from, to)
   if (session === null || self === null || held === null) return swap
   if (to === 'bot' && holdsMembersKey(from)) {
     try {
-      return sumPreviews([swap, rotationCost(planRotation(session, self, [member], coreId, held)), postKeyLettersCost(1)])
+      return sumPreviews([swap, rotationCost(planRotation(session, self, [member], forge, held)), postKeyLettersCost(1)])
     } catch {
       return swap
     }
@@ -347,7 +347,7 @@ export interface RepairPlan {
 }
 
 /** The repair plan of `session` for `self` (pure); null when the check passes or self is not a maintainer. */
-export function planRepair(session: PrivateSession, self: string, coreId: string): RepairPlan | null {
+export function planRepair(session: PrivateSession, self: string, forge: EncKeyContracts): RepairPlan | null {
   const r = session.resolution
   const repair = r.repair
   if (repair === null || !isMaintainer(session, self)) return null
@@ -356,7 +356,7 @@ export function planRepair(session: PrivateSession, self: string, coreId: string
   const wrap: string[] = []
   const waiting: string[] = []
   for (const m of repair.missingWraps.map(base58Encode)) {
-    if (usableEncryptionKey(session.memberKeys.get(m) ?? [], coreId) === null) waiting.push(m)
+    if (usableEncryptionKey(session.memberKeys.get(m) ?? [], forge.core, forge.user) === null) waiting.push(m)
     else wrap.push(m)
   }
   if (rotate.length === 0 && wrap.length === 0 && waiting.length === 0 && !burned) return null
@@ -421,7 +421,7 @@ function keyOf(session: PrivateSession, identity: string, keyId: number): Identi
  */
 function senderKey(session: PrivateSession, c: PrivateWriteContext): IdentityPublicKey {
   const mine = session.memberKeys.get(c.auth.identityId) ?? []
-  const k = usableEncryptionKey(mine.filter((x) => c.ops.keyIds.includes(x.keyId)), c.repo.forge.core) as (EncKeyLike & IdentityPublicKey) | null
+  const k = usableEncryptionKey(mine.filter((x) => c.ops.keyIds.includes(x.keyId)), c.repo.forge.core, c.repo.forge.user) as (EncKeyLike & IdentityPublicKey) | null
   if (k === null) {
     throw new PrivateMembersError('no encryption key in this browser is still enabled on your identity; import your current one', 'E306')
   }
@@ -819,7 +819,7 @@ async function rotateWith(
   sealOff?: SealOffMarker,
 ): Promise<{ epoch: number; commit: Uint8Array } | { lost: number }> {
   if (sealOff !== undefined) await preflightSealOffSession(c, session, sealOff)
-  const plan = planRotation(session, c.auth.identityId, exclude, c.repo.forge.core, c.ops.keyIds)
+  const plan = planRotation(session, c.auth.identityId, exclude, c.repo.forge, c.ops.keyIds)
   // The read must be at least as new as the removal it follows: a current epoch below the one
   // before the removal means its re-anchor is not visible here yet, and chaining from it would
   // skip that epoch.
@@ -950,7 +950,7 @@ export async function createEpochZero(c: PrivateWriteContext, defaultBranch: str
     // owner's own keys are read directly.
     const own = await fetchIdentityKeys(c.sdk, c.auth.identityId)
     const session: PrivateSession = { ...read, memberKeys: new Map([...read.memberKeys, [c.auth.identityId, own]]) }
-    const selfKey = usableEncryptionKey(own ?? [], c.repo.forge.core)
+    const selfKey = usableEncryptionKey(own ?? [], c.repo.forge.core, c.repo.forge.user)
     if (selfKey === null) throw new PrivateMembersError('your identity has no usable encryption key', 'E306')
     // Resume: our own epoch-0 self-wrap, if it landed, is the key (to whatever key of ours it
     // went, as long as this browser holds it); else a fresh one, wrapped to the identity's newest
@@ -1095,7 +1095,7 @@ export async function addPrivateMember(c: PrivateWriteContext, memberId: string,
   await refuseMemberChangeWithEnvironments(c.sdk, c.repo, c.environmentsPlanned === true)
   if ((await retryWhileMissing(() => findConsent(c.sdk, c.repo, memberId), CONSENT_LAG_RETRIES)) === null) throw new ConsentMissingError(memberId)
   const keys = await fetchIdentityKeys(c.sdk, memberId)
-  const canReceive = usableEncryptionKey(keys ?? [], c.repo.forge.core) !== null
+  const canReceive = usableEncryptionKey(keys ?? [], c.repo.forge.core, c.repo.forge.user) !== null
   // A private repo's member with no encryption key could be granted a role but never read it:
   // refused. In a public one they can still do everything public; the members key is shared once
   // they add one (the repair check wraps them), as `dg collab add` does.
@@ -1162,7 +1162,7 @@ function maintainersOf(session: PrivateSession): Uint8Array[] {
 
 async function wrapForMember(c: PrivateWriteContext, session: PrivateSession, memberId: string, intent: string): Promise<void> {
   const n = requireWriteEpoch(session)
-  const key = usableEncryptionKey(session.memberKeys.get(memberId) ?? [], c.repo.forge.core)
+  const key = usableEncryptionKey(session.memberKeys.get(memberId) ?? [], c.repo.forge.core, c.repo.forge.user)
   if (key === null) throw new PrivateMembersError(`${short(memberId)} has no encryption key yet`, 'E306')
   await assertMembersSettled(c, session, [], `${short(memberId)} was added, but their key share wasn't written`)
   const kn = await rawEpochKey(session, c, n)
@@ -1174,9 +1174,9 @@ async function wrapForMember(c: PrivateWriteContext, session: PrivateSession, me
 }
 
 /** Whether `id` has a usable ENCRYPTION key (the Add button's check). */
-export async function hasUsableEncryptionKey(sdk: EvoSDK, coreId: string, id: string): Promise<boolean> {
+export async function hasUsableEncryptionKey(sdk: EvoSDK, forge: EncKeyContracts, id: string): Promise<boolean> {
   const keys = await fetchIdentityKeys(sdk, id)
-  return keys !== null && usableEncryptionKey(keys, coreId) !== null
+  return keys !== null && usableEncryptionKey(keys, forge.core, forge.user) !== null
 }
 
 /** Poll the membership (uncached) until `ok` holds for it; returns that membership. */
@@ -1266,7 +1266,7 @@ export async function removePrivateMember(
     // The rotation after the delete is planned now (its own checks: the rotator's key among them),
     // so a removal it would refuse is refused before the membership goes.
     if (kept !== null && s.resolution.keys.has(kept)) {
-      planRotation(s, c.auth.identityId, effect === 'rotate-exclude' ? [memberId] : [], c.repo.forge.core, c.ops.keyIds, kept)
+      planRotation(s, c.auth.identityId, effect === 'rotate-exclude' ? [memberId] : [], c.repo.forge, c.ops.keyIds, kept)
     }
     // Another staying maintainer's config that would come before this browser's re-anchor, and
     // is not the same anchor, is known now: refuse before paying for anything.
@@ -1659,7 +1659,7 @@ export async function runRepair(
   /** Send bots their missing post keys too; off right after a rotation that sent them (a lagging read would send them twice). */
   botKeys = true,
 ): Promise<void> {
-  const first = await withFreshSession(c, async (s) => planRepair(s, c.auth.identityId, c.repo.forge.core), drop)
+  const first = await withFreshSession(c, async (s) => planRepair(s, c.auth.identityId, c.repo.forge), drop)
   const rotated = first !== null && (first.rotate.length > 0 || first.burned)
   if (first !== null) {
     if (rotated) {
@@ -1790,7 +1790,7 @@ async function wrapMissing(
   /** This repair already rotated the key: a refusal here is not "nothing was sent". */
   rotated = false,
 ): Promise<void> {
-  const plan = planRepair(session, c.auth.identityId, c.repo.forge.core)
+  const plan = planRepair(session, c.auth.identityId, c.repo.forge)
   if (plan === null) return
   const n = session.resolution.writeEpoch
   if (n === null || plan.wrap.length === 0) return
@@ -1798,7 +1798,7 @@ async function wrapMissing(
   const kn = await rawEpochKey(session, c, n)
   try {
     for (const id of plan.wrap) {
-      const key = usableEncryptionKey(session.memberKeys.get(id) ?? [], c.repo.forge.core)
+      const key = usableEncryptionKey(session.memberKeys.get(id) ?? [], c.repo.forge.core, c.repo.forge.user)
       if (key === null) continue
       const outcome = await postWrap(c, session, kn.keys, kn.raw, id, key.keyId, intent)
       // A standing wrap to a key they no longer hold cannot be replaced: that needs a rotation.
@@ -1814,10 +1814,10 @@ async function wrapMissing(
  * The cost of a repair: a rotation (members + 1, and each bot's post key) when needed, else one
  * wrap per unwrapped member and, at most, a post key per bot.
  */
-export function repairCost(session: PrivateSession, plan: RepairPlan, self: string, coreId: string, held: number | readonly number[]): CostPreview {
+export function repairCost(session: PrivateSession, plan: RepairPlan, self: string, forge: EncKeyContracts, held: number | readonly number[]): CostPreview {
   const wraps = plan.wrap.map(() => previewCreate('repoKey'))
   if (plan.rotate.length === 0 && !plan.burned) return sumPreviews([...wraps, ...(plan.bots.length > 0 ? [postKeyLettersCost(plan.bots.length)] : [])])
-  return rotationCost(planRotation(session, self, plan.rotate, coreId, held))
+  return rotationCost(planRotation(session, self, plan.rotate, forge, held))
 }
 
 /** Dry-seal the maximum chain link plus the marker before rotation posts any wraps. */

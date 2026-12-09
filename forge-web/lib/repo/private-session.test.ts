@@ -509,7 +509,7 @@ describe('rotation and repair planning', () => {
   it('excludes the removed member even when a stale member list still shows them, self first', async () => {
     const w = await world()
     const s = await sessionFor(w, ALICE) // the list still has CAROL
-    const plan = planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, 4)
+    const plan = planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, 4)
     expect(plan.from).toBe(0)
     expect(plan.epoch).toBe(1)
     expect(plan.recipients.map((r) => r.identity)).toEqual([b58(ALICE), b58(BOB)])
@@ -524,27 +524,27 @@ describe('rotation and repair planning', () => {
     // A rotation to epoch 1 stopped after the self-wrap and BOB's wrap.
     w.wraps.push(wrapDoc(ALICE, ALICE, 1, 50), wrapDoc(ALICE, BOB, 1, 51))
     const s = await sessionFor(w, ALICE)
-    const plan = planRotation(s, b58(ALICE), [], FORGE.core, 4)
+    const plan = planRotation(s, b58(ALICE), [], FORGE, 4)
     expect(plan.epoch).toBe(1)
     expect(plan.resume?.row.epoch).toBe(1)
     expect(plan.burn).toBe(false)
     expect(plan.recipients.filter((r) => !r.done).map((r) => r.identity)).toEqual([]) // just the anchor
     // A removal never finishes a resumed epoch: a lagging read may hide a wrap to the one leaving.
-    expect(planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, 4).burn).toBe(true)
+    expect(planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, 4).burn).toBe(true)
   })
 
   it('holding several keys: the rotator plans with its newest usable one among them; a held key since disabled is never it', async () => {
     const w = await world()
     const s = await sessionFor(w, ALICE)
     // ALICE's usable key on chain is 4; this browser also holds 9 (a key disabled since, say).
-    const plan = planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, [9, 4])
+    const plan = planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, [9, 4])
     expect(plan.recipients.find((r) => r.identity === b58(ALICE))?.keyId).toBe(4)
-    expect(() => planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, [9])).toThrow(/holds encryption key 9, but your identity's current key is 4/)
-    expect(() => planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, [7, 9])).toThrow(/holds encryption keys 7 and 9/)
+    expect(() => planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, [9])).toThrow(/holds encryption key 9, but your identity's current key is 4/)
+    expect(() => planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, [7, 9])).toThrow(/holds encryption keys 7 and 9/)
     // A pending self-wrap to any held key resumes.
     w.wraps.push(wrapDoc(ALICE, ALICE, 1, 50, 3))
     const s2 = await sessionFor(w, ALICE)
-    expect(planRotation(s2, b58(ALICE), [], FORGE.core, [4, 3]).resume?.row.recipientKeyId).toBe(3)
+    expect(planRotation(s2, b58(ALICE), [], FORGE, [4, 3]).resume?.row.recipientKeyId).toBe(3)
   })
 
   it('a pending n + 1 to a key this browser does not hold is refused, not skipped', async () => {
@@ -553,7 +553,7 @@ describe('rotation and repair planning', () => {
     // The interrupted self-wrap went to key 3, an older key; this browser holds key 4.
     w.wraps.push(wrapDoc(ALICE, ALICE, 1, 50, 3))
     const s = await sessionFor(w, ALICE)
-    expect(() => planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, 4)).toThrow(/does not hold/)
+    expect(() => planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, 4)).toThrow(/does not hold/)
   })
 
   it('a pending n + 1 whose key reached someone now excluded is burned, then n + 2', async () => {
@@ -561,7 +561,7 @@ describe('rotation and repair planning', () => {
     // Stopped mid-rotation after wrapping CAROL too, then CAROL is the one being removed.
     w.wraps.push(wrapDoc(ALICE, ALICE, 1, 50), wrapDoc(ALICE, CAROL, 1, 51))
     const s = await sessionFor(w, ALICE)
-    const plan = planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, 4)
+    const plan = planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, 4)
     expect(plan.epoch).toBe(1)
     expect(plan.burn).toBe(true)
     // The cost counts what the burn writes: the burned key to BOB (ALICE already has hers), the
@@ -576,7 +576,7 @@ describe('rotation and repair planning', () => {
     // A wrap for epoch 7 from CAROL (never a maintainer) and a config at 2^32-1: both ignored.
     w.wraps.push(wrapDoc(CAROL, CAROL, 7, 60))
     const s = await sessionFor(w, ALICE)
-    expect(planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, 4).epoch).toBe(1)
+    expect(planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, 4).epoch).toBe(1)
   })
 
   it('removing a role: who is excluded, and what re-anchoring costs', async () => {
@@ -647,9 +647,9 @@ describe('rotation and repair planning', () => {
   it('needs the current epoch to be readable, and a maintainer', async () => {
     const w = await world()
     const bob = await sessionFor(w, BOB)
-    expect(() => planRotation(bob, b58(BOB), [b58(CAROL)], FORGE.core, 4)).toThrow(/maintainer/)
+    expect(() => planRotation(bob, b58(BOB), [b58(CAROL)], FORGE, 4)).toThrow(/maintainer/)
     const locked = await sessionFor(w, ALICE, false)
-    expect(() => planRotation(locked, b58(ALICE), [b58(CAROL)], FORGE.core, 4)).toThrow(/current key/)
+    expect(() => planRotation(locked, b58(ALICE), [b58(CAROL)], FORGE, 4)).toThrow(/current key/)
   })
 
   it('repair: a wrapped non-member forces a rotation; an unwrapped member gets a wrap', async () => {
@@ -659,10 +659,10 @@ describe('rotation and repair planning', () => {
     w.members = w.members.filter((m) => m.identity !== b58(CAROL))
     w.members.push({ identity: b58(DAN), role: 'writer', createdAt: 9 })
     const s = await sessionFor(w, ALICE)
-    const plan = planRepair(s, b58(ALICE), FORGE.core)
+    const plan = planRepair(s, b58(ALICE), FORGE)
     expect(plan?.rotate).toEqual([b58(CAROL)])
     expect(plan?.wrap).toEqual([b58(DAN)])
-    expect(planRepair(await sessionFor(w, BOB), b58(BOB), FORGE.core)).toBeNull()
+    expect(planRepair(await sessionFor(w, BOB), b58(BOB), FORGE)).toBeNull()
   })
 })
 
@@ -690,7 +690,7 @@ describe("a bot's members-only posts (§23)", () => {
     expect(s.ctx.bots?.has(BOT)).toBe(true)
     expect(s.ctx.bots?.has(BOB)).toBe(false)
     expect(s.resolution.members.has(BOT)).toBe(false)
-    expect(planRepair(await sessionFor(w, ALICE), b58(ALICE), FORGE.core)).toBeNull()
+    expect(planRepair(await sessionFor(w, ALICE), b58(ALICE), FORGE)).toBeNull()
   })
 
   it("members read a current bot's post; a removed bot's, or one from someone who is no bot, says so", async () => {
@@ -713,13 +713,13 @@ describe("a bot's members-only posts (§23)", () => {
   it('a rotation sends every bot its post key, and its cost counts the letters', async () => {
     const w = await withBot()
     const s = await sessionFor(w, ALICE)
-    const plan = planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, 4)
+    const plan = planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, 4)
     expect(plan.bots).toEqual([b58(BOT)])
     expect(plan.recipients.some((r) => r.identity === b58(BOT))).toBe(false)
     const without = { ...plan, bots: [] }
     expect(rotationCost(plan).credits).toBe(rotationCost(without).credits + postKeyLettersCost(1).credits)
     // excluding someone from the key leaves no Bot row out: removing a bot rotates nothing, and one kept still posts
-    expect(planRotation(s, b58(ALICE), [b58(CAROL), b58(BOT)], FORGE.core, 4).bots).toEqual([b58(BOT)])
+    expect(planRotation(s, b58(ALICE), [b58(CAROL), b58(BOT)], FORGE, 4).bots).toEqual([b58(BOT)])
   })
 
   it("a repair counts each bot's post key; adding a bot costs its row and one letter; removing one rotates nothing", async () => {
@@ -727,9 +727,9 @@ describe("a bot's members-only posts (§23)", () => {
     const DAN = id(0x25)
     w.members.push({ identity: b58(DAN), role: 'writer', createdAt: 9 })
     const s = await sessionFor(w, ALICE)
-    const plan = planRepair(s, b58(ALICE), FORGE.core)
+    const plan = planRepair(s, b58(ALICE), FORGE)
     expect(plan?.bots).toEqual([b58(BOT)])
-    expect(repairCost(s, plan!, b58(ALICE), FORGE.core, 4).credits).toBe(previewCreate('repoKey').credits + postKeyLettersCost(1).credits)
+    expect(repairCost(s, plan!, b58(ALICE), FORGE, 4).credits).toBe(previewCreate('repoKey').credits + postKeyLettersCost(1).credits)
     expect(addMemberCost('bot').credits).toBe(previewCreate('writer').credits + postKeyLettersCost(1).credits)
     expect(removalEffect(w.members, b58(BOT), 'bot')).toBe('none')
   })
@@ -749,12 +749,12 @@ describe("a bot's members-only posts (§23)", () => {
     const w = await world()
     const s = await sessionFor(w, ALICE)
     const swap = roleChangeCost('writer', 'bot').credits
-    const rotation = rotationCost(planRotation(s, b58(ALICE), [b58(CAROL)], FORGE.core, 4)).credits
-    expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'writer', 'bot', FORGE.core, 4).credits).toBe(swap + rotation + postKeyLettersCost(1).credits)
-    expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'bot', 'writer', FORGE.core, 4).credits).toBe(roleChangeCost('bot', 'writer').credits + previewCreate('repoKey').credits)
-    expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'writer', 'reader', FORGE.core, 4).credits).toBe(roleChangeCost('writer', 'reader').credits)
+    const rotation = rotationCost(planRotation(s, b58(ALICE), [b58(CAROL)], FORGE, 4)).credits
+    expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'writer', 'bot', FORGE, 4).credits).toBe(swap + rotation + postKeyLettersCost(1).credits)
+    expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'bot', 'writer', FORGE, 4).credits).toBe(roleChangeCost('bot', 'writer').credits + previewCreate('repoKey').credits)
+    expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'writer', 'reader', FORGE, 4).credits).toBe(roleChangeCost('writer', 'reader').credits)
     // nothing to plan with: the swap alone
-    expect(keyedRoleChangeCost(null, b58(ALICE), b58(CAROL), 'writer', 'bot', FORGE.core, 4).credits).toBe(swap)
+    expect(keyedRoleChangeCost(null, b58(ALICE), b58(CAROL), 'writer', 'bot', FORGE, 4).credits).toBe(swap)
   })
 })
 

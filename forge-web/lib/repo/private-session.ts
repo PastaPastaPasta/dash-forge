@@ -380,7 +380,7 @@ export async function loadPrivateSession(input: {
     parsed.map(async (w) => {
       const memberB58 = base58Encode(w.row.memberId)
       const recipient = keyOf(memberB58, w.row.recipientKeyId)
-      const keyEnabled = recipient !== undefined && isUsableEncryptionKey(recipient, repo.forge.core)
+      const keyEnabled = recipient !== undefined && isUsableEncryptionKey(recipient, repo.forge.core, repo.forge.user)
       let keys: EpochKeys | undefined
       // Only the reader's own wraps from current maintainers are opened (§5.4 checks 1–2); the
       // anchor check (5) is resolveEpochs'.

@@ -124,7 +124,7 @@ function MemberAlerts({ home, session }: { home: RepoHome; session: PrivateSessi
   // Wrapped to this reader, but only to keys this browser does not hold: say which way to get one.
   const missing = session.missingKey ?? null
   const cannotReadCurrent = r.currentEpoch !== null && r.writeEpoch === null && !closed && missing === null
-  const repair = identity === null ? null : planRepair(session, identity, home.repo.forge.core)
+  const repair = identity === null ? null : planRepair(session, identity, home.repo.forge)
   const parts: JSX.Element[] = []
   if (alerts.length > 0) {
     parts.push(
@@ -245,7 +245,7 @@ function RepairNote({ home, session, self, plan }: { home: RepoHome; session: Pr
   const [open, setOpen] = useState(false)
   let cost = null
   try {
-    cost = write.context === null ? null : repairCost(session, plan, self, home.repo.forge.core, write.context.ops.keyIds)
+    cost = write.context === null ? null : repairCost(session, plan, self, home.repo.forge, write.context.ops.keyIds)
   } catch {
     cost = null
   }

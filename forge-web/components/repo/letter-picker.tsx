@@ -20,7 +20,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import type { RepoHome } from '@/lib/view'
 import type { Network } from '@/lib/constants'
 import { decodeIdentifier } from '@/lib/auth/base58'
-import { fetchIdentityKeys, usableEncryptionKey } from '@/lib/auth/encryption-key'
+import { fetchIdentityKeys, usableEncryptionKey, type EncKeyContracts } from '@/lib/auth/encryption-key'
 import { repoContractIds } from '@/lib/repo'
 import type { LetterFacts } from '@/lib/repo/private-content'
 import { MAX_LETTER_RECIPIENTS } from '@/lib/rules/letters'
@@ -40,15 +40,15 @@ const MUTED = 'text-anvil-500 dark:text-anvil-400'
 const receivers = new Map<string, Promise<boolean | null>>()
 
 /**
- * Whether `id` can receive a message to specific people in a repo of forge-core `coreId`: true
+ * Whether `id` can receive a message to specific people in a repo of Forge contracts `forge`: true
  * with a usable ENCRYPTION key, false without, null when no such identity exists. A failed read
  * is not kept.
  */
-export function canReceive(sdk: EvoSDK, network: Network, coreId: string, id: string): Promise<boolean | null> {
-  const key = `${network}:${coreId}:${id}`
+export function canReceive(sdk: EvoSDK, network: Network, forge: EncKeyContracts, id: string): Promise<boolean | null> {
+  const key = `${network}:${forge.core}:${forge.user ?? ''}:${id}`
   let hit = receivers.get(key)
   if (hit === undefined) {
-    hit = fetchIdentityKeys(sdk, id).then((keys) => (keys === null ? null : usableEncryptionKey(keys, coreId) !== null))
+    hit = fetchIdentityKeys(sdk, id).then((keys) => (keys === null ? null : usableEncryptionKey(keys, forge.core, forge.user) !== null))
     receivers.set(key, hit)
     hit.catch(() => receivers.delete(key))
   }
@@ -62,17 +62,18 @@ export function useKeyless(repo: RepoHome['repo'] | null, ids: readonly string[]
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   const sorted = [...new Set(ids)].sort()
   const core = repo?.forge.core ?? ''
+  const user = repo?.forge.user
   const read = useAsync(
     async () => {
       const out = new Set<string>()
       await Promise.all(
         sorted.map(async (id) => {
-          if ((await canReceive(sdk!, network, core, id).catch(() => true)) !== true) out.add(id)
+          if ((await canReceive(sdk!, network, { core, user }, id).catch(() => true)) !== true) out.add(id)
         }),
       )
       return out
     },
-    [ready, network, core, sorted.join(',')],
+    [ready, network, core, user ?? '', sorted.join(',')],
     { enabled: enabled && repo !== null && ready && sdk !== null && sorted.length > 0 },
   )
   return { keyless: read.data ?? EMPTY, ready: sorted.length === 0 || read.data !== null }
@@ -93,7 +94,7 @@ export function useNames(ids: readonly string[]): (id: string) => string {
 type Resolved = { readonly id: string } | { readonly greyed: string } | { readonly error: string }
 
 /** `input` (`@alice`, `alice.dash`, or a base58 identity id) as an identity that can receive a message. */
-async function resolvePerson(sdk: EvoSDK, network: Network, coreId: string, input: string): Promise<Resolved> {
+async function resolvePerson(sdk: EvoSDK, network: Network, forge: EncKeyContracts, input: string): Promise<Resolved> {
   const raw = input.trim().replace(/^@/, '')
   if (raw === '') return { error: 'Type a name or an identity id.' }
   let id: string | null = null
@@ -107,7 +108,7 @@ async function resolvePerson(sdk: EvoSDK, network: Network, coreId: string, inpu
     id = await resolveDpnsId(sdk, raw.includes('.') ? raw : `${raw}.dash`, network)
     if (id === null) return { error: `No one is called @${raw}.` }
   }
-  const can = await canReceive(sdk, network, coreId, id)
+  const can = await canReceive(sdk, network, forge, id)
   if (can === null) return { error: `No identity ${shortId(id)} on this network.` }
   if (!can) return { greyed: id }
   return { id }
@@ -142,7 +143,7 @@ export function PeoplePicker({
     setBusy(true)
     setError(null)
     try {
-      const r = await resolvePerson(sdk, network, home.repo.forge.core, text)
+      const r = await resolvePerson(sdk, network, home.repo.forge, text)
       if ('id' in r) {
         if (r.id !== viewer && !people.includes(r.id)) onChange([...people, r.id])
         setText('')

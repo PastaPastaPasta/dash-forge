@@ -264,25 +264,39 @@ function grantContract(k: OnChainKey, forge: ForgeIds): string | null {
 }
 
 /**
- * Whether `k` is an encryption key Forge's private repos use (`../encryption-key`
- * `isUsableEncryptionKey`): ENCRYPTION / MEDIUM, secp256k1, enabled, unbound or bound to forge-core.
+ * How Forge's private repos rank `k` as an encryption key (`../encryption-key`
+ * `usableEncryptionKey`), all ENCRYPTION / MEDIUM, secp256k1 and enabled: 2 unbound or bound to
+ * forge-core, 1 bound to forge-user (the key a wallet sign-in delivers), 0 not usable.
  */
-function usableEncryption(k: OnChainKey, forge: ForgeIds): boolean {
-  if (k.purpose !== KeyPurpose.ENCRYPTION || k.securityLevel !== SecurityLevel.MEDIUM || k.type !== KeyType.ECDSA_SECP256K1 || k.disabled) return false
+function encryptionRank(k: OnChainKey, forge: ForgeIds): 0 | 1 | 2 {
+  if (k.purpose !== KeyPurpose.ENCRYPTION || k.securityLevel !== SecurityLevel.MEDIUM || k.type !== KeyType.ECDSA_SECP256K1 || k.disabled) return 0
   const b = k.contractBounds
-  return b === undefined || (b.kind !== 'contractGroup' && base58Encode(b.contractId) === forge.core)
+  if (b === undefined) return 2
+  if (b.kind === 'contractGroup') return 0
+  const id = base58Encode(b.contractId)
+  if (id === forge.core) return 2
+  return forge.user !== undefined && id === forge.user ? 1 : 0
 }
 
-/** The identity's usable encryption key (the highest id, as writers pick it), or null. */
+/** The key writers wrap to: the highest-id primary key, else the highest-id forge-user key, or null. */
 export function usableEncryptionKeyOf(keys: readonly OnChainKey[], forge: ForgeIds): OnChainKey | null {
-  return keys.filter((k) => usableEncryption(k, forge)).reduce<OnChainKey | null>((best, k) => (best === null || k.id > best.id ? k : best), null)
+  let best: OnChainKey | null = null
+  let bestRank = 0
+  for (const k of keys) {
+    const rank = encryptionRank(k, forge)
+    if (rank > bestRank || (rank > 0 && rank === bestRank && best !== null && k.id > best.id)) {
+      best = k
+      bestRank = rank
+    }
+  }
+  return best
 }
 
 /** Forge's rule for a slot that passed the core's checks (shape, live, unexpired, budget, match). */
 function acceptSlot(slot: Readonly<SlotKey>, k: OnChainKey, index: number, forge: ForgeIds, now: number): boolean {
   if (index === 0) return mainKeyProblem(k, forge, now) === null
   if (slot.purpose === KeyPurpose.AUTHENTICATION) return authShape(k) && isLimited(k) && grantContract(k, forge) !== null
-  return usableEncryption(k, forge)
+  return encryptionRank(k, forge) > 0
 }
 
 /**

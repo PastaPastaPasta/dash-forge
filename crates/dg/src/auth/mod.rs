@@ -617,8 +617,13 @@ pub fn encryption_to_store(
     let on_chain = identity.public_keys();
     let mut keys = std::collections::BTreeMap::new();
     for source in sources.iter().filter(|b| b.identity_id == identity.id()) {
-        let held =
-            forge_core::keyring::EncryptionKeys::held(source, &on_chain, &v2.core, ctx.network());
+        let held = forge_core::keyring::EncryptionKeys::held(
+            source,
+            &on_chain,
+            &v2.core,
+            v2.user.as_deref(),
+            ctx.network(),
+        );
         for k in held.to_identity_keys(ctx.network()) {
             keys.entry(k.id).or_insert(k);
         }
@@ -680,6 +685,7 @@ pub(crate) fn private_access(
                     bridge,
                     &on_chain,
                     &v2.core,
+                    v2.user.as_deref(),
                     ctx.network(),
                 )
                 .enabled_ids(),

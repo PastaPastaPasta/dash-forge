@@ -13,10 +13,13 @@ import {
   forgetVault,
   heldSyncKeyId,
   holdForSession,
+  holdSyncKeyForEncryption,
   lockVault,
+  replaceSyncKey,
   storeInVault,
   storeSyncKey,
   storedEncryptionKeyIds,
+  withEncryptionKey,
   unlockWithPassphrase,
   withSyncKey,
 } from './vault'
@@ -33,7 +36,7 @@ describe('the vault forge-user key slot', () => {
     lockVault()
   })
 
-  it('seals it in its own entry, never plaintext and never as a private-repo key', async () => {
+  it('seals it in its own entry, never plaintext and not by itself as a private-repo key', async () => {
     await storeInVault('devnet', SECRET, { passphrase: PASS })
     await storeSyncKey('devnet', ID, 9, new Uint8Array(E))
     const dump = JSON.stringify(await idbEntries('vault'), (_k, v: unknown) => (v instanceof Uint8Array ? bytesToHex(v) : v))
@@ -42,6 +45,30 @@ describe('the vault forge-user key slot', () => {
     expect(await idbGet('vault', `vault-enc:devnet:${ID}`)).toBeUndefined()
     expect(await storedEncryptionKeyIds('devnet', ID)).toEqual([])
     expect(await withSyncKey('devnet', ID, async (keyId, s) => [keyId, bytesToHex(s)])).toEqual([9, bytesToHex(E)])
+  }, 30_000)
+
+  it('is held as an encryption key on request, sealed, and dropped with device-only protection', async () => {
+    await storeInVault('devnet', SECRET, { passphrase: PASS })
+    await storeSyncKey('devnet', ID, 9, new Uint8Array(E))
+    await holdSyncKeyForEncryption('devnet', ID)
+    const dump = JSON.stringify(await idbEntries('vault'), (_k, v: unknown) => (v instanceof Uint8Array ? bytesToHex(v) : v))
+    expect(dump).not.toContain(bytesToHex(E))
+    expect(await storedEncryptionKeyIds('devnet', ID)).toEqual([9])
+    expect(await withEncryptionKey('devnet', ID, async (keyId, s) => [keyId, bytesToHex(s)])).toEqual([9, bytesToHex(E)])
+    const outcome = await storeInVault('devnet', { ...SECRET, keyId: 6 }, { device: true })
+    expect(outcome.encryptionKeyDropped).toBe(false)
+    expect(await idbGet('vault', `vault-enc:devnet:${ID}`)).toBeUndefined()
+  }, 30_000)
+
+  it('holds a moved key as an encryption key only when the one it replaces was held as one', async () => {
+    await storeInVault('devnet', SECRET, { passphrase: PASS })
+    await storeSyncKey('devnet', ID, 9, new Uint8Array(E))
+    await replaceSyncKey('devnet', ID, 10, new Uint8Array(32).fill(0x52))
+    expect(await storedEncryptionKeyIds('devnet', ID)).toEqual([])
+    await holdSyncKeyForEncryption('devnet', ID)
+    await replaceSyncKey('devnet', ID, 11, new Uint8Array(32).fill(0x53))
+    expect((await storedEncryptionKeyIds('devnet', ID)).sort()).toEqual([10, 11])
+    expect(await heldSyncKeyId('devnet', ID)).toBe(11)
   }, 30_000)
 
   it('is unusable once locked, and opens again with the unlock', async () => {

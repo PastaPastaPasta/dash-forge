@@ -35,6 +35,7 @@ import {
   PlatformPasskeyError,
   passkeyIsUseless,
   sealableSession,
+  usableEncryptionKeyOf,
   vaultPasskeyFailure,
   verifyBundle,
   wipeSession,
@@ -323,5 +324,17 @@ describe('a WebAuthn failure', () => {
     expect(passkeyIsUseless(new PasskeyError('x', 'cancelled'))).toBe(false)
     expect(passkeyIsUseless(new PasskeyError('x', 'timeout'))).toBe(false)
     expect(passkeyIsUseless(new Error('network'))).toBe(false)
+  })
+})
+
+describe("an identity's usable encryption key", () => {
+  const USER = { ...FORGE, user: base58Encode(id32(16)) }
+  const userKey = (id: number, over: Partial<OnChainKey> = {}) => encryptionKey(id, { contractBounds: { kind: 'singleContract', contractId: id32(16) }, ...over })
+
+  it('is the highest-id primary key, else the forge-user key a wallet sign-in brings', () => {
+    expect(usableEncryptionKeyOf([encryptionKey(4), userKey(9)], USER)?.id).toBe(4)
+    expect(usableEncryptionKeyOf([userKey(9), userKey(11), userKey(12, { disabled: true })], USER)?.id).toBe(11)
+    expect(usableEncryptionKeyOf([userKey(9)], FORGE)).toBeNull()
+    expect(verifyBundle({ format: FORGE_BUNDLE_FORMAT, keys: [slot(limited(5)), slot(userKey(9))] }, [limited(5), userKey(9)], { forge: USER, network: NET, now: NOW }).encryption?.keyId).toBe(9)
   })
 })

@@ -2192,7 +2192,7 @@ export async function createRepo(
     if (privateCreate === undefined) throw new Error('cannot create a private repository: add your encryption key to this browser first (Settings → Members-only and private content)')
   }
   if (visibility === 'private' && !resumed && privateCreate !== undefined) {
-    const current = usableEncryptionKey((await fetchIdentityKeys(sdk, ownerId)) ?? [], forge.core)
+    const current = usableEncryptionKey((await fetchIdentityKeys(sdk, ownerId)) ?? [], forge.core, forge.user)
     if (current === null) throw new Error('cannot create a private repository: your identity has no encryption key')
     if (!privateCreate.ops.keyIds.includes(current.keyId)) {
       throw new Error(

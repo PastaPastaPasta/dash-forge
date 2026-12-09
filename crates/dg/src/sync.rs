@@ -551,6 +551,20 @@ fn keep(key: &SyncKey) -> Result<crate::auth::store::Stored> {
     )
 }
 
+/// [`keep`], and beside the key in use as well when the sync key is the identity's only
+/// encryption key, so private repositories open with it too. That part is best effort.
+fn keep_here(ctx: &Ctx, run: &KeyRun, key: &SyncKey) -> Result<crate::auth::store::Stored> {
+    let stored = keep(key)?;
+    if let Err(e) =
+        crate::auth::wallet::keep_sync_key_beside_login(ctx, &run.bridge, &run.identity, key)
+    {
+        if !ctx.json {
+            eprintln!("note: private repositories open with the new key after `dg auth login --wallet` ({e:#})");
+        }
+    }
+    Ok(stored)
+}
+
 fn held_key_id(network: &str, identity_id: &str) -> Option<u32> {
     match user_sync::key::load(network, identity_id) {
         LocalKey::Held(k) => Some(k.key_id),
@@ -666,7 +680,7 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
     let wallet_here = crate::auth::origin::recorded(&run.network, &me, None)
         == Some(crate::auth::origin::KeyOrigin::Wallet)
         || crate::auth::wallet::has_wallet_key(&run.network, &me);
-    let stored = keep(&key).map_err(|e| {
+    let stored = keep_here(ctx, &run, &key).map_err(|e| {
         UserError::new(
             codes::PARTIAL,
             format!(
@@ -760,7 +774,11 @@ async fn add_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
         Some(key) => key,
     };
     let already = held_key_id(&run.network, &me) == Some(key.key_id);
-    let stored = if already { None } else { Some(keep(&key)?) };
+    let stored = if already {
+        None
+    } else {
+        Some(keep_here(ctx, &run, &key)?)
+    };
     let _ = user_sync::local::clear_pending_key(&run.network, &me);
     ctx.emit(
         json!({
@@ -817,7 +835,7 @@ async fn turn_on(ctx: &Ctx, run: &KeyRun) -> Result<()> {
         })
         .await
         .map_err(|e| turn_on_failure(&e))?;
-    let stored = keep(&key).map_err(|e| {
+    let stored = keep_here(ctx, run, &key).map_err(|e| {
         UserError::new(
             codes::PARTIAL,
             format!(
