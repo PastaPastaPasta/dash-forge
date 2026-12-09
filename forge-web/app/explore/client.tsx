@@ -253,7 +253,7 @@ export function ExploreClient(): JSX.Element {
           testId="explore-recently-updated"
           icon={History}
           state={activeState(recent, [starredShown, trendingShown, forkedShown], active)}
-          skeleton={<CardGridSkeleton cards={6} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
+          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={6} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
           empty="No repos to show yet."
           note={`Newest first, by a push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days or else by creation. Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
             recent.pushesComplete && (starred.data?.pushesComplete ?? true) && (trending.data?.pushesComplete ?? true) && (forked.data?.pushesComplete ?? true)
@@ -390,7 +390,7 @@ export function ExploreClient(): JSX.Element {
           state={pagesState(recent, recentShown)}
           empty="No repos on this network yet."
           emptyAction={<NewRepoLink />}
-          skeleton={<CardGridSkeleton />}
+          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton />}
         >
           {(d) => (
             <>
