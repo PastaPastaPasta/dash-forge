@@ -25,7 +25,7 @@ import { AppShell } from '@/components/app-shell'
 import { SignInButton } from '@/components/sign-in-button'
 import { RepoCard } from '@/components/repo-card'
 import { Button } from '@/components/ui/button'
-import { CardGridSkeleton, ErrorState, Spinner } from '@/components/ui/states'
+import { CardGridSkeleton, ErrorState, SkeletonCard, Spinner } from '@/components/ui/states'
 import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform-status'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
 import { useAuth } from '@/contexts/auth-context'
@@ -264,7 +264,7 @@ export function ExploreClient(): JSX.Element {
             recent.fallback ? 'This node refused the combined read, so recent repos came without their pushes and are ranked by when they were created.' : null
           }
         >
-          {(d) => <FirstCards repos={d} />}
+          {(d) => <FirstCards repos={d} pending={recent.loading || filling} />}
           {(d) => d.length === 0}
         </Section>
 
@@ -797,7 +797,8 @@ function PagedGrid({ repos, pages, what }: { repos: readonly DiscoveredRepo[]; p
 /** As many cards as the loading skeleton held, so the page under them does not move; the rest on request. */
 const FIRST_CARDS = 6
 
-function FirstCards({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Element {
+/** `pending`: more pages are still being read; the free places of the first row(s) keep their skeleton until then. */
+function FirstCards({ repos, pending }: { repos: readonly DiscoveredRepo[]; pending: boolean }): JSX.Element {
   const [all, setAll] = useState(false)
   const grid = useRef<HTMLDivElement>(null)
   const revealed = useRef(false)
@@ -809,7 +810,7 @@ function FirstCards({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Elemen
   const more = repos.length - FIRST_CARDS
   return (
     <div className="space-y-3" ref={grid}>
-      <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} />
+      <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} placeholders={pending ? Math.max(0, FIRST_CARDS - repos.length) : 0} />
       {!all && more > 0 ? (
         <Button
           variant="ghost"
@@ -827,11 +828,14 @@ function FirstCards({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Elemen
   )
 }
 
-function RepoGrid({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Element {
+function RepoGrid({ repos, placeholders = 0 }: { repos: readonly DiscoveredRepo[]; placeholders?: number }): JSX.Element {
   return (
     <div className="grid grid-cols-1 gap-3 sm:auto-rows-fr sm:grid-cols-2 lg:grid-cols-3">
       {repos.map((r) => (
         <RepoCard key={r.key} repo={r} />
+      ))}
+      {Array.from({ length: placeholders }, (_, i) => (
+        <SkeletonCard key={`placeholder-${i}`} />
       ))}
     </div>
   )

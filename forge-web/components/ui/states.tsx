@@ -144,12 +144,17 @@ export function ListSkeleton({ rows = 5, className }: { rows?: number; className
  * below does not move when they land. `overlay` (the verifier's download progress) sits on top of
  * it rather than above it, for the same reason.
  */
+/** One repo card's place while it loads (static, no shimmer). */
+export function SkeletonCard(): JSX.Element {
+  return <div aria-hidden className="h-36 rounded-lg border border-anvil-200 bg-anvil-100/60 sm:h-40 dark:border-anvil-800 dark:bg-anvil-900" data-testid="skeleton-card" />
+}
+
 export function CardGridSkeleton({ cards = 3, overlay }: { cards?: number; overlay?: ReactNode }): JSX.Element {
   return (
     <div className="relative" data-testid="card-grid-skeleton">
       <div aria-hidden className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {Array.from({ length: cards }, (_, i) => (
-          <div key={i} className="h-36 rounded-lg border border-anvil-200 bg-anvil-100/60 sm:h-40 dark:border-anvil-800 dark:bg-anvil-900" />
+          <SkeletonCard key={i} />
         ))}
       </div>
       {overlay ? <div className="absolute inset-0 flex items-center justify-center bg-anvil-50/80 px-4 dark:bg-anvil-950/80">{overlay}</div> : null}
