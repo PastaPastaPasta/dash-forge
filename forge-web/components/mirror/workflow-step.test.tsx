@@ -44,9 +44,9 @@ afterEach(() => {
   host.remove()
 })
 
-async function render(): Promise<void> {
+async function render(storage: UsableMirrorStorage = S3): Promise<void> {
   await act(async () => {
-    root.render(<WorkflowStep identity="IdentityAAA" github={GITHUB} repoName="project" storage={S3} profile={null} secret={null} runnerKey={{ keyId: 1, budgetCredits: '1', expiresAt: 1, saved: true }} onDone={() => undefined} />)
+    root.render(<WorkflowStep identity="IdentityAAA" github={GITHUB} repoName="project" storage={storage} profile={null} secret={null} runnerKey={{ keyId: 1, budgetCredits: '1', expiresAt: 1, saved: true }} onDone={() => undefined} />)
   })
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0))
@@ -70,6 +70,13 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(yaml()).toContain("sync: 'code,releases,labels,issues,prs'")
     // picked up by the daily run: no trigger a stranger can fire
     expect(yaml()).not.toContain('pull_request_target')
+  })
+
+  it('keeps a Pinata mirror on this commit: no release knows ipfs-pinata yet', async () => {
+    await render({ ok: true, kind: 'ipfs', inputs: [['storage-kind', 'ipfs-pinata']], secrets: [{ name: 'PINATA_JWT', what: 'the Pinata JWT' }] })
+    expect(yaml()).toContain("storage-kind: 'ipfs-pinata'")
+    expect(host.textContent).toContain('Pinata storage needs a release newer than v0.3.2')
+    expect(host.textContent).not.toContain('prebuilt binaries')
   })
 
   it('puts the Copy button in a bar above the YAML, not over it', async () => {
