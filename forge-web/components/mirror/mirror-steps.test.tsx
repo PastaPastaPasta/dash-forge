@@ -3,7 +3,7 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CliStep, KeyStep, ReadyCard, StorageStep, WorkflowStep } from './mirror-steps'
-import { MirrorCostSummary, staticMirrorCost } from './mirror-cost'
+import { MirrorCostSummary, RecordsPrice, staticMirrorCost } from './mirror-cost'
 import type { GithubActivity } from '@/lib/mirror/cost'
 import { FIAT_RATES_KEY, FIAT_SETTINGS_KEY, setFiatSettings } from '@/lib/fiat/store'
 import { PLATFORM_STORAGE, type GithubRepo, type MirrorCliSettings } from '@/lib/mirror/wizard'
@@ -162,7 +162,7 @@ describe('mirror fiat costs and budgets', () => {
     await render(<ul><ReadyCard identity="identity" github={big} repo={{ name: 'bitcoin' }} onSetup={() => {}} /></ul>)
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.59')
-    expect(host.querySelector('[data-testid="mirror-records-price"]')?.textContent).toContain('Adds about 497 DASH')
+    expect(host.querySelector('[data-testid="mirror-records-price"]')?.textContent).toMatch(/Adds about 497 DASH.* with your own storage, about 515 DASH.* on Platform/)
     expect(host.textContent).toContain('Sized for a backup to your own storage. With packs on Platform (dg estimates about 173 DASH')
     await fill('mirror-cli-cap', '0.2')
     expect(host.textContent).toContain('even with your own storage: dg import would stop before it starts')
@@ -183,6 +183,23 @@ describe('mirror fiat costs and budgets', () => {
     expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('+at least')
     await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Count again')!.click())
     expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('prices the issues box in every state: loading, uncounted, partial, none, and per storage', async () => {
+    const text = (): string => host.querySelector('[data-testid="mirror-records-price"]')?.textContent ?? ''
+    await render(<RecordsPrice state={{ ...staticMirrorCost(1), loading: true }} kind="bucket" />)
+    expect(text()).toContain('Adds … (reading')
+    await render(<RecordsPrice state={staticMirrorCost(1)} kind="bucket" />)
+    expect(text()).toContain('Not priced')
+    await render(<RecordsPrice state={staticMirrorCost(1, { ...BITCOIN, commentsAtLeast: true })} kind="bucket" />)
+    expect(text()).toMatch(/^Adds at least \d+ DASH/)
+    expect(text()).not.toContain('about at least')
+    await render(<RecordsPrice state={staticMirrorCost(1, BITCOIN)} kind="platform" />)
+    expect(text()).toContain('Adds about 515 DASH')
+    expect(text()).not.toContain('on Platform')
+    const none = { ...BITCOIN, issues: 0, prs: 0, open: 0, comments: 0, reviewComments: 0, reviews: 0, openPrs: 0 }
+    await render(<RecordsPrice state={staticMirrorCost(1, none)} kind="bucket" />)
+    expect(text()).toContain('Adds nothing')
   })
 
   it('updates the runner budget bound as typed and hides it for invalid input', async () => {

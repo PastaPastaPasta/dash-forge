@@ -223,14 +223,22 @@ export function MirrorCostRail({ state }: { state: MirrorCostState }): JSX.Eleme
   )
 }
 
-/** The price of adding issues and PRs, shown beside the box that turns them on. */
-export function RecordsPrice({ state, kind = 'bucket' }: { state: MirrorCostState; kind?: ChoiceCost['kind'] }): JSX.Element | null {
+/**
+ * The price of adding issues and PRs, shown beside the box that turns them on. `kind`: the chosen
+ * storage; without one (the command line, where dg may still store on Platform) both are given.
+ */
+export function RecordsPrice({ state, kind }: { state: MirrorCostState; kind?: ChoiceCost['kind'] }): JSX.Element {
   const { cost, activity, loading } = state
-  if (loading) return <span className="block text-[12px] text-fg-muted" data-testid="mirror-records-price">Adds … (reading GitHub&apos;s counts)</span>
-  if (!cost.counted) return null
+  const muted = 'block text-[12px] text-fg-muted'
+  if (loading) return <span className={muted} data-testid="mirror-records-price">Adds … (reading GitHub&apos;s counts)</span>
+  if (!cost.counted) return <span className={muted} data-testid="mirror-records-price">Not priced: GitHub didn&apos;t give this repository&apos;s counts. dg import --dry-run gives dg&apos;s estimate.</span>
+  const own = cost[kind ?? 'bucket'].recordsDash
+  if (own === 0) return <span className={muted} data-testid="mirror-records-price">Adds nothing: there are no issues or PRs to copy.</span>
+  const partial = activity?.commentsAtLeast === true
   return (
-    <span className="block text-[12px] font-medium text-caution-700 dark:text-caution-400" data-testid="mirror-records-price">
-      Adds about <Dash dash={cost[kind].recordsDash} atLeast={activity?.commentsAtLeast === true} /> for this repository&apos;s issues, PRs, comments and reviews.
+    <span className={cn('block text-[12px]', own >= EXPENSIVE_DASH ? 'font-medium text-caution-700 dark:text-caution-400' : 'text-fg-muted')} data-testid="mirror-records-price">
+      Adds {partial ? '' : 'about '}<Dash dash={own} atLeast={partial} />
+      {kind ? '' : <> with your own storage, {partial ? '' : 'about '}<Dash dash={cost.platform.recordsDash} atLeast={partial} /> on Platform</>} for this repository&apos;s issues, PRs, comments and reviews.
     </span>
   )
 }
