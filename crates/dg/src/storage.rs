@@ -1205,21 +1205,26 @@ async fn test_ipfs(
         Profile::IpfsPinningService(p) => (&p.api, &p.gateway, &p.public_gateway, &p.api_auth),
         _ => return,
     };
-    let Some(auth) = r.check(
-        "credentials",
-        auth_override.map_or_else(
-            || api_auth.as_ref().map(SecretRef::resolve).transpose(),
-            |value| Ok(Some(forge_core::keystore::Secret::new(value))),
-        ),
-        |a| {
-            if a.is_some() {
-                "RPC auth resolved".into()
-            } else {
-                "no RPC auth".into()
-            }
-        },
-    ) else {
-        return;
+    let auth = if is_pinata_upload(api) {
+        None
+    } else {
+        let Some(auth) = r.check(
+            "credentials",
+            auth_override.map_or_else(
+                || api_auth.as_ref().map(SecretRef::resolve).transpose(),
+                |value| Ok(Some(forge_core::keystore::Secret::new(value))),
+            ),
+            |a| {
+                if a.is_some() {
+                    "RPC auth resolved".into()
+                } else {
+                    "no RPC auth".into()
+                }
+            },
+        ) else {
+            return;
+        };
+        auth
     };
     let pinning = match profile {
         Profile::IpfsPinningService(p) if is_pinata_upload(api) => {
@@ -1347,7 +1352,7 @@ async fn check_shared_gateways(
     if let Some((gw, _)) = results.iter().find(|(_, res)| res.is_ok()) {
         r.pass(
             "shared gateway",
-            format!("{gw} fetched the probe from this node (no public_gateway is set)"),
+            format!("{gw} fetched the probe (no public_gateway is set)"),
         );
         return;
     }
