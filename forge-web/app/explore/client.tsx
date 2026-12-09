@@ -253,7 +253,7 @@ export function ExploreClient(): JSX.Element {
           testId="explore-recently-updated"
           icon={History}
           state={activeState(recent, [starredShown, trendingShown, forkedShown], active)}
-          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={6} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
+          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
           empty="No repos to show yet."
           note={`Newest first, by a push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days or else by creation. Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
             recent.pushesComplete && (starred.data?.pushesComplete ?? true) && (trending.data?.pushesComplete ?? true) && (forked.data?.pushesComplete ?? true)
@@ -264,7 +264,7 @@ export function ExploreClient(): JSX.Element {
             recent.fallback ? 'This node refused the combined read, so recent repos came without their pushes and are ranked by when they were created.' : null
           }
         >
-          {(d) => <RepoGrid repos={d} />}
+          {(d) => <FirstCards repos={d} />}
           {(d) => d.length === 0}
         </Section>
 
@@ -788,6 +788,24 @@ function PagedGrid({ repos, pages, what }: { repos: readonly DiscoveredRepo[]; p
       {pages.error ? <ErrorState message={pages.error} onRetry={pages.loadMore} /> : pages.hasMore ? (
         <Button variant="outline" size="sm" onClick={pages.loadMore} loading={pages.loading}>
           Load more {what}
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+/** As many cards as the loading skeleton held, so the page under them does not move; the rest on request. */
+const FIRST_CARDS = 6
+
+function FirstCards({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Element {
+  const [all, setAll] = useState(false)
+  const more = repos.length - FIRST_CARDS
+  return (
+    <div className="space-y-3">
+      <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} />
+      {!all && more > 0 ? (
+        <Button variant="ghost" size="sm" onClick={() => setAll(true)} data-testid="explore-active-more">
+          Show {plural(more, 'more repo')}
         </Button>
       ) : null}
     </div>

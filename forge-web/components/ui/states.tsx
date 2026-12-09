@@ -80,7 +80,9 @@ export function LoadingBlock({ label = 'Reading from Platform', onRetry }: { lab
   const [attempt, retry] = useRetryAttempt(onRetry)
   const slow = useSlow(String(attempt))
   return (
-    <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 px-4 text-center">
+    // Below lg the rail and the footer sit under the page body: a block a screen tall keeps them
+    // out of view until the content replaces it, instead of moving them when it does.
+    <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 px-4 text-center max-lg:min-h-[100svh] max-lg:justify-start max-lg:pt-24">
       <Spinner label={label} />
       {slow ? <SlowNote onRetry={retry} /> : null}
     </div>
