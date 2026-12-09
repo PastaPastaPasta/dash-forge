@@ -397,6 +397,9 @@ export const LATEST_RELEASE = 'v0.3.2'
  */
 export const PRIVATE_MIRROR_RELEASE: string | null = null
 
+/** The first release whose Action knows `storage-kind: ipfs-pinata`, or null while none does. */
+export const PINATA_RELEASE: string | null = null
+
 /**
  * The Action's `sync`. A private repository's releases are sealed, and a release with files
  * needs storage of your own: on Platform it would be skipped, leaving every run partial.
