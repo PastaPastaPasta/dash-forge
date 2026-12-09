@@ -46,6 +46,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import type { Network } from '../constants'
 import { idbDelete, idbEntries, idbGet, idbPut, idbUpdate } from '../idb'
 import { withTimeout } from '../timeout'
+import { shortId } from '../utils'
 import { requestPersistence } from './devices'
 import {
   KEPT_TTL_MS,
@@ -440,6 +441,17 @@ export function passkeysAvailable(): boolean {
 }
 
 /**
+ * The account name a new passkey is saved under in the browser's or the OS's password manager
+ * (WebAuthn `user.name` and `user.displayName`): the identity's DPNS name as people know it
+ * (`alice.dash`), else its short id, else (no identity yet) the site's name.
+ */
+export function passkeyUserName(name: string | null | undefined, identityId?: string | null): string {
+  if (name) return name
+  if (identityId) return shortId(identityId)
+  return 'Dash Forge'
+}
+
+/**
  * Create a passkey for the vault and evaluate its PRF. Returns null when the authenticator
  * does not support `prf` (the caller falls back to a passphrase). Some authenticators only
  * report `prf.enabled` at creation and need a get() to produce output; both are handled.
@@ -448,14 +460,14 @@ export function passkeysAvailable(): boolean {
  * discoverable credential with the same (rpId, user.id), so a shared id would let a second
  * identity's enrolment silently destroy the first identity's only unlock method.
  */
-export async function enrollPasskey(label: string): Promise<{ credentialId: Uint8Array; prfSalt: Uint8Array; output: Uint8Array } | null> {
+export async function enrollPasskey(userName: string): Promise<{ credentialId: Uint8Array; prfSalt: Uint8Array; output: Uint8Array } | null> {
   const prfSalt = random(32)
   const cred = (await passkeyCeremony((signal) => navigator.credentials.create({
     signal,
     publicKey: {
       timeout: PASSKEY_TIMEOUT_MS,
       rp: { id: rpId(), name: 'Dash Forge' },
-      user: { id: buf(random(32)), name: label, displayName: label },
+      user: { id: buf(random(32)), name: userName, displayName: userName },
       challenge: buf(random(32)),
       pubKeyCredParams: [
         { type: 'public-key', alg: -7 },

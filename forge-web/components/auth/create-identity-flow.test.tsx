@@ -36,6 +36,19 @@ vi.mock('@/lib/auth/hd', async (importOriginal) => ({
   quizPositions: () => [0, 5, 11],
 }))
 
+const enrollPasskey = vi.hoisted(() => vi.fn(async (_name: string) => null))
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth')>()),
+  passkeysAvailable: () => true,
+  enrollPasskey: (name: string) => enrollPasskey(name),
+}))
+const sdkState = vi.hoisted(() => ({ sdk: {}, ready: true, network: 'devnet' }))
+vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => sdkState }))
+vi.mock('@/lib/view/dpns', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/view/dpns')>()),
+  dpnsLabelHolder: async () => null,
+}))
+
 const { CreateIdentityFlow } = await import('./create-identity-flow')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -98,7 +111,24 @@ describe('CreateIdentityFlow: the recovery words', () => {
     expect(host.querySelectorAll('[data-testid="quiz-wrong"]')).toHaveLength(0)
     await act(async () => byText('Continue')!.click())
     expect(host.querySelector('#quiz-11')).toBeNull()
+    expect(host.querySelector('[data-testid="create-username"]')).not.toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="create-username-skip"]')!.click())
     expect(host.querySelector('#vault-passphrase')).not.toBeNull()
+    await act(async () => byText('Add a passkey')!.click())
+    expect(enrollPasskey).toHaveBeenLastCalledWith('Dash Forge')
+  })
+
+  it('names the passkey after the username picked before it', async () => {
+    act(() => byText('I wrote them down')!.click())
+    for (const p of [0, 5, 11]) act(() => type(host.querySelector<HTMLInputElement>(`#quiz-${p}`)!, WORDS[p]!))
+    await act(async () => byText('Continue')!.click())
+    act(() => type(host.querySelector<HTMLInputElement>('[data-testid="username-input"]')!, 'alice2'))
+    await act(async () => new Promise((r) => setTimeout(r, 450)))
+    await flush()
+    expect(host.querySelector('[data-testid="username-free"]')).not.toBeNull()
+    await act(async () => byText('Continue as alice2.dash')!.click())
+    await act(async () => byText('Add a passkey')!.click())
+    expect(enrollPasskey).toHaveBeenLastCalledWith('alice2.dash')
   })
 
   it('"Show words again" masks the words and starts the quiz empty', () => {

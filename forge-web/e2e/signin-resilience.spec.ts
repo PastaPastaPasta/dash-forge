@@ -309,6 +309,7 @@ test('s9. Create: a passphrase typed on Resume does not carry into the new words
     await input.fill(words[at]!)
   }
   await dialog.getByRole('button', { name: /^continue$/i }).click()
+  await dialog.getByTestId('create-username-skip').click()
   await expect(page.getByLabel('Passphrase', { exact: true })).toHaveValue('')
   await expect(page.getByLabel('Repeat passphrase')).toHaveCount(0)
 })

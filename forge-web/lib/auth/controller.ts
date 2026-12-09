@@ -49,7 +49,7 @@ import { base58Encode, decodeIdentifier } from './base58'
 import { retryUntil, retryWhileMissing } from '../view/retry'
 import { authKeysFromFile, identityFileMatchesNetwork, masterMaterialFromFile } from './identity-file'
 import { NoUsernameKeyError, registerUsername, usernameKeysFromPhrase } from './username-register'
-import { dpnsLabelHolder, noteRegisteredDpnsName } from '../view/dpns'
+import { cachedDpnsName, dpnsLabelHolder, noteRegisteredDpnsName } from '../view/dpns'
 import { checkUsername } from '../view/username'
 import { deriveMasterKey, invalidMnemonicMessage, isValidMnemonic } from './hd'
 import { identityOfMasterKey } from './identity-lookup'
@@ -159,6 +159,7 @@ import {
   type RecoverResult,
   type StagedKeyState,
   unlockWithDevice,
+  passkeyUserName,
   protectVault,
   sharedOriginProblem,
   unlockWithPasskey,
@@ -2305,7 +2306,7 @@ export class AuthController {
     // Before any prompt: this session's keys must be ones a passkey may hold.
     wipeSession((await this.sealable(identityId, port, forge, options.includeEncryptionKey === true)).session)
     const ownerId = decodeIdentifier(identityId)
-    const pending: ConfirmTarget = await inForgeWords(vault.enroll({ ownerId, keys: [] }, { userName: options.userName ?? shortId(identityId) }))
+    const pending: ConfirmTarget = await inForgeWords(vault.enroll({ ownerId, keys: [] }, { userName: options.userName ?? passkeyUserName(cachedDpnsName(this.network, identityId), identityId) }))
     try {
       await writePending(this.network, identityId, pending)
     } catch (e) {

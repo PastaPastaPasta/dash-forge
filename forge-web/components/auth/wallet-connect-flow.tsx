@@ -42,7 +42,8 @@ import { ErrorBox, PROTECT_KEY_LATER, PROTECT_KEY_TITLE, useProtection } from '@
 import { deferOfferThisLoad } from '@/lib/auth/passkey-vault/offer'
 import { Waiting } from '@/components/auth/step-status'
 import { ScanOnlyHere, ScanSafety } from '@/components/auth/scan-warning'
-import { enrollPasskey, passkeysAvailable, type Protection } from '@/lib/auth'
+import { enrollPasskey, passkeyUserName, passkeysAvailable, type Protection } from '@/lib/auth'
+import { usePasskeyName } from '@/hooks/use-passkey-name'
 import type { UnlockKind } from '@/lib/auth/vault'
 import { shortId } from '@/lib/utils'
 import { ACTIVE_NETWORK, networkName } from '@/lib/constants'
@@ -223,7 +224,8 @@ export function WalletConnectFlow({
   const mobile = onMobile()
   // A renewal never weakens a key that had a passkey or passphrase.
   const heldMethods = vaults.find((v) => v.staged !== true && v.identityId === identity)?.methods ?? []
-  const { fields, protection, problem } = useProtection({ allowDevice: mode !== 'renew' || heldMethods.every((m) => m === 'device') })
+  const renewPasskeyName = usePasskeyName(identity)
+  const { fields, protection, problem } = useProtection({ allowDevice: mode !== 'renew' || heldMethods.every((m) => m === 'device'), passkeyName: renewPasskeyName })
   /**
    * Renewal: the protection for the new key is chosen first (the wallet disables the old key when
    * it approves), then the code shows. `renewGo` flips on that choice; the protection is kept for
@@ -565,6 +567,7 @@ export function WalletConnectFlow({
         <div className="space-y-3" data-testid="wallet-protect">
           <ProtectStep
             busy={isLoading}
+            passkeyName={passkeyUserName(profile.name, profile.identityId)}
             onPick={(p) => {
               picked.current = p
               // The passkey backup offer would stack on the protection just chosen: a later visit.
@@ -751,7 +754,7 @@ function CopyLink({ uri }: { uri: string }): JSX.Element {
  * After "That's me": the key is kept by this browser unless the user adds a passkey (the obvious
  * next step) or a password. Without passkey support, Continue keeps it in this browser.
  */
-function ProtectStep({ onPick, busy }: { onPick: (p: Protection) => void; busy: boolean }): JSX.Element {
+function ProtectStep({ onPick, busy, passkeyName }: { onPick: (p: Protection) => void; busy: boolean; passkeyName: string }): JSX.Element {
   const canPasskey = passkeysAvailable()
   const [enrolling, setEnrolling] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -765,7 +768,7 @@ function ProtectStep({ onPick, busy }: { onPick: (p: Protection) => void; busy: 
     setEnrolling(true)
     setProblem(null)
     try {
-      const p = await enrollPasskey(`Dash Forge (${new Date().toISOString().slice(0, 10)})`)
+      const p = await enrollPasskey(passkeyName)
       if (p === null) setProblem("This passkey can't protect keys here. Skip for now, or use a password.")
       else onPick({ passkey: p })
     } catch (e) {

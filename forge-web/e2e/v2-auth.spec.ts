@@ -103,6 +103,7 @@ test('a2. create an identity in the browser, funded from the devnet key', async 
     await input.fill(list[n] ?? '')
   }
   await page.getByRole('button', { name: /^continue$/i }).click()
+  await page.getByTestId('create-username-skip').click()
   await usePassword(page)
   await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE)
   await page.getByLabel('Repeat passphrase').fill(PASSPHRASE)
