@@ -178,7 +178,7 @@ export function estimateMirrorCost(sizeKib: number, activity: GithubActivity | n
   const choice = (kind: 'bucket' | 'platform'): ChoiceCost => {
     const firstUpload = kind === 'platform'
       ? [{ key: 'code', label: `Code on Platform (${formatMib(codeMib)})`, dash: codeMib * PUSH_COST_DASH.perMib }, ...common]
-      : [{ key: 'code', label: `Code in your bucket (${formatMib(codeMib)})`, dash: 0 }, ...common]
+      : [{ key: 'code', label: `Code in Pinata or your bucket (${formatMib(codeMib)})`, dash: 0 }, ...common]
     const firstUploadDash = Math.max(sum(firstUpload), kind === 'platform' ? PUSH_COST_DASH.platform.max : PUSH_COST_DASH.byo.max)
     return {
       kind,

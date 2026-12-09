@@ -76,7 +76,7 @@ function Lines({ lines }: { lines: readonly CostLine[] }): JSX.Element {
 }
 
 /** What each storage choice is called. Storage of your own (a bucket or an IPFS pin) prices as `bucket`. */
-const CHOICE_LABELS: Readonly<Record<ChoiceCost['kind'], string>> = { bucket: 'Your own bucket', platform: 'Dash Platform' }
+const CHOICE_LABELS: Readonly<Record<ChoiceCost['kind'], string>> = { bucket: 'Pinata or your own bucket', platform: 'Dash Platform' }
 
 /**
  * The whole mirror's price, one total per storage choice, the cheaper one named, details folded.
@@ -147,7 +147,7 @@ export function MirrorCostSummary({
         <p className="flex gap-1.5 text-caution-700 dark:text-caution-400" data-testid="mirror-cost-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>
-            Storing this code on Dash Platform costs {atLeast ? '' : 'about '}<Dash dash={cost.platform.codeTotal} atLeast={atLeast} />, permanently. Your own bucket does the same first upload for {atLeast ? '' : 'about '}<Dash dash={cost.bucket.codeTotal} atLeast={atLeast} />.
+            Storing this code on Dash Platform costs {atLeast ? '' : 'about '}<Dash dash={cost.platform.codeTotal} atLeast={atLeast} />, permanently. Pinata or your own bucket does the same first upload for {atLeast ? '' : 'about '}<Dash dash={cost.bucket.codeTotal} atLeast={atLeast} />.
           </span>
         </p>
       ) : null}
@@ -163,13 +163,13 @@ export function MirrorCostSummary({
         <p className="flex gap-1.5 text-caution-700 dark:text-caution-400" data-testid="mirror-cost-key-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>
-            The first run can need up to about <Dash dash={firstRun} />, more than a runner key can hold ({RUNNER_KEY_MAX_DASH} DASH). {only === 'platform' ? 'Use your own bucket, or ' : ''}{records ? 'leave issues and PRs out, or ' : ''}do the first copy with dg import from your computer, then let the Action keep it in sync.
+            The first run can need up to about <Dash dash={firstRun} />, more than a runner key can hold ({RUNNER_KEY_MAX_DASH} DASH). {only === 'platform' ? 'Use Pinata or your own bucket, or ' : ''}{records ? 'leave issues and PRs out, or ' : ''}do the first copy with dg import from your computer, then let the Action keep it in sync.
           </span>
         </p>
       ) : null}
       {onPickBucket && expensiveCode ? (
         <Button variant="outline" size="sm" onClick={onPickBucket} data-testid="mirror-cost-pick-bucket">
-          Set up your own bucket (cheapest)
+          Connect Pinata or a bucket (cheapest)
         </Button>
       ) : null}
 
@@ -178,7 +178,7 @@ export function MirrorCostSummary({
         <div className="mt-2 space-y-3">
           {choices.map((c) => (
             <div key={c.kind} className="space-y-1">
-              <p className="font-medium">First upload, {c.kind === 'bucket' ? 'your own bucket' : 'Dash Platform'}</p>
+              <p className="font-medium">First upload, {c.kind === 'bucket' ? 'Pinata or your own bucket' : 'Dash Platform'}</p>
               <Lines lines={c.firstUpload} />
               <p className="text-fg-muted">
                 Then about {formatDashAmount(c.perPushDash)} DASH a push
@@ -195,7 +195,7 @@ export function MirrorCostSummary({
             </div>
           ) : null}
           <p className="text-fg-muted">
-            Based on Dash Platform fees measured on testnet and GitHub&apos;s counts. Your bucket provider bills its own storage. dg import --dry-run prices the exact repository before anything is written.
+            Based on Dash Platform fees measured on testnet and GitHub&apos;s counts. Pinata or your bucket provider bills its own storage. dg import --dry-run prices the exact repository before anything is written.
           </p>
         </div>
       </details>
@@ -208,7 +208,7 @@ export function MirrorCostRail({ state }: { state: MirrorCostState }): JSX.Eleme
   const { cost } = state
   return (
     <span data-testid="mirror-cost-rail">
-      {cost.counted ? 'from' : 'at least'} {formatDashAmount(cost.bucket.codeTotal)} DASH with your own bucket, {formatDashAmount(cost.platform.codeTotal)} on Platform
+      {cost.counted ? 'from' : 'at least'} {formatDashAmount(cost.bucket.codeTotal)} DASH with Pinata or a bucket, {formatDashAmount(cost.platform.codeTotal)} on Platform
       {cost.counted && cost.bucket.recordsDash > 0 ? `; issues and PRs add ${formatDashAmount(cost.bucket.recordsDash)}` : ''}
     </span>
   )

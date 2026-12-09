@@ -8,6 +8,7 @@ import type { GithubActivity } from '@/lib/mirror/cost'
 import { FIAT_RATES_KEY, FIAT_SETTINGS_KEY, setFiatSettings } from '@/lib/fiat/store'
 import { PLATFORM_STORAGE, type GithubRepo, type MirrorCliSettings } from '@/lib/mirror/wizard'
 import { EMPTY_STORAGE_CONFIG, type StorageProfile } from '@/lib/storage'
+import { PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API } from '@/lib/storage/ipfs'
 import type { StorageConfigState } from '@/hooks/use-storage-config'
 
 vi.mock('@/lib/constants', async (original) => {
@@ -86,6 +87,22 @@ describe('mirror fiat costs and budgets', () => {
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Use r2')).toBe(true)
   })
 
+  it('picks a saved Pinata profile before a bucket', async () => {
+    const r2 = {
+      name: 'a-bucket',
+      settings: { kind: 's3', provider: 'r2', endpoint: 'https://acct.r2.cloudflarestorage.com', region: 'auto', bucket: 'forge-packs', pathStyle: true, publicUrl: 'https://pub.example', prefix: '' },
+      secrets: { accessKeyId: 'a', secretAccessKey: 's' },
+    } as unknown as StorageProfile
+    const pinata = {
+      name: 'pinata',
+      settings: { kind: 'ipfs-pinning-service', provider: 'pinning', api: PINATA_UPLOAD_API, gateway: '', publicGateway: '', pinningEndpoint: PINATA_PSA_ENDPOINT },
+      secrets: { pinningToken: 'jwt' },
+    } as unknown as StorageProfile
+    const config = { ...EMPTY_STORAGE_CONFIG, profiles: [r2, pinata] }
+    await render(<StorageStep storage={{ ...storage, config, usable: config }} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Use pinata')).toBe(true)
+  })
+
   it('warns before an expensive mirror and picks the cheaper storage in one click', async () => {
     const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
     await render(<StorageStep storage={storage} github={big} mirrorCost={staticMirrorCost(big.sizeKib, BITCOIN)} initial={null} onDone={() => {}} />)
@@ -103,7 +120,7 @@ describe('mirror fiat costs and budgets', () => {
     const big = { ...github, sizeKib: 334_970 }
     const state = { ...staticMirrorCost(big.sizeKib), uncounted: 'GitHub didn’t give the repository’s counts.', retry }
     await render(<MirrorCostSummary github={big} state={state} />)
-    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('Your own bucket · code backupcheapestat least 0.0055 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('Pinata or your own bucket · code backupcheapestat least 0.0055 DASH')
     expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('costs at least 128 DASH')
     await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click())
     expect(retry).toHaveBeenCalledOnce()
