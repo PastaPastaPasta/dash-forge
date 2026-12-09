@@ -30,7 +30,10 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
 # Relay wake-ups (`[relay]`): a signed long-poll over http(s).
 hmac = "0.12"
-ureq = "3"
+# rustls on ring like the rest of the workspace: ureq 3.6 defaults to aws-lc-rs, a C build and
+# license notice the release images do not carry.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [dev-dependencies]
 tempfile = "3"

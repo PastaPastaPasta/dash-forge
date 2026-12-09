@@ -156,6 +156,15 @@ impl Answer {
     }
 }
 
+/// rustls on *ring*, the provider every other TLS client in the workspace uses.
+#[expect(
+    deprecated,
+    reason = "ring has no post-quantum key exchange; aws-lc-rs is not shipped"
+)]
+fn ring_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Build the wake HTTP client: never follow redirects (so a misbehaving or spoofed relay cannot
 /// bounce signed requests to internal targets) and ignore ambient proxy environment variables.
 fn build_agent() -> ureq::Agent {
@@ -163,6 +172,11 @@ fn build_agent() -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(WAIT_SECS + 30)))
         .max_redirects(0)
         .proxy(None)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(ring_provider())
+                .build(),
+        )
         .build()
         .into()
 }
