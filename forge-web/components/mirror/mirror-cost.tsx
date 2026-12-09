@@ -222,3 +222,15 @@ export function MirrorCostRail({ state }: { state: MirrorCostState }): JSX.Eleme
     </span>
   )
 }
+
+/** The price of adding issues and PRs, shown beside the box that turns them on. */
+export function RecordsPrice({ state, kind = 'bucket' }: { state: MirrorCostState; kind?: ChoiceCost['kind'] }): JSX.Element | null {
+  const { cost, activity, loading } = state
+  if (loading) return <span className="block text-[12px] text-fg-muted" data-testid="mirror-records-price">Adds … (reading GitHub&apos;s counts)</span>
+  if (!cost.counted) return null
+  return (
+    <span className="block text-[12px] font-medium text-caution-700 dark:text-caution-400" data-testid="mirror-records-price">
+      Adds about <Dash dash={cost[kind].recordsDash} atLeast={activity?.commentsAtLeast === true} /> for this repository&apos;s issues, PRs, comments and reviews.
+    </span>
+  )
+}

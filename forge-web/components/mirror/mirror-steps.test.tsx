@@ -134,6 +134,7 @@ describe('mirror fiat costs and budgets', () => {
     const cap = (): string => host.querySelector<HTMLInputElement>('#mirror-cost-cap')!.value
     const box = (): HTMLInputElement => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((c) => /issues and pull requests/.test(c.closest('label')?.textContent ?? ''))!
     expect(cap()).toBe('0.59')
+    expect(box().closest('label')?.querySelector('[data-testid="mirror-records-price"]')?.textContent).toContain('Adds about 497 DASH')
     await act(async () => box().click())
     expect(Number(cap())).toBeGreaterThan(700)
     expect(host.querySelector('[data-testid="mirror-cost-key-warning"]')).not.toBeNull()
@@ -161,6 +162,7 @@ describe('mirror fiat costs and budgets', () => {
     await render(<ul><ReadyCard identity="identity" github={big} repo={{ name: 'bitcoin' }} onSetup={() => {}} /></ul>)
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.59')
+    expect(host.querySelector('[data-testid="mirror-records-price"]')?.textContent).toContain('Adds about 497 DASH')
     expect(host.textContent).toContain('Sized for a backup to your own storage. With packs on Platform (dg estimates about 173 DASH')
     await fill('mirror-cli-cap', '0.2')
     expect(host.textContent).toContain('even with your own storage: dg import would stop before it starts')
