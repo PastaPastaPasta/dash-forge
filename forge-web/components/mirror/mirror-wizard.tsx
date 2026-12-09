@@ -23,11 +23,13 @@ import { DOCS } from '@/lib/docs-links'
 import { previewRepoCreate, repoCreationFirsts, resolveAnyRepoWith } from '@/lib/repo'
 import { exportPrivateRepoKey, privateRefsFingerprint, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
 import { errorMessage } from '@/lib/utils'
-import { KEY_REGISTER_CREDITS, PUSH_COST_DASH, previewCredits, sumPreviews } from '@/lib/sdk'
+import { KEY_REGISTER_CREDITS, previewCredits, sumPreviews } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { PLATFORM_PROFILE } from '@/lib/storage'
 import { EMPTY_PROGRESS, clearMirrorProgress, loadMirrorProgress, refsFingerprint, resumed, saveMirrorProgress, withAnswer, type MirrorProgress, type RunnerKeyRecord } from '@/lib/mirror/progress'
-import { mirrorRepoInput, suggestForgeName, suggestedRunnerBudget, type MirrorCliSettings } from '@/lib/mirror/wizard'
+import { mirrorRepoInput, suggestForgeName, type MirrorCliSettings } from '@/lib/mirror/wizard'
+import { firstRunCap, suggestedKeyBudget } from '@/lib/mirror/cost'
+import { MirrorCostRail, useMirrorCost } from '@/components/mirror/mirror-cost'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
 
 type StepId = 'way' | 'github' | 'repo' | 'action' | 'storage' | 'key' | 'workflow' | 'wait' | 'cli'
@@ -241,6 +243,8 @@ export function MirrorWizard(): JSX.Element {
     show({ ...EMPTY_PROGRESS, startedAt: openedAt.current })
   }
 
+  const mirrorCost = useMirrorCost(progress.github)
+
   const firsts = useAsync(() => repoCreationFirsts(sdk!, identity!, forge!.core), [identity ?? '', sdk !== null], { enabled: sdk !== null && identity !== null && forge !== null })
 
   const done = doneSteps(progress)
@@ -310,6 +314,7 @@ export function MirrorWizard(): JSX.Element {
   }
   const choice = storageChoice(progress.storage, storage.config?.profiles ?? [])
   const profile = storage.config?.profiles.find((p) => p.name === progress.storage) ?? null
+  const chosenKind = choice?.ok && choice.kind === 'platform' ? 'platform' : 'bucket'
 
   const summaries = summariesOf(progress)
   const firstsOrNone = firsts.data ?? { first: {}, rest: {} }
@@ -341,9 +346,9 @@ export function MirrorWizard(): JSX.Element {
       case 'action':
         return <ActionStep onDone={(actionLater) => update({ actionLater })} />
       case 'repo':
-        return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
+        return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} mirrorCost={mirrorCost} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
       case 'storage':
-        return <StorageStep storage={storage} github={gh} initial={progress.storage} onDone={(name) => update({ storage: name })} />
+        return <StorageStep storage={storage} github={gh} mirrorCost={mirrorCost} initial={progress.storage} onDone={(name) => update({ storage: name })} />
       case 'key':
         return (
           <KeyStep
@@ -352,7 +357,8 @@ export function MirrorWizard(): JSX.Element {
             record={progress.runnerKey}
             secret={secret}
             onMakingChange={setMakingKey}
-            suggestedBudget={suggestedRunnerBudget(choice?.ok ? choice.kind : 's3', gh.sizeKib, PUSH_COST_DASH.perMib)}
+            suggestedBudget={suggestedKeyBudget(firstRunCap(mirrorCost.cost[chosenKind], false))}
+            firstRunDash={mirrorCost.cost[chosenKind].codeTotal}
             onCreated={(runnerKey, value) => {
               if (identityRef.current === identity) {
                 setMade({ identity, value })
@@ -388,6 +394,7 @@ export function MirrorWizard(): JSX.Element {
             profile={profile}
             secret={secret}
             runnerKey={progress.runnerKey}
+            mirrorCost={mirrorCost}
             onDone={() => update({ workflowAdded: true })}
           />
         )
@@ -458,11 +465,11 @@ export function MirrorWizard(): JSX.Element {
                 <ul className="space-y-2">
                   <RailItem label="Forge repository" note={done.repo ? 'done' : 'repo, maintainer and settings'} />
                   <RailItem label="Runner key" note={done.key ? 'optional · done' : 'optional · budget is a cap'} />
-                  <RailItem label="Mirror runs" note="capped per run via runner key" />
+                  <RailItem label="The mirror itself" note={progress.github ? <MirrorCostRail state={mirrorCost} /> : 'priced once you name the GitHub repository'} />
                 </ul>
                 {left.length > 0 ? (
                   <div className="space-y-1">
-                    <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Still to sign here</p>
+                    <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Setup still to sign here (not the mirror)</p>
                     <CostPreview cost={sumPreviews(left)} />
                   </div>
                 ) : null}

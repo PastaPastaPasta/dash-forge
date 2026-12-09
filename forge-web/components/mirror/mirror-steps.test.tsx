@@ -3,6 +3,8 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CliStep, KeyStep, ReadyCard, StorageStep, WorkflowStep } from './mirror-steps'
+import { MirrorCostSummary, staticMirrorCost } from './mirror-cost'
+import type { GithubActivity } from '@/lib/mirror/cost'
 import { FIAT_RATES_KEY, FIAT_SETTINGS_KEY, setFiatSettings } from '@/lib/fiat/store'
 import { PLATFORM_STORAGE, type GithubRepo, type MirrorCliSettings } from '@/lib/mirror/wizard'
 import { EMPTY_STORAGE_CONFIG } from '@/lib/storage'
@@ -12,6 +14,7 @@ vi.mock('@/lib/constants', async (original) => {
   const m = await original<typeof import('@/lib/constants')>()
   return { ...m, ACTIVE_NETWORK: { ...m.ACTIVE_NETWORK, network: 'devnet', devnetName: 'sakura' } }
 })
+vi.mock('@/lib/mirror/cost', async (orig) => ({ ...(await orig<typeof import('@/lib/mirror/cost')>()), githubActivity: () => new Promise(() => {}) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ balance: null, isLoading: false }) }))
 vi.mock('@/lib/mirror/wizard', async (original) => ({
   ...await original<typeof import('@/lib/mirror/wizard')>(),
@@ -19,6 +22,10 @@ vi.mock('@/lib/mirror/wizard', async (original) => ({
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+const BITCOIN: GithubActivity = {
+  issues: 9119, prs: 26021, open: 882, comments: 254_900, commentsAtLeast: false, reviewComments: 164_200, reviews: 133_002,
+  labelsPerItem: 0.8, branches: 6, tags: 377, releases: 74, bodies: { item: 1981, comment: 840, reviewComment: 392 },
+}
 const github: GithubRepo = { owner: 'octo', name: 'repo', sizeKib: 1024, description: '', defaultBranch: 'main', archived: false, fork: false, htmlUrl: '' }
 const runnerKey = { keyId: 3, budgetCredits: '50000000000', expiresAt: 1_900_000_000_000, saved: true }
 const storage: StorageConfigState = {
@@ -53,19 +60,32 @@ afterEach(() => {
 })
 
 describe('mirror fiat costs and budgets', () => {
-  it('prices each storage estimate beside its DASH phrase', async () => {
-    await render(<StorageStep storage={storage} github={github} initial={null} onDone={() => {}} />)
-    expect(host.textContent).toContain('0.0055 DASH a push (≈ $0.22 on mainnet)')
-    expect(host.textContent).toContain('0.39 DASH per MiB (≈ $15.60 on mainnet)')
-    expect(host.textContent).toContain("0.39 DASH for this repository's first push (≈ $15.60 on mainnet)")
+  it('prices each storage choice for the whole first upload, beside its DASH phrase', async () => {
+    await render(<StorageStep storage={storage} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    expect(host.textContent).toContain('the first upload costs about 0.0055 DASH (≈ $0.22 on mainnet) instead of 0.39 DASH (≈ $15.63 on mainnet)')
+    expect(host.textContent).toContain("about 0.39 DASH (≈ $15.63 on mainnet) for this repository's first upload")
+    expect(host.querySelector('[data-testid="mirror-cost-warning"]')).toBeNull()
   })
 
-  it('prices the displayed first-push minimum and omits the estimate for unknown size', async () => {
-    await render(<StorageStep storage={storage} github={{ ...github, sizeKib: 1 }} initial={null} onDone={() => {}} />)
-    expect(host.textContent).toContain("0.01 DASH for this repository's first push (≈ $0.40 on mainnet)")
-    await render(<StorageStep storage={storage} github={{ ...github, sizeKib: 0 }} initial={null} onDone={() => {}} />)
-    expect(host.textContent).not.toContain('first push')
-    expect(host.querySelectorAll('[data-testid="fiat-note"]')).toHaveLength(2)
+  it('warns before an expensive mirror and picks the cheaper storage in one click', async () => {
+    const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
+    await render(<StorageStep storage={storage} github={big} mirrorCost={staticMirrorCost(big.sizeKib, BITCOIN)} initial={null} onDone={() => {}} />)
+    expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('Storing this code on Dash Platform costs about 128 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-records-warning"]')?.textContent).toContain('add about 488 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('cheaper')
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mirror-cost-pick-bucket"]')!.click())
+    expect(host.querySelector('[data-testid="mirror-storage-wizard"]')).not.toBeNull()
+  })
+
+  it('calls totals lower bounds when GitHub gave no counts, and offers to read them again', async () => {
+    const retry = vi.fn()
+    const big = { ...github, sizeKib: 334_970 }
+    const state = { ...staticMirrorCost(big.sizeKib), uncounted: 'GitHub didn’t give the repository’s counts.', retry }
+    await render(<MirrorCostSummary github={big} state={state} />)
+    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('First upload at least 0.0055 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('costs at least 128 DASH')
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click())
+    expect(retry).toHaveBeenCalledOnce()
   })
 
   it('updates the runner budget bound as typed and hides it for invalid input', async () => {
@@ -93,7 +113,7 @@ describe('mirror fiat costs and budgets', () => {
   })
 
   it('prices the run cap, Action default and whole-budget warning without changing YAML', async () => {
-    await render(<WorkflowStep identity="identity" github={github} repoName="repo" storage={PLATFORM_STORAGE} profile={null} secret={null} runnerKey={runnerKey} onDone={() => {}} />)
+    await render(<WorkflowStep identity="identity" github={github} mirrorCost={staticMirrorCost(github.sizeKib)} repoName="repo" storage={PLATFORM_STORAGE} profile={null} secret={null} runnerKey={runnerKey} onDone={() => {}} />)
     expect(field('mirror-cost-cap').querySelector('label')?.textContent).toBe('Cost cap per run (DASH)')
     expect(field('mirror-cost-cap').textContent).toContain("default of 0.05 DASH (≤ $2.00 on mainnet)")
     await fill('mirror-cost-cap', '0.75')

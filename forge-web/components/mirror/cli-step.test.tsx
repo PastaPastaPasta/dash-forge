@@ -7,6 +7,7 @@ import { ACTIVE_NETWORK } from '@/lib/constants'
 import { dgNetworkFlags } from '@/lib/view/repo-commands'
 import type { GithubRepo, MirrorCliSettings } from '@/lib/mirror/wizard'
 
+vi.mock('@/lib/mirror/cost', async (orig) => ({ ...(await orig<typeof import('@/lib/mirror/cost')>()), githubActivity: () => new Promise(() => {}) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ balance: null, isLoading: false }) }))
 vi.mock('@/components/auth/master-key-input', () => ({ useMasterKeyInput: () => ({ ready: false, element: <div data-testid="master-input" />, error: null }) }))
 

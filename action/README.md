@@ -139,6 +139,8 @@ Packs are content-addressed, and a ref is written only when its tip differs. Eac
 1. **Before writing.** The run lists what it would write and estimates the cost. If the estimate is above the cap, it stops with `status: cap_exceeded` and writes nothing.
 2. **While writing.** If the actual spend reaches the cap, the run stops. What was written so far stays written, and the next run continues from there.
 
+The default 0.05 DASH suits later runs. A first run copies every branch, tag and release, and with packs on Platform the code itself (about 0.39 DASH per MiB), so it needs a larger cap: the [setup wizard](https://forge.dashhq.org/mirror/) sizes it from the repository's numbers on GitHub and shows what the whole mirror costs before you commit the workflow. For example, bitcoin/bitcoin's first run costs about 0.36 DASH with your own bucket and 128 DASH with packs on Platform, plus about 490 DASH if `issues,prs` are synced.
+
 `forge-import` enforces the cap itself, on every write, including the `git push`es it makes for code. A capped run fails the job with `status: cap_exceeded`. A limited runner key adds a hard limit that Platform itself enforces: whatever happens, a run cannot spend more than the key's remaining budget.
 
 ## Rights, licence and Git LFS
