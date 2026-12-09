@@ -23,11 +23,13 @@ import { DOCS } from '@/lib/docs-links'
 import { previewRepoCreate, repoCreationFirsts, resolveAnyRepoWith } from '@/lib/repo'
 import { exportPrivateRepoKey, privateRefsFingerprint, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
 import { errorMessage } from '@/lib/utils'
-import { KEY_REGISTER_CREDITS, PUSH_COST_DASH, previewCredits, sumPreviews } from '@/lib/sdk'
+import { KEY_REGISTER_CREDITS, previewCredits, sumPreviews } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { PLATFORM_PROFILE } from '@/lib/storage'
 import { EMPTY_PROGRESS, clearMirrorProgress, loadMirrorProgress, refsFingerprint, resumed, saveMirrorProgress, withAnswer, type MirrorProgress, type RunnerKeyRecord } from '@/lib/mirror/progress'
-import { mirrorRepoInput, suggestForgeName, suggestedRunnerBudget, type MirrorCliSettings } from '@/lib/mirror/wizard'
+import { mirrorRepoInput, suggestForgeName, type MirrorCliSettings } from '@/lib/mirror/wizard'
+import { firstRunCap, suggestedKeyBudget } from '@/lib/mirror/cost'
+import { MirrorCostRail, useMirrorCost } from '@/components/mirror/mirror-cost'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
 
 type StepId = 'way' | 'github' | 'repo' | 'action' | 'storage' | 'key' | 'workflow' | 'wait' | 'cli'
@@ -44,7 +46,8 @@ const TITLES: Readonly<Record<StepId, string>> = {
   wait: 'The first mirror run',
 }
 
-const DEFAULT_CLI = { name: null, collab: false, cap: '0.2' }
+/** `cap: null`: sized from the estimate for storage of your own (a typed or linked cap wins). */
+const DEFAULT_CLI: { name: string | null; collab: boolean; cap: string | null } = { name: null, collab: false, cap: null }
 const MIRROR_PARAMS = ['way', 'repo', 'name', 'collab', 'cap']
 
 /** Keep Next's router tree intact and tolerate Safari's history write limit. */
@@ -126,11 +129,11 @@ export function MirrorWizard(): JSX.Element {
   const progressRef = useRef(progress)
   const [loaded, setLoaded] = useState<string | null>(null)
   const [query, setQuery] = useState<URLSearchParams | null>(null)
-  const [cli, setCli] = useState<{ name: string | null; collab: boolean; cap: string }>(DEFAULT_CLI)
+  const [cli, setCli] = useState(DEFAULT_CLI)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     setQuery(params)
-    setCli({ name: params.get('name'), collab: params.get('collab') === '1', cap: params.get('cap') ?? '0.2' })
+    setCli({ name: params.get('name'), collab: params.get('collab') === '1', cap: params.get('cap') })
   }, [])
   const [reopened, setReopened] = useState<StepId | null>(null)
   // The runner key's `dfk1:` value lives only here, in this tab, until it is pasted into GitHub,
@@ -208,7 +211,8 @@ export function MirrorWizard(): JSX.Element {
     if (way === 'action' || way === 'cli') update({ way })
   }, [settled, query, progress.way, update])
 
-  const cliSettings: MirrorCliSettings = { ...cli, name: cli.name ?? suggestForgeName(progress.github?.name ?? '') }
+  const mirrorCost = useMirrorCost(progress.github)
+  const cliSettings: MirrorCliSettings = { ...cli, name: cli.name ?? suggestForgeName(progress.github?.name ?? ''), cap: cli.cap ?? firstRunCap(mirrorCost.cost.bucket, cli.collab) }
   useEffect(() => {
     // No way chosen yet: a `?repo=` from a GitHub address stays until one is (sign-out clears it).
     if (!settled || query === null || progress.way === null) return
@@ -224,11 +228,12 @@ export function MirrorWizard(): JSX.Element {
       if (source) url.searchParams.set('repo', source)
       if (progress.github !== null || cli.name !== null) url.searchParams.set('name', cliSettings.name)
       url.searchParams.set('collab', cliSettings.collab ? '1' : '0')
-      url.searchParams.set('cap', cliSettings.cap)
+      if (cli.cap !== null) url.searchParams.set('cap', cli.cap)
+      else url.searchParams.delete('cap')
       replaceMirrorUrl(url)
     }, 300)
     return () => clearTimeout(timer)
-  }, [settled, query, progress.way, progress.github, cli.name, cliSettings.name, cliSettings.collab, cliSettings.cap])
+  }, [settled, query, progress.way, progress.github, cli.name, cli.cap, cliSettings.name, cliSettings.collab])
 
   const restart = (): void => {
     setMade(null)
@@ -310,6 +315,7 @@ export function MirrorWizard(): JSX.Element {
   }
   const choice = storageChoice(progress.storage, storage.config?.profiles ?? [])
   const profile = storage.config?.profiles.find((p) => p.name === progress.storage) ?? null
+  const chosenKind = choice?.ok && choice.kind === 'platform' ? 'platform' : 'bucket'
 
   const summaries = summariesOf(progress)
   const firstsOrNone = firsts.data ?? { first: {}, rest: {} }
@@ -324,7 +330,7 @@ export function MirrorWizard(): JSX.Element {
     }} />
     if (s === 'cli' && progress.github) return (
       <>
-        <CliStep github={progress.github} settings={cliSettings} onSettings={setCli} />
+        <CliStep github={progress.github} settings={cliSettings} onSettings={(next) => setCli({ name: next.name, collab: next.collab, cap: next.cap === cliSettings.cap ? cli.cap : next.cap })} />
         <div className="space-y-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
           <button type="button" className="inline-flex items-center text-left text-dense text-forge-700 underline dark:text-forge-400 coarse:min-h-11" onClick={() => update({ way: 'action' })}>Maintain it on GitHub? Keep it in sync automatically instead.</button>
           <div><Button variant="ghost" size="sm" onClick={restart}>Start over</Button></div>
@@ -341,9 +347,9 @@ export function MirrorWizard(): JSX.Element {
       case 'action':
         return <ActionStep onDone={(actionLater) => update({ actionLater })} />
       case 'repo':
-        return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
+        return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} mirrorCost={mirrorCost} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
       case 'storage':
-        return <StorageStep storage={storage} github={gh} initial={progress.storage} onDone={(name) => update({ storage: name })} />
+        return <StorageStep storage={storage} github={gh} mirrorCost={mirrorCost} initial={progress.storage} onDone={(name) => update({ storage: name })} />
       case 'key':
         return (
           <KeyStep
@@ -352,7 +358,8 @@ export function MirrorWizard(): JSX.Element {
             record={progress.runnerKey}
             secret={secret}
             onMakingChange={setMakingKey}
-            suggestedBudget={suggestedRunnerBudget(choice?.ok ? choice.kind : 's3', gh.sizeKib, PUSH_COST_DASH.perMib)}
+            suggestedBudget={suggestedKeyBudget(firstRunCap(mirrorCost.cost[chosenKind], false))}
+            firstRunDash={Number(firstRunCap(mirrorCost.cost[chosenKind], false))}
             onCreated={(runnerKey, value) => {
               if (identityRef.current === identity) {
                 setMade({ identity, value })
@@ -388,6 +395,7 @@ export function MirrorWizard(): JSX.Element {
             profile={profile}
             secret={secret}
             runnerKey={progress.runnerKey}
+            mirrorCost={mirrorCost}
             onDone={() => update({ workflowAdded: true })}
           />
         )
@@ -458,11 +466,11 @@ export function MirrorWizard(): JSX.Element {
                 <ul className="space-y-2">
                   <RailItem label="Forge repository" note={done.repo ? 'done' : 'repo, maintainer and settings'} />
                   <RailItem label="Runner key" note={done.key ? 'optional · done' : 'optional · budget is a cap'} />
-                  <RailItem label="Mirror runs" note="capped per run via runner key" />
+                  <RailItem label="The mirror itself" note={progress.github ? <MirrorCostRail state={mirrorCost} /> : 'priced once you name the GitHub repository'} />
                 </ul>
                 {left.length > 0 ? (
                   <div className="space-y-1">
-                    <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Still to sign here</p>
+                    <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Setup still to sign here (not the mirror)</p>
                     <CostPreview cost={sumPreviews(left)} />
                   </div>
                 ) : null}

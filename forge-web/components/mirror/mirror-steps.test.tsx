@@ -3,15 +3,24 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CliStep, KeyStep, ReadyCard, StorageStep, WorkflowStep } from './mirror-steps'
+import { MirrorCostSummary, staticMirrorCost } from './mirror-cost'
+import type { GithubActivity } from '@/lib/mirror/cost'
 import { FIAT_RATES_KEY, FIAT_SETTINGS_KEY, setFiatSettings } from '@/lib/fiat/store'
 import { PLATFORM_STORAGE, type GithubRepo, type MirrorCliSettings } from '@/lib/mirror/wizard'
-import { EMPTY_STORAGE_CONFIG } from '@/lib/storage'
+import { EMPTY_STORAGE_CONFIG, type StorageProfile } from '@/lib/storage'
+import { PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API } from '@/lib/storage/ipfs'
 import type { StorageConfigState } from '@/hooks/use-storage-config'
 
 vi.mock('@/lib/constants', async (original) => {
   const m = await original<typeof import('@/lib/constants')>()
   return { ...m, ACTIVE_NETWORK: { ...m.ACTIVE_NETWORK, network: 'devnet', devnetName: 'sakura' } }
 })
+const counts = vi.hoisted(() => ({ activity: null as unknown }))
+// No test reads GitHub: a repository's counts are `counts.activity` when set, else never arrive.
+vi.mock('@/lib/mirror/cost', async (orig) => ({
+  ...(await orig<typeof import('@/lib/mirror/cost')>()),
+  githubActivity: () => (counts.activity ? Promise.resolve(counts.activity) : new Promise(() => {})),
+}))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ balance: null, isLoading: false }) }))
 vi.mock('@/lib/mirror/wizard', async (original) => ({
   ...await original<typeof import('@/lib/mirror/wizard')>(),
@@ -19,6 +28,11 @@ vi.mock('@/lib/mirror/wizard', async (original) => ({
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+const BITCOIN: GithubActivity = {
+  issues: 9119, prs: 26021, open: 882, comments: 254_900, commentsAtLeast: false, reviewComments: 164_200, reviews: 133_002,
+  labelsPerItem: 0.8, branches: 6, tags: 377, releases: 74, openPrs: 492, releaseText: { bytes: 439, longShare: 0 }, bodies: { item: 1981, title: 50, comment: 840, reviewComment: 392 },
+  longBodies: { item: { share: 0.06, bytes: 12_348 }, comment: { share: 0.01, bytes: 6229 }, reviewComment: { share: 0, bytes: 0 } },
+}
 const github: GithubRepo = { owner: 'octo', name: 'repo', sizeKib: 1024, description: '', defaultBranch: 'main', archived: false, fork: false, htmlUrl: '' }
 const runnerKey = { keyId: 3, budgetCredits: '50000000000', expiresAt: 1_900_000_000_000, saved: true }
 const storage: StorageConfigState = {
@@ -48,24 +62,125 @@ beforeEach(() => {
   root = createRoot(host)
 })
 afterEach(() => {
+  counts.activity = null
   act(() => root.unmount())
   host.remove()
 })
 
 describe('mirror fiat costs and budgets', () => {
-  it('prices each storage estimate beside its DASH phrase', async () => {
-    await render(<StorageStep storage={storage} github={github} initial={null} onDone={() => {}} />)
-    expect(host.textContent).toContain('0.0055 DASH a push (≈ $0.22 on mainnet)')
-    expect(host.textContent).toContain('0.39 DASH per MiB (≈ $15.60 on mainnet)')
-    expect(host.textContent).toContain("0.39 DASH for this repository's first push (≈ $15.60 on mainnet)")
+  it('prices each storage choice for the whole first upload, beside its DASH phrase', async () => {
+    await render(<StorageStep storage={storage} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    expect(host.textContent).toContain('the first upload costs about 0.0055 DASH (≈ $0.22 on mainnet) instead of 0.39 DASH (≈ $15.63 on mainnet)')
+    expect(host.textContent).toContain("about 0.39 DASH (≈ $15.63 on mainnet) for this repository's first upload")
+    expect(host.querySelector('[data-testid="mirror-cost-warning"]')).toBeNull()
   })
 
-  it('prices the displayed first-push minimum and omits the estimate for unknown size', async () => {
-    await render(<StorageStep storage={storage} github={{ ...github, sizeKib: 1 }} initial={null} onDone={() => {}} />)
-    expect(host.textContent).toContain("0.01 DASH for this repository's first push (≈ $0.40 on mainnet)")
-    await render(<StorageStep storage={storage} github={{ ...github, sizeKib: 0 }} initial={null} onDone={() => {}} />)
-    expect(host.textContent).not.toContain('first push')
-    expect(host.querySelectorAll('[data-testid="fiat-note"]')).toHaveLength(2)
+  it('picks a usable saved bucket by default, before Platform', async () => {
+    const r2 = {
+      name: 'r2',
+      settings: { kind: 's3', provider: 'r2', endpoint: 'https://acct.r2.cloudflarestorage.com', region: 'auto', bucket: 'forge-packs', pathStyle: true, publicUrl: 'https://pub.example', prefix: '' },
+      secrets: { accessKeyId: 'a', secretAccessKey: 's' },
+    } as unknown as StorageProfile
+    const config = { ...EMPTY_STORAGE_CONFIG, profiles: [r2] }
+    await render(<StorageStep storage={{ ...storage, config, usable: config }} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    expect(host.querySelector<HTMLInputElement>('input[name="mirror-storage"]')?.checked).toBe(true)
+    expect(host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-platform"]')?.checked).toBe(false)
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Use r2')).toBe(true)
+  })
+
+  it('picks a saved Pinata profile before a bucket', async () => {
+    const r2 = {
+      name: 'a-bucket',
+      settings: { kind: 's3', provider: 'r2', endpoint: 'https://acct.r2.cloudflarestorage.com', region: 'auto', bucket: 'forge-packs', pathStyle: true, publicUrl: 'https://pub.example', prefix: '' },
+      secrets: { accessKeyId: 'a', secretAccessKey: 's' },
+    } as unknown as StorageProfile
+    const pinata = {
+      name: 'pinata',
+      settings: { kind: 'ipfs-pinning-service', provider: 'pinning', api: PINATA_UPLOAD_API, gateway: '', publicGateway: '', pinningEndpoint: PINATA_PSA_ENDPOINT },
+      secrets: { pinningToken: 'jwt' },
+    } as unknown as StorageProfile
+    const config = { ...EMPTY_STORAGE_CONFIG, profiles: [r2, pinata] }
+    await render(<StorageStep storage={{ ...storage, config, usable: config }} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Use pinata')).toBe(true)
+  })
+
+  it('warns before an expensive mirror and picks the cheaper storage in one click', async () => {
+    const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
+    await render(<StorageStep storage={storage} github={big} mirrorCost={staticMirrorCost(big.sizeKib, BITCOIN)} initial={null} onDone={() => {}} />)
+    expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('Storing this code on Dash Platform costs about 128 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-records-warning"]')?.textContent).toContain('add about 497 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('Optional: add issues, PRs and comments+497 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-platform"]')?.textContent).toContain('Dash Platform · code backup128 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('cheapest')
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mirror-cost-pick-bucket"]')!.click())
+    expect(host.querySelector('[data-testid="mirror-storage-wizard"]')).not.toBeNull()
+  })
+
+  it('calls totals lower bounds when GitHub gave no counts, and offers to read them again', async () => {
+    const retry = vi.fn()
+    const big = { ...github, sizeKib: 334_970 }
+    const state = { ...staticMirrorCost(big.sizeKib), uncounted: 'GitHub didn’t give the repository’s counts.', retry }
+    await render(<MirrorCostSummary github={big} state={state} />)
+    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('Pinata or your own bucket · code backupcheapestat least 0.0055 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('costs at least 128 DASH')
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click())
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('sizes the run cap from the first run, follows the issues box until typed, then keeps it', async () => {
+    const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
+    const s3 = { ok: true as const, kind: 's3' as const, inputs: [['storage-kind', 's3']] as const, secrets: [] }
+    await render(<WorkflowStep identity="identity" github={big} mirrorCost={staticMirrorCost(big.sizeKib, BITCOIN)} repoName="repo" storage={s3} profile={null} secret={null} runnerKey={null} onDone={() => {}} />)
+    const cap = (): string => host.querySelector<HTMLInputElement>('#mirror-cost-cap')!.value
+    const box = (): HTMLInputElement => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((c) => /issues and pull requests/.test(c.closest('label')?.textContent ?? ''))!
+    expect(cap()).toBe('0.59')
+    await act(async () => box().click())
+    expect(Number(cap())).toBeGreaterThan(700)
+    expect(host.querySelector('[data-testid="mirror-cost-key-warning"]')).not.toBeNull()
+    await fill('mirror-cost-cap', '2')
+    await act(async () => box().click())
+    expect(cap()).toBe('2')
+  })
+
+  it('warns at the key step when the first run can need more than a key holds, and keeps a typed budget', async () => {
+    function Key({ suggested }: { suggested: string }): JSX.Element {
+      return <KeyStep identity="identity" github={github} record={null} secret={null} suggestedBudget={suggested} firstRunDash={172.82} onCreated={() => {}} onDone={() => {}} />
+    }
+    await render(<Key suggested="0.5" />)
+    expect(host.textContent).toContain('can need up to about 173 DASH')
+    await render(<Key suggested="1.2" />)
+    expect(host.querySelector<HTMLInputElement>('#runner-budget')!.value).toBe('1.2')
+    await fill('runner-budget', '3')
+    await render(<Key suggested="10" />)
+    expect(host.querySelector<HTMLInputElement>('#runner-budget')!.value).toBe('3')
+  })
+
+  it('sizes the CLI cap for your own storage and says Platform would stop dg before it writes', async () => {
+    counts.activity = BITCOIN
+    const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
+    await render(<ul><ReadyCard identity="identity" github={big} repo={{ name: 'bitcoin' }} onSetup={() => {}} /></ul>)
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.59')
+    expect(host.textContent).toContain('Sized for a backup to your own storage. With packs on Platform (dg estimates about 173 DASH')
+    await fill('mirror-cli-cap', '0.2')
+    expect(host.textContent).toContain('even with your own storage: dg import would stop before it starts')
+  })
+
+  it('does not warn about a small repository whose cap is above what dg estimates', async () => {
+    counts.activity = { ...BITCOIN, branches: 1, tags: 0, releases: 0, openPrs: 0 }
+    await render(<ul><ReadyCard identity="identity" github={{ ...github, sizeKib: 50 }} repo={{ name: 'repo' }} onSetup={() => {}} /></ul>)
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    await fill('mirror-cli-cap', '0.05')
+    expect(host.textContent).not.toContain('dg import would stop')
+  })
+
+  it('offers to count again when the comments were only partly counted', async () => {
+    const retry = vi.fn()
+    const partial = { ...BITCOIN, comments: 30_000, commentsAtLeast: true }
+    await render(<MirrorCostSummary github={github} state={{ ...staticMirrorCost(github.sizeKib, partial), retry }} />)
+    expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('+at least')
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Count again')!.click())
+    expect(retry).toHaveBeenCalledOnce()
   })
 
   it('updates the runner budget bound as typed and hides it for invalid input', async () => {
@@ -93,7 +208,7 @@ describe('mirror fiat costs and budgets', () => {
   })
 
   it('prices the run cap, Action default and whole-budget warning without changing YAML', async () => {
-    await render(<WorkflowStep identity="identity" github={github} repoName="repo" storage={PLATFORM_STORAGE} profile={null} secret={null} runnerKey={runnerKey} onDone={() => {}} />)
+    await render(<WorkflowStep identity="identity" github={github} mirrorCost={staticMirrorCost(github.sizeKib)} repoName="repo" storage={PLATFORM_STORAGE} profile={null} secret={null} runnerKey={runnerKey} onDone={() => {}} />)
     expect(field('mirror-cost-cap').querySelector('label')?.textContent).toBe('Cost cap per run (DASH)')
     expect(field('mirror-cost-cap').textContent).toContain("default of 0.05 DASH (≤ $2.00 on mainnet)")
     await fill('mirror-cost-cap', '0.75')
@@ -131,7 +246,8 @@ describe('mirror fiat costs and budgets', () => {
   it('covers the ready card through its shared CLI spending cap', async () => {
     await render(<ul><ReadyCard identity="identity" github={github} repo={{ name: 'repo' }} onSetup={() => {}} /></ul>)
     expect(host.textContent).toContain('Your Forge repo is ready')
-    expect(field('mirror-cli-cap').textContent).toContain('≤ $8.00 on mainnet')
+    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.1')
+    expect(field('mirror-cli-cap').textContent).toContain('≤ $4.00 on mainnet')
     await fill('mirror-cli-cap', '0.5')
     expect(field('mirror-cli-cap').textContent).toContain('≤ $20.00 on mainnet')
     expect(host.textContent).toContain('--repo identity/repo')

@@ -18,6 +18,7 @@ vi.mock('@/lib/mirror/wizard', async (orig) => ({
 }))
 
 const { WorkflowStep } = await import('./mirror-steps')
+const { staticMirrorCost } = await import('./mirror-cost')
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const GITHUB: GithubRepo = {
@@ -46,7 +47,7 @@ afterEach(() => {
 
 async function render(storage: UsableMirrorStorage = S3): Promise<void> {
   await act(async () => {
-    root.render(<WorkflowStep identity="IdentityAAA" github={GITHUB} repoName="project" storage={storage} profile={null} secret={null} runnerKey={{ keyId: 1, budgetCredits: '1', expiresAt: 1, saved: true }} onDone={() => undefined} />)
+    root.render(<WorkflowStep identity="IdentityAAA" github={GITHUB} mirrorCost={staticMirrorCost(GITHUB.sizeKib)} repoName="project" storage={storage} profile={null} secret={null} runnerKey={{ keyId: 1, budgetCredits: '1', expiresAt: 1, saved: true }} onDone={() => undefined} />)
   })
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0))
@@ -65,7 +66,8 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(yaml()).toContain("cost-cap: '0.1'")
     expect(host.textContent).toContain('Make a key with a larger budget in the runner key step.')
     expect(host.textContent).not.toContain('in step 4')
-    expect(host.textContent).toMatch(/above the Action's default of 0\.05 DASH because the first run copies everything/)
+    expect(host.textContent).toMatch(/Sized for this repository's first run, with room for the run's own estimate/)
+    expect(host.textContent).toMatch(/Lower it to the Action's default of 0\.05 DASH once the mirror is up/)
     await act(async () => collabBox().click())
     expect(yaml()).toContain("sync: 'code,releases,labels,issues,prs'")
     // picked up by the daily run: no trigger a stranger can fire
@@ -96,6 +98,7 @@ describe('WorkflowStep defaults (QW4-045)', () => {
         <WorkflowStep
           identity="IdentityAAA"
           github={{ ...GITHUB, private: true }}
+          mirrorCost={staticMirrorCost(0)}
           repoName="project"
           privateRepo
           repoKeyResult={{ status: 'ok', value: dfrk1, epoch: 0 }}
@@ -115,14 +118,14 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(yaml()).toContain('DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}')
     expect(host.textContent).toContain('private mirrors need a release newer than v0.3.2')
     expect(host.textContent).not.toContain('prebuilt binaries')
-    expect(host.textContent).toContain('A starting guess sized for a small repo')
+    expect(host.textContent).toContain('A starting guess: GitHub won’t tell this browser a private repo’s size')
     expect(host.textContent).toContain('cap_exceeded')
   })
 
   it('leaves releases out of a private mirror on Platform storage, and says why quietly', async () => {
     await act(async () => {
       root.render(
-        <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} repoName="project" privateRepo repoKeyResult={{ status: 'none' }} storage={PLATFORM_STORAGE} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
+        <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} mirrorCost={staticMirrorCost(0)} repoName="project" privateRepo repoKeyResult={{ status: 'none' }} storage={PLATFORM_STORAGE} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
       )
     })
     await act(async () => {
@@ -136,7 +139,7 @@ describe('WorkflowStep defaults (QW4-045)', () => {
   it('puts the dg export behind a disclosure, with the gh secret and cleanup lines', async () => {
     await act(async () => {
       root.render(
-        <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} repoName="project" privateRepo repoKeyResult={{ status: 'none' }} storage={S3} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
+        <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} mirrorCost={staticMirrorCost(0)} repoName="project" privateRepo repoKeyResult={{ status: 'none' }} storage={S3} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
       )
     })
     await act(async () => {
@@ -160,7 +163,7 @@ describe('WorkflowStep defaults (QW4-045)', () => {
   it('shows a key export failure with the collapsed dg fallback', async () => {
     await act(async () => {
       root.render(
-        <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} repoName="project" privateRepo repoKeyResult={{ status: 'error', reason: 'Could not load this repository' }} storage={S3} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
+        <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} mirrorCost={staticMirrorCost(0)} repoName="project" privateRepo repoKeyResult={{ status: 'error', reason: 'Could not load this repository' }} storage={S3} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
       )
     })
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Could not load this repository')

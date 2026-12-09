@@ -20,10 +20,7 @@ import {
   PLATFORM_STORAGE,
   checkGithubRepo,
   costCapProblem,
-  ACTION_COST_CAP,
-  defaultCostCap,
   mirrorRepoInput,
-  suggestedRunnerBudget,
   dfk1,
   dfrk1,
   latestCommit,
@@ -92,6 +89,7 @@ describe('checkGithubRepo', () => {
       fork: true,
       html_url: 'https://github.com/NewOwner/renamed',
       license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+      open_issues_count: 7,
     })
     const repo = await checkGithubRepo({ owner: 'old', name: 'name' }, fetch)
     expect(urls).toEqual(['https://api.github.com/repos/old/name'])
@@ -105,6 +103,7 @@ describe('checkGithubRepo', () => {
       fork: true,
       htmlUrl: 'https://github.com/NewOwner/renamed',
       license: 'MIT',
+      openIssues: 7,
     })
   })
 
@@ -335,14 +334,7 @@ describe('GitHub links', () => {
   })
 })
 
-describe('suggestedRunnerBudget, mirrorRepoInput and branch links', () => {
-  it('suggests the default budget, more for Platform storage, at most 10 DASH', () => {
-    expect(suggestedRunnerBudget('s3', 500_000, 0.39)).toBe('0.5')
-    expect(suggestedRunnerBudget('platform', 20, 0.39)).toBe('0.5')
-    expect(suggestedRunnerBudget('platform', 10 * 1024, 0.39)).toBe('10')
-    expect(suggestedRunnerBudget('platform', 2 * 1024, 0.39)).toBe('2.3')
-  })
-
+describe('mirrorRepoInput and branch links', () => {
   it("gives the mirror GitHub's default branch, and no branch when it is main", () => {
     const repo = { owner: 'o', name: 'r', description: '', defaultBranch: 'master', sizeKib: 1, archived: false, fork: false, htmlUrl: '' }
     expect(mirrorRepoInput(repo, 'r')).toEqual({ name: 'r', description: 'Mirror of github.com/o/r', defaultBranch: 'master' })
@@ -351,16 +343,6 @@ describe('suggestedRunnerBudget, mirrorRepoInput and branch links', () => {
 
   it('keeps the slashes of a branch name in the new-file link', () => {
     expect(new URL(newWorkflowUrl({ owner: 'o', name: 'r' }, 'release/v1', 'x')).pathname).toBe('/o/r/new/release/v1')
-  })
-})
-
-describe('defaultCostCap', () => {
-  it("is 0.1 with your own storage, and grows with the repository on Platform: above the Action's 0.05, for the first run", () => {
-    expect(defaultCostCap('s3', 500_000, 0.39)).toBe('0.1')
-    expect(defaultCostCap('platform', 20, 0.39)).toBe('0.1')
-    // 10 MiB at 0.39 DASH/MiB: 3.9, a third over, plus the documents.
-    expect(defaultCostCap('platform', 10 * 1024, 0.39)).toBe('5.32')
-    expect(Number(defaultCostCap('s3', 0, 0.39))).toBeGreaterThan(ACTION_COST_CAP)
   })
 })
 

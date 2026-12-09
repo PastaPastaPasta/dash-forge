@@ -148,10 +148,10 @@ test('m1. signed out: choose a path, copy CLI commands and resume their settings
   await expect(page.getByTestId('mirror-signin')).toHaveCount(0)
   await expect(page.getByRole('complementary', { name: 'What you need' })).toBeVisible()
   await expect(cli.getByLabel('Forge repo name', { exact: true })).toHaveValue(GH.name.toLowerCase())
-  await expect(cli.getByLabel('Spending cap (DASH)')).toHaveValue('0.2')
+  await expect(cli.getByLabel('Spending cap (DASH)')).toHaveValue('0.1')
   const flags = `--network ${E2E_NETWORK}${E2E_NETWORK === 'devnet' ? ` --devnet-name ${E2E_DEVNET}` : ''}`
   await expect(cli).toContainText(`dg auth login ${flags}`)
-  await expect(cli).toContainText(`--repo ${GH.name.toLowerCase()} --sync code,releases --max-spend 0.2 ${flags}`)
+  await expect(cli).toContainText(`--repo ${GH.name.toLowerCase()} --sync code,releases --max-spend 0.1 ${flags}`)
   await cli.getByLabel('Forge repo name', { exact: true }).fill('mirror-cli-e2e')
   await cli.getByLabel('Spending cap (DASH)').fill('0.4')
   await cli.getByRole('checkbox', { name: /Issues and pull requests too/ }).check()

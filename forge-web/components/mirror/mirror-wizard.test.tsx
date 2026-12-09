@@ -38,6 +38,7 @@ vi.mock('@/lib/constants', async (importOriginal) => {
 })
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null }) }))
+vi.mock('@/lib/mirror/cost', async (orig) => ({ ...(await orig<typeof import('@/lib/mirror/cost')>()), githubActivity: () => new Promise(() => {}) }))
 vi.mock('@/hooks/use-storage-config', () => ({ useStorageConfig: () => ({ config: null, needsUnlock: false }) }))
 vi.mock('@/lib/mirror/progress', async (importOriginal) => {
   const m = await importOriginal<typeof import('@/lib/mirror/progress')>()
@@ -275,7 +276,7 @@ describe('MirrorWizard: paths', () => {
     expect(host.querySelector('[data-testid="mirror-ready"]')).not.toBeNull()
     expect(state('action')).toBe('done')
     expect(host.textContent).toContain(`--repo ${A}/repo`)
-    expect(host.textContent).not.toContain('Still to sign here')
+    expect(host.textContent).not.toContain('Setup still to sign here')
     await act(async () => button('Set up the Action').click())
     expect(state('key')).toBe('active')
     expect(state('storage')).toBe('done')
@@ -299,7 +300,7 @@ describe('MirrorWizard: Action timing and pending CLI source', () => {
     savedAnswers.patch = { actionLater: null }
     await renderAs(A)
     expect(state('action')).toBe('active')
-    expect(host.textContent).not.toContain('Still to sign here')
+    expect(host.textContent).not.toContain('Setup still to sign here')
     await act(async () => button('Later').click())
     expect(state('action')).toBe('done')
     expect(host.querySelector('[data-testid="mirror-ready"]')).not.toBeNull()
@@ -308,7 +309,7 @@ describe('MirrorWizard: Action timing and pending CLI source', () => {
     expect(host.querySelector('[data-testid="mirror-ready"]')).toBeNull()
     await act(async () => button('Set it up now').click())
     expect(state('key')).toBe('active')
-    expect(host.textContent).toContain('Still to sign here')
+    expect(host.textContent).toContain('Setup still to sign here (not the mirror)')
   })
 
   it.each([
@@ -345,7 +346,8 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     await act(async () => button('Continue').click())
     await act(async () => button('Answer GitHub').click())
     expect(host.querySelector<HTMLInputElement>('#mirror-cli-name')!.value).toBe('repo')
-    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.2')
+    // A new mirror's cap is sized for storage of your own (a tiny repo: the 0.1 floor).
+    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.1')
     expect(host.querySelector<HTMLInputElement>('[data-testid="mirror-cli"] input[type="checkbox"]')!.checked).toBe(false)
   })
 
@@ -357,7 +359,8 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     expect(state('cli')).toBe('active')
     expect(host.textContent).toContain('github.com/bob/other')
     expect(host.textContent).not.toContain('github.com/octo/repo')
-    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.2')
+    // A new mirror's cap is sized for storage of your own (a tiny repo: the 0.1 floor).
+    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.1')
   })
 
   it('keeps a signed-out person’s answers when they sign in', async () => {
