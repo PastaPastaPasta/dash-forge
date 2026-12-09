@@ -17,6 +17,13 @@ import { Input } from '@/components/ui/input'
 import { CopyBlock } from './copy-block'
 import { StorageTest, profileSnapshot } from './storage-test'
 
+/** The dg install steps (verified with the release install script on a clean Ubuntu 24.04). */
+const DG_INSTALL = [
+  'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',
+  'export PATH="$HOME/.local/bin:$PATH"',
+  'dg --version',
+].join('\n')
+
 export function KuboConnect({ fragmentOnly = false }: { fragmentOnly?: boolean }): JSX.Element | null {
   return <KuboConnectView storage={useStorageConfig()} fragmentOnly={fragmentOnly} />
 }
@@ -83,10 +90,21 @@ export function KuboConnectView({ storage, fragmentOnly = false, showUnlock = tr
     <>{links}
     <section aria-label="Connect an IPFS node" className="space-y-3 rounded-lg border border-anvil-200 p-4 text-dense dark:border-anvil-750">
       {!fragmentOnly ? <>
-        <h3 className="font-medium">Run one command</h3>
         {browser?.command ? <>
+          <h3 className="font-medium">1. Install dg</h3>
+          <CopyBlock text={DG_INSTALL} label="Copy the dg install commands" />
+          <p>Skip this if <code>dg --version</code> already answers.</p>
+          <details>
+            <summary className="cursor-pointer">dg: command not found</summary>
+            <p className="mt-1">The installer puts dg in ~/.local/bin. Add <code>export PATH=&quot;$HOME/.local/bin:$PATH&quot;</code> to your shell&apos;s startup file, then open a new terminal.</p>
+          </details>
+          <details>
+            <summary className="cursor-pointer">macOS, Windows or older Linux</summary>
+            <p className="mt-1">See <Link className="underline" href={DOCS.install}>Installing dg</Link>. On Windows, use WSL.</p>
+          </details>
+          <h3 className="font-medium">2. Start the node</h3>
           <CopyBlock text={browser.command} label="Copy the node setup command" />
-          <p>It sets up IPFS on this computer and prints a link and a code to connect it. Needs <Link className="underline" href={DOCS.install}>dg</Link>.</p>
+          <p>It sets up IPFS on this computer and prints a link and a code to connect it.</p>
         </> : <p>Open Forge from its own address to connect a node.</p>}
         <label className="block">Or paste the code <code>dg ipfs up</code> printed<Input aria-label="Connection code" autoComplete="off" spellCheck={false} placeholder="XXXX-XXXX-XXXX" onChange={(e) => setCode(e.target.value)} /></label>
         <details><summary className="cursor-pointer">Advanced</summary><label>Port<Input aria-label="Node port" type="number" min={1} max={65535} value={port} onChange={(e) => setPort(e.target.value)} /></label></details>

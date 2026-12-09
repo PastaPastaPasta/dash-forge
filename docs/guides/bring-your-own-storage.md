@@ -192,6 +192,18 @@ Dash Forge adds content with fixed import parameters: CIDv1, raw leaves, a 256 K
 
 ### The quick way: `dg ipfs up`
 
+First, install `dg` if `dg --version` doesn't answer yet:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"   # if the installer says ~/.local/bin is not on your PATH
+dg --version
+```
+
+The script checks the download's SHA-256 and puts `dg` and `git-remote-dash` in `~/.local/bin`. To keep that folder on your `PATH`, add the `export` line to your shell's startup file (the installer prints the exact line). On macOS, Windows (use WSL) and older Linux, see [Installing](../INSTALL.md).
+
+Then:
+
 ```sh
 dg ipfs up
 ```
