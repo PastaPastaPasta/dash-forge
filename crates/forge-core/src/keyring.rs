@@ -189,17 +189,16 @@ impl EncryptionKeys {
             }
         }
         if let Some(user) = user.filter(|_| best_encryption_key(on_chain, core, None).is_none()) {
-            let held: BTreeSet<u32> = candidates.iter().map(|(id, _)| *id).collect();
-            let wallet: Vec<&IdentityKeyInfo> = on_chain
+            let forge_user: Vec<&IdentityKeyInfo> = on_chain
                 .iter()
-                .filter(|k| {
-                    !held.contains(&k.id)
-                        && k.encryption_tier(core, Some(user)) == Some(EncryptionKeyTier::Wallet)
-                })
+                .filter(|k| k.bound_to.as_deref() == Some(user))
                 .collect();
-            if !wallet.is_empty() && words_match() {
+            if !forge_user.is_empty() && words_match() {
                 for (id, secret) in platform::identity_keys::derive_app_encryption_secrets(
-                    bridge, user, &wallet, network,
+                    bridge,
+                    user,
+                    &forge_user,
+                    network,
                 ) {
                     if let Ok(private) = PrivateKey::from_slice(secret.as_slice()) {
                         candidates.push((id, private));
@@ -352,7 +351,7 @@ fn no_encryption_key_held_user(action: &str, why: &str) -> UserError {
 
 /// The fix for an identity whose encryption key is the one its wallet hands out at sign-in.
 const FIX_WALLET_LOGIN: &str =
-    "if you sign in with a DashPay wallet: `dg auth login --wallet` keeps your wallet's key";
+    "if your identity has no encryption key of its own and you use a DashPay wallet: `dg auth login --wallet` keeps your wallet's key";
 
 /// A `repoKey` document, flattened.
 #[derive(Debug, Clone)]

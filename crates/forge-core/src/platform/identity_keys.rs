@@ -253,7 +253,7 @@ pub fn derive_encryption_secret(
 /// The forge-user (`user`) keys the identity file's recovery words make at DIP-13's
 /// application path ([`SyncSeed`]): the pre-rotation key and rotations `0..=n` (`n` = the
 /// number of forge-user keys + 2, at least 4), as `(key id, secret)` for each of `forge_user`
-/// (the identity's forge-user keys, enabled or not) whose public key one of them matches. The
+/// (every key bound to forge-user, enabled or not) whose public key one of them matches. The
 /// key a wallet hands out at sign-in, a wallet-only identity's encryption key.
 pub fn derive_app_encryption_secrets(
     bridge: &BridgeIdentity,
@@ -906,6 +906,32 @@ mod tests {
             &Network::Testnet
         )
         .is_empty());
+    }
+
+    /// A login from the words of a wallet-only identity holds its wallet key and wraps to it.
+    #[test]
+    fn a_wallet_only_identity_holds_its_wallet_key_from_the_words() {
+        const USER: &str = "46phmETaASw6L1AsBc3MDTCQTMGkiVV8hGwsgi5ay6BU";
+        let mut b = abandon();
+        b.identity_id = "9oaYDFZ9n1zsuzMRdGLyUatghRj1zhTGJNi7uNQZzDjX".into();
+        let wallet = super::super::IdentityKeyInfo {
+            purpose: "ENCRYPTION".into(),
+            bound_to: Some(USER.into()),
+            ..on_chain(
+                7,
+                "MEDIUM",
+                "02618089a80de039dd9db56dd30fd2b4f8a2c2112c767a0a701df9a7e202f27abb",
+            )
+        };
+        let chain = [on_chain(0, "MASTER", PUB_0), wallet];
+        let held =
+            crate::keyring::EncryptionKeys::held(&b, &chain, "CORE", Some(USER), &Network::Testnet);
+        assert_eq!(held.enabled_ids(), vec![7]);
+        assert_eq!(held.sender().map(|(id, _)| id), Some(7));
+        assert!(held.require_current("x").is_ok());
+        let none =
+            crate::keyring::EncryptionKeys::held(&b, &chain, "CORE", None, &Network::Testnet);
+        assert!(none.is_empty());
     }
 
     #[test]
