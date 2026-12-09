@@ -14,13 +14,14 @@ import { z } from 'zod'
 
 import { isPublicHttpsUrl } from '../net'
 import { isHeaderSafe } from './util'
+import { PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API, isPinataUpload } from './ipfs'
 import { PUSH_COST_DASH } from '@/lib/sdk/cost'
 
 /** The kinds a profile can be (parity with forge-core `Profile`). */
 export type ProfileKind = 's3' | 'ipfs-kubo' | 'ipfs-pinning-service' | 'platform'
 
 /** The provider tiles of the wizard, in the order the spec lists them. */
-export type ProviderId = 'r2' | 'b2' | 'aws' | 'minio' | 'kubo' | 'pinning' | 'platform'
+export type ProviderId = 'r2' | 'b2' | 'aws' | 'minio' | 'pinata' | 'kubo' | 'pinning' | 'platform'
 
 /** A profile's public settings. */
 export type ProfilePublic =
@@ -137,6 +138,16 @@ export const PROVIDERS: readonly ProviderPreset[] = [
     },
   },
   {
+    id: 'pinata',
+    title: 'Pinata',
+    blurb: 'IPFS with no node to run',
+    kind: 'ipfs-pinning-service',
+    defaults: { api: PINATA_UPLOAD_API, pinningEndpoint: PINATA_PSA_ENDPOINT },
+    hints: {
+      pinningToken: { text: 'Pinata → API Keys → New Key. Copy the JWT it shows once.', href: 'https://app.pinata.cloud/developers/api-keys' },
+    },
+  },
+  {
     id: 'kubo',
     title: 'IPFS (kubo)',
     blurb: 'your own IPFS node',
@@ -169,6 +180,12 @@ export const PROVIDERS: readonly ProviderPreset[] = [
     hints: {},
   },
 ] as const
+
+/** The wizard tile a saved profile belongs to. A Pinata profile is stored as a pinning profile. */
+export function tileOf(p: StorageProfile): ProviderId {
+  const s = p.settings
+  return s.kind === 'ipfs-pinning-service' && isPinataUpload(s.api) ? 'pinata' : s.provider
+}
 
 /** The preset for `id`. */
 export function providerPreset(id: ProviderId): ProviderPreset {
@@ -275,7 +292,7 @@ export function profileProblem(p: StorageProfile): string | null {
   if (s.kind === 'ipfs-pinning-service') {
     const pe = checkUrl('the pinning endpoint', s.pinningEndpoint, 'local')
     if (pe) return pe
-    if (!p.secrets.pinningToken) return 'the pinning service needs an access token'
+    if (!p.secrets.pinningToken) return isPinataUpload(s.api) ? 'paste your Pinata JWT' : 'the pinning service needs an access token'
   }
   return null
 }

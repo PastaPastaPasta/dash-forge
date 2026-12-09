@@ -15,6 +15,7 @@
 import { ACTIVE_NETWORK, type NetworkConfig } from '../constants'
 import { dgNetworkFlags, shellWord } from '../view/repo-commands'
 import { normalizeRepoName as normalizeV2RepoName } from '../rules/v2'
+import { isPinataUpload } from '../storage/ipfs'
 import type { StorageProfile } from '../storage/profiles'
 
 // ---------------------------------------------------------------------------
@@ -293,7 +294,7 @@ const lineIf = (name: string, value: string): Line[] => (value === '' ? [] : [[n
 
 /** How a storage profile maps onto the Action: its `with:` lines and the secrets it needs. */
 export type MirrorStorage =
-  | { readonly ok: true; readonly kind: 'platform' | 's3'; readonly inputs: readonly Line[]; readonly secrets: readonly SecretSpec[] }
+  | { readonly ok: true; readonly kind: 'platform' | 's3' | 'ipfs'; readonly inputs: readonly Line[]; readonly secrets: readonly SecretSpec[] }
   | { readonly ok: false; readonly reason: string }
 
 /** A storage the Action can use. */
@@ -311,14 +312,22 @@ const PREFIX = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/
 /**
  * What the Action needs to push to `profile`. S3 profiles (R2, B2, AWS, Garage/RustFS/MinIO)
  * map field for field (`action/mirror.sh` passes them to `dg storage add`); a value the Action
- * would refuse is reported here instead. IPFS profiles are not offered: the Action pins through
- * a kubo node the job itself would have to run.
+ * would refuse is reported here instead. A Pinata profile needs only its JWT as a secret. Other IPFS
+ * profiles are not offered: the Action adds through a kubo node the job itself would have to run.
  */
 export function mirrorStorageOf(profile: StorageProfile): MirrorStorage {
   const s = profile.settings
   if (s.kind === 'platform') return PLATFORM_STORAGE
+  if (s.kind === 'ipfs-pinning-service' && isPinataUpload(s.api)) {
+    return {
+      ok: true,
+      kind: 'ipfs',
+      inputs: [['storage-kind', 'ipfs-pinata']],
+      secrets: [{ name: 'PINATA_JWT', what: `the Pinata JWT of ${profile.name}` }],
+    }
+  }
   if (s.kind !== 's3') {
-    return { ok: false, reason: 'IPFS storage needs a kubo node inside the GitHub job; the wizard sets up S3-compatible storage or Platform. See the Action’s README for ipfs-pinning.' }
+    return { ok: false, reason: 'This IPFS profile needs a kubo node inside the GitHub job. For IPFS with nothing to run, add Pinata.' }
   }
   const endpoint = s.endpoint.replace(/\/+$/, '')
   const publicUrl = s.publicUrl.replace(/\/+$/, '')

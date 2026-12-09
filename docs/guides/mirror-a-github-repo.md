@@ -266,11 +266,11 @@ The Action signs with the `DASH_FORGE_KEY` repository secret (Settings → Secre
 
   Paste the file's contents as the secret, and set `allow-unlimited-key: 'true'` on the Action's step: its keys have no budget, so the Action refuses an identity file without that input. This lowers the risk but does not remove it: a leaked HIGH key can sign documents and spend the identity's credits until you disable it. Better still, use a **separate identity** with a small balance, added to the repository as a maintainer (`dg collab add <owner>/<repo> <ci identity id> --role maintainer`; a writer works too, but cannot publish releases). Then a leak costs only that balance. See [Identity and keys](identity-and-keys.md).
 
-Add your storage secrets too, for example `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (or `PINNING_TOKEN`). For a private Forge destination, also add `DASH_FORGE_REPO_KEY` ([Into a private repository](#into-a-private-repository)).
+Add your storage secrets too, for example `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (or `PINNING_TOKEN`, or `PINATA_JWT` for [Pinata](bring-your-own-storage.md#ipfs-with-no-node-pinata)). For a private Forge destination, also add `DASH_FORGE_REPO_KEY` ([Into a private repository](#into-a-private-repository)).
 
 ### The workflow
 
-Save this as `.github/workflows/forge-mirror.yml` in the GitHub repository. Replace the commit, the owner id and the repository name, and the bucket settings (or use `storage-kind: platform` and drop the `s3-*` lines and the two `S3_*` secrets).
+Save this as `.github/workflows/forge-mirror.yml` in the GitHub repository. Replace the commit, the owner id and the repository name, and the bucket settings (or use `storage-kind: platform` and drop the `s3-*` lines and the two `S3_*` secrets; for Pinata, `storage-kind: ipfs-pinata` with no `s3-*` lines and `PINATA_JWT: ${{ secrets.PINATA_JWT }}` in place of the `S3_*` lines: the job runs no IPFS node).
 
 ```yaml
 name: Forge mirror

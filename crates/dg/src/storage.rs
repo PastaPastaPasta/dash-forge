@@ -16,6 +16,7 @@ use anyhow::{bail, Context, Result};
 use forge_core::user_error::{codes, UserError};
 use serde_json::json;
 
+use forge_core::backends::ipfs::{is_pinata_upload, PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API};
 use forge_core::backends::{IpfsBackend, PackBackend, PackMeta, S3Backend, Uri};
 use forge_core::storage::copies::{count_copies, policy_copies, CopyCount};
 use forge_core::storage::cors::{cors_fix, kubo_cors_fix, probe_cors, provider_of};
@@ -76,9 +77,12 @@ fn secret_ref(value: Option<&String>, flag: &str) -> Result<Option<SecretRef>> {
 }
 
 /// Build a profile from `dg storage add` flags.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn profile_from_args(a: &StorageAddArgs) -> Result<Profile> {
     let kind = a.kind.ok_or_else(|| {
-        crate::errors::usage("--kind is required (s3, ipfs-kubo, ipfs-pinning-service or platform)")
+        crate::errors::usage(
+            "--kind is required (s3, ipfs-kubo, ipfs-pinning-service, pinata or platform)",
+        )
     })?;
     let s3_only = [
         ("endpoint", a.endpoint.is_some()),
@@ -157,6 +161,30 @@ pub(crate) fn profile_from_args(a: &StorageAddArgs) -> Result<Profile> {
                 )?,
                 pinning_token: secret_ref(a.pinning_token.as_ref(), "pinning-token")?
                     .context("--pinning-token is required for an ipfs-pinning-service profile")?,
+                pin_timeout_secs: a.pin_timeout_secs,
+                allow_private_uri: a.allow_private_uri,
+            })
+        }
+        ProfileKindArg::Pinata => {
+            reject(&s3_only, "pinata")?;
+            reject(
+                &[
+                    ("api", a.api.is_some()),
+                    ("gateway", a.gateway.is_some()),
+                    ("api-auth", a.api_auth.is_some()),
+                    ("pinning-endpoint", a.pinning_endpoint.is_some()),
+                ],
+                "pinata",
+            )?;
+            Profile::IpfsPinningService(PinningProfile {
+                api: PINATA_UPLOAD_API.into(),
+                gateway: None,
+                public_gateway: a.public_gateway.clone(),
+                api_auth: None,
+                pinning_endpoint: PINATA_PSA_ENDPOINT.into(),
+                pinning_token: secret_ref(a.pinning_token.as_ref(), "pinning-token")?.context(
+                    "--pinning-token (a Pinata JWT reference) is required for a pinata profile",
+                )?,
                 pin_timeout_secs: a.pin_timeout_secs,
                 allow_private_uri: a.allow_private_uri,
             })
@@ -593,6 +621,7 @@ fn describe(profile: &Profile) -> String {
             )
         ),
         Profile::IpfsKubo(p) => format!("kubo {}", p.api),
+        Profile::IpfsPinningService(p) if is_pinata_upload(&p.api) => "Pinata (no node)".into(),
         Profile::IpfsPinningService(p) => format!("kubo {} + pins {}", p.api, p.pinning_endpoint),
         Profile::Platform(_) => "on-chain chunk documents".into(),
     }
@@ -1164,6 +1193,7 @@ async fn test_s3(p: &S3Profile, http: &reqwest::Client, r: &mut Report) {
     });
 }
 
+#[allow(clippy::too_many_lines)]
 async fn test_ipfs(
     profile: &Profile,
     http: &reqwest::Client,
@@ -1175,21 +1205,42 @@ async fn test_ipfs(
         Profile::IpfsPinningService(p) => (&p.api, &p.gateway, &p.public_gateway, &p.api_auth),
         _ => return,
     };
-    let Some(auth) = r.check(
-        "credentials",
-        auth_override.map_or_else(
-            || api_auth.as_ref().map(SecretRef::resolve).transpose(),
-            |value| Ok(Some(forge_core::keystore::Secret::new(value))),
-        ),
-        |a| {
-            if a.is_some() {
-                "RPC auth resolved".into()
-            } else {
-                "no RPC auth".into()
-            }
-        },
-    ) else {
-        return;
+    let auth = if is_pinata_upload(api) {
+        None
+    } else {
+        let Some(auth) = r.check(
+            "credentials",
+            auth_override.map_or_else(
+                || api_auth.as_ref().map(SecretRef::resolve).transpose(),
+                |value| Ok(Some(forge_core::keystore::Secret::new(value))),
+            ),
+            |a| {
+                if a.is_some() {
+                    "RPC auth resolved".into()
+                } else {
+                    "no RPC auth".into()
+                }
+            },
+        ) else {
+            return;
+        };
+        auth
+    };
+    let pinning = match profile {
+        Profile::IpfsPinningService(p) if is_pinata_upload(api) => {
+            let Some(token) = r.check("pinata jwt", p.pinning_token.resolve(), |_| {
+                format!("{} resolved", p.pinning_token)
+            }) else {
+                return;
+            };
+            Some(forge_core::backends::ipfs::PinningServiceConfig {
+                endpoint: p.pinning_endpoint.trim_end_matches('/').to_string(),
+                token,
+                timeout: forge_core::backends::ipfs::DEFAULT_PIN_TIMEOUT,
+                poll_interval: std::time::Duration::from_secs(2),
+            })
+        }
+        _ => None,
     };
     let kubo = IpfsBackend::with_client(
         forge_core::backends::ipfs::IpfsConfig {
@@ -1199,13 +1250,22 @@ async fn test_ipfs(
                 .clone()
                 .or_else(|| local_gw.clone())
                 .unwrap_or_default(),
-            pinning: None,
+            pinning,
         },
         http.clone(),
     );
-    if r.check("kubo api", kubo.version().await, |v| {
-        format!("kubo {v} at {api}")
-    })
+    let pinata = is_pinata_upload(api);
+    if r.check(
+        if pinata { "pinata key" } else { "kubo api" },
+        kubo.version().await,
+        |v| {
+            if pinata {
+                "Pinata accepted the key".into()
+            } else {
+                format!("kubo {v} at {api}")
+            }
+        },
+    )
     .is_none()
     {
         return;
@@ -1250,7 +1310,9 @@ async fn test_ipfs(
         check_shared_gateways(r, http, gateways, &cid, &body).await;
     }
     if let Profile::IpfsPinningService(p) = profile {
-        test_pinning_auth(p, http, r).await;
+        if !pinata {
+            test_pinning_auth(p, http, r).await;
+        }
     }
     r.check("cleanup", kubo.unpin(&cid).await, |()| {
         "probe unpinned".into()
@@ -1290,7 +1352,7 @@ async fn check_shared_gateways(
     if let Some((gw, _)) = results.iter().find(|(_, res)| res.is_ok()) {
         r.pass(
             "shared gateway",
-            format!("{gw} fetched the probe from this node (no public_gateway is set)"),
+            format!("{gw} fetched the probe (no public_gateway is set)"),
         );
         return;
     }

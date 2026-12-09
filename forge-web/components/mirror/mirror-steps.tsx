@@ -41,7 +41,7 @@ import { createEpochZero } from '@/lib/repo/private-members'
 import { privateRefsFingerprint, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
 import { CREDITS_PER_DASH, KEY_REGISTER_CREDITS, previewCredits } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
-import { corsFix, PLATFORM_PROFILE, type StorageProfile } from '@/lib/storage'
+import { corsFix, PLATFORM_PROFILE, tileOf, type ProviderId, type StorageProfile } from '@/lib/storage'
 import { creditsAsDash, formatDate, plural, shortIdentity } from '@/lib/view/format'
 import {
   DASH_FORGE_REPO,
@@ -515,7 +515,7 @@ function storageButtonLabel(picked: string | null): string {
 
 export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { storage: StorageConfigState; github: GithubRepo; mirrorCost: MirrorCostState; initial: string | null; onDone: (name: string) => void }): JSX.Element {
   const { config, needsUnlock, storable } = storage
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<ProviderId | 'any' | null>(null)
   const profiles = (config?.profiles ?? []).filter((p) => p.settings.kind !== 'platform')
   const [chosen, setPicked] = useState<string | null>(initial)
   // The cheapest sensible default: storage of your own saved here (an IPFS pin first, then a
@@ -530,9 +530,9 @@ export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { 
     setSeen(names)
     // Profiles are kept sorted by name: the new one is the name not seen before.
     const added = names.find((n) => !seen.includes(n))
-    if (adding && added !== undefined) {
+    if (adding !== null && added !== undefined) {
       setPicked(added)
-      setAdding(false)
+      setAdding(null)
     }
   }
   const choice = storageChoice(picked, config?.profiles ?? [])
@@ -546,9 +546,9 @@ export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { 
   return (
     <>
       <p className="text-dense text-anvil-600 dark:text-anvil-300">
-        <strong className="font-medium">Recommended: your own R2 or S3 bucket.</strong> The code then stays off Platform, so the first upload costs about {formatDashAmount(bucket.codeTotal)} DASH<FiatNote dash={bucket.codeTotal} /> instead of {formatDashAmount(platform.codeTotal)} DASH<FiatNote dash={platform.codeTotal} />.
+        <strong className="font-medium">Recommended: your own storage, Pinata or an R2 or S3 bucket.</strong> The code then stays off Platform, so the first upload costs about {formatDashAmount(bucket.codeTotal)} DASH<FiatNote dash={bucket.codeTotal} /> instead of {formatDashAmount(platform.codeTotal)} DASH<FiatNote dash={platform.codeTotal} />.
       </p>
-      <MirrorCostSummary github={github} state={mirrorCost} onPickBucket={storable && profiles.length === 0 ? () => setAdding(true) : undefined} />
+      <MirrorCostSummary github={github} state={mirrorCost} onPickBucket={storable && profiles.length === 0 ? () => setAdding('pinata') : undefined} />
       <fieldset className="space-y-2">
         <legend className="sr-only">Storage for the mirror</legend>
         {profiles.map((p) => {
@@ -563,7 +563,7 @@ export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { 
               <span className="min-w-0">
                 <span className="font-mono font-medium">{p.name}</span>{' '}
                 <span className="text-anvil-500 dark:text-anvil-400">
-                  {p.settings.kind === 's3' ? `${p.settings.bucket} · ${new URL(p.settings.endpoint).host}` : p.settings.kind}
+                  {p.settings.kind === 's3' ? `${p.settings.bucket} · ${new URL(p.settings.endpoint).host}` : tileOf(p) === 'pinata' ? 'Pinata · IPFS' : p.settings.kind}
                   {test ? ` · ${test.ok ? 'passed its checks' : 'failed some checks'} ${formatDate(test.at)}` : ''}
                 </span>
                 {!m.ok ? <span className="mt-1 block text-[12px] text-caution-700 dark:text-caution-400">{m.reason}</span> : null}
@@ -582,17 +582,22 @@ export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { 
         </label>
       </fieldset>
 
-      {adding ? (
+      {adding !== null ? (
         <div className="rounded-lg border border-anvil-200 p-3 dark:border-anvil-800" data-testid="mirror-storage-wizard">
-          <StorageWizardView storage={storage} embedded />
-          <Button variant="ghost" size="sm" className="mt-3" onClick={() => setAdding(false)}>
+          <StorageWizardView storage={storage} embedded initialProvider={adding === 'any' ? null : adding} />
+          <Button variant="ghost" size="sm" className="mt-3" onClick={() => setAdding(null)}>
             Close
           </Button>
         </div>
       ) : (
-        <Button variant={picked === null ? 'primary' : 'outline'} onClick={() => setAdding(true)} disabled={!storable}>
-          <Plus className="h-4 w-4" aria-hidden /> Add a bucket (R2, S3, B2, Garage…)
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant={picked === null ? 'primary' : 'outline'} onClick={() => setAdding('pinata')} disabled={!storable} data-testid="mirror-connect-pinata">
+            <Plus className="h-4 w-4" aria-hidden /> Connect Pinata (IPFS)
+          </Button>
+          <Button variant="outline" onClick={() => setAdding('any')} disabled={!storable}>
+            <Plus className="h-4 w-4" aria-hidden /> Add a bucket (R2, S3, B2, Garage…)
+          </Button>
+        </div>
       )}
       {!storable ? <Hint tone="caution">This tab signs with a pasted key, which cannot keep storage settings: sign in with your identity to add a bucket, or use Platform.</Hint> : null}
 
@@ -849,6 +854,8 @@ export function WorkflowStep({
         return profile?.secrets.accessKeyId ?? null
       case 'S3_SECRET_ACCESS_KEY':
         return profile?.secrets.secretAccessKey ?? null
+      case 'PINATA_JWT':
+        return profile?.secrets.pinningToken ?? null
       default:
         return null
     }

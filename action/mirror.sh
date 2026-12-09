@@ -117,6 +117,10 @@ case "$INPUT_STORAGE_KIND" in
         args=(--kind ipfs-pinning-service --api "${INPUT_IPFS_API:-http://127.0.0.1:5001}"
             --pinning-endpoint "$INPUT_PINNING_ENDPOINT" --pinning-token env:PINNING_TOKEN)
         ;;
+    ipfs-pinata)
+        [ -n "${PINATA_JWT:-}" ] || die "storage-kind ipfs-pinata needs the PINATA_JWT secret in 'env:'."
+        args=(--kind pinata --pinning-token env:PINATA_JWT)
+        ;;
     *) args=() ;;
 esac
 if [ "${#args[@]}" -ne 0 ]; then

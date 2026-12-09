@@ -13,7 +13,7 @@ Each run is **idempotent** (running it again writes nothing and costs nothing) a
 3. **Add repository secrets** (Settings → Secrets and variables → Actions):
    - `DASH_FORGE_KEY`: the runner key, `dfk1:<network>:<identityId>:<keyId>:<wif>`. The Action refuses the contents of a bridge-format identity JSON file, because its keys have no budget, unless you set `allow-unlimited-key: 'true'`.
    - For a **private Forge destination**: `DASH_FORGE_REPO_KEY`, the repository's current epoch key (`dfrk1:<repoId>:<epoch>:<hex>`), exported with `dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1` (or copied from the `/mirror` wizard). Both this secret and that command are newer than v0.3.2: pin the Action to a later commit with `install: 'source'`, and build dg from source. Pass it as `DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}` in the step's `env:`. The Action refuses to mirror a private GitHub repository into a public or missing Forge destination: create the private Forge repository first.
-   - For bucket storage: `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, or `PINNING_TOKEN`.
+   - For bucket storage: `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, `PINNING_TOKEN`, or `PINATA_JWT`.
 4. **Add the workflow** as `.github/workflows/forge-mirror.yml`:
 
 ```yaml
@@ -78,7 +78,7 @@ This is opt-in, because it lets anyone spend your DASH. Anyone with a GitHub acc
 | `network` | `testnet` | `mainnet`, `testnet` or `devnet`. Mainnet needs v0.3.0 or later; v0.2.0 knows testnet only. |
 | `devnet-name` | empty | The devnet's name. Required when `network` is `devnet`, ignored otherwise. |
 | `sync` | `code,releases` | Comma list of `code`, `issues`, `prs`, `releases`, `labels`. |
-| `storage-kind` | `platform` | Where pack bytes go: `platform`, `s3` or `ipfs-pinning`. Refs, manifests, issues and PRs are always on Platform. |
+| `storage-kind` | `platform` | Where pack bytes go: `platform`, `s3`, `ipfs-pinning` or `ipfs-pinata` (Pinata with no IPFS node in the job; the `PINATA_JWT` secret). Refs, manifests, issues and PRs are always on Platform. |
 | `s3-endpoint`, `s3-region`, `s3-bucket`, `s3-public-url`, `s3-prefix` | | S3-compatible bucket. `s3-public-url` is the origin browsers read packs from. See [Bring your own storage](../docs/guides/bring-your-own-storage.md). |
 | `s3-virtual-hosted` | `false` | `true`: virtual-hosted addressing (`https://<bucket>.<endpoint host>/<key>`), the same as `dg storage add --virtual-hosted`. Use it for AWS S3, which deprecates path-style. |
 | `pinning-endpoint` | | `ipfs-pinning`: Pinning Service API base URL. |
