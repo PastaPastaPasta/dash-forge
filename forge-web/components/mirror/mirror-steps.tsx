@@ -457,11 +457,11 @@ export function RepoStep({
             <dd className="font-mono">{github.defaultBranch}</dd>
           </dl>
           <MirrorCostSummary github={github} state={mirrorCost} />
-          <CostPreview cost={cost} label="Creating the empty repository only" />
+          <CostPreview cost={cost} label="One-time fee, this button: create the empty repository" />
           <Hint>
             {mustBePrivate
-              ? 'This button pays for the private repo, you as its maintainer, its encryption key wrap and sealed settings. Copying the code and issues is paid later, as priced above. The GitHub source name is kept out of the public description.'
-              : 'This button pays for the empty repo, you as its maintainer, and its settings. Copying the code and issues is paid later, as priced above. The description names the GitHub source.'}
+              ? 'This button pays for the private repo, you as its maintainer, its encryption key wrap and sealed settings. It is not the mirror: the mirror’s runs pay for copying, as priced above. The GitHub source name is kept out of the public description.'
+              : 'This button pays for the empty repo, you as its maintainer, and its settings. It is not the mirror: the mirror’s runs pay for copying, as priced above. The description names the GitHub source.'}
           </Hint>
           {mustBePrivate && encState.data === 'locked' ? (
             <UnlockMore title="Unlock this tab to create a private repository" testId="mirror-repo-unlock" />
@@ -517,7 +517,9 @@ export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { 
   const { config, needsUnlock, storable } = storage
   const [adding, setAdding] = useState(false)
   const profiles = (config?.profiles ?? []).filter((p) => p.settings.kind !== 'platform')
-  const [picked, setPicked] = useState<string | null>(initial)
+  const [chosen, setPicked] = useState<string | null>(initial)
+  // The cheapest sensible default: a usable bucket already saved here, before Platform.
+  const picked = chosen ?? profiles.find((p) => mirrorStorageOf(p).ok)?.name ?? null
   // A profile saved in the embedded wizard is picked for the mirror at once (not one that merely
   // finished loading).
   const names = profiles.map((p) => p.name)
@@ -586,7 +588,7 @@ export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { 
           </Button>
         </div>
       ) : (
-        <Button variant="outline" onClick={() => setAdding(true)} disabled={!storable}>
+        <Button variant={picked === null ? 'primary' : 'outline'} onClick={() => setAdding(true)} disabled={!storable}>
           <Plus className="h-4 w-4" aria-hidden /> Add a bucket (R2, S3, B2, Garage…)
         </Button>
       )}
@@ -1329,9 +1331,11 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
                 <Hint>Create the private Forge repository first. A private GitHub source is never mirrored into a public Forge repo.</Hint>
               </>
             ) : null}
-            <CopyRow text={commands.copy} label="Copy the import command" />
-            <Hint>Your git data goes to Dash Platform unless you <Link href={DOCS.storage} className="underline">set your own storage for dg first</Link>.</Hint>
+            <Hint>
+              Cheapest first: point dg at storage of your own (<Link href={DOCS.storage} className="underline">set it up</Link>), so the code backup costs about {formatDashAmount(mirrorCost.cost.bucket.codeTotal)} DASH<FiatNote dash={mirrorCost.cost.bucket.codeTotal} /> instead of {formatDashAmount(mirrorCost.cost.platform.codeTotal)} DASH<FiatNote dash={mirrorCost.cost.platform.codeTotal} /> on Platform. Without it, dg import stores the code on Platform.
+            </Hint>
             <CopyRow text={commands.storage} label="Copy the storage command" />
+            <CopyRow text={commands.copy} label="Copy the import command" />
             <Hint>{ownerId ? <>dg import writes into {settings.name} and replaces its branches and tags to match GitHub.</> : <>If you already have a repo with this name, dg import writes into it and replaces its branches and tags.</>}</Hint>
           </section>
           <section className="space-y-2" aria-label="Bring it up to date">

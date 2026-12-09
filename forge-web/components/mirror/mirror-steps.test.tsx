@@ -7,7 +7,7 @@ import { MirrorCostSummary, staticMirrorCost } from './mirror-cost'
 import type { GithubActivity } from '@/lib/mirror/cost'
 import { FIAT_RATES_KEY, FIAT_SETTINGS_KEY, setFiatSettings } from '@/lib/fiat/store'
 import { PLATFORM_STORAGE, type GithubRepo, type MirrorCliSettings } from '@/lib/mirror/wizard'
-import { EMPTY_STORAGE_CONFIG } from '@/lib/storage'
+import { EMPTY_STORAGE_CONFIG, type StorageProfile } from '@/lib/storage'
 import type { StorageConfigState } from '@/hooks/use-storage-config'
 
 vi.mock('@/lib/constants', async (original) => {
@@ -67,12 +67,27 @@ describe('mirror fiat costs and budgets', () => {
     expect(host.querySelector('[data-testid="mirror-cost-warning"]')).toBeNull()
   })
 
+  it('picks a usable saved bucket by default, before Platform', async () => {
+    const r2 = {
+      name: 'r2',
+      settings: { kind: 's3', provider: 'r2', endpoint: 'https://acct.r2.cloudflarestorage.com', region: 'auto', bucket: 'forge-packs', pathStyle: true, publicUrl: 'https://pub.example', prefix: '' },
+      secrets: { accessKeyId: 'a', secretAccessKey: 's' },
+    } as unknown as StorageProfile
+    const config = { ...EMPTY_STORAGE_CONFIG, profiles: [r2] }
+    await render(<StorageStep storage={{ ...storage, config, usable: config }} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    expect(host.querySelector<HTMLInputElement>('input[name="mirror-storage"]')?.checked).toBe(true)
+    expect(host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-platform"]')?.checked).toBe(false)
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Use r2')).toBe(true)
+  })
+
   it('warns before an expensive mirror and picks the cheaper storage in one click', async () => {
     const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
     await render(<StorageStep storage={storage} github={big} mirrorCost={staticMirrorCost(big.sizeKib, BITCOIN)} initial={null} onDone={() => {}} />)
     expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('Storing this code on Dash Platform costs about 128 DASH')
     expect(host.querySelector('[data-testid="mirror-cost-records-warning"]')?.textContent).toContain('add about 488 DASH')
-    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('cheaper')
+    expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('Optional: add issues, PRs and comments (either storage)+488 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-platform"]')?.textContent).toContain('Code backup, Dash Platform128 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('cheapest')
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mirror-cost-pick-bucket"]')!.click())
     expect(host.querySelector('[data-testid="mirror-storage-wizard"]')).not.toBeNull()
   })
@@ -82,7 +97,7 @@ describe('mirror fiat costs and budgets', () => {
     const big = { ...github, sizeKib: 334_970 }
     const state = { ...staticMirrorCost(big.sizeKib), uncounted: 'GitHub didn’t give the repository’s counts.', retry }
     await render(<MirrorCostSummary github={big} state={state} />)
-    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('First upload at least 0.0055 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('Code backup, Your own bucketcheapestat least 0.0055 DASH')
     expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('costs at least 128 DASH')
     await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click())
     expect(retry).toHaveBeenCalledOnce()

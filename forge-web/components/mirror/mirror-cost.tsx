@@ -74,10 +74,15 @@ function Lines({ lines }: { lines: readonly CostLine[] }): JSX.Element {
   )
 }
 
+/** What each storage choice is called. Storage of your own (a bucket or an IPFS pin) prices as `bucket`. */
+export const CHOICE_LABELS: Readonly<Record<ChoiceCost['kind'], string>> = { bucket: 'Your own bucket', platform: 'Dash Platform' }
+
 /**
  * The whole mirror's price, one total per storage choice, the cheaper one named, details folded.
+ * The code backup (code and releases, the default) leads; issues and PRs are an optional add-on.
  * `records`: issues and PRs are (true) or are not (false) part of the mirror, or not chosen yet.
  * `only`: show just the chosen storage. `onPickBucket`: a button that picks the cheaper choice.
+ * `labels`: other names for the choices (storage of your own may be an IPFS pin).
  */
 export function MirrorCostSummary({
   github,
@@ -85,7 +90,8 @@ export function MirrorCostSummary({
   records,
   only,
   onPickBucket,
-  heading = 'What the whole mirror costs',
+  heading = 'The mirror itself',
+  labels = CHOICE_LABELS,
 }: {
   github: GithubRepo
   state: MirrorCostState
@@ -93,6 +99,7 @@ export function MirrorCostSummary({
   only?: 'bucket' | 'platform'
   onPickBucket?: () => void
   heading?: string
+  labels?: Readonly<Record<ChoiceCost['kind'], string>>
 }): JSX.Element {
   const { cost, activity, loading, uncounted, retry } = state
   const atLeast = !cost.counted && !loading
@@ -107,27 +114,28 @@ export function MirrorCostSummary({
     <section className="space-y-2 rounded-md border border-anvil-200 p-3 text-dense dark:border-anvil-750" aria-label={heading} data-testid="mirror-cost">
       <p className="font-medium">
         {heading}: github.com/{github.owner}/{github.name}
+        <span className="block text-[12px] font-normal text-fg-muted">Paid by the mirror&apos;s runs, separately from any fee on this page.</span>
       </p>
       <ul className="space-y-1.5">
         {choices.map((c) => (
-          <li key={c.kind} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5" data-testid={`mirror-cost-${c.kind}`}>
-            <span className="min-w-[8.5rem] font-medium">
-              {c.kind === 'bucket' ? 'Your own bucket' : 'Dash Platform'}
-              {!only && c.kind === 'bucket' && saving > 0.001 ? <span className="ml-1.5 text-[12px] font-normal text-verify-700 dark:text-verify-400">cheaper</span> : null}
-            </span>
+          <li key={c.kind} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5" data-testid={`mirror-cost-${c.kind}`}>
             <span>
-              <span className="text-fg-muted">{records === true ? 'Code and releases ' : 'First upload '}</span>
-              <Dash dash={c.codeTotal} strong={records !== true} atLeast={atLeast} />
+              {records === true ? 'Total' : 'Code backup'}, <span className="font-medium">{labels[c.kind]}</span>
+              {!only && c.kind === 'bucket' && saving > 0.001 ? <span className="ml-1.5 text-[12px] text-verify-700 dark:text-verify-400">cheapest</span> : null}
             </span>
-            {showRecords ? (
-              <span>
-                <span className="text-fg-muted">{records === true ? 'Total with issues and PRs ' : 'With issues and PRs '}</span>
-                {loading ? '…' : <Dash dash={c.fullTotal} strong={records === true} />}
-              </span>
-            ) : null}
+            <Dash dash={records === true ? c.fullTotal : c.codeTotal} strong atLeast={atLeast} />
           </li>
         ))}
+        {showRecords && records !== true ? (
+          <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-fg-muted" data-testid="mirror-cost-records">
+            <span>Optional: add issues, PRs and comments (either storage)</span>
+            <span>+{loading ? '…' : <Dash dash={cost.bucket.recordsDash} />}</span>
+          </li>
+        ) : null}
       </ul>
+      <p className="text-[12px] text-fg-muted">
+        Then about {formatDashAmount((only ? cost[only] : cost.bucket).perPushDash)} DASH a push{only === 'platform' ? `, plus ${PUSH_COST_DASH.perMib} DASH per MiB of new code` : !only ? ` with your own storage, ${formatDashAmount(cost.platform.perPushDash)} plus ${PUSH_COST_DASH.perMib} per new MiB on Platform` : ''}. A run with nothing new costs nothing.
+      </p>
       {loading ? <p className="text-[12px] text-fg-muted">Reading the repository&apos;s issues and comments from GitHub…</p> : null}
       {uncounted ? (
         <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="mirror-cost-uncounted">
@@ -148,7 +156,7 @@ export function MirrorCostSummary({
         <p className="flex gap-1.5 text-caution-700 dark:text-caution-400" data-testid="mirror-cost-records-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>
-            Issues, pull requests and their comments add about <Dash dash={cost.bucket.recordsDash} /> whatever the storage. They&apos;re off unless you turn them on.
+            Issues, pull requests and their comments add about <Dash dash={cost.bucket.recordsDash} /> whatever the storage. A code backup leaves them out, and that is the default.
           </span>
         </p>
       ) : null}
@@ -162,7 +170,7 @@ export function MirrorCostSummary({
       ) : null}
       {onPickBucket && expensiveCode ? (
         <Button variant="outline" size="sm" onClick={onPickBucket} data-testid="mirror-cost-pick-bucket">
-          Use your own bucket instead
+          Set up your own bucket (cheapest)
         </Button>
       ) : null}
 
