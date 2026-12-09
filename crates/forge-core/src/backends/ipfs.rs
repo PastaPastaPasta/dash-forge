@@ -1644,7 +1644,9 @@ mod tests {
         assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
-    #[tokio::test(start_paused = true)]
+    /// Real time: paused time auto-advances past the 30 s request timeout while the scripted
+    /// server's thread is still answering, which failed the test under CI load.
+    #[tokio::test]
     async fn pinata_unpin_retries_then_says_the_file_is_not_listed() {
         let cid = super::super::cid::cid_v1_raw_leaves(b"probe");
         let (base, seen) = scripted_server(
