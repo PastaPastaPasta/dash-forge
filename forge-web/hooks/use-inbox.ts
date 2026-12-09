@@ -16,6 +16,7 @@ import { ensureSdk } from '@/lib/sdk'
 import { onSpendRecorded } from '@/lib/spend'
 import { errorMessage } from '@/lib/utils'
 import { resolveDpnsName } from '@/lib/view/dpns'
+import { runtimeBasePath } from '@/lib/short-url'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { readStandingBans } from '@/lib/repo/bans'
 import type { RepoRef } from '@/lib/repo'
@@ -224,7 +225,7 @@ export function useInboxPoller(): void {
       participation = setTimeout(() => void run(true), PARTICIPATION_DELAY_MS)
     })
     // The notifications page itself checks at once.
-    if (isInboxPage(window.location.pathname)) {
+    if (isInboxPage(window.location.pathname, runtimeBasePath())) {
       void run(false)
       schedule()
     } else schedule(firstPollDelay(readLastPoll(network, identity), Date.now()))

@@ -12,6 +12,7 @@ import type { OrgPort } from '@/lib/org/transport'
 import { connectedOrgs, lockAll, saveOrg, storedOrg, subscribeOrgs, subscribeUnlock, unlockGeneration, unlockedFor, type OrgRecord, type Unlocked } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
 import { FIRST_POLL_DELAY_MS, POLL_MS, isInboxPage } from '@/lib/view/inbox'
+import { runtimeBasePath } from '@/lib/short-url'
 import { errorMessage } from '@/lib/utils'
 
 /** A request this tab saw through to its last signature, for the "Done: …" line. */
@@ -202,7 +203,7 @@ export function useOrgPoller(): void {
     })
     // Like the inbox's, a page load's first read waits, unless this page shows the organizations
     // (the notifications page's signature requests, or a view that bumped `wanted`).
-    if (useOrgsStore.getState().wanted > 0 || isInboxPage(window.location.pathname)) {
+    if (useOrgsStore.getState().wanted > 0 || isInboxPage(window.location.pathname, runtimeBasePath())) {
       void run()
       schedule()
     } else {

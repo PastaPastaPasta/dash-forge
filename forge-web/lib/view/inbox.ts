@@ -49,7 +49,6 @@ import { contractOf } from '../repo/source'
 import { isLegalRefName, refNameHashMatches } from '../rules/oid'
 import { base64ToHex, queryDocumentsWithProof, type DocumentQuery, type PlainDocument } from '../sdk'
 import { listReposByOwner } from './discovery'
-import { runtimeBasePath } from '../short-url'
 import { madePublicItems } from './inbox-made-public'
 import { repoPublicItems, type RepoPublicVerdict } from './inbox-repo-public'
 import { listParticipation, noteParticipation } from './participation'
@@ -121,9 +120,12 @@ export function firstPollDelay(lastPoll: number | null, now: number): number {
   return Math.min(POLL_MS, Math.max(FIRST_POLL_DELAY_MS, lastPoll === null ? 0 : lastPoll + POLL_MS - now))
 }
 
-/** Whether `pathname` is the notifications page, where the inbox and the organizations are read at once. */
-export function isInboxPage(pathname: string): boolean {
-  return pathname.slice(runtimeBasePath(pathname).length).replace(/\/+$/, '') === '/notifications'
+/**
+ * Whether `pathname`, under the base path `base` (`runtimeBasePath`), is the notifications page,
+ * where the inbox and the organizations are read at once.
+ */
+export function isInboxPage(pathname: string, base = ''): boolean {
+  return pathname.startsWith(base) && pathname.slice(base.length).replace(/\/+$/, '') === '/notifications'
 }
 
 /**

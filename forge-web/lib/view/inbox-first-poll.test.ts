@@ -26,7 +26,8 @@ describe('isInboxPage', () => {
   it('is the notifications page, with or without its trailing slash or a path-gateway prefix', () => {
     expect(isInboxPage('/notifications/')).toBe(true)
     expect(isInboxPage('/notifications')).toBe(true)
-    expect(isInboxPage('/ipfs/bafyexample/notifications/')).toBe(true)
+    expect(isInboxPage('/ipfs/bafyexample/notifications/', '/ipfs/bafyexample')).toBe(true)
+    expect(isInboxPage('/dash-forge/notifications/', '/dash-forge')).toBe(true)
   })
 
   it('is not a repo or a file that happens to be named notifications', () => {
