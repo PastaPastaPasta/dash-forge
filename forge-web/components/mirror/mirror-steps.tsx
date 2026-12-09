@@ -39,7 +39,7 @@ import { createEpochZero } from '@/lib/repo/private-members'
 import { privateRefsFingerprint, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
 import { CREDITS_PER_DASH, KEY_REGISTER_CREDITS, PUSH_COST_DASH, previewCredits } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
-import { corsFix, PLATFORM_PROFILE, type StorageProfile } from '@/lib/storage'
+import { corsFix, PLATFORM_PROFILE, tileOf, type ProviderId, type StorageProfile } from '@/lib/storage'
 import { creditsAsDash, formatDate, plural, shortIdentity } from '@/lib/view/format'
 import {
   DASH_FORGE_REPO,
@@ -511,7 +511,7 @@ function storageButtonLabel(picked: string | null): string {
 
 export function StorageStep({ storage, github, initial, onDone }: { storage: StorageConfigState; github: GithubRepo; initial: string | null; onDone: (name: string) => void }): JSX.Element {
   const { config, needsUnlock, storable } = storage
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<ProviderId | 'any' | null>(null)
   const profiles = (config?.profiles ?? []).filter((p) => p.settings.kind !== 'platform')
   const [picked, setPicked] = useState<string | null>(initial)
   // A profile saved in the embedded wizard is picked for the mirror at once (not one that merely
@@ -522,9 +522,9 @@ export function StorageStep({ storage, github, initial, onDone }: { storage: Sto
     setSeen(names)
     // Profiles are kept sorted by name: the new one is the name not seen before.
     const added = names.find((n) => !seen.includes(n))
-    if (adding && added !== undefined) {
+    if (adding !== null && added !== undefined) {
       setPicked(added)
-      setAdding(false)
+      setAdding(null)
     }
   }
   const choice = storageChoice(picked, config?.profiles ?? [])
@@ -539,7 +539,7 @@ export function StorageStep({ storage, github, initial, onDone }: { storage: Sto
   return (
     <>
       <p className="text-dense text-anvil-600 dark:text-anvil-300">
-        <strong className="font-medium">Recommended: your own R2 or S3 bucket</strong> (about {PUSH_COST_DASH.byo.max} DASH a push<FiatNote dash={PUSH_COST_DASH.byo.max} />).
+        <strong className="font-medium">Recommended: your own storage, Pinata or an R2 or S3 bucket</strong> (about {PUSH_COST_DASH.byo.max} DASH a push<FiatNote dash={PUSH_COST_DASH.byo.max} />).
       </p>
       <fieldset className="space-y-2">
         <legend className="sr-only">Storage for the mirror</legend>
@@ -555,7 +555,7 @@ export function StorageStep({ storage, github, initial, onDone }: { storage: Sto
               <span className="min-w-0">
                 <span className="font-mono font-medium">{p.name}</span>{' '}
                 <span className="text-anvil-500 dark:text-anvil-400">
-                  {p.settings.kind === 's3' ? `${p.settings.bucket} · ${new URL(p.settings.endpoint).host}` : p.settings.kind}
+                  {p.settings.kind === 's3' ? `${p.settings.bucket} · ${new URL(p.settings.endpoint).host}` : tileOf(p) === 'pinata' ? 'Pinata · IPFS' : p.settings.kind}
                   {test ? ` · ${test.ok ? 'passed its checks' : 'failed some checks'} ${formatDate(test.at)}` : ''}
                 </span>
                 {!m.ok ? <span className="mt-1 block text-[12px] text-caution-700 dark:text-caution-400">{m.reason}</span> : null}
@@ -575,17 +575,22 @@ export function StorageStep({ storage, github, initial, onDone }: { storage: Sto
         </label>
       </fieldset>
 
-      {adding ? (
+      {adding !== null ? (
         <div className="rounded-lg border border-anvil-200 p-3 dark:border-anvil-800" data-testid="mirror-storage-wizard">
-          <StorageWizardView storage={storage} embedded />
-          <Button variant="ghost" size="sm" className="mt-3" onClick={() => setAdding(false)}>
+          <StorageWizardView storage={storage} embedded initialProvider={adding === 'any' ? null : adding} />
+          <Button variant="ghost" size="sm" className="mt-3" onClick={() => setAdding(null)}>
             Close
           </Button>
         </div>
       ) : (
-        <Button variant="outline" onClick={() => setAdding(true)} disabled={!storable}>
-          <Plus className="h-4 w-4" aria-hidden /> Add a bucket (R2, S3, B2, Garage…)
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setAdding('pinata')} disabled={!storable} data-testid="mirror-connect-pinata">
+            <Plus className="h-4 w-4" aria-hidden /> Connect Pinata (IPFS)
+          </Button>
+          <Button variant="outline" onClick={() => setAdding('any')} disabled={!storable}>
+            <Plus className="h-4 w-4" aria-hidden /> Add a bucket (R2, S3, B2, Garage…)
+          </Button>
+        </div>
       )}
       {!storable ? <Hint tone="caution">This tab signs with a pasted key, which cannot keep storage settings: sign in with your identity to add a bucket, or use Platform.</Hint> : null}
 
@@ -827,6 +832,8 @@ export function WorkflowStep({
         return profile?.secrets.accessKeyId ?? null
       case 'S3_SECRET_ACCESS_KEY':
         return profile?.secrets.secretAccessKey ?? null
+      case 'PINATA_JWT':
+        return profile?.secrets.pinningToken ?? null
       default:
         return null
     }

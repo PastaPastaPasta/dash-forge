@@ -28,7 +28,7 @@ import { isRecordableUri } from '../net'
 import type { RepoRef } from '../repo/contract'
 import { manifestUrisProblem, putPlatformChunks } from '../repo/push'
 import { parseHeader, sealedLength } from '../private'
-import { addVerified, gatewayUrl, remotePin } from './ipfs'
+import { addVerified, gatewayUrl, isPinataUpload, remotePin } from './ipfs'
 import { artifactKey, profileProblem, publishProblem, type StoragePolicy, type StorageProfile } from './profiles'
 import { withinPreAgreement } from './merge-choice'
 import { getObject, getPublic, headObject, putObject, publicObjectUrl, s3Uri, type S3Settings } from './s3'
@@ -173,7 +173,7 @@ async function storeExternal(p: StorageProfile, bytes: Uint8Array, hashHex: stri
   }
   if (s.kind === 'ipfs-kubo' || s.kind === 'ipfs-pinning-service') {
     const cid = await addVerified(s, p.secrets, bytes, signal)
-    if (s.kind === 'ipfs-pinning-service') await remotePin(s, p.secrets, cid, `dash-forge ${hashHex.slice(0, 16)}`)
+    if (s.kind === 'ipfs-pinning-service' && !isPinataUpload(s.api)) await remotePin(s, p.secrets, cid, `dash-forge ${hashHex.slice(0, 16)}`)
     if (s.gateway !== '') {
       const r = await timedFetch(gatewayUrl(s.gateway, cid), { credentials: 'omit', cache: 'no-store' }, signal ? { signal } : {})
       const got = await r.bytes()

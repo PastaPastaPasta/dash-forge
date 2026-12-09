@@ -31,7 +31,7 @@ inputs:
     description: "Comma list of code,issues,prs,releases,labels."
     default: code,releases
   storage-kind:
-    description: "Where pack bytes go: platform, s3 or ipfs-pinning."
+    description: "Where pack bytes go: platform, s3, ipfs-pinning or ipfs-pinata (Pinata, no IPFS node; needs the PINATA_JWT secret)."
     default: platform
   s3-endpoint:
     description: "s3: API endpoint (https://<account>.r2.cloudflarestorage.com)."
@@ -58,7 +58,7 @@ inputs:
     description: "ipfs-pinning: kubo RPC API the job runs (a service container, for example)."
     default: http://127.0.0.1:5001
   replicas:
-    description: "Storage confirmations a push needs (s3 / ipfs-pinning)."
+    description: "Storage confirmations a push needs (s3 / ipfs-pinning / ipfs-pinata)."
     default: "1"
   cost-cap:
     description: "Hard cap in DASH for one run. The run is refused before writing if the estimate is above it, and stops if spending reaches it."
