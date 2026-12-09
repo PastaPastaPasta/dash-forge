@@ -19,7 +19,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Award, CircleDot, Compass, Flame, Hash, Info, GitBranch, GitFork, GitPullRequest, History, Package, Search, Star, UserCheck, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { SignInButton } from '@/components/sign-in-button'
@@ -799,12 +799,27 @@ const FIRST_CARDS = 6
 
 function FirstCards({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Element {
   const [all, setAll] = useState(false)
+  const grid = useRef<HTMLDivElement>(null)
+  const revealed = useRef(false)
+  useEffect(() => {
+    if (!all || !revealed.current) return
+    revealed.current = false
+    grid.current?.querySelector<HTMLElement>(`.grid > :nth-child(${FIRST_CARDS + 1}) a`)?.focus()
+  }, [all])
   const more = repos.length - FIRST_CARDS
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" ref={grid}>
       <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} />
       {!all && more > 0 ? (
-        <Button variant="ghost" size="sm" onClick={() => setAll(true)} data-testid="explore-active-more">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            revealed.current = true
+            setAll(true)
+          }}
+          data-testid="explore-active-more"
+        >
           Show {plural(more, 'more repo')}
         </Button>
       ) : null}
