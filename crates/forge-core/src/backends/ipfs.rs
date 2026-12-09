@@ -46,8 +46,6 @@ pub const PINATA_UPLOAD_API: &str = "https://uploads.pinata.cloud";
 /// Pinata's Pinning Service API endpoint, recorded in a Pinata profile so older builds read a
 /// complete pinning-service profile.
 pub const PINATA_PSA_ENDPOINT: &str = "https://api.pinata.cloud/psa";
-/// Pinata's public gateway, which serves content pinned on Pinata.
-pub const PINATA_GATEWAY: &str = "https://gateway.pinata.cloud";
 /// Pinata's management API (file lookup, delete, key check).
 const PINATA_API: &str = "https://api.pinata.cloud";
 /// The largest file sent as one multipart `POST` (Pinata takes up to 100 MB that way).
@@ -150,6 +148,8 @@ struct PinataData<T> {
 struct PinataFile {
     id: String,
     cid: String,
+    #[serde(default)]
+    is_duplicate: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -466,10 +466,22 @@ impl IpfsBackend {
     pub async fn unpin(&self, cid: &str) -> Result<()> {
         Self::cid_of(&Uri(format!("ipfs://{cid}")))?;
         if self.pinata_api.is_some() {
-            for id in self.pinata_files(cid).await? {
-                self.pinata_delete(&id).await?;
+            // Pinata may list a fresh upload a moment after it answers the upload.
+            for attempt in 0..5 {
+                let ids = self.pinata_files(cid).await?;
+                if !ids.is_empty() {
+                    for id in ids {
+                        self.pinata_delete(&id).await?;
+                    }
+                    return Ok(());
+                }
+                if attempt < 4 {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
             }
-            return Ok(());
+            return Err(Error::Io(format!(
+                "Pinata does not list {cid}; delete it in Pinata's Files page"
+            )));
         }
         let req = self.rpc("pin/rm")?.query(&[("arg", cid)]);
         match self
@@ -566,11 +578,12 @@ impl IpfsBackend {
         serde_json::from_slice(&bytes).map_err(Error::from)
     }
 
-    /// An authenticated no-op against Pinata (`GET /data/testAuthentication`).
+    /// An authenticated read of the account's public files (`GET /v3/files/public?limit=1`).
     async fn pinata_check_auth(&self) -> Result<()> {
         let req = self
             .rpc_client
-            .get(self.pinata_url("/data/testAuthentication"));
+            .get(self.pinata_url("/v3/files/public"))
+            .query(&[("limit", "1")]);
         self.pinata_json::<serde_json::Value>("key check", req, Some(RPC_REQUEST_TIMEOUT))
             .await
             .map(|_| ())
@@ -597,18 +610,15 @@ impl IpfsBackend {
                 .pinata_json::<PinataData<PinataFile>>("upload", req, None)
                 .await?
                 .data;
-            (file.cid, Some(file.id))
+            // A duplicate is the account's earlier file: never delete it below.
+            (file.cid, (!file.is_duplicate).then_some(file.id))
         } else {
             (self.pinata_resumable(bytes, name).await?, None)
         };
         if super::cid::normalize_cid(&cid).is_some_and(|c| c == expected) {
             return Ok(expected);
         }
-        let ids = match id {
-            Some(id) => vec![id],
-            None => self.pinata_files(&cid).await.unwrap_or_default(),
-        };
-        for id in ids {
+        if let Some(id) = id {
             let _ = self.pinata_delete(&id).await;
         }
         Err(Error::Io(format!(
@@ -1204,7 +1214,9 @@ mod tests {
                         auth = line.trim().to_string();
                     }
                     if lower.starts_with("upload-") {
-                        auth.push_str(&format!(" [{}]", line.trim()));
+                        auth.push_str(" [");
+                        auth.push_str(line.trim());
+                        auth.push(']');
                     }
                 }
                 let mut body_in = vec![0u8; content_length];

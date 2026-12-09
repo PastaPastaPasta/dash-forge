@@ -860,10 +860,7 @@ mod tests {
             panic!("a Pinata profile is a pinning-service profile");
         };
         assert!(forge_core::backends::ipfs::is_pinata_upload(&p.api));
-        assert_eq!(
-            p.gateway.as_deref(),
-            Some(forge_core::backends::ipfs::PINATA_GATEWAY)
-        );
+        assert_eq!(p.gateway, None);
     }
 
     #[test]

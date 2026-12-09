@@ -56,7 +56,6 @@ export const IPFS_ROWS: readonly { id: RowId; label: string }[] = [
 export const PINATA_ROWS: readonly { id: RowId; label: string }[] = [
   { id: 'api', label: 'Pinata key' },
   { id: 'add', label: 'upload + CID check' },
-  { id: 'gateway', label: 'gateway re-read (Range)' },
   { id: 'unpin', label: 'delete probe' },
 ]
 
@@ -64,7 +63,7 @@ export const PINATA_ROWS: readonly { id: RowId; label: string }[] = [
 export function probeRows(p: StorageProfile): readonly { id: RowId; label: string }[] {
   const s = p.settings
   if (s.kind === 's3') return S3_ROWS
-  if (s.kind !== 'platform' && isPinataUpload(s.api)) return s.publicGateway === '' ? PINATA_ROWS : [...PINATA_ROWS.slice(0, 3), IPFS_ROWS[3]!, PINATA_ROWS[3]!]
+  if (s.kind !== 'platform' && isPinataUpload(s.api)) return s.publicGateway === '' ? PINATA_ROWS : [...PINATA_ROWS.slice(0, 2), IPFS_ROWS[3]!, PINATA_ROWS[2]!]
   return IPFS_ROWS
 }
 

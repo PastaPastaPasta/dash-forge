@@ -14,7 +14,7 @@ import { z } from 'zod'
 
 import { isPublicHttpsUrl } from '../net'
 import { isHeaderSafe } from './util'
-import { PINATA_GATEWAY, PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API, isPinataUpload } from './ipfs'
+import { PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API, isPinataUpload } from './ipfs'
 import { PUSH_COST_DASH } from '@/lib/sdk/cost'
 
 /** The kinds a profile can be (parity with forge-core `Profile`). */
@@ -142,7 +142,7 @@ export const PROVIDERS: readonly ProviderPreset[] = [
     title: 'Pinata',
     blurb: 'IPFS with no node to run',
     kind: 'ipfs-pinning-service',
-    defaults: { api: PINATA_UPLOAD_API, gateway: PINATA_GATEWAY, pinningEndpoint: PINATA_PSA_ENDPOINT },
+    defaults: { api: PINATA_UPLOAD_API, pinningEndpoint: PINATA_PSA_ENDPOINT },
     hints: {
       pinningToken: { text: 'Pinata → API Keys → New Key. Copy the JWT it shows once.', href: 'https://app.pinata.cloud/developers/api-keys' },
     },

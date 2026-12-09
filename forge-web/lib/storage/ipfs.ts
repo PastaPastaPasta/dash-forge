@@ -34,8 +34,6 @@ export const FORGE_RPC_PATHS = ['/api/v0/add', '/api/v0/pin/add', '/api/v0/pin/l
 export const PINATA_UPLOAD_API = 'https://uploads.pinata.cloud'
 /** Pinata's Pinning Service API, recorded so older builds read a complete pinning profile. */
 export const PINATA_PSA_ENDPOINT = 'https://api.pinata.cloud/psa'
-/** Pinata's public gateway, which serves content pinned on Pinata. */
-export const PINATA_GATEWAY = 'https://gateway.pinata.cloud'
 const PINATA_API = 'https://api.pinata.cloud'
 
 /** Whether `api` is Pinata's upload API. */
@@ -109,7 +107,7 @@ function ignoreNotPinned(e: unknown): string {
 /** kubo's version (`/api/v0/version`), a cheap reachability check. For Pinata: the key check. */
 export async function kuboVersion(s: IpfsSettings, secrets: ProfileSecrets): Promise<string> {
   if (isPinataUpload(s.api)) {
-    await pinata(secrets, 'key check', `${PINATA_API}/data/testAuthentication`)
+    await pinata(secrets, 'key check', `${PINATA_API}/v3/files/public?limit=1`)
     return 'Pinata'
   }
   const text = await rpc(s, secrets, 'version', 'version')
@@ -140,8 +138,16 @@ export async function addVerified(s: IpfsSettings, secrets: ProfileSecrets, byte
 export async function unpin(s: IpfsSettings, secrets: ProfileSecrets, cid: string): Promise<void> {
   if (!isCid(cid)) throw new IpfsError('unpin', 'not a CID')
   if (isPinataUpload(s.api)) {
-    for (const id of await pinataFiles(secrets, cid)) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${id}`, { method: 'DELETE' })
-    return
+    // Pinata may list a fresh upload a moment after it answers the upload.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const ids = await pinataFiles(secrets, cid)
+      if (ids.length > 0) {
+        for (const id of ids) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${id}`, { method: 'DELETE' })
+        return
+      }
+      if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 2000))
+    }
+    throw new IpfsError('unpin', `Pinata does not list ${cid}; delete it in Pinata's Files page`)
   }
   await rpc(s, secrets, 'unpin', `pin/rm?arg=${cid}`).catch(ignoreNotPinned)
 }
@@ -196,14 +202,14 @@ async function pinataUpload(s: IpfsSettings, secrets: ProfileSecrets, bytes: Uin
     form.append('file', new Blob([plain(bytes)]), 'pack')
     const data = pinataData(await pinata(secrets, 'upload', `${s.api.replace(/\/+$/, '')}/v3/files`, { method: 'POST', body: form }, bytes.length, signal))
     cid = typeof data['cid'] === 'string' ? data['cid'] : ''
-    id = typeof data['id'] === 'string' ? data['id'] : ''
+    // A duplicate is the account's earlier file: never delete it below.
+    id = typeof data['id'] === 'string' && data['is_duplicate'] !== true ? data['id'] : ''
   } else {
     cid = await pinataResumable(s, secrets, bytes, signal)
   }
   const expected = cidV1RawLeaves(bytes)
   if (!sameCid(cid, expected)) {
-    const ids = PINATA_ID.test(id) ? [id] : isCid(cid) ? await pinataFiles(secrets, cid).catch(() => []) : []
-    for (const x of ids) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${x}`, { method: 'DELETE' }).catch(() => undefined)
+    if (PINATA_ID.test(id)) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${id}`, { method: 'DELETE' }).catch(() => undefined)
     throw new IpfsError('upload', `Pinata returned CID ${cid || '(none)'} but these bytes derive to ${expected}; refusing to record it`)
   }
   return expected

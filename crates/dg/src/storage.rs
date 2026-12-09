@@ -16,9 +16,7 @@ use anyhow::{bail, Context, Result};
 use forge_core::user_error::{codes, UserError};
 use serde_json::json;
 
-use forge_core::backends::ipfs::{
-    is_pinata_upload, PINATA_GATEWAY, PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API,
-};
+use forge_core::backends::ipfs::{is_pinata_upload, PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API};
 use forge_core::backends::{IpfsBackend, PackBackend, PackMeta, S3Backend, Uri};
 use forge_core::storage::copies::{count_copies, policy_copies, CopyCount};
 use forge_core::storage::cors::{cors_fix, kubo_cors_fix, probe_cors, provider_of};
@@ -180,7 +178,7 @@ pub(crate) fn profile_from_args(a: &StorageAddArgs) -> Result<Profile> {
             )?;
             Profile::IpfsPinningService(PinningProfile {
                 api: PINATA_UPLOAD_API.into(),
-                gateway: Some(PINATA_GATEWAY.into()),
+                gateway: None,
                 public_gateway: a.public_gateway.clone(),
                 api_auth: None,
                 pinning_endpoint: PINATA_PSA_ENDPOINT.into(),
