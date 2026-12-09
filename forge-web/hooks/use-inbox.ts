@@ -65,6 +65,37 @@ const initial: InboxState = {
 
 export const useInboxStore = create<InboxState>(() => initial)
 
+/**
+ * A page load's first poll waits this long, so the page's own reads have the DAPI nodes (and the
+ * request budget) to themselves: a poll reads ~50 documents. The bell shows the stored items at once.
+ */
+export const FIRST_POLL_DELAY_MS = 6_000
+
+const LAST_POLL_KEY = 'forge.inbox.lastPoll.v1:'
+
+/** When this browser last finished a poll for `owner`, across page loads (null: never, or no storage). */
+export function readLastPoll(owner: string): number | null {
+  try {
+    const at = Number(localStorage.getItem(LAST_POLL_KEY + owner))
+    return Number.isFinite(at) && at > 0 ? at : null
+  } catch {
+    return null
+  }
+}
+
+function writeLastPoll(owner: string, at: number): void {
+  try {
+    localStorage.setItem(LAST_POLL_KEY + owner, String(at))
+  } catch {
+    // No storage: the next page load polls after the first delay.
+  }
+}
+
+/** How long a page load waits before its first poll: past {@link FIRST_POLL_DELAY_MS}, and a full {@link POLL_MS} after the last one. */
+export function firstPollDelay(lastPoll: number | null, now: number): number {
+  return Math.max(FIRST_POLL_DELAY_MS, lastPoll === null ? 0 : lastPoll + POLL_MS - now)
+}
+
 const set = (patch: Partial<InboxState>): void => useInboxStore.setState(patch)
 
 /** How long after one of this tab's writes the poller recomputes its subscriptions. */
@@ -146,7 +177,7 @@ export function useInboxPoller(): void {
       return
     }
     const owner = `${network}:${identity}`
-    if (useInboxStore.getState().owner !== owner) set({ ...initial, owner })
+    if (useInboxStore.getState().owner !== owner) set({ ...initial, owner, lastPoll: readLastPoll(owner) })
     void reloadLocal(owner, network, identity)
 
     let cancelled = false
@@ -178,7 +209,9 @@ export function useInboxPoller(): void {
         if (name === undefined) name = await resolveDpnsName(sdk, identity, network)
         const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, stop: () => cancelled, name: name ?? null })
         if (cancelled || useInboxStore.getState().owner !== owner) return
-        set({ lastPoll: Date.now(), lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
+        const at = Date.now()
+        writeLastPoll(owner, at)
+        set({ lastPoll: at, lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
         await readInboxBans(sdk, network, identity, await loadItems(network, identity)).catch(() => undefined)
         await reloadLocal(owner, network, identity)
       } catch (e) {
@@ -191,12 +224,12 @@ export function useInboxPoller(): void {
         if (next !== null && !cancelled) void run(next.refreshSubs)
       }
     }
-    const schedule = (): void => {
+    const schedule = (wait: number = POLL_MS): void => {
       timer = setTimeout(() => {
         void run(false).finally(() => {
           if (!cancelled) schedule()
         })
-      }, POLL_MS)
+      }, wait)
     }
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') void run(false)
@@ -214,8 +247,12 @@ export function useInboxPoller(): void {
       if (participation !== null) clearTimeout(participation)
       participation = setTimeout(() => void run(true), PARTICIPATION_DELAY_MS)
     })
-    void run(false)
-    schedule()
+    // The notifications page itself checks at once.
+    const onInboxPage = /\/notifications\/?$/.test(window.location.pathname)
+    if (onInboxPage) {
+      void run(false)
+      schedule()
+    } else schedule(firstPollDelay(readLastPoll(owner), Date.now()))
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
