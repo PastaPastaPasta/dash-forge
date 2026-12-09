@@ -11,8 +11,7 @@ import { loadOrg, membershipRecords, orgPortFor, type OrgView } from '@/lib/org/
 import type { OrgPort } from '@/lib/org/transport'
 import { connectedOrgs, lockAll, saveOrg, storedOrg, subscribeOrgs, subscribeUnlock, unlockGeneration, unlockedFor, type OrgRecord, type Unlocked } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
-import { POLL_MS } from '@/lib/view/inbox'
-import { FIRST_POLL_DELAY_MS } from '@/hooks/use-inbox'
+import { FIRST_POLL_DELAY_MS, POLL_MS, isInboxPage } from '@/lib/view/inbox'
 import { errorMessage } from '@/lib/utils'
 
 /** A request this tab saw through to its last signature, for the "Done: …" line. */
@@ -195,11 +194,15 @@ export function useOrgPoller(): void {
     }
     const off = useOrgsStore.subscribe((s, prev) => {
       if (s.nudge !== prev.nudge) void run(true)
-      else if (s.wanted !== prev.wanted) void run()
+      else if (s.wanted !== prev.wanted) {
+        void run()
+        schedule()
+      }
       if (!cancelled && s.views !== prev.views && recordingAny(s.views) && !recordingAny(prev.views)) schedule()
     })
-    // Like the inbox's, a page load's first read waits, unless a view on this page needs it now.
-    if (useOrgsStore.getState().wanted > 0) {
+    // Like the inbox's, a page load's first read waits, unless this page shows the organizations
+    // (the notifications page's signature requests, or a view that bumped `wanted`).
+    if (useOrgsStore.getState().wanted > 0 || isInboxPage(window.location.pathname)) {
       void run()
       schedule()
     } else {
@@ -244,7 +247,8 @@ export function useOrgView(orgId: string): { view: OrgView | null; error: string
   const error = useOrgsStore((s) => s.errors[orgId] ?? null)
   const polling = useOrgsStore((s) => s.polling)
   const reload = useCallback(() => refreshOrgs(), [])
-  const missing = view === null && orgId !== ''
+  const mine = useOrgRecords().some((r) => r.orgId === orgId)
+  const missing = view === null && mine
   useEffect(() => {
     if (missing) useOrgsStore.setState((s) => ({ wanted: s.wanted + 1 }))
   }, [missing])

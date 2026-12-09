@@ -23,6 +23,10 @@ import {
   refreshesSubscriptions,
   threadKey,
   POLL_MS,
+  firstPollDelay,
+  isInboxPage,
+  readLastPoll,
+  writeLastPoll,
   loadHides,
   loadItems,
   loadPrefs,
@@ -65,36 +69,6 @@ const initial: InboxState = {
 
 export const useInboxStore = create<InboxState>(() => initial)
 
-/**
- * A page load's first poll waits this long, so the page's own reads have the DAPI nodes (and the
- * request budget) to themselves: a poll reads ~50 documents. The bell shows the stored items at once.
- */
-export const FIRST_POLL_DELAY_MS = 6_000
-
-const LAST_POLL_KEY = 'forge.inbox.lastPoll.v1:'
-
-/** When this browser last finished a poll for `owner`, across page loads (null: never, or no storage). */
-export function readLastPoll(owner: string): number | null {
-  try {
-    const at = Number(localStorage.getItem(LAST_POLL_KEY + owner))
-    return Number.isFinite(at) && at > 0 ? at : null
-  } catch {
-    return null
-  }
-}
-
-function writeLastPoll(owner: string, at: number): void {
-  try {
-    localStorage.setItem(LAST_POLL_KEY + owner, String(at))
-  } catch {
-    // No storage: the next page load polls after the first delay.
-  }
-}
-
-/** How long a page load waits before its first poll: past {@link FIRST_POLL_DELAY_MS}, and a full {@link POLL_MS} after the last one. */
-export function firstPollDelay(lastPoll: number | null, now: number): number {
-  return Math.max(FIRST_POLL_DELAY_MS, lastPoll === null ? 0 : lastPoll + POLL_MS - now)
-}
 
 const set = (patch: Partial<InboxState>): void => useInboxStore.setState(patch)
 
@@ -161,7 +135,8 @@ async function reloadLocal(owner: string, network: Network, me: string): Promise
 
 /**
  * Run the inbox poller for the signed-in identity. Mount exactly once, app-wide (the
- * `InboxPoller` in `Providers`), so page navigations never restart it. Polls on sign-in, then
+ * `InboxPoller` in `Providers`), so page navigations never restart it. Polls
+ * {@link firstPollDelay} after sign-in or a page load (at once on the notifications page), then
  * every {@link POLL_MS} while the document is visible, and at once when the tab becomes
  * visible again or {@link useInboxActions} nudges. A nudge that arrives while a poll is in
  * flight is queued and runs right after it, never dropped.
@@ -177,7 +152,7 @@ export function useInboxPoller(): void {
       return
     }
     const owner = `${network}:${identity}`
-    if (useInboxStore.getState().owner !== owner) set({ ...initial, owner, lastPoll: readLastPoll(owner) })
+    if (useInboxStore.getState().owner !== owner) set({ ...initial, owner, lastPoll: readLastPoll(network, identity) })
     void reloadLocal(owner, network, identity)
 
     let cancelled = false
@@ -210,7 +185,7 @@ export function useInboxPoller(): void {
         const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, stop: () => cancelled, name: name ?? null })
         if (cancelled || useInboxStore.getState().owner !== owner) return
         const at = Date.now()
-        writeLastPoll(owner, at)
+        writeLastPoll(network, identity, at)
         set({ lastPoll: at, lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
         await readInboxBans(sdk, network, identity, await loadItems(network, identity)).catch(() => undefined)
         await reloadLocal(owner, network, identity)
@@ -248,11 +223,10 @@ export function useInboxPoller(): void {
       participation = setTimeout(() => void run(true), PARTICIPATION_DELAY_MS)
     })
     // The notifications page itself checks at once.
-    const onInboxPage = /\/notifications\/?$/.test(window.location.pathname)
-    if (onInboxPage) {
+    if (isInboxPage(window.location.pathname)) {
       void run(false)
       schedule()
-    } else schedule(firstPollDelay(readLastPoll(owner), Date.now()))
+    } else schedule(firstPollDelay(readLastPoll(network, identity), Date.now()))
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true

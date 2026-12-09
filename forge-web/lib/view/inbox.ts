@@ -49,6 +49,7 @@ import { contractOf } from '../repo/source'
 import { isLegalRefName, refNameHashMatches } from '../rules/oid'
 import { base64ToHex, queryDocumentsWithProof, type DocumentQuery, type PlainDocument } from '../sdk'
 import { listReposByOwner } from './discovery'
+import { runtimeBasePath } from '../short-url'
 import { madePublicItems } from './inbox-made-public'
 import { repoPublicItems, type RepoPublicVerdict } from './inbox-repo-public'
 import { listParticipation, noteParticipation } from './participation'
@@ -79,6 +80,45 @@ export const INBOX_EMPTY = 'Notifications are computed in this browser from the 
 
 /** Poll interval while a tab is open and visible. */
 export const POLL_MS = 60_000
+
+/**
+ * A page load's first poll waits this long, so the page's own reads have the DAPI nodes (and the
+ * request budget) to themselves: a poll reads ~50 documents. The bell shows the stored items at once.
+ */
+export const FIRST_POLL_DELAY_MS = 6_000
+
+const LAST_POLL_KEY = 'forge.inbox.lastPoll.v1:'
+
+/** When this browser last finished a poll for `me`, across page loads (null: never, or no storage). */
+export function readLastPoll(network: Network, me: string): number | null {
+  try {
+    const at = Number(localStorage.getItem(LAST_POLL_KEY + prefix(network, me)))
+    return Number.isFinite(at) && at > 0 ? at : null
+  } catch {
+    return null
+  }
+}
+
+export function writeLastPoll(network: Network, me: string, at: number): void {
+  try {
+    localStorage.setItem(LAST_POLL_KEY + prefix(network, me), String(at))
+  } catch {
+    // No storage: the next page load polls after the first delay.
+  }
+}
+
+/**
+ * How long a page load waits before its first poll: at least {@link FIRST_POLL_DELAY_MS}, and the
+ * rest of {@link POLL_MS} after the last poll, never more (a clock set back).
+ */
+export function firstPollDelay(lastPoll: number | null, now: number): number {
+  return Math.min(POLL_MS, Math.max(FIRST_POLL_DELAY_MS, lastPoll === null ? 0 : lastPoll + POLL_MS - now))
+}
+
+/** Whether `pathname` is the notifications page, where the inbox and the organizations are read at once. */
+export function isInboxPage(pathname: string): boolean {
+  return pathname.slice(runtimeBasePath(pathname).length).replace(/\/+$/, '') === '/notifications'
+}
 
 /**
  * What the Notifications page says about reach (FEAT-05): the inbox is computed by an open Forge
@@ -1087,6 +1127,11 @@ export async function clearInbox(network: Network, me: string): Promise<void> {
   clears.set(p, (clears.get(p) ?? 0) + 1)
   const rows = await idbEntries('inbox', p)
   if (rows.length > 0) await idbBatch('inbox', rows.map(([k]) => [k, undefined] as const))
+  try {
+    localStorage.removeItem(LAST_POLL_KEY + p)
+  } catch {
+    // No storage: nothing was kept.
+  }
 }
 
 export async function loadItems(network: Network, me: string): Promise<InboxItem[]> {
