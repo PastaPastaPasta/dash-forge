@@ -86,7 +86,7 @@ for (const theme of ['dark', 'light'] as const) {
 
     test(`a11y: sign-in views (${theme})`, async ({ page }) => {
       await page.goto('/explore/', { waitUntil: 'domcontentloaded' })
-      await page.getByRole('button', { name: 'Sign in' }).click()
+      await page.getByRole('banner').getByRole('button', { name: 'Sign in' }).click()
       const dialog = page.getByRole('dialog', { name: 'Sign in to Dash Forge' })
       await expect(dialog).toBeVisible()
       const views: [string, () => Promise<void>][] = [
