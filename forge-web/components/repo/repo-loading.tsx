@@ -62,7 +62,7 @@ export function RepoLoading({
   return (
     <>
       <RepoShellHeader addr={addr} />
-      <div data-testid="repo-loading" data-step={current}>
+      <div data-testid="repo-loading" data-step={current} className="max-lg:min-h-[100svh]">
         <div className="mb-4 rounded-lg border border-anvil-200 px-4 py-3 dark:border-anvil-800">
           <ol className="space-y-1.5" aria-label="Loading steps">
             {STEPS.map((step, i) => {
