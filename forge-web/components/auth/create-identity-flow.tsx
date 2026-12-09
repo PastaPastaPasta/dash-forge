@@ -274,6 +274,11 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
       // Before the session opens: the always-mounted backup offer must not race the sheet (F14).
       deferOfferThisLoad(network, identityId)
       await controller.openStored(identityId, null, key.limits)
+      // Kept past the journal: the welcome view checks its address for a payment the lock missed.
+      const deposit = await withTimeout(readCreationJournal(network), STEP_MS, "Reading this browser's storage").then((j) => j ?? null, () => 'unreadable' as const)
+      // An unreadable record is kept: a later sign-up run can still read its deposit address and check it.
+      // Cleared before the username: the identity is made, and a reload now must not ask for the words again.
+      if (deposit !== 'unreadable') await clearCreationJournal(network).catch(() => undefined)
       // The words are still here: they sign the username once, with no second ask.
       let registered: CreatedIdentity['username']
       if (username !== null) {
@@ -283,10 +288,6 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
           (e: unknown) => ({ name: `${username}.dash`, error: errorMessage(e) }),
         )
       }
-      // Kept past the journal: the welcome view checks its address for a payment the lock missed.
-      const deposit = await withTimeout(readCreationJournal(network), STEP_MS, "Reading this browser's storage").then((j) => j ?? null, () => 'unreadable' as const)
-      // An unreadable record is kept: a later sign-up run can still read its deposit address and check it.
-      if (deposit !== 'unreadable') await clearCreationJournal(network).catch(() => undefined)
       setMnemonic(null)
       runWords.current = null
       storedKey.current = null

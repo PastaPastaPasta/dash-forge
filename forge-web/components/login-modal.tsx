@@ -68,7 +68,7 @@ import { withTimeout } from '@/lib/timeout'
 import { KEY_ADD_FLOOR_CREDITS, KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, typicalIssueCredits } from '@/lib/sdk'
 import { writesPausedReason } from '@/lib/devnet-notice'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
-import { cn, errorMessage, shortId } from '@/lib/utils'
+import { cn, errorMessage, isIdentityId, shortId } from '@/lib/utils'
 import type { UnlockMethod } from '@/lib/auth/vault'
 
 type View = 'choose' | 'unlock' | 'advanced' | 'welcome' | 'get-dashpay' | LoginView
@@ -515,8 +515,8 @@ function WelcomeView({ created, onDone }: { created: CreatedIdentity; onDone: ()
       </p>
       {created.username && created.username.error !== null ? (
         <p role="alert" data-testid="welcome-username-failed" className="text-[12px] text-caution-700 dark:text-caution-400">
-          <span className="font-mono">{created.username.name}</span> wasn&apos;t registered ({created.username.error}). Choose a username
-          again from your profile or Settings.
+          <span className="font-mono">{created.username.name}</span> wasn&apos;t registered ({created.username.error}). A passkey made
+          at sign-up keeps that name. Choose a username again from your profile or Settings.
         </p>
       ) : null}
       <ul className="space-y-2">
@@ -957,7 +957,7 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
   const allowDevice = !enablePrivate && !(renew && heldMethods.some((m) => m !== 'device'))
   // A renewal is of the signed-in identity, whatever is chosen (another file is refused below).
   const who = renew && identity !== null ? identity : mode === 'file' ? fileIdentity : identityId.trim()
-  const passkeyName = usePasskeyName(who)
+  const passkeyName = usePasskeyName(isIdentityId(who) ? who : null)
   const { fields, protection, problem } = useProtection({ onSubmit: () => submitRef.current(), allowDevice, passkeyName })
   // The identity the words found, which this browser already holds a key for: filled into the ID
   // field, and cleared with it when the words change (other words, another identity).
