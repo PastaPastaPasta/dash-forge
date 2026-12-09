@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import { NETWORKS } from '../constants'
+import { noteRegisteredDpnsName } from '../view/dpns'
 import { idbGet, resetMemoryStores } from '../idb'
 import type { WasmKey } from '../sdk/facade'
 import { UnconfirmedWriteError } from '../sdk/write'
@@ -242,6 +243,19 @@ describe('passkeys that hold a key on Platform', () => {
   afterEach(() => {
     for (const off of controllers.splice(0)) off()
     vi.unstubAllGlobals()
+  })
+
+  it('saves the passkey under the name given, else the DPNS name this tab read, else the short id', async () => {
+    const c = await signIn(keys[1]!)
+    await c.addPlatformPasskey({ userName: 'alice.dash' })
+    await c.addPlatformPasskey()
+    noteRegisteredDpnsName(NET, ID, 'bob')
+    await c.addPlatformPasskey()
+    expect(adapter.calls.create.map((o) => [o.userName, o.displayName ?? o.userName])).toEqual([
+      ['alice.dash', 'alice.dash'],
+      ['9r27eDs…q9dUD', '9r27eDs…q9dUD'],
+      ['bob.dash', 'bob.dash'],
+    ])
   })
 
   it('adds a passkey, then signs a new device in with it, kept under the same passkey', async () => {

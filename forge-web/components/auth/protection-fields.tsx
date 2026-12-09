@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Fingerprint } from 'lucide-react'
-import { enrollPasskey, MIN_PASSPHRASE, passkeysAvailable, type Protection } from '@/lib/auth'
+import { enrollPasskey, MIN_PASSPHRASE, passkeyUserName, passkeysAvailable, type Protection } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { cn, errorMessage } from '@/lib/utils'
@@ -32,9 +32,10 @@ export const PROTECT_KEY_LATER = `${PROTECT_KEY_WHY} Public repos work without i
  * that had a passkey or passphrase, or protecting a browser-only key): nothing chosen is a problem.
  * `onSubmit`: what Enter in a passphrase field does (QW3-027: the sheet's button sits outside
  * this form, and a form of two password fields with no submit button ignores Enter).
+ * `passkeyName`: what a passkey made here is saved under ({@link passkeyUserName}).
  */
 export function useProtection(
-  opts: { readonly preferPasskey?: boolean; readonly onSubmit?: () => void; readonly passwordOnly?: boolean; readonly allowDevice?: boolean } = {},
+  opts: { readonly preferPasskey?: boolean; readonly onSubmit?: () => void; readonly passwordOnly?: boolean; readonly allowDevice?: boolean; readonly passkeyName?: string } = {},
 ): {
   readonly fields: JSX.Element
   /** The protection, or null with `problem` set when not ready. */
@@ -64,7 +65,7 @@ export function useProtection(
     setEnrolling(true)
     setPasskeyError(null)
     try {
-      const p = await enrollPasskey(`Dash Forge (${new Date().toISOString().slice(0, 10)})`)
+      const p = await enrollPasskey(opts.passkeyName ?? passkeyUserName(null))
       if (p === null) setPasskeyError("This passkey can't protect keys here (no PRF support). Use a passphrase.")
       else {
         passkeyRef.current = p
