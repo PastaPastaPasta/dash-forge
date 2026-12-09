@@ -76,13 +76,13 @@ export function useRetryAttempt(onRetry: (() => void) | undefined): [attempt: nu
  * network is slow, with Try again when the caller passes `onRetry`, so a long read never looks
  * stuck.
  */
-export function LoadingBlock({ label = 'Reading from Platform', onRetry }: { label?: string; onRetry?: () => void }): JSX.Element {
+export function LoadingBlock({ label = 'Reading from Platform', onRetry, fill = false }: { label?: string; onRetry?: () => void; fill?: boolean }): JSX.Element {
   const [attempt, retry] = useRetryAttempt(onRetry)
   const slow = useSlow(String(attempt))
   return (
-    // Below lg the rail and the footer sit under the page body: a block a screen tall keeps them
-    // out of view until the content replaces it, instead of moving them when it does.
-    <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 px-4 text-center max-lg:min-h-[100svh] max-lg:justify-start max-lg:pt-24">
+    // `fill`: the block is a repo page's whole body. Below lg the rail and the footer sit under it,
+    // so a block a screen tall keeps them out of view until the content replaces it.
+    <div className={cn('flex min-h-[40vh] flex-col items-center justify-center gap-3 px-4 text-center', fill && 'max-lg:min-h-[100svh] max-lg:justify-start max-lg:pt-24')}>
       <Spinner label={label} />
       {slow ? <SlowNote onRetry={retry} /> : null}
     </div>

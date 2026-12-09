@@ -145,7 +145,7 @@ export function RepoHomeContent({
       {(reader, retry) => (
         // An annotated tag (a release) is peeled to its commit first (L-01): the listing, the
         // commit count and the commit column all key on the commit.
-        <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading root tree" loading={cached}>
+        <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading root tree" loading={cached ?? <LoadingBlock fill label="Reading root tree" />}>
           {(tip) => <RootBody reader={reader} retry={retry} tipOid={tip.oid} home={home} addr={addr} selected={selected} refParam={refParam} reloadHome={reload} preview={usable} cached={cached} />}
         </ResolvedTip>
       )}
@@ -248,7 +248,7 @@ function RootBody({
     return () => stop.abort()
   }, [settled, key, tipOid, reader, data])
 
-  if (loading && !data) return cached ?? <LoadingBlock label="Reading root tree" />
+  if (loading && !data) return cached ?? <LoadingBlock fill label="Reading root tree" />
   if (cause instanceof PackUnavailableError) {
     // An indexed repo whose storage stopped answering: the same card as the fallback clone's.
     return <StorageUnreachableCard repo={home.repo} addr={addr} packs={[unavailableOf(cause)]} retry={reload} />
