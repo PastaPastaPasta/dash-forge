@@ -200,6 +200,13 @@ describe('mirror fiat costs and budgets', () => {
     const none = { ...BITCOIN, issues: 0, prs: 0, open: 0, comments: 0, reviewComments: 0, reviews: 0, openPrs: 0 }
     await render(<RecordsPrice state={staticMirrorCost(1, none)} kind="bucket" />)
     expect(text()).toContain('Adds nothing')
+    // Below the threshold with your own storage, above it on Platform: the command line warns.
+    const mid = staticMirrorCost(1, BITCOIN)
+    const split = { ...mid, cost: { ...mid.cost, bucket: { ...mid.cost.bucket, recordsDash: 0.9 }, platform: { ...mid.cost.platform, recordsDash: 1.1 } } }
+    await render(<RecordsPrice state={split} />)
+    expect(host.querySelector('[data-testid="mirror-records-price"]')?.className).toContain('text-caution-700')
+    await render(<RecordsPrice state={split} kind="bucket" />)
+    expect(host.querySelector('[data-testid="mirror-records-price"]')?.className).not.toContain('text-caution-700')
   })
 
   it('updates the runner budget bound as typed and hides it for invalid input', async () => {

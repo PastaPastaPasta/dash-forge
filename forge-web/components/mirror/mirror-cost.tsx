@@ -236,7 +236,7 @@ export function RecordsPrice({ state, kind }: { state: MirrorCostState; kind?: C
   if (own === 0) return <span className={muted} data-testid="mirror-records-price">Adds nothing: there are no issues or PRs to copy.</span>
   const partial = activity?.commentsAtLeast === true
   return (
-    <span className={cn('block text-[12px]', own >= EXPENSIVE_DASH ? 'font-medium text-caution-700 dark:text-caution-400' : 'text-fg-muted')} data-testid="mirror-records-price">
+    <span className={cn('block text-[12px]', Math.max(own, kind ? own : cost.platform.recordsDash) >= EXPENSIVE_DASH ? 'font-medium text-caution-700 dark:text-caution-400' : 'text-fg-muted')} data-testid="mirror-records-price">
       Adds {partial ? '' : 'about '}<Dash dash={own} atLeast={partial} />
       {kind ? '' : <> with your own storage, {partial ? '' : 'about '}<Dash dash={cost.platform.recordsDash} atLeast={partial} /> on Platform</>} for this repository&apos;s issues, PRs, comments and reviews.
     </span>
