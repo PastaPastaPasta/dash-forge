@@ -58,6 +58,7 @@ import {
   latestCommit,
   LATEST_RELEASE,
   PRIVATE_MIRROR_RELEASE,
+  PINATA_RELEASE,
   LFS_NOTE,
   licenseNotice,
   mirrorRepoInput,
@@ -969,8 +970,10 @@ export function WorkflowStep({
               The first run builds the tools from this site&apos;s commit, which takes a few minutes. Later runs reuse the cache.{' '}
               {privateRepo && PRIVATE_MIRROR_RELEASE === null ? (
                 <>Keep this commit: private mirrors need a release newer than {LATEST_RELEASE}, and there is none yet.</>
+              ) : storage.kind === 'ipfs' && PINATA_RELEASE === null ? (
+                <>Keep this commit: Pinata storage needs a release newer than {LATEST_RELEASE}, and there is none yet.</>
               ) : (
-                <>Or use prebuilt binaries: pin a release tag (<span className="font-mono">action@{privateRepo ? PRIVATE_MIRROR_RELEASE : LATEST_RELEASE}</span> or later) and remove the <span className="font-mono">install</span> line.</>
+                <>Or use prebuilt binaries: pin a release tag (<span className="font-mono">action@{privateRepo ? PRIVATE_MIRROR_RELEASE : storage.kind === 'ipfs' ? PINATA_RELEASE : LATEST_RELEASE}</span> or later) and remove the <span className="font-mono">install</span> line.</>
               )}
             </Hint>
           </>
