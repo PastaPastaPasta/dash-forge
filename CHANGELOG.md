@@ -10,6 +10,9 @@ What a version number promises before 1.0 is described in [docs/VERSIONING.md](d
 
 ### Added
 
+- **Pinata: IPFS storage with no node to run.** A Pinata profile uploads packs straight to Pinata with a Pinata JWT, from the web app (Settings → Storage → Pinata, and **Connect Pinata (IPFS)** in the mirror wizard), `dg` (`dg storage add --kind pinata`) and the mirror Action (`storage-kind: ipfs-pinata` with the `PINATA_JWT` secret), so neither your computer nor the GitHub job runs kubo. The CID Pinata reports must equal the one Forge derives, or the upload is refused; files over 64 MiB go up resumably ([guide](docs/guides/bring-your-own-storage.md#ipfs-with-no-node-pinata)). The profile is stored as a pinning-service profile, so synced settings stay readable by older builds; those cannot upload with it, and their pushes to it fail without recording anything.
+- **How to install `dg` before `dg ipfs up`.** The IPFS guides and Settings → Storage now give the install script, the `PATH` line and `dg --version` first.
+
 - **forge-org, the contract for organizations on Platform (testnet).** A new contract in Forge's contract group holds organizations' members, sealed shares, rosters and request logs ([design](docs/design/organizations.md#10-on-platform-the-forge-org-contract), [#785](https://github.com/PastaPastaPasta/dash-forge/pull/785)). It is registered on testnet (`61dAELEsWbi1Nz9kyVo4WY2GGAUBzMw8AzNn74vhJHjx`, 2026-11-28, in contract group `EXgzBMpwC7RMjSU4WQghLAnfboswsssMGiXRtiV1hmBC`) and not on mainnet. Since it is registered, a `dg` built before its testnet record is compiled in refuses, with `--strict-group` (or `DASH_FORGE_STRICT_GROUP=1`), to bind a new key to the testnet group, because it does not know the new member; update to the release that includes the record, or bind without strict mode. Keys already bound keep working, and nothing changes on mainnet.
 
 ### Fixed

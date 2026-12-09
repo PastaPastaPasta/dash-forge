@@ -105,8 +105,8 @@ Keychain entries you created by hand (`security add-generic-password -s dash-for
 
 The web app has the same setup at **Settings → Storage** (`/settings/storage`), on forge.dashhq.org (mainnet) and testnet-forge.dashhq.org (testnet). It is what the browser uses when it uploads to your storage itself: a merge's pack, a commit to a pull request's branch (applying suggestions, "Update branch"), and a release's assets. `git push` keeps using `dg`'s profiles.
 
-- **Providers:** Cloudflare R2, Backblaze B2, AWS S3, Garage / RustFS / other S3, IPFS (your kubo node), an IPFS pinning service, and Dash Platform last (permanent, about 0.39 DASH/MiB quoted; see [Costs](costs.md)). Each field has a "where to find this" hint. As in `dg`, the R2, B2 and AWS presets have not been tested end to end; RustFS and Garage have.
-- **A live test from the page**, so it checks exactly what the browser will do, CORS included. S3: signed PUT, signed GET, anonymous GET through the public URL, a ranged read, a CORS preflight for PUT, then the probe is deleted. IPFS: the kubo API, add with a CID check and pin, the gateway re-read, the public gateway, the pinning service, then unpin. A failing CORS row shows a copy-paste fix for your provider, filled in with your bucket and this app's origin; the browser needs PUT allowed from the app's origin, where the CLI needs no CORS at all.
+- **Providers:** Cloudflare R2, Backblaze B2, AWS S3, Garage / RustFS / other S3, Pinata ([IPFS with no node](#ipfs-with-no-node-pinata)), IPFS (your kubo node), an IPFS pinning service, and Dash Platform last (permanent, about 0.39 DASH/MiB quoted; see [Costs](costs.md)). Each field has a "where to find this" hint. As in `dg`, the R2, B2 and AWS presets have not been tested end to end; RustFS and Garage have.
+- **A live test from the page**, so it checks exactly what the browser will do, CORS included. S3: signed PUT, signed GET, anonymous GET through the public URL, a ranged read, a CORS preflight for PUT, then the probe is deleted. IPFS: the kubo API, add with a CID check and pin, the gateway re-read, the public gateway, the pinning service, then unpin. Pinata: the key, the upload with its CID check, then the probe is deleted. A failing CORS row shows a copy-paste fix for your provider, filled in with your bucket and this app's origin; the browser needs PUT allowed from the app's origin, where the CLI needs no CORS at all.
 - **Credentials are sealed in this browser**, in the same encrypted vault as your [limited key](identity-and-keys.md#the-browser-vault-and-its-limits). Lock the vault and they are unreadable. After a sign-in with a Dash wallet, an encrypted copy also follows your identity ([below](#storage-settings-that-follow-your-identity)).
 - **Replication:** one place, every chosen place, or Platform as a costed fallback that asks first. A repository's **Settings → Your browser pushes** overrides the default for that repository.
 - **Only public https addresses are recorded on chain.** The wizard can reach a store or kubo on `localhost` for testing, but it refuses to record a loopback, private or plain-http URL, and readers skip such URLs even if a manifest names one.
@@ -185,6 +185,20 @@ dg storage test nas
 - **Garage:** anonymous reads come only from its web endpoint (port 3902). Allow website access (`garage bucket website --allow forge`) and give the bucket an alias equal to the public hostname (`garage bucket alias forge files.example.org`). The public URL is that hostname with no `/forge` path, and the region is `garage`. Only an owner key can set CORS, and Garage compares header names case-sensitively, so keep them lowercase.
 
 The repo's `infra/docker-compose.yml` runs a local RustFS whose `forge-byo` bucket has this shape, for `make storage-it` and `make storage-e2e`.
+
+## IPFS with no node: Pinata
+
+[Pinata](https://pinata.cloud) stores IPFS content for you, so nothing runs on your computer or in a GitHub job. Its free plan (December 2026) holds 500 files and 1 GB, with no card.
+
+1. Sign up at [app.pinata.cloud](https://app.pinata.cloud), then **API Keys → New Key**. Leave Admin off and set **Files: Write**; nothing else is needed. Copy the **JWT** it shows once.
+2. Add it:
+   - **Web:** Settings → Storage → **Pinata**, or **Connect Pinata (IPFS)** in the [mirror wizard](mirror-a-github-repo.md#the-setup-wizard). Paste the JWT, run the test, save.
+   - **dg:** `dg storage add pinata --kind pinata --pinning-token env:PINATA_JWT` (or `dg storage add` and choose *IPFS: Pinata*), then `dg storage test pinata`.
+   - **GitHub Action:** `storage-kind: ipfs-pinata` with the JWT in the `PINATA_JWT` secret ([mirror guide](mirror-a-github-repo.md#the-workflow)).
+
+Each pack goes to Pinata as a public file with CID version 1, which Pinata builds with the import parameters below ([kubo](#ipfs-your-own-kubo-node)). Forge derives the CID itself and refuses the upload when Pinata reports another one. Files over 64 MiB go up resumably in 48 MiB parts (Pinata takes one request of at most 100 MB). Readers fetch the `ipfs://` CID through the shared gateways, as for any IPFS copy; `dg storage test` checks that one of them serves the probe.
+
+A Pinata profile is saved as a pinning-service profile whose API is `https://uploads.pinata.cloud`, so settings sync and older builds read it. An older `dg` or web app cannot upload with it: its push to that profile fails and records nothing. `dg ipfs pin` does not use a Pinata profile, because a Files-only key cannot pin someone else's CID on Pinata.
 
 ## IPFS: your own kubo node
 
