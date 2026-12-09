@@ -13,6 +13,7 @@ import {
   type GithubActivity,
 } from './cost'
 import { ACTION_COST_CAP } from './wizard'
+import { CREDITS_PER_DASH, estimateChunkCredits } from '../sdk/cost'
 
 /** bitcoin/bitcoin as GitHub reported it on 2026-12-09 (comments counted in windows). */
 const BITCOIN: GithubActivity = {
@@ -30,7 +31,7 @@ const BITCOIN: GithubActivity = {
   openPrs: 492,
   releaseText: { bytes: 439, longShare: 0 },
   bodies: { item: 1981, comment: 840, reviewComment: 392 },
-  longBodies: { item: { share: 0.06, excess: 7228 }, comment: { share: 0.01, excess: 1109 } },
+  longBodies: { item: { share: 0.06, bytes: 12_348 }, comment: { share: 0.01, bytes: 6229 }, reviewComment: { share: 0, bytes: 0 } },
 }
 const BITCOIN_KIB = 334_970
 
@@ -48,6 +49,18 @@ describe('estimateMirrorCost', () => {
     expect(c.bucket.records.map((l) => l.key)).toEqual(['issues', 'prs', 'comments', 'reviewComments', 'reviews', 'transitions', 'labels', 'prHeads', 'longTexts'])
     expect(c.bucket.records.find((l) => l.key === 'transitions')?.count).toBe(9119 + 26021 - 882)
     expect(c.bucket.firstUpload.find((l) => l.key === 'refs')?.count).toBe(383)
+  })
+
+  it('prices long texts as artifacts of the whole text, review comments included', () => {
+    const quiet = { ...BITCOIN, issues: 0, prs: 0, open: 0, comments: 0, reviews: 0, labelsPerItem: 0, openPrs: 0, reviewComments: 100 }
+    const long = (bytes: number) => estimateMirrorCost(1, { ...quiet, longBodies: { item: { share: 0, bytes: 0 }, comment: { share: 0, bytes: 0 }, reviewComment: { share: 0.5, bytes } } })
+    const c = long(20_000)
+    const lt = (kind: 'bucket' | 'platform') => c[kind].records.find((l) => l.key === 'longTexts')
+    expect(lt('bucket')?.count).toBe(50)
+    expect(lt('bucket')?.dash).toBeCloseTo(50 * 0.0018)
+    // On Platform the artifact is the whole 20,000-byte text in chunks, not its 14,880 bytes past the field.
+    expect(lt('platform')!.dash / 50 - 0.0018).toBeCloseTo(estimateChunkCredits(20_000) / CREDITS_PER_DASH)
+    expect(long(40_000).platform.recordsDash).toBeGreaterThan(c.platform.recordsDash)
   })
 
   it('is never below one push, and prices nothing it could not count', () => {
@@ -74,7 +87,7 @@ describe('firstRunCap and suggestedKeyBudget', () => {
   })
 
   it('covers what the importer reserves for many short issues, not twice their expected charge', () => {
-    const empty = { ...BITCOIN, issues: 1000, prs: 0, open: 1000, comments: 0, reviewComments: 0, reviews: 0, labelsPerItem: 0, openPrs: 0, bodies: { item: 0, comment: 0, reviewComment: 0 }, longBodies: { item: { share: 0, excess: 0 }, comment: { share: 0, excess: 0 } } }
+    const empty = { ...BITCOIN, issues: 1000, prs: 0, open: 1000, comments: 0, reviewComments: 0, reviews: 0, labelsPerItem: 0, openPrs: 0, bodies: { item: 0, comment: 0, reviewComment: 0 }, longBodies: { item: { share: 0, bytes: 0 }, comment: { share: 0, bytes: 0 }, reviewComment: { share: 0, bytes: 0 } } }
     const c = estimateMirrorCost(1, empty)
     // forge-import reserves 150M credits plus the bytes for each issue: 1.5+ DASH for 1,000.
     expect(c.bucket.recordsBoundDash).toBeGreaterThan(1.5)
@@ -174,7 +187,7 @@ describe('githubActivity', () => {
   }
 
   it('answers from a day-old count kept in this browser without asking GitHub', async () => {
-    storage({ 'forge.mirror.activity.v3:keep/me': JSON.stringify({ at: Date.now() - 60_000, activity: BITCOIN }) })
+    storage({ 'forge.mirror.activity.v4:keep/me': JSON.stringify({ at: Date.now() - 60_000, activity: BITCOIN }) })
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     expect(await githubActivity({ owner: 'Keep', name: 'Me' })).toEqual(BITCOIN)
@@ -182,14 +195,14 @@ describe('githubActivity', () => {
   })
 
   it('ignores a kept count of another shape, and reads again after a failure', async () => {
-    const kept = storage({ 'forge.mirror.activity.v3:old/shape': JSON.stringify({ at: Date.now(), activity: { issues: 1 } }) })
+    const kept = storage({ 'forge.mirror.activity.v4:old/shape': JSON.stringify({ at: Date.now(), activity: { issues: 1 } }) })
     const fetch = vi.fn(async () => new Response('{}', { status: 500 }))
     vi.stubGlobal('fetch', fetch)
     await expect(githubActivity({ owner: 'old', name: 'shape' })).rejects.toThrow('GitHub answered 500')
     const calls = fetch.mock.calls.length
     await expect(githubActivity({ owner: 'old', name: 'shape' })).rejects.toThrow()
     expect(fetch.mock.calls.length).toBeGreaterThan(calls)
-    expect(JSON.parse(kept.get('forge.mirror.activity.v3:old/shape')!).activity).toEqual({ issues: 1 })
+    expect(JSON.parse(kept.get('forge.mirror.activity.v4:old/shape')!).activity).toEqual({ issues: 1 })
   })
 
   it('does not keep a partial comment count, so the next visit counts again', async () => {

@@ -105,13 +105,14 @@ export interface GithubActivity {
   readonly releaseText: { readonly bytes: number; readonly longShare: number }
   /** Mean body bytes in GitHub's samples. */
   readonly bodies: { readonly item: number; readonly comment: number; readonly reviewComment: number }
-  /** Issue/PR and comment bodies longer than the field in the samples: their share, and their mean bytes past it. */
-  readonly longBodies: { readonly item: LongShare; readonly comment: LongShare }
+  /** Bodies longer than the field in the samples: their share, and their mean full size. */
+  readonly longBodies: { readonly item: LongShare; readonly comment: LongShare; readonly reviewComment: LongShare }
 }
 
 export interface LongShare {
   readonly share: number
-  readonly excess: number
+  /** Mean bytes of the whole text (the artifact holds all of it, `sink.rs` `body_cost`). */
+  readonly bytes: number
 }
 
 /** One priced part of a mirror. */
@@ -164,16 +165,20 @@ function sum(lines: readonly CostLine[]): number {
   return lines.reduce((s, l) => s + l.dash, 0)
 }
 
-/** A long text's artifact: its manifests, and on Platform the chunks of the bytes past the field. */
-function longTextDash(kind: 'bucket' | 'platform', excess: number): number {
-  return MIRROR_RATES.longText + (kind === 'platform' && excess > 0 ? estimateChunkCredits(excess) / CREDITS_PER_DASH : 0)
+/** A long text's artifact: its manifests, and on Platform the chunks of the whole text. */
+function longTextDash(kind: 'bucket' | 'platform', bytes: number): number {
+  return MIRROR_RATES.longText + (kind === 'platform' && bytes > 0 ? estimateChunkCredits(bytes) / CREDITS_PER_DASH : 0)
 }
 
-function longCount(a: GithubActivity): { count: number; excess: number } {
-  const items = (a.issues + a.prs) * a.longBodies.item.share
-  const comments = a.comments * a.longBodies.comment.share
-  const count = items + comments
-  return { count: Math.round(count), excess: count > 0 ? (items * a.longBodies.item.excess + comments * a.longBodies.comment.excess) / count : 0 }
+function longCount(a: GithubActivity): { count: number; bytes: number } {
+  const parts = [
+    [a.issues + a.prs, a.longBodies.item],
+    [a.comments, a.longBodies.comment],
+    [a.reviewComments, a.longBodies.reviewComment],
+  ] as const
+  const count = parts.reduce((t, [n, l]) => t + n * l.share, 0)
+  const bytes = count > 0 ? parts.reduce((t, [n, l]) => t + n * l.share * l.bytes, 0) / count : 0
+  return { count: Math.round(count), bytes }
 }
 
 /** The issue, PR, comment and review records a mirror with `issues,prs` writes. */
@@ -191,7 +196,7 @@ export function recordLines(a: GithubActivity, kind: 'bucket' | 'platform' = 'bu
     line('transitions', 'Closes and merges', closed, r.transition),
     line('labels', 'Labels on them', Math.round(a.labelsPerItem * (a.issues + a.prs)), r.labelEvent),
     line('prHeads', 'Open PR branches', a.openPrs, r.ref),
-    line('longTexts', 'Long texts kept whole', long.count, longTextDash(kind, long.excess)),
+    line('longTexts', 'Long texts kept whole', long.count, longTextDash(kind, long.bytes)),
   ]
   return lines.filter((l) => (l.count ?? 0) > 0)
 }
@@ -212,7 +217,7 @@ export function recordsBound(a: GithubActivity, kind: 'bucket' | 'platform'): nu
     closed * doc(o.transition, 40) +
     a.labelsPerItem * items * doc(o.event, 135) +
     a.openPrs * (o.refFirst / CREDITS_PER_DASH) +
-    long.count * longTextDash(kind, long.excess) * 1.2
+    long.count * longTextDash(kind, long.bytes) * 1.2
   )
 }
 
@@ -340,7 +345,7 @@ async function searchCount(q: string, fetchImpl: Fetch, perPage = 1): Promise<{ 
 
 function longShare(items: readonly Record<string, unknown>[], field: string): LongShare {
   const long = items.map((i) => bytes(i[field])).filter((n) => n > FIELD_CAP_BYTES)
-  return { share: items.length === 0 ? 0 : long.length / items.length, excess: long.length === 0 ? 0 : long.reduce((t, n) => t + n - FIELD_CAP_BYTES, 0) / long.length }
+  return { share: items.length === 0 ? 0 : long.length / items.length, bytes: long.length === 0 ? 0 : long.reduce((t, n) => t + n, 0) / long.length }
 }
 
 function meanBytes(items: readonly Record<string, unknown>[], field: string, fallback: number): number {
@@ -424,7 +429,7 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
       bytes: notes.length === 0 ? 0 : notes.reduce((t, n, i) => t + Math.min(n, FIELD_CAP_BYTES) + (assetBytes[i] ?? 0) + 60, 0) / notes.length,
       longShare: notes.length === 0 ? 0 : notes.filter((n) => n > FIELD_CAP_BYTES).length / notes.length,
     },
-    longBodies: { item: longShare(all.items, 'body'), comment: longShare(comments.items, 'body') },
+    longBodies: { item: longShare(all.items, 'body'), comment: longShare(comments.items, 'body'), reviewComment: longShare(reviewComments.items, 'body') },
     bodies: {
       item: meanBytes(all.items, 'body', DEFAULT_BODY.item),
       comment: meanBytes(comments.items, 'body', DEFAULT_BODY.comment),
@@ -434,7 +439,7 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
 }
 
 const cache = new Map<string, Promise<GithubActivity>>()
-const STORE_PREFIX = 'forge.mirror.activity.v3:'
+const STORE_PREFIX = 'forge.mirror.activity.v4:'
 /** Counts are kept in this browser for a day: GitHub allows 60 anonymous requests an hour. */
 export const ACTIVITY_TTL_MS = 24 * 60 * 60 * 1000
 
@@ -443,7 +448,7 @@ function stored(key: string): GithubActivity | null {
     const raw = localStorage.getItem(STORE_PREFIX + key)
     const saved = raw ? (JSON.parse(raw) as { at?: unknown; activity?: unknown }) : null
     const a = saved?.activity as Partial<GithubActivity> | undefined
-    if (saved && typeof saved.at === 'number' && Date.now() - saved.at < ACTIVITY_TTL_MS && typeof a?.bodies === 'object' && typeof a.releaseText === 'object' && typeof a.openPrs === 'number' && typeof a.longBodies === 'object') {
+    if (saved && typeof saved.at === 'number' && Date.now() - saved.at < ACTIVITY_TTL_MS && typeof a?.bodies === 'object' && typeof a.releaseText === 'object' && typeof a.openPrs === 'number' && typeof a.longBodies?.reviewComment === 'object') {
       return a as GithubActivity
     }
   } catch {
