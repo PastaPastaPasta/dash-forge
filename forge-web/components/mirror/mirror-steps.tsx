@@ -14,7 +14,7 @@ import { Field, Input } from '@/components/ui/input'
 import { CopyRow } from '@/components/ui/copy-row'
 import { SecretValue } from '@/components/ui/secret-value'
 import { CostPreview } from '@/components/ui/cost-preview'
-import { MirrorCostSummary, useMirrorCost, type MirrorCostState } from '@/components/mirror/mirror-cost'
+import { MirrorCostSummary, RecordsPrice, useMirrorCost, type MirrorCostState } from '@/components/mirror/mirror-cost'
 import { RUNNER_KEY_MAX_DASH, firstRunCap, formatDashAmount, importerEstimate } from '@/lib/mirror/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { CopyBlock } from '@/components/storage/copy-block'
@@ -948,6 +948,7 @@ export function WorkflowStep({
                 ? `The daily run copies them, encrypted to members. ${noReleases ? 'Code' : 'Code and releases'} still sync${noReleases ? 's' : ''}.`
                 : 'The daily run copies them. Anyone who opens one makes that run spend, up to the cap. Leave this off for a busy repo. Code and releases still sync.'}
             </span>
+            <RecordsPrice state={mirrorCost} kind={kind} />
           </span>
         </label>
         <MirrorCostSummary github={github} state={mirrorCost} only={kind} records={collab} heading="What this mirror costs" />
@@ -1317,6 +1318,7 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
                 ? 'Takes longer and costs more on a busy repo. Encrypted to this private repository’s members.'
                 : 'Takes longer and costs more on a busy repo. Every issue, comment and review becomes a permanent public copy.'}
             </span>
+            <RecordsPrice state={mirrorCost} />
           </span>
         </label>
         <Field label="Spending cap (DASH)" htmlFor="mirror-cli-cap" hint={<>dg shows the estimate and asks before it writes. It stops before spending more than this{capError === null ? <FiatNote dash={Number(settings.cap)} kind="bound" /> : null}.</>}>
