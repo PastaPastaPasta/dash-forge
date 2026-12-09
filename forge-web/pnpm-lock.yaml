@@ -21,14 +21,14 @@ importers:
         specifier: ^3.4.0
         version: 3.4.0
       '@libp2p/noise':
-        specifier: ~17.0.9
-        version: 17.0.9
+        specifier: ~17.0.10
+        version: 17.0.10
       '@libp2p/websockets':
-        specifier: ^10.1.27
-        version: 10.1.27
+        specifier: ^10.1.28
+        version: 10.1.28
       '@libp2p/webtransport':
-        specifier: ^6.0.46
-        version: 6.0.46
+        specifier: ^6.0.47
+        version: 6.0.47
       '@multiformats/multiaddr':
         specifier: ^13.0.3
         version: 13.0.3
@@ -60,8 +60,8 @@ importers:
         specifier: 4.3.2
         version: 4.3.2
       libp2p:
-        specifier: ^3.5.3
-        version: 3.5.3
+        specifier: ^3.5.4
+        version: 3.5.4
       lucide-react:
         specifier: ^0.577.0
         version: 0.577.0(react@18.3.1)
@@ -70,7 +70,7 @@ importers:
         version: 14.0.8
       next:
         specifier: 14.2.35
-        version: 14.2.35(@playwright/test@1.65.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        version: 14.2.35(@playwright/test@1.65.2)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       next-themes:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -101,10 +101,10 @@ importers:
     devDependencies:
       '@axe-core/playwright':
         specifier: ^4.14.1
-        version: 4.14.1(playwright-core@1.65.1)
+        version: 4.14.1(playwright-core@1.65.2)
       '@playwright/test':
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.65.2
+        version: 1.65.2
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
@@ -139,8 +139,8 @@ importers:
         specifier: 14.2.35
         version: 14.2.35(eslint@8.57.1(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
       fake-indexeddb:
-        specifier: ^6.2.8
-        version: 6.2.8
+        specifier: ^6.2.9
+        version: 6.2.9
       jsdom:
         specifier: ^25.0.1
         version: 25.0.1(supports-color@7.2.0)
@@ -444,8 +444,8 @@ packages:
   '@libp2p/multistream-select@7.0.34':
     resolution: {integrity: sha512-LWCBVONWKW0KGBkI24wYM1edlMa1YU4jZ49mc9xiNSY+YoZvLpKsGOSgue6I9t7eZV5mXFlj2CmjVRe9fsF3lg==}
 
-  '@libp2p/noise@17.0.9':
-    resolution: {integrity: sha512-ROWMl+qyjDvfe1J34hl98HfbI5TakD8crwPTbrthX3VsVLJoyYtN6E7OOnftG3sgIMies1IEfgMShO4r5veDZg==}
+  '@libp2p/noise@17.0.10':
+    resolution: {integrity: sha512-5R/ybxI/sbgrlSBym0nfjGRrEon4WQjM58XjlTKs3SOs/fCqD2NX8FanaptxsMnFSDr6dbpRrWFBXyS9uuVkVw==}
 
   '@libp2p/peer-collections@7.0.34':
     resolution: {integrity: sha512-RiJ5npHn4mk04StGBnTpBiIc9ZTP7f5CObJY1r/Y+c9m4tCA/LUQqgPEELZfckAFbNcjqoSt455I61BkGvHsBw==}
@@ -456,8 +456,8 @@ packages:
   '@libp2p/peer-record@9.0.20':
     resolution: {integrity: sha512-mhpr+LNx/9iGiko0IW1pSVEqJwl4WUHOIxv7ekRj4wBnnU99ALMhweNncWnjq7+hXAHZ47lr1ayhDSldpfuflA==}
 
-  '@libp2p/peer-store@12.0.34':
-    resolution: {integrity: sha512-a/VBfQGZW/9qwYcsSkR7xNa/qg7weRgqb07IJJtSPIYc8AIPmQc7D+gna4knq92c/nh6zV48yNO2IFVm85ZUYA==}
+  '@libp2p/peer-store@12.0.35':
+    resolution: {integrity: sha512-CbNVJ5lgFL438+xuXVrJOn3DHpuGuO/NEBIvGVC2QGDDZ63WJIXDwT/euo3POB4KM+rcNo/CBSCDNRMhLNqogA==}
 
   '@libp2p/utils@7.4.5':
     resolution: {integrity: sha512-R8657U2WD9tBtVrISa4gnMu0rkIZUQA8quT+RqIsxNQy4OzBYhXmnKr1zSC/xqnez0XrORpI3EaUwjVPgtcWBQ==}
@@ -465,11 +465,11 @@ packages:
   '@libp2p/utils@7.4.7':
     resolution: {integrity: sha512-zCK7xu005eHzQic9eRtuJ55aXOcvPtcqNfi5CXeTjXC+eZ7SdMkS7473owSA+7TslXVEdl/ieBv5yOGByDNnqQ==}
 
-  '@libp2p/websockets@10.1.27':
-    resolution: {integrity: sha512-wyBBCrQJZcY0r1soaYH0Mzx96rPG4y/+c78U5kwBtHRaCuwmOpF3ZIDC8AffQCsUuMSotOIpCqPYclwG7GXGAA==}
+  '@libp2p/websockets@10.1.28':
+    resolution: {integrity: sha512-qnpekwbjf/+oXa2KS0G2PSN8n4iRq8d/1oEQpdD682pHJVAgm4TgEE2wz3na3/j0bp4v4H6MZRXGtL8mZb4Vgw==}
 
-  '@libp2p/webtransport@6.0.46':
-    resolution: {integrity: sha512-p7oR+n7v4XtVhdVhXzs2L/TlmkjkEIv/nxK8UNKdo4LyBECb291LMH4VLr88HsS3e2+nazb/hJnwfC7CGkfalA==}
+  '@libp2p/webtransport@6.0.47':
+    resolution: {integrity: sha512-yVktAuznm4nhUBoeG0R59zzKTJTWP2geGch4JxCDisEBZQ+lf+iZ9QZoE4KX11MR8ywqJ6rK+wcDiSATzRiOqA==}
 
   '@multiformats/dns@1.0.15':
     resolution: {integrity: sha512-W0zAMABtAn+3chgFcPGvllKND7M6GblMAAFcJQTy+iMmGiyFErZYPzAh2b50Y3SFf340iFV7+ckVgZkGfUyxzA==}
@@ -588,8 +588,8 @@ packages:
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
     engines: {node: '>=14'}
 
-  '@playwright/test@1.65.1':
-    resolution: {integrity: sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==}
+  '@playwright/test@1.65.2':
+    resolution: {integrity: sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1536,8 +1536,8 @@ packages:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
 
-  fake-indexeddb@6.2.8:
-    resolution: {integrity: sha512-mpVW/HLUqwKXJ6F/s0hMgdK1eQfM4ncTHDioNGHWL0WKV3VcZCoZq1NKgboBbAge07aRCO7L48yziKssL59XEQ==}
+  fake-indexeddb@6.2.9:
+    resolution: {integrity: sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg==}
     engines: {node: '>=18'}
 
   fast-deep-equal@3.1.3:
@@ -2004,8 +2004,8 @@ packages:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
     engines: {node: '>= 0.8.0'}
 
-  libp2p@3.5.3:
-    resolution: {integrity: sha512-vwxgkXN2PxgeMtj+q5oPb9LzD/7rH2HEJoKiGSfJ5cUlEoEc24Ssxz/BURd+Y1GnComLCfdDotUvuigRXYFv/Q==}
+  libp2p@3.5.4:
+    resolution: {integrity: sha512-Yebs2n6y1fAONpVJJkyGXAO5xHTaamvSV/SkmBQWmxYC/lX05EqPKFPZExl5TFnMa36DsFbejJbNv96ikL1gkw==}
 
   lilconfig@3.1.3:
     resolution: {integrity: sha512-/vlFKAoH5Cgt3Ie+JLhRbwOsCQePABiU3tJ1egGvyQ+33R/vcwM2Zl2QR/LzjsBeItPt3oSVXapn+m4nQDvpzw==}
@@ -2301,13 +2301,13 @@ packages:
     resolution: {integrity: sha512-TfySrs/5nm8fQJDcBDuUng3VOUKsd7S+zqvbOTiGXHfxX4wK31ard+hoNuvkicM/2YFzlpDgABOevKSsB4G/FA==}
     engines: {node: '>= 6'}
 
-  playwright-core@1.65.1:
-    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
+  playwright-core@1.65.2:
+    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.1:
-    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
+  playwright@1.65.2:
+    resolution: {integrity: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -2988,10 +2988,10 @@ snapshots:
       '@csstools/css-tokenizer': 3.0.4
       lru-cache: 10.4.3
 
-  '@axe-core/playwright@4.14.1(playwright-core@1.65.1)':
+  '@axe-core/playwright@4.14.1(playwright-core@1.65.2)':
     dependencies:
       axe-core: 4.14.1
-      playwright-core: 1.65.1
+      playwright-core: 1.65.2
 
   '@chainsafe/as-chacha20poly1305@0.1.0': {}
 
@@ -3236,7 +3236,7 @@ snapshots:
       uint8arraylist: 3.0.2
       uint8arrays: 6.1.1
 
-  '@libp2p/noise@17.0.9':
+  '@libp2p/noise@17.0.10':
     dependencies:
       '@chainsafe/as-chacha20poly1305': 0.1.0
       '@chainsafe/as-sha256': 1.2.5
@@ -3278,7 +3278,7 @@ snapshots:
       uint8arraylist: 3.0.2
       uint8arrays: 6.1.1
 
-  '@libp2p/peer-store@12.0.34':
+  '@libp2p/peer-store@12.0.35':
     dependencies:
       '@libp2p/crypto': 5.2.1
       '@libp2p/interface': 3.4.0
@@ -3350,7 +3350,7 @@ snapshots:
       uint8arraylist: 3.0.2
       uint8arrays: 6.1.1
 
-  '@libp2p/websockets@10.1.27':
+  '@libp2p/websockets@10.1.28':
     dependencies:
       '@libp2p/interface': 3.4.0
       '@libp2p/utils': 7.4.7
@@ -3367,10 +3367,10 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@libp2p/webtransport@6.0.46':
+  '@libp2p/webtransport@6.0.47':
     dependencies:
       '@libp2p/interface': 3.4.0
-      '@libp2p/noise': 17.0.9
+      '@libp2p/noise': 17.0.10
       '@libp2p/peer-id': 6.0.19
       '@libp2p/utils': 7.4.7
       '@multiformats/multiaddr': 13.0.3
@@ -3472,9 +3472,9 @@ snapshots:
   '@pkgjs/parseargs@0.11.0':
     optional: true
 
-  '@playwright/test@1.65.1':
+  '@playwright/test@1.65.2':
     dependencies:
-      playwright: 1.65.1
+      playwright: 1.65.2
 
   '@rollup/rollup-android-arm-eabi@4.62.2':
     optional: true
@@ -4521,7 +4521,7 @@ snapshots:
 
   expect-type@1.4.0: {}
 
-  fake-indexeddb@6.2.8: {}
+  fake-indexeddb@6.2.9: {}
 
   fast-deep-equal@3.1.3: {}
 
@@ -5053,7 +5053,7 @@ snapshots:
       prelude-ls: 1.2.1
       type-check: 0.4.0
 
-  libp2p@3.5.3:
+  libp2p@3.5.4:
     dependencies:
       '@chainsafe/is-ip': 2.1.0
       '@chainsafe/netmask': 2.0.0
@@ -5064,7 +5064,7 @@ snapshots:
       '@libp2p/multistream-select': 7.0.34
       '@libp2p/peer-collections': 7.0.34
       '@libp2p/peer-id': 6.0.19
-      '@libp2p/peer-store': 12.0.34
+      '@libp2p/peer-store': 12.0.35
       '@libp2p/utils': 7.4.7
       '@multiformats/dns': 1.0.15
       '@multiformats/multiaddr': 13.0.3
@@ -5171,7 +5171,7 @@ snapshots:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
-  next@14.2.35(@playwright/test@1.65.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
+  next@14.2.35(@playwright/test@1.65.2)(react-dom@18.3.1(react@18.3.1))(react@18.3.1):
     dependencies:
       '@next/env': 14.2.35
       '@swc/helpers': 0.5.5
@@ -5192,7 +5192,7 @@ snapshots:
       '@next/swc-win32-arm64-msvc': 14.2.33
       '@next/swc-win32-ia32-msvc': 14.2.33
       '@next/swc-win32-x64-msvc': 14.2.33
-      '@playwright/test': 1.65.1
+      '@playwright/test': 1.65.2
     transitivePeerDependencies:
       - '@babel/core'
       - babel-plugin-macros
@@ -5348,11 +5348,11 @@ snapshots:
 
   pirates@4.0.7: {}
 
-  playwright-core@1.65.1: {}
+  playwright-core@1.65.2: {}
 
-  playwright@1.65.1:
+  playwright@1.65.2:
     dependencies:
-      playwright-core: 1.65.1
+      playwright-core: 1.65.2
 
   possible-typed-array-names@1.1.0: {}
 

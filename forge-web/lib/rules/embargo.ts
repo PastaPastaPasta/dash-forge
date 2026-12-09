@@ -194,12 +194,13 @@ export function embargoRecord(repoId: string, e: EmbargoEvent): EmbargoRecord | 
 }
 
 /**
- * Whether `r` counts: a schedule from the owner, or a maintainer or role-1 writer at its
- * `createdAt`; a withdrawal or completion always (consensus admitted its writer as a member then,
- * and it only stops a publication, so a later removal never brings a withdrawn date back).
+ * Whether `r` counts: a schedule or completion from the owner, or a maintainer or role-1 writer
+ * at its `createdAt` (so triage cannot forge `done`); a withdrawal always (consensus admitted its
+ * writer as a member then, and it only stops a publication, so a later removal never brings a
+ * withdrawn date back).
  */
 export function embargoCounts(r: EmbargoRecord, owner: string, oracle: RoleOracle): boolean {
-  return r.value.type !== 'schedule' || r.actor === owner || oracle.approverAt(r.actor, r.createdAt)
+  return r.value.type === 'cancel' || r.actor === owner || oracle.approverAt(r.actor, r.createdAt)
 }
 
 /** Where an embargo stands. */

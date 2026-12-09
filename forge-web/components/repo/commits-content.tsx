@@ -27,6 +27,7 @@ import type { BrowseReader } from '@/lib/browse'
 import type { RepoRef } from '@/lib/repo'
 import type { RepoHome } from '@/lib/view'
 import { selectedTip, selectRef, type LogEntry } from '@/lib/view'
+import { isSealedSelectedRef, sealMembersOids } from '@/lib/view/private-nav'
 import { historyWalker } from '@/lib/view/commit-log'
 import { dateOrderedPage, pathDateOrderedPage, type DateWalk } from '@/lib/view/date-log'
 import { LOG_PAGE, PATH_WALK_CAP, pathVersions } from '@/lib/view/path-history'
@@ -89,9 +90,23 @@ export function CommitsContent({
       <BrowseBoundary repo={home.repo} addr={addr}>
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Walking history">
-            {(tip) => (
-              <LogBody key={`${tip.oid}\0${path}\0${firstParent}`} repo={home.repo} reader={reader} retry={retry} tipOid={tip.oid} addr={addr} path={path} firstParent={firstParent} />
-            )}
+            {(tip) => {
+              const sealedRef = isSealedSelectedRef(addr, selected)
+              if (sealedRef && reader.isMembersOnlyObject(tip.oid)) sealMembersOids(addr, [tip.oid])
+              return (
+                <LogBody
+                  key={`${tip.oid}\0${path}\0${firstParent}`}
+                  repo={home.repo}
+                  reader={reader}
+                  retry={retry}
+                  tipOid={tip.oid}
+                  addr={addr}
+                  path={path}
+                  firstParent={firstParent}
+                  sealedRef={sealedRef}
+                />
+              )
+            }}
           </ResolvedTip>
         )}
       </BrowseBoundary>
@@ -258,6 +273,7 @@ function LogBody({
   addr,
   path,
   firstParent,
+  sealedRef,
 }: {
   repo: RepoRef
   reader: BrowseReader
@@ -266,6 +282,7 @@ function LogBody({
   addr: RepoAddress
   path: string
   firstParent: boolean
+  sealedRef: boolean
 }): JSX.Element {
   // One read-ahead walker for every page of this log, so an older page reuses its blocks.
   const walker = useMemo(() => historyWalker(reader), [reader])
@@ -387,6 +404,13 @@ function LogBody({
           }
         />
       </div>
+    )
+  }
+
+  if (sealedRef && state.entries.length > 0) {
+    sealMembersOids(
+      addr,
+      state.entries.map((e) => e.oid).filter((o) => reader.isMembersOnlyObject(o)),
     )
   }
 

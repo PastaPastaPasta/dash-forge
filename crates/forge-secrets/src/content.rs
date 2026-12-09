@@ -1,10 +1,11 @@
 //! The content rules: what a file's text holds. See the crate docs for each rule.
 
+use crate::bip39;
 use crate::util::{base58_decode, crc32, encode_base, sha256, shannon_entropy, BASE58};
 use crate::{
     Rule, ASSIGNMENT_MAX_LEN, ASSIGNMENT_MIN_ENTROPY, ASSIGNMENT_MIN_LEN, AWS_ID_PREFIXES,
-    GITHUB_FINE_GRAINED_PREFIX, GITHUB_PREFIXES, GITLAB_PREFIXES, PEM_MAX_MARKERS, PEM_MIN_BODY,
-    PLACEHOLDER_WORDS, SECRET_NAME_WORDS, WIF_VERSIONS,
+    FORGE_KEY_PREFIXES, GITHUB_FINE_GRAINED_PREFIX, GITHUB_PREFIXES, GITLAB_PREFIXES,
+    PEM_MAX_MARKERS, PEM_MIN_BODY, PLACEHOLDER_WORDS, SECRET_NAME_WORDS, WIF_VERSIONS,
 };
 
 /// One content match: the rule, the byte offset where it starts, and the fingerprint material.
@@ -35,7 +36,9 @@ pub(crate) fn scan_text(text: &str) -> Vec<Match> {
     aws_pairs(text, &mut out);
     github_tokens(text, &mut out);
     gitlab_tokens(text, &mut out);
-    wifs(text, &mut out);
+    let forge_spans = forge_keys(text, &mut out);
+    wifs(text, &forge_spans, &mut out);
+    mnemonics(text, &mut out);
     assignments(text, &mut out);
     out
 }
@@ -104,10 +107,6 @@ fn private_keys(text: &str, out: &mut Vec<Match>) {
     let mut from = 0;
     let mut markers = 0;
     while let Some(i) = text[from..].find(BEGIN) {
-        markers += 1;
-        if markers > PEM_MAX_MARKERS {
-            break;
-        }
         let start = from + i;
         let label_start = start + BEGIN.len();
         let Some(label_len) = text[label_start..].find(DASHES) else {
@@ -117,6 +116,10 @@ fn private_keys(text: &str, out: &mut Vec<Match>) {
         from = label_start + label_len + DASHES.len();
         if !is_private_key_label(label) || unmatched.contains(&label) {
             continue;
+        }
+        markers += 1;
+        if markers > PEM_MAX_MARKERS {
+            break;
         }
         let end = format!("-----END {label}-----");
         let Some(body_len) = text[from..].find(&end) else {
@@ -386,6 +389,66 @@ fn gitlab_tokens(text: &str, out: &mut Vec<Match>) {
     }
 }
 
+// --- Dash Forge inline keys ---------------------------------------------------------------
+
+fn is_network_label(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn is_base58_id(s: &str) -> bool {
+    (32..=48).contains(&s.len()) && s.bytes().all(|b| BASE58.contains(&b))
+}
+
+fn is_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_hex_64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_forge_key(prefix: &str, token: &str) -> bool {
+    let parts: Vec<&str> = token.split(':').collect();
+    match prefix {
+        "dfk1:" => {
+            parts.len() == 5
+                && is_network_label(parts[1])
+                && is_base58_id(parts[2])
+                && is_digits(parts[3])
+                && is_wif(parts[4])
+        }
+        "dfrk1:" => {
+            parts.len() == 4 && is_base58_id(parts[1]) && is_digits(parts[2]) && is_hex_64(parts[3])
+        }
+        "fue1:" => {
+            parts.len() == 5
+                && is_network_label(parts[1])
+                && is_base58_id(parts[2])
+                && is_digits(parts[3])
+                && is_hex_64(parts[4])
+        }
+        _ => false,
+    }
+}
+
+fn forge_keys(text: &str, out: &mut Vec<Match>) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    for prefix in FORGE_KEY_PREFIXES {
+        for (offset, run) in prefixed(text, prefix, |b| {
+            b.is_ascii_alphanumeric() || matches!(b, b':' | b'-' | b'_')
+        }) {
+            let token = run.trim_end_matches(':');
+            if is_forge_key(prefix, token) {
+                spans.push((offset, offset + token.len()));
+                out.push(Match::new(Rule::ForgeKey, offset, token.to_string()));
+            }
+        }
+    }
+    spans
+}
+
 // --- WIF ----------------------------------------------------------------------------------
 
 /// Whether `w` is a WIF private key: base58 that decodes to a [`WIF_VERSIONS`] byte, 32 key
@@ -409,11 +472,103 @@ fn is_wif(w: &str) -> bool {
     sha256(&sha256(payload))[..4] == *check
 }
 
-fn wifs(text: &str, out: &mut Vec<Match>) {
+fn wifs(text: &str, covered: &[(usize, usize)], out: &mut Vec<Match>) {
     for (offset, w) in words(text, |b| b.is_ascii_alphanumeric()) {
+        if covered
+            .iter()
+            .any(|&(s, e)| offset >= s && offset + w.len() <= e)
+        {
+            continue;
+        }
         if is_wif(w) {
             out.push(Match::new(Rule::Wif, offset, w.to_string()));
         }
+    }
+}
+
+// --- BIP-39 mnemonics ---------------------------------------------------------------------
+
+fn flush_mnemonic_chain(
+    line: &str,
+    line_offset: usize,
+    chain: &[(usize, usize, u16)],
+    out: &mut Vec<Match>,
+) {
+    if chain.len() < 12 {
+        return;
+    }
+    let mut i = 0;
+    while i + 12 <= chain.len() {
+        let matched = if i + 24 <= chain.len() {
+            let idxs: Vec<u16> = chain[i..i + 24].iter().map(|c| c.2).collect();
+            if bip39::checksum_ok(&idxs) {
+                Some(24)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+        .or_else(|| {
+            let idxs: Vec<u16> = chain[i..i + 12].iter().map(|c| c.2).collect();
+            bip39::checksum_ok(&idxs).then_some(12)
+        });
+        if let Some(len) = matched {
+            let start = chain[i].0;
+            let end = chain[i + len - 1].1;
+            out.push(Match::new(
+                Rule::Mnemonic,
+                line_offset + start,
+                line[start..end].to_string(),
+            ));
+            i += len;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn mnemonics(text: &str, out: &mut Vec<Match>) {
+    let mut line_offset = 0;
+    for raw_line in text.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\n', '\r']);
+        let b = line.as_bytes();
+        let mut chain: Vec<(usize, usize, u16)> = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if !b[i].is_ascii_lowercase() {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < b.len() && b[i].is_ascii_lowercase() {
+                i += 1;
+            }
+            let end = i;
+            let left_ok =
+                start == 0 || !(b[start - 1].is_ascii_alphanumeric() || b[start - 1] == b'_');
+            let right_ok = end == b.len() || !(b[end].is_ascii_alphanumeric() || b[end] == b'_');
+            let idx = if left_ok && right_ok {
+                bip39::word_index(&line[start..end])
+            } else {
+                None
+            };
+            let contiguous = chain
+                .last()
+                .is_some_and(|&(_, prev_end, _)| start == prev_end + 1 && b[prev_end] == b' ');
+            if !contiguous {
+                flush_mnemonic_chain(line, line_offset, &chain, out);
+                chain.clear();
+            }
+            if let Some(idx) = idx {
+                chain.push((start, end, idx));
+            } else {
+                flush_mnemonic_chain(line, line_offset, &chain, out);
+                chain.clear();
+            }
+        }
+        flush_mnemonic_chain(line, line_offset, &chain, out);
+        line_offset += raw_line.len();
     }
 }
 

@@ -2,7 +2,7 @@
 
 import { UnlockMore } from '@/components/auth/unlock-more'
 import type { OrgKey, OrgKeyState } from '@/hooks/use-org-key'
-import { NotAMemberError, unlockPhrase, type OrgRecord, type Unlocked } from '@/lib/org/store'
+import { lockGeneration, NotAMemberError, unlockPhrase, type OrgRecord, type Unlocked } from '@/lib/org/store'
 import { PhraseField, type PhraseState } from './phrase-field'
 
 /**
@@ -20,8 +20,9 @@ export function orgKeyStep(forgeRoom: boolean, state: OrgKeyState, unlockScope: 
 
 /** The member key for `record` from the synced settings, or null when they don't hold it. */
 export async function syncedMemberKey(orgKey: OrgKey, record: OrgRecord): Promise<Unlocked | null> {
+  const gen = lockGeneration()
   const held = await orgKey.existing()
-  if (held === null) return null
+  if (held === null || gen !== lockGeneration()) return null
   try {
     return unlockPhrase(held, '', [record.authPub])
   } catch (e) {

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useOrgsStore } from '@/hooks/use-orgs'
 import { cardState } from '@/lib/org/requests'
 import type { OrgView, RequestView } from '@/lib/org/service'
-import { dismissedRequests, forgetOrg, lockAll, saveOrg, type OrgRecord } from '@/lib/org/store'
+import { dismissedRequests, forgetOrg, lockAll, saveOrg, unlockedFor, type OrgRecord } from '@/lib/org/store'
 import { participantKeys, seedFromMnemonic } from '@/lib/org/derive'
 import { useState } from 'react'
 
@@ -23,6 +23,7 @@ vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk'
 const { FinishedNotes, RequestCard, finishedNote } = await import('./request-card')
 const { NeedsSignature } = await import('./needs-signature')
 const { EMPTY_PHRASE, PhraseField } = await import('./phrase-field')
+const { syncedMemberKey } = await import('./org-key-unlock')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -310,6 +311,22 @@ describe('signing with the synced organization key', () => {
     openSign(synced)
     await act(async () => dialogButton('Sign').click())
     expect(useOrgsStore.getState().finished[record.orgId]?.map((n) => n.text)).toEqual(['Done: Acme/widgets was created.'])
+  })
+
+  it('discards an in-flight syncedMemberKey read if lockAll runs before it resolves', async () => {
+    let resolvePhrase!: (value: string | null) => void
+    const pending = new Promise<string | null>((resolve) => {
+      resolvePhrase = resolve
+    })
+    const resPromise = syncedMemberKey({ state: 'ready', existing: () => pending } as never, synced)
+    lockAll()
+    resolvePhrase(PHRASE)
+    expect(await resPromise).toBeNull()
+    expect(unlockedFor(synced.authPub)).toBeNull()
+    // Subsequent uninterrupted reads still unlock normally.
+    const next = await syncedMemberKey({ state: 'ready', existing: async () => PHRASE } as never, synced)
+    expect(next?.keys.authPub).toBe(synced.authPub)
+    expect(unlockedFor(synced.authPub)).not.toBeNull()
   })
 })
 

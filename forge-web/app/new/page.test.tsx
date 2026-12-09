@@ -55,7 +55,7 @@ vi.mock('@/lib/auth/encryption-key', () => ({
 }))
 const toast = vi.fn()
 vi.mock('@/hooks/use-toasts', () => ({ toast: (t: unknown) => toast(t) }))
-vi.mock('@/lib/auth/vault', () => ({ onEncryptionKeyChange: () => () => undefined, onSyncKeyChange: () => () => undefined, heldSyncKeyId: async () => null, withSyncKey: async () => null }))
+vi.mock('@/lib/auth/vault', () => ({ onEncryptionKeyChange: () => () => undefined, onSyncKeyChange: () => () => undefined, onVaultLock: () => () => undefined, heldSyncKeyId: async () => null, withSyncKey: async () => null }))
 const createRepo = vi.fn()
 vi.mock('@/lib/repo', async (orig) => ({
   ...(await orig<typeof import('@/lib/repo')>()),

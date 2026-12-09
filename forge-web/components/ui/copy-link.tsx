@@ -16,13 +16,14 @@ import { Check, Link2 } from 'lucide-react'
 import { useCopy } from '@/hooks/use-copy'
 import { useOwnerDpnsName } from '@/hooks/use-dpns-name'
 import { GATEWAY } from '@/lib/gateway'
-import { cardRepoUrl, shortRepoUrl, type ShortTarget } from '@/lib/short-url'
+import { BASE_PATH, cardRepoUrl, shortRepoUrl, type ShortTarget } from '@/lib/short-url'
 import { cn } from '@/lib/utils'
 
 export function CopyLinkButton({
   repo,
   target,
   visibility,
+  sealedHref,
   className,
   iconOnlyOnPhones = false,
 }: {
@@ -30,14 +31,21 @@ export function CopyLinkButton({
   target?: ShortTarget
   /** The repo's visibility: only a public repo's link is a gateway share link. */
   visibility: 'public' | 'private'
+  /** In-app canonical sealed route (no base path) when a target carries sealed params. */
+  sealedHref?: string
   className?: string
   /** Below `sm`, show only the icon (the label stays the button's accessible name). */
   iconOnlyOnPhones?: boolean
 }): JSX.Element {
   const ownerName = useOwnerDpnsName(repo.owner)
-  const gateway = visibility === 'public' ? GATEWAY : null
+  const gateway = visibility === 'public' && sealedHref === undefined ? GATEWAY : null
   const card = gateway !== null ? cardRepoUrl(gateway.url, repo, target, ownerName) : null
-  const href = card ?? shortRepoUrl(repo, target, ownerName)
+  const href =
+    sealedHref !== undefined
+      ? typeof window === 'undefined'
+        ? `${BASE_PATH}${sealedHref}`
+        : `${window.location.origin}${BASE_PATH}${sealedHref}`
+      : card ?? shortRepoUrl(repo, target, ownerName)
   const [copied, copy] = useCopy(href)
   return (
     <button

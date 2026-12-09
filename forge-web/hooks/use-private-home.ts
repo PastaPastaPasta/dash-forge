@@ -53,8 +53,8 @@ import { DOC } from '@/lib/repo/contract'
 import { contractOf, repoSource } from '@/lib/repo/source'
 import { letterSessionFor } from '@/lib/repo/letter-session'
 import { queryDocuments } from '@/lib/sdk'
-import { loadPrivateHome, withLetterReader, withMembersRefs, withMembersSession, type RepoHome } from '@/lib/view'
-import { forgetPrivateNav, sealRepoUrls } from '@/lib/view/private-nav'
+import { isPublicRef, loadPrivateHome, withLetterReader, withMembersRefs, withMembersSession, type RepoHome } from '@/lib/view'
+import { forgetPrivateNav, sealMembersRefs, sealRepoUrls } from '@/lib/view/private-nav'
 import { awaitingOwnRefMoves, forgetOwnRefMoves, OWN_MOVE_ATTEMPTS, showsOwnRefMoves } from '@/lib/view/own-ref-moves'
 import { retryUntil } from '@/lib/view/retry'
 import type { RepoAddress } from '@/hooks/use-query-param'
@@ -144,6 +144,32 @@ function useRevision(home: RepoHome | null): number {
   const last = useRef<{ home: RepoHome | null; rev: number }>({ home, rev: 0 })
   if (last.current.home !== home) last.current = { home, rev: last.current.rev + 1 }
   return last.current.rev
+}
+
+function tipOidsOf(
+  list: readonly { readonly state: { readonly state: string; readonly oid?: string; readonly heads?: readonly { readonly oid: string }[] } }[],
+): string[] {
+  return list.flatMap((r) =>
+    r.state.state === 'resolved' && r.state.oid !== undefined
+      ? [r.state.oid]
+      : r.state.state === 'diverged' && r.state.heads !== undefined
+        ? r.state.heads.map((h) => h.oid)
+        : [],
+  )
+}
+
+function registerMembersRefs(addr: RepoAddress, home: RepoHome, clearIfEmpty: boolean): void {
+  const allRefs = [...home.branches, ...home.tags]
+  const secretRefs = allRefs.filter((r) => !isPublicRef(r))
+  if (!clearIfEmpty && secretRefs.length === 0) return
+  const publicRefs = allRefs.filter((r) => isPublicRef(r))
+  sealMembersRefs(
+    addr,
+    secretRefs.map((r) => r.refName),
+    tipOidsOf(secretRefs),
+    tipOidsOf(publicRefs),
+    publicRefs.map((r) => r.refName),
+  )
 }
 
 export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): PrivateHomeState | null {
@@ -244,9 +270,21 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     })
     if (lane === null) return outsider
     if (lane.access !== 'member' && lane.access !== 'former') return { ...outsider, lane }
-    // Members-only branches and tags join the public ones (phase 3); a failed read leaves the public refs.
+    // Members-only branches and tags join the public ones (phase 3); a failed read leaves the public refs
+    // and must NOT clear previously registered members-only ref names (fail closed while stale data shows).
     const session = withMembersSession(base, lane.session, lane.access)
-    const out = await withMembersRefs(sdk!, session).catch(() => session)
+    let out = session
+    let readOk = false
+    try {
+      out = await withMembersRefs(sdk!, session)
+      readOk = true
+    } catch {
+      out = session
+    }
+    // A lock while `withMembersRefs` ran closed sessions and wiped `private-nav`: reject the stale
+    // result before registering secret refs or keeping it warm.
+    if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
+    if (readOk) registerMembersRefs(addr, out, true)
     keepWarm(key, repoId, written, out)
     return out
   }
@@ -264,6 +302,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
       const written = writes.get(repoId) ?? 0
       if (!isPrivate) {
         const out = await withLetters(await membersHome(generation, written), generation)
+        if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
         if (out.lane?.access === 'member' || out.lane?.access === 'former') keepWarm(key, repoId, written, out)
         return out
       }
@@ -321,6 +360,12 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     if (!publishedKnown) return { home, pending: true, error: null, retry: reload }
     const data = state.data
     const fresh = data !== null && state.error === null && data.repo.repoId === home.repo.repoId ? data : loadingHome ?? publishedHome.outsider
+    // Before anything renders a link: warm seeds are keyed by repoId, so an address form that
+    // differs from the first tab visit (e.g. with/without `?repo=`) must register its members-only
+    // refs synchronously for `addr` too (idempotent; skipped if the session already closed).
+    if ((fresh.lane?.access === 'member' || fresh.lane?.access === 'former') && !fresh.lane.session.closed) {
+      registerMembersRefs(addr, fresh, false)
+    }
     return { home: fresh, pending: false, error: null, retry: reload }
   }
   if (state.error !== null) return { home, pending: false, error: state.error, retry: state.reload }
