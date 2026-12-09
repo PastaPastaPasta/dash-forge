@@ -250,6 +250,51 @@ pub fn derive_encryption_secret(
     secret
 }
 
+/// The forge-user (`user`) keys the identity file's recovery words make at DIP-13's
+/// application path ([`SyncSeed`]): the pre-rotation key and rotations `0..=n` (`n` = the
+/// number of forge-user keys + 2, at least 4), as `(key id, secret)` for each of `forge_user`
+/// (the identity's forge-user keys, enabled or not) whose public key one of them matches. The
+/// key a wallet hands out at sign-in, a wallet-only identity's encryption key.
+pub fn derive_app_encryption_secrets(
+    bridge: &BridgeIdentity,
+    user: &str,
+    forge_user: &[&super::IdentityKeyInfo],
+    network: &Network,
+) -> Vec<(u32, EncryptionSecret)> {
+    let phrase = bridge.mnemonic.expose().trim();
+    if phrase.is_empty() || forge_user.is_empty() {
+        return Vec::new();
+    }
+    let (Ok(seed), Ok(identity), Ok(contract)) = (
+        SyncSeed::from_phrase(phrase),
+        super::decode_identifier(&bridge.identity_id),
+        super::decode_identifier(user),
+    ) else {
+        return Vec::new();
+    };
+    let mainnet = matches!(network, Network::Mainnet);
+    let n = u32::try_from(forge_user.len() + 2)
+        .unwrap_or(u32::MAX)
+        .max(4);
+    let secrets = std::iter::once(seed.legacy_sync_secret(mainnet, &identity, &contract))
+        .chain((0..=n).map(|r| seed.sync_secret(mainnet, &identity, &contract, r)));
+    let mut found = Vec::new();
+    for secret in secrets.flatten() {
+        let Ok(public) = crate::user_sync::crypto::public_key(&secret) else {
+            continue;
+        };
+        for k in forge_user
+            .iter()
+            .filter(|k| k.public_key.as_slice() == public.as_slice())
+        {
+            if let Ok(s) = EncryptionSecret::new(*secret.expose()) {
+                found.push((k.id, s));
+            }
+        }
+    }
+    found
+}
+
 /// Whether the identity file's recorded keys are the identity's own: every entry with a
 /// derivation path and a public key has the same public key on chain under its id, and the
 /// on-chain MASTER key is among them. [`derive_encryption_secret`] checks the mnemonic against
@@ -822,6 +867,45 @@ mod tests {
             bound_to: None,
             bounds: None,
         }
+    }
+
+    /// A wallet-only identity's key, the one its wallet hands out, comes from the words at the
+    /// application path (rotation 2 of the shared fixture); a forge-user key the words do not
+    /// make is left out.
+    #[test]
+    fn the_words_make_the_wallet_key_at_the_application_path() {
+        let mut b = abandon();
+        b.identity_id = "9oaYDFZ9n1zsuzMRdGLyUatghRj1zhTGJNi7uNQZzDjX".into();
+        let wallet = |id, public: &str| super::super::IdentityKeyInfo {
+            purpose: "ENCRYPTION".into(),
+            bound_to: Some("46phmETaASw6L1AsBc3MDTCQTMGkiVV8hGwsgi5ay6BU".into()),
+            ..on_chain(id, "MEDIUM", public)
+        };
+        let made = wallet(
+            7,
+            "02618089a80de039dd9db56dd30fd2b4f8a2c2112c767a0a701df9a7e202f27abb",
+        );
+        let other = wallet(8, PUB_4);
+        let found = derive_app_encryption_secrets(
+            &b,
+            "46phmETaASw6L1AsBc3MDTCQTMGkiVV8hGwsgi5ay6BU",
+            &[&made, &other],
+            &Network::Testnet,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, 7);
+        assert_eq!(
+            hex::encode(found[0].1.as_slice()),
+            "495f7795c0c55faefb670be264b6d0d36b2fe00bcba67fdd6a2d28b87cb2b3ae"
+        );
+        b.mnemonic = Secret::new("");
+        assert!(derive_app_encryption_secrets(
+            &b,
+            "46phmETaASw6L1AsBc3MDTCQTMGkiVV8hGwsgi5ay6BU",
+            &[&made],
+            &Network::Testnet
+        )
+        .is_empty());
     }
 
     #[test]

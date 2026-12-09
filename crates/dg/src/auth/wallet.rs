@@ -32,7 +32,7 @@ use forge_core::app_connect::Id;
 use forge_core::keystore::{BridgeIdentity, Secret};
 use forge_core::network::{ForgeIds, Network};
 use forge_core::platform::identity::LimitedKeySpec;
-use forge_core::platform::{LoadedIdentity, PlatformClient};
+use forge_core::platform::{IdentityKeyInfo, LoadedIdentity, PlatformClient};
 use forge_core::user_error::{codes, UserError};
 
 use super::{store, LoginArgs, CLI_KEY_BUDGET_DASH, CLI_KEY_DAYS, DAY_MS};
@@ -1058,18 +1058,27 @@ fn sync_key_entry(
     grant: &WalletGrant,
     network: &Network,
 ) -> Option<forge_core::keystore::IdentityKey> {
-    if storage.signing_only || storage.insecure_plaintext || !wallet_only(forge, identity) {
+    if !keeps_sync_key(storage, forge, &identity.public_keys()) {
         return None;
     }
     let enc = grant.encryption.as_ref()?;
     encryption_entry(enc.secret.expose(), enc.key_id, network)
 }
 
+/// Whether a wallet login stores the sync key as an encryption key: sealed or in the keychain
+/// (never in the clear), not `--signing-only`, and for a wallet-only identity.
+fn keeps_sync_key(
+    storage: &super::StorageArgs,
+    forge: &ForgeIds,
+    keys: &[IdentityKeyInfo],
+) -> bool {
+    !storage.signing_only && !storage.insecure_plaintext && wallet_only(forge, keys)
+}
+
 /// Whether the identity's encryption key is forge-user's sync key: it has no primary one.
-fn wallet_only(forge: &ForgeIds, identity: &LoadedIdentity) -> bool {
+fn wallet_only(forge: &ForgeIds, keys: &[IdentityKeyInfo]) -> bool {
     forge.user.is_some()
-        && forge_core::platform::best_encryption_key(&identity.public_keys(), &forge.core, None)
-            .is_none()
+        && forge_core::platform::best_encryption_key(keys, &forge.core, None).is_none()
 }
 
 fn encryption_entry(
@@ -1102,7 +1111,7 @@ pub(crate) fn keep_sync_key_beside_login(
     if !kept_encryption
         || current.master_key().is_some()
         || current.identity_id != key.identity_id
-        || !wallet_only(forge, identity)
+        || !wallet_only(forge, &identity.public_keys())
     {
         return Ok(None);
     }
@@ -1539,6 +1548,66 @@ mod tests {
         let (out, shown) = run(&world, true, &|_, _, _| {}).await;
         assert_eq!(shown, 0);
         assert_eq!(user_error(&out.unwrap_err()).code, codes::UNSUPPORTED);
+    }
+
+    fn enc_key(id: u32, bound_to: Option<&str>) -> IdentityKeyInfo {
+        IdentityKeyInfo {
+            id,
+            purpose: "ENCRYPTION".into(),
+            security_level: "MEDIUM".into(),
+            key_type: "ECDSA_SECP256K1".into(),
+            public_key: public(&format!("enc {id}")).to_vec(),
+            disabled: false,
+            expires_at: None,
+            bound_to: bound_to.map(Into::into),
+            bounds: None,
+        }
+    }
+
+    /// The sync key is kept as an encryption key only for a wallet-only identity, sealed, and
+    /// not with `--signing-only`.
+    #[test]
+    fn the_sync_key_is_kept_only_sealed_and_for_a_wallet_only_identity() {
+        let forge = ForgeIds {
+            user: Some("USER".into()),
+            ..forge()
+        };
+        let sealed = super::super::StorageArgs {
+            insecure_plaintext: false,
+            signing_only: false,
+        };
+        let wallet_only = [enc_key(10, Some("USER"))];
+        assert!(keeps_sync_key(&sealed, &forge, &wallet_only));
+        assert!(keeps_sync_key(&sealed, &forge, &[]));
+        let plaintext = super::super::StorageArgs {
+            insecure_plaintext: true,
+            ..sealed.clone()
+        };
+        assert!(!keeps_sync_key(&plaintext, &forge, &wallet_only));
+        let signing_only = super::super::StorageArgs {
+            signing_only: true,
+            ..sealed.clone()
+        };
+        assert!(!keeps_sync_key(&signing_only, &forge, &wallet_only));
+        for primary in [enc_key(4, None), enc_key(4, Some(forge.core.as_str()))] {
+            assert!(!keeps_sync_key(
+                &sealed,
+                &forge,
+                &[primary, enc_key(10, Some("USER"))]
+            ));
+        }
+        let mut disabled = enc_key(4, None);
+        disabled.disabled = true;
+        assert!(keeps_sync_key(
+            &sealed,
+            &forge,
+            &[disabled, enc_key(10, Some("USER"))]
+        ));
+        let no_user = ForgeIds {
+            user: None,
+            ..forge.clone()
+        };
+        assert!(!keeps_sync_key(&sealed, &no_user, &wallet_only));
     }
 
     async fn alice_grant() -> WalletGrant {

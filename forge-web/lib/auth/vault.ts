@@ -1844,6 +1844,18 @@ export async function holdSyncKeyForEncryption(network: Network, identityId: str
 }
 
 /**
+ * Store a moved or added forge-user key as {@link storeSyncKey} does, and hold it as an
+ * encryption key too when the one it replaces was held as one ({@link holdSyncKeyForEncryption}:
+ * the identity has no encryption key of its own), so members-only content keeps opening.
+ */
+export async function replaceSyncKey(network: Network, identityId: string, keyId: number, secret: Uint8Array): Promise<void> {
+  const previous = await heldSyncKeyId(network, identityId).catch(() => null)
+  const wasHeld = previous !== null && (await storedEncryptionKeyIds(network, identityId).catch((): number[] => [])).includes(previous)
+  await storeSyncKey(network, identityId, keyId, secret)
+  if (wasHeld) await holdSyncKeyForEncryption(network, identityId)
+}
+
+/**
  * Run `use` with the forge-user key (a fresh copy, wiped afterwards); null when this tab holds
  * none for (network, identity). Callers pass it only to `lib/user-sync`.
  */

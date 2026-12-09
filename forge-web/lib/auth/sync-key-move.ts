@@ -13,7 +13,7 @@ import { authSdk } from '../sdk/facade'
 import { decodeIdentifier } from './base58'
 import { deriveAppEncryptionKey, deriveAt, identityKeyPath, invalidMnemonicMessage, isValidMnemonic, normalizeMnemonic, wasmNetwork } from './hd'
 import { WrongMasterKeyError, assertMasterKeyOf, sendIdentityUpdate } from './limited-key'
-import { VaultLockedError, heldSyncKeyId, storeSyncKey, unlockedSecret } from './vault'
+import { VaultLockedError, heldSyncKeyId, replaceSyncKey, unlockedSecret } from './vault'
 import type { WriteAuth } from '../sdk/write'
 import { addSyncKey, moveSyncKey, turnOnSync, type DeriveSyncKey, type MoveContext, type MoveOutcome, type ReplaceSyncKey } from '../user-sync/move-key'
 import { forgeUserPort } from '../user-sync/platform'
@@ -39,7 +39,7 @@ export async function checkPhraseAndVault(mnemonic: string, network: Network, id
 /** Keep `secret` as this browser's sync key, then wipe it. */
 export async function keepSyncKey(network: Network, identityId: string, keyId: number, secret: Uint8Array): Promise<void> {
   try {
-    await storeSyncKey(network, identityId, keyId, secret)
+    await replaceSyncKey(network, identityId, keyId, secret)
   } finally {
     secret.fill(0)
   }

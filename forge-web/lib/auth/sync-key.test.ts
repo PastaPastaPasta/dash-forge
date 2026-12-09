@@ -15,6 +15,7 @@ import {
   holdForSession,
   holdSyncKeyForEncryption,
   lockVault,
+  replaceSyncKey,
   storeInVault,
   storeSyncKey,
   storedEncryptionKeyIds,
@@ -57,6 +58,17 @@ describe('the vault forge-user key slot', () => {
     const outcome = await storeInVault('devnet', { ...SECRET, keyId: 6 }, { device: true })
     expect(outcome.encryptionKeyDropped).toBe(false)
     expect(await idbGet('vault', `vault-enc:devnet:${ID}`)).toBeUndefined()
+  }, 30_000)
+
+  it('holds a moved key as an encryption key only when the one it replaces was held as one', async () => {
+    await storeInVault('devnet', SECRET, { passphrase: PASS })
+    await storeSyncKey('devnet', ID, 9, new Uint8Array(E))
+    await replaceSyncKey('devnet', ID, 10, new Uint8Array(32).fill(0x52))
+    expect(await storedEncryptionKeyIds('devnet', ID)).toEqual([])
+    await holdSyncKeyForEncryption('devnet', ID)
+    await replaceSyncKey('devnet', ID, 11, new Uint8Array(32).fill(0x53))
+    expect((await storedEncryptionKeyIds('devnet', ID)).sort()).toEqual([10, 11])
+    expect(await heldSyncKeyId('devnet', ID)).toBe(11)
   }, 30_000)
 
   it('is unusable once locked, and opens again with the unlock', async () => {

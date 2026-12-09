@@ -160,7 +160,9 @@ impl EncryptionKeys {
     /// (unbound, bound to `core`, or bound to forge-user `user`). An on-chain `ENCRYPTION` key
     /// whose private half the file does not hold (one `dg auth keys add --encryption` added later,
     /// which stores nothing) is derived from the file's recovery words at the identity's DIP-13
-    /// key path, when the words reproduce the identity's keys.
+    /// key path, when the words reproduce the identity's keys; an identity with no primary key
+    /// also gets its forge-user keys the words make at the application path (the key a wallet
+    /// hands out at sign-in, [`platform::identity_keys::derive_app_encryption_secrets`]).
     pub fn held(
         bridge: &BridgeIdentity,
         on_chain: &[IdentityKeyInfo],
@@ -183,6 +185,25 @@ impl EncryptionKeys {
             {
                 if let Ok(private) = PrivateKey::from_slice(secret.as_slice()) {
                     candidates.push((k.id, private));
+                }
+            }
+        }
+        if let Some(user) = user.filter(|_| best_encryption_key(on_chain, core, None).is_none()) {
+            let held: BTreeSet<u32> = candidates.iter().map(|(id, _)| *id).collect();
+            let wallet: Vec<&IdentityKeyInfo> = on_chain
+                .iter()
+                .filter(|k| {
+                    !held.contains(&k.id)
+                        && k.encryption_tier(core, Some(user)) == Some(EncryptionKeyTier::Wallet)
+                })
+                .collect();
+            if !wallet.is_empty() && words_match() {
+                for (id, secret) in platform::identity_keys::derive_app_encryption_secrets(
+                    bridge, user, &wallet, network,
+                ) {
+                    if let Ok(private) = PrivateKey::from_slice(secret.as_slice()) {
+                        candidates.push((id, private));
+                    }
                 }
             }
         }
@@ -211,6 +232,7 @@ impl EncryptionKeys {
             .cause(format!("your own key wrap is sealed to your current encryption key, #{id}, and this computer could not read it back"))
             .fix(format!("store a source that holds key #{id}: {}", crate::user_error::FIX_FULL_KEY_LOGIN))
             .fix("for one command: DASH_FORGE_KEY=<identity file>")
+            .fix(FIX_WALLET_LOGIN)
             .into()),
             _ => Ok(()),
         }
@@ -324,8 +346,13 @@ fn no_encryption_key_held_user(action: &str, why: &str) -> UserError {
         crate::user_error::FIX_FULL_KEY_LOGIN
     ))
     .fix("for one command: DASH_FORGE_KEY=<identity file>")
+    .fix(FIX_WALLET_LOGIN)
     .fix(format!("if it has none: `{FIX_ADD_ENCRYPTION_KEY}` (from the recovery phrase)"))
 }
+
+/// The fix for an identity whose encryption key is the one its wallet hands out at sign-in.
+const FIX_WALLET_LOGIN: &str =
+    "if you sign in with a DashPay wallet: `dg auth login --wallet` keeps your wallet's key";
 
 /// A `repoKey` document, flattened.
 #[derive(Debug, Clone)]
