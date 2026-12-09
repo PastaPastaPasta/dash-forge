@@ -18,7 +18,7 @@ import { AppShell } from '@/components/app-shell'
 import { RepoCard } from '@/components/repo-card'
 import { Button, buttonClass } from '@/components/ui/button'
 import { VerificationChip } from '@/components/ui/verification-chip'
-import { ErrorState, Spinner } from '@/components/ui/states'
+import { CardGridSkeleton, ErrorState, Spinner } from '@/components/ui/states'
 import { ForgeIntro } from '@/components/forge-intro'
 import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform-status'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
@@ -175,14 +175,8 @@ export function LandingPage(): JSX.Element {
               </p>
             ) : null}
           </>
-        ) : sdkStatus.phase === 'error' ? null : sdkStatus.phase === 'downloading' ? (
-          <DownloadProgressBar status={sdkStatus} />
-        ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="h-28 animate-pulse rounded-lg border border-anvil-200 bg-anvil-100/60 dark:border-anvil-800 dark:bg-anvil-900" />
-            ))}
-          </div>
+        ) : sdkStatus.phase === 'error' ? null : (
+          <CardGridSkeleton overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />
         )}
       </section>
 

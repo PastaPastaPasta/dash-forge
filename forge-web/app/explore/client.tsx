@@ -25,7 +25,7 @@ import { AppShell } from '@/components/app-shell'
 import { SignInButton } from '@/components/sign-in-button'
 import { RepoCard } from '@/components/repo-card'
 import { Button } from '@/components/ui/button'
-import { ErrorState, Spinner } from '@/components/ui/states'
+import { CardGridSkeleton, ErrorState, Spinner } from '@/components/ui/states'
 import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform-status'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
 import { useAuth } from '@/contexts/auth-context'
@@ -111,6 +111,8 @@ export function ExploreClient(): JSX.Element {
   const hasShowcase = showcaseFor(ACTIVE_NETWORK.key).length > 0
   const featured = useAsync(() => listShowcaseRepos(sdk!, network, ACTIVE_NETWORK.key), [ready, network], { enabled: on && hasShowcase })
   const [trendWindow, setTrendWindow] = useState<TrendingWindow>('week')
+  // Until the reader picks a window, Trending stays out of the layout until it has rows to show.
+  const [trendPicked, setTrendPicked] = useState(false)
   const trending = useAsync(() => rankedRepos(sdk!, trendWindow, { network, limit: TOP_N }), [ready, network, trendWindow], { enabled: on })
   // The note follows the deployment's star shape, as Settings → Stars does (QW4-018).
   const starShape = useStarShape(forge)
@@ -224,11 +226,7 @@ export function ExploreClient(): JSX.Element {
           </div>
         </header>
 
-        {sdkStatus.phase === 'error' ? (
-          <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={recent.settled} />
-        ) : sdkStatus.phase === 'downloading' ? (
-          <DownloadProgressBar status={sdkStatus} />
-        ) : null}
+        {sdkStatus.phase === 'error' ? <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={recent.settled} /> : null}
 
         <Suspense fallback={null}>
           <ExploreSearch on={on} network={network} known={known} knownSettled={knownSettled} knownFailed={knownFailed} />
@@ -255,6 +253,7 @@ export function ExploreClient(): JSX.Element {
           testId="explore-recently-updated"
           icon={History}
           state={activeState(recent, [starredShown, trendingShown, forkedShown], active)}
+          skeleton={<CardGridSkeleton cards={6} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
           empty="No repos to show yet."
           note={`Newest first, by a push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days or else by creation. Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
             recent.pushesComplete && (starred.data?.pushesComplete ?? true) && (trending.data?.pushesComplete ?? true) && (forked.data?.pushesComplete ?? true)
@@ -274,8 +273,17 @@ export function ExploreClient(): JSX.Element {
           testId="explore-trending"
           icon={Flame}
           state={trendingShown}
-          headerAction={<TrendWindowToggle value={trendWindow} onChange={setTrendWindow} />}
+          headerAction={
+            <TrendWindowToggle
+              value={trendWindow}
+              onChange={(w) => {
+                setTrendPicked(true)
+                setTrendWindow(w)
+              }}
+            />
+          }
           hideWhenEmpty={trendWindow === 'week'}
+          hideWhileLoading={!trendPicked}
           empty={onlyFixtures(trending) ? ONLY_FIXTURES : trendWindow === 'week' ? `No repo has ${MIN_STARGAZERS} new stars in the last week.` : `No repo has ${MIN_STARGAZERS} new stars since ${todayStart ?? '00:00 UTC'} yet.`}
           note={`${trendNote} ${TRENDING_FLOOR}`}
           partial={missingNote}
@@ -368,14 +376,22 @@ export function ExploreClient(): JSX.Element {
               {(d) => d.assigned.length + d.mentioned.length === 0}
             </Section>
           </div>
-        ) : on ? (
+        ) : identity === null && !resuming ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-anvil-200 px-4 py-2.5 text-dense dark:border-anvil-800">
             <span className="text-anvil-600 dark:text-anvil-300">{locked ? 'Unlock' : 'Sign in'} to see your repos, issues, pull requests and stars.</span>
             <SignInButton size="sm" variant="outline" />
           </div>
         ) : null}
 
-        <Section title="Recent repos" testId="explore-recent-repos" icon={GitBranch} state={pagesState(recent, recentShown)} empty="No repos on this network yet." emptyAction={<NewRepoLink />}>
+        <Section
+          title="Recent repos"
+          testId="explore-recent-repos"
+          icon={GitBranch}
+          state={pagesState(recent, recentShown)}
+          empty="No repos on this network yet."
+          emptyAction={<NewRepoLink />}
+          skeleton={<CardGridSkeleton />}
+        >
           {(d) => (
             <>
               <span hidden data-testid="explore-recent-read" data-read={recent.repos.length} data-pages={1 + autoFills} />
@@ -556,6 +572,8 @@ function Section<T>({
   emptyAction,
   headerAction,
   hideWhenEmpty = false,
+  hideWhileLoading = hideWhenEmpty,
+  skeleton,
   note,
   partial,
   children: [render, isEmpty],
@@ -569,6 +587,13 @@ function Section<T>({
   headerAction?: ReactNode
   /** A read that settled with nothing to list (and nothing missing) shows no section at all. */
   hideWhenEmpty?: boolean
+  /**
+   * Show no section until the first read settles (default: `hideWhenEmpty`), so a list that
+   * usually settles empty does not appear and vanish again, moving everything under it.
+   */
+  hideWhileLoading?: boolean
+  /** What stands in for the rows until the first read settles, as tall as they are. */
+  skeleton?: ReactNode
   note?: string
   partial?: (d: T) => string | null
   children: [(d: T) => ReactNode, (d: T) => boolean]
@@ -577,6 +602,7 @@ function Section<T>({
   if (hideWhenEmpty && state.error === null && state.data !== null && isEmpty(state.data) && !partial?.(state.data)) {
     return <section hidden data-testid={id} data-empty-section="true" />
   }
+  if (hideWhileLoading && state.error === null && state.data === null) return <section hidden data-testid={id} aria-busy="true" />
   return (
     <section aria-labelledby={id} data-testid={id}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -603,7 +629,9 @@ function Section<T>({
             render(state.data)
           )}
         </>
-      ) : null}
+      ) : (
+        skeleton ?? null
+      )}
       {note ? (
         <details className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">
           <summary className="w-fit cursor-pointer hover:text-anvil-700 coarse:inline-flex coarse:min-h-11 coarse:min-w-11 coarse:items-center dark:hover:text-anvil-200">
