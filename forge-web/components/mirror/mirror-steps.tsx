@@ -460,7 +460,7 @@ export function RepoStep({
           <CostPreview cost={cost} label="One-time fee, this button: create the empty repository" />
           <Hint>
             {mustBePrivate
-              ? 'This button pays for the private repo, you as its maintainer, its encryption key wrap and sealed settings. It is not the mirror: the mirror’s runs pay for copying, as priced above. The GitHub source name is kept out of the public description.'
+              ? 'Pays for the private repo, you as maintainer, its key wrap and sealed settings. Not the mirror: its runs pay for copying, as priced above. The GitHub source name is kept out of the public description.'
               : 'This button pays for the empty repo, you as its maintainer, and its settings. It is not the mirror: the mirror’s runs pay for copying, as priced above. The description names the GitHub source.'}
           </Hint>
           {mustBePrivate && encState.data === 'locked' ? (
@@ -518,8 +518,10 @@ export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { 
   const [adding, setAdding] = useState(false)
   const profiles = (config?.profiles ?? []).filter((p) => p.settings.kind !== 'platform')
   const [chosen, setPicked] = useState<string | null>(initial)
-  // The cheapest sensible default: a usable bucket already saved here, before Platform.
-  const picked = chosen ?? profiles.find((p) => mirrorStorageOf(p).ok)?.name ?? null
+  // The cheapest sensible default: storage of your own saved here (an IPFS pin first, then a
+  // bucket), never Platform, which is a choice made on purpose.
+  const usable = profiles.filter((p) => mirrorStorageOf(p).ok)
+  const picked = chosen ?? (usable.find((p) => p.settings.kind.startsWith('ipfs')) ?? usable[0])?.name ?? null
   // A profile saved in the embedded wizard is picked for the mirror at once (not one that merely
   // finished loading).
   const names = profiles.map((p) => p.name)
@@ -630,7 +632,7 @@ export function KeyStep({
   record: RunnerKeyRecord | null
   /** The budget to start from (more than the default when the mirror stores packs on Platform). */
   suggestedBudget: string
-  /** The first run's expected charge with the chosen storage (code and releases). */
+  /** What the first run may need with the chosen storage (its cap: code and releases). */
   firstRunDash?: number
   onMakingChange?: (making: boolean) => void
   /** The new key's `dfk1:` value, while this tab holds it (it is never stored). */
@@ -642,7 +644,9 @@ export function KeyStep({
   // key (its budget, expiry and grants) plays no part, so the write guard does not apply.
   const { createRunnerKey, isLoading, balance } = useAuth()
   const master = useMasterKeyInput(identity, { id: 'runner', fileLabel: 'Identity file for the runner key' })
-  const [budget, setBudget] = useState(suggestedBudget)
+  // Follows the suggestion (it grows once GitHub's counts arrive) until the person types one.
+  const [typedBudget, setBudget] = useState<string | null>(null)
+  const budget = typedBudget ?? suggestedBudget
   const [days, setDays] = useState(String(RUNNER_KEY_DEFAULTS.days))
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
@@ -743,7 +747,7 @@ export function KeyStep({
               {budgetError ? <Hint tone="danger">{budgetError}</Hint> : null}
               {firstRunDash !== undefined && firstRunDash > RUNNER_KEY_MAX_DASH ? (
                 <Hint tone="caution">
-                  This mirror&apos;s first run needs about {formatDashAmount(firstRunDash)} DASH<FiatNote dash={firstRunDash} />, more than a key can hold ({RUNNER_KEY_MAX_DASH} DASH). Pick your own bucket in the storage step, or do the first copy with dg import from your computer.
+                  This mirror&apos;s first run can need up to about {formatDashAmount(firstRunDash)} DASH<FiatNote dash={firstRunDash} />, more than a key can hold ({RUNNER_KEY_MAX_DASH} DASH). Pick your own bucket in the storage step, or do the first copy with dg import from your computer.
                 </Hint>
               ) : null}
             </div>
@@ -1277,9 +1281,13 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
   const capError = cliCostCapProblem(settings.cap)
   const mirrorCost = useMirrorCost(github)
   // dg import stores packs on Platform unless dg has storage of its own: price that.
-  const platform = mirrorCost.cost.platform
-  const estimate = settings.collab ? platform.fullTotal : platform.codeTotal
-  const capBelow = capError === null && !mirrorCost.loading && Number(settings.cap) < estimate
+  const { bucket, platform } = mirrorCost.cost
+  const ownEstimate = settings.collab ? bucket.fullTotal : bucket.codeTotal
+  const platformEstimate = settings.collab ? platform.fullTotal : platform.codeTotal
+  // dg refuses when its own estimate, an upper bound, is above the cap: compare with the cap that fits it.
+  const known = capError === null && !mirrorCost.loading
+  const capBelowOwn = known && Number(settings.cap) < Number(firstRunCap(bucket, settings.collab))
+  const capBelowPlatform = known && !capBelowOwn && Number(settings.cap) < Number(firstRunCap(platform, settings.collab))
   const Heading = ownerId ? 'h4' : 'h3'
   const commands = nameError === null && capError === null ? mirrorCliCommands({ github, ...settings, ownerId }) : null
   const alias = `/github.com/${github.owner}/${github.name}/`
@@ -1306,9 +1314,14 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
           <Input id="mirror-cli-cap" value={settings.cap} onChange={(e) => onSettings({ ...settings, cap: e.target.value })} inputMode="decimal" className="font-mono" autoComplete="off" aria-invalid={capError !== null} />
         </Field>
         {capError ? <Hint tone="danger">{capError}</Hint> : null}
-        {capBelow ? (
+        {capBelowOwn ? (
           <Hint tone="caution">
-            Below this mirror&apos;s estimate of about {formatDashAmount(estimate)} DASH<FiatNote dash={estimate} /> with packs on Platform: dg import would stop before it starts. Raise the cap, or set your own storage for dg first.
+            Below this mirror&apos;s estimate of about {formatDashAmount(ownEstimate)} DASH<FiatNote dash={ownEstimate} /> even with your own storage: dg import would stop before it starts.
+          </Hint>
+        ) : null}
+        {capBelowPlatform ? (
+          <Hint>
+            Sized for a backup to your own storage. With packs on Platform (about {formatDashAmount(platformEstimate)} DASH<FiatNote dash={platformEstimate} />), dg import stops before writing anything.
           </Hint>
         ) : null}
         <MirrorCostSummary github={github} state={mirrorCost} records={settings.collab} />
@@ -1359,7 +1372,9 @@ export function ReadyCard({ identity, github, repo, onSetup }: {
   repo: { name: string; visibility?: 'public' | 'private' }
   onSetup: () => void
 }): JSX.Element {
-  const [settings, setSettings] = useState<MirrorCliSettings>({ name: repo.name, collab: false, cap: '0.2' })
+  const mirrorCost = useMirrorCost(github)
+  const [chosen, setSettings] = useState<{ collab: boolean; cap: string | null }>({ collab: false, cap: null })
+  const settings: MirrorCliSettings = { name: repo.name, collab: chosen.collab, cap: chosen.cap ?? firstRunCap(mirrorCost.cost.bucket, chosen.collab) }
   return (
     <li className="space-y-4 rounded-lg border border-verify/30 bg-white p-4 dark:bg-anvil-900" data-testid="mirror-ready">
       <h2 className="text-prose">Your Forge repo is ready</h2>
@@ -1368,7 +1383,7 @@ export function ReadyCard({ identity, github, repo, onSetup }: {
         <Button variant="outline" onClick={onSetup}>Set up the Action</Button>
       </div>
       <h3 className="text-dense font-medium">Fill it now from the command line</h3>
-      <CliStep github={github} settings={settings} onSettings={setSettings} ownerId={identity} privateDest={repo.visibility === 'private'} />
+      <CliStep github={github} settings={settings} onSettings={(next) => setSettings({ collab: next.collab, cap: next.cap === settings.cap ? chosen.cap : next.cap })} ownerId={identity} privateDest={repo.visibility === 'private'} />
     </li>
   )
 }

@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   countComments,
   estimateMirrorCost,
   firstRunCap,
   formatDashAmount,
+  githubActivity,
+  KEEP_FOR_WIZARD,
   lastPage,
   readGithubActivity,
   suggestedKeyBudget,
@@ -25,6 +27,8 @@ const BITCOIN: GithubActivity = {
   branches: 6,
   tags: 377,
   releases: 74,
+  openPrs: 492,
+  releaseText: { bytes: 439, longShare: 0 },
   bodies: { item: 1981, comment: 840, reviewComment: 392 },
 }
 const BITCOIN_KIB = 334_970
@@ -32,14 +36,14 @@ const BITCOIN_KIB = 334_970
 describe('estimateMirrorCost', () => {
   it('prices bitcoin/bitcoin: code off Platform is cheap, on Platform is not, and the records dwarf both', () => {
     const c = estimateMirrorCost(BITCOIN_KIB, BITCOIN)
-    expect(c.bucket.codeTotal).toBeCloseTo(0.358, 2)
+    expect(c.bucket.codeTotal).toBeCloseTo(0.367, 2)
     expect(c.platform.codeTotal).toBeGreaterThan(125)
     expect(c.platform.codeTotal).toBeLessThan(130)
     expect(c.bucket.recordsDash).toBeGreaterThan(450)
     expect(c.bucket.recordsDash).toBeLessThan(520)
     expect(c.platform.recordsDash).toBe(c.bucket.recordsDash)
     expect(c.bucket.fullTotal).toBeCloseTo(c.bucket.codeTotal + c.bucket.recordsDash)
-    expect(c.bucket.records.map((l) => l.key)).toEqual(['issues', 'prs', 'comments', 'reviewComments', 'reviews', 'transitions', 'labels'])
+    expect(c.bucket.records.map((l) => l.key)).toEqual(['issues', 'prs', 'comments', 'reviewComments', 'reviews', 'transitions', 'labels', 'prHeads'])
     expect(c.bucket.records.find((l) => l.key === 'transitions')?.count).toBe(9119 + 26021 - 882)
     expect(c.bucket.firstUpload.find((l) => l.key === 'refs')?.count).toBe(383)
   })
@@ -61,7 +65,7 @@ describe('firstRunCap and suggestedKeyBudget', () => {
     expect(Number(firstRunCap(small.bucket, false))).toBeGreaterThan(ACTION_COST_CAP)
     const big = estimateMirrorCost(BITCOIN_KIB, BITCOIN)
     // 383 refs and 74 releases: the old fixed 0.1 stopped this first run at cap_exceeded.
-    expect(firstRunCap(big.bucket, false)).toBe('0.54')
+    expect(firstRunCap(big.bucket, false)).toBe('0.59')
     expect(Number(firstRunCap(big.platform, false))).toBeGreaterThan(big.platform.codeTotal * 1.3)
     expect(Number(firstRunCap(big.bucket, true))).toBeGreaterThan(big.bucket.recordsDash * 2)
   })
@@ -109,6 +113,7 @@ describe('reading the counts from GitHub', () => {
     const { fetch, urls } = github([
       [/search\/issues/, { total_count: 30, items: [{ body: 'abcd', labels: [{}, {}] }, { body: '', labels: [] }] }],
       [/\/pulls\?state=all/, [{}], last(12)],
+      [/\/pulls\?state=open/, [{}], last(2)],
       [/\/issues\/comments/, [comment('2020-01-01T00:00:00Z')], undefined],
       [/\/pulls\/comments/, [{ body: 'ab' }, { body: 'abcd' }], undefined],
       [/\/branches/, [{}], last(3)],
@@ -116,9 +121,9 @@ describe('reading the counts from GitHub', () => {
       [/\/releases/, [], undefined],
     ])
     const a = await readGithubActivity({ owner: 'o', name: 'r', openIssues: 4 }, fetch)
-    expect(a).toMatchObject({ issues: 18, prs: 12, open: 4, comments: 1, reviewComments: 2, reviews: 2, labelsPerItem: 1, branches: 3, tags: 5, releases: 0 })
+    expect(a).toMatchObject({ openPrs: 2, releaseText: { bytes: 0, longShare: 0 }, issues: 18, prs: 12, open: 4, comments: 1, reviewComments: 2, reviews: 2, labelsPerItem: 1, branches: 3, tags: 5, releases: 0 })
     expect(a.bodies).toEqual({ item: 2, comment: 10, reviewComment: 3 })
-    expect(urls).toHaveLength(7)
+    expect(urls).toHaveLength(8)
     expect(urls.every((u) => !u.endsWith('/repos/o/r'))).toBe(true)
   })
 
@@ -141,5 +146,55 @@ describe('reading the counts from GitHub', () => {
       [/page=300/, Array.from({ length: 100 }, () => comment('2024-01-01T00:00:00Z'))],
     ])
     expect(await countComments('https://api.github.com/repos/o/r', fetch)).toEqual({ count: 30_000 + 700, atLeast: false })
+  })
+})
+
+describe('githubActivity', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function storage(seed: Record<string, string> = {}): Map<string, string> {
+    const m = new Map(Object.entries(seed))
+    vi.stubGlobal('localStorage', { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) })
+    return m
+  }
+
+  it('answers from a day-old count kept in this browser without asking GitHub', async () => {
+    storage({ 'forge.mirror.activity.v2:keep/me': JSON.stringify({ at: Date.now() - 60_000, activity: BITCOIN }) })
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    expect(await githubActivity({ owner: 'Keep', name: 'Me' })).toEqual(BITCOIN)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('ignores a kept count of another shape, and reads again after a failure', async () => {
+    const kept = storage({ 'forge.mirror.activity.v2:old/shape': JSON.stringify({ at: Date.now(), activity: { issues: 1 } }) })
+    const fetch = vi.fn(async () => new Response('{}', { status: 500 }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(githubActivity({ owner: 'old', name: 'shape' })).rejects.toThrow('GitHub answered 500')
+    const calls = fetch.mock.calls.length
+    await expect(githubActivity({ owner: 'old', name: 'shape' })).rejects.toThrow()
+    expect(fetch.mock.calls.length).toBeGreaterThan(calls)
+    expect(JSON.parse(kept.get('forge.mirror.activity.v2:old/shape')!).activity).toEqual({ issues: 1 })
+  })
+
+  it('keeps working when this browser has no storage', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') } })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })))
+    await expect(githubActivity({ owner: 'no', name: 'storage' })).resolves.toMatchObject({ prs: 0, comments: 0 })
+  })
+})
+
+describe('the comment windows and the anonymous limit', () => {
+  it('skips the windows when the wizard would run short of anonymous lookups, and says "at least"', async () => {
+    const urls: string[] = []
+    const fetch = (async (url: string) => {
+      urls.push(url)
+      const capped = url.includes('/issues/comments')
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'x-ratelimit-remaining': String(KEEP_FOR_WIZARD), ...(capped ? { link: last(300).replace('per_page=1', 'per_page=100') } : {}) } })
+    }) as unknown as typeof globalThis.fetch
+    const a = await readGithubActivity({ owner: 'o', name: 'r' }, fetch)
+    expect(a.comments).toBe(30_000)
+    expect(a.commentsAtLeast).toBe(true)
+    expect(urls.filter((u) => u.includes('page=300'))).toHaveLength(0)
   })
 })

@@ -55,8 +55,10 @@ export const MIRROR_RATES = {
   labelEvent: 0.00052,
   /** A branch or tag the first run writes (a ref update of a new name, its manifest share). */
   ref: 0.0008,
-  /** A release (a short tag and notes): 61.7M–73.3M credits. */
+  /** A release (a short tag and notes): 61.7M–73.3M credits; its notes are priced per byte. */
   release: 0.0007,
+  /** Release notes longer than the field: their artifact's manifests (180M credits), any storage. */
+  longReleaseNotes: 0.0018,
 } as const
 
 /** The header and source link the importer adds to every mirrored text (`imported` + URL). */
@@ -88,6 +90,10 @@ export interface GithubActivity {
   readonly branches: number
   readonly tags: number
   readonly releases: number
+  /** Open PRs: with `prs` synced, each head is pushed as a ref of its own. */
+  readonly openPrs: number
+  /** Mean bytes of a release's notes and asset list, and the share longer than the field. */
+  readonly releaseText: { readonly bytes: number; readonly longShare: number }
   /** Mean body bytes in GitHub's samples. */
   readonly bodies: { readonly item: number; readonly comment: number; readonly reviewComment: number }
 }
@@ -106,6 +112,8 @@ export interface ChoiceCost {
   /** The first upload of code and releases: pack bytes (Platform only), refs, releases. */
   readonly firstUpload: readonly CostLine[]
   readonly firstUploadDash: number
+  /** The releases' part of the first upload (the importer prices long notes higher). */
+  readonly releasesDash: number
   /** Each later push (a small one; Platform adds the new code's bytes). */
   readonly perPushDash: number
   /** Issue, PR, comment and review records (the same for both choices), when counted. */
@@ -151,6 +159,7 @@ export function recordLines(a: GithubActivity): CostLine[] {
     line('reviews', 'Reviews (estimated)', a.reviews, r.review + textDash(header + DEFAULT_BODY.review)),
     line('transitions', 'Closes and merges', closed, r.transition),
     line('labels', 'Labels on them', Math.round(a.labelsPerItem * (a.issues + a.prs)), r.labelEvent),
+    line('prHeads', 'Open PR branches', a.openPrs, r.ref),
   ]
   return lines.filter((l) => (l.count ?? 0) > 0)
 }
@@ -160,7 +169,10 @@ export function estimateMirrorCost(sizeKib: number, activity: GithubActivity | n
   const codeMib = Math.max(0, sizeKib) / 1024
   const refs = activity ? activity.branches + activity.tags : 1
   const releases = activity?.releases ?? 0
-  const common = [line('refs', 'Branches and tags', refs, MIRROR_RATES.ref), line('releases', 'Releases', releases, MIRROR_RATES.release)].filter((l) => (l.count ?? 0) > 0)
+  const text = activity?.releaseText ?? { bytes: 0, longShare: 0 }
+  const releaseEach = MIRROR_RATES.release + textDash(text.bytes) + text.longShare * MIRROR_RATES.longReleaseNotes
+  const common = [line('refs', 'Branches and tags', refs, MIRROR_RATES.ref), line('releases', 'Releases', releases, releaseEach)].filter((l) => (l.count ?? 0) > 0)
+  const releasesDash = releases * releaseEach
   const records = activity ? recordLines(activity) : []
   const recordsDash = sum(records)
   const choice = (kind: 'bucket' | 'platform'): ChoiceCost => {
@@ -172,6 +184,7 @@ export function estimateMirrorCost(sizeKib: number, activity: GithubActivity | n
       kind,
       firstUpload,
       firstUploadDash,
+      releasesDash,
       perPushDash: kind === 'platform' ? PUSH_COST_DASH.platform.max : PUSH_COST_DASH.byo.max,
       records,
       recordsDash,
@@ -186,7 +199,7 @@ export function formatMib(mib: number): string {
   if (mib >= 1024) return `${(mib / 1024).toFixed(1)} GiB`
   if (mib >= 10) return `${Math.round(mib)} MiB`
   if (mib >= 0.1) return `${mib.toFixed(1)} MiB`
-  return `${Math.max(1, Math.round(mib * 1024))} KiB`
+  return `${mib > 0 ? Math.max(1, Math.round(mib * 1024)) : 0} KiB`
 }
 
 /** DASH for copy: two significant figures below 1, whole or one decimal above. */
@@ -200,12 +213,13 @@ export function formatDashAmount(dash: number): string {
 
 /**
  * A per-run `cost-cap` the first run fits under. `forge-import` refuses a run whose estimate is
- * above the cap, and its estimate is an upper bound: 1.08–1.27x the charge for code, and up to
- * about 2x for issue and comment documents, each priced as its first. So the cap is the expected
- * charge with that headroom, plus 0.05 DASH, rounded up to a cent; at least 0.1.
+ * above the cap, and its estimate is an upper bound: 1.08–1.27x the charge for code and refs, and
+ * up to about 2x for releases and issue and comment documents, each priced as its first. So the
+ * cap is the expected charge with that headroom, plus 0.05 DASH, rounded up to a cent; at least 0.1.
+ * `dg import --max-spend` is checked against the same estimate.
  */
 export function firstRunCap(choice: ChoiceCost, records: boolean): string {
-  const estimate = choice.codeTotal * 1.35 + (records ? choice.recordsDash * 2 : 0) + 0.05
+  const estimate = (choice.codeTotal - choice.releasesDash) * 1.35 + choice.releasesDash * 2 + (records ? choice.recordsDash * 2 : 0) + 0.05
   return String(Math.max(0.1, Math.ceil(estimate * 100) / 100))
 }
 
@@ -231,23 +245,34 @@ export function lastPage(link: string | null): number | null {
   return m ? Number(m[1]) : null
 }
 
-async function getJson(url: string, fetchImpl: Fetch): Promise<{ body: unknown; link: string | null }> {
+async function getJson(url: string, fetchImpl: Fetch): Promise<{ body: unknown; link: string | null; remaining: number | null }> {
   const res = await fetchImpl(url, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit' })
   if ((res.status === 403 || res.status === 429) && res.headers.get('x-ratelimit-remaining') === '0') {
     const reset = Number(res.headers.get('x-ratelimit-reset'))
     const at = Number.isFinite(reset) && reset > 0 ? ` after ${new Date(reset * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ' later'
-    throw new Error(`GitHub's anonymous lookups from this address are used up for the hour: try again${at}`)
+    throw new Error(`GitHub's limit on anonymous lookups from this address is used up: try again${at}`)
   }
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`)
-  return { body: await res.json(), link: res.headers.get('link') }
+  const remaining = Number(res.headers.get('x-ratelimit-remaining') ?? NaN)
+  return { body: await res.json(), link: res.headers.get('link'), remaining: Number.isFinite(remaining) ? remaining : null }
 }
 
+/**
+ * Anonymous core requests left after the counts, below which the comment windows are skipped: the
+ * wizard's own lookups (the repository check, the pinned commit) share GitHub's 60 an hour.
+ */
+export const KEEP_FOR_WIZARD = 25
+
 /** A list's length from a page of `perPage`: exact when it fits one page, else rounded up. */
-async function countList(url: string, perPage: number, fetchImpl: Fetch): Promise<{ count: number; items: readonly Record<string, unknown>[] }> {
-  const { body, link } = await getJson(`${url}${url.includes('?') ? '&' : '?'}per_page=${perPage}`, fetchImpl)
+async function countList(url: string, perPage: number, fetchImpl: Fetch): Promise<{ count: number; items: readonly Record<string, unknown>[]; remaining: number | null }> {
+  const { body, link, remaining } = await getJson(`${url}${url.includes('?') ? '&' : '?'}per_page=${perPage}`, fetchImpl)
   const items = Array.isArray(body) ? (body as Record<string, unknown>[]) : []
   const last = lastPage(link)
-  return { count: last === null ? items.length : last * perPage, items }
+  return { count: last === null ? items.length : last * perPage, items, remaining }
+}
+
+function bytes(v: unknown): number {
+  return typeof v === 'string' ? new TextEncoder().encode(v).length : 0
 }
 
 async function searchCount(q: string, fetchImpl: Fetch, perPage = 1): Promise<{ total: number; items: readonly Record<string, unknown>[] }> {
@@ -257,7 +282,7 @@ async function searchCount(q: string, fetchImpl: Fetch, perPage = 1): Promise<{ 
 }
 
 function meanBytes(items: readonly Record<string, unknown>[], field: string, fallback: number): number {
-  const sizes = items.map((i) => (typeof i[field] === 'string' ? new TextEncoder().encode(i[field] as string).length : 0))
+  const sizes = items.map((i) => bytes(i[field]))
   return sizes.length === 0 ? fallback : sizes.reduce((s, n) => s + n, 0) / sizes.length
 }
 
@@ -271,11 +296,11 @@ export const MAX_COMMENT_WINDOWS = 15
  * an overcount, never under). bitcoin/bitcoin: 254,850 in 10 requests, against 252,205 paged.
  * Stops after {@link MAX_COMMENT_WINDOWS} windows with what it has counted (`atLeast`).
  */
-export async function countComments(base: string, fetchImpl: Fetch): Promise<{ count: number; atLeast: boolean }> {
+export async function countComments(base: string, fetchImpl: Fetch, budget = MAX_COMMENT_WINDOWS): Promise<{ count: number; atLeast: boolean }> {
   const window = GITHUB_COMMENT_COUNT_CAP
   let total = 0
   let since: string | null = null
-  for (let i = 0; i < MAX_COMMENT_WINDOWS; i++) {
+  for (let i = 0; i < Math.min(budget, MAX_COMMENT_WINDOWS); i++) {
     const at = since === null ? '' : `&since=${encodeURIComponent(since)}`
     const { body } = await getJson(`${base}/issues/comments?sort=created&direction=asc&per_page=100&page=${window / 100}${at}`, fetchImpl)
     const items = Array.isArray(body) ? (body as Record<string, unknown>[]) : []
@@ -289,29 +314,35 @@ export async function countComments(base: string, fetchImpl: Fetch): Promise<{ c
     const rest = await countList(`${base}/issues/comments?sort=created&direction=asc${at}`, 100, fetchImpl)
     return { count: total + rest.count, atLeast: false }
   }
-  return { count: total, atLeast: true }
+  return { count: Math.max(total, window), atLeast: true }
 }
 
 /**
- * Read a public repository's counts from GitHub: 7 anonymous requests (one of them a search),
- * and for a repository past 30,000 comments one more per 30,000 ({@link countComments}).
+ * Read a public repository's counts from GitHub: 8 anonymous requests (one of them a search),
+ * and for a repository past 30,000 comments one more per 30,000 ({@link countComments}), as long
+ * as {@link KEEP_FOR_WIZARD} requests stay for the wizard (else its comments are "at least").
  */
 export async function readGithubActivity(repo: GithubName & { readonly openIssues?: number }, fetchImpl: Fetch = fetch): Promise<GithubActivity> {
   const base = `${GITHUB_API}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`
   const slug = `repo:${repo.owner}/${repo.name}`
-  const [all, prs, comments, reviewComments, branches, tags, releases] = await Promise.all([
+  const [all, prs, openPrs, comments, reviewComments, branches, tags, releases] = await Promise.all([
     searchCount(slug, fetchImpl, 100),
     countList(`${base}/pulls?state=all`, 1, fetchImpl),
+    countList(`${base}/pulls?state=open`, 1, fetchImpl),
     countList(`${base}/issues/comments?sort=created&direction=desc`, 100, fetchImpl),
     countList(`${base}/pulls/comments?sort=created&direction=desc`, 100, fetchImpl),
     countList(`${base}/branches`, 1, fetchImpl),
     countList(`${base}/tags`, 1, fetchImpl),
-    countList(`${base}/releases`, 1, fetchImpl),
+    countList(`${base}/releases`, 100, fetchImpl),
   ])
   // Saved progress from before `openIssues` was read: every issue and PR is priced as closed.
   const open = repo.openIssues ?? 0
   const items = Math.max(all.total, prs.count)
-  const counted = comments.count >= GITHUB_COMMENT_COUNT_CAP ? await countComments(base, fetchImpl) : { count: comments.count, atLeast: false }
+  const left = Math.min(...[prs, openPrs, comments, reviewComments, branches, tags, releases].map((r) => r.remaining ?? Infinity))
+  const windows = Number.isFinite(left) ? Math.max(0, left - KEEP_FOR_WIZARD) : MAX_COMMENT_WINDOWS
+  const counted = comments.count >= GITHUB_COMMENT_COUNT_CAP ? await countComments(base, fetchImpl, windows) : { count: comments.count, atLeast: false }
+  const notes = releases.items.map((r) => bytes(r['body']))
+  const assetBytes = releases.items.map((r) => Math.min(4096, JSON.stringify(r['assets'] ?? []).length))
   const labels = all.items.map((i) => (Array.isArray(i['labels']) ? i['labels'].length : 0))
   return {
     issues: Math.max(0, items - prs.count),
@@ -325,6 +356,11 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
     branches: branches.count,
     tags: tags.count,
     releases: releases.count,
+    openPrs: openPrs.count,
+    releaseText: {
+      bytes: notes.length === 0 ? 0 : notes.reduce((t, n, i) => t + Math.min(n, FIELD_CAP_BYTES) + (assetBytes[i] ?? 0) + 60, 0) / notes.length,
+      longShare: notes.length === 0 ? 0 : notes.filter((n) => n > FIELD_CAP_BYTES).length / notes.length,
+    },
     bodies: {
       item: meanBytes(all.items, 'body', DEFAULT_BODY.item),
       comment: meanBytes(comments.items, 'body', DEFAULT_BODY.comment),
@@ -334,7 +370,7 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
 }
 
 const cache = new Map<string, Promise<GithubActivity>>()
-const STORE_PREFIX = 'forge.mirror.activity.v1:'
+const STORE_PREFIX = 'forge.mirror.activity.v2:'
 /** Counts are kept in this browser for a day: GitHub allows 60 anonymous requests an hour. */
 export const ACTIVITY_TTL_MS = 24 * 60 * 60 * 1000
 
@@ -342,8 +378,9 @@ function stored(key: string): GithubActivity | null {
   try {
     const raw = localStorage.getItem(STORE_PREFIX + key)
     const saved = raw ? (JSON.parse(raw) as { at?: unknown; activity?: unknown }) : null
-    if (saved && typeof saved.at === 'number' && Date.now() - saved.at < ACTIVITY_TTL_MS && typeof saved.activity === 'object' && saved.activity !== null) {
-      return saved.activity as GithubActivity
+    const a = saved?.activity as Partial<GithubActivity> | undefined
+    if (saved && typeof saved.at === 'number' && Date.now() - saved.at < ACTIVITY_TTL_MS && typeof a?.bodies === 'object' && typeof a.releaseText === 'object' && typeof a.openPrs === 'number') {
+      return a as GithubActivity
     }
   } catch {
     /* no storage: read GitHub again */

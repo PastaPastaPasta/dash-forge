@@ -46,7 +46,8 @@ const TITLES: Readonly<Record<StepId, string>> = {
   wait: 'The first mirror run',
 }
 
-const DEFAULT_CLI = { name: null, collab: false, cap: '0.2' }
+/** `cap: null`: sized from the estimate for storage of your own (a typed or linked cap wins). */
+const DEFAULT_CLI: { name: string | null; collab: boolean; cap: string | null } = { name: null, collab: false, cap: null }
 const MIRROR_PARAMS = ['way', 'repo', 'name', 'collab', 'cap']
 
 /** Keep Next's router tree intact and tolerate Safari's history write limit. */
@@ -128,11 +129,11 @@ export function MirrorWizard(): JSX.Element {
   const progressRef = useRef(progress)
   const [loaded, setLoaded] = useState<string | null>(null)
   const [query, setQuery] = useState<URLSearchParams | null>(null)
-  const [cli, setCli] = useState<{ name: string | null; collab: boolean; cap: string }>(DEFAULT_CLI)
+  const [cli, setCli] = useState(DEFAULT_CLI)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     setQuery(params)
-    setCli({ name: params.get('name'), collab: params.get('collab') === '1', cap: params.get('cap') ?? '0.2' })
+    setCli({ name: params.get('name'), collab: params.get('collab') === '1', cap: params.get('cap') })
   }, [])
   const [reopened, setReopened] = useState<StepId | null>(null)
   // The runner key's `dfk1:` value lives only here, in this tab, until it is pasted into GitHub,
@@ -210,7 +211,8 @@ export function MirrorWizard(): JSX.Element {
     if (way === 'action' || way === 'cli') update({ way })
   }, [settled, query, progress.way, update])
 
-  const cliSettings: MirrorCliSettings = { ...cli, name: cli.name ?? suggestForgeName(progress.github?.name ?? '') }
+  const mirrorCost = useMirrorCost(progress.github)
+  const cliSettings: MirrorCliSettings = { ...cli, name: cli.name ?? suggestForgeName(progress.github?.name ?? ''), cap: cli.cap ?? firstRunCap(mirrorCost.cost.bucket, cli.collab) }
   useEffect(() => {
     // No way chosen yet: a `?repo=` from a GitHub address stays until one is (sign-out clears it).
     if (!settled || query === null || progress.way === null) return
@@ -226,11 +228,12 @@ export function MirrorWizard(): JSX.Element {
       if (source) url.searchParams.set('repo', source)
       if (progress.github !== null || cli.name !== null) url.searchParams.set('name', cliSettings.name)
       url.searchParams.set('collab', cliSettings.collab ? '1' : '0')
-      url.searchParams.set('cap', cliSettings.cap)
+      if (cli.cap !== null) url.searchParams.set('cap', cli.cap)
+      else url.searchParams.delete('cap')
       replaceMirrorUrl(url)
     }, 300)
     return () => clearTimeout(timer)
-  }, [settled, query, progress.way, progress.github, cli.name, cliSettings.name, cliSettings.collab, cliSettings.cap])
+  }, [settled, query, progress.way, progress.github, cli.name, cli.cap, cliSettings.name, cliSettings.collab])
 
   const restart = (): void => {
     setMade(null)
@@ -242,8 +245,6 @@ export function MirrorWizard(): JSX.Element {
     openedAt.current = Date.now()
     show({ ...EMPTY_PROGRESS, startedAt: openedAt.current })
   }
-
-  const mirrorCost = useMirrorCost(progress.github)
 
   const firsts = useAsync(() => repoCreationFirsts(sdk!, identity!, forge!.core), [identity ?? '', sdk !== null], { enabled: sdk !== null && identity !== null && forge !== null })
 
@@ -329,7 +330,7 @@ export function MirrorWizard(): JSX.Element {
     }} />
     if (s === 'cli' && progress.github) return (
       <>
-        <CliStep github={progress.github} settings={cliSettings} onSettings={setCli} />
+        <CliStep github={progress.github} settings={cliSettings} onSettings={(next) => setCli({ name: next.name, collab: next.collab, cap: next.cap === cliSettings.cap ? cli.cap : next.cap })} />
         <div className="space-y-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
           <button type="button" className="inline-flex items-center text-left text-dense text-forge-700 underline dark:text-forge-400 coarse:min-h-11" onClick={() => update({ way: 'action' })}>Maintain it on GitHub? Keep it in sync automatically instead.</button>
           <div><Button variant="ghost" size="sm" onClick={restart}>Start over</Button></div>
@@ -358,7 +359,7 @@ export function MirrorWizard(): JSX.Element {
             secret={secret}
             onMakingChange={setMakingKey}
             suggestedBudget={suggestedKeyBudget(firstRunCap(mirrorCost.cost[chosenKind], false))}
-            firstRunDash={mirrorCost.cost[chosenKind].codeTotal}
+            firstRunDash={Number(firstRunCap(mirrorCost.cost[chosenKind], false))}
             onCreated={(runnerKey, value) => {
               if (identityRef.current === identity) {
                 setMade({ identity, value })

@@ -346,7 +346,8 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     await act(async () => button('Continue').click())
     await act(async () => button('Answer GitHub').click())
     expect(host.querySelector<HTMLInputElement>('#mirror-cli-name')!.value).toBe('repo')
-    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.2')
+    // A new mirror's cap is sized for storage of your own (a tiny repo: the 0.1 floor).
+    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.1')
     expect(host.querySelector<HTMLInputElement>('[data-testid="mirror-cli"] input[type="checkbox"]')!.checked).toBe(false)
   })
 
@@ -358,7 +359,8 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     expect(state('cli')).toBe('active')
     expect(host.textContent).toContain('github.com/bob/other')
     expect(host.textContent).not.toContain('github.com/octo/repo')
-    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.2')
+    // A new mirror's cap is sized for storage of your own (a tiny repo: the 0.1 floor).
+    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.1')
   })
 
   it('keeps a signed-out person’s answers when they sign in', async () => {

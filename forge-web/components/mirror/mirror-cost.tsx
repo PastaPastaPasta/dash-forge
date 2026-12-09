@@ -7,6 +7,7 @@ import { useAsync } from '@/hooks/use-async'
 import { PUSH_COST_DASH } from '@/lib/sdk/cost'
 import {
   EXPENSIVE_DASH,
+  firstRunCap,
   RUNNER_KEY_MAX_DASH,
   estimateMirrorCost,
   formatDashAmount,
@@ -104,12 +105,12 @@ export function MirrorCostSummary({
   const { cost, activity, loading, uncounted, retry } = state
   const atLeast = !cost.counted && !loading
   const choices: ChoiceCost[] = only ? [cost[only]] : [cost.bucket, cost.platform]
-  const showRecords = records !== false && cost.counted
+  const showRecords = records !== false && (cost.counted || loading)
   const saving = cost.platform.codeTotal - cost.bucket.codeTotal
   const expensiveCode = !only && cost.platform.codeTotal >= EXPENSIVE_DASH
   const expensiveRecords = records !== false && cost.counted && cost.bucket.recordsDash >= EXPENSIVE_DASH
   const chosen = only ? cost[only] : null
-  const firstRun = chosen ? (records ? chosen.fullTotal : chosen.codeTotal) : null
+  const firstRun = chosen ? Number(firstRunCap(chosen, records === true)) : null
   return (
     <section className="space-y-2 rounded-md border border-anvil-200 p-3 text-dense dark:border-anvil-750" aria-label={heading} data-testid="mirror-cost">
       <p className="font-medium">
@@ -120,10 +121,11 @@ export function MirrorCostSummary({
         {choices.map((c) => (
           <li key={c.kind} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5" data-testid={`mirror-cost-${c.kind}`}>
             <span>
-              {records === true ? 'Total' : 'Code backup'}, <span className="font-medium">{labels[c.kind]}</span>
+              <span className="font-medium">{labels[c.kind]}</span>
+              <span className="text-fg-muted"> · {records === true ? 'total' : 'code backup'}</span>
               {!only && c.kind === 'bucket' && saving > 0.001 ? <span className="ml-1.5 text-[12px] text-verify-700 dark:text-verify-400">cheapest</span> : null}
             </span>
-            <Dash dash={records === true ? c.fullTotal : c.codeTotal} strong atLeast={atLeast} />
+            {loading ? <span className="font-mono text-fg-muted">…</span> : <Dash dash={records === true ? c.fullTotal : c.codeTotal} strong atLeast={atLeast} />}
           </li>
         ))}
         {showRecords && records !== true ? (
@@ -164,7 +166,7 @@ export function MirrorCostSummary({
         <p className="flex gap-1.5 text-caution-700 dark:text-caution-400" data-testid="mirror-cost-key-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>
-            The first run needs about <Dash dash={firstRun} />, more than a runner key can hold ({RUNNER_KEY_MAX_DASH} DASH). {only === 'platform' ? 'Use your own bucket, or ' : ''}{records ? 'leave issues and PRs out, or ' : ''}do the first copy with dg import from your computer, then let the Action keep it in sync.
+            The first run can need up to about <Dash dash={firstRun} />, more than a runner key can hold ({RUNNER_KEY_MAX_DASH} DASH). {only === 'platform' ? 'Use your own bucket, or ' : ''}{records ? 'leave issues and PRs out, or ' : ''}do the first copy with dg import from your computer, then let the Action keep it in sync.
           </span>
         </p>
       ) : null}
