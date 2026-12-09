@@ -15,7 +15,7 @@ import { CopyRow } from '@/components/ui/copy-row'
 import { SecretValue } from '@/components/ui/secret-value'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { MirrorCostSummary, useMirrorCost, type MirrorCostState } from '@/components/mirror/mirror-cost'
-import { RUNNER_KEY_MAX_DASH, firstRunCap, formatDashAmount } from '@/lib/mirror/cost'
+import { RUNNER_KEY_MAX_DASH, firstRunCap, formatDashAmount, importerEstimate } from '@/lib/mirror/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { CopyBlock } from '@/components/storage/copy-block'
 import { StorageWizardView } from '@/components/storage/storage-wizard'
@@ -913,7 +913,7 @@ export function WorkflowStep({
               label="Cost cap per run (DASH)"
               htmlFor="mirror-cost-cap"
               // Why it is above the Action's own default (QW4-045).
-              hint={<>{github.private === true ? <>A starting guess sized for a small repo: GitHub won&apos;t tell this browser a private repo&apos;s size. If the first run needs more, it stops safely at the cap (cap_exceeded): raise the cap and run it again. </> : <>Sized for this repository&apos;s first run{collab ? ', issues and PRs included' : ''}, with room for the run&apos;s own estimate, which prices every write high. </>}A run that would spend more stops first{capError === null ? <FiatNote dash={Number(costCap)} kind="bound" /> : null}. Lower it to the Action&apos;s default of {ACTION_COST_CAP} DASH<FiatNote dash={Number(ACTION_COST_CAP)} kind="bound" /> once the mirror is up.</>}
+              hint={<>{github.private === true || mirrorCost.uncounted !== null ? <>A starting guess: {github.private === true ? 'GitHub won’t tell this browser a private repo’s size' : 'GitHub didn’t give this repository’s counts'}. If the first run needs more, it stops safely at the cap (cap_exceeded): raise the cap and run it again. </> : <>Sized for this repository&apos;s first run{collab ? ', issues and PRs included' : ''}, with room for the run&apos;s own estimate, which prices every write high. </>}A run that would spend more stops first{capError === null ? <FiatNote dash={Number(costCap)} kind="bound" /> : null}. Lower it to the Action&apos;s default of {ACTION_COST_CAP} DASH<FiatNote dash={Number(ACTION_COST_CAP)} kind="bound" /> once the mirror is up.</>}
             >
               <Input id="mirror-cost-cap" inputMode="decimal" value={costCap} onChange={(e) => setCostCap(e.target.value)} className="font-mono" autoComplete="off" aria-invalid={capError !== null} />
             </Field>
@@ -1282,12 +1282,11 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
   const mirrorCost = useMirrorCost(github)
   // dg import stores packs on Platform unless dg has storage of its own: price that.
   const { bucket, platform } = mirrorCost.cost
-  const ownEstimate = settings.collab ? bucket.fullTotal : bucket.codeTotal
-  const platformEstimate = settings.collab ? platform.fullTotal : platform.codeTotal
-  // dg refuses when its own estimate, an upper bound, is above the cap: compare with the cap that fits it.
+  const ownEstimate = importerEstimate(bucket, settings.collab)
+  const platformEstimate = importerEstimate(platform, settings.collab)
   const known = capError === null && !mirrorCost.loading
-  const capBelowOwn = known && Number(settings.cap) < Number(firstRunCap(bucket, settings.collab))
-  const capBelowPlatform = known && !capBelowOwn && Number(settings.cap) < Number(firstRunCap(platform, settings.collab))
+  const capBelowOwn = known && Number(settings.cap) < ownEstimate
+  const capBelowPlatform = known && !capBelowOwn && Number(settings.cap) < platformEstimate
   const Heading = ownerId ? 'h4' : 'h3'
   const commands = nameError === null && capError === null ? mirrorCliCommands({ github, ...settings, ownerId }) : null
   const alias = `/github.com/${github.owner}/${github.name}/`
@@ -1316,12 +1315,12 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
         {capError ? <Hint tone="danger">{capError}</Hint> : null}
         {capBelowOwn ? (
           <Hint tone="caution">
-            Below this mirror&apos;s estimate of about {formatDashAmount(ownEstimate)} DASH<FiatNote dash={ownEstimate} /> even with your own storage: dg import would stop before it starts.
+            Below dg&apos;s estimate for this mirror, about {formatDashAmount(ownEstimate)} DASH<FiatNote dash={ownEstimate} /> even with your own storage: dg import would stop before it starts.
           </Hint>
         ) : null}
         {capBelowPlatform ? (
           <Hint>
-            Sized for a backup to your own storage. With packs on Platform (about {formatDashAmount(platformEstimate)} DASH<FiatNote dash={platformEstimate} />), dg import stops before writing anything.
+            Sized for a backup to your own storage. With packs on Platform (dg estimates about {formatDashAmount(platformEstimate)} DASH<FiatNote dash={platformEstimate} />), dg import stops before writing anything.
           </Hint>
         ) : null}
         <MirrorCostSummary github={github} state={mirrorCost} records={settings.collab} />

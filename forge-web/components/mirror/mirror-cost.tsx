@@ -76,14 +76,13 @@ function Lines({ lines }: { lines: readonly CostLine[] }): JSX.Element {
 }
 
 /** What each storage choice is called. Storage of your own (a bucket or an IPFS pin) prices as `bucket`. */
-export const CHOICE_LABELS: Readonly<Record<ChoiceCost['kind'], string>> = { bucket: 'Your own bucket', platform: 'Dash Platform' }
+const CHOICE_LABELS: Readonly<Record<ChoiceCost['kind'], string>> = { bucket: 'Your own bucket', platform: 'Dash Platform' }
 
 /**
  * The whole mirror's price, one total per storage choice, the cheaper one named, details folded.
  * The code backup (code and releases, the default) leads; issues and PRs are an optional add-on.
  * `records`: issues and PRs are (true) or are not (false) part of the mirror, or not chosen yet.
  * `only`: show just the chosen storage. `onPickBucket`: a button that picks the cheaper choice.
- * `labels`: other names for the choices (storage of your own may be an IPFS pin).
  */
 export function MirrorCostSummary({
   github,
@@ -92,7 +91,6 @@ export function MirrorCostSummary({
   only,
   onPickBucket,
   heading = 'The mirror itself',
-  labels = CHOICE_LABELS,
 }: {
   github: GithubRepo
   state: MirrorCostState
@@ -100,7 +98,6 @@ export function MirrorCostSummary({
   only?: 'bucket' | 'platform'
   onPickBucket?: () => void
   heading?: string
-  labels?: Readonly<Record<ChoiceCost['kind'], string>>
 }): JSX.Element {
   const { cost, activity, loading, uncounted, retry } = state
   const atLeast = !cost.counted && !loading
@@ -121,7 +118,7 @@ export function MirrorCostSummary({
         {choices.map((c) => (
           <li key={c.kind} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5" data-testid={`mirror-cost-${c.kind}`}>
             <span>
-              <span className="font-medium">{labels[c.kind]}</span>
+              <span className="font-medium">{CHOICE_LABELS[c.kind]}</span>
               <span className="text-fg-muted"> · {records === true ? 'total' : 'code backup'}</span>
               {!only && c.kind === 'bucket' && saving > 0.001 ? <span className="ml-1.5 text-[12px] text-verify-700 dark:text-verify-400">cheapest</span> : null}
             </span>

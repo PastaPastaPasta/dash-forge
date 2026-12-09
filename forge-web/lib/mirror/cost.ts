@@ -219,8 +219,12 @@ export function formatDashAmount(dash: number): string {
  * `dg import --max-spend` is checked against the same estimate.
  */
 export function firstRunCap(choice: ChoiceCost, records: boolean): string {
-  const estimate = (choice.codeTotal - choice.releasesDash) * 1.35 + choice.releasesDash * 2 + (records ? choice.recordsDash * 2 : 0) + 0.05
-  return String(Math.max(0.1, Math.ceil(estimate * 100) / 100))
+  return String(Math.max(0.1, Math.ceil((importerEstimate(choice, records) + 0.05) * 100) / 100))
+}
+
+/** About what `forge-import` estimates for a first run (an upper bound): it refuses a lower cap. */
+export function importerEstimate(choice: ChoiceCost, records: boolean): number {
+  return (choice.codeTotal - choice.releasesDash) * 1.35 + choice.releasesDash * 2 + (records ? choice.recordsDash * 2 : 0)
 }
 
 /**
@@ -318,14 +322,14 @@ export async function countComments(base: string, fetchImpl: Fetch, budget = MAX
 }
 
 /**
- * Read a public repository's counts from GitHub: 8 anonymous requests (one of them a search),
+ * Read a public repository's counts from GitHub: 9 anonymous requests (one of them a search),
  * and for a repository past 30,000 comments one more per 30,000 ({@link countComments}), as long
  * as {@link KEEP_FOR_WIZARD} requests stay for the wizard (else its comments are "at least").
  */
 export async function readGithubActivity(repo: GithubName & { readonly openIssues?: number }, fetchImpl: Fetch = fetch): Promise<GithubActivity> {
   const base = `${GITHUB_API}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`
   const slug = `repo:${repo.owner}/${repo.name}`
-  const [all, prs, openPrs, comments, reviewComments, branches, tags, releases] = await Promise.all([
+  const [all, prs, openPrs, comments, reviewComments, branches, tags, releases, releaseSample] = await Promise.all([
     searchCount(slug, fetchImpl, 100),
     countList(`${base}/pulls?state=all`, 1, fetchImpl),
     countList(`${base}/pulls?state=open`, 1, fetchImpl),
@@ -333,6 +337,7 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
     countList(`${base}/pulls/comments?sort=created&direction=desc`, 100, fetchImpl),
     countList(`${base}/branches`, 1, fetchImpl),
     countList(`${base}/tags`, 1, fetchImpl),
+    countList(`${base}/releases`, 1, fetchImpl),
     countList(`${base}/releases`, 100, fetchImpl),
   ])
   // Saved progress from before `openIssues` was read: every issue and PR is priced as closed.
@@ -341,8 +346,8 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
   const left = Math.min(...[prs, openPrs, comments, reviewComments, branches, tags, releases].map((r) => r.remaining ?? Infinity))
   const windows = Number.isFinite(left) ? Math.max(0, left - KEEP_FOR_WIZARD) : MAX_COMMENT_WINDOWS
   const counted = comments.count >= GITHUB_COMMENT_COUNT_CAP ? await countComments(base, fetchImpl, windows) : { count: comments.count, atLeast: false }
-  const notes = releases.items.map((r) => bytes(r['body']))
-  const assetBytes = releases.items.map((r) => Math.min(4096, JSON.stringify(r['assets'] ?? []).length))
+  const notes = releaseSample.items.map((r) => bytes(r['body']))
+  const assetBytes = releaseSample.items.map((r) => Math.min(4096, JSON.stringify(r['assets'] ?? []).length))
   const labels = all.items.map((i) => (Array.isArray(i['labels']) ? i['labels'].length : 0))
   return {
     issues: Math.max(0, items - prs.count),

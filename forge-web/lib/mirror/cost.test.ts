@@ -118,12 +118,15 @@ describe('reading the counts from GitHub', () => {
       [/\/pulls\/comments/, [{ body: 'ab' }, { body: 'abcd' }], undefined],
       [/\/branches/, [{}], last(3)],
       [/\/tags/, [{}], last(5)],
-      [/\/releases/, [], undefined],
+      [/\/releases\?per_page=1$/, [{}], last(2)],
+      [/\/releases\?per_page=100$/, [{ body: 'n'.repeat(6000), assets: [] }, { body: 'ab', assets: [{ name: 'x.tgz' }] }]],
     ])
     const a = await readGithubActivity({ owner: 'o', name: 'r', openIssues: 4 }, fetch)
-    expect(a).toMatchObject({ openPrs: 2, releaseText: { bytes: 0, longShare: 0 }, issues: 18, prs: 12, open: 4, comments: 1, reviewComments: 2, reviews: 2, labelsPerItem: 1, branches: 3, tags: 5, releases: 0 })
+    expect(a).toMatchObject({ openPrs: 2, releases: 2, issues: 18, prs: 12, open: 4, comments: 1, reviewComments: 2, reviews: 2, labelsPerItem: 1, branches: 3, tags: 5 })
+    // Notes are priced up to the field (5,120 B), plus the asset list and 60 B of tag and name.
+    expect(a.releaseText).toEqual({ bytes: (5120 + 2 + 60 + 2 + 60 + JSON.stringify([{ name: 'x.tgz' }]).length) / 2, longShare: 0.5 })
     expect(a.bodies).toEqual({ item: 2, comment: 10, reviewComment: 3 })
-    expect(urls).toHaveLength(8)
+    expect(urls).toHaveLength(9)
     expect(urls.every((u) => !u.endsWith('/repos/o/r'))).toBe(true)
   })
 

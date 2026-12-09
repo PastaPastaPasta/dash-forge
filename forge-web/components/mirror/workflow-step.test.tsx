@@ -111,7 +111,7 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(yaml()).toContain('DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}')
     expect(host.textContent).toContain('private mirrors need a release newer than v0.3.2')
     expect(host.textContent).not.toContain('prebuilt binaries')
-    expect(host.textContent).toContain('A starting guess sized for a small repo')
+    expect(host.textContent).toContain('A starting guess: GitHub won’t tell this browser a private repo’s size')
     expect(host.textContent).toContain('cap_exceeded')
   })
 

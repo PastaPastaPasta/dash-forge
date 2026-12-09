@@ -143,9 +143,17 @@ describe('mirror fiat costs and budgets', () => {
     await render(<ul><ReadyCard identity="identity" github={big} repo={{ name: 'bitcoin' }} onSetup={() => {}} /></ul>)
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.59')
-    expect(host.textContent).toContain('Sized for a backup to your own storage. With packs on Platform (about 128 DASH')
+    expect(host.textContent).toContain('Sized for a backup to your own storage. With packs on Platform (dg estimates about 173 DASH')
     await fill('mirror-cli-cap', '0.2')
     expect(host.textContent).toContain('even with your own storage: dg import would stop before it starts')
+  })
+
+  it('does not warn about a small repository whose cap is above what dg estimates', async () => {
+    counts.activity = { ...BITCOIN, branches: 1, tags: 0, releases: 0, openPrs: 0 }
+    await render(<ul><ReadyCard identity="identity" github={{ ...github, sizeKib: 50 }} repo={{ name: 'repo' }} onSetup={() => {}} /></ul>)
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    await fill('mirror-cli-cap', '0.05')
+    expect(host.textContent).not.toContain('dg import would stop')
   })
 
   it('updates the runner budget bound as typed and hides it for invalid input', async () => {
