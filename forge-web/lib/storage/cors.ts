@@ -75,6 +75,8 @@ export function corsFix(provider: ProviderId, bucket: string, origin: string): C
       }
     case 'platform':
       return { where: 'Dash Platform needs no CORS setup.', text: '' }
+    case 'pinata':
+      return { where: 'Pinata needs no CORS setup.', text: '' }
   }
 }
 

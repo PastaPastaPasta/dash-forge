@@ -18,6 +18,7 @@ import {
   PLATFORM_PROFILE,
   profileProblem,
   samePolicy,
+  tileOf,
   withFirstDefault,
   withProfile,
   withRenamedProfile,
@@ -57,6 +58,7 @@ const TILE_ICON: Readonly<Record<ProviderId, typeof Cloud>> = {
   b2: Database,
   aws: Server,
   minio: HardDrive,
+  pinata: Link2,
   kubo: Waypoints,
   pinning: Link2,
   platform: Database,
@@ -71,9 +73,9 @@ export function StorageWizard(): JSX.Element {
  * own profile picker, so a profile saved here shows there at once). `embedded` leaves out the
  * saved-profile list and the browser-push default, which that page shows its own way.
  */
-export function StorageWizardView({ storage, embedded = false }: { storage: StorageConfigState; embedded?: boolean }): JSX.Element {
+export function StorageWizardView({ storage, embedded = false, initialProvider = null }: { storage: StorageConfigState; embedded?: boolean; initialProvider?: ProviderId | null }): JSX.Element {
   const { config, loading, error, storable, save, reload, discard, needsUnlock } = storage
-  const [provider, setProvider] = useState<ProviderId | null>(null)
+  const [provider, setProvider] = useState<ProviderId | null>(initialProvider)
   const [editing, setEditing] = useState<StorageProfile | null>(null)
 
   if (needsUnlock) return <UnlockMore title="Unlock this tab to set up or open your storage settings" testId="storage-unlock" />
@@ -156,7 +158,7 @@ export function StorageWizardView({ storage, embedded = false }: { storage: Stor
 
       {embedded ? null : (
         <>
-          <Profiles config={config} storable={storable} save={save} onEdit={(p) => start(p.settings.provider, p)} />
+          <Profiles config={config} storable={storable} save={save} onEdit={(p) => start(tileOf(p), p)} />
           <DefaultPolicy config={config} storable={storable} save={save} />
         </>
       )}

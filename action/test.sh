@@ -185,6 +185,7 @@ good INPUT_INSTALL=source INPUT_VERSION=latest
 good INPUT_INSTALL=false INPUT_VERSION=''
 good INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://x.r2.cloudflarestorage.com INPUT_S3_BUCKET=forge
 good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa
+good INPUT_STORAGE_KIND=ipfs-pinata
 bad INPUT_REPO='alice/project; rm -rf /'
 bad INPUT_REPO='$(id)'
 bad INPUT_REPO=$'alice/project\n--dry-run'

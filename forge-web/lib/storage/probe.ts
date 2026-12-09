@@ -17,7 +17,7 @@
  */
 
 import { S3Error, deleteObject, getObject, getPublic, objectUrl, publicObjectUrl, putObject, type S3Settings } from './s3'
-import { IpfsError, addVerified, gatewayUrl, kuboVersion, pinningReachable, unpin, type IpfsSettings } from './ipfs'
+import { IpfsError, addVerified, gatewayUrl, isPinataUpload, kuboVersion, pinningReachable, unpin, type IpfsSettings } from './ipfs'
 import { normalizedPrefix, publishProblem, type ProfileSecrets, type StorageProfile } from './profiles'
 import { isTemporaryHost } from '../net'
 import { sha256Hex } from './sigv4'
@@ -52,6 +52,21 @@ export const IPFS_ROWS: readonly { id: RowId; label: string }[] = [
   { id: 'pinning', label: 'pinning service' },
   { id: 'unpin', label: 'unpin probe' },
 ]
+
+export const PINATA_ROWS: readonly { id: RowId; label: string }[] = [
+  { id: 'api', label: 'Pinata key' },
+  { id: 'add', label: 'upload + CID check' },
+  { id: 'gateway', label: 'gateway re-read (Range)' },
+  { id: 'unpin', label: 'delete probe' },
+]
+
+/** The rows the live test shows for `p`. */
+export function probeRows(p: StorageProfile): readonly { id: RowId; label: string }[] {
+  const s = p.settings
+  if (s.kind === 's3') return S3_ROWS
+  if (s.kind !== 'platform' && isPinataUpload(s.api)) return s.publicGateway === '' ? PINATA_ROWS : [...PINATA_ROWS.slice(0, 3), IPFS_ROWS[3]!, PINATA_ROWS[3]!]
+  return IPFS_ROWS
+}
 
 /** Whether `url`'s origin answers at all (an opaque no-cors request; never readable). */
 async function reachable(url: string | URL): Promise<boolean> {
@@ -227,10 +242,17 @@ async function readBack(url: string, body: Uint8Array, range: boolean): Promise<
 async function probeIpfs(p: StorageProfile & { settings: IpfsSettings }, report: Report): Promise<void> {
   const s = p.settings
   const secrets: ProfileSecrets = p.secrets
+  const pinata = isPinataUpload(s.api)
   report('api', 'running', '')
   try {
-    report('api', 'ok', `kubo ${await kuboVersion(s, secrets)}`)
+    const version = await kuboVersion(s, secrets)
+    report('api', 'ok', pinata ? 'Pinata accepted the key' : `kubo ${version}`)
   } catch (e) {
+    if (pinata) {
+      report('api', 'fail', errText(e))
+      for (const id of ['add', 'gateway', 'public-gateway', 'unpin'] as const) report(id, 'skipped', 'needs a working key')
+      return
+    }
     const why = await whyBlocked(s.api)
     report('api', 'fail', why === 'down' ? `${new URL(s.api).host} did not answer` : errText(e), why === 'cors')
     for (const id of ['add', 'gateway', 'public-gateway', 'pinning', 'unpin'] as const) report(id, 'skipped', 'needs the kubo API')
@@ -242,7 +264,7 @@ async function probeIpfs(p: StorageProfile & { settings: IpfsSettings }, report:
   report('add', 'running', '')
   try {
     cid = await addVerified(s, secrets, body)
-    report('add', 'ok', `${cid} matches the local derivation and is pinned`)
+    report('add', 'ok', `${cid} matches the local derivation${pinata ? '' : ' and is pinned'}`)
   } catch (e) {
     report('add', 'fail', errText(e))
   }
@@ -266,14 +288,16 @@ async function probeIpfs(p: StorageProfile & { settings: IpfsSettings }, report:
     else report('public-gateway', 'ok', `anonymous read through ${new URL(s.publicGateway).host}${temporaryNote(s.publicGateway)}`)
   }
 
-  report('pinning', 'running', '')
-  if (s.kind !== 'ipfs-pinning-service') report('pinning', 'skipped', 'no pinning service in this profile')
-  else {
-    try {
-      await pinningReachable(s, secrets)
-      report('pinning', 'ok', 'the service accepted the token')
-    } catch (e) {
-      report('pinning', 'fail', errText(e), e instanceof IpfsError && /CORS/.test(e.message))
+  if (!pinata) {
+    report('pinning', 'running', '')
+    if (s.kind !== 'ipfs-pinning-service') report('pinning', 'skipped', 'no pinning service in this profile')
+    else {
+      try {
+        await pinningReachable(s, secrets)
+        report('pinning', 'ok', 'the service accepted the token')
+      } catch (e) {
+        report('pinning', 'fail', errText(e), e instanceof IpfsError && /CORS/.test(e.message))
+      }
     }
   }
 
@@ -282,7 +306,7 @@ async function probeIpfs(p: StorageProfile & { settings: IpfsSettings }, report:
   else {
     try {
       await unpin(s, secrets, cid)
-      report('unpin', 'ok', 'probe unpinned (a gc removes it)')
+      report('unpin', 'ok', pinata ? 'probe deleted from Pinata' : 'probe unpinned (a gc removes it)')
     } catch (e) {
       report('unpin', 'fail', errText(e))
     }

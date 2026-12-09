@@ -101,6 +101,7 @@ pub fn collect(p: &mut dyn Prompter, existing: &[String], keychain_ok: bool) -> 
             "S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, MinIO)",
             "IPFS: your own kubo node",
             "IPFS: kubo + a pinning service",
+            "IPFS: Pinata (no node to run)",
             &platform,
         ],
         0,
@@ -108,6 +109,7 @@ pub fn collect(p: &mut dyn Prompter, existing: &[String], keychain_ok: bool) -> 
         0 => ProfileKindArg::S3,
         1 => ProfileKindArg::IpfsKubo,
         2 => ProfileKindArg::IpfsPinningService,
+        3 => ProfileKindArg::Pinata,
         _ => ProfileKindArg::Platform,
     };
     let mut args = StorageAddArgs {
@@ -120,6 +122,16 @@ pub fn collect(p: &mut dyn Prompter, existing: &[String], keychain_ok: bool) -> 
         ProfileKindArg::S3 => s3(p, &name, keychain_ok, &mut args, &mut pasted)?,
         ProfileKindArg::IpfsKubo | ProfileKindArg::IpfsPinningService => {
             ipfs(p, &name, keychain_ok, &mut args, &mut pasted)?;
+        }
+        ProfileKindArg::Pinata => {
+            args.pinning_token = Some(secret_ref(
+                p,
+                "Pinata JWT (Pinata → API Keys → New Key)",
+                &name,
+                "PINATA_JWT",
+                keychain_ok,
+                &mut pasted,
+            )?);
         }
         ProfileKindArg::Platform => {}
     }
@@ -808,7 +820,7 @@ mod tests {
 
     #[test]
     fn platform_and_pinning_profiles() {
-        let a = run_script(&["chain", "4"], true);
+        let a = run_script(&["chain", "5"], true);
         assert_eq!(
             equivalent_command(&a.args),
             "dg storage add chain --kind platform"
@@ -832,6 +844,26 @@ mod tests {
         );
         assert_eq!(a.pasted.as_ref().map(Secret::expose), Some("tok"));
         assert!(crate::storage::profile_from_args(&a.args).is_ok());
+    }
+
+    #[test]
+    fn pinata_profile_asks_only_for_the_jwt() {
+        let a = run_script(&["pin8", "4", "1", "jwt"], true);
+        assert_eq!(
+            equivalent_command(&a.args),
+            "dg storage add pin8 --kind pinata --pinning-token keychain:dash-forge/pin8"
+        );
+        assert_eq!(a.pasted.as_ref().map(Secret::expose), Some("jwt"));
+        let forge_core::storage::Profile::IpfsPinningService(p) =
+            crate::storage::profile_from_args(&a.args).unwrap()
+        else {
+            panic!("a Pinata profile is a pinning-service profile");
+        };
+        assert!(forge_core::backends::ipfs::is_pinata_upload(&p.api));
+        assert_eq!(
+            p.gateway.as_deref(),
+            Some(forge_core::backends::ipfs::PINATA_GATEWAY)
+        );
     }
 
     #[test]

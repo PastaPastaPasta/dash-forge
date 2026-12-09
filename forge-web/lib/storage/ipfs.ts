@@ -27,6 +27,22 @@ export const ADD_PARAMS =
 /** The RPC paths Forge calls: what a restricted `API.Authorizations` entry must allow. */
 export const FORGE_RPC_PATHS = ['/api/v0/add', '/api/v0/pin/add', '/api/v0/pin/ls', '/api/v0/pin/rm', '/api/v0/id', '/api/v0/version'] as const
 
+/**
+ * Pinata's upload API. A pinning-service profile whose `api` is this origin needs no kubo node:
+ * it uploads straight to Pinata with its pinning token (a Pinata JWT). Parity with forge-core.
+ */
+export const PINATA_UPLOAD_API = 'https://uploads.pinata.cloud'
+/** Pinata's Pinning Service API, recorded so older builds read a complete pinning profile. */
+export const PINATA_PSA_ENDPOINT = 'https://api.pinata.cloud/psa'
+/** Pinata's public gateway, which serves content pinned on Pinata. */
+export const PINATA_GATEWAY = 'https://gateway.pinata.cloud'
+const PINATA_API = 'https://api.pinata.cloud'
+
+/** Whether `api` is Pinata's upload API. */
+export function isPinataUpload(api: string): boolean {
+  return api.replace(/\/+$/, '').toLowerCase() === PINATA_UPLOAD_API
+}
+
 const PIN_TIMEOUT_MS = 120_000
 const PIN_POLL_MS = 2_000
 
@@ -90,14 +106,19 @@ function ignoreNotPinned(e: unknown): string {
   throw e
 }
 
-/** kubo's version (`/api/v0/version`), a cheap reachability check. */
+/** kubo's version (`/api/v0/version`), a cheap reachability check. For Pinata: the key check. */
 export async function kuboVersion(s: IpfsSettings, secrets: ProfileSecrets): Promise<string> {
+  if (isPinataUpload(s.api)) {
+    await pinata(secrets, 'key check', `${PINATA_API}/data/testAuthentication`)
+    return 'Pinata'
+  }
   const text = await rpc(s, secrets, 'version', 'version')
   return /"Version"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? 'unknown'
 }
 
 /** Add `bytes` with the pinned parameters; the CID must equal the local derivation and be pinned. */
 export async function addVerified(s: IpfsSettings, secrets: ProfileSecrets, bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
+  if (isPinataUpload(s.api)) return pinataUpload(s, secrets, bytes, signal)
   const form = new FormData()
   form.append('file', new Blob([plain(bytes)]), 'pack')
   const text = await rpc(s, secrets, 'ipfs add', `add?${ADD_PARAMS}`, form, bytes.length, signal)
@@ -118,7 +139,71 @@ export async function addVerified(s: IpfsSettings, secrets: ProfileSecrets, byte
 /** Unpin `cid` (the wizard's probe cleanup). A CID that is not pinned is fine. */
 export async function unpin(s: IpfsSettings, secrets: ProfileSecrets, cid: string): Promise<void> {
   if (!isCid(cid)) throw new IpfsError('unpin', 'not a CID')
+  if (isPinataUpload(s.api)) {
+    for (const id of await pinataFiles(secrets, cid)) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${id}`, { method: 'DELETE' })
+    return
+  }
   await rpc(s, secrets, 'unpin', `pin/rm?arg=${cid}`).catch(ignoreNotPinned)
+}
+
+async function pinata(secrets: ProfileSecrets, op: string, url: string, init: RequestInit = {}, uploadBytes = 0, signal?: AbortSignal): Promise<unknown> {
+  const token = secrets.pinningToken
+  if (!token) throw new IpfsError(op, 'Pinata needs a JWT')
+  if (!isHeaderSafe(token)) throw new IpfsError(op, 'the Pinata JWT holds characters an HTTP header cannot carry; paste it again')
+  let resp: Response
+  let text: string
+  try {
+    const r = await timedFetch(url, { ...init, headers: { authorization: `Bearer ${token}` }, redirect: 'error', credentials: 'omit' }, { uploadBytes, signal })
+    resp = r.resp
+    text = await r.text()
+  } catch (e) {
+    const why = e instanceof TimeoutError ? e.message : 'unreachable'
+    throw new IpfsError(op, `${op}: Pinata: ${why}`)
+  }
+  if (!resp.ok) {
+    const hint = resp.status === 401 || resp.status === 403 ? ' — check the JWT and its permissions' : ''
+    throw new IpfsError(op, `${op} failed: HTTP ${resp.status}${hint}`)
+  }
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new IpfsError(op, `${op}: Pinata did not answer with JSON`)
+  }
+}
+
+function pinataData(v: unknown): Record<string, unknown> {
+  const data = v && typeof v === 'object' ? (v as { data?: unknown }).data : undefined
+  return data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+}
+
+const PINATA_ID = /^[A-Za-z0-9-]{1,128}$/
+
+/** Upload `bytes` as a public Pinata file. Its `v1` CIDs use kubo's `cid-version=1` parameters. */
+async function pinataUpload(s: IpfsSettings, secrets: ProfileSecrets, bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
+  const form = new FormData()
+  form.append('network', 'public')
+  form.append('name', 'dash-forge pack')
+  form.append('cid_version', 'v1')
+  form.append('file', new Blob([plain(bytes)]), 'pack')
+  const data = pinataData(await pinata(secrets, 'upload', `${s.api.replace(/\/+$/, '')}/v3/files`, { method: 'POST', body: form }, bytes.length, signal))
+  const cid = typeof data['cid'] === 'string' ? data['cid'] : ''
+  const id = typeof data['id'] === 'string' ? data['id'] : ''
+  const expected = cidV1RawLeaves(bytes)
+  if (!sameCid(cid, expected)) {
+    if (PINATA_ID.test(id)) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${id}`, { method: 'DELETE' }).catch(() => undefined)
+    throw new IpfsError('upload', `Pinata returned CID ${cid || '(none)'} but these bytes derive to ${expected}; refusing to record it`)
+  }
+  return expected
+}
+
+/** The ids of this account's public Pinata files holding `cid`. */
+async function pinataFiles(secrets: ProfileSecrets, cid: string): Promise<string[]> {
+  const files = pinataData(await pinata(secrets, 'file lookup', `${PINATA_API}/v3/files/public?cid=${cid}&limit=100`))['files']
+  if (!Array.isArray(files)) return []
+  return files
+    .filter((f): f is { id: string; cid: string } => !!f && typeof f === 'object' && typeof (f as { id?: unknown }).id === 'string' && typeof (f as { cid?: unknown }).cid === 'string')
+    .filter((f) => sameCid(f.cid, cid) && PINATA_ID.test(f.id))
+    .map((f) => f.id)
 }
 
 /** The node's announced multiaddrs, handed to a pinning service as `origins`. */

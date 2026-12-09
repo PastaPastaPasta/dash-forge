@@ -11,6 +11,9 @@
 //!   [IPFS Pinning Service API](https://ipfs.github.io/pinning-services-api-spec/)
 //!   endpoint, with the kubo node's addresses as `origins`, and the write only counts once
 //!   the service reports `pinned`. An existing pin for the CID is reused (idempotent).
+//! - **Pinata** (no kubo node): when the write API is Pinata's upload API
+//!   ([`PINATA_UPLOAD_API`]), the bytes go to Pinata's `POST /v3/files` as a public file with
+//!   the pinning token, and the CID Pinata reports must equal the local derivation.
 //! - **Read**: gateway `GET …/ipfs/<CID>` with HTTP Range, reusing the shared HTTP get.
 //!   Pack readers do not come through here; they race a configurable gateway list
 //!   ([`crate::storage::PackReader`]).
@@ -35,6 +38,24 @@ pub const IPFS_SCHEME: &str = "ipfs";
 /// The kubo `add` query that pins every import parameter the local CID derivation assumes.
 const ADD_PARAMS: &str = "cid-version=1&raw-leaves=true&chunker=size-262144&hash=sha2-256\
      &trickle=false&max-file-links=174&pin=true&quieter=true";
+
+/// Pinata's upload API origin. A pinning-service profile whose `api` is this origin needs no
+/// kubo node: it uploads straight to Pinata with its pinning token (a Pinata JWT), and the CID
+/// Pinata reports must still equal the local derivation.
+pub const PINATA_UPLOAD_API: &str = "https://uploads.pinata.cloud";
+/// Pinata's Pinning Service API endpoint, recorded in a Pinata profile so older builds read a
+/// complete pinning-service profile.
+pub const PINATA_PSA_ENDPOINT: &str = "https://api.pinata.cloud/psa";
+/// Pinata's public gateway, which serves content pinned on Pinata.
+pub const PINATA_GATEWAY: &str = "https://gateway.pinata.cloud";
+/// Pinata's management API (file lookup, delete, key check).
+const PINATA_API: &str = "https://api.pinata.cloud";
+
+/// Whether `api` is Pinata's upload API ([`PINATA_UPLOAD_API`]).
+pub fn is_pinata_upload(api: &str) -> bool {
+    api.trim_end_matches('/')
+        .eq_ignore_ascii_case(PINATA_UPLOAD_API)
+}
 
 /// How long to wait for a remote pinning service to report `pinned` by default.
 pub const DEFAULT_PIN_TIMEOUT: Duration = Duration::from_secs(120);
@@ -109,6 +130,26 @@ pub struct IpfsBackend {
     read_client: Client,
     /// Origins permitted on gateway reads (`config.gateway` for local profiles; empty for shared).
     read_trusted: Trusted,
+    /// Pinata's management API when `config.api` is Pinata's upload API: writes go to Pinata,
+    /// not to a kubo node.
+    pinata_api: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PinataData<T> {
+    data: T,
+}
+
+#[derive(Debug, Deserialize)]
+struct PinataFile {
+    id: String,
+    cid: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PinataFiles {
+    #[serde(default)]
+    files: Vec<PinataFile>,
 }
 
 /// A Pinning Service API `PinStatus`.
@@ -146,6 +187,7 @@ impl IpfsBackend {
             Trusted::of((!config.gateway.is_empty()).then_some(config.gateway.as_str()));
         let read_client = public_read_client(&read_trusted);
         Self {
+            pinata_api: pinata_api_for(&config),
             config,
             rpc_client: Self::rpc_client(),
             read_client,
@@ -171,6 +213,7 @@ impl IpfsBackend {
         read_trusted: Trusted,
     ) -> Self {
         Self {
+            pinata_api: pinata_api_for(&config),
             config,
             rpc_client,
             read_client,
@@ -285,6 +328,10 @@ impl IpfsBackend {
 
     /// `ipfs version` — used by `dg storage test` to confirm the API answers.
     pub async fn version(&self) -> Result<String> {
+        if self.pinata_api.is_some() {
+            self.pinata_check_auth().await?;
+            return Ok("Pinata".into());
+        }
         let body = self
             .rpc_text("version", self.rpc("version")?, Some(RPC_REQUEST_TIMEOUT))
             .await?;
@@ -312,6 +359,9 @@ impl IpfsBackend {
     /// Whether `cid` is pinned (recursively) on the kubo node.
     pub async fn is_pinned(&self, cid: &str) -> Result<bool> {
         Self::cid_of(&Uri(format!("ipfs://{cid}")))?;
+        if self.pinata_api.is_some() {
+            return Ok(!self.pinata_files(cid).await?.is_empty());
+        }
         let req = self
             .rpc("pin/ls")?
             .query(&[("arg", cid), ("type", "recursive")]);
@@ -409,6 +459,12 @@ impl IpfsBackend {
     /// Unpin `cid` (used by `dg storage test` to clean up its probe).
     pub async fn unpin(&self, cid: &str) -> Result<()> {
         Self::cid_of(&Uri(format!("ipfs://{cid}")))?;
+        if self.pinata_api.is_some() {
+            for id in self.pinata_files(cid).await? {
+                self.pinata_delete(&id).await?;
+            }
+            return Ok(());
+        }
         let req = self.rpc("pin/rm")?.query(&[("arg", cid)]);
         match self
             .rpc_text("pin/rm", req, Some(RPC_REQUEST_TIMEOUT))
@@ -456,6 +512,127 @@ impl IpfsBackend {
         Ok(cid)
     }
 
+    fn pinata_token(&self) -> Result<&Secret> {
+        self.config
+            .pinning
+            .as_ref()
+            .map(|p| &p.token)
+            .ok_or_else(|| Error::Config("a Pinata profile needs its Pinata JWT".into()))
+    }
+
+    fn pinata_url(&self, path: &str) -> String {
+        format!("{}{path}", self.pinata_api.as_deref().unwrap_or(PINATA_API))
+    }
+
+    async fn pinata_json<T: for<'de> Deserialize<'de>>(
+        &self,
+        what: &str,
+        req: RequestBuilder,
+        timeout: Option<Duration>,
+    ) -> Result<T> {
+        let mut req = req.bearer_auth(self.pinata_token()?.expose());
+        if let Some(t) = timeout {
+            req = req.timeout(t);
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| transport_err(&format!("Pinata {what} failed"), &e))?;
+        let status = resp.status();
+        let bytes = read_body_watched(
+            resp,
+            Some(MAX_RPC_RESPONSE_BYTES),
+            &format!("Pinata {what} response"),
+            None,
+        )
+        .await?;
+        if !status.is_success() {
+            let hint = if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+                " (check the Pinata JWT and its permissions)"
+            } else {
+                ""
+            };
+            let body = truncate_chars(String::from_utf8_lossy(&bytes).trim().to_string(), 400);
+            return Err(Error::Io(format!(
+                "Pinata {what} failed with status {status}{hint}: {body}"
+            )));
+        }
+        serde_json::from_slice(&bytes).map_err(Error::from)
+    }
+
+    /// An authenticated no-op against Pinata (`GET /data/testAuthentication`).
+    async fn pinata_check_auth(&self) -> Result<()> {
+        let req = self
+            .rpc_client
+            .get(self.pinata_url("/data/testAuthentication"));
+        self.pinata_json::<serde_json::Value>("key check", req, Some(RPC_REQUEST_TIMEOUT))
+            .await
+            .map(|_| ())
+    }
+
+    /// Upload `bytes` as a public file. Pinata's `v1` CIDs use kubo's `cid-version=1` import
+    /// parameters, so the CID it reports must equal the local derivation.
+    async fn pinata_upload(&self, bytes: &[u8], name: &str) -> Result<String> {
+        let expected = super::cid::cid_v1_raw_leaves(bytes);
+        let form = multipart::Form::new()
+            .text("network", "public")
+            .text("name", name.to_string())
+            .text("cid_version", "v1")
+            .part(
+                "file",
+                multipart::Part::bytes(bytes.to_vec()).file_name("pack"),
+            );
+        let req = self
+            .rpc_client
+            .post(format!("{}/v3/files", self.api()?))
+            .multipart(form);
+        let file = self
+            .pinata_json::<PinataData<PinataFile>>("upload", req, None)
+            .await?
+            .data;
+        let same = super::cid::normalize_cid(&file.cid).is_some_and(|c| c == expected);
+        if !same {
+            let _ = self.pinata_delete(&file.id).await;
+            return Err(Error::Io(format!(
+                "Pinata returned CID {} but these bytes derive to {expected} under the pinned \
+                 import parameters; refusing to record it",
+                file.cid
+            )));
+        }
+        Ok(expected)
+    }
+
+    /// The ids of this account's public Pinata files holding `cid`.
+    async fn pinata_files(&self, cid: &str) -> Result<Vec<String>> {
+        let want = super::cid::normalize_cid(cid);
+        let req = self
+            .rpc_client
+            .get(self.pinata_url("/v3/files/public"))
+            .query(&[("cid", cid), ("limit", "100")]);
+        let files = self
+            .pinata_json::<PinataData<PinataFiles>>("file lookup", req, Some(RPC_REQUEST_TIMEOUT))
+            .await?
+            .data
+            .files;
+        Ok(files
+            .into_iter()
+            .filter(|f| want.is_some() && super::cid::normalize_cid(&f.cid) == want)
+            .map(|f| f.id)
+            .collect())
+    }
+
+    async fn pinata_delete(&self, id: &str) -> Result<()> {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err(Error::Io("Pinata returned a malformed file id".into()));
+        }
+        let req = self
+            .rpc_client
+            .delete(self.pinata_url(&format!("/v3/files/public/{id}")));
+        self.pinata_json::<serde_json::Value>("delete", req, Some(RPC_REQUEST_TIMEOUT))
+            .await
+            .map(|_| ())
+    }
+
     /// Pin `cid` on the configured remote pinning service and wait for `pinned`.
     pub async fn remote_pin(&self, cid: &str, name: &str) -> Result<PinStatus> {
         let psa = self.config.pinning.as_ref().ok_or_else(|| {
@@ -478,6 +655,14 @@ impl IpfsBackend {
         };
         client.wait_pinned(pending).await
     }
+}
+
+fn pinata_api_for(config: &IpfsConfig) -> Option<String> {
+    config
+        .api
+        .as_deref()
+        .filter(|api| is_pinata_upload(api))
+        .map(|_| PINATA_API.to_string())
 }
 
 fn pin_progress(line: &[u8], cid: &str, max_bytes: u64) -> Result<bool> {
@@ -694,12 +879,16 @@ impl PackBackend for IpfsBackend {
     /// Add + verify the CID + confirm the local pin, then (when configured) pin remotely
     /// and wait for `pinned`. Idempotent: re-adding identical bytes yields the same CID.
     async fn put(&self, bytes: &[u8], meta: &PackMeta) -> Result<Vec<Uri>> {
+        let name = format!(
+            "dash-forge {}",
+            &meta.pack_hash[..meta.pack_hash.len().min(16)]
+        );
+        if self.pinata_api.is_some() {
+            let cid = self.pinata_upload(bytes, &name).await?;
+            return Ok(vec![Uri(format!("{IPFS_SCHEME}://{cid}"))]);
+        }
         let cid = self.add_verified(bytes).await?;
         if self.config.pinning.is_some() {
-            let name = format!(
-                "dash-forge {}",
-                &meta.pack_hash[..meta.pack_hash.len().min(16)]
-            );
             self.remote_pin(&cid, &name).await?;
         }
         Ok(vec![Uri(format!("{IPFS_SCHEME}://{cid}"))])
@@ -1114,5 +1303,91 @@ mod tests {
             matches!(trap.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
             "unconfigured private host was contacted"
         );
+    }
+
+    fn pinata_backend(base: &str) -> IpfsBackend {
+        let mut b = IpfsBackend::new(IpfsConfig {
+            api: Some(base.to_string()),
+            api_auth: None,
+            gateway: String::new(),
+            pinning: Some(psa(PINATA_PSA_ENDPOINT.into())),
+        });
+        b.pinata_api = Some(base.to_string());
+        b
+    }
+
+    #[test]
+    fn pinata_upload_api_is_recognized() {
+        assert!(is_pinata_upload("https://uploads.pinata.cloud/"));
+        assert!(!is_pinata_upload("http://127.0.0.1:5001"));
+        let b = IpfsBackend::new(IpfsConfig {
+            api: Some(PINATA_UPLOAD_API.into()),
+            api_auth: None,
+            gateway: String::new(),
+            pinning: Some(psa(PINATA_PSA_ENDPOINT.into())),
+        });
+        assert_eq!(b.pinata_api.as_deref(), Some(PINATA_API));
+        assert!(
+            IpfsBackend::new(IpfsConfig::local("http://127.0.0.1:5001", ""))
+                .pinata_api
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn pinata_put_uploads_public_and_checks_the_cid() {
+        let bytes = b"pinata pack".to_vec();
+        let cid = super::super::cid::cid_v1_raw_leaves(&bytes);
+        let (base, seen) = scripted_server(vec![(
+            200,
+            format!(r#"{{"data":{{"id":"f-1","cid":"{cid}","is_duplicate":false}}}}"#),
+        )]);
+        let uris = pinata_backend(&base)
+            .put(&bytes, &PackMeta::for_bytes(&bytes))
+            .await
+            .unwrap();
+        assert_eq!(uris, vec![Uri(format!("ipfs://{cid}"))]);
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].starts_with("POST /v3/files "), "{}", seen[0]);
+        assert!(seen[0].contains("Bearer tok-123"));
+        assert!(seen[0].contains("public") && seen[0].contains("pinata pack"));
+    }
+
+    #[tokio::test]
+    async fn pinata_put_refuses_and_deletes_a_foreign_cid() {
+        let bytes = b"pinata pack".to_vec();
+        let other = super::super::cid::cid_v1_raw_leaves(b"other");
+        let (base, seen) = scripted_server(vec![
+            (200, format!(r#"{{"data":{{"id":"f-2","cid":"{other}"}}}}"#)),
+            (200, r#"{"data":null}"#.into()),
+        ]);
+        let err = pinata_backend(&base)
+            .put(&bytes, &PackMeta::for_bytes(&bytes))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("refusing to record it"), "{err}");
+        assert!(!err.contains("tok-123"));
+        assert!(seen.lock().unwrap()[1].starts_with("DELETE /v3/files/public/f-2 "));
+    }
+
+    #[tokio::test]
+    async fn pinata_unpin_deletes_matching_files_only() {
+        let cid = super::super::cid::cid_v1_raw_leaves(b"probe");
+        let other = super::super::cid::cid_v1_raw_leaves(b"other");
+        let (base, seen) = scripted_server(vec![
+            (
+                200,
+                format!(
+                    r#"{{"data":{{"files":[{{"id":"a1","cid":"{cid}"}},{{"id":"b2","cid":"{other}"}}]}}}}"#
+                ),
+            ),
+            (200, r#"{"data":"OK"}"#.into()),
+        ]);
+        pinata_backend(&base).unpin(&cid).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].starts_with(&format!("GET /v3/files/public?cid={cid}")));
+        assert_eq!(seen.len(), 2);
+        assert!(seen[1].starts_with("DELETE /v3/files/public/a1 "));
     }
 }

@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { profileFromValues } from '@/components/storage/profile-form'
+import { mirrorStorageOf } from '../mirror/wizard'
+import { cidV1RawLeaves } from './cid'
+import { PINATA_GATEWAY, PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API, addVerified, kuboVersion, unpin } from './ipfs'
+import { probeRows } from './probe'
+import { profilePublicSchema, profileProblem, tileOf, type StorageProfile } from './profiles'
+
+const JWT = 'eyJ.test.jwt'
+const PINATA: StorageProfile = {
+  name: 'pinata',
+  settings: { kind: 'ipfs-pinning-service', provider: 'pinning', api: PINATA_UPLOAD_API, gateway: PINATA_GATEWAY, publicGateway: '', pinningEndpoint: PINATA_PSA_ENDPOINT },
+  secrets: { pinningToken: JWT },
+}
+const settings = PINATA.settings as Extract<StorageProfile['settings'], { kind: 'ipfs-pinning-service' }>
+
+const json = (v: unknown, status = 200): Response => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } })
+
+describe('a Pinata profile', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is a pinning-service profile older builds already parse, shown as the Pinata tile', () => {
+    expect(profilePublicSchema.safeParse(PINATA.settings).success).toBe(true)
+    expect(profileProblem(PINATA)).toBeNull()
+    expect(tileOf(PINATA)).toBe('pinata')
+    expect(tileOf({ ...PINATA, settings: { ...settings, api: 'http://127.0.0.1:5001' } })).toBe('pinning')
+    expect(profileProblem({ ...PINATA, secrets: {} })).toBe('paste your Pinata JWT')
+  })
+
+  it('comes from the form with only a name and the JWT', () => {
+    const p = profileFromValues('pinata', { name: 'pinata', api: PINATA_UPLOAD_API, gateway: PINATA_GATEWAY, publicGateway: '', pinningEndpoint: PINATA_PSA_ENDPOINT, pinningToken: JWT })
+    expect(p).toEqual(PINATA)
+  })
+
+  it('uploads a public v1 file and accepts only the locally derived CID', async () => {
+    const bytes = new TextEncoder().encode('PACK pinata')
+    const cid = cidV1RawLeaves(bytes)
+    const fetchMock = vi.fn(async (_u: RequestInfo | URL, _i?: RequestInit) => json({ data: { id: 'f-1', cid } }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(addVerified(settings, PINATA.secrets, bytes)).resolves.toBe(cid)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(String(url)).toBe(`${PINATA_UPLOAD_API}/v3/files`)
+    expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${JWT}`)
+    const form = init?.body as FormData
+    expect(form.get('network')).toBe('public')
+    expect(form.get('cid_version')).toBe('v1')
+  })
+
+  it('deletes and refuses an upload whose CID differs', async () => {
+    const bytes = new TextEncoder().encode('PACK pinata')
+    const fetchMock = vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => (init?.method === 'DELETE' ? json({ data: 'OK' }) : json({ data: { id: 'f-2', cid: cidV1RawLeaves(new Uint8Array([1])) } })))
+    vi.stubGlobal('fetch', fetchMock)
+    const err = await addVerified(settings, PINATA.secrets, bytes).catch((e: unknown) => e as Error)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toContain('refusing to record it')
+    expect((err as Error).message).not.toContain(JWT)
+    expect(String(fetchMock.mock.calls[1]![0])).toBe('https://api.pinata.cloud/v3/files/public/f-2')
+  })
+
+  it('checks the key and deletes only matching probe files', async () => {
+    const cid = cidV1RawLeaves(new TextEncoder().encode('probe'))
+    const fetchMock = vi.fn(async (u: RequestInfo | URL) =>
+      String(u).includes('/v3/files/public?') ? json({ data: { files: [{ id: 'a1', cid }, { id: 'b2', cid: cidV1RawLeaves(new Uint8Array([2])) }] } }) : json({ message: 'ok' }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(kuboVersion(settings, PINATA.secrets)).resolves.toBe('Pinata')
+    await unpin(settings, PINATA.secrets, cid)
+    const urls = fetchMock.mock.calls.map(([u]) => String(u))
+    expect(urls).toEqual(['https://api.pinata.cloud/data/testAuthentication', `https://api.pinata.cloud/v3/files/public?cid=${cid}&limit=100`, 'https://api.pinata.cloud/v3/files/public/a1'])
+  })
+
+  it('tests only what applies to Pinata', () => {
+    expect(probeRows(PINATA).map((r) => r.id)).toEqual(['api', 'add', 'gateway', 'unpin'])
+  })
+
+  it('mirrors from GitHub Actions with the JWT as its one secret', () => {
+    const m = mirrorStorageOf(PINATA)
+    expect(m).toEqual({ ok: true, kind: 'ipfs', inputs: [['storage-kind', 'ipfs-pinata']], secrets: [{ name: 'PINATA_JWT', what: 'the Pinata JWT of pinata' }] })
+  })
+})
