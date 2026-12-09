@@ -71,6 +71,31 @@ interface HomeCacheEntry {
 }
 const homeCache = new Map<string, HomeCacheEntry>()
 
+/**
+ * A list page's home without its branches (`loadRepoHome`'s `early`), by cache key, while the
+ * full one still reads: never cached as the home, only shown until that read settles.
+ */
+const earlyHomes = new Map<string, { readonly home: RepoHome; readonly load: HomeCacheEntry }>()
+const earlyListeners = new Set<() => void>()
+
+/** Show `home` under `key` for `load`, the key's current load; or (`home` undefined) stop showing `load`'s. */
+function setEarlyHome(key: string, load: HomeCacheEntry, home: RepoHome | undefined): void {
+  const held = earlyHomes.get(key)
+  if (home === undefined) {
+    if (held?.load !== load) return
+    earlyHomes.delete(key)
+  } else {
+    if (homeCache.get(key) !== load || load.settled !== undefined || held?.home === home) return
+    earlyHomes.set(key, { home, load })
+  }
+  for (const l of earlyListeners) l()
+}
+
+function subscribeEarlyHome(listener: () => void): () => void {
+  earlyListeners.add(listener)
+  return () => earlyListeners.delete(listener)
+}
+
 /** What a home of the default branch alone adds to its address's key. */
 const DEFAULT_REFS_SUFFIX = '\u0000refs=default'
 
@@ -136,7 +161,9 @@ export function onFound(sdk: EvoSDK, network: Network, browse: boolean, totals: 
 
 function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs): HomeCacheEntry {
   const onStage = startHomeStages(key)
-  const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, onFound(sdk, network, browse, totals), { refs, onStage })
+  let entry: HomeCacheEntry | undefined
+  const early = refs === 'default' ? (home: RepoHome): void => entry && setEarlyHome(key, entry, home) : undefined
+  const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, onFound(sdk, network, browse, totals), { refs, onStage, early })
   // Zero extra reads unless this tab is waiting for its own ref move to show. A home of the
   // default branch alone judges only that branch's moves, and leaves the others to a full home.
   const scope = (home: RepoHome): ReadonlySet<string> | undefined => (home.refsPartial ? new Set(home.branches.map((b) => b.refName)) : undefined)
@@ -150,30 +177,34 @@ function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress
     if (attempts > 0 && home !== null && !shows(home) && !home.refsPartial) forgetOwnRefMoves(home.repo)
     return home
   })
-  const entry: HomeCacheEntry = { at: Date.now(), promise: read }
-  homeCache.set(key, entry)
-  entry.promise
+  const started: HomeCacheEntry = { at: Date.now(), promise: read }
+  entry = started
+  homeCache.set(key, started)
+  // After the page took the settled value (its own await on the same promise), not before it.
+  const done = (): void => void setTimeout(() => setEarlyHome(key, started, undefined), 0)
+  started.promise.then(done, done)
+  started.promise
     .then((value) => {
-      entry.settled = { value }
-      lastGood.set(key, entry.settled)
+      started.settled = { value }
+      lastGood.set(key, started.settled)
       // A home asked for the default branch alone that came out whole (the repo's refs fit the
       // chrome read), or a not-found, answers every page: the repo's other pages take it too.
       // Only the current load of its key: one a write invalidated, or a reload superseded, was
       // read before that and must not come back under the full key.
       const [full] = homeCacheKeys(key)
-      if (full !== undefined && full !== key && value?.refsPartial !== true && homeCache.get(key) === entry) {
+      if (full !== undefined && full !== key && value?.refsPartial !== true && homeCache.get(key) === started) {
         const held = homeCache.get(full)
-        if (held === undefined || held.at < entry.at) {
-          homeCache.set(full, entry)
-          lastGood.set(full, entry.settled)
+        if (held === undefined || held.at < started.at) {
+          homeCache.set(full, started)
+          lastGood.set(full, started.settled)
         }
       }
     })
     .catch(() => {
       // Never cache a failed resolve — the next mount should retry against Platform.
-      if (homeCache.get(key) === entry) homeCache.delete(key)
+      if (homeCache.get(key) === started) homeCache.delete(key)
     })
-  return entry
+  return started
 }
 
 function loadRepoHomeCached(sdk: EvoSDK, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs): Promise<RepoHome | null> {
@@ -266,5 +297,9 @@ export function useRepoHome(
   }, [key, data, rerun])
   // A page of the default branch alone may be joining a full home's read (recorded under its key).
   const stage = useSyncExternalStore(subscribeHomeStage, () => homeCacheKeys(key).map(homeStage).find((s) => s !== undefined), () => undefined)
+  const early = useSyncExternalStore(subscribeEarlyHome, () => earlyHomes.get(key)?.home, () => undefined)
+  if (early !== undefined && !state.settled && state.error === null) {
+    return { ...state, data: early, settled: true, reload, ready, network, stage }
+  }
   return { ...state, reload, ready, network, stage }
 }
