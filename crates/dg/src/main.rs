@@ -2528,6 +2528,8 @@ pub enum ProfileKindArg {
     IpfsKubo,
     /// kubo add + an IPFS Pinning Service API pin.
     IpfsPinningService,
+    /// Pinata: IPFS with no node to run (a Pinata JWT uploads directly).
+    Pinata,
     /// Dash Platform itself: packs stored as chunks on Platform.
     Platform,
 }

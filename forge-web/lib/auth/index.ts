@@ -33,6 +33,7 @@ export {
   VaultLockedError,
   enrollPasskey,
   listVaults,
+  passkeyUserName,
   passkeysAvailable,
   type Protection,
   type VaultInfo,

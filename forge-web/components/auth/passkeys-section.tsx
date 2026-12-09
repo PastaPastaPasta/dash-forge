@@ -20,6 +20,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { Fingerprint, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useAuth } from '@/contexts/auth-context'
+import { usePasskeyName } from '@/hooks/use-passkey-name'
 import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
@@ -256,6 +257,7 @@ function Chip({ tone, children }: { tone: 'caution' | 'muted'; children: React.R
 function AddPasskeyDialog({ leftOut, onClose }: { leftOut: number; onClose: () => void }): JSX.Element {
   const { identity, vaults, addPlatformPasskey, isLoading } = useAuth()
   const holdsEncryption = vaults.find((v) => v.identityId === identity)?.encryptionKey === true
+  const userName = usePasskeyName(identity)
   const [withEncryption, setWithEncryption] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
@@ -266,7 +268,7 @@ function AddPasskeyDialog({ leftOut, onClose }: { leftOut: number; onClose: () =
     setWorking(true)
     setError(null)
     try {
-      await addPlatformPasskey({ includeEncryptionKey: withEncryption })
+      await addPlatformPasskey({ includeEncryptionKey: withEncryption, userName })
       onClose()
     } catch (e) {
       if (e instanceof UnlockNeededError) setNeedsUnlock(true)

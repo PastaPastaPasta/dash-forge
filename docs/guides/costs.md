@@ -137,7 +137,7 @@ A first write can create repository, author, target or identity-contract index s
 | CI check run | ~0.00072 DASH later, ~0.00122 first (queued check) |
 | Bot push grant | ~0.00028 DASH later, ~0.00044 first. The CLI bot-allow aggregate cost ~0.00218, including its additional artifact writes |
 | Fork a repository | ~0.008 DASH for a small repository (1 pack, 1 branch, testnet). Copying the parent's packs to your own storage (the default when you have storage others can read) costs nothing on Platform beyond a few bytes per extra address; `--no-copy` references them instead ([Pin or fork](pin-and-fork.md)) |
-| Mirror a GitHub repository, first run † | Historical moutai examples: 0.078 DASH (`dash-faucet`) and 0.112 for a repository with 2 PRs, 15 comments and 7 reviews. No-new-content rerun: 0 |
+| Mirror a GitHub repository, first run † | Historical moutai examples: 0.078 DASH (`dash-faucet`) and 0.112 for a repository with 2 PRs, 15 comments and 7 reviews. A large repository scales with its size and records: bitcoin/bitcoin is estimated at ~0.37 DASH with your own bucket, ~128 DASH with packs on Platform, and ~500 DASH more for its issues, PRs, comments and reviews (the /mirror wizard prices each repository). No-new-content rerun: 0 |
 | Top up a browser key's budget † | ~0.00002 DASH on moutai |
 | Clone, fetch, browse, read issues, download a zip | **free** |
 

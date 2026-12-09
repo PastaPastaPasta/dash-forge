@@ -15,6 +15,7 @@
 import { ACTIVE_NETWORK, type NetworkConfig } from '../constants'
 import { dgNetworkFlags, shellWord } from '../view/repo-commands'
 import { normalizeRepoName as normalizeV2RepoName } from '../rules/v2'
+import { isPinataUpload } from '../storage/ipfs'
 import type { StorageProfile } from '../storage/profiles'
 
 // ---------------------------------------------------------------------------
@@ -43,6 +44,8 @@ export interface GithubRepo extends GithubName {
    * (`Other`); null when GitHub detected none. Absent in progress saved before this was read.
    */
   readonly license?: string | null
+  /** Open issues and PRs (`open_issues_count`); absent in progress saved before it was read. */
+  readonly openIssues?: number
 }
 
 /** Build a {@link GithubRepo} entry for a private GitHub repository (no anonymous API check). */
@@ -144,6 +147,7 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
     fork: body['fork'] === true,
     htmlUrl: typeof body['html_url'] === 'string' ? body['html_url'] : githubUrl({ owner, name }),
     license: licenseOf(body['license']),
+    openIssues: typeof body['open_issues_count'] === 'number' ? body['open_issues_count'] : 0,
   }
 }
 
@@ -290,7 +294,7 @@ const lineIf = (name: string, value: string): Line[] => (value === '' ? [] : [[n
 
 /** How a storage profile maps onto the Action: its `with:` lines and the secrets it needs. */
 export type MirrorStorage =
-  | { readonly ok: true; readonly kind: 'platform' | 's3'; readonly inputs: readonly Line[]; readonly secrets: readonly SecretSpec[] }
+  | { readonly ok: true; readonly kind: 'platform' | 's3' | 'ipfs'; readonly inputs: readonly Line[]; readonly secrets: readonly SecretSpec[] }
   | { readonly ok: false; readonly reason: string }
 
 /** A storage the Action can use. */
@@ -308,14 +312,22 @@ const PREFIX = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/
 /**
  * What the Action needs to push to `profile`. S3 profiles (R2, B2, AWS, Garage/RustFS/MinIO)
  * map field for field (`action/mirror.sh` passes them to `dg storage add`); a value the Action
- * would refuse is reported here instead. IPFS profiles are not offered: the Action pins through
- * a kubo node the job itself would have to run.
+ * would refuse is reported here instead. A Pinata profile needs only its JWT as a secret. Other IPFS
+ * profiles are not offered: the Action adds through a kubo node the job itself would have to run.
  */
 export function mirrorStorageOf(profile: StorageProfile): MirrorStorage {
   const s = profile.settings
   if (s.kind === 'platform') return PLATFORM_STORAGE
+  if (s.kind === 'ipfs-pinning-service' && isPinataUpload(s.api)) {
+    return {
+      ok: true,
+      kind: 'ipfs',
+      inputs: [['storage-kind', 'ipfs-pinata']],
+      secrets: [{ name: 'PINATA_JWT', what: `the Pinata JWT of ${profile.name}` }],
+    }
+  }
   if (s.kind !== 's3') {
-    return { ok: false, reason: 'IPFS storage needs a kubo node inside the GitHub job; the wizard sets up S3-compatible storage or Platform. See the Action’s README for ipfs-pinning.' }
+    return { ok: false, reason: 'This IPFS profile needs a kubo node inside the GitHub job. For IPFS with nothing to run, add Pinata.' }
   }
   const endpoint = s.endpoint.replace(/\/+$/, '')
   const publicUrl = s.publicUrl.replace(/\/+$/, '')
@@ -387,6 +399,9 @@ export const LATEST_RELEASE = 'v0.3.2'
  * `dg repo keys export`), or null while none does: until then a private mirror builds from a commit.
  */
 export const PRIVATE_MIRROR_RELEASE: string | null = null
+
+/** The first release whose Action knows `storage-kind: ipfs-pinata`, or null while none does. */
+export const PINATA_RELEASE: string | null = null
 
 /**
  * The Action's `sync`. A private repository's releases are sealed, and a release with files
@@ -504,30 +519,6 @@ export function workflowRunsUrl(github: GithubName): string {
 
 /** The Action's own `cost-cap` default (action/action.yml, the README's sample), in DASH. */
 export const ACTION_COST_CAP = 0.05
-
-/**
- * A per-run cap that lets the first run through, which is why it is above the Action's own
- * default ({@link ACTION_COST_CAP}, a later run's budget; the step says so, QW4-045): the first
- * run writes every branch, tag and release, about 0.0008 DASH a ref update and 0.0007 a release.
- * With your own storage a push pays only its manifest and ref updates, so 0.1 DASH leaves room
- * for that; on Platform the pack bytes are paid too, so the cap grows with GitHub's size of the
- * repository (a third over the estimate, as the estimate is an upper bound anyway).
- */
-export function defaultCostCap(kind: 'platform' | 's3', sizeKib: number, perMibDash: number): string {
-  if (kind === 's3') return '0.1'
-  const estimate = (sizeKib / 1024) * perMibDash * 1.35 + 0.05
-  return String(Math.max(0.1, Math.ceil(estimate * 100) / 100))
-}
-
-/**
- * The runner key budget to suggest: the default 0.5 DASH, or on Platform enough for the first
- * run's cap twice over (the first run and the pushes after it), at most 10 DASH (the most one
- * key update adds, `TOP_UP_MAX_DASH`).
- */
-export function suggestedRunnerBudget(kind: 'platform' | 's3', sizeKib: number, perMibDash: number): string {
-  const twice = Number(defaultCostCap(kind, sizeKib, perMibDash)) * 2
-  return String(Math.min(10, Math.max(RUNNER_KEY_DEFAULTS.budgetDash, Math.ceil(twice * 10) / 10)))
-}
 
 // ---------------------------------------------------------------------------
 // Command-line copy

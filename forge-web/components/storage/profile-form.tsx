@@ -32,7 +32,7 @@ type Values = Record<string, string | boolean>
 const SECRET_KEYS: readonly (keyof ProfileSecrets)[] = ['accessKeyId', 'secretAccessKey', 'sessionToken', 'apiAuth', 'pinningToken']
 
 /** Providers whose suggested profile name is the provider id itself (the rest get `-main`). */
-const BARE_NAMES: readonly ProviderId[] = ['aws', 'minio', 'kubo', 'pinning']
+const BARE_NAMES: readonly ProviderId[] = ['aws', 'minio', 'pinata', 'kubo', 'pinning']
 
 function initialValues(provider: ProviderId, existing: StorageProfile | null): Values {
   const preset = providerPreset(provider)
@@ -86,7 +86,7 @@ export function profileFromValues(provider: ProviderId, v: Values, kept: Profile
   if (preset.kind === 'platform') return { name: 'platform', settings: { kind: 'platform', provider: 'platform' }, secrets: {} }
   settings = {
     kind: preset.kind === 'ipfs-pinning-service' ? 'ipfs-pinning-service' : 'ipfs-kubo',
-    provider: provider as 'kubo' | 'pinning',
+    provider: provider === 'kubo' ? 'kubo' : 'pinning',
     api: url(v['api']),
     gateway: url(v['gateway']),
     publicGateway: url(v['publicGateway']),
@@ -125,6 +125,12 @@ function fieldsFor(provider: ProviderId): FieldSpec[] {
     ]
   }
   if (kind === 'platform') return []
+  if (provider === 'pinata') {
+    return [
+      { key: 'name', label: 'Profile name' },
+      { key: 'pinningToken', label: 'Pinata JWT', secret: true },
+    ]
+  }
   const f: FieldSpec[] = [
     { key: 'name', label: 'Profile name' },
     { key: 'api', label: 'kubo RPC API' },
@@ -162,7 +168,7 @@ export function ProfileForm({
 
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-lpignore="true">
-      {preset.kind === 'ipfs-kubo' || preset.kind === 'ipfs-pinning-service' ? (
+      {provider === 'kubo' || provider === 'pinning' ? (
         <div role="note" className="flex items-start gap-2 rounded-md border border-caution/40 bg-caution/5 p-3 text-[12px] text-anvil-700 dark:text-anvil-200 sm:col-span-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-caution-700 dark:text-caution-400" aria-hidden />
           <span>
@@ -175,7 +181,7 @@ export function ProfileForm({
         const id = `${idBase}-${f.key}`
         const keepable = f.secret === true && existing !== null && kept[f.key as keyof ProfileSecrets] !== undefined
         return (
-          <div key={f.key} className={f.key === 'endpoint' || f.key === 'publicUrl' || f.key === 'api' || f.key === 'pinningEndpoint' ? 'sm:col-span-2' : ''}>
+          <div key={f.key} className={f.key === 'endpoint' || f.key === 'publicUrl' || f.key === 'api' || f.key === 'pinningEndpoint' || provider === 'pinata' ? 'sm:col-span-2' : ''}>
             <label htmlFor={id} className="mb-1 flex items-center gap-1.5 text-dense font-medium text-anvil-700 dark:text-anvil-200">
               {f.secret ? <Lock className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden /> : null}
               {f.label}

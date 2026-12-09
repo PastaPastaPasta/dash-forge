@@ -15,7 +15,7 @@ import { storeArtifact, type StoreOptions, type StoredArtifact } from './upload'
 export * from './profiles'
 export * from './store'
 export { corsFix, type CorsFix } from './cors'
-export { probeProfile, IPFS_ROWS, S3_ROWS, type ProbeRow, type RowId, type RowState } from './probe'
+export { probeProfile, probeRows, IPFS_ROWS, S3_ROWS, type ProbeRow, type RowId, type RowState } from './probe'
 export {
   PlatformDeclinedError,
   ReplicationError,

@@ -33,6 +33,7 @@ import { PushCostShort } from '@/components/ui/push-cost-text'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore, type LoginView } from '@/hooks/use-ui-store'
+import { usePasskeyName } from '@/hooks/use-passkey-name'
 import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
@@ -67,7 +68,7 @@ import { withTimeout } from '@/lib/timeout'
 import { KEY_ADD_FLOOR_CREDITS, KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, typicalIssueCredits } from '@/lib/sdk'
 import { writesPausedReason } from '@/lib/devnet-notice'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
-import { cn, errorMessage, shortId } from '@/lib/utils'
+import { cn, errorMessage, isIdentityId, shortId } from '@/lib/utils'
 import type { UnlockMethod } from '@/lib/auth/vault'
 
 type View = 'choose' | 'unlock' | 'advanced' | 'welcome' | 'get-dashpay' | LoginView
@@ -510,8 +511,14 @@ function WelcomeView({ created, onDone }: { created: CreatedIdentity; onDone: ()
   return (
     <div className="space-y-3" data-testid="signup-welcome">
       <p className="text-dense">
-        Signed in as <span className="font-mono">{shortId(created.identityId)}</span>.
+        Signed in as <span className="font-mono">{created.username?.error === null ? created.username.name : shortId(created.identityId)}</span>.
       </p>
+      {created.username && created.username.error !== null ? (
+        <p role="alert" data-testid="welcome-username-failed" className="text-[12px] text-caution-700 dark:text-caution-400">
+          <span className="font-mono">{created.username.name}</span> wasn&apos;t registered ({created.username.error}). A passkey made
+          at sign-up keeps that name. Choose a username again from your profile or Settings.
+        </p>
+      ) : null}
       <ul className="space-y-2">
         {steps.map(({ href, icon: Icon, title, body, testId }) => (
           <li key={href}>
@@ -948,13 +955,14 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
   // weakens a key that had a passkey or passphrase.
   const heldMethods = vaults.find((v) => v.identityId === identity && v.staged !== true)?.methods ?? []
   const allowDevice = !enablePrivate && !(renew && heldMethods.some((m) => m !== 'device'))
-  const { fields, protection, problem } = useProtection({ onSubmit: () => submitRef.current(), allowDevice })
+  // A renewal is of the signed-in identity, whatever is chosen (another file is refused below).
+  const who = renew && identity !== null ? identity : mode === 'file' ? fileIdentity : identityId.trim()
+  const passkeyName = usePasskeyName(isIdentityId(who) ? who : null)
+  const { fields, protection, problem } = useProtection({ onSubmit: () => submitRef.current(), allowDevice, passkeyName })
   // The identity the words found, which this browser already holds a key for: filled into the ID
   // field, and cleared with it when the words change (other words, another identity).
   const [foundId, setFoundId] = useState<string | null>(null)
   const foundStored = foundId !== null && identityId === foundId
-  // A renewal is of the signed-in identity, whatever is chosen (another file is refused below).
-  const who = renew && identity !== null ? identity : mode === 'file' ? fileIdentity : identityId.trim()
   const previous = who === '' ? undefined : vaults.find((v) => v.identityId === who)
   // Only a staged key (a sign-in that did not finish, D-016): it may never have reached Platform,
   // so it is no key to "replace" or to disable (QW3-007).

@@ -185,7 +185,8 @@ case "${INPUT_STORAGE_KIND:-}" in
         url pinning-endpoint "${INPUT_PINNING_ENDPOINT:-}"
         url ipfs-api "${INPUT_IPFS_API:-http://127.0.0.1:5001}" loopback
         ;;
-    *) fail storage-kind "must be platform, s3 or ipfs-pinning" ;;
+    ipfs-pinata) ;;
+    *) fail storage-kind "must be platform, s3, ipfs-pinning or ipfs-pinata" ;;
 esac
 
 if [ "$errors" -ne 0 ]; then

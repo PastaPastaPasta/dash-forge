@@ -11,9 +11,9 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, MinusCircle, RotateCw, XCircle } from 'lucide-react'
 import {
-  IPFS_ROWS,
-  S3_ROWS,
+  probeRows,
   corsFix,
+  tileOf,
   probeProfile,
   type ProbeRow,
   type RowId,
@@ -35,7 +35,7 @@ const META: Readonly<Record<RowState, { word: string; klass: string; Icon: typeo
 }
 
 function rowsFor(p: StorageProfile): ProbeRow[] {
-  const spec = p.settings.kind === 's3' ? S3_ROWS : IPFS_ROWS
+  const spec = probeRows(p)
   return spec.map((r) => ({ ...r, state: 'pending', detail: '' }))
 }
 
@@ -88,7 +88,7 @@ export function StorageTest({ profile, onDone, buttonLabel, disabled = false }: 
   }
 
   const corsFailed = rows?.some((r) => r.state === 'fail' && r.cors) ?? false
-  const fix = corsFix(profile.settings.provider, profile.settings.kind === 's3' ? profile.settings.bucket : '', origin)
+  const fix = corsFix(tileOf(profile), profile.settings.kind === 's3' ? profile.settings.bucket : '', origin)
 
   return (
     <div className="space-y-3" data-testid="storage-test">

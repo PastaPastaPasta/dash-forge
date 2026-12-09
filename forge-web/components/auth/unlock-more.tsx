@@ -13,6 +13,7 @@ import { useCallback, useRef, useState } from 'react'
 import { Fingerprint, Lock } from 'lucide-react'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
+import { usePasskeyName } from '@/hooks/use-passkey-name'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { errorMessage } from '@/lib/utils'
@@ -162,6 +163,7 @@ export function UnlockMore({
  */
 function ProtectThisKey({ testId, then }: { testId: string; then?: () => void }): JSX.Element {
   const { protectKey, isLoading, identity } = useAuth()
+  const passkeyName = usePasskeyName(identity)
   const canPasskey = passkeysAvailable()
   const [enrolling, setEnrolling] = useState(false)
   const [passwordOpen, setPasswordOpen] = useState(false)
@@ -182,7 +184,7 @@ function ProtectThisKey({ testId, then }: { testId: string; then?: () => void })
     setError(null)
     setEnrolling(true)
     try {
-      const passkey = await enrollPasskey(`Dash Forge (${new Date().toISOString().slice(0, 10)})`).catch((e: unknown) => {
+      const passkey = await enrollPasskey(passkeyName).catch((e: unknown) => {
         setError(`${errorMessage(e, 'Passkey setup was cancelled').replace(/\.$/, '')}. Try again, or use a passphrase.`)
         setPasswordOpen(true)
         return undefined

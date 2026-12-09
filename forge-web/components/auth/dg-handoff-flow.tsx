@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
+import { usePasskeyName } from '@/hooks/use-passkey-name'
 import { Button } from '@/components/ui/button'
 import { Field, Textarea } from '@/components/ui/input'
 import { CopyBlock } from '@/components/storage/copy-block'
@@ -62,10 +63,6 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
   const [hasReply, setHasReply] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const submitRef = useRef<() => void>(() => undefined)
-  const { fields, protection, problem } = useProtection({
-    onSubmit: () => submitRef.current(),
-    allowDevice: !withEncryption && !(renew && (held?.methods ?? []).some((m) => m !== 'device')),
-  })
 
   // The key the new one replaces. Never left implicit: a key this browser holds and dg does not
   // disable would stay live with nothing holding it (the controller refuses such a reply).
@@ -76,6 +73,13 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
     renew && identity !== null && keyId !== null
       ? { identityId: identity, keyId }
       : (target ?? (pickedVault ? { identityId: pickedVault.identityId, keyId: pickedVault.keyId } : undefined))
+  // dg makes the key for the identity whose key it replaces; a first sign-in's identity is known only from the reply.
+  const passkeyName = usePasskeyName(replace?.identityId)
+  const { fields, protection, problem } = useProtection({
+    onSubmit: () => submitRef.current(),
+    allowDevice: !withEncryption && !(renew && (held?.methods ?? []).some((m) => m !== 'device')),
+    passkeyName,
+  })
   // Wallet keys can't be replaced from dg: say so before dg is asked to pay for a key.
   const [blocker, setBlocker] = useState<string | null>(null)
   const replaceIdentity = replace?.identityId

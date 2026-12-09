@@ -128,11 +128,14 @@ fn update_follow(dir: &Path, change: impl FnOnce(&mut FollowFile)) -> Result<()>
     write_toml(&path, &file)
 }
 
+/// A profile that can pin someone else's CID: a kubo node or a Pinning Service API. A Pinata
+/// upload profile cannot (its key need not allow Pinata's pin-by-CID API).
 fn is_ipfs(profile: &Profile) -> bool {
-    matches!(
-        profile,
-        Profile::IpfsKubo(_) | Profile::IpfsPinningService(_)
-    )
+    match profile {
+        Profile::IpfsKubo(_) => true,
+        Profile::IpfsPinningService(p) => !forge_core::backends::ipfs::is_pinata_upload(&p.api),
+        _ => false,
+    }
 }
 
 fn select_profile<'a>(
@@ -152,7 +155,7 @@ fn select_profile<'a>(
             .ok_or_else(|| {
                 UserError::new(
                     codes::STORAGE_CONFIG,
-                    "the selected profile is not an IPFS profile",
+                    "the selected profile cannot pin by CID (it needs a kubo node or a Pinning Service API)",
                 )
                 .fix("run dg ipfs up, or pass --profile with an IPFS profile name")
                 .into()
@@ -652,6 +655,13 @@ pub async fn pin_parent_after_fork(ctx: &Ctx, parent: &str) -> ForkPinResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinata_profile_is_never_picked_for_pinning() {
+        let profiles = StorageProfiles::parse("[profiles.pinata]\nkind='ipfs-pinning-service'\napi='https://uploads.pinata.cloud'\npinning_endpoint='https://api.pinata.cloud/psa'\npinning_token='env:PINATA_JWT'\n[profiles.node]\nkind='ipfs-kubo'\napi='http://127.0.0.1:5001'\n").unwrap();
+        assert_eq!(select_profile(&profiles, None, None).unwrap().0, "node");
+        assert!(select_profile(&profiles, None, Some("pinata")).is_err());
+    }
 
     #[test]
     fn profile_selection_requires_an_unambiguous_ipfs_profile() {

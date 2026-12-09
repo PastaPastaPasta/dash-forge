@@ -86,10 +86,10 @@ let leftover: number | Error | Promise<number> = 0
 const WELCOME_DEPOSIT = { depositAddress: 'yDepositAddressForTheWelcomeView1', startedAt: 1 }
 let createdDeposit: unknown = WELCOME_DEPOSIT
 const balanceCalls: unknown[][] = []
-const created = vi.hoisted(() => ({ identityId: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec' }))
+const created = vi.hoisted(() => ({ identityId: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec', username: undefined as { name: string; error: string | null } | undefined }))
 vi.mock('@/components/auth/create-identity-flow', () => ({
   CreateIdentityFlow: ({ onDone }: { onDone: (c: unknown) => void }) => (
-    <button type="button" data-testid="fake-create-done" onClick={() => onDone({ identityId: created.identityId, deposit: createdDeposit })}>
+    <button type="button" data-testid="fake-create-done" onClick={() => onDone({ identityId: created.identityId, deposit: createdDeposit, ...(created.username ? { username: created.username } : {}) })}>
       finish
     </button>
   ),
@@ -885,6 +885,20 @@ describe('after a new identity registers (F13, F14)', () => {
     await click(q('[data-testid="fake-create-done"]'))
     for (let i = 0; i < 5; i++) await flush()
   }
+
+  it('names the username registered at sign-up, or says why it was not', async () => {
+    created.username = { name: 'alice2.dash', error: null }
+    await finish()
+    expect(q('[data-testid="signup-welcome"]')!.textContent).toMatch(/Signed in as alice2\.dash\./)
+    expect(q('[data-testid="welcome-username-failed"]')).toBeNull()
+    act(() => useUiStore.getState().closeLogin())
+    await flush()
+    created.username = { name: 'alice2.dash', error: 'name taken' }
+    await finish()
+    expect(q('[data-testid="signup-welcome"]')!.textContent).toMatch(/Signed in as GWRSAVF…S31Ec\./)
+    expect(q('[data-testid="welcome-username-failed"]')!.textContent).toMatch(/alice2\.dash wasn't registered \(name taken\)\. A passkey made at sign-up keeps that name/)
+    created.username = undefined
+  })
 
   it("lands on \"You're in\" with next steps, not a closed sheet", async () => {
     await finish()

@@ -19,13 +19,13 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Award, CircleDot, Compass, Flame, Hash, Info, GitBranch, GitFork, GitPullRequest, History, Package, Search, Star, UserCheck, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { SignInButton } from '@/components/sign-in-button'
 import { RepoCard } from '@/components/repo-card'
 import { Button } from '@/components/ui/button'
-import { CardGridSkeleton, ErrorState, Spinner } from '@/components/ui/states'
+import { CardGridSkeleton, ErrorState, SkeletonCard, Spinner } from '@/components/ui/states'
 import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform-status'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
 import { useAuth } from '@/contexts/auth-context'
@@ -144,11 +144,18 @@ export function ExploreClient(): JSX.Element {
   const [fills, setFills] = useState({ network, n: 0 })
   const autoFills = fills.network === network ? fills.n : 0
   const filling = recent.settled && !recent.loading && recent.error === null && recent.hasMore && recentShown.length < FILL_SHOWN && autoFills < FILL_PAGES - 1
+  // Whether the page read in flight is one of those (not the reader's own "Load more").
+  const autoRead = useRef(false)
+  useEffect(() => {
+    if (!recent.loading) autoRead.current = false
+  }, [recent.loading])
   useEffect(() => {
     if (!filling) return
     setFills({ network, n: autoFills + 1 })
+    autoRead.current = true
     recent.loadMore()
   }, [filling, recent, network, autoFills])
+  const reading = filling || (recent.loading && autoRead.current)
   // The first page's repos, read once (later pages do not re-read releases).
   const recentRepos = useMemo(() => dropTestFixtures(recent.repos.slice(0, REPO_PAGE)), [recent.repos])
   const releases = useAsync(() => latestReleases(sdk!, forge!, recentRepos.map(repoLite)), [recentRepos.map((r) => r.key).join(',')], {
@@ -253,7 +260,7 @@ export function ExploreClient(): JSX.Element {
           testId="explore-recently-updated"
           icon={History}
           state={activeState(recent, [starredShown, trendingShown, forkedShown], active)}
-          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={6} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
+          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
           empty="No repos to show yet."
           note={`Newest first, by a push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days or else by creation. Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
             recent.pushesComplete && (starred.data?.pushesComplete ?? true) && (trending.data?.pushesComplete ?? true) && (forked.data?.pushesComplete ?? true)
@@ -264,7 +271,7 @@ export function ExploreClient(): JSX.Element {
             recent.fallback ? 'This node refused the combined read, so recent repos came without their pushes and are ranked by when they were created.' : null
           }
         >
-          {(d) => <RepoGrid repos={d} />}
+          {(d) => <FirstCards repos={d} pending={reading} />}
           {(d) => d.length === 0}
         </Section>
 
@@ -794,11 +801,48 @@ function PagedGrid({ repos, pages, what }: { repos: readonly DiscoveredRepo[]; p
   )
 }
 
-function RepoGrid({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Element {
+/** As many cards as the loading skeleton held, so the page under them does not move; the rest on request. */
+const FIRST_CARDS = 6
+
+/** `pending`: more pages are still being read; the free places of the first row(s) keep their skeleton until then. */
+function FirstCards({ repos, pending }: { repos: readonly DiscoveredRepo[]; pending: boolean }): JSX.Element {
+  const [all, setAll] = useState(false)
+  const grid = useRef<HTMLDivElement>(null)
+  const revealed = useRef(false)
+  useEffect(() => {
+    if (!all || !revealed.current) return
+    revealed.current = false
+    grid.current?.querySelector<HTMLElement>(`.grid > :nth-child(${FIRST_CARDS + 1}) a`)?.focus()
+  }, [all])
+  const more = repos.length - FIRST_CARDS
+  return (
+    <div className="space-y-3" ref={grid}>
+      <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} placeholders={pending ? Math.max(0, FIRST_CARDS - repos.length) : 0} />
+      {!all && more > 0 ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            revealed.current = true
+            setAll(true)
+          }}
+          data-testid="explore-active-more"
+        >
+          Show {plural(more, 'more repo')}
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+function RepoGrid({ repos, placeholders = 0 }: { repos: readonly DiscoveredRepo[]; placeholders?: number }): JSX.Element {
   return (
     <div className="grid grid-cols-1 gap-3 sm:auto-rows-fr sm:grid-cols-2 lg:grid-cols-3">
       {repos.map((r) => (
         <RepoCard key={r.key} repo={r} />
+      ))}
+      {Array.from({ length: placeholders }, (_, i) => (
+        <SkeletonCard key={`placeholder-${i}`} />
       ))}
     </div>
   )

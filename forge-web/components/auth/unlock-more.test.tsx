@@ -29,6 +29,8 @@ vi.mock('@/contexts/auth-context', () => ({
     unlockScope: session.whole ? null : session.scope,
   }),
 }))
+const dpns = vi.hoisted(() => ({ name: 'alice.dash' as string | undefined }))
+vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => dpns.name }))
 vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   passkeysAvailable: () => passkey.available,
@@ -59,6 +61,7 @@ beforeEach(() => {
   session.scope = 'signing'
   logout.mockClear()
   passkey.available = true
+  dpns.name = 'alice.dash'
   passkey.output = new Uint8Array([7, 7, 7])
   useUiStore.getState().closeLogin()
   host = document.createElement('div')
@@ -118,6 +121,7 @@ describe('UnlockMore over a key kept by this browser alone', () => {
     })
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="unlock-more-protect-passkey"]')!.click())
     expect(enrollPasskey).toHaveBeenCalledTimes(1)
+    expect(enrollPasskey).toHaveBeenCalledWith('alice.dash')
     expect(protectKey).toHaveBeenCalledTimes(1)
     expect(protectKey.mock.calls[0]![0]).toMatchObject({ passkey: { credentialId: new Uint8Array([1]) } })
     expect(then).toHaveBeenCalledTimes(1)

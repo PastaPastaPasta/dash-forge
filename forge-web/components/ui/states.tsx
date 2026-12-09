@@ -76,11 +76,13 @@ export function useRetryAttempt(onRetry: (() => void) | undefined): [attempt: nu
  * network is slow, with Try again when the caller passes `onRetry`, so a long read never looks
  * stuck.
  */
-export function LoadingBlock({ label = 'Reading from Platform', onRetry }: { label?: string; onRetry?: () => void }): JSX.Element {
+export function LoadingBlock({ label = 'Reading from Platform', onRetry, fill = false }: { label?: string; onRetry?: () => void; fill?: boolean }): JSX.Element {
   const [attempt, retry] = useRetryAttempt(onRetry)
   const slow = useSlow(String(attempt))
   return (
-    <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 px-4 text-center">
+    // `fill`: the block is a repo page's whole body. Below lg the rail and the footer sit under it,
+    // so a block a screen tall keeps them out of view until the content replaces it.
+    <div className={cn('flex min-h-[40vh] flex-col items-center justify-center gap-3 px-4 text-center', fill && 'max-lg:min-h-[100svh] max-lg:justify-start max-lg:pt-24')}>
       <Spinner label={label} />
       {slow ? <SlowNote onRetry={retry} /> : null}
     </div>
@@ -137,6 +139,11 @@ export function ListSkeleton({ rows = 5, className }: { rows?: number; className
   )
 }
 
+/** One repo card's place while it loads (static, no shimmer). */
+export function SkeletonCard(): JSX.Element {
+  return <div aria-hidden className="h-36 rounded-lg border border-anvil-200 bg-anvil-100/60 sm:h-40 dark:border-anvil-800 dark:bg-anvil-900" data-testid="skeleton-card" />
+}
+
 /**
  * The shape of a repo card grid while it loads, as tall as the cards that replace it, so the page
  * below does not move when they land. `overlay` (the verifier's download progress) sits on top of
@@ -147,7 +154,7 @@ export function CardGridSkeleton({ cards = 3, overlay }: { cards?: number; overl
     <div className="relative" data-testid="card-grid-skeleton">
       <div aria-hidden className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {Array.from({ length: cards }, (_, i) => (
-          <div key={i} className="h-36 rounded-lg border border-anvil-200 bg-anvil-100/60 sm:h-40 dark:border-anvil-800 dark:bg-anvil-900" />
+          <SkeletonCard key={i} />
         ))}
       </div>
       {overlay ? <div className="absolute inset-0 flex items-center justify-center bg-anvil-50/80 px-4 dark:bg-anvil-950/80">{overlay}</div> : null}

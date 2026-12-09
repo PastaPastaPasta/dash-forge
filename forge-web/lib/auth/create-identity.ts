@@ -80,6 +80,8 @@ export interface CreationJournal {
   readonly startedAt: number
   /** The Core height when the creation started: the deposit watch replays from here. */
   readonly startHeight?: number | null
+  /** The DPNS label picked at sign-up, registered once the identity exists (its passkey is named after it). */
+  readonly username?: string | null
 }
 
 function journalKey(network: Network): string {
@@ -355,6 +357,8 @@ export async function createIdentityFromMnemonic(
      * finishes instead of paying for a renewal.
      */
     readonly heldKey?: (identityId: string) => Promise<HeldBrowserKey | null>
+    /** Kept in the journal ({@link CreationJournal.username}); a resumed creation keeps its own. */
+    readonly username?: string | null
   },
 ): Promise<{ identityId: string; key: LimitedKey }> {
   const { network, group } = params
@@ -375,6 +379,7 @@ export async function createIdentityFromMnemonic(
     lockTxid: null,
     lockRaw: null,
     startedAt: Date.now(),
+    username: params.username ?? null,
   }
   if (journal.depositAddress !== lockKey.address) throw new Error('these words do not match the deposit in progress')
   const save = async (patch: Partial<CreationJournal>): Promise<void> => {
