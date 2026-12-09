@@ -144,11 +144,18 @@ export function ExploreClient(): JSX.Element {
   const [fills, setFills] = useState({ network, n: 0 })
   const autoFills = fills.network === network ? fills.n : 0
   const filling = recent.settled && !recent.loading && recent.error === null && recent.hasMore && recentShown.length < FILL_SHOWN && autoFills < FILL_PAGES - 1
+  // Whether the page read in flight is one of those (not the reader's own "Load more").
+  const autoRead = useRef(false)
+  useEffect(() => {
+    if (!recent.loading) autoRead.current = false
+  }, [recent.loading])
   useEffect(() => {
     if (!filling) return
     setFills({ network, n: autoFills + 1 })
+    autoRead.current = true
     recent.loadMore()
   }, [filling, recent, network, autoFills])
+  const reading = filling || (recent.loading && autoRead.current)
   // The first page's repos, read once (later pages do not re-read releases).
   const recentRepos = useMemo(() => dropTestFixtures(recent.repos.slice(0, REPO_PAGE)), [recent.repos])
   const releases = useAsync(() => latestReleases(sdk!, forge!, recentRepos.map(repoLite)), [recentRepos.map((r) => r.key).join(',')], {
@@ -264,7 +271,7 @@ export function ExploreClient(): JSX.Element {
             recent.fallback ? 'This node refused the combined read, so recent repos came without their pushes and are ranked by when they were created.' : null
           }
         >
-          {(d) => <FirstCards repos={d} pending={recent.loading || filling} />}
+          {(d) => <FirstCards repos={d} pending={reading} />}
           {(d) => d.length === 0}
         </Section>
 
