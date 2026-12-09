@@ -178,22 +178,93 @@ function pinataData(v: unknown): Record<string, unknown> {
 
 const PINATA_ID = /^[A-Za-z0-9-]{1,128}$/
 
+/** The largest file sent as one multipart POST (Pinata takes up to 100 MB that way). */
+const PINATA_SINGLE_POST_MAX = 64 * 1024 * 1024
+/** Resumable upload chunk size (Pinata allows at most 50 MiB). */
+const PINATA_TUS_CHUNK = 48 * 1024 * 1024
+const PINATA_PROCESSING_MS = 600_000
+
 /** Upload `bytes` as a public Pinata file. Its `v1` CIDs use kubo's `cid-version=1` parameters. */
 async function pinataUpload(s: IpfsSettings, secrets: ProfileSecrets, bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
-  const form = new FormData()
-  form.append('network', 'public')
-  form.append('name', 'dash-forge pack')
-  form.append('cid_version', 'v1')
-  form.append('file', new Blob([plain(bytes)]), 'pack')
-  const data = pinataData(await pinata(secrets, 'upload', `${s.api.replace(/\/+$/, '')}/v3/files`, { method: 'POST', body: form }, bytes.length, signal))
-  const cid = typeof data['cid'] === 'string' ? data['cid'] : ''
-  const id = typeof data['id'] === 'string' ? data['id'] : ''
+  let cid: string
+  let id = ''
+  if (bytes.length <= PINATA_SINGLE_POST_MAX) {
+    const form = new FormData()
+    form.append('network', 'public')
+    form.append('name', 'dash-forge pack')
+    form.append('cid_version', 'v1')
+    form.append('file', new Blob([plain(bytes)]), 'pack')
+    const data = pinataData(await pinata(secrets, 'upload', `${s.api.replace(/\/+$/, '')}/v3/files`, { method: 'POST', body: form }, bytes.length, signal))
+    cid = typeof data['cid'] === 'string' ? data['cid'] : ''
+    id = typeof data['id'] === 'string' ? data['id'] : ''
+  } else {
+    cid = await pinataResumable(s, secrets, bytes, signal)
+  }
   const expected = cidV1RawLeaves(bytes)
   if (!sameCid(cid, expected)) {
-    if (PINATA_ID.test(id)) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${id}`, { method: 'DELETE' }).catch(() => undefined)
+    const ids = PINATA_ID.test(id) ? [id] : isCid(cid) ? await pinataFiles(secrets, cid).catch(() => []) : []
+    for (const x of ids) await pinata(secrets, 'delete', `${PINATA_API}/v3/files/public/${x}`, { method: 'DELETE' }).catch(() => undefined)
     throw new IpfsError('upload', `Pinata returned CID ${cid || '(none)'} but these bytes derive to ${expected}; refusing to record it`)
   }
   return expected
+}
+
+/** A tus request to Pinata, answering the response (never its body). */
+async function tus(secrets: ProfileSecrets, op: string, url: string, init: RequestInit, uploadBytes = 0, signal?: AbortSignal): Promise<Response> {
+  const token = secrets.pinningToken
+  if (!token || !isHeaderSafe(token)) throw new IpfsError(op, 'paste your Pinata JWT again')
+  let resp: Response
+  try {
+    resp = (await timedFetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}`, 'tus-resumable': '1.0.0' }, redirect: 'error', credentials: 'omit' }, { uploadBytes, signal })).resp
+  } catch (e) {
+    const why = e instanceof TimeoutError ? e.message : 'unreachable'
+    throw new IpfsError(op, `${op}: Pinata: ${why}`)
+  }
+  if (!resp.ok) {
+    const hint = resp.status === 401 || resp.status === 403 ? ' — check the JWT and its permissions' : resp.status === 413 ? ' — larger than the Pinata plan allows' : ''
+    throw new IpfsError(op, `${op} failed: HTTP ${resp.status}${hint}`)
+  }
+  return resp
+}
+
+/** The upload URL from a tus `Location`: the bearer token goes only to Pinata's own https hosts. */
+export function pinataUploadUrl(api: string, location: string): string {
+  const base = new URL(`${api.replace(/\/+$/, '')}/`)
+  const url = new URL(location, base)
+  const host = url.hostname.toLowerCase()
+  const pinata = url.protocol === 'https:' && (host === 'pinata.cloud' || host.endsWith('.pinata.cloud'))
+  if ((url.origin !== base.origin && !pinata) || url.username || url.password) throw new IpfsError('upload', 'Pinata returned an upload address outside Pinata; refusing to send the JWT there')
+  return url.href
+}
+
+/** A resumable (tus 1.0) upload, which Pinata needs above 100 MB. */
+async function pinataResumable(s: IpfsSettings, secrets: ProfileSecrets, bytes: Uint8Array, signal?: AbortSignal): Promise<string> {
+  const b64 = (v: string): string => btoa(v)
+  const created = await tus(secrets, 'upload start', `${s.api.replace(/\/+$/, '')}/v3/files`, {
+    method: 'POST',
+    headers: { 'upload-length': String(bytes.length), 'upload-metadata': `filename ${b64('dash-forge pack')},network ${b64('public')},cid_version ${b64('v1')}` },
+  }, 0, signal)
+  const location = created.headers.get('location')
+  if (!location) throw new IpfsError('upload', 'Pinata started an upload without an address')
+  const url = pinataUploadUrl(s.api, location)
+  let cid: string | null = null
+  for (let offset = 0; offset < bytes.length; offset += PINATA_TUS_CHUNK) {
+    const chunk = bytes.subarray(offset, offset + PINATA_TUS_CHUNK)
+    const r = await tus(secrets, 'upload', url, { method: 'PATCH', headers: { 'upload-offset': String(offset), 'content-type': 'application/offset+octet-stream' }, body: plain(chunk) }, chunk.length, signal)
+    if (r.headers.get('upload-offset') !== String(offset + chunk.length)) throw new IpfsError('upload', 'Pinata acknowledged a different upload offset')
+    cid = r.headers.get('upload-cid') ?? cid
+  }
+  if (cid) return cid
+  const deadline = Date.now() + PINATA_PROCESSING_MS
+  for (;;) {
+    const r = await tus(secrets, 'upload status', url, { method: 'HEAD' }, 0, signal)
+    const status = r.headers.get('upload-status')
+    const ready = r.headers.get('upload-cid')
+    if (ready && (status === null || status === 'ready')) return ready
+    if (status === 'failed') throw new IpfsError('upload', 'Pinata could not store the upload')
+    if (Date.now() >= deadline) throw new IpfsError('upload', `Pinata was still processing the upload after ${PINATA_PROCESSING_MS / 1000}s`)
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+  }
 }
 
 /** The ids of this account's public Pinata files holding `cid`. */

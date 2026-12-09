@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { profileFromValues } from '@/components/storage/profile-form'
 import { mirrorStorageOf } from '../mirror/wizard'
 import { cidV1RawLeaves } from './cid'
-import { PINATA_GATEWAY, PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API, addVerified, kuboVersion, unpin } from './ipfs'
+import { PINATA_GATEWAY, PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API, addVerified, kuboVersion, pinataUploadUrl, unpin, type IpfsSettings } from './ipfs'
 import { probeRows } from './probe'
 import { profilePublicSchema, profileProblem, tileOf, type StorageProfile } from './profiles'
 
@@ -13,7 +13,7 @@ const PINATA: StorageProfile = {
   settings: { kind: 'ipfs-pinning-service', provider: 'pinning', api: PINATA_UPLOAD_API, gateway: PINATA_GATEWAY, publicGateway: '', pinningEndpoint: PINATA_PSA_ENDPOINT },
   secrets: { pinningToken: JWT },
 }
-const settings = PINATA.settings as Extract<StorageProfile['settings'], { kind: 'ipfs-pinning-service' }>
+const settings = PINATA.settings as IpfsSettings
 
 const json = (v: unknown, status = 200): Response => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } })
 
@@ -77,5 +77,28 @@ describe('a Pinata profile', () => {
   it('mirrors from GitHub Actions with the JWT as its one secret', () => {
     const m = mirrorStorageOf(PINATA)
     expect(m).toEqual({ ok: true, kind: 'ipfs', inputs: [['storage-kind', 'ipfs-pinata']], secrets: [{ name: 'PINATA_JWT', what: 'the Pinata JWT of pinata' }] })
+  })
+
+  it('sends a file over 64 MiB resumably, in chunks, to Pinata only', async () => {
+    const bytes = new Uint8Array(64 * 1024 * 1024 + 5)
+    const cid = cidV1RawLeaves(bytes)
+    const calls: { method: string; url: string; offset: string | null }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (u: RequestInfo | URL, init?: RequestInit) => {
+      const h = new Headers(init?.headers)
+      calls.push({ method: init?.method ?? 'GET', url: String(u), offset: h.get('upload-offset') })
+      if (init?.method === 'POST') return new Response(null, { status: 201, headers: { location: '/v3/files/up-1' } })
+      const body = init?.body as Uint8Array
+      const end = Number(h.get('upload-offset')) + body.length
+      return new Response(null, { status: 204, headers: { 'upload-offset': String(end), ...(end === bytes.length ? { 'upload-cid': cid } : {}) } })
+    }))
+    await expect(addVerified(settings, PINATA.secrets, bytes)).resolves.toBe(cid)
+    expect(calls.map((c) => [c.method, c.offset])).toEqual([['POST', null], ['PATCH', '0'], ['PATCH', String(48 * 1024 * 1024)]])
+    expect(calls[1]!.url).toBe(`${PINATA_UPLOAD_API}/v3/files/up-1`)
+  })
+
+  it('never sends the JWT to an upload address outside Pinata', () => {
+    expect(pinataUploadUrl(PINATA_UPLOAD_API, '/v3/files/a')).toBe(`${PINATA_UPLOAD_API}/v3/files/a`)
+    expect(() => pinataUploadUrl(PINATA_UPLOAD_API, 'https://evil.example/x')).toThrow('outside Pinata')
+    expect(() => pinataUploadUrl(PINATA_UPLOAD_API, 'https://pinata.cloud.evil.example/x')).toThrow('outside Pinata')
   })
 })

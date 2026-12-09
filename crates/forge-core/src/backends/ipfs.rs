@@ -50,6 +50,12 @@ pub const PINATA_PSA_ENDPOINT: &str = "https://api.pinata.cloud/psa";
 pub const PINATA_GATEWAY: &str = "https://gateway.pinata.cloud";
 /// Pinata's management API (file lookup, delete, key check).
 const PINATA_API: &str = "https://api.pinata.cloud";
+/// The largest file sent as one multipart `POST` (Pinata takes up to 100 MB that way).
+const PINATA_SINGLE_POST_MAX: usize = 64 * 1024 * 1024;
+/// Resumable upload chunk size (Pinata allows at most 50 MiB).
+const PINATA_TUS_CHUNK: usize = 48 * 1024 * 1024;
+/// How long Pinata may take to register a resumable upload once all bytes are in.
+const PINATA_PROCESSING_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Whether `api` is Pinata's upload API ([`PINATA_UPLOAD_API`]).
 pub fn is_pinata_upload(api: &str) -> bool {
@@ -574,32 +580,137 @@ impl IpfsBackend {
     /// parameters, so the CID it reports must equal the local derivation.
     async fn pinata_upload(&self, bytes: &[u8], name: &str) -> Result<String> {
         let expected = super::cid::cid_v1_raw_leaves(bytes);
-        let form = multipart::Form::new()
-            .text("network", "public")
-            .text("name", name.to_string())
-            .text("cid_version", "v1")
-            .part(
-                "file",
-                multipart::Part::bytes(bytes.to_vec()).file_name("pack"),
-            );
-        let req = self
-            .rpc_client
-            .post(format!("{}/v3/files", self.api()?))
-            .multipart(form);
-        let file = self
-            .pinata_json::<PinataData<PinataFile>>("upload", req, None)
-            .await?
-            .data;
-        let same = super::cid::normalize_cid(&file.cid).is_some_and(|c| c == expected);
-        if !same {
-            let _ = self.pinata_delete(&file.id).await;
-            return Err(Error::Io(format!(
-                "Pinata returned CID {} but these bytes derive to {expected} under the pinned \
-                 import parameters; refusing to record it",
-                file.cid
-            )));
+        let (cid, id) = if bytes.len() <= PINATA_SINGLE_POST_MAX {
+            let form = multipart::Form::new()
+                .text("network", "public")
+                .text("name", name.to_string())
+                .text("cid_version", "v1")
+                .part(
+                    "file",
+                    multipart::Part::bytes(bytes.to_vec()).file_name("pack"),
+                );
+            let req = self
+                .rpc_client
+                .post(format!("{}/v3/files", self.api()?))
+                .multipart(form);
+            let file = self
+                .pinata_json::<PinataData<PinataFile>>("upload", req, None)
+                .await?
+                .data;
+            (file.cid, Some(file.id))
+        } else {
+            (self.pinata_resumable(bytes, name).await?, None)
+        };
+        if super::cid::normalize_cid(&cid).is_some_and(|c| c == expected) {
+            return Ok(expected);
         }
-        Ok(expected)
+        let ids = match id {
+            Some(id) => vec![id],
+            None => self.pinata_files(&cid).await.unwrap_or_default(),
+        };
+        for id in ids {
+            let _ = self.pinata_delete(&id).await;
+        }
+        Err(Error::Io(format!(
+            "Pinata returned CID {cid} but these bytes derive to {expected} under the pinned \
+             import parameters; refusing to record it"
+        )))
+    }
+
+    /// A resumable (tus 1.0) upload, which Pinata needs above 100 MB: create, then `PATCH` the
+    /// bytes in chunks, then read the CID from `Upload-Cid` (polling with `HEAD` while Pinata
+    /// still processes the file).
+    async fn pinata_resumable(&self, bytes: &[u8], name: &str) -> Result<String> {
+        use base64::Engine as _;
+        let b64 = |v: &str| base64::engine::general_purpose::STANDARD.encode(v);
+        let api = self.api()?;
+        let token = self.pinata_token()?;
+        let metadata = format!(
+            "filename {},network {},cid_version {}",
+            b64(name),
+            b64("public"),
+            b64("v1")
+        );
+        let created = self
+            .rpc_client
+            .post(format!("{api}/v3/files"))
+            .bearer_auth(token.expose())
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", bytes.len())
+            .header("Upload-Metadata", metadata)
+            .timeout(RPC_REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| transport_err("Pinata upload start failed", &e))?;
+        let created = tus_ok("upload start", created)?;
+        let location = created
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| Error::Io("Pinata started an upload without a Location".into()))?;
+        let upload = pinata_upload_url(api, location)?;
+        let mut offset = 0usize;
+        let mut cid = None;
+        for chunk in bytes.chunks(PINATA_TUS_CHUNK) {
+            let resp = self
+                .rpc_client
+                .patch(&upload)
+                .bearer_auth(token.expose())
+                .header("Tus-Resumable", "1.0.0")
+                .header("Upload-Offset", offset)
+                .header(
+                    reqwest::header::CONTENT_TYPE,
+                    "application/offset+octet-stream",
+                )
+                .body(chunk.to_vec())
+                .send()
+                .await
+                .map_err(|e| transport_err("Pinata upload failed", &e))?;
+            let resp = tus_ok("upload", resp)?;
+            offset += chunk.len();
+            if header_str(&resp, "upload-offset") != Some(offset.to_string().as_str()) {
+                return Err(Error::Io(
+                    "Pinata acknowledged a different upload offset".into(),
+                ));
+            }
+            cid = header_str(&resp, "upload-cid").map(str::to_string).or(cid);
+        }
+        if let Some(cid) = cid {
+            return Ok(cid);
+        }
+        let deadline = std::time::Instant::now() + PINATA_PROCESSING_TIMEOUT;
+        loop {
+            let resp = self
+                .rpc_client
+                .head(&upload)
+                .bearer_auth(token.expose())
+                .header("Tus-Resumable", "1.0.0")
+                .timeout(RPC_REQUEST_TIMEOUT)
+                .send()
+                .await
+                .map_err(|e| transport_err("Pinata upload status failed", &e))?;
+            let resp = tus_ok("upload status", resp)?;
+            let status = header_str(&resp, "upload-status");
+            if let Some(cid) =
+                header_str(&resp, "upload-cid").filter(|_| matches!(status, None | Some("ready")))
+            {
+                return Ok(cid.to_string());
+            }
+            if status == Some("failed") {
+                let why = header_str(&resp, "upload-error").unwrap_or("no reason given");
+                return Err(Error::Io(format!(
+                    "Pinata could not store the upload: {}",
+                    truncate_chars(why.to_string(), 200)
+                )));
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(Error::Io(format!(
+                    "Pinata was still processing the upload after {}s",
+                    PINATA_PROCESSING_TIMEOUT.as_secs()
+                )));
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
     }
 
     /// The ids of this account's public Pinata files holding `cid`.
@@ -655,6 +766,50 @@ impl IpfsBackend {
         };
         client.wait_pinned(pending).await
     }
+}
+
+fn header_str<'a>(resp: &'a reqwest::Response, name: &str) -> Option<&'a str> {
+    resp.headers().get(name).and_then(|v| v.to_str().ok())
+}
+
+fn tus_ok(what: &str, resp: reqwest::Response) -> Result<reqwest::Response> {
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let hint = if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        " (check the Pinata JWT and its permissions)"
+    } else if status == StatusCode::PAYLOAD_TOO_LARGE {
+        " (larger than the Pinata plan allows)"
+    } else {
+        ""
+    };
+    Err(Error::Io(format!(
+        "Pinata {what} failed with status {status}{hint}"
+    )))
+}
+
+/// The absolute URL of a resumable upload from its `Location`. The bearer token goes only to
+/// the upload API's own origin or another `https://*.pinata.cloud` host.
+fn pinata_upload_url(api: &str, location: &str) -> Result<String> {
+    let base = reqwest::Url::parse(&format!("{}/", api.trim_end_matches('/')))
+        .map_err(|_| Error::Config("the Pinata upload API is not a URL".into()))?;
+    let url = base
+        .join(location)
+        .map_err(|_| Error::Io("Pinata returned an unusable upload Location".into()))?;
+    let same_origin = url.origin() == base.origin();
+    let pinata = url.scheme() == "https"
+        && url.host_str().is_some_and(|h| {
+            h.eq_ignore_ascii_case("pinata.cloud")
+                || h.to_ascii_lowercase().ends_with(".pinata.cloud")
+        });
+    if !(same_origin || pinata) || !url.username().is_empty() || url.password().is_some() {
+        return Err(Error::Io(
+            "Pinata returned an upload Location outside Pinata; refusing to send the JWT there"
+                .into(),
+        ));
+    }
+    Ok(url.to_string())
 }
 
 fn pinata_api_for(config: &IpfsConfig) -> Option<String> {
@@ -1008,13 +1163,25 @@ mod tests {
     fn scripted_server(
         replies: Vec<(u16, String)>,
     ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        scripted_server_with_headers(
+            replies
+                .into_iter()
+                .map(|(status, body)| (status, body, String::new()))
+                .collect(),
+        )
+    }
+
+    /// [`scripted_server`] whose replies also carry raw header lines (`name: value\r\n`…).
+    fn scripted_server_with_headers(
+        replies: Vec<(u16, String, String)>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::{BufRead as _, BufReader, Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen2 = seen.clone();
         std::thread::spawn(move || {
-            for (status, body) in replies {
+            for (status, body, headers) in replies {
                 let Ok((stream, _)) = listener.accept() else {
                     return;
                 };
@@ -1036,6 +1203,9 @@ mod tests {
                     if lower.starts_with("authorization:") {
                         auth = line.trim().to_string();
                     }
+                    if lower.starts_with("upload-") {
+                        auth.push_str(&format!(" [{}]", line.trim()));
+                    }
                 }
                 let mut body_in = vec![0u8; content_length];
                 reader.read_exact(&mut body_in).unwrap();
@@ -1047,7 +1217,7 @@ mod tests {
                 let mut stream = stream;
                 write!(
                     stream,
-                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status} X\r\n{headers}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 )
                 .unwrap();
@@ -1389,5 +1559,47 @@ mod tests {
         assert!(seen[0].starts_with(&format!("GET /v3/files/public?cid={cid}")));
         assert_eq!(seen.len(), 2);
         assert!(seen[1].starts_with("DELETE /v3/files/public/a1 "));
+    }
+
+    #[tokio::test]
+    async fn pinata_large_upload_goes_up_resumably() {
+        let bytes = b"resumable pack".to_vec();
+        let cid = super::super::cid::cid_v1_raw_leaves(&bytes);
+        let n = bytes.len();
+        let (base, seen) = scripted_server_with_headers(vec![
+            (201, String::new(), "location: /v3/files/up-1\r\n".into()),
+            (204, String::new(), format!("upload-offset: {n}\r\n")),
+            (
+                200,
+                String::new(),
+                format!("upload-status: ready\r\nupload-cid: {cid}\r\n"),
+            ),
+        ]);
+        let b = pinata_backend(&base);
+        assert_eq!(b.pinata_resumable(&bytes, "p").await.unwrap(), cid);
+        let seen = seen.lock().unwrap();
+        assert!(seen[0].starts_with("POST /v3/files "), "{}", seen[0]);
+        assert!(
+            seen[0].contains(&format!("[upload-length: {n}]")),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[1].starts_with("PATCH /v3/files/up-1 "), "{}", seen[1]);
+        assert!(seen[1].contains("[upload-offset: 0]") && seen[1].contains("resumable pack"));
+        assert!(seen[2].starts_with("HEAD /v3/files/up-1 "), "{}", seen[2]);
+        assert!(seen.iter().all(|l| l.contains("Bearer tok-123")));
+    }
+
+    #[test]
+    fn pinata_upload_location_stays_on_pinata() {
+        let api = "https://uploads.pinata.cloud";
+        assert_eq!(
+            pinata_upload_url(api, "/v3/files/abc").unwrap(),
+            "https://uploads.pinata.cloud/v3/files/abc"
+        );
+        assert!(pinata_upload_url(api, "https://eu.uploads.pinata.cloud/x").is_ok());
+        assert!(pinata_upload_url(api, "https://evil.example/x").is_err());
+        assert!(pinata_upload_url(api, "http://x.pinata.cloud/x").is_err());
+        assert!(pinata_upload_url(api, "https://pinata.cloud.evil.example/x").is_err());
     }
 }
