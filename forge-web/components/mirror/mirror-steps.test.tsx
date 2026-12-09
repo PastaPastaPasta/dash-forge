@@ -31,6 +31,7 @@ vi.mock('@/lib/mirror/wizard', async (original) => ({
 const BITCOIN: GithubActivity = {
   issues: 9119, prs: 26021, open: 882, comments: 254_900, commentsAtLeast: false, reviewComments: 164_200, reviews: 133_002,
   labelsPerItem: 0.8, branches: 6, tags: 377, releases: 74, openPrs: 492, releaseText: { bytes: 439, longShare: 0 }, bodies: { item: 1981, comment: 840, reviewComment: 392 },
+  longBodies: { item: { share: 0.06, excess: 7228 }, comment: { share: 0.01, excess: 1109 } },
 }
 const github: GithubRepo = { owner: 'octo', name: 'repo', sizeKib: 1024, description: '', defaultBranch: 'main', archived: false, fork: false, htmlUrl: '' }
 const runnerKey = { keyId: 3, budgetCredits: '50000000000', expiresAt: 1_900_000_000_000, saved: true }
@@ -107,8 +108,8 @@ describe('mirror fiat costs and budgets', () => {
     const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
     await render(<StorageStep storage={storage} github={big} mirrorCost={staticMirrorCost(big.sizeKib, BITCOIN)} initial={null} onDone={() => {}} />)
     expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('Storing this code on Dash Platform costs about 128 DASH')
-    expect(host.querySelector('[data-testid="mirror-cost-records-warning"]')?.textContent).toContain('add about 488 DASH')
-    expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('Optional: add issues, PRs and comments (either storage)+488 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-records-warning"]')?.textContent).toContain('add about 497 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('Optional: add issues, PRs and comments+497 DASH')
     expect(host.querySelector('[data-testid="mirror-cost-platform"]')?.textContent).toContain('Dash Platform · code backup128 DASH')
     expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('cheapest')
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mirror-cost-pick-bucket"]')!.click())
@@ -134,7 +135,7 @@ describe('mirror fiat costs and budgets', () => {
     const box = (): HTMLInputElement => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((c) => /issues and pull requests/.test(c.closest('label')?.textContent ?? ''))!
     expect(cap()).toBe('0.59')
     await act(async () => box().click())
-    expect(Number(cap())).toBeGreaterThan(900)
+    expect(Number(cap())).toBeGreaterThan(700)
     expect(host.querySelector('[data-testid="mirror-cost-key-warning"]')).not.toBeNull()
     await fill('mirror-cost-cap', '2')
     await act(async () => box().click())

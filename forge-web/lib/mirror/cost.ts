@@ -22,7 +22,7 @@
  * they are estimated from the review comments ({@link REVIEWS_PER_REVIEW_COMMENT}).
  */
 
-import { CREDITS_PER_DASH, CREDITS_PER_TEXT_BYTE, PUSH_COST_DASH } from '../sdk/cost'
+import { CREDITS_PER_DASH, CREDITS_PER_TEXT_BYTE, PUSH_COST_DASH, estimateChunkCredits } from '../sdk/cost'
 import { GITHUB_API, RUNNER_KEY_DEFAULTS, type GithubName } from './wizard'
 
 /** GitHub's own count of a repository's conversation comments stops here. */
@@ -57,9 +57,18 @@ export const MIRROR_RATES = {
   ref: 0.0008,
   /** A release (a short tag and notes): 61.7M–73.3M credits; its notes are priced per byte. */
   release: 0.0007,
-  /** Release notes longer than the field: their artifact's manifests (180M credits), any storage. */
-  longReleaseNotes: 0.0018,
+  /** A text longer than its field (notes, a body): its artifact's manifests (180M credits), any storage. */
+  longText: 0.0018,
 } as const
+
+/**
+ * What `forge-import` reserves per document before it writes (`budget.rs`: each kind's index
+ * overhead plus `estimate_document_storage` of its bytes, ~27,412 credits a byte and 18,000 flat):
+ * the bound `cost-cap` and `--max-spend` are checked against, priced as each kind's first.
+ */
+const IMPORTER_OVERHEAD = { target: 150_000_000, comment: 80_000_000, review: 70_000_000, event: 87_000_000, transition: 84_000_000, refFirst: 92_000_000 } as const
+const IMPORTER_PER_BYTE = 27_412
+const IMPORTER_DOC_BYTES = 18_000 + 180 * IMPORTER_PER_BYTE
 
 /** The header and source link the importer adds to every mirrored text (`imported` + URL). */
 const IMPORT_HEADER_BYTES = 180
@@ -96,6 +105,13 @@ export interface GithubActivity {
   readonly releaseText: { readonly bytes: number; readonly longShare: number }
   /** Mean body bytes in GitHub's samples. */
   readonly bodies: { readonly item: number; readonly comment: number; readonly reviewComment: number }
+  /** Issue/PR and comment bodies longer than the field in the samples: their share, and their mean bytes past it. */
+  readonly longBodies: { readonly item: LongShare; readonly comment: LongShare }
+}
+
+export interface LongShare {
+  readonly share: number
+  readonly excess: number
 }
 
 /** One priced part of a mirror. */
@@ -119,6 +135,8 @@ export interface ChoiceCost {
   /** Issue, PR, comment and review records (the same for both choices), when counted. */
   readonly records: readonly CostLine[]
   readonly recordsDash: number
+  /** What the importer reserves for those records before writing (its upper bound). */
+  readonly recordsBoundDash: number
   /** The first upload alone (the wizard's default sync: code and releases). */
   readonly codeTotal: number
   /** The first upload with issues and PRs. */
@@ -146,11 +164,24 @@ function sum(lines: readonly CostLine[]): number {
   return lines.reduce((s, l) => s + l.dash, 0)
 }
 
+/** A long text's artifact: its manifests, and on Platform the chunks of the bytes past the field. */
+function longTextDash(kind: 'bucket' | 'platform', excess: number): number {
+  return MIRROR_RATES.longText + (kind === 'platform' && excess > 0 ? estimateChunkCredits(excess) / CREDITS_PER_DASH : 0)
+}
+
+function longCount(a: GithubActivity): { count: number; excess: number } {
+  const items = (a.issues + a.prs) * a.longBodies.item.share
+  const comments = a.comments * a.longBodies.comment.share
+  const count = items + comments
+  return { count: Math.round(count), excess: count > 0 ? (items * a.longBodies.item.excess + comments * a.longBodies.comment.excess) / count : 0 }
+}
+
 /** The issue, PR, comment and review records a mirror with `issues,prs` writes. */
-export function recordLines(a: GithubActivity): CostLine[] {
+export function recordLines(a: GithubActivity, kind: 'bucket' | 'platform' = 'bucket'): CostLine[] {
   const r = MIRROR_RATES
   const header = IMPORT_HEADER_BYTES
   const closed = Math.max(0, a.issues + a.prs - a.open)
+  const long = longCount(a)
   const lines = [
     line('issues', 'Issues', a.issues, r.issue + textDash(header + a.bodies.item)),
     line('prs', 'Pull requests', a.prs, r.pr + textDash(header + a.bodies.item)),
@@ -160,8 +191,29 @@ export function recordLines(a: GithubActivity): CostLine[] {
     line('transitions', 'Closes and merges', closed, r.transition),
     line('labels', 'Labels on them', Math.round(a.labelsPerItem * (a.issues + a.prs)), r.labelEvent),
     line('prHeads', 'Open PR branches', a.openPrs, r.ref),
+    line('longTexts', 'Long texts kept whole', long.count, longTextDash(kind, long.excess)),
   ]
   return lines.filter((l) => (l.count ?? 0) > 0)
+}
+
+/** What `forge-import` reserves for the records before it writes ({@link IMPORTER_OVERHEAD}). */
+export function recordsBound(a: GithubActivity, kind: 'bucket' | 'platform'): number {
+  const o = IMPORTER_OVERHEAD
+  const doc = (overhead: number, bytes: number): number => (overhead + IMPORTER_DOC_BYTES + IMPORTER_PER_BYTE * bytes) / CREDITS_PER_DASH
+  const text = (bytes: number): number => IMPORT_HEADER_BYTES + Math.min(bytes, FIELD_CAP_BYTES) + 80
+  const items = a.issues + a.prs
+  const closed = Math.max(0, items - a.open)
+  const long = longCount(a)
+  return (
+    items * doc(o.target, text(a.bodies.item)) +
+    a.comments * doc(o.comment, text(a.bodies.comment)) +
+    a.reviewComments * doc(o.comment, text(a.bodies.reviewComment) + REVIEW_ANCHOR_BYTES + 64) +
+    a.reviews * doc(o.review, text(DEFAULT_BODY.review) + 43) +
+    closed * doc(o.transition, 40) +
+    a.labelsPerItem * items * doc(o.event, 135) +
+    a.openPrs * (o.refFirst / CREDITS_PER_DASH) +
+    long.count * longTextDash(kind, long.excess) * 1.2
+  )
 }
 
 /** Price a mirror of a repository of `sizeKib` (GitHub's `size`) for both storage choices. */
@@ -170,12 +222,12 @@ export function estimateMirrorCost(sizeKib: number, activity: GithubActivity | n
   const refs = activity ? activity.branches + activity.tags : 1
   const releases = activity?.releases ?? 0
   const text = activity?.releaseText ?? { bytes: 0, longShare: 0 }
-  const releaseEach = MIRROR_RATES.release + textDash(text.bytes) + text.longShare * MIRROR_RATES.longReleaseNotes
+  const releaseEach = MIRROR_RATES.release + textDash(text.bytes) + text.longShare * MIRROR_RATES.longText
   const common = [line('refs', 'Branches and tags', refs, MIRROR_RATES.ref), line('releases', 'Releases', releases, releaseEach)].filter((l) => (l.count ?? 0) > 0)
   const releasesDash = releases * releaseEach
-  const records = activity ? recordLines(activity) : []
-  const recordsDash = sum(records)
   const choice = (kind: 'bucket' | 'platform'): ChoiceCost => {
+    const records = activity ? recordLines(activity, kind) : []
+    const recordsDash = sum(records)
     const firstUpload = kind === 'platform'
       ? [{ key: 'code', label: `Code on Platform (${formatMib(codeMib)})`, dash: codeMib * PUSH_COST_DASH.perMib }, ...common]
       : [{ key: 'code', label: `Code in Pinata or your bucket (${formatMib(codeMib)})`, dash: 0 }, ...common]
@@ -188,6 +240,7 @@ export function estimateMirrorCost(sizeKib: number, activity: GithubActivity | n
       perPushDash: kind === 'platform' ? PUSH_COST_DASH.platform.max : PUSH_COST_DASH.byo.max,
       records,
       recordsDash,
+      recordsBoundDash: activity ? recordsBound(activity, kind) : 0,
       codeTotal: firstUploadDash,
       fullTotal: firstUploadDash + recordsDash,
     }
@@ -213,9 +266,9 @@ export function formatDashAmount(dash: number): string {
 
 /**
  * A per-run `cost-cap` the first run fits under. `forge-import` refuses a run whose estimate is
- * above the cap, and its estimate is an upper bound: 1.08–1.27x the charge for code and refs, and
- * up to about 2x for releases and issue and comment documents, each priced as its first. So the
- * cap is the expected charge with that headroom, plus 0.05 DASH, rounded up to a cent; at least 0.1.
+ * above the cap, and its estimate is an upper bound: 1.08–1.27x the charge for code and refs, up
+ * to about 2x for releases, and for issue and comment documents what it reserves for each
+ * ({@link recordsBound}). So the cap is that bound plus 0.05 DASH, rounded up to a cent; at least 0.1.
  * `dg import --max-spend` is checked against the same estimate.
  */
 export function firstRunCap(choice: ChoiceCost, records: boolean): string {
@@ -224,7 +277,7 @@ export function firstRunCap(choice: ChoiceCost, records: boolean): string {
 
 /** About what `forge-import` estimates for a first run (an upper bound): it refuses a lower cap. */
 export function importerEstimate(choice: ChoiceCost, records: boolean): number {
-  return (choice.codeTotal - choice.releasesDash) * 1.35 + choice.releasesDash * 2 + (records ? choice.recordsDash * 2 : 0)
+  return (choice.codeTotal - choice.releasesDash) * 1.35 + choice.releasesDash * 2 + (records ? choice.recordsBoundDash : 0)
 }
 
 /**
@@ -285,6 +338,11 @@ async function searchCount(q: string, fetchImpl: Fetch, perPage = 1): Promise<{ 
   return { total: typeof b.total_count === 'number' ? b.total_count : 0, items: Array.isArray(b.items) ? (b.items as Record<string, unknown>[]) : [] }
 }
 
+function longShare(items: readonly Record<string, unknown>[], field: string): LongShare {
+  const long = items.map((i) => bytes(i[field])).filter((n) => n > FIELD_CAP_BYTES)
+  return { share: items.length === 0 ? 0 : long.length / items.length, excess: long.length === 0 ? 0 : long.reduce((t, n) => t + n - FIELD_CAP_BYTES, 0) / long.length }
+}
+
 function meanBytes(items: readonly Record<string, unknown>[], field: string, fallback: number): number {
   const sizes = items.map((i) => bytes(i[field]))
   return sizes.length === 0 ? fallback : sizes.reduce((s, n) => s + n, 0) / sizes.length
@@ -340,8 +398,8 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
     countList(`${base}/releases`, 1, fetchImpl),
     countList(`${base}/releases`, 100, fetchImpl),
   ])
-  // Saved progress from before `openIssues` was read: every issue and PR is priced as closed.
-  const open = repo.openIssues ?? 0
+  // Progress saved before `openIssues` was read: ask GitHub's search instead.
+  const open = repo.openIssues ?? (await searchCount(`${slug} is:open`, fetchImpl)).total
   const items = Math.max(all.total, prs.count)
   const left = Math.min(...[prs, openPrs, comments, reviewComments, branches, tags, releases].map((r) => r.remaining ?? Infinity))
   const windows = Number.isFinite(left) ? Math.max(0, left - KEEP_FOR_WIZARD) : MAX_COMMENT_WINDOWS
@@ -366,6 +424,7 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
       bytes: notes.length === 0 ? 0 : notes.reduce((t, n, i) => t + Math.min(n, FIELD_CAP_BYTES) + (assetBytes[i] ?? 0) + 60, 0) / notes.length,
       longShare: notes.length === 0 ? 0 : notes.filter((n) => n > FIELD_CAP_BYTES).length / notes.length,
     },
+    longBodies: { item: longShare(all.items, 'body'), comment: longShare(comments.items, 'body') },
     bodies: {
       item: meanBytes(all.items, 'body', DEFAULT_BODY.item),
       comment: meanBytes(comments.items, 'body', DEFAULT_BODY.comment),
@@ -375,7 +434,7 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
 }
 
 const cache = new Map<string, Promise<GithubActivity>>()
-const STORE_PREFIX = 'forge.mirror.activity.v2:'
+const STORE_PREFIX = 'forge.mirror.activity.v3:'
 /** Counts are kept in this browser for a day: GitHub allows 60 anonymous requests an hour. */
 export const ACTIVITY_TTL_MS = 24 * 60 * 60 * 1000
 
@@ -384,7 +443,7 @@ function stored(key: string): GithubActivity | null {
     const raw = localStorage.getItem(STORE_PREFIX + key)
     const saved = raw ? (JSON.parse(raw) as { at?: unknown; activity?: unknown }) : null
     const a = saved?.activity as Partial<GithubActivity> | undefined
-    if (saved && typeof saved.at === 'number' && Date.now() - saved.at < ACTIVITY_TTL_MS && typeof a?.bodies === 'object' && typeof a.releaseText === 'object' && typeof a.openPrs === 'number') {
+    if (saved && typeof saved.at === 'number' && Date.now() - saved.at < ACTIVITY_TTL_MS && typeof a?.bodies === 'object' && typeof a.releaseText === 'object' && typeof a.openPrs === 'number' && typeof a.longBodies === 'object') {
       return a as GithubActivity
     }
   } catch {
@@ -407,7 +466,7 @@ export function githubActivity(repo: GithubName & { readonly openIssues?: number
   let p = cache.get(key)
   if (!p) {
     const saved = stored(key)
-    p = saved ? Promise.resolve(saved) : readGithubActivity(repo).then((a) => (store(key, a), a))
+    p = saved ? Promise.resolve(saved) : readGithubActivity(repo).then((a) => (a.commentsAtLeast ? a : (store(key, a), a)))
     p.catch(() => cache.delete(key))
     cache.set(key, p)
   }

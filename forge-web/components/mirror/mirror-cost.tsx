@@ -105,7 +105,10 @@ export function MirrorCostSummary({
   const showRecords = records !== false && (cost.counted || loading)
   const saving = cost.platform.codeTotal - cost.bucket.codeTotal
   const expensiveCode = !only && cost.platform.codeTotal >= EXPENSIVE_DASH
-  const expensiveRecords = records !== false && cost.counted && cost.bucket.recordsDash >= EXPENSIVE_DASH
+  const recordsOf = only ? cost[only] : cost.bucket
+  const expensiveRecords = records !== false && cost.counted && recordsOf.recordsDash >= EXPENSIVE_DASH
+  // Comments GitHub was not asked to count in full make every total with them a lower bound.
+  const partial = activity?.commentsAtLeast === true
   const chosen = only ? cost[only] : null
   const firstRun = chosen ? Number(firstRunCap(chosen, records === true)) : null
   return (
@@ -122,13 +125,13 @@ export function MirrorCostSummary({
               <span className="text-fg-muted"> · {records === true ? 'total' : 'code backup'}</span>
               {!only && c.kind === 'bucket' && saving > 0.001 ? <span className="ml-1.5 text-[12px] text-verify-700 dark:text-verify-400">cheapest</span> : null}
             </span>
-            {loading ? <span className="font-mono text-fg-muted">…</span> : <Dash dash={records === true ? c.fullTotal : c.codeTotal} strong atLeast={atLeast} />}
+            {loading ? <span className="font-mono text-fg-muted">…</span> : <Dash dash={records === true ? c.fullTotal : c.codeTotal} strong atLeast={atLeast || (records === true && partial)} />}
           </li>
         ))}
         {showRecords && records !== true ? (
           <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-fg-muted" data-testid="mirror-cost-records">
-            <span>Optional: add issues, PRs and comments (either storage)</span>
-            <span>+{loading ? '…' : <Dash dash={cost.bucket.recordsDash} />}</span>
+            <span>Optional: add issues, PRs and comments</span>
+            <span>+{loading ? '…' : <Dash dash={recordsOf.recordsDash} atLeast={partial} />}</span>
           </li>
         ) : null}
       </ul>
@@ -139,7 +142,7 @@ export function MirrorCostSummary({
       {uncounted ? (
         <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="mirror-cost-uncounted">
           {uncounted}{' '}
-          {retry ? <button type="button" className="underline" onClick={retry}>Try again</button> : <>dg import --dry-run prices it exactly.</>}
+          {retry ? <button type="button" className="underline" onClick={retry}>Try again</button> : <>dg import --dry-run gives dg&apos;s own estimate, an upper bound.</>}
         </p>
       ) : null}
 
@@ -155,7 +158,7 @@ export function MirrorCostSummary({
         <p className="flex gap-1.5 text-caution-700 dark:text-caution-400" data-testid="mirror-cost-records-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>
-            Issues, pull requests and their comments add about <Dash dash={cost.bucket.recordsDash} /> whatever the storage. A code backup leaves them out, and that is the default.
+            Issues, pull requests and their comments add {partial ? '' : 'about '}<Dash dash={recordsOf.recordsDash} atLeast={partial} />{only ? '' : ' with your own storage, more on Platform'}. A code backup leaves them out, and that is the default.
           </span>
         </p>
       ) : null}
@@ -186,16 +189,16 @@ export function MirrorCostSummary({
               </p>
             </div>
           ))}
-          {cost.counted && cost.bucket.records.length > 0 ? (
+          {cost.counted && recordsOf.records.length > 0 ? (
             <div className="space-y-1">
-              <p className="font-medium">Issues and PRs, if you include them (either storage)</p>
-              <Lines lines={cost.bucket.records} />
+              <p className="font-medium">Issues and PRs, if you include them{only === 'platform' ? '' : ' (Pinata or your own bucket)'}</p>
+              <Lines lines={recordsOf.records} />
               {activity?.commentsAtLeast ? <p className="text-fg-muted">This repository has even more comments than were counted here.</p> : null}
               <p className="text-fg-muted">Then each new issue, comment or review costs about 0.0005–0.0013 DASH.</p>
             </div>
           ) : null}
           <p className="text-fg-muted">
-            Based on Dash Platform fees measured on testnet and GitHub&apos;s counts. Pinata or your bucket provider bills its own storage. dg import --dry-run prices the exact repository before anything is written.
+            Based on Dash Platform fees measured on testnet and GitHub&apos;s counts. Pinata or your bucket provider bills its own storage. dg import --dry-run gives dg&apos;s own estimate, an upper bound, before anything is written.
           </p>
         </div>
       </details>
@@ -209,7 +212,7 @@ export function MirrorCostRail({ state }: { state: MirrorCostState }): JSX.Eleme
   return (
     <span data-testid="mirror-cost-rail">
       {cost.counted ? 'from' : 'at least'} {formatDashAmount(cost.bucket.codeTotal)} DASH with Pinata or a bucket, {formatDashAmount(cost.platform.codeTotal)} on Platform
-      {cost.counted && cost.bucket.recordsDash > 0 ? `; issues and PRs add ${formatDashAmount(cost.bucket.recordsDash)}` : ''}
+      {cost.counted && cost.bucket.recordsDash > 0 ? `; issues and PRs add ${state.activity?.commentsAtLeast ? 'at least ' : ''}${formatDashAmount(cost.bucket.recordsDash)}` : ''}
     </span>
   )
 }
