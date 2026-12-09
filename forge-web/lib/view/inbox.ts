@@ -99,7 +99,13 @@ export function readLastPoll(network: Network, me: string): number | null {
   }
 }
 
-export function writeLastPoll(network: Network, me: string, at: number): void {
+/** How many times `me`'s inbox was cleared this session: a poll started before a clear writes nothing after it. */
+export function inboxClears(network: Network, me: string): number {
+  return clears.get(prefix(network, me)) ?? 0
+}
+
+export function writeLastPoll(network: Network, me: string, at: number, clearsAtStart?: number): void {
+  if (clearsAtStart !== undefined && inboxClears(network, me) !== clearsAtStart) return
   try {
     localStorage.setItem(LAST_POLL_KEY + prefix(network, me), String(at))
   } catch {

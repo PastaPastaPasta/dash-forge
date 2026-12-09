@@ -27,6 +27,7 @@ import {
   isInboxPage,
   readLastPoll,
   writeLastPoll,
+  inboxClears,
   loadHides,
   loadItems,
   loadPrefs,
@@ -68,7 +69,6 @@ const initial: InboxState = {
 }
 
 export const useInboxStore = create<InboxState>(() => initial)
-
 
 const set = (patch: Partial<InboxState>): void => useInboxStore.setState(patch)
 
@@ -179,13 +179,14 @@ export function useInboxPoller(): void {
       refreshWhenVisible = false
       inFlight = true
       set({ polling: true })
+      const clearsAtStart = inboxClears(network, identity)
       try {
         const sdk = await ensureSdk(network)
         if (name === undefined) name = await resolveDpnsName(sdk, identity, network)
         const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, stop: () => cancelled, name: name ?? null })
         if (cancelled || useInboxStore.getState().owner !== owner) return
         const at = Date.now()
-        writeLastPoll(network, identity, at)
+        writeLastPoll(network, identity, at, clearsAtStart)
         set({ lastPoll: at, lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
         await readInboxBans(sdk, network, identity, await loadItems(network, identity)).catch(() => undefined)
         await reloadLocal(owner, network, identity)
