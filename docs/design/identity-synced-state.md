@@ -101,7 +101,7 @@ The removed member can no longer read the current share. **What cannot be revoke
 | A phishing page that gets a wallet approval | `E` (SECU-08), and with it this identity's synced settings, including storage credentials, and every repo share the identity can open. That's more than an auth-key phish gives. | the seed, and other apps' keys |
 | Disabling `E` on-chain | blocks new grants to it | old ciphertext. Moving to a new rotation from the recovery phrase (§12) is what shuts the old key out |
 
-`E` is bound to `forge-user` only. It can't open private-repo content (that uses the separate encryption key from Settings) and can't sign anything.
+`E` is bound to `forge-user` and can't sign anything. Since 2026-12-09 it is also the identity's members-only and private-repo key when the identity has no key of its own (unbound or bound to forge-core; `docs/security/private-repos.md` §5.2). For such an identity, anyone holding `E` (including a phishing page that got an approval) can also read its private repos. An identity with its own key is unchanged: `E` opens none of its private content.
 
 ## 7. Migration and merge (additive)
 

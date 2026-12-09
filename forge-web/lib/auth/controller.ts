@@ -61,7 +61,7 @@ import { clearInbox } from '../view/inbox'
 import { clearDrafts } from '../view/draft-text'
 import { forgetLastIdentity, readLastIdentity, rememberLastIdentity } from './last-identity'
 import { checkWalletKey, coversGroup, hasNoLimits, isSigningContract, keyScope, scopeCovers, type KeyScope, type WalletKey } from './wallet-key'
-import { PRIVATE_REPOS_FLOW, adoptEncryptionKey, encryptionMaterialFromFile, importEncryptionKey, wipeMaterial, type EncryptionMaterial } from './encryption-key'
+import { PRIVATE_REPOS_FLOW, adoptEncryptionKey, encryptionMaterialFromFile, importEncryptionKey, usableEncryptionKey, wipeMaterial, type EncKeyLike, type EncryptionMaterial } from './encryption-key'
 import { openHandoffReply, parseHandoffPayload, type HandoffRequest } from './key-handoff'
 import { acknowledgeKeys, checkKeys, clearCliKeyExpected, forgetKeySnapshot, isForgeSignInKey, isForgeSyncKey, markExpected, type WatchedKey } from './key-watch'
 import { DISABLEABLE, chunkKeyIds, keyRole, keyRows, otherKeysToDisable, type KeyRow } from './devices'
@@ -144,6 +144,7 @@ import {
   watchOtherTabs,
   clearSignedWrites,
   storeInVault,
+  holdSyncKeyForEncryption,
   storeSyncKey,
   storedOrigin,
   isKeyOrigin,
@@ -805,6 +806,11 @@ export class AuthController {
       if (storage === 'vault') {
         clearKeyDisconnected(this.network, secret.identityId)
         void this.keep(session).catch(() => undefined)
+        // The wallet's forge-user key is the members-only key only of an identity with none of its own.
+        const core = NETWORKS[this.network].v2?.core
+        if (core !== undefined && usableEncryptionKey(identity.publicKeys as unknown as EncKeyLike[], core) === null) {
+          await holdSyncKeyForEncryption(this.network, secret.identityId)
+        }
       }
       return session
     } catch (e) {
@@ -1184,7 +1190,7 @@ export class AuthController {
     if (core === undefined) return
     try {
       const sdk = await timed(PRIVATE_REPOS_FLOW, 'connect', () => this.getSdk())
-      const keyId = await importEncryptionKey(sdk, this.network, identityId, core, material)
+      const keyId = await importEncryptionKey(sdk, this.network, identityId, core, material, NETWORKS[this.network].v2?.user)
       if (keyId === null) {
         this.setState({
           notice:
@@ -1274,7 +1280,7 @@ export class AuthController {
       if (bringsEncryption && payload.encryptionKey !== undefined && core !== undefined) {
         this.step('Setting up members-only content')
         try {
-          await adoptEncryptionKey(sdk, this.network, identityId, core, hexToBytes(payload.encryptionKey.privateKeyHex))
+          await adoptEncryptionKey(sdk, this.network, identityId, core, hexToBytes(payload.encryptionKey.privateKeyHex), NETWORKS[this.network].v2?.user)
         } catch (e) {
           const dropped = committed.encryptionKeyDropped ? ` ${ENCRYPTION_KEY_DROPPED}` : ''
           this.setState({ notice: `Signed in, but private repos could not be enabled: ${errorMessage(e)}.${dropped}` })
@@ -2469,7 +2475,7 @@ export class AuthController {
         if (keys.encryption !== null && core !== undefined) {
           this.step('Setting up members-only content')
           // Checked against the identity again and sealed into the vault; wipes its copy.
-          await adoptEncryptionKey(sdk, this.network, identityId, core, keys.encryption.secret.slice()).catch((e: unknown) => {
+          await adoptEncryptionKey(sdk, this.network, identityId, core, keys.encryption.secret.slice(), NETWORKS[this.network].v2?.user).catch((e: unknown) => {
             this.setState({ notice: `Signed in, but private repos could not be enabled: ${errorMessage(e)}.` })
           })
         }

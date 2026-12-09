@@ -188,12 +188,13 @@ export function sdkPostKeyIo(
 ): PostKeyIo {
   const me = auth.identityId
   const core = repo.forge.core
+  const user = repo.forge.user
   const repoId = decodeIdentifier(repo.repoId)
   const meId = decodeIdentifier(me)
   // a letter written before the current key was stated is for an earlier key
   const inCurrentKey = (m: { readonly createdAtBlockHeight?: number }): boolean =>
     since === undefined || m.createdAtBlockHeight === undefined || m.createdAtBlockHeight >= since
-  const usable = (keys: readonly EncKeyLike[] | null): EncKeyLike | null => usableEncryptionKey(keys ?? [], core)
+  const usable = (keys: readonly EncKeyLike[] | null): EncKeyLike | null => usableEncryptionKey(keys ?? [], core, user)
   return {
     me,
     sender: async () => {

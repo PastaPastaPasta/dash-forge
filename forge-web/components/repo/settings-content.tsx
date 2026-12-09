@@ -8,6 +8,7 @@
  * the on-chain result. The config and policy sections live in `repo-settings-sections.tsx`.
  */
 
+import type { EncKeyContracts } from '@/lib/auth/encryption-key'
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
 import { onceSigned, requestSigners } from '@/lib/org/requests'
@@ -102,13 +103,13 @@ function keyedRemovalCost(
   self: string | null,
   member: string,
   role: MemberRole,
-  coreId: string,
-  heldKeyId: number | null,
+  forge: EncKeyContracts,
+  heldKeyId: number | readonly number[] | null,
 ): ReturnType<typeof removalCost> | null {
   if (session === null || self === null || heldKeyId === null) return null
   try {
     const effect = removalEffect(session.members, member, role)
-    const plan = effect === 'none' ? null : planRotation(session, self, effect === 'rotate-exclude' ? [member] : [], coreId, heldKeyId)
+    const plan = effect === 'none' ? null : planRotation(session, self, effect === 'rotate-exclude' ? [member] : [], forge, heldKeyId)
     return removalCost(session, self, member, role, plan)
   } catch {
     return null
@@ -192,7 +193,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   const envFlow = useMemberEnvFlow(home, envChange, action?.kind === 'revoke' && keyed && holdsMembersKey(action.role))
   // A role change to or from Bot moves the key to members-only content: priced with it.
   const changeCost = (member: string, from: MemberRole, to: MemberRole): ReturnType<typeof keyedRoleChangeCost> =>
-    keyedRoleChangeCost(keyed ? laneSession : null, identity, member, from, to, repo.forge.core, ops?.keyId ?? null)
+    keyedRoleChangeCost(keyed ? laneSession : null, identity, member, from, to, repo.forge, ops?.keyIds ?? null)
   // The organization signs the membership documents an owner would; it changes no keyed repo's members.
   const orgCost = (a: MemberAction | null) =>
     org.cost(
@@ -481,7 +482,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
               ? previewCreate('writer')
               : action.kind === 'revoke'
                 ? keyed
-                  ? keyedRemovalCost(laneSession, identity, action.member, action.role, repo.forge.core, ops?.keyId ?? null) ?? previewDelete(memberDocOf(action.role))
+                  ? keyedRemovalCost(laneSession, identity, action.member, action.role, repo.forge, ops?.keyIds ?? null) ?? previewDelete(memberDocOf(action.role))
                   : previewDelete(memberDocOf(action.role))
                 : action.kind === 'change'
                   ? changeCost(action.member, action.role, action.to)

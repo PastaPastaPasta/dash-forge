@@ -209,6 +209,20 @@ describe('which encryption key counts', () => {
     expect(usableEncryptionKey([], 'CORE')).toBeNull()
   })
 
+  it("the forge-user key a wallet sign-in brings counts only when no primary key does", () => {
+    const user = (keyId: number, extra: Partial<EncKeyLike> = {}) => k(keyId, { contractBounds: bound('USER'), ...extra })
+    expect(isUsableEncryptionKey(user(9), 'CORE', 'USER')).toBe(true)
+    expect(isUsableEncryptionKey(user(9), 'CORE')).toBe(false)
+    expect(isUsableEncryptionKey(user(9, { disabledAt: 1n }), 'CORE', 'USER')).toBe(false)
+    expect(isUsableEncryptionKey(k(9, { contractBounds: bound('USER', 'contractGroup') }), 'CORE', 'USER')).toBe(false)
+    // A primary key always wins, however new the forge-user key: identities that have one read as before.
+    expect(usableEncryptionKey([k(4), user(9)], 'CORE', 'USER')?.keyId).toBe(4)
+    expect(usableEncryptionKey([user(9), k(4, { contractBounds: bound('CORE') })], 'CORE', 'USER')?.keyId).toBe(4)
+    expect(usableEncryptionKey([user(9), user(12), user(14, { disabledAt: 1n })], 'CORE', 'USER')?.keyId).toBe(12)
+    expect(usableEncryptionKey([k(4, { disabledAt: 1n }), user(9)], 'CORE', 'USER')?.keyId).toBe(9)
+    expect(usableEncryptionKey([user(9)], 'CORE')).toBeNull()
+  })
+
   it('the add-member message is the spec\'s', () => {
     expect(noEncryptionKeyMessage('bob')).toBe(
       'bob has no encryption key yet. Send them this: `dg auth keys add --encryption`, or Settings → Members-only and private content (one master-key signature).',

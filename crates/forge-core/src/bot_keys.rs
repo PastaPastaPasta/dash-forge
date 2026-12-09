@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Error, Result};
 use crate::key_letters::{self, LetterReader};
-use crate::keyring::{recipient_key, PrivateSigner};
+use crate::keyring::PrivateSigner;
 use crate::members::Member;
 use crate::platform::{self, PlatformClient};
 use crate::private::bot_post::{PostKey, PostKeyLetter, TYPE_POST_KEY};
@@ -147,8 +147,15 @@ async fn issue_one(
 ) -> Result<bool> {
     let bot_id = platform::decode_identifier(bot)?;
     let public_key = match signer.client.fetch_identity(bot).await {
-        Ok(identity) => recipient_key(&identity.public_keys(), &repo.forge().core)
-            .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok()),
+        Ok(identity) => {
+            let forge = repo.forge();
+            platform::best_encryption_key(
+                &identity.public_keys(),
+                &forge.core,
+                forge.user.as_deref(),
+            )
+            .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok())
+        }
         Err(Error::NotFound) => None,
         Err(e) => return Err(e),
     };

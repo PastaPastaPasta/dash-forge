@@ -887,7 +887,11 @@ pub(crate) async fn login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
         identity.key_disabled(id) == Some(false)
     });
     let opened: Vec<&BridgeIdentity> = held.iter().filter_map(|h| h.key.as_ref().ok()).collect();
-    let encryption = super::encryption_to_store(ctx, &args.storage, &identity, &opened);
+    let mut encryption = super::encryption_to_store(ctx, &args.storage, &identity, &opened);
+    if let Some(e) = sync_key_entry(&args.storage, forge, &identity, &grant, ctx.network()) {
+        encryption.retain(|k| k.id != e.id);
+        encryption.push(e);
+    }
     let text = stored_text(&grant, ctx.network(), &network, &encryption)?;
     let stored = key_store
         .store(&network, &grant.identity_id, &text, store::Slot::Main)
@@ -1042,6 +1046,85 @@ fn keep_sync_key(
             None
         }
     }
+}
+
+/// The forge-user key `E` the wallet sent, as an entry stored beside the signing key, for an
+/// identity with no encryption key of its own: members-only content and private repositories
+/// open with it. Never written in the clear, nor with `--signing-only`.
+fn sync_key_entry(
+    storage: &super::StorageArgs,
+    forge: &ForgeIds,
+    identity: &LoadedIdentity,
+    grant: &WalletGrant,
+    network: &Network,
+) -> Option<forge_core::keystore::IdentityKey> {
+    if storage.signing_only || storage.insecure_plaintext || !wallet_only(forge, identity) {
+        return None;
+    }
+    let enc = grant.encryption.as_ref()?;
+    encryption_entry(enc.secret.expose(), enc.key_id, network)
+}
+
+/// Whether the identity's encryption key is forge-user's sync key: it has no primary one.
+fn wallet_only(forge: &ForgeIds, identity: &LoadedIdentity) -> bool {
+    forge.user.is_some()
+        && forge_core::platform::best_encryption_key(&identity.public_keys(), &forge.core, None)
+            .is_none()
+}
+
+fn encryption_entry(
+    secret: &[u8; 32],
+    key_id: u32,
+    network: &Network,
+) -> Option<forge_core::keystore::IdentityKey> {
+    use forge_core::platform::identity_keys::{encryption_key_entry, EncryptionSecret};
+    let secret = EncryptionSecret::new(*secret).ok()?;
+    Some(encryption_key_entry(&secret, key_id, network, ""))
+}
+
+/// Store sync key `key` beside the key in use as well (see [`sync_key_entry`]) after it moved or
+/// was added: when the identity has no encryption key of its own and the key in use is dg's own
+/// stored login that already keeps encryption keys. Earlier entries stay, so what was sealed to
+/// them still opens.
+pub(crate) fn keep_sync_key_beside_login(
+    ctx: &Ctx,
+    current: &BridgeIdentity,
+    identity: &LoadedIdentity,
+    key: &forge_core::user_sync::SyncKey,
+) -> Result<Option<store::Stored>> {
+    let (Some(forge), Some(path)) = (ctx.target.v2.as_ref(), ctx.identity_path.as_ref()) else {
+        return Ok(None);
+    };
+    let kept_encryption = current
+        .identity_keys
+        .iter()
+        .any(|k| k.purpose == "ENCRYPTION");
+    if !kept_encryption
+        || current.master_key().is_some()
+        || current.identity_id != key.identity_id
+        || !wallet_only(forge, identity)
+    {
+        return Ok(None);
+    }
+    let Some(entry) = encryption_entry(key.secret().expose(), key.key_id, ctx.network()) else {
+        return Ok(None);
+    };
+    let network = ctx.network_label();
+    let Some(mut writer) =
+        store::main_slot_storer(&network, &current.identity_id, &path.to_string_lossy())?
+    else {
+        return Ok(None);
+    };
+    let mut work = current.clone();
+    work.identity_keys.retain(|k| k.id != entry.id);
+    work.identity_keys.push(entry);
+    let stored = writer.store(
+        &network,
+        &current.identity_id,
+        &work.to_json_with_secrets(),
+        store::Slot::Main,
+    )?;
+    Ok(Some(stored))
 }
 
 /// `e` as a [`UserError`] of its own code, cause and fixes, or an unexpected one.

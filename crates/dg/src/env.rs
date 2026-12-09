@@ -726,13 +726,16 @@ impl People {
                 ids.extend(snap.audience.also.iter().cloned());
             }
         }
-        let core = s.repo.forge().core.clone();
+        let forge = s.repo.forge();
         let mut keys = BTreeMap::new();
         for id in ids {
             let key = match s.client.fetch_identity(&id).await {
-                Ok(identity) => {
-                    forge_core::keyring::recipient_key(&identity.public_keys(), &core).map(|k| k.id)
-                }
+                Ok(identity) => forge_core::platform::best_encryption_key(
+                    &identity.public_keys(),
+                    &forge.core,
+                    forge.user.as_deref(),
+                )
+                .map(|k| k.id),
                 Err(_) => None,
             };
             keys.insert(id, key);

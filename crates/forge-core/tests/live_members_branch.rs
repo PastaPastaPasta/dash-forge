@@ -71,7 +71,14 @@ async fn members_only_branch_and_pr_round_trip_on_the_live_contracts() {
     let writer_identity = client.fetch_identity(&writer.identity_id).await.unwrap();
     let reader_identity = client.fetch_identity(&reader.identity_id).await.unwrap();
     let enc = |b: &BridgeIdentity, i: &forge_core::platform::LoadedIdentity| {
-        EncryptionKeys::held(b, &i.public_keys(), &repo.forge().core, client.network())
+        let forge = repo.forge();
+        EncryptionKeys::held(
+            b,
+            &i.public_keys(),
+            &forge.core,
+            forge.user.as_deref(),
+            client.network(),
+        )
     };
     let wkr = Keyring::load(
         &client,

@@ -749,7 +749,13 @@ export class DeviceOnlyRefusedError extends Error {
 async function assertDeviceOnlyFits(network: Network, identityId: string, extra: readonly ExtraKey[] | undefined): Promise<void> {
   if (extra?.length) throw new DeviceOnlyRefusedError()
   const blobs = await Promise.all([idbGet('vault', storageBlobKey(network, identityId)), idbGet<StoredEncryption>('vault', encryptionBlobKey(network, identityId))])
-  if (blobs[0] !== undefined || encryptionEntries(blobs[1]).length > 0) throw new DeviceOnlyRefusedError()
+  const syncId = await storedSyncKeyId(network, identityId)
+  if (blobs[0] !== undefined || encryptionEntries(blobs[1]).some((e) => e.keyId !== syncId)) throw new DeviceOnlyRefusedError()
+}
+
+/** The key id of the forge-user key sealed for the identity (public: it is on the identity), or null. */
+async function storedSyncKeyId(network: Network, identityId: string): Promise<number | null> {
+  return (await idbGet<EncryptionBlob>('vault', syncBlobKey(network, identityId)))?.keyId ?? null
 }
 
 /**
@@ -786,9 +792,16 @@ export async function protectVault(network: Network, identityId: string, protect
     oldKey.fill(0)
     dataKey.fill(0)
   }
-  const opened = await unlockWithProtection(network, identityId, protection)
-  if (opened === null) throw new VaultLockedError("This browser's key could not be opened after protecting it.")
-  return opened
+  const carriedSync = await readSyncKey(network, identityId).catch(() => null)
+  try {
+    const opened = await unlockWithProtection(network, identityId, protection)
+    if (opened === null) throw new VaultLockedError("This browser's key could not be opened after protecting it.")
+    // The forge-user key a wallet sign-in left in this tab is sealed now that the vault can hold it.
+    if (carriedSync !== null) await storeSyncKey(network, identityId, carriedSync.keyId, carriedSync.secret).catch(() => undefined)
+    return opened
+  } finally {
+    carriedSync?.secret.fill(0)
+  }
 }
 
 /**
@@ -1155,8 +1168,14 @@ export async function storeInVault(
   // The encryption key is carried the same way, but only from the stored vault blob: a tab-only
   // session's key stays in that session. One that cannot be opened is dropped, and reported.
   // Each key that opens is carried; any other is dropped, and reported by id.
-  const carriedEnc = unlocked?.sessionEnc === undefined ? await readEncryptionBlobs(network, identityId).catch(() => []) : []
-  const droppedEnc = await droppedEncryptionIds(network, identityId, carriedEnc)
+  // A browser-only key keeps no encryption key: the forge-user key's copy goes with the sync key.
+  const syncId = deviceOnly(protection) ? await storedSyncKeyId(network, identityId) : null
+  const carriedEnc = (unlocked?.sessionEnc === undefined ? await readEncryptionBlobs(network, identityId).catch(() => []) : []).filter((c) => {
+    if (c.keyId !== syncId) return true
+    c.secret.fill(0)
+    return false
+  })
+  const droppedEnc = (await droppedEncryptionIds(network, identityId, carriedEnc)).filter((id) => id !== syncId)
   const carriedSync = await readSyncKey(network, identityId).catch(() => null)
   const dataKey = random(32)
   let storageKey: CryptoKey
@@ -1802,6 +1821,26 @@ export async function storeSyncKey(network: Network, identityId: string, keyId: 
     await idbPut('vault', syncBlobKey(network, identityId), await sealSyncBlob(u.blobKeys.storage, network, identityId, keyId, secret))
   }
   notifySyncKeyChange()
+}
+
+/**
+ * Hold the forge-user key this tab holds open as one of the identity's encryption keys too: a
+ * wallet sign-in delivers it, and it is the members-only key of an identity with none of its own
+ * (the caller checks that on chain). Kept beside the other encryption keys, so a later sync-key
+ * move leaves it opening what was wrapped to it. Best effort: a tab that can't store encryption
+ * keys yet leaves it to the next unlock.
+ */
+export async function holdSyncKeyForEncryption(network: Network, identityId: string): Promise<void> {
+  if (unlockScope(network, identityId) !== 'full') return
+  const held = await readSyncKey(network, identityId).catch(() => null)
+  if (held === null) return
+  try {
+    if (!(await storedEncryptionKeyIds(network, identityId)).includes(held.keyId)) await storeEncryptionKey(network, identityId, held.keyId, held.secret)
+  } catch {
+    /* the next unlock tries again */
+  } finally {
+    held.secret.fill(0)
+  }
 }
 
 /**

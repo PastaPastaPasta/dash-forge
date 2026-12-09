@@ -5,7 +5,7 @@
  * (keys, the vault, Platform) is injected ({@link EnvSaver}, bound to the SDK in `saver.ts`).
  *
  * - Every snapshot is a DFPK 0x02 letter to the people its audience resolves to at write time,
- *   the writer first and the rest in id order, each to their highest-id usable encryption key;
+ *   the writer first and the rest in id order, each to their usable encryption key;
  *   someone with none is left out and named ({@link Prepared.skipped}).
  * - At most {@link MAX_RECIPIENTS} people, and one Platform chunk: a save past either is refused
  *   before anything is signed.
@@ -127,7 +127,7 @@ export function newEnvId(): string {
   return bytesToHex(randomBytes(16))
 }
 
-/** Someone's highest-id usable encryption key (forge-core `recipient_key`). */
+/** Someone's usable encryption key (forge-core `best_encryption_key`). */
 export interface PersonKey {
   readonly keyId: number
   /** Compressed secp256k1 public key, 33 bytes. */

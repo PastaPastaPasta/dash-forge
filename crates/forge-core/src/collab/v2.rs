@@ -3999,11 +3999,11 @@ impl<'a> Collab<'a> {
         };
         if signer.encryption_keys(repo).is_empty() {
             let action = format!("members-only content of {}", repo.display());
-            let core = &repo.forge().core;
+            let forge = repo.forge();
             let on_chain = identity
                 .public_keys()
                 .iter()
-                .any(|k| k.is_usable_encryption_key(core));
+                .any(|k| k.is_usable_encryption_key(&forge.core, forge.user.as_deref()));
             return Err(if on_chain {
                 crate::keyring::no_members_encryption_key_held(&action)
             } else {
@@ -7818,8 +7818,11 @@ impl<'a> Collab<'a> {
             Err(Error::NotFound) => Vec::new(),
             Err(e) => return Err(e),
         };
-        Ok(crate::keyring::recipient_key(&found, &repo.forge().core)
-            .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok()))
+        let forge = repo.forge();
+        Ok(
+            platform::best_encryption_key(&found, &forge.core, forge.user.as_deref())
+                .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok()),
+        )
     }
 
     /// Refuse, before anything is signed, an edit of a document the signer does not own.

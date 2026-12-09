@@ -28,8 +28,8 @@ use crate::keystore::BridgeIdentity;
 use crate::members::{Member, MemberReader};
 use crate::platform::wrap::{open_wrap, seal_wrap, WrapParties, WrapProperties, WrapSecret};
 use crate::platform::{
-    self, FetchedDocument, FieldValue, IdentityKeyInfo, LoadedContract, LoadedIdentity,
-    PlatformClient, QueryFilter, QueryOrder, WriteEngine,
+    self, best_encryption_key, EncryptionKeyTier, FetchedDocument, FieldValue, IdentityKeyInfo,
+    LoadedContract, LoadedIdentity, PlatformClient, QueryFilter, QueryOrder, WriteEngine,
 };
 use crate::private::epoch::{ConfigRow, MemberRow, WrapRow};
 use crate::private::{
@@ -140,28 +140,32 @@ pub const FIX_ADD_ENCRYPTION_KEY: &str = "dg auth keys add --encryption";
 /// default holds none (an anonymous reader's).
 #[derive(Default)]
 pub struct EncryptionKeys {
-    /// key id → (private key, enabled on chain).
-    keys: BTreeMap<u32, (PrivateKey, bool)>,
+    /// key id → (private key, enabled on chain, its tier).
+    keys: BTreeMap<u32, (PrivateKey, bool, EncryptionKeyTier)>,
+    /// The identity's key every wrap to it goes to ([`platform::best_encryption_key`]).
+    current: Option<u32>,
 }
 
 impl std::fmt::Debug for EncryptionKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EncryptionKeys")
             .field("ids", &self.keys.keys().collect::<Vec<_>>())
+            .field("current", &self.current)
             .finish()
     }
 }
 
 impl EncryptionKeys {
     /// The identity file's `ENCRYPTION` keys that match one of `on_chain`'s `ENCRYPTION` keys
-    /// (bound to `core` or unbound). An on-chain `ENCRYPTION` key whose private half the file
-    /// does not hold (one `dg auth keys add --encryption` added later, which stores nothing) is
-    /// derived from the file's recovery words at the identity's DIP-13 key path, when the words
-    /// reproduce the identity's keys.
+    /// (unbound, bound to `core`, or bound to forge-user `user`). An on-chain `ENCRYPTION` key
+    /// whose private half the file does not hold (one `dg auth keys add --encryption` added later,
+    /// which stores nothing) is derived from the file's recovery words at the identity's DIP-13
+    /// key path, when the words reproduce the identity's keys.
     pub fn held(
         bridge: &BridgeIdentity,
         on_chain: &[IdentityKeyInfo],
         core: &str,
+        user: Option<&str>,
         network: &platform::Network,
     ) -> Self {
         let mut candidates = envelope::encryption_keys(bridge);
@@ -186,26 +190,40 @@ impl EncryptionKeys {
             .into_iter()
             .filter_map(|(id, private)| {
                 let k = on_chain.iter().find(|k| {
-                    k.id == id
-                        && k.purpose == "ENCRYPTION"
-                        && k.key_type == "ECDSA_SECP256K1"
-                        && k.bound_to.as_deref().is_none_or(|b| b == core)
-                        && k.public_key.as_slice() == private.public_key().as_slice()
+                    k.id == id && k.public_key.as_slice() == private.public_key().as_slice()
                 })?;
-                Some((id, (private, !k.disabled)))
+                let tier = k.encryption_tier(core, user)?;
+                Some((id, (private, !k.disabled, tier)))
             })
             .collect();
-        Self { keys }
+        let current = best_encryption_key(on_chain, core, user).map(|k| k.id);
+        Self { keys, current }
     }
 
-    /// The highest-id **enabled** key: the one to wrap from (`senderKeyId`) and to wrap to
-    /// oneself.
+    /// Refuse a wrap to oneself when the identity's current encryption key, the one it is
+    /// sealed to, is not one held here: it could not be read back.
+    pub fn require_current(&self, action: &str) -> Result<()> {
+        match self.current {
+            Some(id) if !self.enabled_ids().contains(&id) => Err(UserError::new(
+                codes::NO_ENCRYPTION_KEY,
+                format!("{action}: the key stored on this computer does not hold your encryption key #{id}"),
+            )
+            .cause(format!("your own key wrap is sealed to your current encryption key, #{id}, and this computer could not read it back"))
+            .fix(format!("store a source that holds key #{id}: {}", crate::user_error::FIX_FULL_KEY_LOGIN))
+            .fix("for one command: DASH_FORGE_KEY=<identity file>")
+            .into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The **enabled** key the writer rule picks ([`platform::best_encryption_key`]): the one
+    /// to wrap from (`senderKeyId`) and to wrap to oneself.
     pub fn sender(&self) -> Option<(u32, &PrivateKey)> {
         self.keys
             .iter()
-            .rev()
-            .find(|(_, (_, enabled))| *enabled)
-            .map(|(id, (k, _))| (*id, k))
+            .filter(|(_, (_, enabled, _))| *enabled)
+            .max_by_key(|(id, (_, _, tier))| (*tier, **id))
+            .map(|(id, (k, _, _))| (*id, k))
     }
 
     /// The keys held, as identity-file entries (`ENCRYPTION` / `MEDIUM`, the private key as hex
@@ -219,7 +237,7 @@ impl EncryptionKeys {
         use platform::identity_keys::{encryption_key_entry, EncryptionSecret};
         self.keys
             .iter()
-            .filter_map(|(id, (k, _))| {
+            .filter_map(|(id, (k, _, _))| {
                 let secret = EncryptionSecret::new(*k.secret_bytes()).ok()?;
                 Some(encryption_key_entry(&secret, *id, network, ""))
             })
@@ -230,7 +248,7 @@ impl EncryptionKeys {
     pub fn enabled_ids(&self) -> Vec<u32> {
         self.keys
             .iter()
-            .filter(|(_, (_, enabled))| *enabled)
+            .filter(|(_, (_, enabled, _))| *enabled)
             .map(|(id, _)| *id)
             .collect()
     }
@@ -240,13 +258,13 @@ impl EncryptionKeys {
     pub fn private_keys(&self) -> Vec<PrivateKey> {
         self.keys
             .values()
-            .filter_map(|(k, _)| PrivateKey::from_slice(&*k.secret_bytes()).ok())
+            .filter_map(|(k, _, _)| PrivateKey::from_slice(&*k.secret_bytes()).ok())
             .collect()
     }
 
     /// The private key with `id`, enabled or not.
     fn get(&self, id: u32) -> Option<&PrivateKey> {
-        self.keys.get(&id).map(|(k, _)| k)
+        self.keys.get(&id).map(|(k, _, _)| k)
     }
 
     /// Whether the file holds none.
@@ -307,14 +325,6 @@ fn no_encryption_key_held_user(action: &str, why: &str) -> UserError {
     ))
     .fix("for one command: DASH_FORGE_KEY=<identity file>")
     .fix(format!("if it has none: `{FIX_ADD_ENCRYPTION_KEY}` (from the recovery phrase)"))
-}
-
-/// A member's highest-id enabled `ENCRYPTION` key (`ECDSA_SECP256K1`, unbound or bound to
-/// `core`): the recipient of every wrap to them (§5.2).
-pub fn recipient_key<'k>(keys: &'k [IdentityKeyInfo], core: &str) -> Option<&'k IdentityKeyInfo> {
-    keys.iter()
-        .filter(|k| k.is_usable_encryption_key(core))
-        .max_by_key(|k| k.id)
 }
 
 /// A `repoKey` document, flattened.
@@ -1971,6 +1981,7 @@ impl<'a> PrivateSigner<'a> {
             self.bridge,
             &self.identity.public_keys(),
             &repo.forge().core,
+            repo.forge().user.as_deref(),
             self.client.network(),
         )
     }
@@ -2021,9 +2032,15 @@ impl<'a> PrivateSigner<'a> {
             .enc
             .sender()
             .ok_or_else(|| no_encryption_key_held("cannot wrap the repo key"))?;
+        if member == w.me {
+            w.enc
+                .require_current("cannot wrap the repo key to yourself")?;
+        }
         let member_b58 = platform::encode_identifier(member);
         let recipient_keys = self.client.fetch_identity(&member_b58).await?.public_keys();
-        let Some(recipient) = recipient_key(&recipient_keys, &scope.contract_id) else {
+        let Some(recipient) =
+            best_encryption_key(&recipient_keys, &scope.contract_id, w.user.as_deref())
+        else {
             return Ok(WrapOutcome::NoRecipientKey);
         };
         let secret = secret_of(sender)?;
@@ -2180,6 +2197,8 @@ struct WriteCtx {
     me: [u8; 32],
     enc: EncryptionKeys,
     kr: Keyring,
+    /// forge-user, whose bound keys are a member's fallback recipient key.
+    user: Option<String>,
 }
 
 impl PrivateSigner<'_> {
@@ -2241,6 +2260,7 @@ impl PrivateSigner<'_> {
             me,
             enc,
             kr,
+            user: repo.forge().user.clone(),
         })
     }
 }
@@ -2658,7 +2678,8 @@ pub async fn member_can_receive(
     member: &str,
 ) -> Result<bool> {
     let keys = client.fetch_identity(member).await?.public_keys();
-    Ok(recipient_key(&keys, &repo.forge().core).is_some())
+    let forge = repo.forge();
+    Ok(best_encryption_key(&keys, &forge.core, forge.user.as_deref()).is_some())
 }
 
 /// What [`rotate`] did.
@@ -4901,7 +4922,7 @@ mod tests {
             bounds: None,
         };
         let chain = [on_chain(&entry(7, 4))];
-        let kept = EncryptionKeys::held(&bridge, &chain, "CORE", &net).to_identity_keys(&net);
+        let kept = EncryptionKeys::held(&bridge, &chain, "CORE", None, &net).to_identity_keys(&net);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id, 4);
         assert_eq!(kept[0].purpose, "ENCRYPTION");
@@ -4913,10 +4934,40 @@ mod tests {
         )
         .unwrap();
         stored.identity_keys.extend(kept);
-        let back =
+        let mut back =
             BridgeIdentity::from_source_text(stored.to_json_with_secrets().expose()).unwrap();
-        let again = EncryptionKeys::held(&back, &chain, "CORE", &net);
+        let again = EncryptionKeys::held(&back, &chain, "CORE", None, &net);
         assert_eq!(again.sender().map(|(id, _)| id), Some(4));
+
+        // the forge-user sync key a wallet sign-in holds: sent from only without a primary key
+        let mut sync = on_chain(&entry(8, 9));
+        sync.bound_to = Some("USER".into());
+        back.identity_keys.push(entry(8, 9));
+        let both = [chain[0].clone(), sync.clone()];
+        let held = |chain: &[IdentityKeyInfo], user| {
+            EncryptionKeys::held(&back, chain, "CORE", user, &net)
+        };
+        assert_eq!(
+            held(&both, Some("USER")).sender().map(|(id, _)| id),
+            Some(4)
+        );
+        assert_eq!(held(&both, Some("USER")).enabled_ids(), vec![4, 9]);
+        assert_eq!(held(&both, None).enabled_ids(), vec![4]);
+        assert_eq!(
+            held(&[sync.clone()], Some("USER"))
+                .sender()
+                .map(|(id, _)| id),
+            Some(9)
+        );
+        assert!(held(&both, Some("USER")).require_current("x").is_ok());
+
+        // a primary key the file does not hold is still where a self-wrap goes: refused
+        let mut other = chain[0].clone();
+        other.id = 10;
+        other.public_key = hex::decode(&entry(6, 10).public_key_hex).unwrap();
+        let unheld = held(&[sync, other], Some("USER"));
+        assert_eq!(unheld.sender().map(|(id, _)| id), Some(9));
+        assert!(unheld.require_current("x").is_err());
         assert!(back.master_key().is_none());
         assert_eq!(back.doc_op_key().unwrap().id, 5);
     }
@@ -4939,8 +4990,11 @@ mod tests {
             k(6, true, "ENCRYPTION"),
             k(7, false, "AUTHENTICATION"),
         ];
-        assert_eq!(recipient_key(&keys, "CORE").map(|k| k.id), Some(4));
-        assert!(recipient_key(&keys[1..], "CORE").is_none());
+        assert_eq!(
+            best_encryption_key(&keys, "CORE", None).map(|k| k.id),
+            Some(4)
+        );
+        assert!(best_encryption_key(&keys[1..], "CORE", None).is_none());
     }
 
     /// Review item 4: epoch 0 is minted only where no sealed config exists at all; one that

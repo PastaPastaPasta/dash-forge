@@ -77,7 +77,7 @@ So **App Connect v2 from the two DashPay mobile wallets is the one real, release
 - v1 (`dash-key:` without `v=2`, answered in yappr's `7Uaq…`) is on its way out: Android 11.9.2 rejects it on every network and iOS `develop` rejects it. Only the released iOS 9.1.4 still answers it, on testnet. It never worked on mainnet.
 - `walletSignInReady` keeps the wallet tile last on testnet because "released wallets pin protocol 13 (#591)". That is no longer true: both released wallets need protocol 14, which testnet runs.
 - The web app builds `dashpay://connect?v=2&n=<m|t|d>&r=<base64url body>` (DIP dashpay/dips#181), ported from yappr's vendored platform-auth, on every network. DashPay for Android 11.9.2 and Dash Wallet for iOS 9.1.4 both read it. `dg auth login --wallet` builds the same link (`forge-core` `app_connect::request::build_uri`).
-- Wallets accept up to two encryption bindings, but no Forge contract allows wallet-issued encryption keys, so a v2 sign-in still cannot set up private repos by itself.
+- Wallets accept up to two encryption bindings, but only for the request's `appId` contract, and only when it opts in with `requiresIdentityEncryptionBoundedKey`. forge-user does; forge-core cannot be changed to. The forge-user key a sign-in delivers is therefore also the identity's members-only key when it has no other (`docs/security/private-repos.md` §5.2), so a wallet sign-in sets up private repos by itself.
 
 ## 3. What "wallet sign-in is primary" means per surface
 
@@ -108,7 +108,7 @@ Rule: the hosted page, the CLI and Forge's services never see a seed or master k
 
 | Flow | Page / CLI sees | Server sees | Revocation |
 |---|---|---|---|
-| App Connect v2 (primary) | one AUTHENTICATION / HIGH key, bound to the `dash-forge` contract group, with a budget and an expiry the wallet confirms; the request's ephemeral key (memory only). No encryption key, no master, no seed | nothing: the answer is on chain, encrypted to the request key; gateway and notify see only signatures | the wallet's disconnect, or the next approval for the same connection id disables the old key in the same update |
+| App Connect v2 (primary) | one AUTHENTICATION / HIGH key, bound to the `dash-forge` contract group, with a budget and an expiry the wallet confirms; the forge-user ENCRYPTION key (sealed in the vault, never plaintext; it reads members-only content of an identity with no key of its own); the request's ephemeral key (memory only). No master, no seed | nothing: the answer is on chain, encrypted to the request key; gateway and notify see only signatures | the wallet's disconnect, or the next approval for the same connection id disables the old key in the same update |
 | Passkey unlock | the same limited key, decrypted with the passkey PRF | the on-chain ciphertext | as for the key |
 | dg handoff (browser) | the limited key, sealed to a one-time browser key | nothing | as for the key |
 | Recovery phrase / identity file (fallback) | **the master key, for one operation** | nothing | — |
@@ -117,7 +117,7 @@ Rule: the hosted page, the CLI and Forge's services never see a seed or master k
 
 Known gaps, unchanged by this plan: anyone who sees the QR can answer from their own identity (the confirm step shows the identity; the fix is the responder signature, `docs/upstream/app-connect-responder-auth.md`), and the request binds no origin, so a lookalike page can show Forge's request (the request screen says where to scan).
 
-Things the wallet cannot do for Forge yet, so they stay on the fallback path: master-signed key operations (top-up of a key's budget, disabling other keys), registering a DPNS name for a Forge-created identity, the private-repo encryption key, and the checkRun-bound CI runner key. A wallet-side `dashpay://sign` for one-off master operations does not exist yet.
+Things the wallet cannot do for Forge yet, so they stay on the fallback path: master-signed key operations (top-up of a key's budget, disabling other keys), registering a DPNS name for a Forge-created identity, and the checkRun-bound CI runner key. (The private-repo encryption key no longer needs it: the forge-user key a sign-in delivers serves when the identity has no key of its own.) A wallet-side `dashpay://sign` for one-off master operations does not exist yet.
 
 ## 5. PR plan
 
@@ -149,6 +149,6 @@ A signer abstraction in `lib/sdk/write.ts` (a `WriteSigner` in place of `getSign
 1. **Which wallets first.** Options: (a) DashPay Android + iOS over App Connect v2 only; (b) also wait for Dash Evo Tool or dashwallet-desktop. Recommendation: **(a)**. They are the only released implementations, and App Connect is cross-device, so the phone also signs in the CLI.
 2. **Old methods.** Options: (a) keep all as fallbacks under "Other ways"; (b) remove the phrase and file import; (c) remove only v1 DashConnect and raw key paste. Recommendation: **(a) plus removing v1 DashConnect** now: every released wallet that answers v1 (iOS 9.1.4, testnet only) also answers v2, and Android 11.9.2 already refuses v1. Keep raw key paste under Advanced, and keep the phrase and file import: users without a phone, and the master-key operations, need them.
 3. **Creating identities.** Options: (a) send newcomers to DashPay to create the identity, and keep Forge's in-page create under Other ways; (b) remove in-page create (it holds the master key in the page); (c) keep it as is. Recommendation: **(a) on mainnet; on testnet keep in-page create as the newcomer's first option** until a testnet DashPay is easy to get (today: a sideloaded Android APK, and nothing verified for iOS), with the wallet first for people who already have one.
-4. **Private repos with wallet sign-in.** The wallets can grant encryption keys, but Forge's contracts do not accept wallet-issued encryption keys. Options: (a) keep "import your encryption key with the phrase" for private repos; (b) allow it at the next contract registration (mainnet). Recommendation: **(a) now, (b) at the mainnet registration**.
+4. **Private repos with wallet sign-in.** Done (2026-12-09): the forge-user key every wallet sign-in delivers is the identity's members-only key when it has none of its own (`docs/security/private-repos.md` §5.2); no contract change.
 5. **Upstream wallet work.** The drafts in `docs/upstream/` (responder signature, per-app salt) have not been filed with dashpay. Recommendation: file the responder-signature request with dashpay/dash-wallet and dashpay/dashwallet-ios (it closes the "anyone who sees the QR can answer" gap), and ask for a `dashpay://sign` for master operations later. This is an owner call because it is outward-facing.
 6. **CLI QR vs browser relay.** Options: (a) the terminal prints the QR and polls Platform itself; (b) the CLI opens a Forge page that shows the QR. Recommendation: **(a)**. No server hop, and it works over SSH.

@@ -77,6 +77,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
   const paused = writesPausedReason()
   const registerDisabledReason = paused ?? (funds?.level === 'empty' && (funds.reason ?? 'balance') === 'balance' ? 'Balance is 0 — reading still works.' : null)
   const core = NETWORKS[network].v2?.core ?? null
+  const user = NETWORKS[network].v2?.user
   /** The key ids this browser holds for the identity (null: none; undefined: not read yet). */
   const [keyIds, setKeyIds] = useState<readonly number[] | null | undefined>(undefined)
   const [mode, setMode] = useState<Mode>('phrase')
@@ -147,7 +148,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
       const material = encryptionMaterialFromFile(await file.text())
       try {
         if (material.identityId !== identity) throw new Error(otherIdentityFileMessage(material.identityId, identity, file.name))
-        return await importEncryptionKey(sdk!, network, identity, core, material)
+        return await importEncryptionKey(sdk!, network, identity, core, material, user)
       } finally {
         wipeMaterial(material)
       }
@@ -159,9 +160,9 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
   const fromPhrase = (): void => {
     const mnemonic = phrase.current?.value ?? ''
     void run(async () => {
-      const id = await importEncryptionKey(sdk!, network, identity, core, { mnemonic })
+      const id = await importEncryptionKey(sdk!, network, identity, core, { mnemonic }, user)
       if (id !== null) return id
-      const existing = usableEncryptionKey((await fetchIdentityKeys(sdk!, identity)) ?? [], core)
+      const existing = usableEncryptionKey((await fetchIdentityKeys(sdk!, identity)) ?? [], core, user)
       if (existing !== null) {
         throw new Error(`This recovery phrase doesn't open this identity's encryption key (key ${existing.keyId}). Check the phrase, or use your identity file.`)
       }
@@ -171,7 +172,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
 
   const fromPaste = (): void => {
     const value = pasted.current?.value ?? ''
-    void run(() => adoptEncryptionKey(sdk!, network, identity, core, parseEncryptionKeyInput(value)))
+    void run(() => adoptEncryptionKey(sdk!, network, identity, core, parseEncryptionKeyInput(value), user))
   }
 
   const register = async (): Promise<void> => {
@@ -202,7 +203,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
       // A paid IdentityUpdate: recorded in the spend ledger like the other key updates.
       let keyId = 0
       await controller.chargedUpdate(identity, 'key:encryption', async () => {
-        const r = await registerEncryptionKey(sdk!, network, identity, core, { mnemonic })
+        const r = await registerEncryptionKey(sdk!, network, identity, core, { mnemonic }, user)
         keyId = r.keyId
         return r.registered
       })

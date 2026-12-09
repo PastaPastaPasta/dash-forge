@@ -11,7 +11,7 @@ use super::codec::{self, ManifestCheck, OpenError, OpenKeys};
 use super::format::{diff, Change, Snapshot, Var};
 use super::{Audience, MAX_RECIPIENTS};
 use crate::error::{Error, Result};
-use crate::keyring::{recipient_key, PrivateSigner};
+use crate::keyring::PrivateSigner;
 use crate::keystore::BridgeIdentity;
 use crate::members::{Member, MemberReader};
 use crate::platform::{self, LoadedIdentity, PlatformClient};
@@ -1059,7 +1059,7 @@ impl<'a> Environments<'a> {
         people: &BTreeSet<String>,
     ) -> Result<(Vec<Recipient>, Vec<u32>, Vec<String>)> {
         let me_id = platform::encode_identifier(me.identity_id);
-        let core = repo.forge().core.clone();
+        let forge = repo.forge();
         let mut recipients = vec![me];
         let mut key_ids = vec![me_key_id];
         let mut skipped = Vec::new();
@@ -1069,11 +1069,12 @@ impl<'a> Environments<'a> {
                 Err(Error::NotFound) => Vec::new(),
                 Err(e) => return Err(e),
             };
-            let key = recipient_key(&keys, &core).and_then(|k| {
-                <[u8; 33]>::try_from(k.public_key.as_slice())
-                    .ok()
-                    .map(|pk| (k.id, pk))
-            });
+            let key = platform::best_encryption_key(&keys, &forge.core, forge.user.as_deref())
+                .and_then(|k| {
+                    <[u8; 33]>::try_from(k.public_key.as_slice())
+                        .ok()
+                        .map(|pk| (k.id, pk))
+                });
             match key {
                 Some((id, public_key)) => {
                     recipients.push(Recipient {

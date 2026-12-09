@@ -527,16 +527,54 @@ pub enum KeyBounds {
     },
 }
 
+/// How an `ENCRYPTION` key ranks when a writer picks the one to wrap to
+/// ([`best_encryption_key`]): any primary key wins over a wallet key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EncryptionKeyTier {
+    /// Bound to forge-user: the settings-sync key a wallet sign-in adds.
+    Wallet,
+    /// Unbound, or bound to the contract in use.
+    Primary,
+}
+
 impl IdentityKeyInfo {
-    /// An enabled `ECDSA_SECP256K1` key of purpose `ENCRYPTION`, usable for the
-    /// `ecdh-secp256k1-aes256-cbc` scheme (`crate::envelope`), unbound or bound to
-    /// `contract_id`.
-    pub fn is_usable_encryption_key(&self, contract_id: &str) -> bool {
-        !self.disabled
-            && self.purpose == "ENCRYPTION"
-            && self.key_type == "ECDSA_SECP256K1"
-            && self.bound_to.as_deref().is_none_or(|b| b == contract_id)
+    /// The tier of an `ECDSA_SECP256K1` key of purpose `ENCRYPTION` (enabled or not), usable
+    /// for the `ecdh-secp256k1-aes256-cbc` scheme (`crate::envelope`): unbound or bound to
+    /// `contract_id`, or bound to forge-user (`user`). `None` for any other key.
+    pub fn encryption_tier(
+        &self,
+        contract_id: &str,
+        user: Option<&str>,
+    ) -> Option<EncryptionKeyTier> {
+        if self.purpose != "ENCRYPTION" || self.key_type != "ECDSA_SECP256K1" {
+            return None;
+        }
+        match self.bound_to.as_deref() {
+            None => Some(EncryptionKeyTier::Primary),
+            Some(b) if b == contract_id => Some(EncryptionKeyTier::Primary),
+            Some(b) if Some(b) == user => Some(EncryptionKeyTier::Wallet),
+            Some(_) => None,
+        }
     }
+
+    /// An enabled key of either [`EncryptionKeyTier`].
+    pub fn is_usable_encryption_key(&self, contract_id: &str, user: Option<&str>) -> bool {
+        !self.disabled && self.encryption_tier(contract_id, user).is_some()
+    }
+}
+
+/// The key a writer wraps to (§4.1 writer rule): the highest-id usable primary `ENCRYPTION`
+/// key, else the highest-id usable one bound to forge-user (`user`).
+pub fn best_encryption_key<'k>(
+    keys: impl IntoIterator<Item = &'k IdentityKeyInfo>,
+    contract_id: &str,
+    user: Option<&str>,
+) -> Option<&'k IdentityKeyInfo> {
+    keys.into_iter()
+        .filter(|k| !k.disabled)
+        .filter_map(|k| Some((k.encryption_tier(contract_id, user)?, k)))
+        .max_by_key(|(tier, k)| (*tier, k.id))
+        .map(|(_, k)| k)
 }
 
 /// A key's protocol-14 usage limits ([`LoadedIdentity::key_limits`]).
@@ -6866,5 +6904,67 @@ mod tests {
             &signer,
         );
         assert!(other.is_err());
+    }
+
+    fn enc_key(id: u32, bound_to: Option<&str>) -> super::IdentityKeyInfo {
+        super::IdentityKeyInfo {
+            id,
+            purpose: "ENCRYPTION".into(),
+            security_level: "MEDIUM".into(),
+            key_type: "ECDSA_SECP256K1".into(),
+            public_key: vec![2; 33],
+            disabled: false,
+            expires_at: None,
+            bound_to: bound_to.map(str::to_owned),
+            bounds: None,
+        }
+    }
+
+    #[test]
+    fn a_primary_encryption_key_beats_the_wallet_sync_key() {
+        use super::{best_encryption_key, EncryptionKeyTier};
+        let best = |keys: &[super::IdentityKeyInfo], user| {
+            best_encryption_key(keys, "CORE", user).map(|k| k.id)
+        };
+        let primary = [
+            enc_key(4, None),
+            enc_key(5, Some("CORE")),
+            enc_key(9, Some("USER")),
+        ];
+        assert_eq!(best(&primary, Some("USER")), Some(5));
+        assert_eq!(best(&primary[..1], Some("USER")), Some(4));
+
+        let wallet = [enc_key(3, Some("USER")), enc_key(7, Some("USER"))];
+        assert_eq!(best(&wallet, Some("USER")), Some(7));
+        assert_eq!(best(&wallet, None), None);
+        assert_eq!(
+            wallet[0].encryption_tier("CORE", Some("USER")),
+            Some(EncryptionKeyTier::Wallet)
+        );
+        assert!(!wallet[0].is_usable_encryption_key("CORE", None));
+
+        let mut disabled = enc_key(10, None);
+        disabled.disabled = true;
+        let mut disabled_wallet = enc_key(11, Some("USER"));
+        disabled_wallet.disabled = true;
+        let mut auth = enc_key(12, None);
+        auth.purpose = "AUTHENTICATION".into();
+        let mut bls = enc_key(13, Some("USER"));
+        bls.key_type = "BLS12_381".into();
+        let ignored = [
+            disabled,
+            disabled_wallet,
+            auth,
+            bls,
+            enc_key(14, Some("OTHER")),
+            enc_key(15, Some("contract-group")),
+        ];
+        assert_eq!(best(&ignored, Some("USER")), None);
+        assert!(ignored
+            .iter()
+            .all(|k| !k.is_usable_encryption_key("CORE", Some("USER"))));
+
+        let mixed: Vec<_> = ignored.iter().cloned().chain(wallet.clone()).collect();
+        assert_eq!(best(&mixed, Some("USER")), Some(7));
     }
 }
