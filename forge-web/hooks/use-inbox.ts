@@ -16,6 +16,7 @@ import { ensureSdk } from '@/lib/sdk'
 import { onSpendRecorded } from '@/lib/spend'
 import { errorMessage } from '@/lib/utils'
 import { resolveDpnsName } from '@/lib/view/dpns'
+import { runtimeBasePath } from '@/lib/short-url'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { readStandingBans } from '@/lib/repo/bans'
 import type { RepoRef } from '@/lib/repo'
@@ -23,6 +24,11 @@ import {
   refreshesSubscriptions,
   threadKey,
   POLL_MS,
+  firstPollDelay,
+  isInboxPage,
+  readLastPoll,
+  writeLastPoll,
+  inboxClears,
   loadHides,
   loadItems,
   loadPrefs,
@@ -130,7 +136,8 @@ async function reloadLocal(owner: string, network: Network, me: string): Promise
 
 /**
  * Run the inbox poller for the signed-in identity. Mount exactly once, app-wide (the
- * `InboxPoller` in `Providers`), so page navigations never restart it. Polls on sign-in, then
+ * `InboxPoller` in `Providers`), so page navigations never restart it. Polls
+ * {@link firstPollDelay} after sign-in or a page load (at once on the notifications page), then
  * every {@link POLL_MS} while the document is visible, and at once when the tab becomes
  * visible again or {@link useInboxActions} nudges. A nudge that arrives while a poll is in
  * flight is queued and runs right after it, never dropped.
@@ -146,7 +153,7 @@ export function useInboxPoller(): void {
       return
     }
     const owner = `${network}:${identity}`
-    if (useInboxStore.getState().owner !== owner) set({ ...initial, owner })
+    if (useInboxStore.getState().owner !== owner) set({ ...initial, owner, lastPoll: readLastPoll(network, identity) })
     void reloadLocal(owner, network, identity)
 
     let cancelled = false
@@ -173,12 +180,15 @@ export function useInboxPoller(): void {
       refreshWhenVisible = false
       inFlight = true
       set({ polling: true })
+      const clearsAtStart = inboxClears(network, identity)
       try {
         const sdk = await ensureSdk(network)
         if (name === undefined) name = await resolveDpnsName(sdk, identity, network)
         const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, stop: () => cancelled, name: name ?? null })
         if (cancelled || useInboxStore.getState().owner !== owner) return
-        set({ lastPoll: Date.now(), lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
+        const at = Date.now()
+        writeLastPoll(network, identity, at, clearsAtStart)
+        set({ lastPoll: at, lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
         await readInboxBans(sdk, network, identity, await loadItems(network, identity)).catch(() => undefined)
         await reloadLocal(owner, network, identity)
       } catch (e) {
@@ -191,12 +201,12 @@ export function useInboxPoller(): void {
         if (next !== null && !cancelled) void run(next.refreshSubs)
       }
     }
-    const schedule = (): void => {
+    const schedule = (wait: number = POLL_MS): void => {
       timer = setTimeout(() => {
         void run(false).finally(() => {
           if (!cancelled) schedule()
         })
-      }, POLL_MS)
+      }, wait)
     }
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') void run(false)
@@ -214,8 +224,11 @@ export function useInboxPoller(): void {
       if (participation !== null) clearTimeout(participation)
       participation = setTimeout(() => void run(true), PARTICIPATION_DELAY_MS)
     })
-    void run(false)
-    schedule()
+    // The notifications page itself checks at once.
+    if (isInboxPage(window.location.pathname, runtimeBasePath())) {
+      void run(false)
+      schedule()
+    } else schedule(firstPollDelay(readLastPoll(network, identity), Date.now()))
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true

@@ -81,6 +81,54 @@ export const INBOX_EMPTY = 'Notifications are computed in this browser from the 
 export const POLL_MS = 60_000
 
 /**
+ * A page load's first poll waits this long, so the page's own reads have the DAPI nodes (and the
+ * request budget) to themselves: a poll reads ~50 documents. The bell shows the stored items at once.
+ */
+export const FIRST_POLL_DELAY_MS = 6_000
+
+const LAST_POLL_KEY = 'forge.inbox.lastPoll.v1:'
+
+/** When this browser last finished a poll for `me`, across page loads (null: never, or no storage). */
+export function readLastPoll(network: Network, me: string): number | null {
+  try {
+    const at = Number(localStorage.getItem(LAST_POLL_KEY + prefix(network, me)))
+    return Number.isFinite(at) && at > 0 ? at : null
+  } catch {
+    return null
+  }
+}
+
+/** How many times `me`'s inbox was cleared this session: a poll started before a clear writes nothing after it. */
+export function inboxClears(network: Network, me: string): number {
+  return clears.get(prefix(network, me)) ?? 0
+}
+
+export function writeLastPoll(network: Network, me: string, at: number, clearsAtStart?: number): void {
+  if (clearsAtStart !== undefined && inboxClears(network, me) !== clearsAtStart) return
+  try {
+    localStorage.setItem(LAST_POLL_KEY + prefix(network, me), String(at))
+  } catch {
+    // No storage: the next page load polls after the first delay.
+  }
+}
+
+/**
+ * How long a page load waits before its first poll: at least {@link FIRST_POLL_DELAY_MS}, and the
+ * rest of {@link POLL_MS} after the last poll, never more (a clock set back).
+ */
+export function firstPollDelay(lastPoll: number | null, now: number): number {
+  return Math.min(POLL_MS, Math.max(FIRST_POLL_DELAY_MS, lastPoll === null ? 0 : lastPoll + POLL_MS - now))
+}
+
+/**
+ * Whether `pathname`, under the base path `base` (`runtimeBasePath`), is the notifications page,
+ * where the inbox and the organizations are read at once.
+ */
+export function isInboxPage(pathname: string, base = ''): boolean {
+  return pathname.startsWith(base) && pathname.slice(base.length).replace(/\/+$/, '') === '/notifications'
+}
+
+/**
  * What the Notifications page says about reach (FEAT-05): the inbox is computed by an open Forge
  * tab, so a reviewer who closes it hears nothing. `hasService`: this build names a notification
  * service (`NEXT_PUBLIC_NOTIFY_URL`), which adds email and push from Settings.
@@ -1087,6 +1135,11 @@ export async function clearInbox(network: Network, me: string): Promise<void> {
   clears.set(p, (clears.get(p) ?? 0) + 1)
   const rows = await idbEntries('inbox', p)
   if (rows.length > 0) await idbBatch('inbox', rows.map(([k]) => [k, undefined] as const))
+  try {
+    localStorage.removeItem(LAST_POLL_KEY + p)
+  } catch {
+    // No storage: nothing was kept.
+  }
 }
 
 export async function loadItems(network: Network, me: string): Promise<InboxItem[]> {
