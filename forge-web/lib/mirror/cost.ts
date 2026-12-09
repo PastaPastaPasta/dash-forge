@@ -70,6 +70,8 @@ const IMPORTER_OVERHEAD = { target: 150_000_000, comment: 80_000_000, review: 70
 const IMPORTER_PER_BYTE = 27_412
 const IMPORTER_DOC_BYTES = 18_000 + 180 * IMPORTER_PER_BYTE
 
+/** The source link each mirrored document records (`imported.url`, a GitHub URL). */
+const IMPORTED_URL_BYTES = 80
 /** The header and source link the importer adds to every mirrored text (`imported` + URL). */
 const IMPORT_HEADER_BYTES = 180
 /** A document's text field holds at most this; a longer text spills to an artifact. */
@@ -77,7 +79,7 @@ const FIELD_CAP_BYTES = 5120
 /** The diff hunk and path a review comment keeps (`hunk.rs`: a mean of ~300 B, at most 640). */
 const REVIEW_ANCHOR_BYTES = 340
 /** Body sizes assumed when GitHub gave no sample. */
-const DEFAULT_BODY = { item: 800, comment: 500, reviewComment: 400, review: 100 } as const
+const DEFAULT_BODY = { item: 800, title: 50, comment: 500, reviewComment: 400, review: 100 } as const
 /** Reviews per review comment: GitHub has no repository-wide count (bitcoin/bitcoin, paged 2026-12-09: 132,937 reviews, 164,117 review comments). */
 export const REVIEWS_PER_REVIEW_COMMENT = 0.81
 
@@ -104,7 +106,7 @@ export interface GithubActivity {
   /** Mean bytes of a release's notes and asset list, and the share longer than the field. */
   readonly releaseText: { readonly bytes: number; readonly longShare: number }
   /** Mean body bytes in GitHub's samples. */
-  readonly bodies: { readonly item: number; readonly comment: number; readonly reviewComment: number }
+  readonly bodies: { readonly item: number; readonly title: number; readonly comment: number; readonly reviewComment: number }
   /** Bodies longer than the field in the samples: their share, and their mean full size. */
   readonly longBodies: { readonly item: LongShare; readonly comment: LongShare; readonly reviewComment: LongShare }
 }
@@ -188,8 +190,8 @@ export function recordLines(a: GithubActivity, kind: 'bucket' | 'platform' = 'bu
   const closed = Math.max(0, a.issues + a.prs - a.open)
   const long = longCount(a)
   const lines = [
-    line('issues', 'Issues', a.issues, r.issue + textDash(header + a.bodies.item)),
-    line('prs', 'Pull requests', a.prs, r.pr + textDash(header + a.bodies.item)),
+    line('issues', 'Issues', a.issues, r.issue + textDash(header + a.bodies.item) + a.bodies.title * DASH_PER_BYTE),
+    line('prs', 'Pull requests', a.prs, r.pr + textDash(header + a.bodies.item) + a.bodies.title * DASH_PER_BYTE),
     line('comments', 'Comments', a.comments, r.comment + textDash(header + a.bodies.comment)),
     line('reviewComments', 'Review comments', a.reviewComments, r.reviewComment + textDash(header + a.bodies.reviewComment + REVIEW_ANCHOR_BYTES)),
     line('reviews', 'Reviews (estimated)', a.reviews, r.review + textDash(header + DEFAULT_BODY.review)),
@@ -205,12 +207,14 @@ export function recordLines(a: GithubActivity, kind: 'bucket' | 'platform' = 'bu
 export function recordsBound(a: GithubActivity, kind: 'bucket' | 'platform'): number {
   const o = IMPORTER_OVERHEAD
   const doc = (overhead: number, bytes: number): number => (overhead + IMPORTER_DOC_BYTES + IMPORTER_PER_BYTE * bytes) / CREDITS_PER_DASH
-  const text = (bytes: number): number => IMPORT_HEADER_BYTES + Math.min(bytes, FIELD_CAP_BYTES) + 80
+  // `sink.rs`: a text field as `text_doc` counts it (its bytes plus 160), the source URL, and an
+  // issue's or PR's title (its own `text_doc`) and 100 bytes of state fields.
+  const text = (bytes: number): number => IMPORT_HEADER_BYTES + Math.min(bytes, FIELD_CAP_BYTES) + 160 + IMPORTED_URL_BYTES
   const items = a.issues + a.prs
   const closed = Math.max(0, items - a.open)
   const long = longCount(a)
   return (
-    items * doc(o.target, text(a.bodies.item)) +
+    items * doc(o.target, text(a.bodies.item) + a.bodies.title + 160 + 100) +
     a.comments * doc(o.comment, text(a.bodies.comment)) +
     a.reviewComments * doc(o.comment, text(a.bodies.reviewComment) + REVIEW_ANCHOR_BYTES + 64) +
     a.reviews * doc(o.review, text(DEFAULT_BODY.review) + 43) +
@@ -432,6 +436,7 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
     longBodies: { item: longShare(all.items, 'body'), comment: longShare(comments.items, 'body'), reviewComment: longShare(reviewComments.items, 'body') },
     bodies: {
       item: meanBytes(all.items, 'body', DEFAULT_BODY.item),
+      title: meanBytes(all.items, 'title', DEFAULT_BODY.title),
       comment: meanBytes(comments.items, 'body', DEFAULT_BODY.comment),
       reviewComment: meanBytes(reviewComments.items, 'body', DEFAULT_BODY.reviewComment),
     },
@@ -439,7 +444,7 @@ export async function readGithubActivity(repo: GithubName & { readonly openIssue
 }
 
 const cache = new Map<string, Promise<GithubActivity>>()
-const STORE_PREFIX = 'forge.mirror.activity.v4:'
+const STORE_PREFIX = 'forge.mirror.activity.v5:'
 /** Counts are kept in this browser for a day: GitHub allows 60 anonymous requests an hour. */
 export const ACTIVITY_TTL_MS = 24 * 60 * 60 * 1000
 
@@ -448,7 +453,7 @@ function stored(key: string): GithubActivity | null {
     const raw = localStorage.getItem(STORE_PREFIX + key)
     const saved = raw ? (JSON.parse(raw) as { at?: unknown; activity?: unknown }) : null
     const a = saved?.activity as Partial<GithubActivity> | undefined
-    if (saved && typeof saved.at === 'number' && Date.now() - saved.at < ACTIVITY_TTL_MS && typeof a?.bodies === 'object' && typeof a.releaseText === 'object' && typeof a.openPrs === 'number' && typeof a.longBodies?.reviewComment === 'object') {
+    if (saved && typeof saved.at === 'number' && Date.now() - saved.at < ACTIVITY_TTL_MS && typeof a?.bodies?.title === 'number' && typeof a.releaseText === 'object' && typeof a.openPrs === 'number' && typeof a.longBodies?.reviewComment === 'object') {
       return a as GithubActivity
     }
   } catch {
@@ -471,7 +476,8 @@ export function githubActivity(repo: GithubName & { readonly openIssues?: number
   let p = cache.get(key)
   if (!p) {
     const saved = stored(key)
-    p = saved ? Promise.resolve(saved) : readGithubActivity(repo).then((a) => (a.commentsAtLeast ? a : (store(key, a), a)))
+    // A partial count is neither kept nor reused: the next lookup counts again.
+    p = saved ? Promise.resolve(saved) : readGithubActivity(repo).then((a) => (a.commentsAtLeast ? cache.delete(key) : store(key, a), a))
     p.catch(() => cache.delete(key))
     cache.set(key, p)
   }

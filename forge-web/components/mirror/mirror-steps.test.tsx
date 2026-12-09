@@ -30,7 +30,7 @@ vi.mock('@/lib/mirror/wizard', async (original) => ({
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const BITCOIN: GithubActivity = {
   issues: 9119, prs: 26021, open: 882, comments: 254_900, commentsAtLeast: false, reviewComments: 164_200, reviews: 133_002,
-  labelsPerItem: 0.8, branches: 6, tags: 377, releases: 74, openPrs: 492, releaseText: { bytes: 439, longShare: 0 }, bodies: { item: 1981, comment: 840, reviewComment: 392 },
+  labelsPerItem: 0.8, branches: 6, tags: 377, releases: 74, openPrs: 492, releaseText: { bytes: 439, longShare: 0 }, bodies: { item: 1981, title: 50, comment: 840, reviewComment: 392 },
   longBodies: { item: { share: 0.06, bytes: 12_348 }, comment: { share: 0.01, bytes: 6229 }, reviewComment: { share: 0, bytes: 0 } },
 }
 const github: GithubRepo = { owner: 'octo', name: 'repo', sizeKib: 1024, description: '', defaultBranch: 'main', archived: false, fork: false, htmlUrl: '' }
@@ -172,6 +172,15 @@ describe('mirror fiat costs and budgets', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     await fill('mirror-cli-cap', '0.05')
     expect(host.textContent).not.toContain('dg import would stop')
+  })
+
+  it('offers to count again when the comments were only partly counted', async () => {
+    const retry = vi.fn()
+    const partial = { ...BITCOIN, comments: 30_000, commentsAtLeast: true }
+    await render(<MirrorCostSummary github={github} state={{ ...staticMirrorCost(github.sizeKib, partial), retry }} />)
+    expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('+at least')
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Count again')!.click())
+    expect(retry).toHaveBeenCalledOnce()
   })
 
   it('updates the runner budget bound as typed and hides it for invalid input', async () => {

@@ -46,7 +46,7 @@ export function useMirrorCost(github: GithubRepo | null): MirrorCostState {
     : read.error
       ? `GitHub didn’t give the repository’s counts (${read.error}), so its branches, tags, releases, issues and comments aren’t priced yet and the totals are lower bounds.`
       : null
-  return { cost, activity, loading: github !== null && !isPrivate && !read.settled, uncounted, retry: read.error ? read.reload : undefined }
+  return { cost, activity, loading: github !== null && !isPrivate && !read.settled, uncounted, retry: read.error || activity?.commentsAtLeast ? read.reload : undefined }
 }
 
 function Dash({ dash, strong = false, atLeast = false }: { dash: number; strong?: boolean; atLeast?: boolean }): JSX.Element {
@@ -139,6 +139,12 @@ export function MirrorCostSummary({
         Then about {formatDashAmount((only ? cost[only] : cost.bucket).perPushDash)} DASH a push{only === 'platform' ? `, plus ${PUSH_COST_DASH.perMib} DASH per MiB of new code` : !only ? ` with your own storage, ${formatDashAmount(cost.platform.perPushDash)} plus ${PUSH_COST_DASH.perMib} per new MiB on Platform` : ''}. A run with nothing new costs nothing.
       </p>
       {loading ? <p className="text-[12px] text-fg-muted">Reading the repository&apos;s issues and comments from GitHub…</p> : null}
+      {partial && retry ? (
+        <p className="text-[12px] text-fg-muted" data-testid="mirror-cost-partial">
+          GitHub&apos;s anonymous lookups ran low, so not every comment was counted.{' '}
+          <button type="button" className="underline" onClick={retry}>Count again</button>
+        </p>
+      ) : null}
       {uncounted ? (
         <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="mirror-cost-uncounted">
           {uncounted}{' '}

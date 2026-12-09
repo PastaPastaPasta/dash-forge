@@ -30,7 +30,7 @@ const BITCOIN: GithubActivity = {
   releases: 74,
   openPrs: 492,
   releaseText: { bytes: 439, longShare: 0 },
-  bodies: { item: 1981, comment: 840, reviewComment: 392 },
+  bodies: { item: 1981, title: 50, comment: 840, reviewComment: 392 },
   longBodies: { item: { share: 0.06, bytes: 12_348 }, comment: { share: 0.01, bytes: 6229 }, reviewComment: { share: 0, bytes: 0 } },
 }
 const BITCOIN_KIB = 334_970
@@ -87,12 +87,21 @@ describe('firstRunCap and suggestedKeyBudget', () => {
   })
 
   it('covers what the importer reserves for many short issues, not twice their expected charge', () => {
-    const empty = { ...BITCOIN, issues: 1000, prs: 0, open: 1000, comments: 0, reviewComments: 0, reviews: 0, labelsPerItem: 0, openPrs: 0, bodies: { item: 0, comment: 0, reviewComment: 0 }, longBodies: { item: { share: 0, bytes: 0 }, comment: { share: 0, bytes: 0 }, reviewComment: { share: 0, bytes: 0 } } }
+    // A small repository: one branch, no releases, 1,000 open empty-body issues with 150-byte titles.
+    const empty = {
+      ...BITCOIN, issues: 1000, prs: 0, open: 1000, comments: 0, reviewComments: 0, reviews: 0, labelsPerItem: 0, openPrs: 0,
+      branches: 1, tags: 0, releases: 0,
+      bodies: { item: 0, title: 150, comment: 0, reviewComment: 0 },
+      longBodies: { item: { share: 0, bytes: 0 }, comment: { share: 0, bytes: 0 }, reviewComment: { share: 0, bytes: 0 } },
+    }
     const c = estimateMirrorCost(1, empty)
-    // forge-import reserves 150M credits plus the bytes for each issue: 1.5+ DASH for 1,000.
-    expect(c.bucket.recordsBoundDash).toBeGreaterThan(1.5)
-    expect(c.bucket.recordsBoundDash).toBeGreaterThan(c.bucket.recordsDash * 2)
-    expect(Number(firstRunCap(c.bucket, true))).toBeGreaterThan(c.bucket.recordsBoundDash)
+    // forge-import (sink.rs `create`, budget.rs): 150M + estimate_document_storage(title+160 + body_doc-160
+    // + url + 100 + 180), body_doc being the header alone (+160): per issue, 1,000 of them.
+    const perIssue = 150_000_000 + 18_000 + 27_412 * (150 + 160 + (180 + 160) - 160 + 80 + 100 + 180)
+    const importer = (1000 * perIssue) / 1e11
+    expect(importer).toBeGreaterThan(1.68)
+    expect(c.bucket.recordsBoundDash).toBeGreaterThanOrEqual(importer)
+    expect(Number(firstRunCap(c.bucket, true))).toBeGreaterThan(importer + c.bucket.codeTotal)
   })
 
   it('suggests twice the cap, from the 0.5 default up to the 10 DASH a key can hold', () => {
@@ -150,7 +159,7 @@ describe('reading the counts from GitHub', () => {
     expect(a).toMatchObject({ openPrs: 2, releases: 2, issues: 18, prs: 12, open: 4, comments: 1, reviewComments: 2, reviews: 2, labelsPerItem: 1, branches: 3, tags: 5 })
     // Notes are priced up to the field (5,120 B), plus the asset list and 60 B of tag and name.
     expect(a.releaseText).toEqual({ bytes: (5120 + 2 + 60 + 2 + 60 + JSON.stringify([{ name: 'x.tgz' }]).length) / 2, longShare: 0.5 })
-    expect(a.bodies).toEqual({ item: 2, comment: 10, reviewComment: 3 })
+    expect(a.bodies).toEqual({ item: 2, title: 0, comment: 10, reviewComment: 3 })
     expect(urls).toHaveLength(9)
     expect(urls.every((u) => !u.endsWith('/repos/o/r'))).toBe(true)
   })
@@ -187,7 +196,7 @@ describe('githubActivity', () => {
   }
 
   it('answers from a day-old count kept in this browser without asking GitHub', async () => {
-    storage({ 'forge.mirror.activity.v4:keep/me': JSON.stringify({ at: Date.now() - 60_000, activity: BITCOIN }) })
+    storage({ 'forge.mirror.activity.v5:keep/me': JSON.stringify({ at: Date.now() - 60_000, activity: BITCOIN }) })
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     expect(await githubActivity({ owner: 'Keep', name: 'Me' })).toEqual(BITCOIN)
@@ -195,14 +204,14 @@ describe('githubActivity', () => {
   })
 
   it('ignores a kept count of another shape, and reads again after a failure', async () => {
-    const kept = storage({ 'forge.mirror.activity.v4:old/shape': JSON.stringify({ at: Date.now(), activity: { issues: 1 } }) })
+    const kept = storage({ 'forge.mirror.activity.v5:old/shape': JSON.stringify({ at: Date.now(), activity: { issues: 1 } }) })
     const fetch = vi.fn(async () => new Response('{}', { status: 500 }))
     vi.stubGlobal('fetch', fetch)
     await expect(githubActivity({ owner: 'old', name: 'shape' })).rejects.toThrow('GitHub answered 500')
     const calls = fetch.mock.calls.length
     await expect(githubActivity({ owner: 'old', name: 'shape' })).rejects.toThrow()
     expect(fetch.mock.calls.length).toBeGreaterThan(calls)
-    expect(JSON.parse(kept.get('forge.mirror.activity.v4:old/shape')!).activity).toEqual({ issues: 1 })
+    expect(JSON.parse(kept.get('forge.mirror.activity.v5:old/shape')!).activity).toEqual({ issues: 1 })
   })
 
   it('does not keep a partial comment count, so the next visit counts again', async () => {
@@ -214,6 +223,10 @@ describe('githubActivity', () => {
     const a = await githubActivity({ owner: 'partial', name: 'count', openIssues: 0 })
     expect(a.commentsAtLeast).toBe(true)
     expect(kept.size).toBe(0)
+    // Nor reused in this tab: the next lookup asks GitHub again.
+    const asked = (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length
+    await githubActivity({ owner: 'partial', name: 'count', openIssues: 0 })
+    expect((globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBeGreaterThan(asked)
   })
 
   it('keeps working when this browser has no storage', async () => {
