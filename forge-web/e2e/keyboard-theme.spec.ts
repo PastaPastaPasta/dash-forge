@@ -44,6 +44,16 @@ test.describe('keyboard', () => {
     await expect(box).not.toBeFocused()
   })
 
+  test('the jump shortcut stays available on a repo route without a mounted code search', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/repo/?owner=missing&name=missing', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('theme-toggle')).toHaveAttribute('data-theme-choice', /.+/)
+    const jump = page.locator('input[data-jump-box]:visible')
+    await expect(jump).toHaveAttribute('aria-keyshortcuts', '/')
+    await page.keyboard.press('/')
+    await expect(jump).toBeFocused()
+  })
+
   test('only the field that receives slash hints at the shortcut in a repo', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto(repoUrl(), { waitUntil: 'domcontentloaded' })

@@ -75,6 +75,11 @@ export function AppHeader(): JSX.Element {
   const { identity, balance, logout, resuming, vaultsLoaded, vaultsError, storage } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
   const signedIn = identity !== null
+  const tablet = useMinWidth(640)
+  const wide = useMinWidth(768)
+  const codeSearch = useUiStore((s) => s.codeSearch)
+  const jumpShortcut = codeSearch !== 'page' && !(wide && codeSearch === 'header')
+  const phoneActions = signedIn && !tablet
   // Signed in, the bar also holds the bell, the funds pill and the account, and below `xl` the
   // jump box was squeezed to ~220 px with its placeholder cut (QW2-073). There it folds to a
   // search button that opens the jump row under the bar, as the phone layout has it.
@@ -116,7 +121,7 @@ export function AppHeader(): JSX.Element {
 
   return (
     <header className="relative z-40 border-b border-anvil-200 bg-anvil-50 dark:border-anvil-800 dark:bg-anvil-950 sm:sticky sm:top-0 sm:bg-anvil-50/85 sm:backdrop-blur sm:dark:bg-anvil-950/85">
-      <div className="mx-auto flex h-14 max-w-[1280px] items-center gap-1 px-2 sm:gap-3 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-[1280px] items-center px-4 sm:gap-3 sm:px-6">
         <NavDrawer signedIn={identity !== null} />
         <Link href="/" className="flex shrink-0 items-center gap-2 coarse:min-h-11 coarse:min-w-11" aria-label="Dash Forge home">
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-forge-500/15">
@@ -138,7 +143,7 @@ export function AppHeader(): JSX.Element {
 
         <div className={cn('ml-1 hidden min-w-0 max-w-xs flex-1', signedIn ? 'xl:block' : 'sm:block')}>
           <Suspense fallback={null}>
-            <JumpBox />
+            <JumpBox jumpShortcut={jumpShortcut} />
           </Suspense>
         </div>
 
@@ -151,7 +156,7 @@ export function AppHeader(): JSX.Element {
               aria-expanded={searchOpen}
               aria-controls="jump-row"
               aria-label="Jump to a repo, a profile, or an issue or PR number"
-              title="Jump to…"
+              title={jumpShortcut ? 'Jump to… (/)' : 'Jump to…'}
               data-testid="jump-toggle"
               className="hidden h-8 w-8 items-center justify-center rounded-md text-anvil-700 hover:bg-anvil-100 dark:text-anvil-200 dark:hover:bg-anvil-800 coarse:h-11 coarse:w-11 sm:inline-flex xl:hidden"
             >
@@ -172,9 +177,9 @@ export function AppHeader(): JSX.Element {
             <BookOpen className="h-4 w-4" aria-hidden /> Docs
           </Link>
           <NewMenu />
-          {ORGS_ON ? <OrgSignBadge signedIn={identity !== null} /> : null}
+          {ORGS_ON && !phoneActions ? <OrgSignBadge signedIn={signedIn} /> : null}
           {identity ? <NotificationsBell /> : null}
-          <ThemeToggle />
+          {phoneActions ? null : <ThemeToggle />}
           {identity ? (
             <>
               <FundsPill />
@@ -187,13 +192,17 @@ export function AppHeader(): JSX.Element {
       </div>
       <div
         id="jump-row"
-        className={cn('border-t border-anvil-200 px-3 py-1.5 dark:border-anvil-800 sm:px-6', signedIn && searchOpen ? 'xl:hidden' : 'sm:hidden')}
+        className={cn('border-t border-anvil-200 px-4 py-1.5 dark:border-anvil-800 sm:px-6', signedIn && searchOpen ? 'xl:hidden' : 'sm:hidden')}
       >
         {/* A link picked in the box's note or choices is a jump too. */}
-        <div className="mx-auto max-w-[1280px]" onClickCapture={(e) => (e.target as Element).closest('a[href]') && closeSearch()}>
-          <Suspense fallback={null}>
-            <JumpBox compact onDismiss={dismissSearch} onJump={closeSearch} />
-          </Suspense>
+        <div className="mx-auto flex max-w-[1280px] items-center gap-1" onClickCapture={(e) => (e.target as Element).closest('a[href]') && closeSearch()}>
+          <div className="min-w-0 flex-1">
+            <Suspense fallback={null}>
+              <JumpBox compact jumpShortcut={jumpShortcut} onDismiss={dismissSearch} onJump={closeSearch} />
+            </Suspense>
+          </div>
+          {phoneActions && ORGS_ON ? <OrgSignBadge signedIn /> : null}
+          {phoneActions ? <ThemeToggle /> : null}
         </div>
       </div>
       <Suspense fallback={null}>
@@ -226,7 +235,7 @@ function DocumentTitle(): null {
  * `owner/name`, `@name` and an identity id go straight there; any other text opens the search
  * results, which list the repos, profile and organizations it matches (never a guess).
  */
-function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; onDismiss?: () => void; onJump?: () => void }): JSX.Element {
+function JumpBox({ compact = false, jumpShortcut, onDismiss, onJump }: { compact?: boolean; jumpShortcut: boolean; onDismiss?: () => void; onJump?: () => void }): JSX.Element {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -240,8 +249,6 @@ function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; on
   const clear = (): void => setNote(null)
   const here = addressFromParams(params)
   const inRepo = pathname.startsWith('/repo') && here.owner !== '' && here.name !== ''
-  const wide = useMinWidth(768)
-  const jumpShortcut = !inRepo || (!wide && bareRoute(pathname) !== '/repo/search')
   const id = compact ? 'jump-compact' : 'jump'
 
   const goNumber = async (addr: typeof here, n: number): Promise<void> => {
@@ -402,7 +409,7 @@ function NavDrawer({ signedIn }: { signedIn: boolean }): JSX.Element {
         aria-controls="nav-drawer"
         aria-label={open ? 'Close menu' : 'Open menu'}
         data-testid="nav-drawer-toggle"
-        className="-ml-1 inline-flex h-8 w-8 items-center justify-center rounded-md text-anvil-700 hover:bg-anvil-100 coarse:h-11 coarse:w-11 dark:text-anvil-200 dark:hover:bg-anvil-800"
+        className="sm:-ml-1 inline-flex h-8 w-8 items-center justify-center rounded-md text-anvil-700 hover:bg-anvil-100 coarse:h-11 coarse:w-11 dark:text-anvil-200 dark:hover:bg-anvil-800"
       >
         {open ? <X className="h-5 w-5" aria-hidden /> : <Menu className="h-5 w-5" aria-hidden />}
       </button>
