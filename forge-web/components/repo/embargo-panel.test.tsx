@@ -22,10 +22,11 @@ vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: s
 const writes: unknown[] = []
 vi.mock('@/lib/repo/review-writes', () => ({ setEmbargo: async (_sdk: unknown, _auth: unknown, _repo: unknown, input: unknown) => void writes.push(input) }))
 vi.mock('@/components/confirm-dialog', () => ({
-  ConfirmDialog: ({ open, title, blocked, children, onConfirm }: { open: boolean; title: string; blocked?: React.ReactNode; children?: React.ReactNode; onConfirm: (i: string) => Promise<void> }) =>
+  ConfirmDialog: ({ open, title, description, blocked, children, onConfirm }: { open: boolean; title: string; description: string; blocked?: React.ReactNode; children?: React.ReactNode; onConfirm: (i: string) => Promise<void> }) =>
     open ? (
       <div data-testid="confirm" data-blocked={blocked ? String(blocked) : ''}>
         <h2>{title}</h2>
+        <p>{description}</p>
         {children}
         <button type="button" data-testid="confirm-go" onClick={() => void onConfirm('intent').catch(() => undefined)}>
           go
@@ -93,7 +94,7 @@ const text = (id: string): string => el.querySelector(`[data-testid="${id}"]`)?.
 describe('EmbargoPanel', () => {
   it('shows the date, the checklist and who set it to members', () => {
     show({ embargo: embargo({ state: 'scheduled' }), facts: { issuePublic: true } })
-    expect(text('embargo-state')).toContain('Publishes on')
+    expect(text('embargo-state')).toContain('Scheduled for')
     expect(text('embargo-state')).toContain('2100')
     const items = [...el.querySelectorAll('[data-testid="embargo-checklist"] li')].map((li) => li.textContent)
     expect(items).toEqual([
@@ -144,6 +145,21 @@ describe('EmbargoPanel', () => {
     expect(el.textContent).toContain('Only members can see this date.')
     expect(el.querySelector('[data-testid="embargo-set"]')).toBeNull()
     expect(el.querySelector('[data-testid="embargo-withdraw"]')).toBeNull()
+  })
+
+  it.each([true, false])('explains who publishes and what the command will do before signing (issue: %s)', (isIssue) => {
+    show({ isIssue })
+    act(() => el.querySelector<HTMLButtonElement>('[data-testid="embargo-set"]')!.click())
+    expect(text('confirm')).toContain('A member must run dg embargo run --wait in a clone')
+    expect(text('confirm')).toContain(isIssue ? 'makes this issue public' : "publishes this pull request's changes")
+    expect(text('confirm')).not.toContain('publishes a release')
+    const tag = el.querySelector<HTMLInputElement>('[data-testid="embargo-tag"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(tag, 'v1.2.3')
+      tag.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(text('confirm')).toContain('tags the commit and publishes a release')
+    expect(writes).toEqual([])
   })
 
   it('sets a date from the form, in UTC', async () => {
