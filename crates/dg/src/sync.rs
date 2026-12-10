@@ -300,12 +300,13 @@ async fn record_change(ctx: &Ctx, entry: String, value: Option<serde_json::Value
                     None => changes.remove(&entry, user_sync::now_ms()),
                 };
                 let back = sync.merge_into(SLOT_STORAGE, &changes).await?;
-                if !ctx.json {
+                let written = back.get(&entry) == value.as_ref();
+                if written && !ctx.json {
                     if let Some(credits) = back.estimated_write_credits() {
                         eprintln!("{}", sync_estimate_line(credits));
                     }
                 }
-                Ok(back.get(&entry) == value.as_ref())
+                Ok(written)
             })
             .await
     };
@@ -587,7 +588,7 @@ fn add_key_error(e: anyhow::Error) -> anyhow::Error {
     match e.downcast_ref::<UserError>() {
         Some(u) if matches!(u.code, codes::CONFIRMATION_REQUIRED | codes::CANCELLED) => u
             .clone()
-            .note("this run added no sync key to this computer")
+            .note("nothing was written, and this run added no sync key to this computer")
             .into(),
         _ => e,
     }
