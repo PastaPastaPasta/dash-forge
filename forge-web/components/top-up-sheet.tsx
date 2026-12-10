@@ -90,6 +90,13 @@ export function TopUpSheet(): JSX.Element | null {
   const openLogin = useUiStore((s) => s.openLogin)
   const { identity, storage, keyLimits, balance, funds, origin, unlimitedKey, refreshBalance } = useAuth()
   const [other, setOther] = useState(false)
+  // A sheet opened for one identity says nothing true about another.
+  const [owner, setOwner] = useState(identity)
+  useEffect(() => {
+    if (identity === null || identity === owner) return
+    if (owner !== null) close()
+    setOwner(identity)
+  }, [identity, owner, close])
   const [checking, setChecking] = useState(false)
   // For the sheet it was read for: a later sheet starts from what it opened with.
   const [checked, setChecked] = useState<{ reason: TopUpReason | null; ok: true } | { reason: TopUpReason | null; ok: false; error: string } | null>(null)
@@ -122,7 +129,7 @@ export function TopUpSheet(): JSX.Element | null {
   // What a top-up from this sheet answered, for the sheet it landed in.
   const [toppedUp, setToppedUp] = useState<{ reason: TopUpReason; balance: bigint | null } | null>(null)
   const [leaving, setLeaving] = useState(false)
-  if (identity === null) return null
+  if (identity === null || (owner !== null && owner !== identity)) return null
   if (topUpKey) return <KeyTopUpDialog onClose={() => setTopUpKey(false)} />
   if (reason === null) return null
   // Once a top-up lands or the balance is read again, the sheet recomputes from the funds now

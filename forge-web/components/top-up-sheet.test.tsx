@@ -20,11 +20,11 @@ const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
 const EXPIRES = Date.UTC(2026, 11, 29)
 
 /** Where the signed-in key came from: `app-connect` for a wallet's grant. */
-const session = vi.hoisted(() => ({ balance: '19312430240', storage: 'vault' as 'vault' | 'session', remaining: 4_000_000_000n, origin: null as 'app-connect' | 'passkey' | null }))
+const session = vi.hoisted(() => ({ balance: '19312430240', identity: null as string | null | undefined, storage: 'vault' as 'vault' | 'session', remaining: 4_000_000_000n, origin: null as 'app-connect' | 'passkey' | null }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
-    identity: ID,
+    identity: session.identity === undefined ? ID : session.identity,
     storage: session.storage,
     origin: session.origin,
     balance: session.balance,
@@ -56,6 +56,7 @@ beforeEach(() => {
   session.remaining = 4_000_000_000n
   session.origin = null
   session.storage = 'vault'
+  session.identity = undefined
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -116,6 +117,18 @@ describe('the top-up sheet', () => {
     expect(document.body.textContent).not.toContain('Renewal replaces')
     act(() => button('Create a new limited key')!.click())
     expect(useUiStore.getState().loginView).toBe('import')
+  })
+
+  it('closes when another identity signs in, so its figures never show for the wrong one', () => {
+    act(() => root.render(<TopUpSheet />))
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry', confirmedBalance: 200_000_000n }))
+    expect(q('[data-testid="top-up-sheet"]')).not.toBeNull()
+    session.identity = null
+    act(() => root.render(<TopUpSheet />))
+    session.identity = 'Bdx8pb9VYHqoeWDoY96HNNrjoQyZvaoBjSqZJ5fajRDB'
+    act(() => root.render(<TopUpSheet />))
+    expect(q('[data-testid="top-up-sheet"]')).toBeNull()
+    expect(useUiStore.getState().topUp).toBeNull()
   })
 
   it('trusts the balance a top-up just confirmed while the session read lags', () => {
