@@ -103,15 +103,17 @@ export function LandingPage(): JSX.Element {
           <Link href="/start/" className={buttonClass({ variant: 'ghost', size: 'lg' })} data-testid="hero-getting-started">
             <BookOpen className="h-4 w-4" aria-hidden /> Getting started
           </Link>
-          <VerificationChip
-            segments={[
-              {
-                label: `${network} reads`,
-                state: proofs.state,
-                detail: sdkStatus.phase === 'error' ? 'Not connected' : proofs.checking ? 'Checking…' : undefined,
-              },
-            ]}
-          />
+          <Link href="/docs/verify-forge/" className="inline-flex rounded-md hover:underline" title="How your browser verifies reads">
+            <VerificationChip
+              segments={[
+                {
+                  label: `${network} reads`,
+                  state: proofs.state,
+                  detail: sdkStatus.phase === 'error' ? 'Not connected' : proofs.checking ? 'Checking…' : undefined,
+                },
+              ]}
+            />
+          </Link>
         </div>
       </section>
 
@@ -225,13 +227,13 @@ export function LandingPage(): JSX.Element {
             <Step
               icon={<Coins className="h-4 w-4 text-forge-500" aria-hidden />}
               title="2. Fund writes"
-              body={<>Every write shows its fee first: an issue ~{creditsAsDash(typicalIssueCredits())} DASH<FiatNote dash={creditsToDash(typicalIssueCredits())} network="mainnet" />, <PushCostShort network="mainnet" />.</>}
+              body={<>Every write shows its fee first: an issue ~{creditsAsDash(typicalIssueCredits())} DASH<FiatNote dash={creditsToDash(typicalIssueCredits())} network={network} />, <PushCostShort network={network} />.</>}
               link={{ href: DOCS.costs, label: 'What it costs' }}
             />
             <Step
               icon={<Upload className="h-4 w-4 text-forge-500" aria-hidden />}
               title="3. Push with git"
-              body="Create a repo here or with dg, then git push to a dash:// remote."
+              body="Create a repo here or with dg, then git push to its dash:// remote. Your code goes to your storage or to Platform."
               link={{ href: DOCS.quickStart, label: 'Quick start' }}
             />
           </ol>

@@ -69,13 +69,17 @@ import {
   readTargetsByIds,
   repoLite,
   targetDoc,
+  privateThreadTitle,
   titleOf,
   type RepoLite,
   type TargetRow,
 } from './mine'
 
-/** The empty-state sentence (spec §5.10, verbatim). */
-export const INBOX_EMPTY = 'Notifications are computed in this browser from the chain. Nothing is sent to you; nothing leaves your device.'
+export function inboxEmpty(hasService: boolean): string {
+  return hasService
+    ? 'This browser checks Dash Platform for activity. For email or push, go to Settings → Notifications.'
+    : 'This browser checks Dash Platform for activity while a Forge tab is open.'
+}
 
 /** Poll interval while a tab is open and visible. */
 export const POLL_MS = 60_000
@@ -707,7 +711,7 @@ export function toItems(f: Feed, docs: readonly PlainDocument[], me: string, nam
           if (!f.repo.private && d.enc != null) {
             return [item(d, { kind, repo: f.repo, what: kind === 'issue' ? 'opened a members-only issue' : 'opened a members-only pull request', target: { kind, number: d.number, title: membersOnlyTitle(kind) } })]
           }
-          return [item(d, { kind, repo: f.repo, what: kind === 'issue' ? 'opened an issue' : 'opened a pull request', target: { kind, number: d.number, title: titleOf(d) }, ...mentioned(f.repo, d.body) })]
+          return [item(d, { kind, repo: f.repo, what: kind === 'issue' ? 'opened an issue' : 'opened a pull request', target: { kind, number: d.number, title: titleOf(d, kind) }, ...mentioned(f.repo, d.body) })]
         })
     }
     case 'push':
@@ -1444,7 +1448,10 @@ export function groupThreads(items: readonly InboxItem[]): InboxThread[] {
       const sorted = [...list].sort((a, b) => b.at - a.at)
       const newest = sorted[0] as InboxItem
       // The newest item's title is the thread's (an edit renames it).
-      return { key, repo: newest.repo, ...(newest.target ? { target: newest.target } : {}), items: sorted, unread: sorted.filter((i) => !i.read).length }
+      const target = newest.repo.private && newest.target?.title === 'Encrypted (not readable here)'
+        ? { ...newest.target, title: privateThreadTitle(newest.target.kind) }
+        : newest.target
+      return { key, repo: newest.repo, ...(target ? { target } : {}), items: sorted, unread: sorted.filter((i) => !i.read).length }
     })
     .sort((a, b) => (b.items[0] as InboxItem).at - (a.items[0] as InboxItem).at)
 }

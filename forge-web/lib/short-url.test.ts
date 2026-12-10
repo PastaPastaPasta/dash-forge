@@ -206,10 +206,28 @@ describe('the GitHub alias: /github.com/<owner>/<repo> (CJ-3)', () => {
   })
 })
 
+describe('a single owner segment', () => {
+  it.each(['alice', 'alice.dash', 'Bdx8pb9VYHqoeWDoY96HNNrjoQyZvaoBjSqZJ5fajRDB'])('opens the profile for %s under the deployment base', (owner) => {
+    for (const run of [expand, expandShortPath]) expect(run(`/forge/${owner}/`, '/forge')).toBe(`/forge/u/?name=${owner}`)
+  })
+
+  it.each(['sitemap.xml', 'apple-touch-icon.png', 'wp-login.php', 'sw.js', 'index.txt', 'build-manifest.json', 'alice.dash.txt'])('leaves the missing file /%s a 404', (file) => {
+    for (const run of [expand, expandShortPath]) expect(run(`/${file}`, '')).toBeNull()
+  })
+
+  it.each(RESERVED_SEGMENTS)('never shadows the reserved segment /%s', (segment) => {
+    for (const run of [expand, expandShortPath]) {
+      expect(run(`/${segment}`, '')).toBeNull()
+      expect(run(`/${segment}/`, '')).toBeNull()
+    }
+  })
+})
+
 describe('the shim leaves everything else alone', () => {
   it.each([
     '/',
-    '/alice',
+    '/explore',
+    '/%2F',
     '/repo/tree',
     '/settings/storage',
     '/_next/static/chunks/x.js',
@@ -313,7 +331,7 @@ describe('landingShimScript (index.html served for every unknown path)', () => {
     expect(run('/dash-forge/alice/project', '/dash-forge')).toEqual(['/dash-forge/repo/?owner=alice&name=project'])
   })
 
-  it.each(['/nope', '/explore/x/y', '/alice/project/commit/xyz'])('sends the unknown path %s to /404/', (path) => {
+  it.each(['/-nope', '/explore/x/y', '/alice/project/commit/xyz'])('sends the unknown path %s to /404/', (path) => {
     expect(run(path)).toEqual(['/404/'])
   })
 

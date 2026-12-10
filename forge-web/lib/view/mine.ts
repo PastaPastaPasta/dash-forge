@@ -128,6 +128,10 @@ export interface TargetRow {
   readonly sealed?: boolean
 }
 
+export function privateThreadTitle(kind: 'issue' | 'pull'): string {
+  return kind === 'pull' ? 'Read private pull request' : 'Read private issue'
+}
+
 /**
  * A row's title; an encrypted one says what it is rather than showing nothing: a public repo's
  * members-only issue or PR by name (DESIGN D14), a private repo's as encrypted.
@@ -140,7 +144,8 @@ export function titleOf(d: TargetDoc, kind: 'issue' | 'pull' = 'issue'): string 
     const n = bytesField(d as unknown as PlainDocument, 'enc')?.[1]
     return n === undefined || n < 1 ? LETTER_TITLE : membersOnlyTitle(kind === 'pull' ? 'patch' : 'issue', 'specificPeople', n)
   }
-  return d.vis === 'public' ? membersOnlyTitle(kind === 'pull' ? 'patch' : 'issue') : 'Encrypted (not readable here)'
+  if (d.vis === 'public') return membersOnlyTitle(kind === 'pull' ? 'patch' : 'issue')
+  return privateThreadTitle(kind)
 }
 
 /** A page that may have been cut short: `more` says a full page came back. */
@@ -561,7 +566,7 @@ export async function scanAssignedAndMentions(
       repo,
     }
   })
-  const repoOf = new Map(scanned.map((r) => [r.repo.id, r.repo]))
+  const repoOf = new Map(repos.map((repo) => [repo.id, repo]))
   // Assignments in ANY repo, from the sparse `event.addressee (refId, $createdAt)` index: an
   // assign names the assignee in `refId` since F-1 (platform-parity-spec §1.2). Only member
   // events can be assign kinds, and only those carrying `refId` are indexed. Newest first, so
@@ -575,6 +580,8 @@ export async function scanAssignedAndMentions(
   const unassigned = new Set(indexed.map((e) => e.targetId).filter((t) => !fromIndex.has(t)))
   const scannedIds = scanned.flatMap((r) => r.assignedIds).filter((t) => !unassigned.has(t))
   const assignedRows = await readTargetsByIds(sdk, forge, [...new Set([...scannedIds, ...fromIndex])])
+  const missing = [...assignedRows.values()].map((row) => row.repoId).filter((id) => !repoOf.has(id))
+  for (const [id, repo] of await readReposByIds(sdk, forge, missing).catch(() => new Map<string, RepoLite>())) repoOf.set(id, repo)
   const newestFirst = (a: TargetRow, b: TargetRow): number => b.createdAt - a.createdAt
   return {
     assigned: [...assignedRows.values()].map((t) => ({ ...t, repo: repoOf.get(t.repoId) ?? null })).sort(newestFirst),

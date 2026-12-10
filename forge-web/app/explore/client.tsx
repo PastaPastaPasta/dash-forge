@@ -14,6 +14,7 @@
  * Request budget, signed out: search 1 composite per page; a topic 2 (its tags, then those repos); trending, most starred and most forked
  * 2 each (a proved ranked read, then the ranked repos in one composite); recent 1
  * composite per page (its pushes feed "Recently active", its first 24 repos "Recently released").
+ * Signed-in assignments fetch missing repo names in batches of up to 100.
  */
 
 import Link from 'next/link'
@@ -39,6 +40,7 @@ import { ForgeIntro } from '@/components/forge-intro'
 import { listReposByOwner, plural, resolveDpnsName, timeAgo, type ConnectionTrust, type DiscoveredRepo } from '@/lib/view'
 import { MIN_STARGAZERS } from '@/lib/repo/trending'
 import { curates } from '@/lib/view/curation'
+import { parseJump } from '@/lib/view/jump'
 import { DOCS } from '@/lib/docs-links'
 import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
 import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
@@ -164,6 +166,9 @@ export function ExploreClient(): JSX.Element {
 
   const me = identity ?? ''
   const signedIn = on && identity !== null
+  useEffect(() => {
+    if (signedIn && window.location.hash === '#mine') document.getElementById('mine')?.scrollIntoView()
+  }, [signedIn])
   const mine = useAsync(() => listReposByOwner(sdk!, me, { network, limit: MY_REPOS_MAX }), [me, network], { enabled: signedIn })
   const issues = useAsync(() => listMyTargets(sdk!, forge!, me, 'issue'), [me, 'issues'], { enabled: signedIn })
   const pulls = useAsync(() => listMyTargets(sdk!, forge!, me, 'pull'), [me, 'pulls'], { enabled: signedIn })
@@ -333,7 +338,7 @@ export function ExploreClient(): JSX.Element {
 
 
         {signedIn ? (
-          <div className="space-y-8" data-testid="explore-mine">
+          <div id="mine" className="scroll-mt-20 space-y-8" data-testid="explore-mine">
             <Section title="My repos" icon={GitBranch} state={mine} empty="You don't own any repos yet." emptyAction={<NewRepoLink />}>
               {() => (
                 <>
@@ -474,6 +479,11 @@ function ExploreSearch({
   const orgs = useMemo(() => (ORGS_ON ? orgResults(records, terms) : null), [records, terms])
   const repos = useMemo(() => repoResults(search.repos, known, terms.needle), [search.repos, known, terms.needle])
   const setQuery = (text: string): void => {
+    const jump = parseJump(text, false)
+    if (jump?.kind === 'repo' && jump.number === undefined) {
+      router.push(repoHref('/repo', { owner: jump.owner, name: jump.name }))
+      return
+    }
     const next = new URLSearchParams(params.toString())
     if (text === '') next.delete('q')
     else next.set('q', text)

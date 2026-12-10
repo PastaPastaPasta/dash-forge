@@ -109,7 +109,7 @@ test('t2. inbox: empty first, then items from a starred repo, badge and mark rea
   await expect(page.getByTestId('inbox-reach-note')).toContainText(/only arrive while a Forge tab is open/i)
   const empty = page.getByTestId('inbox-empty')
   if (await empty.isVisible()) {
-    await expect(empty).toContainText('Notifications are computed in this browser from the chain. Nothing is sent to you; nothing leaves your device.')
+    await expect(empty).toContainText('This browser checks Dash Platform for activity while a Forge tab is open.')
     await shot(page, 'd-notifications-empty')
   }
   const serious = await runAxe(page, 'notifications')

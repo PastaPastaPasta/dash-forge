@@ -162,6 +162,8 @@ export function shortRepoPath(repo: { readonly owner: string; readonly name: str
  */
 const OWNER_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9.-]*$/
 const NAME_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+/** A path of one segment that opens a profile: an identity id, a DPNS label or a `.dash` name. Any other dotted name is a missing file and stays a 404. */
+const PROFILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9-]*(\.dash)?$/i
 
 /**
  * Whether this build hands out short URLs. Not the IPFS variant (`pnpm build:ipfs`): a short URL
@@ -330,9 +332,14 @@ export const SHORT_URL_EXPAND_SOURCE = `function (pathname, base, reserved) {
     p = p.slice(base.length);
   }
   var parts = p.split('/').filter(function (s) { return s !== ''; });
-  if (parts.length < 2) return null;
+  if (!parts.length) return null;
   var dec = function (s) { try { return decodeURIComponent(s); } catch (e) { return null; } };
-  var owner = dec(parts[0]), name = dec(parts[1]);
+  var owner = dec(parts[0]);
+  if (parts.length === 1) {
+    return owner !== null && reserved.indexOf(owner.toLowerCase()) < 0 && ${PROFILE_SEGMENT}.test(owner)
+      ? base + '/u/?name=' + encodeURIComponent(owner) : null;
+  }
+  var name = dec(parts[1]);
   if (owner === null || name === null) return null;
   // \`/github.com/<owner>/<repo>[/<rest>]\` (or \`/gh/…\`): the page that finds that repo's Forge mirror.
   var host = owner.toLowerCase();
@@ -439,7 +446,7 @@ export function expandShortPath(pathname: string, base: string, reserved: readon
     p = p.slice(base.length)
   }
   const parts = p.split('/').filter((s) => s !== '')
-  if (parts.length < 2) return null
+  if (parts.length === 0) return null
   const dec = (s: string): string | null => {
     try {
       return decodeURIComponent(s)
@@ -448,6 +455,10 @@ export function expandShortPath(pathname: string, base: string, reserved: readon
     }
   }
   const owner = dec(parts[0]!)
+  if (parts.length === 1) {
+    return owner !== null && !reserved.includes(owner.toLowerCase()) && PROFILE_SEGMENT.test(owner)
+      ? `${base}/u/?name=${encodeURIComponent(owner)}` : null
+  }
   let name = dec(parts[1]!)
   if (owner === null || name === null) return null
   const host = owner.toLowerCase()

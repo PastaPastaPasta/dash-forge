@@ -22,7 +22,7 @@ import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
 import { NOTIFY_URL } from '@/lib/notify/config'
 import { repoHref } from '@/hooks/use-query-param'
 import {
-  INBOX_EMPTY,
+  inboxEmpty,
   INBOX_FILTERS,
   MAX_REPOS,
   MAX_THREADS,
@@ -110,7 +110,7 @@ export default function NotificationsPage(): JSX.Element {
             heading="h1"
             icon={Bell}
             title={locked ? 'Unlock to see your notifications' : 'Sign in to see your notifications'}
-            body={INBOX_EMPTY}
+            body={inboxEmpty(NOTIFY_URL !== null)}
             action={<SignInButton />}
           />
           <NeedsSignature />
@@ -210,7 +210,7 @@ export default function NotificationsPage(): JSX.Element {
                       ? 'All caught up'
                       : 'Nothing new'
               }
-              body={INBOX_EMPTY}
+              body={inboxEmpty(NOTIFY_URL !== null)}
             />
           </div>
         ) : (
