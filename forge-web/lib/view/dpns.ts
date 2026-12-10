@@ -14,8 +14,11 @@
  * `o`->`0`, `l`/`i`->`1`; verified against `js-dash-sdk`'s `convertToHomographSafeChars` and
  * `rs-dpp`'s `convert_to_homograph_safe_chars`, which agree). A bare name with no `.` is a
  * subdomain of `dash`, same as typing it anywhere else in this app. A value that could not be a
- * DPNS label at all ({@link looksLikeDpnsName}) is rejected before it ever reaches a query; a hit
- * seeds the reverse (id -> name) cache too, for free, since the doc is already in hand.
+ * DPNS label at all ({@link looksLikeDpnsName}) is rejected before it ever reaches a query; a
+ * contested hit seeds the reverse (id -> name) cache too, for free, since the doc is already in hand.
+ *
+ * An identity can hold several names. The one shown is a contested name (the short one it won at a
+ * masternode vote) when it holds one, else its first ({@link preferredDomain}).
  */
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
@@ -39,6 +42,41 @@ function identityOf(doc: Record<string, unknown> | undefined): string | null {
   const id = records !== null && typeof records === 'object' ? (records as Record<string, unknown>)['identity'] : undefined
   return typeof id === 'string' ? id : null
 }
+
+/**
+ * Whether `label` is contested: its homograph-safe form is 3-19 characters of only `a-z`, `0`, `1`
+ * and `-` (platform `dash-platform-queries/src/dpns_usernames.rs` `is_contested_username`; the
+ * contract's `parentNameAndLabel` index). An identity holds such a name only after winning its
+ * masternode vote.
+ */
+export function isContestedUsername(label: string): boolean {
+  return /^[a-z01-]{3,19}$/.test(homographSafe(label))
+}
+
+/** Whether the label of `name` (`label.parent`) is {@link isContestedUsername contested}. */
+function isContestedName(name: string): boolean {
+  return isContestedUsername(name.split('.')[0] ?? '')
+}
+
+/**
+ * Whether `doc` is a contested name its `records.identity` still owns: a transfer moves `$ownerId`
+ * and leaves the record, and a name given away is not preferred.
+ */
+function isHeldContested(doc: Record<string, unknown>): boolean {
+  const owner = doc['$ownerId']
+  return typeof doc['label'] === 'string' && isContestedUsername(doc['label']) && (owner === undefined || owner === identityOf(doc))
+}
+
+/**
+ * The domain an identity goes by among its own `domain` documents: a contested name (the short one
+ * it won at a vote) before any other, else the first.
+ */
+export function preferredDomain<T extends Record<string, unknown>>(docs: readonly T[]): T | undefined {
+  return docs.find(isHeldContested) ?? docs[0]
+}
+
+/** How many of one identity's names a reverse read fetches, to find a contested one among them. */
+const NAMES_PER_IDENTITY = 100
 
 function nameOf(doc: Record<string, unknown>): string | null {
   const label = doc['label']
@@ -82,9 +120,10 @@ export async function resolveDpnsName(
       dataContractId: dpns,
       documentTypeName: 'domain',
       where: [['records.identity', '==', identityId]],
-      limit: 1,
+      limit: NAMES_PER_IDENTITY,
     })
-    const name = docs[0] ? nameOf(docs[0]) : null
+    const doc = preferredDomain(docs)
+    const name = doc ? nameOf(doc) : null
     cache.set(key, name)
     failedAt.delete(key)
     return name
@@ -108,9 +147,10 @@ export async function lookupDpnsName(sdk: EvoSDK, identityId: string, network: N
     dataContractId: NETWORKS[network].dpnsContractId,
     documentTypeName: 'domain',
     where: [['records.identity', '==', identityId]],
-    limit: 1,
+    limit: NAMES_PER_IDENTITY,
   })
-  const name = docs[0] ? nameOf(docs[0]) : null
+  const doc = preferredDomain(docs)
+  const name = doc ? nameOf(doc) : null
   cache.set(key, name)
   failedAt.delete(key)
   // A name that appeared since this tab last looked (registered elsewhere, #452): every name shown
@@ -119,13 +159,18 @@ export async function lookupDpnsName(sdk: EvoSDK, identityId: string, network: N
   return name
 }
 
-/** The primary name of each identity among DPNS `domain` documents (`records.identity`). */
+/** The name of each identity among DPNS `domain` documents (`records.identity`), as {@link preferredDomain} picks it. */
 export function namesFromDomains(docs: readonly Record<string, unknown>[]): Map<string, string> {
-  const out = new Map<string, string>()
+  const byId = new Map<string, Record<string, unknown>[]>()
   for (const d of docs) {
     const id = identityOf(d)
-    const name = nameOf(d)
-    if (id !== null && name !== null && !out.has(id)) out.set(id, name)
+    if (id !== null && nameOf(d) !== null) byId.set(id, [...(byId.get(id) ?? []), d])
+  }
+  const out = new Map<string, string>()
+  for (const [id, own] of byId) {
+    const doc = preferredDomain(own)
+    const name = doc === undefined ? null : nameOf(doc)
+    if (name !== null) out.set(id, name)
   }
   return out
 }
@@ -145,7 +190,8 @@ export function seedDpnsNames(network: Network, looked: Iterable<string>, names:
 /**
  * Record the names a lookup of `looked` returned (`domains`: DPNS `domain` documents). A short
  * page (< 100) is the whole answer, so an id it does not name is nameless (a proven absence);
- * a full page may have cut names off, so only the names it holds are recorded.
+ * a full page may have cut names off, so only the names it holds are recorded, less the last
+ * identity's unless it is contested: the cut may have dropped its contested name.
  */
 export function seedFromDomains(network: Network, looked: readonly string[], domains: readonly Record<string, unknown>[]): void {
   const names = namesFromDomains(domains)
@@ -153,6 +199,9 @@ export function seedFromDomains(network: Network, looked: readonly string[], dom
     seedDpnsNames(network, looked, names)
     return
   }
+  const last = identityOf(domains[domains.length - 1])
+  const lastName = last === null ? undefined : names.get(last)
+  if (last !== null && lastName !== undefined && !isContestedName(lastName)) names.delete(last)
   for (const [id, name] of names) cache.set(keyOf(network, id), name)
 }
 
@@ -197,7 +246,8 @@ export function dpnsCacheVersion(): number {
  */
 export function noteRegisteredDpnsName(network: Network, identityId: string, label: string): void {
   const key = keyOf(network, identityId)
-  cache.set(key, `${label}.dash`)
+  const held = cache.get(key)
+  if (typeof held !== 'string' || !isContestedName(held)) cache.set(key, `${label}.dash`)
   failedAt.delete(key)
   idLookups.set(keyOf(network, `${homographSafe(label)}.dash`), Promise.resolve(identityId))
   changed()
@@ -301,11 +351,13 @@ export async function resolveDpnsId(sdk: EvoSDK, name: string, network: Network)
       (docs) => {
         const doc = docs[0]
         const id = identityOf(doc)
-        // A hit proves the reverse direction too, for free: seed it (never overwrite an
-        // already-cached answer) so the byline/pill for this identity does not ask again.
-        if (id !== null && doc !== undefined) {
+        // A contested hit is the name the identity goes by ({@link preferredDomain}): seed the
+        // reverse cache (never overwrite an already-cached answer) so its pill does not ask again.
+        // Another name may sit beside a contested one, so it seeds nothing.
+        const name = doc === undefined ? null : nameOf(doc)
+        if (id !== null && name !== null && isContestedName(name)) {
           const reverseKey = keyOf(network, id)
-          if (!cache.has(reverseKey)) cache.set(reverseKey, nameOf(doc))
+          if (!cache.has(reverseKey)) cache.set(reverseKey, name)
         }
         return id
       },
@@ -384,7 +436,8 @@ export async function resolveDpnsIds(sdk: EvoSDK, names: readonly string[], netw
             // A whole answer (each label is unique, so at most 100 docs for 100 labels) proves
             // absence: cached like a single lookup's.
             idLookups.set(keyOf(network, `${label}.${parent}`), Promise.resolve(id))
-            if (id !== null && doc !== undefined && !cache.has(keyOf(network, id))) cache.set(keyOf(network, id), nameOf(doc))
+            const name = doc === undefined ? null : nameOf(doc)
+            if (id !== null && name !== null && isContestedName(name) && !cache.has(keyOf(network, id))) cache.set(keyOf(network, id), name)
             for (const name of labels.get(label) ?? []) out.set(name, id)
           }
         }),
