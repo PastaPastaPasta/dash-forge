@@ -218,6 +218,10 @@ pub async fn run(ctx: &Ctx, fix: bool) -> Result<()> {
         &mut network,
         check_contracts(&ctx.target, unchosen_undeployed(ctx)),
     );
+    let profiles = match StorageProfiles::load() {
+        Ok(local) => Ok(crate::sync::merged(ctx, &local).await),
+        Err(e) => Err(e),
+    };
     let mut sections = vec![
         Section {
             title: "toolchain",
@@ -237,7 +241,7 @@ pub async fn run(ctx: &Ctx, fix: bool) -> Result<()> {
         },
         Section {
             title: "storage",
-            checks: check_storage(ctx).await,
+            checks: check_storage(ctx, &profiles).await,
         },
         Section {
             title: "read gateways",
@@ -245,7 +249,7 @@ pub async fn run(ctx: &Ctx, fix: bool) -> Result<()> {
         },
         Section {
             title: "git config",
-            checks: check_git_config(ctx),
+            checks: check_git_config(ctx, &profiles),
         },
         Section {
             title: "pack copies",
@@ -1067,7 +1071,10 @@ fn check_contracts(target: &NetworkTarget, fresh_install: bool) -> Check {
 
 // --- storage -----------------------------------------------------------------------------
 
-async fn check_storage(ctx: &Ctx) -> Vec<Check> {
+async fn check_storage(
+    ctx: &Ctx,
+    profiles: &forge_core::Result<forge_core::user_sync::Effective>,
+) -> Vec<Check> {
     let sync = match crate::sync::state(ctx) {
         crate::sync::SyncState::Unavailable => None,
         crate::sync::SyncState::Off => Some(match crate::sync::off_reason(ctx).await {
@@ -1103,15 +1110,18 @@ async fn check_storage(ctx: &Ctx) -> Vec<Check> {
         }
     };
     sync.into_iter()
-        .chain(check_storage_profiles(ctx).await)
+        .chain(check_storage_profiles(ctx, profiles).await)
         .collect()
 }
 
-async fn check_storage_profiles(ctx: &Ctx) -> Vec<Check> {
+async fn check_storage_profiles(
+    ctx: &Ctx,
+    profiles: &forge_core::Result<forge_core::user_sync::Effective>,
+) -> Vec<Check> {
     let path = StorageProfiles::default_path()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    let profiles = match StorageProfiles::load() {
+    let effective = match profiles {
         Ok(p) => p,
         Err(e) => {
             return vec![Check::fail(
@@ -1121,6 +1131,7 @@ async fn check_storage_profiles(ctx: &Ctx) -> Vec<Check> {
             )]
         }
     };
+    let profiles = &effective.profiles;
     if profiles.profiles.is_empty() {
         return vec![Check::ok(
             "profiles",
@@ -1132,6 +1143,20 @@ async fn check_storage_profiles(ctx: &Ctx) -> Vec<Check> {
     }
     let http = forge_core::storage::http_client();
     let mut out = Vec::new();
+    let synced = effective
+        .origin
+        .values()
+        .filter(|o| **o == forge_core::user_sync::Origin::Synced)
+        .count();
+    if synced > 0 {
+        out.push(Check::ok(
+            "profiles",
+            format!(
+                "{} from your identity",
+                crate::fmt::plural(synced, "synced profile")
+            ),
+        ));
+    }
     for (name, profile) in &profiles.profiles {
         out.push(profile_check(name, profile));
         for w in crate::storage::publish_warnings(profile) {
@@ -1344,7 +1369,10 @@ fn gateway_checks(
 
 // --- git config --------------------------------------------------------------------------
 
-fn check_git_config(ctx: &Ctx) -> Vec<Check> {
+fn check_git_config(
+    ctx: &Ctx,
+    profiles: &forge_core::Result<forge_core::user_sync::Effective>,
+) -> Vec<Check> {
     let get = |k: &str| git_config_scoped(k).map(|(_, v)| v);
     let mut out = Vec::new();
 
@@ -1399,22 +1427,45 @@ fn check_git_config(ctx: &Ctx) -> Vec<Check> {
         get("dash.replicas").as_deref(),
         get("dash.platformFallback").as_deref(),
     );
-    out.push(match policy {
-        Err(e) => Check::fail("dash.storage", e.to_string(), "`dg storage use <profiles>` rewrites it"),
-        Ok(p) if p.is_platform_only() => Check::ok("dash.storage", platform_only_detail(storage.as_deref())),
-        Ok(p) => match StorageProfiles::load().and_then(|profiles| p.resolve(&profiles)) {
-            Ok(r) => Check::ok(
-                "dash.storage",
-                format!("{} (need {} of {})", r.target_names().join(", "), r.replicas, r.total()),
-            ),
-            Err(e) => Check::fail(
+    out.push(storage_policy_check(storage.as_deref(), policy, profiles));
+    out
+}
+
+fn storage_policy_check(
+    storage: Option<&str>,
+    policy: forge_core::Result<StoragePolicy>,
+    profiles: &forge_core::Result<forge_core::user_sync::Effective>,
+) -> Check {
+    let policy = match policy {
+        Err(e) => {
+            return Check::fail(
                 "dash.storage",
                 e.to_string(),
-                "`dg storage list` shows the profiles; `dg storage use <profiles>` sets dash.storage",
+                "`dg storage use <profiles>` rewrites it",
+            )
+        }
+        Ok(p) if p.is_platform_only() => {
+            return Check::ok("dash.storage", platform_only_detail(storage))
+        }
+        Ok(p) => p,
+    };
+    let fix = "`dg storage list` shows the profiles. Use `dg storage use <profiles>` to set dash.storage.";
+    let effective = match profiles {
+        Ok(p) => p,
+        Err(e) => return Check::fail("dash.storage", e.to_string(), fix),
+    };
+    match policy.resolve(&effective.profiles) {
+        Ok(r) => Check::ok(
+            "dash.storage",
+            format!(
+                "{} (need {} of {})",
+                r.target_names().join(", "),
+                r.replicas,
+                r.total()
             ),
-        },
-    });
-    out
+        ),
+        Err(e) => Check::fail("dash.storage", e.to_string(), fix),
+    }
 }
 
 /// The `cost guard` row: what a push does before it spends, from `dash.costWarnThreshold` and
@@ -1660,6 +1711,34 @@ fn in_git_repo() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn synced_only_profiles_are_listed_and_resolve_in_git_config() {
+        use forge_core::user_sync::{effective, SlotDoc, SLOT_STORAGE};
+        let profile = StorageProfiles::parse(
+            "[profiles.remote]
+kind = 'platform'
+",
+        )
+        .unwrap();
+        let mut slot = SlotDoc::new(SLOT_STORAGE);
+        slot.set(
+            "profile:remote",
+            1,
+            forge_core::user_sync::storage::profile_to_synced(&profile.profiles["remote"]).unwrap(),
+        );
+        let profiles = Ok(effective(&StorageProfiles::default(), Some(&slot)));
+        let ctx = Ctx::scripted(false, false, false, None);
+        let rows = check_storage_profiles(&ctx, &profiles).await;
+        assert!(rows
+            .iter()
+            .any(|r| r.detail == "1 synced profile from your identity"));
+        let policy = StoragePolicy::from_git_values(Some("remote"), None, None);
+        assert_eq!(
+            storage_policy_check(Some("remote"), policy, &profiles).status,
+            Status::Ok
+        );
+    }
 
     /// An unlimited key can spend the whole balance: doctor warns and names the fix.
     #[test]

@@ -767,6 +767,9 @@ pub fn classify<'e>(
         .rev()
         .find_map(|l| l.downcast_ref::<CoreError>())
     {
+        if matches!(core, CoreError::NotFound) {
+            return not_found(&text, ctx);
+        }
         if let Some(u) = from_core(core, &lower, ctx) {
             return u;
         }
@@ -846,7 +849,6 @@ fn from_core(core: &CoreError, chain: &str, ctx: &ErrorContext<'_>) -> Option<Us
         .cause(format!("stopped after {fetched}: {reason}"))
         .fix("try again in a minute: a node served an incomplete page, and another node will be asked")
         .note("stopped rather than show an incomplete history"),
-        CoreError::NotFound => not_found(chain, ctx),
         CoreError::IdentityNotFound {
             identity_id,
             network,
@@ -1218,12 +1220,33 @@ fn not_found(chain: &str, ctx: &ErrorContext<'_>) -> UserError {
         .cause("Platform has no identity with the id in your identity file")
         .fix("select the network the identity was created on (`--network`, or sign in there: `dg auth login <file> --network <net>`); `dg auth status` shows both");
     }
-    let repo = ctx.repo_or("the repository");
-    if chain.contains("resolving") || chain.contains("fetching contract") {
-        return UserError::new(codes::NOT_FOUND, ctx.headline(&format!("{repo} was not found")))
-            .cause("there is no repository with that owner and name on this network")
+    let resolving = chain
+        .rsplit(": ")
+        .find_map(|layer| layer.strip_prefix("resolving "));
+    if resolving.is_some() || chain.contains("fetching contract") {
+        let repo = resolving.map_or("the repository", |r| r.strip_prefix("repo ").unwrap_or(r));
+        let network = ctx.network.or_else(|| PROCESS_NETWORK.get());
+        let mut err = UserError::new(codes::NOT_FOUND, ctx.headline(&format!("{repo} was not found")))
+            .cause(format!("the repository could not be found on {}", network.map_or_else(|| "this network".to_string(), Network::key)))
             .fix("check the owner id and name: `dg repo list --owner <owner identity id>` lists an owner's repositories")
             .fix("check the network: `dg doctor` shows which network and contracts are in use");
+        if network == Some(&Network::Testnet)
+            && resolving.is_some()
+            && ctx.repo.is_some_and(|named| {
+                named.strip_prefix('@').unwrap_or(named) == repo || named == repo
+            })
+        {
+            if !ctx.via_git {
+                err = err.fix("if you meant mainnet, run this command with `--network mainnet`");
+            } else if !repo.is_empty()
+                && repo
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./@".contains(&b))
+            {
+                err = err.fix(format!("if you meant mainnet, clone with `git clone -c dash.network=mainnet dash://{repo}`"));
+            }
+        }
+        return err;
     }
     UserError::new(codes::NOT_FOUND, ctx.headline("not found"))
         .cause("Platform returned a proof that it does not exist")
@@ -4106,6 +4129,53 @@ mod tests {
             u.message,
             "could not show the repo: alice/project was not found"
         );
+    }
+
+    #[test]
+    fn mainnet_hints_match_the_missing_repository_and_command() {
+        for network in [Network::Testnet, Network::Mainnet] {
+            for via_git in [true, false] {
+                let ctx = ErrorContext {
+                    repo: Some("Alice/project"),
+                    network: Some(&network),
+                    via_git,
+                    ..Default::default()
+                };
+                let layer = if via_git {
+                    "resolving repo Alice/project"
+                } else {
+                    "resolving Alice/project"
+                };
+                let outer = Ctx(layer, Box::new(CoreError::NotFound));
+                let e = classify(
+                    [&outer as &(dyn StdError + 'static), outer.source().unwrap()],
+                    &ctx,
+                );
+                assert!(e.cause.unwrap().ends_with(&network.key()));
+                let hint = e.fix.iter().find(|f| f.contains("if you meant mainnet"));
+                assert_eq!(hint.is_some(), network == Network::Testnet);
+                if let Some(hint) = hint {
+                    assert!(hint.contains(if via_git {
+                        "git clone -c dash.network=mainnet dash://Alice/project"
+                    } else {
+                        "--network mainnet"
+                    }));
+                    assert_eq!(hint.contains("git clone"), via_git);
+                }
+                for layer in [
+                    "resolving the parent repository",
+                    "resolving the fork's parent",
+                    "resolving the PR's source repository",
+                    "resolving repo alice/project",
+                    "resolving Alice/project-other",
+                    "fetching contract",
+                ] {
+                    let err = not_found(layer, &ctx);
+                    assert!(!err.fix.iter().any(|f| f.contains("mainnet")));
+                    assert!(!err.message.contains("Alice/project was not found"));
+                }
+            }
+        }
     }
 
     /// QW-034: a sealed key with no terminal says how to give the passphrase, not to sign in

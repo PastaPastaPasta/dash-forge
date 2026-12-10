@@ -123,9 +123,14 @@ fn not_registered(typed: &str, label: &str, network: &str) -> Error {
     } else {
         format!("no DPNS name {label}.dash is registered on {network}")
     };
+    let clone = if network == "testnet" {
+        format!("git clone -c dash.network=mainnet dash://{label}/<repo>")
+    } else {
+        "git clone -c dash.network=<testnet|mainnet> dash://…".to_string()
+    };
     UserError::new(codes::NOT_FOUND, message)
         .fix(format!(
-            "check the spelling, and that {network} is the network you meant (dg: `--network`; git: `git clone -c dash.network=<testnet|mainnet> dash://…`, or `git config dash.network <testnet|mainnet>` in a clone)"
+            "check the spelling, and that {network} is the network you meant (dg: `--network`; git: `{clone}`, or `git config dash.network <testnet|mainnet>` in a clone)"
         ))
         .fix("use the identity's base58 id")
         .into()
@@ -664,6 +669,10 @@ mod tests {
             "git has no --network"
         );
         assert!(u.fix.iter().all(|f| !f.contains("owner")), "{:?}", u.fix);
+        let crate::Error::User(u) = not_registered("alice", "alice", "testnet") else {
+            panic!("expected a phrased error")
+        };
+        assert!(u.fix[0].contains("git clone -c dash.network=mainnet dash://alice/<repo>"));
     }
 
     #[test]

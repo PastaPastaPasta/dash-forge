@@ -98,7 +98,7 @@ pub fn collect(p: &mut dyn Prompter, existing: &[String], keychain_ok: bool) -> 
     let kind = match p.choose(
         "Kind",
         &[
-            "S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, MinIO)",
+            "S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, Garage, RustFS)",
             "IPFS: your own kubo node",
             "IPFS: kubo + a pinning service",
             "IPFS: Pinata (no node to run)",
@@ -181,7 +181,7 @@ fn s3(
             "Cloudflare R2   (region auto, path-style; recommended: free egress)",
             "Backblaze B2",
             "AWS S3",
-            "MinIO / other S3-compatible",
+            "Garage, RustFS or other S3-compatible storage",
         ],
         0,
     )? {
@@ -237,14 +237,14 @@ fn s3(
             let endpoint = text_valid(
                 p,
                 "Endpoint",
-                "the S3 API origin, e.g. https://minio.example.org or http://127.0.0.1:9000",
+                "the S3 API origin, e.g. https://s3.example.org or http://127.0.0.1:9000",
                 None,
                 http_url,
             )?;
             let region = text_valid(
                 p,
                 "Region",
-                "MinIO ignores it; other stores document theirs",
+                "the region configured for your S3 endpoint",
                 Some("us-east-1"),
                 non_empty,
             )?;
@@ -258,7 +258,7 @@ fn s3(
             Preset::R2 => "R2 → Overview: the bucket name (create one with Create bucket)",
             Preset::B2 => "B2 → Buckets: the bucket name (Files in bucket: Public)",
             Preset::Aws => "S3 console → Buckets: the bucket name",
-            Preset::Other => "the bucket name (MinIO: `mc mb <alias>/<bucket>`)",
+            Preset::Other => "the name of the bucket you created",
         },
         None,
         non_empty,
@@ -290,7 +290,7 @@ fn s3(
             Preset::R2 => "R2 → Manage R2 API Tokens → Create API token (Object Read & Write): \"Access Key ID\"",
             Preset::B2 => "B2 → App Keys → Add a New Application Key: the keyID",
             Preset::Aws => "IAM → Users → Security credentials → Access keys (or env:AWS_ACCESS_KEY_ID)",
-            Preset::Other => "the access key (MinIO: a user or service account name)",
+            Preset::Other => "the access key ID with read and write access to the bucket",
         },
         None,
         non_empty,

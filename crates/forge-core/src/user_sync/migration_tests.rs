@@ -107,6 +107,7 @@ async fn a_master_storage_toml_syncs_untouched_and_a_second_device_sees_it() {
         .await
         .unwrap();
     assert!(done.recorded, "{:?}", done.skipped);
+    assert!(done.estimated_credits.unwrap() > super::WRITE_ESTIMATE_CREDITS);
     assert!(done.skipped.is_empty());
     let names: BTreeSet<_> = done.uploaded.iter().map(|(l, _)| l.as_str()).collect();
     assert_eq!(names, ["chain", "kubo", "pins", "r2-main"].into());
@@ -174,6 +175,7 @@ async fn a_master_storage_toml_syncs_untouched_and_a_second_device_sees_it() {
         .await
         .unwrap();
     assert!(again.uploaded.is_empty());
+    assert_eq!(again.estimated_credits, None);
     assert_eq!(store.writes(), writes);
 }
 

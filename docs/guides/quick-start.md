@@ -186,6 +186,7 @@ dg init                   # = dg repo create --push, for this directory
 ```
 Creating Exam…/my-project on testnet
   repo + maintainer + config     ~0.002 DASH
+  members-only content           ~0.0011 DASH   (your key; --no-members-only to skip)
   packs → r2-main (1 of 1 must confirm); Platform: manifest + refs only
   (storage: git config dash.storage; recorded in the repository's public config, which readers and the web follow; `--storage <profile|platform>` records another)
 Proceed? [Y/n] y
@@ -199,7 +200,7 @@ dash: platform     manifest 4 · refUpdate 1     est 0.0066 DASH
 dash: stored pack 6ce98e05facd (1.2 MiB, 312 objects)
 dash: pack 6ce98e05facd (1.2 MiB) stored on r2-main (1 verified)
 dash: updated main → 8f3e2a1
-dash: history index published (full, 42 paths, 1 commits)
+dash: history index published (full, 42 paths, 1 commit)
 dash: done · Platform charged ≈0.0052 DASH · remaining 0.0418 DASH · https://testnet-forge.dashhq.org/Exam…/my-project
 To dash://Exam…/my-project
  * [new branch]      main -> main

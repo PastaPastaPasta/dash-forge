@@ -441,9 +441,23 @@ pub fn upload_plan(
     out
 }
 
+/// Rough per-write budget for small encrypted settings, shares and grants, matching the
+/// web cost preview's default document base (50M credits) and 6% headroom.
+pub const WRITE_ESTIMATE_CREDITS: u64 = 53_000_000;
+
+impl SlotDoc {
+    /// Estimate for writing this settings document, including its serialized entries.
+    pub fn estimated_write_credits(&self) -> Option<u64> {
+        let bytes = self.to_json().ok()?.len() as u64;
+        Some(WRITE_ESTIMATE_CREDITS + bytes * crate::cost::STORAGE_CREDIT_PER_BYTE)
+    }
+}
+
 /// What a first sync did.
 #[derive(Debug, Default)]
 pub struct FirstSync {
+    /// Estimated cost of a settings write when the final upload plan included changes.
+    pub estimated_credits: Option<u64>,
     /// Profiles uploaded, as `(local name, synced name)`.
     pub uploaded: Vec<(String, String)>,
     /// Profiles left on this computer only, with why.
@@ -500,6 +514,10 @@ pub async fn first_sync(
         ));
     }
     Ok(FirstSync {
+        estimated_credits: plan
+            .changes
+            .as_ref()
+            .and_then(|_| back.estimated_write_credits()),
         recorded: plan.skipped.is_empty(),
         uploaded: plan.uploaded,
         skipped: plan.skipped,

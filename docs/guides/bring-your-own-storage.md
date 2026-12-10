@@ -67,8 +67,8 @@ Run `dg storage add` with no arguments in a terminal. It asks for each value, wi
 ```
 $ dg storage add
 ? Profile name › nas
-? Kind › 1) S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, MinIO)
-? Provider › 4) MinIO / other S3-compatible
+? Kind › 1) S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, Garage, RustFS)
+? Provider › 4) Garage, RustFS or other S3-compatible storage
 ? Endpoint › https://s3.example.org
 ? Region › us-east-1
 ? Bucket › forge

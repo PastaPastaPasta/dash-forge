@@ -43,6 +43,11 @@ make_release() {
         printf '#!/bin/sh\necho "%s %s (0123456789ab %s)"\n' "$bin" "$version" "$TARGET" > "$stage/$bin"
         chmod 755 "$stage/$bin"
     done
+    if [ "$version" = 0.3.2 ]; then
+        cat >> "$stage/dg" <<'EOF'
+[ "$*" != "auth login --help" ] || echo "      --wallet  Sign in with your wallet"
+EOF
+    fi
     echo '_dg() { :; }' > "$stage/completions/dg.bash"
     echo '#compdef dg' > "$stage/completions/_dg"
     echo 'complete -c dg' > "$stage/completions/dg.fish"
@@ -70,6 +75,7 @@ run_install() {
 
 make_release 0.1.0
 make_release 0.2.0 latest
+make_release 0.3.2
 
 # 0. No published release at all (L-11): a clear message and the from-source route, not a bare
 #    download error. A pinned version that does not exist says which.
@@ -102,10 +108,22 @@ fi
 
 # 2. Pinned version, with a v prefix.
 if run_install "$work/p2" DASH_FORGE_VERSION=v0.1.0 &&
-    "$work/p2/dg" --version | grep -q '^dg 0.1.0 '; then
+    "$work/p2/dg" --version | grep -q '^dg 0.1.0 ' &&
+    grep -Fq 'dg auth login <file>' "$work/out" &&
+    grep -Fq '(no identity yet? dg auth new)' "$work/out" &&
+    ! grep -Fq -- '--wallet' "$work/out"; then
     ok "installs a pinned DASH_FORGE_VERSION"
 else
     not_ok "installs a pinned DASH_FORGE_VERSION"
+fi
+
+if run_install "$work/p-wallet" DASH_FORGE_VERSION=v0.3.2 &&
+    grep -Fq 'dg auth login --network mainnet --wallet' "$work/out" &&
+    grep -Fq 'dg auth login <file> --network testnet' "$work/out" &&
+    grep -Fq '(no identity yet? dg auth new --network testnet)' "$work/out"; then
+    ok "shows wallet sign-in and testnet identity creation"
+else
+    not_ok "shows wallet sign-in and testnet identity creation"
 fi
 
 # 3. Tampered archive: refuses, installs nothing.

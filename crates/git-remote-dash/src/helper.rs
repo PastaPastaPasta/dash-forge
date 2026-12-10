@@ -737,8 +737,7 @@ impl Helper {
         {
             // a plain fetch asks nobody for a passphrase only to learn whether they are a member
             MembersKeys::Locked(
-                "your key is protected by a passphrase: fetch through dg, or set DASH_FORGE_PASSPHRASE"
-                    .to_owned(),
+                "your key needs a passphrase. Set DASH_FORGE_PASSPHRASE for this fetch.".to_owned(),
             )
         } else {
             self.open_members_keyring().await
@@ -1698,10 +1697,11 @@ impl Helper {
                 let writes =
                     usize::from(done.share_written) + done.granted.len() + done.revoked.len();
                 if writes > 0 {
+                    let estimate = writes as u64 * forge_core::user_sync::WRITE_ESTIMATE_CREDITS;
                     eprintln!(
-                        "dash: this repository's shared storage was updated for its maintainers (epoch {}; {writes} more Platform write{}, paid by this identity)",
-                        done.epoch,
-                        if writes == 1 { "" } else { "s" }
+                        "dash: updated shared storage for maintainers (epoch {}, {writes} more Platform {}, estimated {} DASH{})",
+                        done.epoch, members::plural(writes, "write", "writes"),
+                        dash(estimate), forge_core::fiat::note_credits(estimate)
                     );
                 }
                 // The stop line already points to the rotation guide.
@@ -6862,8 +6862,11 @@ async fn publish_history(ctx: &PushContext<'_>, history: PreparedHistory, stored
             tracing::info!(rows = p.rows, kind, "published the history index");
             ctx.progress.emit(
                 &format!(
-                    "dash: history index published ({kind}, {} paths, {} commits)",
-                    p.rows, p.commit_count
+                    "dash: history index published ({kind}, {} {}, {} {})",
+                    p.rows,
+                    members::plural(p.rows, "path", "paths"),
+                    p.commit_count,
+                    members::plural(p.commit_count, "commit", "commits")
                 ),
                 &serde_json::json!({
                     "event": "historyIndex",

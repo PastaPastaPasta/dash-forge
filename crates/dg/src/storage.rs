@@ -496,6 +496,35 @@ fn profile_names(list: &str) -> Vec<String> {
     out
 }
 
+fn confirm_share(
+    ctx: &Ctx,
+    repo: &str,
+    profiles: Option<&[String]>,
+    maintainers: usize,
+    old_grants: usize,
+    slot_bytes: usize,
+) -> Result<()> {
+    let (action, grants, bytes) = match profiles {
+        None => (
+            format!("Stop sharing storage with {repo}'s maintainers"),
+            0,
+            slot_bytes,
+        ),
+        Some(names) => (
+            format!(
+                "Share {} with {} on {repo}",
+                names.join(", "),
+                crate::fmt::plural(maintainers, "maintainer")
+            ),
+            maintainers,
+            2 * slot_bytes,
+        ),
+    };
+    // One settings slot and one share, plus access to revoke or grant.
+    let writes = 2 + old_grants + grants;
+    crate::sync::confirm_writes(ctx, &action, writes, bytes, false)
+}
+
 /// `dg storage share <owner/repo> <profiles> [--copies N]` and `--stop`: set (or remove) the storage
 /// a repository's maintainers get, then lend it to them (`identity-synced-state.md` §5).
 async fn share(
@@ -506,6 +535,7 @@ async fn share(
     stop: bool,
 ) -> Result<()> {
     use forge_core::user_sync::{self as us, SlotDoc, UserSync, SLOT_STORAGE};
+    ctx.require_confirmable("dg storage share")?;
     let Some(contract) = ctx.target.v2.as_ref().and_then(|f| f.user.clone()) else {
         return Err(
             UserError::new(codes::UNSUPPORTED, "sync isn't available on this network").into(),
@@ -541,6 +571,17 @@ async fn share(
             } else {
                 share_changes(&names, copies, &repo_id, &local, current.as_ref(), at)?
             };
+            let existing = store.grants_of_repo(&me, &repo_id).await?;
+            let mut proposed = current.unwrap_or_else(|| SlotDoc::new(SLOT_STORAGE));
+            proposed.merge(&changes);
+            confirm_share(
+                ctx,
+                repo,
+                (!stop).then_some(names.as_slice()),
+                maintainers.len(),
+                existing.len(),
+                proposed.to_json()?.len(),
+            )?;
             if !changes.entries.is_empty() {
                 sync.merge_into(SLOT_STORAGE, &changes).await?;
             }
@@ -571,35 +612,43 @@ async fn share(
             "waiting": done.waiting,
             "revoked": done.revoked,
         }),
-        || {
-            if stop && !done.stopped {
-                println!("Nothing was shared with this repo's maintainers.");
-                if had_entry {
-                    println!("Your own pushes to {shown} use your default storage again.");
-                }
-            } else if stop {
-                println!(
-                    "Stopped sharing storage with {shown}'s maintainers; your own pushes to it use your default storage again. {}",
-                    forge_core::user_sync::rotate_pointer()
-                );
-                for m in &done.revoked {
-                    println!("  {m} lost access.");
-                }
-            } else {
-                println!(
-                    "{shown}'s maintainers push to {} (Platform fees stay theirs).",
-                    names.join(", ")
-                );
-                if !done.waiting.is_empty() {
-                    println!(
-                        "  {} get it after signing in with a wallet once",
-                        done.waiting.join(", ")
-                    );
-                }
-            }
-        },
+        || print_shared(&shown, &names, &done, stop, had_entry),
     );
     Ok(())
+}
+
+fn print_shared(
+    shown: &str,
+    names: &[String],
+    done: &forge_core::user_sync::Reconciled,
+    stop: bool,
+    had_entry: bool,
+) {
+    if stop && !done.stopped {
+        println!("Nothing was shared with this repo's maintainers.");
+        if had_entry {
+            println!("Your own pushes to {shown} use your default storage again.");
+        }
+    } else if stop {
+        println!(
+            "Stopped sharing storage with {shown}'s maintainers; your own pushes to it use your default storage again. {}",
+            forge_core::user_sync::rotate_pointer()
+        );
+        for m in &done.revoked {
+            println!("  {m} lost access.");
+        }
+    } else {
+        println!(
+            "{shown}'s maintainers push to {} (Platform fees stay theirs).",
+            names.join(", ")
+        );
+        if !done.waiting.is_empty() {
+            println!(
+                "  {} get it after signing in with a wallet once",
+                done.waiting.join(", ")
+            );
+        }
+    }
 }
 
 /// A one-line, secret-free description of a profile.
@@ -1822,6 +1871,7 @@ enum Advertised {
 }
 
 async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
+    ctx.require_confirmable("dg storage advertise")?;
     // The same precedence the helper uses (forge_core::storage::policy::pick_scoped).
     let value = |remote_key: &str, key: &str| {
         pick_scoped(
@@ -1837,7 +1887,8 @@ async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
         replicas.as_deref(),
         fallback.as_deref(),
     )?;
-    let resolved = policy.resolve(&StorageProfiles::load()?)?;
+    let effective = crate::sync::merged(ctx, &StorageProfiles::load()?).await;
+    let resolved = policy.resolve(&effective.profiles)?;
     check_publishable(
         resolved.external.iter().map(|(n, p)| (n.as_str(), p)),
         None,
@@ -1846,15 +1897,17 @@ async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
     )?;
     let mode = resolved.advertised_mode();
     let uris = resolved.advertised_uris();
-    if !ctx.confirm(&format!(
-        "Advertise storage mode {mode} with read URLs {uris:?} on {repo}? (a small config write)"
-    ))? {
-        return Err(crate::errors::cancelled());
-    }
     let repo_ref = RepoRef::parse(repo)?;
     let (client, bridge, identity) = ctx.connect_with_identity().await?;
     let handle = resolve(&client, &identity, &repo_ref).await?;
     let svc = forge_core::repo::RepoService::new(&client, &identity, &bridge);
+    let next = forge_core::repo::CurrentConfig {
+        backend_mode: mode,
+        backend_uris: uris.clone(),
+        ..svc.current_config(&handle).await?
+    };
+    ctx.confirm_or_cancel(&advertise_prompt(repo, &next, ctx.fiat_price()))?;
+    let name = mode_name(mode);
     let doc = svc
         .set_backend(&handle, mode, Some(&uris))
         .await
@@ -1868,16 +1921,33 @@ async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
         }),
         || match &doc {
             Some(id) => println!(
-                "Advertised mode {mode} with {} (config doc {id}).",
+                "Advertised {name} with {} (config {id}).",
                 crate::fmt::plural(uris.len(), "read URL")
             ),
             None => println!(
-                "Mode {mode} with these {} is already advertised; nothing was written.",
+                "{name} with these {} is already advertised.",
                 crate::fmt::plural(uris.len(), "read URL")
             ),
         },
     );
     Ok(())
+}
+
+fn advertise_prompt(
+    repo: &str,
+    next: &forge_core::repo::CurrentConfig,
+    price: crate::fmt::Price,
+) -> String {
+    let name = mode_name(next.backend_mode);
+    let read_from = if next.backend_uris.is_empty() {
+        String::new()
+    } else {
+        format!(" (read from {})", next.backend_uris.join(", "))
+    };
+    let cost = crate::fmt::cost_line(crate::repo_settings::config_estimate(next), price);
+    forge_core::user_error::one_line(&crate::fmt::safe(&format!(
+        "Advertise {name} on {repo}{read_from} for {cost}?"
+    )))
 }
 
 /// Probe each pack's mirror URIs and report an availability matrix. Platform-tier packs
@@ -2219,7 +2289,38 @@ async fn probe_uris(uris: &[String], reader: &PackReader) -> Vec<serde_json::Val
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn advertise_quotes_the_full_config_and_shows_urls_on_one_safe_line() {
+        use forge_core::repo::CurrentConfig;
+        let mut config = CurrentConfig {
+            backend_uris: vec!["https://bucket.example/\x1b[31m\nobjects".into()],
+            ..CurrentConfig::default()
+        };
+        let price = crate::fmt::Price::fixed_usd(30.0, true);
+        let prompt = advertise_prompt("alice/demo", &config, price);
+        assert!(prompt.contains("https://bucket.example/[31m objects"));
+        assert!(!prompt.chars().any(char::is_control));
+        config.protected_patterns = vec!["r".repeat(100)];
+        config.moved_to = Some("destination".into());
+        let larger = advertise_prompt("alice/demo", &config, price);
+        let cost = crate::fmt::cost_line(crate::repo_settings::config_estimate(&config), price);
+        assert!(larger.ends_with(&format!("for {cost}?")));
+        assert_ne!(larger, prompt);
+    }
+
     use super::*;
+
+    #[tokio::test]
+    async fn sharing_or_stopping_without_a_terminal_requires_yes_before_opening_a_repo() {
+        let ctx = Ctx::scripted(false, false, false, None);
+        for stop in [false, true] {
+            let err = share(&ctx, "alice/demo", Some("store"), None, stop)
+                .await
+                .unwrap_err();
+            assert_eq!(err.downcast_ref::<UserError>().unwrap().code, "E802");
+        }
+    }
+
     use clap::Parser as _;
 
     #[test]
