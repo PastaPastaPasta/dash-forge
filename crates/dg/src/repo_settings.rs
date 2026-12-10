@@ -55,6 +55,10 @@ fn config_estimate(c: &CurrentConfig) -> u64 {
     CONFIG_BASE_CREDITS + CREDITS_PER_TEXT_BYTE * text as u64
 }
 
+pub(crate) fn backend_estimate(uris: &[String]) -> u64 {
+    CONFIG_BASE_CREDITS + CREDITS_PER_TEXT_BYTE * uris.iter().map(|u| u.len() as u64).sum::<u64>()
+}
+
 /// The estimate of appending `policy`, the repository's first when `first`: its required check
 /// names and the ids of their sources are what grow the document.
 fn policy_estimate(policy: &Policy, first: bool) -> u64 {
@@ -566,6 +570,40 @@ fn approvers(approver_role: u8) -> &'static str {
     }
 }
 
+fn policy_lines(p: &Policy) -> Vec<String> {
+    let mut lines = vec![
+        format!(
+            "required approvals: {} ({})",
+            p.required_approvals,
+            approvers(p.approver_role)
+        ),
+        format!("require checks:     {}", p.require_checks),
+        format!(
+            "code owners:        {}",
+            if p.require_code_owners {
+                "an owner approves each owned file"
+            } else {
+                "not required"
+            }
+        ),
+        format!(
+            "merge methods:      {}",
+            method_names(p.merge_methods).join(", ")
+        ),
+    ];
+    for (i, name) in p.required_checks.iter().enumerate() {
+        let from = p
+            .required_check_sources
+            .get(i)
+            .map_or(String::new(), |s| format!(" (runs by {s} only)"));
+        lines.push(format!(
+            "required check:     {}{from}",
+            crate::fmt::safe(name)
+        ));
+    }
+    lines
+}
+
 /// `dg repo policy show | set`.
 pub async fn policy(ctx: &Ctx, cmd: &RepoPolicyCommand) -> Result<()> {
     match cmd {
@@ -581,31 +619,7 @@ pub async fn policy(ctx: &Ctx, cmd: &RepoPolicyCommand) -> Result<()> {
                 || match &p {
                     None => println!("no branch policy: merges need no approvals"),
                     Some(p) => {
-                        println!(
-                            "required approvals: {} ({})",
-                            p.required_approvals,
-                            approvers(p.approver_role)
-                        );
-                        println!("require checks:     {}", p.require_checks);
-                        println!(
-                            "code owners:        {}",
-                            if p.require_code_owners {
-                                "an owner approves each owned file"
-                            } else {
-                                "not required"
-                            }
-                        );
-                        println!(
-                            "merge methods:      {}",
-                            method_names(p.merge_methods).join(", ")
-                        );
-                        for (i, name) in p.required_checks.iter().enumerate() {
-                            let from = p
-                                .required_check_sources
-                                .get(i)
-                                .map_or(String::new(), |s| format!(" (runs by {s} only)"));
-                            println!("required check:     {}{from}", crate::fmt::safe(name));
-                        }
+                        println!("{}", policy_lines(p).join("\n"));
                         println!("note: {POLICY_NOTE}");
                     }
                 },
@@ -771,10 +785,7 @@ async fn set_policy(ctx: &Ctx, args: &RepoPolicySetArgs) -> Result<()> {
     }
     if !ctx.json {
         println!("Setting the branch policy of {}", s.repo.display());
-        println!(
-            "  {}",
-            serde_json::to_string(&policy_json(&next)).unwrap_or_default()
-        );
+        println!("  {}", policy_lines(&next).join("\n  "));
         println!("  note: {POLICY_NOTE}");
         println!(
             "  estimate: {}",
@@ -909,6 +920,21 @@ mod tests {
 
     /// QW4-053: `policy show` names whose approvals count, as the web and the guide do; a
     /// triage member's or reader's never does.
+    #[test]
+    fn policy_summary_includes_the_approval_role_and_check_source() {
+        use super::{policy_lines, Policy};
+        let policy = Policy {
+            required_approvals: 2,
+            approver_role: 1,
+            required_checks: vec!["unit".into()],
+            required_check_sources: vec!["build-runner".into()],
+            ..Policy::default()
+        };
+        let lines = policy_lines(&policy);
+        assert!(lines.contains(&"required approvals: 2 (maintainers only)".into()));
+        assert!(lines.contains(&"required check:     unit (runs by build-runner only)".into()));
+    }
+
     #[test]
     fn policy_show_names_the_counted_approvers() {
         assert_eq!(approvers(0), "maintainers and writers");

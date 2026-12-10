@@ -404,8 +404,10 @@ $(case "$target" in *-linux-gnu) printf '%s' "An older glibc is the usual cause:
     say ""
     say "Next steps:"
     say "  dg doctor                     check git, git-remote-dash, network and identity"
-    if [ -n "$dg_version" ] && "$dir/dg" auth --help 2>/dev/null | grep -Eq '^ +new( |$)'; then
-        say "  dg auth new                   create or import the identity dg signs with"
+    if [ -n "$dg_version" ] && "$dir/dg" auth login --help 2>/dev/null | grep -Eq '(^|[[:space:]])--wallet([[:space:]]|$)'; then
+        say "  dg auth login --network mainnet --wallet   sign in with your DashPay wallet"
+        say "  dg auth login <file> --network testnet     sign in with a testnet identity file"
+        say "  dg auth new --network testnet              create a testnet identity"
     else
         say "  dg auth new                   create an identity (or: dg auth login <file>)"
     fi

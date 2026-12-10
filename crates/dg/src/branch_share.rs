@@ -142,7 +142,7 @@ pub async fn share(ctx: &Ctx, name: &str, to: &[String]) -> Result<()> {
             codes::NO_KEY_SHARED,
             format!("share {short}: no key has been shared with you yet, so you can't read its members-only branches"),
         )
-        .fix("ask a maintainer to run `dg repo members repair`")
+        .fix(format!("ask a maintainer to run `dg repo keys repair {}`", s.repo.display()))
         .into());
     }
 

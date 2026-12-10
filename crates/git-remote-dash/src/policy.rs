@@ -396,7 +396,7 @@ pub fn enforce_pack(
                 || unchosen_platform_bytes > UNCONFIGURED_PLATFORM_ASK_BYTES
         }
     };
-    let tty = could_ask && have_tty();
+    let tty = could_ask && forge_core::sealed::prompts_allowed() && have_tty();
     match guard(
         credits,
         policy.cost_warn_threshold,
@@ -776,7 +776,7 @@ mod tests {
         let big = 5 * UNCONFIGURED_PLATFORM_ASK_BYTES;
         // Without a terminal the unchosen big pack is refused (a test run with a controlling
         // terminal would prompt instead, so that half is asserted only when there is none) ...
-        if !have_tty() {
+        if !forge_core::sealed::prompts_allowed() || !have_tty() {
             let e =
                 enforce_pack(cheap, big, &policy(false), true, NOTE_NOTHING_STORED).unwrap_err();
             assert_eq!(e.code, "E801");

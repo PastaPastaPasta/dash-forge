@@ -441,9 +441,15 @@ pub fn upload_plan(
     out
 }
 
+/// Rough per-write budget for small encrypted settings, shares and grants, matching the
+/// web cost preview's default document base (50M credits) and 6% headroom.
+pub const WRITE_ESTIMATE_CREDITS: u64 = 53_000_000;
+
 /// What a first sync did.
 #[derive(Debug, Default)]
 pub struct FirstSync {
+    /// Whether the final upload plan included any changes (including the default policy alone).
+    pub changed: bool,
     /// Profiles uploaded, as `(local name, synced name)`.
     pub uploaded: Vec<(String, String)>,
     /// Profiles left on this computer only, with why.
@@ -500,6 +506,7 @@ pub async fn first_sync(
         ));
     }
     Ok(FirstSync {
+        changed: plan.changes.is_some(),
         recorded: plan.skipped.is_empty(),
         uploaded: plan.uploaded,
         skipped: plan.skipped,

@@ -221,8 +221,8 @@ pub struct ExportArgs {
     /// and their settings and collaborators, refs, packs and releases; not issues, pull
     /// requests, stars, nor labels or private repositories on a network with forge-meta
     /// (mainnet, testnet). It narrows the key but is not a code-only key: a leaked one can
-    /// still add maintainers and writers, change protected branches and settings, and create
-    /// or delete repositories.
+    /// still add maintainers and writers, change protected branches and settings, create or archive
+    /// repos, and delete branches.
     #[arg(long, value_enum, default_value_t = KeyScope::Group, requires = "new_key")]
     pub scope: KeyScope,
     #[command(flatten)]
@@ -1175,9 +1175,17 @@ fn master_key_note(mnemonic: bool) -> &'static str {
     }
 }
 
+fn disable_cost(ctx: &Ctx, keys: usize) -> String {
+    let updates = keys.div_ceil(MAX_KEYS_PER_UPDATE) as u64;
+    crate::fmt::cost_line(
+        updates * forge_core::platform::identity_keys::ADD_KEY_ESTIMATE_CREDITS,
+        ctx.fiat_price(),
+    )
+}
+
 /// What a forge-core key may still do if it leaks: forge-core holds membership, settings and
 /// protected refs too, not just code.
-const CORE_KEY_CAVEAT: &str = "this narrows the key but it is not a code-only key: if it leaks, it can add maintainers and writers (who outlast its budget and expiry), change protected branches and settings, and create or delete repositories";
+const CORE_KEY_CAVEAT: &str = "this narrows the key but it is not a code-only key: if it leaks, it can add maintainers and writers (who outlast its budget and expiry), change protected branches and settings, create or archive repos, and delete branches";
 
 /// Where a new limited key may spend, and what it can write when that is not all of Forge.
 fn key_reach(
@@ -2016,7 +2024,10 @@ async fn logout(ctx: &Ctx, disable: bool, master: Option<&std::path::Path>) -> R
             .filter(|id| identity.is_limited_key(*id, forge_core_id(ctx)))
             .context("the stored key is not a live Forge limited key; nothing to disable")?;
         let full = master_identity(ctx, master, &identity_id)?;
-        ctx.confirm_or_cancel(&format!("Disable key #{key_id} on chain?"))?;
+        ctx.confirm_or_cancel(&format!(
+            "Disable key #{key_id} on Platform for {}?",
+            disable_cost(ctx, 1)
+        ))?;
         disable_key(&client, &full, key_id).await?;
         disabled = Some(key_id);
     }

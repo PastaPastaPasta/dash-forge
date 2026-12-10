@@ -364,9 +364,7 @@ pub enum Command {
     VerifyApp(verify_app::VerifyAppArgs),
     /// Diagnose the identity, network, contracts, storage, git config and toolchain.
     Doctor {
-        /// Apply the safe automatic fixes (create config directories with 0700, tighten an
-        /// identity file to 0600, set missing git config keys with `git config --global`).
-        /// Never overwrites a value you set, never anything that spends credits.
+        /// Create private config directories (0700) and restrict identity file permissions (0600).
         #[arg(long)]
         fix: bool,
         /// Start this clone's record of members-only commits, for a clone made before Dash
@@ -544,8 +542,8 @@ pub enum RepoCommand {
     /// Sync a fork with the repo it was forked from (GitHub's "Sync fork").
     ///
     /// Fast-forwards the fork's default branch to the parent's default branch, or `--branch`
-    /// to the parent's branch of the same name. The parent's new packs are recorded by reference (nothing uploaded),
-    /// then one ref update moves the branch. A branch with commits of its own is never moved
+    /// to the parent's branch of the same name. Copies new packs when a storage profile is available,
+    /// or records them by reference with `--no-copy`. One ref update moves the branch. A branch with commits of its own is never moved
     /// (E105 names the pull request that merges the parent's instead). Maintainers and writers
     /// of the fork; a protected branch, maintainers.
     Sync {
@@ -2451,7 +2449,7 @@ pub enum StorageCommand {
     /// fail.
     #[command(subcommand)]
     Mirror(StorageMirrorCommand),
-    /// The key your synced settings are sealed under: move them to a new one, or add it here.
+    /// Manage the key for settings sync across devices.
     #[command(subcommand)]
     Sync(StorageSyncCommand),
 }
@@ -2522,7 +2520,7 @@ pub enum StorageMirrorCommand {
 /// A storage profile kind (`dg storage add --kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ProfileKindArg {
-    /// S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, MinIO).
+    /// S3-compatible bucket (AWS S3, Cloudflare R2, Backblaze B2, Garage, RustFS).
     S3,
     /// A kubo node's RPC API.
     IpfsKubo,

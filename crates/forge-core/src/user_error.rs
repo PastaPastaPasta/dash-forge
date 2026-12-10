@@ -1220,10 +1220,23 @@ fn not_found(chain: &str, ctx: &ErrorContext<'_>) -> UserError {
     }
     let repo = ctx.repo_or("the repository");
     if chain.contains("resolving") || chain.contains("fetching contract") {
-        return UserError::new(codes::NOT_FOUND, ctx.headline(&format!("{repo} was not found")))
-            .cause("there is no repository with that owner and name on this network")
+        let network = ctx.network.or_else(|| PROCESS_NETWORK.get());
+        let mut err = UserError::new(codes::NOT_FOUND, ctx.headline(&format!("{repo} was not found")))
+            .cause(format!("there is no repository with that owner and name on {}", network.map_or_else(|| "this network".to_string(), Network::key)))
             .fix("check the owner id and name: `dg repo list --owner <owner identity id>` lists an owner's repositories")
             .fix("check the network: `dg doctor` shows which network and contracts are in use");
+        if network == Some(&Network::Testnet) {
+            let name = ctx
+                .repo
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_./@".contains(&b))
+                })
+                .unwrap_or("<owner>/<repo>");
+            err = err.fix(format!("if you meant mainnet, clone with `git clone -c dash.network=mainnet dash://{name}`"));
+        }
+        return err;
     }
     UserError::new(codes::NOT_FOUND, ctx.headline("not found"))
         .cause("Platform returned a proof that it does not exist")
@@ -4106,6 +4119,25 @@ mod tests {
             u.message,
             "could not show the repo: alice/project was not found"
         );
+    }
+
+    #[test]
+    fn missing_repositories_name_the_network_and_show_the_mainnet_clone_on_testnet() {
+        for network in [Network::Testnet, Network::Mainnet] {
+            let ctx = ErrorContext {
+                repo: Some("alice/project"),
+                network: Some(&network),
+                ..Default::default()
+            };
+            let e = not_found("resolving repo", &ctx);
+            assert!(e.cause.unwrap().ends_with(&network.key()));
+            assert_eq!(
+                e.fix
+                    .iter()
+                    .any(|f| f.contains("git clone -c dash.network=mainnet dash://alice/project")),
+                network == Network::Testnet
+            );
+        }
     }
 
     /// QW-034: a sealed key with no terminal says how to give the passphrase, not to sign in
