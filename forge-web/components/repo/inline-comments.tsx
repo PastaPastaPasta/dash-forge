@@ -649,7 +649,7 @@ export function SuggestedBody({
             {suggestions.needsIdentity ? <CommitIdentityPrompt what="apply suggestions" /> : null}
           </>
         ) : (
-          <span className="text-anvil-500 dark:text-anvil-400">
+          <span className="text-anvil-500 dark:text-anvil-400" title={suggestions.why ?? undefined}>
             <Ticked text={suggestions.why ?? ''} />
           </span>
         )}

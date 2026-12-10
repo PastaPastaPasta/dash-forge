@@ -14,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReleaseList, ReleaseView } from '@/lib/repo'
 import type { RepoHome } from '@/lib/view'
 
-const { publish } = vi.hoisted(() => ({ publish: vi.fn() }))
+const { publish, sealedManifest } = vi.hoisted(() => ({ publish: vi.fn(), sealedManifest: vi.fn() }))
+vi.mock('./sealed-release-assets', () => ({ useSealedManifest: sealedManifest }))
 vi.mock('@/lib/repo/new-release', async (orig) => ({ ...(await orig<typeof import('@/lib/repo/new-release')>()), publishRelease: publish }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identityId: 'M', network: 'devnet' } }) }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, network: 'devnet', ready: true }) }))
@@ -46,8 +47,8 @@ const BEFORE: ReleaseList = { current: [revision('OLD')], previous: [] }
 const WARNING = 'Your revision of release v1 is older than another one'
 
 /** A releases list keyed by revision, as the page renders it, and the editor outside it. */
-function Page({ after }: { after: ReleaseList }): JSX.Element {
-  const [list, setList] = useState(BEFORE)
+function Page({ after, initial = BEFORE }: { after: ReleaseList; initial?: ReleaseList }): JSX.Element {
+  const [list, setList] = useState(initial)
   const editor = useReleaseEditor(home, list, () => setList(after))
   return (
     <>
@@ -66,6 +67,7 @@ function Page({ after }: { after: ReleaseList }): JSX.Element {
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
+  sealedManifest.mockReset().mockReturnValue({ data: null })
   publish.mockReset()
   publish.mockResolvedValue({ release: { documentId: 'NEW' }, assets: [], warnings: [{ message: WARNING, newer: revision('THEIRS') }], orphaned: [] })
   host = document.createElement('div')
@@ -86,6 +88,31 @@ async function editAndPublish(): Promise<void> {
 }
 
 describe('the sealed release editor', () => {
+  it('opens continued notes from the asset list and publishes cleared title and notes', async () => {
+    const fields = { tag: 'v1', name: 'One', notes: 'First part', notesContinue: true, assetManifest: 'ab'.repeat(32) }
+    const initial = { current: [{ ...revision('OLD'), notes: fields.notes, notesBody: fields.notes, sealed: { epoch: 0, fields } }], previous: [] }
+    const page = () => <Page initial={initial} after={BEFORE} />
+    act(() => root.render(page()))
+    act(() => button(/Edit release v1/).click())
+    const title = document.querySelector<HTMLInputElement>('#release-title')!
+    const notes = document.querySelector<HTMLTextAreaElement>('#release-notes')!
+    expect(sealedManifest).toHaveBeenCalledWith(home.repo, fields, true)
+    expect(notes.disabled).toBe(true)
+    sealedManifest.mockReturnValue({ data: { manifest: { notes: 'First part and the rest' } } })
+    act(() => root.render(page()))
+    expect(notes.disabled).toBe(false)
+    expect(notes.value).toBe('First part and the rest')
+    expect(title.value).toBe('One')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, '')
+      title.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(notes, '')
+      notes.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button(/Sign & publish/).click())
+    expect(publish.mock.calls[0]![3]).toMatchObject({ name: null, notes: null })
+  })
+
   it('keeps the dialog and its warnings when the edited card remounts under the new revision', async () => {
     act(() => root.render(<Page after={{ current: [revision('NEW')], previous: [revision('OLD')] }} />))
     await editAndPublish()
