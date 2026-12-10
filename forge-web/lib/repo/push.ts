@@ -296,7 +296,7 @@ export async function putPlatformChunks(
   const R = decodeIdentifier(repo.repoId)
   const hash = hexToBytes(packHashHex)
   const missing = chunks.filter((chunk) => !have.has(chunk.seq))
-  if (beforeWrite) {
+  if (beforeWrite && missing.length > 0) {
     const remainingBytes = missing.reduce((sum, { seq }) => sum + Math.min(CHUNK_PAYLOAD_MAX, bytes.length - seq * CHUNK_PAYLOAD_MAX), 0)
     await beforeWrite(remainingBytes)
   }

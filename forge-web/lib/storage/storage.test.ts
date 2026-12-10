@@ -603,6 +603,10 @@ describe('storeArtifact', () => {
     expect(confirmPlatform).toHaveBeenLastCalledWith(expect.objectContaining({ bytes: 17, estimateCredits: estimateChunkCredits(17) }))
     expect(canStoreOnPlatform.mock.calls).toEqual([[estimateChunkCredits(pack.length)], [estimateChunkCredits(17)]])
     expect(write.mock.calls.map(([, , { data }]) => data['seq'])).toEqual([0, 1, 1])
+    const asked = confirmPlatform.mock.calls.length
+    await expect(storeArtifact(SDK, AUTH, REPO, pack, opts)).resolves.toMatchObject({ storage: 0, chunkCount: 2 })
+    expect(confirmPlatform).toHaveBeenCalledTimes(asked)
+    expect(canStoreOnPlatform).toHaveBeenCalledTimes(2)
   })
 
   it('asks before storing on Platform when nothing is configured, and stops when declined', async () => {
