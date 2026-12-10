@@ -178,7 +178,7 @@ test('r1. a key short of what Platform requires is stopped before signing (D-012
   expect(await scratchIssueTitles()).not.toContain('r1 stopped before signing')
 })
 
-test('r2. exhaust the key budget, write: the Renew sheet opens, not "sent" (D-007)', async ({ browser }) => {
+test('r2. exhaust the key budget, write: the key options open, not "sent" (D-007)', async ({ browser }) => {
   // 0.0015 DASH: the page's pre-check passes (Drive requires ~0.00105 for an issue); the other
   // tab's issue (~0.0006) leaves ~0.0009, less than Platform requires for the next one.
   const wif = await limitedKey(150_000_000n)
@@ -195,8 +195,8 @@ test('r2. exhaust the key budget, write: the Renew sheet opens, not "sent" (D-00
   await page.getByRole('button', { name: /submit issue/i }).click()
   const sheet = page.getByTestId('top-up-sheet')
   await expect(sheet).toBeVisible({ timeout: 120_000 })
-  await expect(sheet).toContainText('Renew key')
-  await expect(page.getByRole('dialog', { name: /renew this browser's key/i })).toContainText(/does not have enough budget left/)
+  await expect(sheet.getByRole('button', { name: 'Create a new limited key' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Create a new limited key' })).toContainText(/does not have enough budget left/)
   await expect(page.getByText(/Sent, not yet visible/)).toHaveCount(0)
   await shot(page, `${SHOTS}-r2-renew-sheet`)
   await expect(page.getByRole('dialog', { name: 'Open an issue' })).toContainText(/doesn't have enough budget left\. You weren't charged/)
@@ -226,7 +226,7 @@ test('r3. retry after an edit lands the edited title (D-008)', async ({ browser 
   expect(titles).not.toContain(TITLE_A)
 })
 
-test('r4. a key that expires turns the pill red without a reload and opens Renew (D-042)', async ({ browser }) => {
+test('r4. a key that expires turns the pill red without a reload and offers a limited key (D-042)', async ({ browser }) => {
   const page = await signedInWithKey(browser, await limitedKey(1_000_000_000n, 75_000), await issuesPath())
   const pill = page.getByTestId('funds-pill')
   await expect(pill).toHaveAttribute('data-level', 'low')
@@ -239,9 +239,11 @@ test('r4. a key that expires turns the pill red without a reload and opens Renew
   await page.keyboard.press('Escape')
   await pill.click()
   const sheet = page.getByTestId('top-up-sheet')
+  await expect(sheet).toHaveAttribute('data-blocker', 'balance')
+  await sheet.getByRole('button', { name: 'Review key options' }).click()
   await expect(sheet).toHaveAttribute('data-blocker', 'key-expiry')
-  await expect(page.getByRole('dialog', { name: /renew this browser's key/i })).toContainText(/has expired/)
-  await expect(sheet).toContainText('Renew key')
+  await expect(page.getByRole('dialog', { name: 'Create a new limited key' })).toContainText(/has expired/)
+  await expect(sheet.getByRole('button', { name: 'Create a new limited key' })).toBeVisible()
   await expect(page.getByText(/no usable AUTHENTICATION key/)).toHaveCount(0)
   await shot(page, `${SHOTS}-r4-renew-sheet`)
 })

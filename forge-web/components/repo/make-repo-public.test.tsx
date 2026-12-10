@@ -841,7 +841,7 @@ describe('branches waiting to be kept for members', () => {
   })
 
   it('disables Make public when useWriteGuard reports writes disabled', async () => {
-    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    guardState.disabledReason = 'Top up your balance to write again.'
     readMakePublicStatus.mockResolvedValue(aStatus())
     await renderRow()
     expect((tid('make-public-open') as HTMLButtonElement).disabled).toBe(true)

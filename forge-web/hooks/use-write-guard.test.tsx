@@ -4,6 +4,8 @@
  * write with the reason, even for a signed-in identity with funds; otherwise it is unchanged.
  */
 
+import { fundsState, type KeyLimits } from '@/lib/view/funds'
+import { addCosts, admissionFor, previewCreate, previewCredits, sumPreviews, KEY_RENEW_CREDITS } from '@/lib/sdk/cost'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +16,7 @@ const state = vi.hoisted(() => ({
   grants: null as { core: boolean; collab: boolean; community: boolean; meta: boolean } | null,
   unlockScope: null as 'full' | 'signing' | null,
   balance: '1000000000',
-  funds: null as null | { level: 'empty'; reason: 'balance' | 'key-budget'; spendable: bigint },
+  keyLimits: null as KeyLimits | null,
 }))
 const toast = vi.hoisted(() => vi.fn())
 const openLogin = vi.hoisted(() => vi.fn())
@@ -31,8 +33,8 @@ vi.mock('@/contexts/auth-context', () => ({
     identity: 'id1',
     signer: {},
     balance: state.balance,
-    funds: state.funds,
-    keyLimits: null,
+    funds: fundsState(BigInt(state.balance), state.keyLimits),
+    keyLimits: state.keyLimits,
     grants: state.grants,
     refreshBalance: vi.fn(async () => undefined),
     recheckSession,
@@ -41,12 +43,6 @@ vi.mock('@/contexts/auth-context', () => ({
     unlockScope: state.unlockScope,
   }),
 }))
-vi.mock('@/lib/view/funds', async (orig) => {
-  const real = await orig<typeof import('@/lib/view/funds')>()
-  // Funded writes fit; an empty balance is judged for real.
-  return { affordability: (need: number, balance: bigint, key: unknown) => (state.funds === null ? { ok: true } : real.affordability(need, balance, key as never)) }
-})
-
 import { ConsensusRefusal } from '@/lib/sdk/write'
 import { useWriteGuard, type WriteGuard } from './use-write-guard'
 
@@ -65,7 +61,7 @@ beforeEach(() => {
   state.grants = null
   state.unlockScope = null
   state.balance = '1000000000'
-  state.funds = null
+  state.keyLimits = null
   openTopUp.mockClear()
   recheckSession.mockReset().mockResolvedValue(undefined)
   toast.mockClear()
@@ -145,16 +141,65 @@ describe('useWriteGuard with a key from the older wallet code (one contract only
 describe('useWriteGuard with an empty balance', () => {
   it("opens the top-up sheet with what the write needs, so it can tell once a top-up covers it", () => {
     state.balance = '0'
-    state.funds = { level: 'empty', reason: 'balance', spendable: 0n }
     act(() => root.render(<Probe />))
     expect(guard.check(1000)).toBe(false)
     expect(openTopUp).toHaveBeenCalledWith({ blocker: 'balance', shortfall: 1000n, need: 1000n })
   })
 
-  it('an empty key budget opens its sheet as before', () => {
-    state.funds = { level: 'empty', reason: 'key-budget', spendable: 0n }
+  it('sets aside the renewal fee so a single top-up funds both renewal and the issue', () => {
+    const issue = sumPreviews([previewCreate('issue')])
+    const admission = BigInt(issue.admit.balance)
+    const renewal = BigInt(KEY_RENEW_CREDITS)
+    state.keyLimits = { expiresAt: 1, remaining: null, total: null }
+    state.balance = '0'
     act(() => root.render(<Probe />))
-    expect(guard.check(1000)).toBe(false)
-    expect(openTopUp).toHaveBeenCalledWith({ blocker: 'key-budget' })
+    expect(guard.check(issue)).toBe(false)
+    expect(openTopUp).toHaveBeenLastCalledWith({ blocker: 'balance', keyBlocker: 'key-expiry', shortfall: admission + renewal, need: admission + renewal })
+
+    state.balance = String(admission + renewal)
+    act(() => root.render(<Probe />))
+    expect(guard.check(issue)).toBe(false)
+    expect(openTopUp).toHaveBeenLastCalledWith({ blocker: 'key-expiry' })
+
+    state.balance = String(admission)
+    state.keyLimits = null
+    act(() => root.render(<Probe />))
+    expect(guard.check(issue)).toBe(true)
+  })
+
+  it('asks once for the key fix and the write when the key has budget left but not enough', () => {
+    const issue = sumPreviews([previewCreate('issue')])
+    const admission = BigInt(issue.admit.balance)
+    const renewal = BigInt(KEY_RENEW_CREDITS)
+    state.keyLimits = { expiresAt: null, remaining: 1n, total: 500_000_000n }
+    state.balance = '0'
+    act(() => root.render(<Probe />))
+    expect(guard.check(issue)).toBe(false)
+    expect(openTopUp).toHaveBeenLastCalledWith({ blocker: 'balance', keyBlocker: 'key-budget', shortfall: admission + renewal, need: admission + renewal })
+
+    state.balance = String(admission + renewal)
+    act(() => root.render(<Probe />))
+    expect(guard.check(issue)).toBe(false)
+    expect(openTopUp).toHaveBeenLastCalledWith(expect.objectContaining({ blocker: 'key-budget' }))
+  })
+
+  it('opens the key sheet when renewal is funded, even if the issue alone would be short', () => {
+    state.balance = String(KEY_RENEW_CREDITS)
+    state.keyLimits = { expiresAt: null, remaining: 0n, total: 500_000_000n }
+    act(() => root.render(<Probe />))
+    expect(guard.check(previewCreate('issue'))).toBe(false)
+    expect(openTopUp).toHaveBeenLastCalledWith({ blocker: 'key-budget' })
+  })
+
+  it('only describes a measured admission above the shown charge as a Platform requirement', () => {
+    state.balance = '0'
+    act(() => root.render(<Probe />))
+    const issue = sumPreviews([previewCreate('issue')])
+    expect(guard.check(issue)).toBe(false)
+    expect(openTopUp.mock.lastCall?.[0]).toHaveProperty('measuredAdmission', true)
+    for (const cost of [previewCredits(100), addCosts(issue), previewCreate('unmeasured'), previewCredits(1e9, admissionFor('issue', 0, 1e9), 100), previewCredits(100, { balance: 100, budget: 100, measured: true })]) {
+      expect(guard.check(cost)).toBe(false)
+      expect(openTopUp.mock.lastCall?.[0]).not.toHaveProperty('measuredAdmission')
+    }
   })
 })

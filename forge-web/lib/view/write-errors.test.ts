@@ -121,7 +121,7 @@ describe('writeFailure routes each refusal to its fix, never "sent" (D-007)', ()
   })
   it('a balance refusal opens the top-up sheet with the shortfall', () => {
     const f = writeFailure(asConsensusRefusal(wasm(BALANCE)))
-    expect(f.sheet).toEqual({ blocker: 'balance', shortfall: 46_555_720n, need: 67_706_240n })
+    expect(f.sheet).toEqual({ blocker: 'balance', shortfall: 46_555_720n, need: 67_706_240n, measuredAdmission: true })
     expect(f.message).toMatch(/balance is too low/)
   })
   it('an expired or disabled key opens renew', () => {

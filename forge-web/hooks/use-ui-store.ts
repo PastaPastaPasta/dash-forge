@@ -37,6 +37,7 @@ export interface SignInIntent {
 }
 
 interface UiState {
+  readonly codeSearch: 'header' | 'page' | null
   readonly loginOpen: boolean
   /** The view the sheet should open on, or null for its default (Unlock / the tiles). */
   readonly loginView: LoginView | null
@@ -74,6 +75,7 @@ export function signInRequestOutcome(i: { pending: boolean; settled: boolean; si
 }
 
 export const useUiStore = create<UiState>((set) => ({
+  codeSearch: null,
   loginOpen: false,
   loginView: null,
   loginIntent: null,

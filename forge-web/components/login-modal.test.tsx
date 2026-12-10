@@ -25,6 +25,7 @@ import { AlreadyStoredError, UnlockNeededError } from '@/lib/auth/controller'
 import { PasskeyError } from '@/lib/vendor/platform-auth/passkey-vault'
 import { platformPasskeyError, PlatformPasskeyError } from '@/lib/auth/passkey-vault/service'
 import type { VaultInfo } from '@/lib/auth/vault'
+import { TopUpSheet } from './top-up-sheet'
 import { useUiStore } from '@/hooks/use-ui-store'
 
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
@@ -108,7 +109,7 @@ vi.mock('@/lib/auth/create-identity', async (orig) => ({
 }))
 vi.mock('@/lib/auth', async (orig) => ({
   ...(await orig<typeof import('@/lib/auth')>()),
-  masterMaterialFromFile: (text: string) => ({ identityId: ID, networkKey: text, masterWif: null, mnemonic: null }),
+  masterMaterialFromFile: (text: string) => ({ identityId: text === 'own-file' ? OTHER : ID, networkKey: text === 'own-file' ? 'devnet-sakura' : text, masterWif: null, mnemonic: null }),
 }))
 
 vi.mock('@/contexts/auth-context', () => ({
@@ -129,6 +130,9 @@ vi.mock('@/contexts/auth-context', () => ({
     platformPasskeyProblem: auth.passkeyProblem,
     signInWithPasskey: auth.signInWithPasskey,
     identity: auth.identity,
+    keyLimits: null,
+    balance: '1000000000',
+    unlimitedKey: true,
     keyId: auth.keyId,
     unlockScope: auth.unlockScope,
     storage: auth.storage,
@@ -600,6 +604,31 @@ describe('QA wave 3 (bonsia): the import form', () => {
     expect(q<HTMLInputElement>('#import-id')!.value).toBe(ID)
     expect(q<HTMLInputElement>('#import-id')!.readOnly).toBe(true)
     expect(byText("Renew this browser's key")).not.toBeNull()
+  })
+
+  it('refuses a same-network file for another identity during renewal', async () => {
+    auth.identity = OTHER
+    auth.storage = 'vault'
+    act(() => root.render(<><TopUpSheet /><LoginModal /></>))
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry' }))
+    await click(byText('Renew key'))
+    const fileInput = q<HTMLInputElement>('input[aria-label="Identity file"]')!
+    const pick = async (text: string): Promise<void> => {
+      Object.defineProperty(fileInput, 'files', { value: [{ name: 'demo.identity.json', text: async () => text }], configurable: true })
+      await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })) })
+    }
+    await pick('own-file')
+    act(() => type(q<HTMLInputElement>('#vault-passphrase')!, 'a new passphrase'))
+    act(() => type(q<HTMLInputElement>('#vault-passphrase-2')!, 'a new passphrase'))
+    await flush()
+    expect(byText("Renew this browser's key")!.hasAttribute('disabled')).toBe(false)
+    await pick('devnet-sakura')
+    expect(q('[data-testid="import-other-file"]')?.getAttribute('role')).toBe('alert')
+    expect(byText("Renew this browser's key")!.hasAttribute('disabled')).toBe(true)
+    await act(async () => {
+      q<HTMLInputElement>('#vault-passphrase-2')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(auth.importIdentity).not.toHaveBeenCalled()
   })
 
   it('can replace a locked renewal with dg, keeping the target identity and locking only on submit', async () => {

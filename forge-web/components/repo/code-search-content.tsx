@@ -45,6 +45,7 @@ import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { BrowseBoundary } from '@/components/repo/browse-boundary'
 import { ResolvedTip } from '@/components/repo/resolved-tip'
 import { RefDeletedState, RefSwitcher, unknownRefState } from '@/components/repo/ref-switcher'
+import { useUiStore } from '@/hooks/use-ui-store'
 // `/` focuses this page's box through the repo header's handler (`code-search-box.tsx`).
 import { CODE_SEARCH_FIELD, CODE_SEARCH_ROUTE } from '@/components/repo/code-search-box'
 import { Button, buttonClass } from '@/components/ui/button'
@@ -68,6 +69,10 @@ type IndexState =
   /** A large repo, off its default branch: searched there only. */
   | { readonly phase: 'default-only'; readonly files: number }
   | { readonly phase: 'error'; readonly message: string }
+
+function registerPageField(field: HTMLInputElement | null): void {
+  useUiStore.setState({ codeSearch: field ? 'page' : null })
+}
 
 export function CodeSearchContent({ home, addr, refParam, initialQuery }: { home: RepoHome; addr: RepoAddress; refParam: string; initialQuery: string }): JSX.Element {
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, refParam)
@@ -120,7 +125,6 @@ function SearchView({
   const defaultBranch = home.defaultBranch
   /** The viewer asked to build (or update) the index. */
   const [building, setBuilding] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
 
   // The kept index of this tip, else the ref's newest at an older tip (searched meanwhile).
   useEffect(() => {
@@ -188,7 +192,7 @@ function SearchView({
             Search code
           </label>
           <Input
-            ref={input}
+            ref={registerPageField}
             id="code-search-query"
             type="search"
             value={text}
@@ -200,6 +204,7 @@ function SearchView({
             autoFocus={initialQuery === ''}
             className="pl-9 font-mono"
             aria-describedby="code-search-help"
+            aria-keyshortcuts="/"
             {...{ [CODE_SEARCH_FIELD]: '' }}
             data-testid="code-search-input"
           />

@@ -77,7 +77,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
   const { sdk, ready, network } = useSdk()
   const openTopUp = useUiStore((s) => s.openTopUp)
   const paused = writesPausedReason()
-  const registerDisabledReason = paused ?? (funds?.level === 'empty' && (funds.reason ?? 'balance') === 'balance' ? 'Balance is 0 — reading still works.' : null)
+  const registerDisabledReason = paused ?? (funds?.level === 'empty' && (funds.reason ?? 'balance') === 'balance' ? 'Top up your balance before registering a key.' : null)
   const core = NETWORKS[network].v2?.core ?? null
   const user = NETWORKS[network].v2?.user
   /** The key ids this browser holds for the identity (null: none; undefined: not read yet). */

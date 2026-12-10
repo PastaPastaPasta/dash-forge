@@ -47,6 +47,7 @@ describe('KeyboardShortcuts', () => {
     act(() => root.render(<KeyboardShortcuts />))
     expect(document.querySelector('[data-testid=keyboard-shortcuts]')).toBeNull()
     press('?')
+    expect(document.querySelector('[data-testid=keyboard-shortcuts]')?.textContent).toContain('when its search field is visible')
     expect(document.querySelector('[data-testid=keyboard-shortcuts]')?.textContent).toContain('Switch between Write and Preview')
   })
 

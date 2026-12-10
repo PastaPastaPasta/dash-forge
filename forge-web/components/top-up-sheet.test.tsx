@@ -20,23 +20,27 @@ const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
 const EXPIRES = Date.UTC(2026, 11, 29)
 
 /** Where the signed-in key came from: `app-connect` for a wallet's grant. */
-const session = vi.hoisted(() => ({ origin: null as 'app-connect' | 'passkey' | null }))
+const session = vi.hoisted(() => ({ balance: '19312430240', identity: null as string | null | undefined, refresh: null as null | (() => Promise<void>), storage: 'vault' as 'vault' | 'session', remaining: 4_000_000_000n, origin: null as 'app-connect' | 'passkey' | null }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
-    identity: ID,
-    storage: 'vault',
+    identity: session.identity === undefined ? ID : session.identity,
+    storage: session.storage,
     origin: session.origin,
-    balance: String(19_312_430_240),
-    keyLimits: { remaining: 4_000_000_000n, total: 5_000_000_000n, expiresAt: EXPIRES },
+    balance: session.balance,
+    keyLimits: { remaining: session.remaining, total: 5_000_000_000n, expiresAt: EXPIRES },
     // fundsState's: the balance (0.19 DASH) is above the key's 0.04 left, so the key caps it.
-    funds: { level: 'comfortable', reason: null, spendable: 4_000_000_000n },
-    refreshBalance: async () => undefined,
+    funds: { level: session.remaining === 0n ? 'empty' : 'comfortable', reason: session.remaining === 0n ? 'key-budget' : null, spendable: session.remaining },
+    refreshBalance: async () => session.refresh?.(),
   }),
 }))
 // The flow itself is covered in lib/auth/identity-top-up.test.ts.
 vi.mock('@/components/identity-top-up-flow', () => ({
-  IdentityTopUpFlow: ({ faucets }: { faucets: readonly string[] }) => <div data-testid="identity-top-up" data-faucet={faucets.join(' ')} />,
+  IdentityTopUpFlow: ({ faucets, onToppedUp }: { faucets: readonly string[]; onToppedUp?: (b: bigint | null) => void }) => (
+    <div data-testid="identity-top-up" data-faucet={faucets.join(' ')}>
+      <button data-testid="mock-landed" onClick={() => onToppedUp?.(500_000_000n)} />
+    </div>
+  ),
 }))
 
 const { TopUpSheet, faucetUrl } = await import('./top-up-sheet')
@@ -49,8 +53,15 @@ let host: HTMLDivElement
 let root: Root
 const q = (sel: string): HTMLElement | null => document.querySelector<HTMLElement>(sel)
 
+const button = (label: string): HTMLButtonElement | undefined => [...document.querySelectorAll('button')].find((b) => b.textContent === label)
+
 beforeEach(() => {
+  session.balance = '19312430240'
+  session.remaining = 4_000_000_000n
   session.origin = null
+  session.storage = 'vault'
+  session.identity = undefined
+  session.refresh = null
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -95,7 +106,77 @@ describe('the top-up sheet', () => {
     expect(q('[data-testid="top-up-coverage"]')!.textContent).toMatch(/covers about \d+\.$/)
   })
 
-  it('puts fiat beside the issue price before describing how many issues the funds cover', () => {
+  it('opens the balance from the pill even for a spent key, with a route to renew', () => {
+    session.remaining = 0n
+    act(() => root.render(<><FundsPill /><TopUpSheet /></>))
+    act(() => q('[data-testid="funds-pill"]')!.click())
+    expect(q('[data-testid="identity-top-up"]')).not.toBeNull()
+    act(() => button('Review key renewal')!.click())
+    expect(q('[data-testid="top-up-sheet"]')?.dataset.blocker).toBe('key-budget')
+  })
+
+  it('offers import for a pasted key without promising to renew it', () => {
+    session.storage = 'session'
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry' }))
+    expect(q('[role="dialog"] h2')?.textContent).toBe('Create a new limited key')
+    expect(document.body.textContent).not.toContain('Renewal replaces')
+    act(() => button('Create a new limited key')!.click())
+    expect(useUiStore.getState().loginView).toBe('import')
+  })
+
+  it('closes when another identity signs in, so its figures never show for the wrong one', () => {
+    act(() => root.render(<TopUpSheet />))
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry', confirmedBalance: 200_000_000n }))
+    expect(q('[data-testid="top-up-sheet"]')).not.toBeNull()
+    session.identity = null
+    act(() => root.render(<TopUpSheet />))
+    session.identity = 'Bdx8pb9VYHqoeWDoY96HNNrjoQyZvaoBjSqZJ5fajRDB'
+    act(() => root.render(<TopUpSheet />))
+    expect(q('[data-testid="top-up-sheet"]')).toBeNull()
+    expect(useUiStore.getState().topUp).toBeNull()
+  })
+
+  it('does not go on to the key sheet for an identity that signed in while the balance was read', async () => {
+    session.balance = '0'
+    act(() => root.render(<TopUpSheet />))
+    act(() => useUiStore.getState().openTopUp({ blocker: 'balance', keyBlocker: 'key-expiry', need: 100n, shortfall: 100n }))
+    act(() => q('[data-testid="mock-landed"]')!.click())
+    let done: () => void = () => undefined
+    session.refresh = () => new Promise<void>((resolve) => { done = resolve })
+    act(() => q('[data-testid="top-up-next"]')!.click())
+    session.identity = 'Bdx8pb9VYHqoeWDoY96HNNrjoQyZvaoBjSqZJ5fajRDB'
+    act(() => root.render(<TopUpSheet />))
+    expect(useUiStore.getState().topUp).toBeNull()
+    await act(async () => { done() })
+    expect(useUiStore.getState().topUp).toBeNull()
+  })
+
+  it('trusts the balance a top-up just confirmed while the session read lags', () => {
+    session.balance = '0'
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry' }))
+    expect(document.body.textContent).toContain('Top up first.')
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry', confirmedBalance: 200_000_000n }))
+    expect(document.body.textContent).not.toContain('Top up first.')
+  })
+
+  it.each(['key-missing', 'key-level'] as const)('budgets for first registration for %s', (blocker) => {
+    session.balance = '30000000'
+    act(() => useUiStore.getState().openTopUp({ blocker }))
+    expect(document.body.textContent).toContain('Registering a key costs up to 0.00048 DASH')
+    expect(q('[data-testid="top-up-sheet"] button')?.textContent).toBe('Top up your balance')
+  })
+
+  it('offers the balance first when renewal is short and remembers a disabled key', () => {
+    session.balance = '1'
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-disabled' }))
+    expect(q('[data-testid="top-up-sheet"] button')?.textContent).toBe('Top up your balance')
+    act(() => button('Top up your balance')!.click())
+    expect(q('[data-testid="identity-top-up"]')).not.toBeNull()
+    act(() => button('Review key renewal')!.click())
+    expect(q('[data-testid="top-up-sheet"]')?.dataset.blocker).toBe('key-disabled')
+  })
+
+  it('puts fiat beside the issue price, measured admission and renewal fee', () => {
     localStorage.setItem(FIAT_RATES_KEY, JSON.stringify({ v: 1, source: 'ctx', fetchedAt: Date.now(), rates: { USD: 40 } }))
     localStorage.setItem(FIAT_SETTINGS_KEY, JSON.stringify({ v: 1, enabled: true, currency: 'USD' }))
     act(() => {
@@ -108,6 +189,11 @@ describe('the top-up sheet', () => {
     const budget = q('[data-testid="key-funds-line"]')!
     expect(budget.querySelectorAll('[data-testid="fiat-note"]')).toHaveLength(1)
     expect(budget.textContent).toContain('0.04 DASH (≈ $1.60')
+    act(() => useUiStore.getState().openTopUp({ blocker: 'balance', need: 144_000_000n, measuredAdmission: true }))
+    expect(document.body.textContent).toMatch(/needs about 0\.00144 DASH \(≈ \$0\.06/)
+    session.balance = '0'
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry' }))
+    expect(document.body.textContent).toMatch(/Renewal costs about 0\.00028 DASH \(≈ \$0\.01/)
   })
 
   // The test build reads the default network, testnet: its faucets show without NEXT_PUBLIC_FORGE_DEV (WEB-05).
@@ -164,16 +250,16 @@ describe('the top-up sheet for a key a wallet granted (App Connect)', () => {
     expect(useUiStore.getState().topUp).toBeNull()
   })
 
-  it('the identity file still opens the import renewal', () => {
+  it('the identity file opens renewal for the signed-in identity', () => {
     open('key-expiry')
     act(() => byText('Renew with identity file')!.click())
-    expect(useUiStore.getState().loginView).toBe('import')
+    expect(useUiStore.getState().loginView).toBe('renew')
   })
 
   it('a spent budget offers the wallet, the master-key top-up and the identity file', () => {
     open('key-budget')
     expect(byText('Renew in your wallet')).not.toBeNull()
-    expect(byText('Top up key')).not.toBeNull()
+    expect(byText('Top up key budget')).not.toBeNull()
     expect(byText('Renew with identity file')).not.toBeNull()
   })
 

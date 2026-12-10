@@ -6,6 +6,7 @@ import { balanceSettled, estimateMissed, reconcile, summarize, type SpendRow } f
 
 const NOW = 1_800_000_000_000
 const DAY = 86_400_000
+const key = (remaining: bigint, expiresIn: number) => ({ remaining, total: 5_000_000_000n, expiresAt: NOW + expiresIn })
 
 describe('fundsState (ux-dx-spec §4)', () => {
   it('is comfortable with a healthy balance and no key limits', () => {
@@ -18,12 +19,25 @@ describe('fundsState (ux-dx-spec §4)', () => {
     expect(fundsState(0n, null, NOW)).toMatchObject({ level: 'empty', reason: 'balance' })
   })
   it('judges a limited key: < 20 % budget or < 7 days is low; spent or expired is empty', () => {
-    const key = (remaining: bigint, expiresIn: number) => ({ remaining, total: 5_000_000_000n, expiresAt: NOW + expiresIn })
     expect(fundsState(10n ** 11n, key(4_000_000_000n, 90 * DAY), NOW).level).toBe('comfortable')
     expect(fundsState(10n ** 11n, key(900_000_000n, 90 * DAY), NOW)).toMatchObject({ level: 'low', reason: 'key-budget' })
     expect(fundsState(10n ** 11n, key(4_000_000_000n, 3 * DAY), NOW)).toMatchObject({ level: 'low', reason: 'key-expiry' })
     expect(fundsState(10n ** 11n, key(0n, 90 * DAY), NOW)).toMatchObject({ level: 'empty', reason: 'key-budget' })
     expect(fundsState(10n ** 11n, key(4_000_000_000n, -1), NOW)).toMatchObject({ level: 'empty', reason: 'key-expiry' })
+  })
+  it('budgets for registration when an unusable key was pasted', () => {
+    const expired = key(100_000_000n, -1)
+    expect(fundsState(30_000_000n, expired, NOW, 'session').reason).toBe('balance')
+    expect(fundsState(48_000_000n, expired, NOW, 'session').reason).toBe('key-expiry')
+  })
+
+  it('prioritizes funding renewal when the key is unusable and the balance is short', () => {
+    for (const limits of [key(100n, -1), key(0n, 90 * DAY)]) {
+      for (const balance of [0n, 1n, 27_999_999n]) {
+        expect(fundsState(balance, limits, NOW)).toEqual({ level: 'empty', reason: 'balance', spendable: 0n })
+      }
+      expect(fundsState(28_000_000n, limits, NOW).reason).not.toBe('balance')
+    }
   })
   it('spendable is the smaller of balance and key budget', () => {
     expect(fundsState(10n ** 11n, { remaining: 5n, total: 10n, expiresAt: null }, NOW).spendable).toBe(5n)
@@ -31,6 +45,9 @@ describe('fundsState (ux-dx-spec §4)', () => {
 })
 
 describe('affordability names the blocking budget', () => {
+  it('prioritizes the balance when neither the balance nor the budget covers admission', () => {
+    expect(affordability(1000, 100n, key(1n, 90 * DAY))).toMatchObject({ blocker: 'balance', shortfall: 900n })
+  })
   it('passes a write that fits both', () => {
     expect(affordability(1000, 10_000n, { remaining: 5000n, total: 10_000n, expiresAt: null })).toEqual({ ok: true })
   })
@@ -51,7 +68,6 @@ describe('affordability names the blocking budget', () => {
 })
 
 describe('fundsNotice (the low-balance banner, ux-dx-spec §4)', () => {
-  const key = (remaining: bigint, expiresIn: number) => ({ remaining, total: 5_000_000_000n, expiresAt: NOW + expiresIn })
   it('says nothing when comfortable', () => {
     expect(fundsNotice(fundsState(10n ** 11n, key(4_000_000_000n, 90 * DAY), NOW))).toBeNull()
   })

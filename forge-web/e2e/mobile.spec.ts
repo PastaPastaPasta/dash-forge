@@ -275,9 +275,19 @@ test.describe('signed in with a low balance', () => {
       await expect(banner.getByRole('button', { name: 'Top up' })).toBeVisible()
       expect(await overflowX(page)).toBeLessThanOrEqual(1)
 
+      for (const width of [360, 390]) {
+        await page.setViewportSize({ width, height: 844 })
+        expect(await overflowX(page)).toBeLessThanOrEqual(1)
+        const nav = await page.getByTestId('nav-drawer-toggle').boundingBox()
+        const jump = await page.locator('#jump-compact').boundingBox()
+        const account = await page.getByRole('button', { name: 'Account menu' }).boundingBox()
+        expect(nav!.x).toBe(jump!.x)
+        expect(account!.x + account!.width).toBeLessThanOrEqual(width - jump!.x)
+      }
+
       // The cue opens the top-up sheet; the banner, dismissed, stays gone for the session.
       await pill.click()
-      await expect(page.getByRole('dialog', { name: 'Top up credits' })).toBeVisible()
+      await expect(page.getByRole('dialog', { name: 'Top up your balance' })).toBeVisible()
       await page.keyboard.press('Escape')
       await banner.getByRole('button', { name: 'Dismiss for this session' }).click()
       await expect(banner).toHaveCount(0)

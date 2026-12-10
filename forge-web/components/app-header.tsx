@@ -19,6 +19,7 @@ import { Bell, BookOpen, ChevronDown, Compass, GitFork, GraduationCap, Hammer, L
 import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { useAuth } from '@/contexts/auth-context'
 import { signInRequestOutcome, useUiStore } from '@/hooks/use-ui-store'
+import { useMinWidth } from '@/hooks/use-prefs'
 import { useUnreadCount } from '@/hooks/use-inbox'
 import { ORGS_ON, needsViewer, useOrgRecords, useOrgsStore, useWaitingCount } from '@/hooks/use-orgs'
 import { NEW_ORG_HREF } from '@/lib/org/gate'
@@ -74,6 +75,11 @@ export function AppHeader(): JSX.Element {
   const { identity, balance, logout, resuming, vaultsLoaded, vaultsError, storage } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
   const signedIn = identity !== null
+  const tablet = useMinWidth(640)
+  const wide = useMinWidth(768)
+  const codeSearch = useUiStore((s) => s.codeSearch)
+  const jumpShortcut = codeSearch !== 'page' && !(wide && codeSearch === 'header')
+  const phoneActions = signedIn && !tablet
   // Signed in, the bar also holds the bell, the funds pill and the account, and below `xl` the
   // jump box was squeezed to ~220 px with its placeholder cut (QW2-073). There it folds to a
   // search button that opens the jump row under the bar, as the phone layout has it.
@@ -115,7 +121,7 @@ export function AppHeader(): JSX.Element {
 
   return (
     <header className="relative z-40 border-b border-anvil-200 bg-anvil-50 dark:border-anvil-800 dark:bg-anvil-950 sm:sticky sm:top-0 sm:bg-anvil-50/85 sm:backdrop-blur sm:dark:bg-anvil-950/85">
-      <div className="mx-auto flex h-14 max-w-[1280px] items-center gap-2 px-3 sm:gap-3 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-[1280px] items-center px-4 sm:gap-3 sm:px-6">
         <NavDrawer signedIn={identity !== null} />
         <Link href="/" className="flex shrink-0 items-center gap-2 coarse:min-h-11 coarse:min-w-11" aria-label="Dash Forge home">
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-forge-500/15">
@@ -137,7 +143,7 @@ export function AppHeader(): JSX.Element {
 
         <div className={cn('ml-1 hidden min-w-0 max-w-xs flex-1', signedIn ? 'xl:block' : 'sm:block')}>
           <Suspense fallback={null}>
-            <JumpBox />
+            <JumpBox jumpShortcut={jumpShortcut} />
           </Suspense>
         </div>
 
@@ -150,7 +156,7 @@ export function AppHeader(): JSX.Element {
               aria-expanded={searchOpen}
               aria-controls="jump-row"
               aria-label="Jump to a repo, a profile, or an issue or PR number"
-              title="Jump to… (/)"
+              title={jumpShortcut ? 'Jump to… (/)' : 'Jump to…'}
               data-testid="jump-toggle"
               className="hidden h-8 w-8 items-center justify-center rounded-md text-anvil-700 hover:bg-anvil-100 dark:text-anvil-200 dark:hover:bg-anvil-800 coarse:h-11 coarse:w-11 sm:inline-flex xl:hidden"
             >
@@ -171,9 +177,9 @@ export function AppHeader(): JSX.Element {
             <BookOpen className="h-4 w-4" aria-hidden /> Docs
           </Link>
           <NewMenu />
-          {ORGS_ON ? <OrgSignBadge signedIn={identity !== null} /> : null}
+          {ORGS_ON && !phoneActions ? <OrgSignBadge signedIn={signedIn} /> : null}
           {identity ? <NotificationsBell /> : null}
-          <ThemeToggle />
+          {phoneActions ? null : <ThemeToggle />}
           {identity ? (
             <>
               <FundsPill />
@@ -186,13 +192,17 @@ export function AppHeader(): JSX.Element {
       </div>
       <div
         id="jump-row"
-        className={cn('border-t border-anvil-200 px-3 py-1.5 dark:border-anvil-800 sm:px-6', signedIn && searchOpen ? 'xl:hidden' : 'sm:hidden')}
+        className={cn('border-t border-anvil-200 px-4 py-1.5 dark:border-anvil-800 sm:px-6', signedIn && searchOpen ? 'xl:hidden' : 'sm:hidden')}
       >
         {/* A link picked in the box's note or choices is a jump too. */}
-        <div className="mx-auto max-w-[1280px]" onClickCapture={(e) => (e.target as Element).closest('a[href]') && closeSearch()}>
-          <Suspense fallback={null}>
-            <JumpBox compact onDismiss={dismissSearch} onJump={closeSearch} />
-          </Suspense>
+        <div className="mx-auto flex max-w-[1280px] items-center gap-1" onClickCapture={(e) => (e.target as Element).closest('a[href]') && closeSearch()}>
+          <div className="min-w-0 flex-1">
+            <Suspense fallback={null}>
+              <JumpBox compact jumpShortcut={jumpShortcut} onDismiss={dismissSearch} onJump={closeSearch} />
+            </Suspense>
+          </div>
+          {phoneActions && ORGS_ON ? <OrgSignBadge signedIn /> : null}
+          {phoneActions ? <ThemeToggle /> : null}
         </div>
       </div>
       <Suspense fallback={null}>
@@ -225,7 +235,7 @@ function DocumentTitle(): null {
  * `owner/name`, `@name` and an identity id go straight there; any other text opens the search
  * results, which list the repos, profile and organizations it matches (never a guess).
  */
-function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; onDismiss?: () => void; onJump?: () => void }): JSX.Element {
+function JumpBox({ compact = false, jumpShortcut, onDismiss, onJump }: { compact?: boolean; jumpShortcut: boolean; onDismiss?: () => void; onJump?: () => void }): JSX.Element {
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -324,7 +334,7 @@ function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; on
       <input
         id={id}
         data-jump-box
-        aria-keyshortcuts="/"
+        aria-keyshortcuts={jumpShortcut ? '/' : undefined}
         value={query}
         onChange={(e) => {
           setQuery(e.target.value)
@@ -346,7 +356,7 @@ function JumpBox({ compact = false, onDismiss, onJump }: { compact?: boolean; on
         }}
         className="peer h-8 w-full rounded-md border border-anvil-300 bg-white pl-8 pr-7 text-dense placeholder:text-anvil-500 focus-visible:border-forge-400 coarse:h-11 coarse:text-base dark:border-anvil-700 dark:bg-anvil-900 dark:placeholder:text-anvil-400"
       />
-      {compact ? null : (
+      {compact || !jumpShortcut ? null : (
         <kbd
           aria-hidden
           className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-anvil-300 px-1 font-mono text-[11px] leading-4 text-anvil-500 peer-focus:hidden dark:border-anvil-700 dark:text-anvil-400"
@@ -399,7 +409,7 @@ function NavDrawer({ signedIn }: { signedIn: boolean }): JSX.Element {
         aria-controls="nav-drawer"
         aria-label={open ? 'Close menu' : 'Open menu'}
         data-testid="nav-drawer-toggle"
-        className="-ml-1 inline-flex h-8 w-8 items-center justify-center rounded-md text-anvil-700 hover:bg-anvil-100 coarse:h-11 coarse:w-11 dark:text-anvil-200 dark:hover:bg-anvil-800"
+        className="sm:-ml-1 inline-flex h-8 w-8 items-center justify-center rounded-md text-anvil-700 hover:bg-anvil-100 coarse:h-11 coarse:w-11 dark:text-anvil-200 dark:hover:bg-anvil-800"
       >
         {open ? <X className="h-5 w-5" aria-hidden /> : <Menu className="h-5 w-5" aria-hidden />}
       </button>
@@ -415,7 +425,7 @@ function NavDrawer({ signedIn }: { signedIn: boolean }): JSX.Element {
           {ACTIVE_NETWORK.v2 !== null ? item('/mirror/', 'Mirror a GitHub repo', GitFork) : null}
           {signedIn ? item('/notifications/', 'Notifications', Bell) : null}
           {ORGS_ON ? item('/org/', 'Organizations', Users) : null}
-          {signedIn ? item('/settings/', 'Settings & spend', Settings) : null}
+          {signedIn ? item('/settings/', 'Settings', Settings) : null}
           {/* What Forge is (QW-013), and the guides. */}
           {item('/start/', 'Getting started', GraduationCap)}
           {item('/docs/', 'Docs', BookOpen)}
@@ -580,7 +590,6 @@ export function AccountMenu({
   onLogout: (forget?: boolean) => void
 }): JSX.Element {
   const { open, setOpen, ref, trigger } = usePopover()
-  const { funds } = useAuth()
   const openTopUp = useUiStore((s) => s.openTopUp)
   // The account's DPNS name beside its id, once read (one cached lookup); a name registered in
   // this tab shows at once (#452).
@@ -619,15 +628,18 @@ export function AccountMenu({
               type="button"
               onClick={() => {
                 setOpen(false)
-                openTopUp({ blocker: funds?.reason ?? 'balance', proactive: true })
+                openTopUp()
               }}
               className="hit-area text-[12px] text-forge-700 underline dark:text-forge-400"
             >
-              Add credits
+              Top up
             </button>
           </div>
           <Link href="/notifications/" className={ITEM} onClick={() => setOpen(false)}>
             Notifications
+          </Link>
+          <Link href="/explore/#mine" className={ITEM} onClick={() => setOpen(false)}>
+            Your repos, issues and PRs
           </Link>
           <Link href="/explore/" className={ITEM} onClick={() => setOpen(false)}>
             Explore
@@ -638,7 +650,7 @@ export function AccountMenu({
             </Link>
           ) : null}
           <Link href="/settings/" className={ITEM} onClick={() => setOpen(false)}>
-            Settings &amp; spend
+            Settings
           </Link>
           <Link href={identityHref(identity)} className={ITEM} onClick={() => setOpen(false)}>
             Your profile

@@ -128,6 +128,7 @@ test('ra-2. the owner creates, deletes and restores a branch', async ({ browser 
   await page.getByRole('button', { name: 'Delete branch feature/e2e' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete branch', exact: true }).click()
   await expect(page.getByTestId('restore-branch')).toBeVisible({ timeout: 180_000 })
+  await expect(page.getByTestId('restore-branch')).toHaveText(/Restore · ~[\d.]+ DASH/)
   await shot(page, 'ra-02-branch-deleted')
   await page.getByTestId('restore-branch').click()
   await expect(page.locator('a', { hasText: 'feature/e2e' })).toBeVisible({ timeout: 180_000 })
