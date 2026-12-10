@@ -548,7 +548,7 @@ describe('QA wave 2 (bonsia): sign-in intent and polish', () => {
     auth.vaults = []
     act(() => useUiStore.getState().openLogin(undefined, { privateRepo: true, action: 'read this private repo' }))
     await flush()
-    expect(q('[data-testid="signin-intent"]')!.textContent).toContain('Sign in with your wallet and protect this browser.')
+    expect(q('[data-testid="signin-intent"]')!.textContent).toContain('Sign in with your wallet and protect this browser. If your identity has its own Forge encryption key, import it in Settings.')
   })
 
   it('QW2-031: an identity file for another network is refused when it is picked', async () => {
@@ -605,7 +605,13 @@ describe('QA wave 3 (bonsia): the import form', () => {
     auth.identity = ID
     auth.keyId = 6
     auth.unlockScope = 'signing'
-    auth.adoptHandoffKey.mockRejectedValueOnce(new UnlockNeededError()).mockResolvedValueOnce({})
+    auth.vaults.unshift({ identityId: OTHER, keyId: 3, createdAt: 2, methods: ['device'] })
+    auth.logout.mockImplementationOnce(() => {
+      auth.identity = null
+      auth.keyId = null
+      auth.unlockScope = null
+    })
+    auth.adoptHandoffKey.mockRejectedValueOnce(new UnlockNeededError()).mockRejectedValueOnce(new Error('Reply expired')).mockResolvedValueOnce({})
     act(() => useUiStore.getState().openLogin('renew'))
     await flush()
     await click(byText('With dg'))
@@ -619,6 +625,14 @@ describe('QA wave 3 (bonsia): the import form', () => {
     await click(byText("Renew this browser's key"))
     expect(auth.logout).toHaveBeenCalledTimes(1)
     expect(auth.adoptHandoffKey).toHaveBeenCalledTimes(2)
+    expect(q('[role="alert"]')?.textContent).toContain('Reply expired')
+    const command = q('[data-testid="dg-handoff"] pre')?.textContent
+    expect(command).toContain(`--for-identity ${ID}`)
+    expect(command).toContain('--replace 6')
+    expect(q('[data-testid="protect-why"]')).toBeNull()
+    act(() => type(q<HTMLTextAreaElement>('#dg-reply')!, 'another test reply'))
+    await click(byText("Renew this browser's key"))
+    expect(auth.adoptHandoffKey).toHaveBeenCalledTimes(3)
     expect(auth.adoptHandoffKey.mock.lastCall?.[3]).toEqual({ renew: true, identityId: ID })
   })
 

@@ -141,7 +141,7 @@ export function LoginModal(): JSX.Element {
           {intent.about ? <span className="mb-1 block" data-testid="signin-intent-about">{intent.about}</span> : null}
           {intent.privateRepo
             ? ACTIVE_NETWORK.network === 'mainnet'
-              ? 'Made your identity in DashPay? Sign in with your wallet and protect this browser. If your identity has its own encryption key, import it in Settings. Reading private repos you belong to is free.'
+              ? 'Made your identity in DashPay? Sign in with your wallet and protect this browser. If your identity has its own Forge encryption key, import it in Settings. Reading private repos you belong to is free.'
               : 'Under Other ways to sign in, use your identity file or dg with your encryption key. Reading private repos you belong to is free.'
             : intent.credits !== undefined
               ? <>Once you&apos;re signed in, this costs at most about {creditsAsDash(intent.credits)} DASH<FiatNote dash={creditsToDash(intent.credits)} kind="bound" />, paid from your identity&apos;s balance (often less: the exact price shows before you confirm).{isTestNetwork() ? <> On {networkName()} that is free test DASH.</> : null}</>

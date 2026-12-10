@@ -41,7 +41,7 @@ export interface HandoffTarget {
 export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDone: () => void; readonly renew?: boolean; readonly target?: HandoffTarget }): JSX.Element {
   const { adoptHandoffKey, isLoading, step, keyId, vaults, identity, unlockScope, controller, logout } = useAuth()
   const lockFirst = useUiStore((s) => s.loginLockFirst)
-  const [replaceLocked, setReplaceLocked] = useState(false)
+  const [replaceLocked, setReplaceLocked] = useState<HandoffTarget>()
   const requestRef = useRef<HandoffRequest | null>(null)
   const [requestText, setRequestText] = useState<string | null>(null)
   const fresh = useCallback(() => {
@@ -57,8 +57,9 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
     }
   }, [fresh])
   const [days, setDays] = useState<number>(BROWSER_KEY_DEFAULTS.days)
+  const renewal = renew && identity !== null && keyId !== null ? { identityId: identity, keyId } : undefined
   // A renewal that drops the encryption key this browser holds brings it again by default.
-  const held = vaults.find((v) => v.identityId === identity)
+  const held = vaults.find((v) => v.identityId === (replaceLocked?.identityId ?? identity))
   const [withEncryption, setWithEncryption] = useState(renew && held?.encryptionKey === true)
   const replyRef = useRef<HTMLTextAreaElement>(null)
   const [hasReply, setHasReply] = useState(false)
@@ -70,10 +71,7 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
   const stored = vaults.filter((v) => v.staged !== true)
   const [picked, setPicked] = useState<string>(() => stored[0]?.identityId ?? '')
   const pickedVault = stored.find((v) => v.identityId === picked)
-  const replace: HandoffTarget | undefined =
-    renew && identity !== null && keyId !== null
-      ? { identityId: identity, keyId }
-      : (target ?? (pickedVault ? { identityId: pickedVault.identityId, keyId: pickedVault.keyId } : undefined))
+  const replace = target ?? replaceLocked ?? renewal ?? pickedVault
   // dg makes the key for the identity whose key it replaces; a first sign-in's identity is known only from the reply.
   const passkeyName = usePasskeyName(replace?.identityId)
   const { fields, protection, problem } = useProtection({
@@ -133,13 +131,13 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
 
   // A reloaded tab holds the signing key only, and a renewal must carry over what the vault
   // seals: unlock first, before dg is asked to pay for a key.
-  if (renew && unlockScope === 'signing' && !replaceLocked) {
+  if (renewal && unlockScope === 'signing' && !replaceLocked) {
     return (
       <div className="space-y-2" data-testid="dg-handoff">
         <UnlockMore forgot={false} title="Unlock this tab to renew its key" testId="dg-unlock" />
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
           Can&apos;t unlock?{' '}
-          <button type="button" className="hit-area text-forge-700 underline dark:text-forge-400" onClick={() => setReplaceLocked(true)}>
+          <button type="button" className="hit-area text-forge-700 underline dark:text-forge-400" onClick={() => setReplaceLocked(renewal)}>
             Replace this key with dg
           </button>. The replacement cannot carry over storage settings locked with this key.
         </p>

@@ -64,7 +64,7 @@ export function ScanSafety({ syncs = ACTIVE_NETWORK.v2?.user !== undefined }: { 
       </li>
       {syncs && (
         <li data-testid="scan-warning-sync">
-          Approval can share a key that reads synced settings and storage credentials. For identities without a separate encryption key, that key also reads private repos and members-only content. Disabling keys won’t undo access:{' '}
+          Approval can share a key for synced settings and storage credentials. Without your own Forge encryption key, it also reads private repos and members-only content. Disabling keys won’t undo access. To protect future settings,{' '}
           <Link prefetch={false} href={DOCS.moveSyncKey} target="_blank" rel="noreferrer noopener" className="text-forge-700 underline dark:text-forge-400" data-testid="scan-warning-rotate">
             move sync to a new key
           </Link>
