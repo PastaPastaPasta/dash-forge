@@ -26,10 +26,12 @@ export function useDefaultBranchReader(
   home: RepoHome,
   enabled: boolean,
 ): { readonly tip: string | null; readonly reader: BrowseReader | null; readonly unavailable: boolean } {
-  const tip = tipOidOf(selectRef(home.branches, home.tags, home.defaultBranch, '').ref) || null
+  // A list page's early home has no refs yet: its tip is still being read, not missing.
+  const pending = home.refsPending === true
+  const tip = pending ? null : tipOidOf(selectRef(home.branches, home.tags, home.defaultBranch, '').ref) || null
   const browse = useBrowse(enabled && tip ? home.repo : null)
   const reader = browse.data?.kind === 'ready' ? browse.data.context.reader : null
-  return { tip, reader, unavailable: reader === null && browse.settled && (browse.error !== null || browse.data !== null) }
+  return { tip, reader, unavailable: !pending && reader === null && browse.settled && (browse.error !== null || browse.data !== null) }
 }
 
 /** What "Open an issue" offers (null while it is read, or when nothing could be). */

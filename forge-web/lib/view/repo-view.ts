@@ -95,6 +95,12 @@ export interface RepoHome {
    */
   readonly refsPartial?: true
   /**
+   * The refs are still being read: an issue or PR list's home, shown while its default branch's
+   * history reads (`loadRepoHome`'s `early`). `branches` and `tags` are empty; nothing that needs a
+   * tip reads from it.
+   */
+  readonly refsPending?: true
+  /**
    * A public repo: whether it has members-only ref updates (`members-branches.ts`), which anyone
    * may know, never how many (DESIGN §10). Absent when this read did not see the ref rows.
    */
@@ -219,7 +225,20 @@ export async function loadRepoHome(
   sdk: EvoSDK,
   params: RepoAddressParams & { readonly network: Network },
   found?: (repo: RepoRef) => void,
-  { refs = 'all', onStage }: { readonly refs?: RepoHomeRefs; readonly onStage?: (stage: HomeStage) => void } = {},
+  {
+    refs = 'all',
+    onStage,
+    early,
+  }: {
+    readonly refs?: RepoHomeRefs
+    readonly onStage?: (stage: HomeStage) => void
+    /**
+     * With `refs: 'default'`: told a public repo's home without its refs (`refsPending`) as soon as
+     * its config is in, when the default branch needs a read of its own, so a page that shows no
+     * ref (the issue and PR lists) can start its reads then rather than after that branch's history.
+     */
+    readonly early?: (home: RepoHome) => void
+  } = {},
 ): Promise<RepoHome | null> {
   const onResolved = (repo: RepoRef): void => {
     onStage?.('refs')
@@ -246,7 +265,7 @@ export async function loadRepoHome(
       seedFromDomains(params.network, [ownerId], chrome.ownerDomains)
       if (chrome.read !== null) {
         onResolved(chrome.repo)
-        const listed = refs === 'default' && !chrome.read.whole ? await listHome(chrome, chrome.read) : null
+        const listed = refs === 'default' && !chrome.read.whole ? await listHome(chrome, chrome.read, chrome.repo.visibility === 'public' ? early : undefined) : null
         return listed ?? homeFromTimelines(chrome, await chrome.read.all())
       }
       return composeHome(sdk, chrome.repo, chrome.doc, onResolved, chrome.starCount)
@@ -273,8 +292,9 @@ function homeFromTimelines(chrome: RepoChrome, timelines: RepoTimelines): RepoHo
  * when the default branch does not resolve (an empty repo, a fork whose default was never pushed):
  * the full home decides what to show then.
  */
-async function listHome(chrome: RepoChrome, read: ChromeTimelines): Promise<RepoHome | null> {
+async function listHome(chrome: RepoChrome, read: ChromeTimelines, early?: (home: RepoHome) => void): Promise<RepoHome | null> {
   const { config, history } = configBundleOf(chrome.repo, await read.config())
+  if (!read.refsWhole) early?.({ ...homeOf(chrome, config, []), refsPartial: true, refsPending: true })
   if (read.refsWhole) {
     const rows = await read.refs()
     return { ...homeOf(chrome, config, refsFromRows(chrome.repo, rows.refUpdate, rows.protectedRefUpdate, history)), membersOnlyRefs: membersOnlyRefsExist(rows) }

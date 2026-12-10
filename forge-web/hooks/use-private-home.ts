@@ -139,11 +139,33 @@ export async function readOwnMoves(repo: RepoHome['repo'], load: () => Promise<R
   return home
 }
 
-/** A number that changes whenever `home` is a new object (the plain home was re-read). */
+/**
+ * A number that changes whenever `home` is a new object (the plain home was re-read), except when
+ * it completes the list page's early home it replaces (`refsPending`: the same read's repo and
+ * config, now with its refs): what was resolved from that one stands, under the new home's refs
+ * ({@link withRefsOf}), so the page's reads are not keyed afresh.
+ */
 function useRevision(home: RepoHome | null): number {
   const last = useRef<{ home: RepoHome | null; rev: number }>({ home, rev: 0 })
-  if (last.current.home !== home) last.current = { home, rev: last.current.rev + 1 }
+  const prev = last.current.home
+  if (prev !== home) {
+    const completes = prev?.refsPending === true && home !== null && home.repo === prev.repo && home.config === prev.config
+    last.current = { home, rev: completes ? last.current.rev : last.current.rev + 1 }
+  }
   return last.current.rev
+}
+
+/** `resolved`, read from a list page's early home, with the public refs of `home`, the full one that replaced it. */
+function withRefsOf(resolved: RepoHome, home: RepoHome): RepoHome {
+  const { refsPending: _pending, ...rest } = resolved
+  return {
+    ...rest,
+    defaultBranch: home.defaultBranch,
+    branches: [...home.branches.filter(isPublicRef), ...resolved.branches.filter((r) => !isPublicRef(r))],
+    tags: [...home.tags.filter(isPublicRef), ...resolved.tags.filter((r) => !isPublicRef(r))],
+    refsPartial: home.refsPartial,
+    membersOnlyRefs: resolved.membersOnlyRefs === true ? true : home.membersOnlyRefs,
+  }
 }
 
 function tipOidsOf(
@@ -284,6 +306,8 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     // A lock while `withMembersRefs` ran closed sessions and wiped `private-nav`: reject the stale
     // result before registering secret refs or keeping it warm.
     if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
+    // Read from an early home (no public refs yet): neither registered nor kept, as it is not the repo's whole ref list.
+    if (out.refsPending === true) return out
     if (readOk) registerMembersRefs(addr, out, true)
     keepWarm(key, repoId, written, out)
     return out
@@ -303,7 +327,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
       if (!isPrivate) {
         const out = await withLetters(await membersHome(generation, written), generation)
         if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
-        if (out.lane?.access === 'member' || out.lane?.access === 'former') keepWarm(key, repoId, written, out)
+        if ((out.lane?.access === 'member' || out.lane?.access === 'former') && out.refsPending !== true) keepWarm(key, repoId, written, out)
         return out
       }
       if (identity === null) return { ...base, private: { access: 'signed-out' } }
@@ -347,6 +371,15 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
   // A public repo read for a signed-in viewer before their members access is known: marked, so
   // members-only placeholders wait rather than speak to an outsider (one object per home).
   const laneUnknown = !isPrivate && home !== null && viewer !== null && state.error === null && (state.data === null || state.data.repo.repoId !== home.repo.repoId)
+  // Resolved from the early home the current one completed: the current home's refs laid over it.
+  const resolved = state.data
+  const current = useMemo<RepoHome | null>(
+    () =>
+      resolved !== null && resolved.refsPending === true && home !== null && home.refsPending !== true && resolved.repo.repoId === home.repo.repoId
+        ? withRefsOf(resolved, home)
+        : resolved,
+    [resolved, home],
+  )
   const loadingHome = useMemo<RepoHome | null>(
     () => (laneUnknown && publishedHome !== null ? { ...publishedHome.base, laneLoading: true } : null),
     [laneUnknown, publishedHome],
@@ -358,7 +391,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     // A repository made public waits for the keys its owner published (R9: its packs are skipped
     // or opened by them).
     if (!publishedKnown) return { home, pending: true, error: null, retry: reload }
-    const data = state.data
+    const data = current
     const fresh = data !== null && state.error === null && data.repo.repoId === home.repo.repoId ? data : loadingHome ?? publishedHome.outsider
     // Before anything renders a link: warm seeds are keyed by repoId, so an address form that
     // differs from the first tab visit (e.g. with/without `?repo=`) must register its members-only

@@ -129,7 +129,8 @@ function ScaffoldBody({
   onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
   const { data, loading, error, cause, settled, ready, reload } = repoHome
-  const resolved = settled && error === null ? data : undefined
+  // Not a list page's early home (`refsPending`): its own read is still going.
+  const resolved = settled && error === null && data?.refsPending !== true ? data : undefined
   useEffect(() => {
     if (resolved !== undefined) onResolved?.(resolved)
   }, [resolved, onResolved])
