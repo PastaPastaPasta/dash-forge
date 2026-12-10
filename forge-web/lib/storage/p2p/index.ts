@@ -1,7 +1,8 @@
 /**
  * Peer-to-peer reads of `ipfs://` packs: the browser joins IPFS as a libp2p peer and fetches
- * the pack's blocks over bitswap, from the peers in `storage-defaults.json` (`ipfsPeers`) and
- * then from providers found through delegated routing. HTTP gateways stay the fallback
+ * the pack's blocks over bitswap, from the peers in `storage-defaults.json` (`ipfsPeers`), then
+ * from the pinning services' own nodes (`ipfsProviders`) and providers found through delegated
+ * routing. HTTP gateways stay the fallback
  * ({@link peerFirst}): a peer read that stalls hands over to them quickly, and one that keeps
  * failing is switched off for the session.
  *
@@ -14,6 +15,7 @@ import type { IpfsPeer, PeerStats } from './peer'
 
 export const IPFS_PEERS: readonly string[] = storageDefaults.ipfsPeers
 export const IPFS_ROUTERS: readonly string[] = storageDefaults.ipfsRouters
+export const IPFS_PROVIDERS: readonly string[] = storageDefaults.ipfsProviders
 
 /** The `onServed` URL a peer read reports, so the trust panel names the source `ipfs peer`. */
 export const PEER_SOURCE = 'ipfs-peer://bitswap'
@@ -123,7 +125,7 @@ export function prefetchPackRoots(cids: readonly string[]): void {
 function startedPeer(): Promise<IpfsPeer | null> {
   peer ??= import('./peer')
     .then(async ({ IpfsPeer }) => {
-      const p = await IpfsPeer.start({ bootstrap: IPFS_PEERS, routers: IPFS_ROUTERS })
+      const p = await IpfsPeer.start({ bootstrap: IPFS_PEERS, routers: IPFS_ROUTERS, providers: IPFS_PROVIDERS })
       void p.connect()
       resolvedPeer = p
       return p
