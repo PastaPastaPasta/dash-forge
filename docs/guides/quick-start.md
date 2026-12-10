@@ -100,7 +100,7 @@ To sign the *browser* in with an identity you already have, choose **Sign in →
 
 ## 3. Sign in
 
-`dg auth new` signs you in. If you already have a testnet identity, sign in with its recovery phrase. For a bridge backup, give `dg` the path to the downloaded identity file instead.
+`dg auth new` signs you in. If you already have a testnet identity, you can sign in with its recovery phrase without an Android phone. For a bridge backup, give `dg` the path to the downloaded identity file instead.
 
 ```sh
 dg auth login --mnemonic --network testnet

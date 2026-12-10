@@ -260,12 +260,16 @@ export async function appConnectV2Available(sdk: EvoSDK, network: Network): Prom
   return (await appConnectSupport(sdk, network))?.v2 ?? null
 }
 
-/** DashPay for Android 12.1.0 (testnet APK) completed a Forge sign-in at protocol 15 on 2026-12-10. */
-export const RELEASED_WALLET_MAX_PROTOCOL = 15
+/**
+ * At protocol 15, Android 11.9.2 and the 12.0.2 pre-release failed on testnet
+ * (`UnexpectedVariant … found 2`, 2026-11-27). The 12.1.0 testnet APK signed in on
+ * 2026-12-10. Mainnet store builds have only been verified through protocol 14.
+ */
+const RELEASED_WALLET_MAX_PROTOCOL = { mainnet: 14, testnet: 15, devnet: 14 } satisfies Record<Network, number>
 
 /** Whether released wallets sign in at `protocolVersion`. */
-export function releasedWalletReads(protocolVersion: number): boolean {
-  return protocolVersion <= RELEASED_WALLET_MAX_PROTOCOL
+export function releasedWalletReads(protocolVersion: number, network: Network): boolean {
+  return protocolVersion <= RELEASED_WALLET_MAX_PROTOCOL[network]
 }
 
 /**
@@ -276,7 +280,7 @@ export async function appConnectSupport(sdk: EvoSDK, network: Network): Promise<
   if (NETWORKS[network].v2 === null) return { v2: false, releasedWallet: false }
   const { protocolVersion } = await readChainClock(sdk)
   if (protocolVersion === null) return null
-  return { v2: protocolVersion >= APP_CONNECT_MIN_PROTOCOL, releasedWallet: releasedWalletReads(protocolVersion) }
+  return { v2: protocolVersion >= APP_CONNECT_MIN_PROTOCOL, releasedWallet: releasedWalletReads(protocolVersion, network) }
 }
 
 /** Why Forge refused a wallet's v2 answer, in a user's words. */

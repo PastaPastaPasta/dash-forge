@@ -676,7 +676,7 @@ describe('App Connect v2 in the sheet', () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
-    releasedWallet = releasedWalletReads(15)
+    releasedWallet = releasedWalletReads(15, 'testnet')
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
     expect(shownTiles()).toEqual(['tile-wallet'])
@@ -732,7 +732,7 @@ describe('App Connect v2 in the sheet', () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
-    releasedWallet = releasedWalletReads(16)
+    releasedWallet = releasedWalletReads(16, 'testnet')
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
     expect(tileOrder()).toEqual(['tile-create', 'tile-import', 'tile-dg', 'tile-wallet'])
