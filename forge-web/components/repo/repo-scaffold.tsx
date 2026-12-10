@@ -220,7 +220,7 @@ function ScaffoldBody({
       <>
         {offline}
         <RepoHeader home={home} addr={addr} hasBody={false} />
-        <ExpiredPrivateLink addr={addr} />
+        <ExpiredPrivateLink addr={addr} isPrivate={home.repo.visibility === 'private'} />
       </>
     )
   }
@@ -315,7 +315,7 @@ function RepoTrustBanner({ home, selected }: { home: RepoHome; selected: Selecte
   return <TrustFailureBanner lead="Nothing that failed its check is shown on this page." failures={failures} />
 }
 
-function ExpiredPrivateLink({ addr }: { addr: RepoAddress }): JSX.Element {
+function ExpiredPrivateLink({ addr, isPrivate }: { addr: RepoAddress; isPrivate: boolean }): JSX.Element {
   const path = usePathname().replace(/\/$/, '')
   const number = parseItemNumber(useParam('number'))
   let href = repoHref('/repo/tree', addr)
@@ -337,8 +337,8 @@ function ExpiredPrivateLink({ addr }: { addr: RepoAddress }): JSX.Element {
   return (
     <EmptyState
       icon={GitBranch}
-      title="This private link expired"
-      body="Forge keeps private file and branch names out of links. Reloading or opening a new tab clears the selection."
+      title={isPrivate ? 'This private link expired' : 'This link expired'}
+      body={`Forge keeps ${isPrivate ? 'private' : 'members-only'} file and branch names out of links. Reloading or opening a new tab clears the selection.`}
       action={<Link href={href} className={buttonClass({ variant: 'primary' })}>{label}</Link>}
     />
   )

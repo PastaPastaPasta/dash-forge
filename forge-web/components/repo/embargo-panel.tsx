@@ -233,7 +233,7 @@ export function EmbargoPanel({
               Set by <Author identityId={embargo.setBy} />. Only members can see this date.
               {waiting ? (
                 <>
-                  {' '}A member must run <code className="font-mono">dg embargo run --wait</code>.
+                  {' '}A member must run <code className="font-mono">dg embargo run --wait --yes</code>.
                 </>
               ) : null}
             </p>
@@ -259,7 +259,7 @@ export function EmbargoPanel({
         open={editing !== null}
         onClose={() => setEditing(null)}
         title={waiting ? 'Change the publication date?' : 'Set a publication date?'}
-        description="Only members can see the plan. Nothing publishes automatically. A member must run dg embargo run --wait in a clone of the repo."
+        description="Only members can see the plan. Nothing publishes automatically. A member must run dg embargo run --wait --yes in a clone of the repo."
         cost={draft !== null && 'value' in draft ? cost(draft.value) : 'pending'}
         confirmLabel={waiting ? 'Change date' : 'Set date'}
         {...(signer === null ? { blocked: 'Sign in to set a publication date.' } : guard.disabledReason !== null ? { blocked: guard.disabledReason } : draft !== null && 'problem' in draft && editing?.at !== '' ? { blocked: draft.problem } : {})}

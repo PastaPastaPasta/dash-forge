@@ -84,7 +84,7 @@ function removalText(effect: RemovalEffect, name: string, role: Role, kept: Role
 }
 
 function removeWarning(name: string): string {
-  return `Removing ${name} changes the repo key. They lose access to new pushes, issues and comments. They can keep anything they already copied.`
+  return `Removing ${name} rotates the repo key. New pushes, issues and comments will be unreadable to ${name}. Everything ${name} could already read stays readable to ${name} — encryption can't take back what was shared.`
 }
 
 function stepText(s: RotationStep): string {
@@ -255,7 +255,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
           {keyCheck.error ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">Couldn&apos;t read that identity: {keyCheck.error}</p> : null}
           {awaiting !== trimmed ? <ConsentCheck identity={trimmed !== '' && idError === null ? trimmed : null} check={consent} /> : null}
           {locked ? (
-            <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">To add or remove members, set up your encryption key in <PrivateSettingsLink /> and unlock it.</p>
+            <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">To add or remove members, add or unlock your encryption key in <PrivateSettingsLink />.</p>
           ) : null}
           <Invitations
             repo={repo}

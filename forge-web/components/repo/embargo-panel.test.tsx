@@ -104,7 +104,7 @@ describe('EmbargoPanel', () => {
       'To do: Release v1.2.3',
     ].map((t) => `${t.startsWith('Done') ? '✓' : '○'}${t}`))
     expect(el.textContent).toContain('Only members can see this date.')
-    expect(el.textContent).toContain('dg embargo run --wait')
+    expect(el.textContent).toContain('dg embargo run --wait --yes')
     expect(text('embargo-set')).toBe('Change date')
     expect(text('embargo-withdraw')).toBe('Withdraw')
   })
@@ -150,7 +150,7 @@ describe('EmbargoPanel', () => {
   it.each([true, false])('explains who publishes and what the command will do before signing (issue: %s)', (isIssue) => {
     show({ isIssue })
     act(() => el.querySelector<HTMLButtonElement>('[data-testid="embargo-set"]')!.click())
-    expect(text('confirm')).toContain('A member must run dg embargo run --wait in a clone')
+    expect(text('confirm')).toContain('A member must run dg embargo run --wait --yes in a clone')
     expect(text('confirm')).toContain(isIssue ? 'makes this issue public' : "publishes this pull request's changes")
     expect(text('confirm')).not.toContain('publishes a release')
     const tag = el.querySelector<HTMLInputElement>('[data-testid="embargo-tag"]')!
