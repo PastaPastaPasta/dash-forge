@@ -547,6 +547,14 @@ describe('an archived repo (QW3-017)', () => {
     expect(b.title).toMatch(/archived/)
   })
 
+  it('shows why a private pull request cannot be opened and links to the missing encryption key', async () => {
+    await render({ ...HOME, repo: { ...HOME.repo, visibility: 'private' }, private: { access: 'no-key' } } as RepoHome)
+    const action = button('New pull request')
+    expect(action.disabled).toBe(true)
+    expect(el.querySelector('#pull-compose-block a')?.getAttribute('href')).toBe('/settings/#private-repos')
+    expect([...el.querySelectorAll('a')].some((a) => a.textContent?.includes('New pull request'))).toBe(false)
+  })
+
   it('links New pull request in a live repo', async () => {
     await render()
     expect([...el.querySelectorAll('a')].some((a) => a.textContent?.includes('New pull request'))).toBe(true)

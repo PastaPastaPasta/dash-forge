@@ -476,8 +476,8 @@ export function LabelFilter({ labels, selected, onChange }: { labels: readonly L
 export function LabelsIncompleteNote({ complete }: { complete: boolean | undefined }): JSX.Element | null {
   if (complete !== false) return null
   return (
-    <p className="mt-2 text-[12px] text-danger-700 dark:text-danger-400" data-testid="labels-incomplete">
-      This repository has too many label definitions to read them all, so the label filter and label colours are unverified: some labels may be missing or out of date.
+    <p className="mt-2 text-[12px] text-caution-700 dark:text-caution-400" data-testid="labels-incomplete">
+      This repo has too many label definitions to read them all. The filter may omit labels or show out-of-date colours.
     </p>
   )
 }

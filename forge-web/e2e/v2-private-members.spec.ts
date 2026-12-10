@@ -70,7 +70,7 @@ async function noPlainPath(page: Page): Promise<void> {
   await expect(members).toBeVisible({ timeout: 90_000 })
   // Either the private panel (key present) or the add-your-key note (no key): never the plain form.
   const privatePanel = page.getByTestId('private-members')
-  const note = page.getByText(/Adding or removing a member of a private repo hands out or rotates its key/)
+  const note = page.getByText(/To manage members, add your encryption key to this browser/)
   await expect(privatePanel.or(note)).toBeVisible({ timeout: 90_000 })
   if (await note.isVisible()) {
     await expect(members.getByRole('button', { name: /^add$/i })).toHaveCount(0)

@@ -6,6 +6,7 @@
  * browser's storage is kept (TS-17).
  */
 
+import { PrivateSettingsLink } from '@/components/private-settings-link'
 import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -416,7 +417,7 @@ function LostDevice(): JSX.Element {
             browser can&apos;t do this yet.
           </p>
         </li>
-        <li>On your other devices, sign in again or add the new encryption key from your recovery phrase (Settings → Members-only and private content).</li>
+        <li>On your other devices, sign in again or add the new encryption key from your recovery phrase in <PrivateSettingsLink />.</li>
       </ol>
       <Link prefetch={false}
         href={`${DOCS.identity}#replacing-it-after-a-lost-device`}
