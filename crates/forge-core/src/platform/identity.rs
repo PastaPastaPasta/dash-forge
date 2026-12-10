@@ -45,6 +45,7 @@ use dash_sdk::dpp::state_transition::identity_update_transition::methods::Identi
 use dash_sdk::dpp::state_transition::identity_update_transition::IdentityUpdateTransition;
 use dash_sdk::dpp::state_transition::proof_result::StateTransitionProofResult;
 use dash_sdk::dpp::ProtocolError;
+use dash_sdk::platform::dpns_usernames::DpnsUsername;
 use dash_sdk::platform::dpns_usernames::{
     convert_to_homograph_safe_chars, is_contested_username, is_valid_username,
     RegisterDpnsNameInput,
@@ -1120,16 +1121,17 @@ impl PlatformClient {
             .map_err(|e| sdk_err("checking the name", e))
     }
 
-    /// The DPNS names that resolve to `identity_id` (`alice.dash`).
+    /// The DPNS names that resolve to `identity_id` (`alice.dash`), a contested one (the short
+    /// name the identity won at a masternode vote) first: the name it goes by.
     pub async fn dpns_names_of(&self, identity_id: &str) -> Result<Vec<String>> {
         // The trusted context provider verifies proofs only for contracts it was given:
         // fetching DPNS through `fetch_contract` registers it.
         self.fetch_contract(DPNS_CONTRACT_ID).await?;
         let id = parse_id(identity_id, "identity id")?;
         self.sdk()
-            .get_dpns_usernames_by_identity(id, Some(5))
+            .get_dpns_usernames_by_identity(id, Some(100))
             .await
-            .map(|v| v.into_iter().map(|n| n.full_name).collect())
+            .map(contested_first)
             .map_err(|e| sdk_err("reading DPNS names", e))
     }
 
@@ -1515,6 +1517,15 @@ pub enum KeySpec {
     },
 }
 
+/// `names`' full names, a contested one the identity still owns (a transfer moves the owner and
+/// leaves the record) first; the rest keep their order.
+fn contested_first(mut names: Vec<DpnsUsername>) -> Vec<String> {
+    names.sort_by_key(|n| {
+        !(is_contested_username(&n.label) && n.records_identity_id.is_none_or(|r| r == n.owner_id))
+    });
+    names.into_iter().map(|n| n.full_name).collect()
+}
+
 /// Whether `label` is a valid DPNS label, and whether it is contested (short names that go to
 /// a masternode vote and cost more): `(valid, contested)`.
 pub fn dpns_label_kind(label: &str) -> (bool, bool) {
@@ -1550,6 +1561,35 @@ pub fn public_key_hex(wif: &str, network: &Network) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_identity_goes_by_its_contested_name() {
+        let me = Identifier::from([1u8; 32]);
+        let name = |label: &str, owner: Identifier| DpnsUsername {
+            label: label.into(),
+            normalized_label: label.into(),
+            full_name: format!("{label}.dash"),
+            owner_id: owner,
+            records_identity_id: Some(me),
+        };
+        let given = Identifier::from([2u8; 32]);
+        assert_eq!(
+            super::contested_first(vec![
+                name("pa5ta", me),
+                name("pasta", me),
+                name("p4sta", me)
+            ]),
+            ["pasta.dash", "pa5ta.dash", "p4sta.dash"]
+        );
+        assert_eq!(
+            super::contested_first(vec![name("pa5ta", me), name("p4sta", me)]),
+            ["pa5ta.dash", "p4sta.dash"]
+        );
+        assert_eq!(
+            super::contested_first(vec![name("pa5ta", me), name("pasta", given)]),
+            ["pa5ta.dash", "pasta.dash"]
+        );
+    }
+
     use super::*;
 
     const ABANDON: &str =

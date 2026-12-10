@@ -16,12 +16,14 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 
-import { BEHIND_LINE, FINISH_ACTION, FINISH_WHY, MOVED_LINE, MOVE_ACTION, SyncKeySheet, TURN_ON_ACTION, TURN_ON_TITLE, type SyncKeyMode } from '@/components/storage/sync-key-sheet'
+import { UnlockMore } from '@/components/auth/unlock-more'
+import { useSyncKeyGuard, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, MOVED_LINE, MOVE_ACTION, SyncKeySheet, TURN_ON_ACTION, TURN_ON_TITLE, type SyncKeyMode } from '@/components/storage/sync-key-sheet'
 import { buttonClass } from '@/components/ui/button'
 import { useAuth } from '@/contexts/auth-context'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
+import { writesPausedReason } from '@/lib/devnet-notice'
 import { ADD_SYNC_KEY, SYNC_ANCHOR, backLabel, isPinReturn, safeNext } from '@/lib/settings-links'
-import { keyStepOf, type UserSyncStatus } from '@/lib/user-sync/session'
+import { settingsSyncOn, keyStepOf, type UserSyncStatus } from '@/lib/user-sync/session'
 import { formatDate } from '@/lib/view/format'
 
 export const ADD_KEY_LINE = "Your identity syncs its settings with a key this browser doesn't have yet."
@@ -96,9 +98,14 @@ function useArrival(): { readonly open: boolean; readonly next: string | null } 
 export function SyncNote(): JSX.Element | null {
   const status = useUserSyncStatus()
   const { unlockScope } = useAuth()
+  const check = useSyncKeyGuard()
+  const paused = writesPausedReason()
   const arrival = useArrival()
   const ref = useRef<HTMLDivElement>(null)
   const [sheet, setSheet] = useState<{ readonly mode: SyncKeyMode; readonly title: string; readonly why?: string; readonly finish?: boolean } | null>(null)
+  const openSheet = (next: NonNullable<typeof sheet>): void => {
+    if (check(next.mode)) setSheet(next)
+  }
   const shown = status.kind !== 'off'
   useEffect(() => {
     if (arrival.open && shown) ref.current?.scrollIntoView?.({ block: 'start' })
@@ -108,7 +115,7 @@ export function SyncNote(): JSX.Element | null {
   const sheetEl = sheet === null ? null : <SyncKeySheet mode={sheet.mode} title={sheet.title} why={sheet.why} finish={sheet.finish} open onClose={() => setSheet(null)} />
   // Sync is on in this tab (the key is held, even if its last run failed): the page that sent here can carry on.
   const back =
-    arrival.next !== null && !isPinReturn(arrival.next) && (status.kind === 'synced' || status.kind === 'syncing' || status.kind === 'error') ? (
+    arrival.next !== null && !isPinReturn(arrival.next) && settingsSyncOn(status) ? (
       <p className="text-dense" data-testid="sync-back">
         Settings sync is on.{' '}
         <Link href={arrival.next} className={`ml-1 ${buttonClass({ variant: 'primary', size: 'sm' })}`} data-testid="sync-back-link">
@@ -127,9 +134,9 @@ export function SyncNote(): JSX.Element | null {
     return wrap(
       <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
         {BEHIND_LINE}{' '}
-        <button type="button" className={ACTION} onClick={() => setSheet({ mode: status.turnOn === true ? 'first' : 'move', title: FINISH_ACTION, why: FINISH_WHY, finish: true })} data-testid="sync-finish-move">
+        <button type="button" className={ACTION} onClick={() => openSheet({ mode: status.turnOn === true ? 'first' : 'move', title: FINISH_ACTION, why: FINISH_WHY, finish: true })} disabled={paused !== null} data-testid="sync-finish-move">
           {FINISH_ACTION}
-        </button>
+        </button>{paused ? ` ${paused}` : null}
       </p>,
     )
   }
@@ -137,7 +144,7 @@ export function SyncNote(): JSX.Element | null {
     return wrap(
       <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
         {MOVED_LINE}{' '}
-        <button type="button" className={ACTION} onClick={() => setSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
+        <button type="button" className={ACTION} onClick={() => openSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
           {ADD_SYNC_KEY}
         </button>
       </p>,
@@ -149,20 +156,22 @@ export function SyncNote(): JSX.Element | null {
     <details open={arrival.open || undefined} className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="sync-note">
       <summary className="cursor-pointer coarse:py-2">{summaryText(status, synced, unlocked)}</summary>
       <p className="max-w-2xl pt-1">{noteText(status, synced, unlocked)}</p>
+      {lockedOut(status, unlocked) && unlockScope === 'signing' ? <UnlockMore title="Unlock to see your sync settings" testId="sync-unlock" forgot={false} /> : null}
       {step === 'add' ? (
-        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
+        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => openSheet({ mode: 'add', title: ADD_SYNC_KEY })} data-testid="sync-add-key">
           {ADD_SYNC_KEY}
         </button>
       ) : step === 'first' ? (
-        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'first', title: TURN_ON_TITLE })} data-testid="sync-turn-on">
+        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => openSheet({ mode: 'first', title: TURN_ON_TITLE })} disabled={paused !== null} data-testid="sync-turn-on">
           {TURN_ON_ACTION}
         </button>
       ) : null}
       {status.kind === 'synced' ? (
-        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => setSheet({ mode: 'move', title: MOVE_ACTION })} data-testid="sync-move-key">
+        <button type="button" className={`mt-1 ${ACTION}`} onClick={() => openSheet({ mode: 'move', title: MOVE_ACTION })} disabled={paused !== null} data-testid="sync-move-key">
           {MOVE_ACTION}
         </button>
       ) : null}
+      {paused && (step === 'first' || status.kind === 'synced') ? <p>{paused}</p> : null}
     </details>,
   )
 }

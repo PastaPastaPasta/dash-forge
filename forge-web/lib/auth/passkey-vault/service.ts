@@ -175,7 +175,7 @@ export function platformPasskeyError(e: unknown): unknown {
   if (e instanceof PasskeyError) {
     switch (e.code) {
       case 'not-vault':
-        return new PlatformPasskeyError('This passkey only unlocks the browser that made it. Use it there, or sign in another way.', 'not-vault')
+        return new PlatformPasskeyError('This passkey only unlocks the browser that made it. In that browser, open Settings → Devices & keys → Passkeys for other devices to add a sign-in passkey.', 'not-vault')
       case 'other-vault':
         return new PlatformPasskeyError('This passkey is for Dash Forge on another network.', 'other-vault')
       case 'no-prf':

@@ -274,7 +274,7 @@ describe('an App Connect v2 session', () => {
     expect(await c.walletSignInBlocker()).toBeNull()
     // A shipped wallet's unlimited key: unlock first, while it still opens.
     keys[1] = { ...keys[1]!, totalBudget: undefined, expiresAt: undefined, contractBounds: { toJSON: () => ({ $type: 'singleContract', id: FORGE.core }) } }
-    expect(await c.walletSignInBlocker()).toMatch(/Unlock first/)
+    expect(await c.walletSignInBlocker()).toMatchObject({ identityId: ID, message: expect.stringMatching(/Unlock first/) })
   }, 30_000)
 
   it('ends a renewal it gave up without touching another key’s mark', async () => {

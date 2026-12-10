@@ -8,6 +8,7 @@
  * the on-chain result. The config and policy sections live in `repo-settings-sections.tsx`.
  */
 
+import { PrivateSettingsLink } from '@/components/private-settings-link'
 import type { EncKeyContracts } from '@/lib/auth/encryption-key'
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
@@ -386,8 +387,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
           <OrgManagesAccess />
         ) : isOwner && repo.visibility === 'private' ? (
           <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
-            Adding or removing a member of a private repo hands out or rotates its key: add your encryption key to this browser
-            (Settings → Members-only and private content) to manage members.
+            To manage members, add your encryption key to this browser in <PrivateSettingsLink />.
           </p>
         ) : isOwner ? (
           <Card title="Add a member" hint="Only maintainers' and writers' approvals count toward merging.">

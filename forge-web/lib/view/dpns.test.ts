@@ -1,7 +1,7 @@
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { cachedDpnsName, clearDpnsCache, displayDpnsName, DPNS_FAILURE_TTL_MS, dpnsCacheVersion, dpnsLabelHolder, dpnsReadFailed, lookupDpnsName, looksLikeDpnsName, noteRegisteredDpnsName, resolveDpnsId, resolveDpnsName, seedFromDomains, subscribeDpnsCache, UNKNOWN_HOLDER } from './dpns'
+import { cachedDpnsName, preferredDomain, clearDpnsCache, displayDpnsName, DPNS_FAILURE_TTL_MS, dpnsCacheVersion, dpnsLabelHolder, dpnsReadFailed, lookupDpnsName, looksLikeDpnsName, noteRegisteredDpnsName, resolveDpnsId, resolveDpnsName, seedFromDomains, subscribeDpnsCache, UNKNOWN_HOLDER } from './dpns'
 
 const A = 'HwhCv9N5BHsbGNLzDR4tnZnqJ6VxtwJSLsM4aUWn2Tnr'
 const B = 'Ehyw8VygZh5LjjYHUbKqgyJamgetiVPLFnJewrfmgQUs'
@@ -225,5 +225,53 @@ describe('dpnsLabelHolder: a domain whose record does not read', () => {
   it('is taken, not free', async () => {
     const odd = { toJSON: () => ({ label: 'x7x', normalizedParentDomainName: 'dash', records: {} }) }
     expect(await dpnsLabelHolder(fakeSdk(async () => new Map([['d', odd]])), 'x7x', 'devnet')).toBe(UNKNOWN_HOLDER)
+  })
+})
+
+describe('an identity with a contested name and others (pasta.dash beside pa5ta.dash)', () => {
+  it('goes by the contested name in a batch lookup, wherever it sits', () => {
+    seedFromDomains('devnet', [A, B], [domain(A, 'pa5ta'), domain(A, 'pasta'), domain(A, 'p4sta'), domain(B, 'bob7'), domain(B, 'bob8')])
+    expect(cachedDpnsName('devnet', A)).toBe('pasta.dash')
+    expect(cachedDpnsName('devnet', B)).toBe('bob7.dash')
+  })
+
+  it('goes by the contested name in a reverse read, which asks for more than one name', async () => {
+    const query = vi.fn(async (_q: unknown) => new Map([['1', domainDoc(A, 'pa5ta')], ['2', domainDoc(A, 'pasta')]]))
+    expect(await resolveDpnsName(fakeSdk(query), A, 'devnet')).toBe('pasta.dash')
+    expect((query.mock.calls[0]?.[0] as { limit: number }).limit).toBeGreaterThan(1)
+    clearDpnsCache()
+    expect(await lookupDpnsName(fakeSdk(query), A, 'devnet')).toBe('pasta.dash')
+  })
+
+  it('leaves the last identity of a full page to a per-id read: its contested name may be past the cut', () => {
+    const full = [...Array.from({ length: 98 }, (_, i) => domain(B, `bob${i}7`)), domain(A, 'pa5ta'), domain(A, 'p4sta')]
+    seedFromDomains('devnet', [A, B], full)
+    expect(cachedDpnsName('devnet', A)).toBeUndefined()
+    expect(cachedDpnsName('devnet', B)).toBe('bob07.dash')
+    seedFromDomains('devnet', [A], [...full.slice(0, 99), domain(A, 'pasta')])
+    expect(cachedDpnsName('devnet', A)).toBe('pasta.dash')
+  })
+
+  it('does not prefer a contested name the identity transferred away', () => {
+    const given = { ...domain(A, 'pasta'), $ownerId: B }
+    expect(preferredDomain([domain(A, 'pa5ta'), given])?.label).toBe('pa5ta')
+    expect(preferredDomain([domain(A, 'pa5ta'), { ...domain(A, 'pasta'), $ownerId: A }])?.label).toBe('pasta')
+  })
+
+  it('picks the first name when none is contested', () => {
+    expect(preferredDomain([domain(A, 'pa5ta'), domain(A, 'p4sta')])?.label).toBe('pa5ta')
+    expect(preferredDomain([])).toBeUndefined()
+  })
+
+  it('a forward hit on the other name does not seed the reverse cache', async () => {
+    const query = vi.fn(async () => new Map([['id', domainDoc(A, 'pa5ta')]]))
+    expect(await resolveDpnsId(fakeSdk(query), 'pa5ta', 'devnet')).toBe(A)
+    expect(cachedDpnsName('devnet', A)).toBeUndefined()
+  })
+
+  it('registering another name in this tab keeps the contested one', () => {
+    seedFromDomains('devnet', [A], [domain(A, 'pasta')])
+    noteRegisteredDpnsName('devnet', A, 'pasta2')
+    expect(cachedDpnsName('devnet', A)).toBe('pasta.dash')
   })
 })

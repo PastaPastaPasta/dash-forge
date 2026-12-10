@@ -128,17 +128,10 @@ describe('the empty repo’s first-push steps', () => {
     // A repository made with `git init` is on master unless git was told otherwise: name the branch first (-m never overwrites one).
     expect(lines.slice(remote + 2, remote + 4)).toEqual(['git branch -m main', 'git push -u origin main'])
     expect(lines).toContain('curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh')
-    // Released DashPay can't sign in on testnet, so there the command takes the 12 words.
     const signIn = host.querySelector('[data-testid="empty-repo-sign-in"]')?.textContent ?? ''
-    if (ACTIVE_NETWORK.network === 'testnet') {
-      expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --mnemonic --network /))
-      expect(signIn).toContain('Type your 12 words when it asks')
-      expect(signIn).not.toContain('Scan the QR code')
-    } else {
-      expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --network /))
-      expect(signIn).toContain('Scan the QR code with DashPay for Android')
-      expect(signIn).toMatch(/dg auth login --mnemonic --network /)
-    }
+    expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --network /))
+    expect(signIn).toContain(ACTIVE_NETWORK.network === 'testnet' ? 'DashPay 12.1.0 Android testnet build' : 'DashPay for Android or Dash Wallet for iOS')
+    expect(signIn).toMatch(/dg auth login --mnemonic --network /)
     expect(lines).toContainEqual(expect.stringMatching(/> README\.md && git add README\.md && git commit -m 'First commit' && git push -u origin HEAD:main$/))
     expect(host.textContent).toContain('Push your code to get started.')
   })

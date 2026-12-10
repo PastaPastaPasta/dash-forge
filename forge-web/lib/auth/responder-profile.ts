@@ -12,6 +12,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import { NETWORKS, type Network } from '../constants'
 import { queryDocuments } from '../sdk'
+import { preferredDomain } from '../view/dpns'
 import { shortId } from '../utils'
 
 export interface ResponderProfile {
@@ -36,12 +37,14 @@ export async function responderProfile(
   let name: string | null = null
   let namedAt: number | null = null
   try {
-    const [doc] = await queryDocuments(sdk, {
-      dataContractId: NETWORKS[network].dpnsContractId,
-      documentTypeName: 'domain',
-      where: [['records.identity', '==', identityId]],
-      limit: 1,
-    })
+    const doc = preferredDomain(
+      await queryDocuments(sdk, {
+        dataContractId: NETWORKS[network].dpnsContractId,
+        documentTypeName: 'domain',
+        where: [['records.identity', '==', identityId]],
+        limit: 100,
+      }),
+    )
     if (doc && typeof doc['label'] === 'string') {
       const parent = typeof doc['normalizedParentDomainName'] === 'string' && doc['normalizedParentDomainName'] ? `.${doc['normalizedParentDomainName']}` : ''
       name = `${doc['label']}${parent}`

@@ -208,7 +208,7 @@ describe('signing with the synced organization key', () => {
     await act(async () => dialogButton('Sign').click())
     expect(svc.sign).not.toHaveBeenCalled()
     expect(orgKey.phrase).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain("Your synced settings don't hold your key for Acme. Enter its seed phrase.")
+    expect(document.body.textContent).toContain("Your synced settings don't hold your key for Acme. Enter its recovery phrase.")
     expect(document.querySelector('[data-testid="org-phrase"]')).not.toBeNull()
 
     act(() => root.render(<></>))
@@ -379,6 +379,8 @@ describe('phrase field', () => {
       return <PhraseField value={v} onChange={setV} />
     }
     render(<Harness />)
+    expect(host.querySelector('label[for="org-phrase"]')?.textContent).toBe('Organization recovery phrase')
+    expect(host.querySelector('details summary')?.textContent).toBe('Passphrase for this phrase (if you set one)')
     const input = host.querySelector('[data-testid="org-phrase"]') as HTMLInputElement
     expect(input.type).toBe('password')
     act(() => (host.querySelector('[data-testid="org-phrase-show"]') as HTMLButtonElement).click())

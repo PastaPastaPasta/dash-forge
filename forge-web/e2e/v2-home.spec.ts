@@ -212,8 +212,7 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     const lines = await empty.locator('code').allInnerTexts()
     expect(lines).toEqual([
       'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',
-      // Released DashPay can't sign in on testnet, so its sign-in command takes the 12 words.
-      `dg auth login ${ON_TESTNET ? '--mnemonic ' : ''}${DG_NETWORK}`,
+      `dg auth login ${DG_NETWORK}`,
       `git remote add origin dash://${MAINTAINER}/forge-v2-empty`,
       SET_NETWORK,
       'git branch -m main',

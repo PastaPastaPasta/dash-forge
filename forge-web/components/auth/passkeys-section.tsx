@@ -15,6 +15,7 @@
  * browser. A resumed tab asks for an unlock (`UnlockNeededError`), then carries on.
  */
 
+import { PrivateSettingsLink } from '@/components/private-settings-link'
 import { phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
@@ -320,7 +321,7 @@ function AddPasskeyDialog({ leftOut, onClose }: { leftOut: number; onClose: () =
               <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">
                 {holdsEncryption
                   ? 'The new device then opens private repos too.'
-                  : "This browser doesn't hold your encryption key. Add it in Settings → Members-only and private content first."}
+                  : <>This browser doesn&apos;t hold your encryption key. Add it in <PrivateSettingsLink /> first.</>}
               </span>
             </span>
           </label>

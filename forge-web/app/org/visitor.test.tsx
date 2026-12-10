@@ -93,6 +93,7 @@ it('/org signed in: the New organization form, connect collapsed', () => {
 it("a visitor on a Forge-made organization's page: its name, the chip and its repositories, nothing to connect", () => {
   page.params = new URLSearchParams({ id: ORG })
   act(() => root.render(<OrgClient />))
+  expect(host.querySelector(`a[href$="?id=${ORG}"]`)?.textContent).toBe('View public profile')
   expect($('org-title')!.textContent).toBe('Grow Final 1130 Organization · 2 of 3 signers needed')
   expect($('org-connect')).toBeNull()
   expect($('org-connect-more')).toBeNull()

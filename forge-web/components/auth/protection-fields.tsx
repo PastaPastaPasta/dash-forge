@@ -150,7 +150,7 @@ export function useProtection(
       {canPasskey ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant={passkeyVariant} size="sm" onClick={enroll} loading={enrolling} disabled={passkey !== null}>
-            <Fingerprint className="h-3.5 w-3.5" aria-hidden /> {passkey ? 'Passkey added' : 'Add a passkey'}
+            <Fingerprint className="h-3.5 w-3.5" aria-hidden /> {passkey ? 'Passkey ready' : 'Protect with a passkey'}
           </Button>
           <span className="text-[12px] text-anvil-500 dark:text-anvil-400">Touch ID, Windows Hello or a security key</span>
         </div>
@@ -160,7 +160,7 @@ export function useProtection(
         passwordFields
       ) : (
         <details className="text-dense" data-testid="protect-password" open={unlimited && !canPasskey ? true : undefined}>
-          <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">{canPasskey ? 'Use a password instead' : 'Add a password'}</summary>
+          <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">{canPasskey ? 'Use a passphrase instead' : 'Add a passphrase'}</summary>
           {passwordFields}
         </details>
       )}

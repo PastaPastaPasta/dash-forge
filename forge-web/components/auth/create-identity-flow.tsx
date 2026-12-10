@@ -91,7 +91,8 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
     mnemonicRef.current = m
     setWordsShown((n) => n + 1)
   }
-  const [revealed, setRevealed] = useState(false)
+  const [visibility, setVisibility] = useState<'unseen' | 'shown' | 'hidden'>('unseen')
+  const revealed = visibility === 'shown'
   const [positions, setPositions] = useState<number[]>([])
   // The quiz answers are words of the phrase: they live in the inputs' value property only (an
   // uncontrolled input; React mirrors a controlled input's value into the `value` attribute).
@@ -166,6 +167,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         const m = await withTimeout(newMnemonic(), STEP_MS, 'Generating your 12 words')
         if (cancelled) return
         setMnemonic(m)
+        setVisibility('unseen')
         setPositions(quizPositions(12, 3))
         setStep('words')
       } catch (e) {
@@ -194,7 +196,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
   const quizWrong = (i: number): boolean => judged[i] === true && wrong[i] === true
   /** The words masked again and the quiz empty (its fields remount empty: so does its state). */
   const resetBackup = (): void => {
-    setRevealed(false)
+    setVisibility('hidden')
     setFilled([false, false, false])
     setWrong([false, false, false])
     setJudged([false, false, false])
@@ -396,7 +398,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
             </li>
           ))}
         </ol>
-        <Button variant="outline" className="w-full" disabled={words.length === 0} aria-pressed={revealed} onClick={() => setRevealed((r) => !r)}>
+        <Button variant="outline" className="w-full" disabled={words.length === 0} aria-pressed={revealed} onClick={() => setVisibility(revealed ? 'hidden' : 'shown')}>
           {revealed ? 'Hide recovery phrase' : 'Reveal recovery phrase'}
         </Button>
         <div className="flex gap-2 rounded-md border border-caution/40 bg-caution/5 px-3 py-2 text-dense text-caution-700 dark:text-caution-400">
@@ -406,7 +408,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
             key in this browser.
           </span>
         </div>
-        <Button variant="primary" className="w-full" disabled={words.length === 0} onClick={() => setStep('quiz')}>
+        <Button variant="primary" className="w-full" disabled={words.length === 0 || visibility === 'unseen'} onClick={() => setStep('quiz')}>
           I wrote them down
         </Button>
       </div>
@@ -473,10 +475,20 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
   }
 
   if (step === 'name') {
-    return <NameStep typed={nameTyped} onType={setNameTyped} onPick={(label) => {
-      setPicked(label)
-      setStep('protect')
-    }} />
+    return (
+      <NameStep
+        typed={nameTyped}
+        onType={setNameTyped}
+        onBack={() => {
+          resetBackup()
+          setStep('quiz')
+        }}
+        onPick={(label) => {
+          setPicked(label)
+          setStep('protect')
+        }}
+      />
+    )
   }
 
   if (step === 'protect') {
@@ -495,6 +507,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         </Button>
         {problem ? <p className="text-[12px] text-anvil-500 dark:text-anvil-400">{problem}</p> : null}
         <ErrorBox error={error} />
+        <Button variant="ghost" size="sm" disabled={running || preparing} onClick={() => setStep('name')}>Back</Button>
       </div>
     )
   }
@@ -590,7 +603,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
  * the name its passkey is saved under. Skipped, the passkey is saved as "Dash Forge" and a name
  * can be registered later.
  */
-function NameStep({ typed, onType, onPick }: { typed: string; onType: (t: string) => void; onPick: (label: string | null) => void }): JSX.Element {
+function NameStep({ typed, onType, onPick, onBack }: { onBack: () => void; typed: string; onType: (t: string) => void; onPick: (label: string | null) => void }): JSX.Element {
   const { check, label, shown, free, retry } = useNameAvailability(typed, null)
   return (
     <form
@@ -635,6 +648,7 @@ function NameStep({ typed, onType, onPick }: { typed: string; onType: (t: string
       <Button type="button" variant="ghost" size="sm" onClick={() => onPick(null)} data-testid="create-username-skip">
         Skip for now
       </Button>
+      <Button type="button" variant="ghost" size="sm" onClick={onBack}>Back</Button>
     </form>
   )
 }
