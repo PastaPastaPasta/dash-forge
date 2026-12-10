@@ -341,6 +341,8 @@ export interface OrgJournal {
   readonly lockIndex: number
   readonly depositAddress: string
   readonly startHeight?: number | null
+  /** When an earlier, discarded setup at this address began (ms): its deposit still counts. */
+  readonly depositSince?: number
   readonly lockTxid?: string | null
   readonly lockRaw?: string | null
   readonly orgId?: string | null
@@ -353,14 +355,26 @@ export const readOrgJournal = (network: string, creator: string): Promise<OrgJou
 
 export const canDiscardOrg = (j: OrgJournal): boolean => !j.lockTxid && !j.lockRaw && !j.orgId && (!j.step || j.step === 'funding')
 
+/** Where a discarded setup watched for its deposit: the next one at that address watches from there, so DASH already sent counts. */
+interface DiscardedDeposit {
+  readonly depositAddress: string
+  readonly startHeight: number | null
+  readonly startedAt: number
+}
+
+const discardedKey = (network: string, creator: string): string => `org-create-from:${network}:${creator}`
+
+const depositStart = (j: Pick<OrgJournal, 'depositAddress' | 'startHeight' | 'startedAt' | 'depositSince'>): DiscardedDeposit => ({ depositAddress: j.depositAddress, startHeight: j.startHeight ?? null, startedAt: j.depositSince ?? j.startedAt })
+
 export async function discardOrgJournal(pending: OrgJournal): Promise<void> {
   const key = journalKey(pending.network, pending.creator)
+  const from = discardedKey(pending.network, pending.creator)
   await idbUpdate<OrgJournal>('journal', key, (current) => {
     if (current === undefined) return []
     if (current.change !== pending.change || !canDiscardOrg(current)) {
       throw new Error('Creation has moved on. Check the saved progress before continuing.')
     }
-    return [[key, undefined]]
+    return [[key, undefined], [from, depositStart(current)]]
   })
 }
 
@@ -411,9 +425,24 @@ export async function createOrganization(ctx: GrowContext, opts: CreateOptions):
   const storageKey = journalKey(ctx.network, ctx.auth.identityId)
   const key = await opts.funding.key(saved?.lockIndex ?? opts.lockIndex)
   if (saved && saved.depositAddress !== key.address) {
-    throw new Error('This organization needs the recovery phrase for its saved deposit address.')
+    throw new Error('Your organization key changed since this setup started, so its deposit address no longer matches. Sign in with the key you started with to continue.')
   }
-  let journal: OrgJournal = saved ?? { network: ctx.network, creator: ctx.auth.identityId, label: opts.label, name: opts.name.slice(0, 64), change: newChangeId(), startedAt: now(), lockIndex: opts.lockIndex, depositAddress: key.address, startHeight: await opts.funding.startHeight().catch(() => null), step: 'funding' }
+  const fromKey = discardedKey(ctx.network, ctx.auth.identityId)
+  const earlier = saved ? undefined : await idbGet<DiscardedDeposit>('journal', fromKey)
+  const resumed = earlier?.depositAddress === key.address ? earlier : undefined
+  let journal: OrgJournal = saved ?? {
+    network: ctx.network,
+    creator: ctx.auth.identityId,
+    label: opts.label,
+    name: opts.name.slice(0, 64),
+    change: newChangeId(),
+    startedAt: now(),
+    lockIndex: opts.lockIndex,
+    depositAddress: key.address,
+    startHeight: resumed ? resumed.startHeight : await opts.funding.startHeight().catch(() => null),
+    ...(resumed ? { depositSince: resumed.startedAt } : {}),
+    step: 'funding',
+  }
   const save = async (patch: Partial<OrgJournal>): Promise<void> => {
     const next = { ...journal, ...patch }
     await idbUpdate<OrgJournal>('journal', storageKey, (current) => {
@@ -429,7 +458,7 @@ export async function createOrganization(ctx: GrowContext, opts: CreateOptions):
   if (!journal.lockTxid || !journal.lockRaw) {
     step('funding')
     opts.onDeposit?.(key.address, 0)
-    const lock = await opts.funding.lock(key.address, key.privateKey, journal.startHeight ?? { startedAt: journal.startedAt }, (d) => opts.onDeposit?.(key.address, d))
+    const lock = await opts.funding.lock(key.address, key.privateKey, journal.startHeight ?? { startedAt: journal.depositSince ?? journal.startedAt }, (d) => opts.onDeposit?.(key.address, d))
     await save({ lockTxid: lock.txid, lockRaw: lock.raw })
   }
   step('funding', 'Proving the deposit…')
@@ -467,7 +496,7 @@ export async function createOrganization(ctx: GrowContext, opts: CreateOptions):
   await opts.pointer?.(orgId, { room, cid: solo.cid, organizer: ctx.auth.identityId, label })
   const record: OrgRecord = { network: ctx.network, orgId, room, relay: RELAY_ORIGIN, authPub: unlocked.keys.authPub, label, threshold: 1, members: [{ index: 1, name, authPub: unlocked.keys.authPub }], identityId: ctx.auth.identityId, boundKeys: [unlocked.keys.authPub] }
   saveOrg(record)
-  await idbUpdate<OrgJournal>('journal', storageKey, (current) => current?.change === journal.change ? [[storageKey, undefined]] : [])
+  await idbUpdate<OrgJournal>('journal', storageKey, (current) => current?.change === journal.change ? [[storageKey, undefined], [fromKey, undefined]] : [])
   step('done')
   return record
 }

@@ -318,6 +318,31 @@ describe('organizations made and grown in Forge', () => {
     expect(await readOrgJournal('testnet', alice.auth.identityId)).toBeUndefined()
   })
 
+  it('a deposit sent before a discard still counts: the next creation watches from where the discarded one began', async () => {
+    const seen: unknown[] = []
+    let height = 100
+    const watching: Funding = {
+      ...funding,
+      startHeight: async () => height,
+      async lock(address, key, from, onDeposit) {
+        seen.push(from)
+        if (seen.length === 1) {
+          await discardOrgJournal((await readOrgJournal('testnet', alice.auth.identityId))!)
+        }
+        return funding.lock(address, key, from, onDeposit)
+      },
+    }
+    await expect(createOrganization(ctxOf(alice), { label: 'Typo', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: watching })).rejects.toThrow(/changed in another tab/)
+    height = 250
+    const record = await createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: watching })
+    expect(seen).toEqual([100, 100])
+    expect(identities.has(record.orgId)).toBe(true)
+    height = 400
+    failOnce.add('IdentityCreate')
+    await expect(createOrganization(ctxOf(alice), { label: 'Next', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: watching })).rejects.toThrow()
+    expect((await readOrgJournal('testnet', alice.auth.identityId))!.startHeight).toBe(400)
+  }, 150_000)
+
   it('a creation resumed after its ceremony was posted keeps the name it started with', async () => {
     failOnce.add('IdentityCreate')
     await expect(createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding })).rejects.toThrow()

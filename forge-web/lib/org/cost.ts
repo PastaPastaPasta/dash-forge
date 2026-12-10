@@ -1,4 +1,4 @@
-import { CREDITS_PER_TEXT_BYTE, HEADROOM, previewCreate, previewCredits, previewDelete, previewReplace, shownCredits, sumPreviews, type CostPreview } from '../sdk/cost'
+import { CREDITS_PER_TEXT_BYTE, HEADROOM, creditsToDash, previewCreate, previewCredits, previewDelete, previewReplace, shownCredits, sumPreviews, type CostPreview } from '../sdk/cost'
 import type { WriteSpec } from './transition'
 
 /**
@@ -28,6 +28,12 @@ const BROADCAST_EXPECTED = 43_000_000
 const CHANGE_EXPECTED = 45_000_000
 
 const withHeadroom = (credits: number): number => Math.ceil(credits * HEADROOM)
+
+/** Creating an organization, as `dg org create` quotes it (`crates/dg/src/org/cost.rs`): the creator's ceremony messages, and the identity and first profile the organization pays from its deposit. */
+const CREATE_MESSAGES_CREDITS = 560_000_000
+const CREATE_ORG_CREDITS = 162_000_000
+
+export const orgCreateCost = (): { readonly member: number; readonly org: number } => ({ member: creditsToDash(withHeadroom(CREATE_MESSAGES_CREDITS)), org: creditsToDash(CREATE_ORG_CREDITS) })
 
 interface OrgWrite {
   readonly bound: number

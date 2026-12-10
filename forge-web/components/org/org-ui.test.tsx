@@ -380,7 +380,7 @@ describe('phrase field', () => {
     }
     render(<Harness />)
     expect(host.querySelector('label[for="org-phrase"]')?.textContent).toBe('Organization recovery phrase')
-    expect(host.querySelector('details summary')?.textContent).toBe('Wallet passphrase (if you set one)')
+    expect(host.querySelector('details summary')?.textContent).toBe('Passphrase for this phrase (if you set one)')
     const input = host.querySelector('[data-testid="org-phrase"]') as HTMLInputElement
     expect(input.type).toBe('password')
     act(() => (host.querySelector('[data-testid="org-phrase-show"]') as HTMLButtonElement).click())

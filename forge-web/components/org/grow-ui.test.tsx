@@ -7,6 +7,7 @@ import { idbPut, resetMemoryStores } from '@/lib/idb'
 import { orgNetworkName } from '@/lib/org/gate'
 import type { ForgeChange } from '@/lib/org/grow'
 import type { ForgeOrgRead, KeyChangeView } from '@/lib/org/grow-service'
+import { orgCreateCost } from '@/lib/org/cost'
 
 const ALICE = 'A'.repeat(43)
 const BOB = 'B'.repeat(43)
@@ -112,7 +113,8 @@ describe('New organization', () => {
     expect(host.querySelector('#org-name')).not.toBeNull()
     expect(host.textContent).toContain(`Deposit at least ${ORG_DEPOSIT_DUFFS / 1e8} DASH`)
     expect(host.textContent).toContain(`suggest ${ORG_DEPOSIT_DASH} DASH`)
-    expect(host.textContent).toContain('You pay about 0.006 DASH')
+    expect(host.textContent).toContain(`You pay about ${Number(orgCreateCost().member.toPrecision(2))} DASH`)
+    expect(host.textContent).toContain(`The organization pays about ${Number(orgCreateCost().org.toPrecision(2))} DASH`)
     await idbPut('journal', storageKey, { ...pending, lockTxid: 'saved' })
     await act(async () => root.render(<NewOrganization key="locked" />))
     expect(button('Continue creating Anvil Guild')).toBeDefined()

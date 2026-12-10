@@ -579,7 +579,7 @@ export default function NewRepoPage(): JSX.Element {
             <div className="space-y-2" data-testid="new-org-note">
               <p className="text-dense text-anvil-600 dark:text-anvil-300">
                 {org.solo
-                  ? `${orgRecord.label} creates it now and pays the fee. You also get Maintain access, so you push with your own identity.`
+                  ? `${orgRecord.label} creates it now and pays for the repo. You also get Maintain access, so you push with your own identity.`
                   : `The organization pays to create the repo once ${requestSigners(orgRecord)} sign your request.`}
               </p>
               {memberCost && <CostPreview cost={memberCost} label="You pay" />}

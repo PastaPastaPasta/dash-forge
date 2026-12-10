@@ -31,7 +31,7 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
-import { changePartCost, inviteCost } from '@/lib/org/cost'
+import { changePartCost, inviteCost, orgCreateCost } from '@/lib/org/cost'
 import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
 import { canDiscardOrg, changePartOf, createOrganization, discardOrgJournal, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, keyChangeViews, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
@@ -210,6 +210,7 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
       await discardOrgJournal(pending)
       setPending(null)
       setName('')
+      requestAnimationFrame(() => document.getElementById('org-name')?.focus())
     } catch (e) {
       setError(errorMessage(e))
       await refreshPending(identity)
@@ -229,6 +230,8 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
     )
   }
   const faucet = faucetUrls().find(fillsAddress)
+  const create = orgCreateCost()
+  const createCost = { member: Number(create.member.toPrecision(2)), org: Number(create.org.toPrecision(2)) }
   return (
     <section className={CARD} data-testid="org-new">
       <h2 className="text-prose">New organization</h2>
@@ -248,7 +251,7 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
               open={discardOpen}
               onClose={() => setDiscardOpen(false)}
               title="Discard organization setup?"
-              description="Any DASH already sent stays at the deposit address. Discarding setup does not refund it."
+              description="Any DASH already sent stays at the deposit address. Discarding does not refund it, and it counts toward the next organization you create."
               footer={
                 <>
                   <Button onClick={() => setDiscardOpen(false)}>Cancel</Button>
@@ -272,7 +275,7 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
               <Input id="org-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} autoComplete="off" data-testid="org-name" />
             </Field>
             <p className="text-dense">Deposit at least {ORG_DEPOSIT_DUFFS / 1e8} DASH at the address shown next. We suggest {ORG_DEPOSIT_DASH} DASH<FiatNote dash={ORG_DEPOSIT_DASH} />.</p>
-            <p className={NOTE}>You pay about 0.006 DASH<FiatNote dash={0.006} /> for setup. The organization pays about 0.0016 DASH from its deposit.</p>
+            <p className={NOTE}>You pay about {createCost.member} DASH<FiatNote dash={createCost.member} /> for setup. The organization pays about {createCost.org} DASH from its deposit.</p>
             <Button variant="primary" type="submit" disabled={pending !== null || name.trim() === '' || key.state !== 'ready'} data-testid="org-create">
               Create
             </Button>

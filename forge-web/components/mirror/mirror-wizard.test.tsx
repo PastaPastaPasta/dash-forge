@@ -202,7 +202,7 @@ const state = (id: string): string | null | undefined => host.querySelector(`[da
 describe('MirrorWizard: paths', () => {
   it('starts with only the entry question, and shows the CLI without signing in', async () => {
     await renderAs(null)
-    expect(host.querySelector('#mirror-way-action-body')?.textContent).toContain('use dg to make the required runner key')
+    expect(host.querySelector('#mirror-way-action-body')?.textContent).toContain('use dg to make the runner key it needs')
     expect(state('way')).toBe('active')
     expect(state('github')).toBeUndefined()
     expect(host.querySelector('input[name="mirror-way"]:checked')).toBeNull()
