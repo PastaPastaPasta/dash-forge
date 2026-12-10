@@ -70,8 +70,8 @@ on:
       - 'infra/**'
       - 'Makefile'
       - '.github/workflows/survivability.yml'
-  schedule:
-    - cron: '0 6 * * *'
+  # No schedule: the fixtures are pinned by digest and the drill reads no chain, so an unchanged
+  # master gives the same result every day. The PR paths above are what can change it.
   workflow_dispatch:
 
 concurrency:

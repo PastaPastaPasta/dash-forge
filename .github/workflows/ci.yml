@@ -16,57 +16,15 @@ permissions:
 # cross-client parity contract). The Rust workspace pulls in the Dash Platform SDK
 # (a git dependency pinned to an immutable tag in Cargo.toml); building that
 # dependency tree does not fit a fast per-push job, so Rust is gated by `rust.yml`
-# on pull requests and pushes that touch Rust paths, plus nightly.
+# on pull requests and pushes that touch Rust paths.
 jobs:
-  # install.sh is piped to a shell by users: lint it and run its tests against a fake
-  # release on both OS families it supports (no build needed; the binaries are stubs).
-  install-sh:
-    name: install.sh (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: shellcheck
-        if: runner.os == 'Linux'
-        run: shellcheck -s sh install.sh tests/install/test-install.sh
-      - name: test (sh)
-        run: sh tests/install/test-install.sh
-      - name: test (dash)
-        if: runner.os == 'Linux'
-        run: dash tests/install/test-install.sh
-
-  # backend.sh is piped to a shell on servers and NAS boxes: lint it and check the files it
-  # generates (the Caddyfile is validated by Caddy itself in the test).
-  backend-sh:
-    name: backend.sh
+  # The repository's small offline checks, in one job: each takes seconds, and as separate jobs
+  # they spent longer waiting for a runner than running. (install.sh has its own workflow,
+  # install-sh.yml, which runs only when it changes and also tests it on macOS.)
+  checks:
+    name: scripts, pins and generated files
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: shellcheck
-        run: shellcheck -s sh backend.sh tests/backend/test-backend.sh
-      - name: test (sh)
-        run: sh tests/backend/test-backend.sh
-      - name: test (dash)
-        run: dash tests/backend/test-backend.sh
-
-  # Cloudflare Workers static-assets deploy script and security-headers rule verifier.
-  workers-site:
-    name: workers-site
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -76,58 +34,45 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - name: shellcheck
-        run: shellcheck infra/workers-site/deploy.sh
-      - name: test
-        run: node --test infra/workers-site/*.test.mjs
-
-  # The Platform SDK version is pinned in seven manifests and six lockfiles; a bump that misses
-  # one builds clients at different rs-dpp versions (HYGI-18).
-  sdk-pins:
-    name: sdk pins agree
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: tools/check-sdk-pins.sh
-
-  # Launch criterion L10: no user-facing "sakura" (the devnet Forge left for testnet) outside
-  # history and developer pages. The allowlist is in the script.
-  no-devnet-copy:
-    name: no devnet copy (L10)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: shellcheck tools/audit/no-devnet-copy.sh
-      - run: tools/audit/no-devnet-copy.sh --self-test
-      - run: tools/audit/no-devnet-copy.sh
-
-  # Conformance vectors and dg --json schemas must stay in sync with their generators.
-  vectors-fresh:
-    name: vectors match generators
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check sealed board vectors
-        run: python3 tools/private-repos-vectors/boards.py --check
-      - name: Check dg --json schemas
+          cache: npm
+          cache-dependency-path: tools/org-vectors/package-lock.json
+      # backend.sh is piped to a shell on servers and NAS boxes: lint it and check the files it
+      # generates (the Caddyfile is validated by Caddy itself in the test).
+      - name: backend.sh
         run: |
+          shellcheck -s sh backend.sh tests/backend/test-backend.sh
+          sh tests/backend/test-backend.sh
+          dash tests/backend/test-backend.sh
+      # Cloudflare Workers static-assets deploy script and security-headers rule verifier.
+      - name: workers-site
+        run: |
+          shellcheck infra/workers-site/deploy.sh
+          node --test infra/workers-site/*.test.mjs
+      # The Platform SDK version is pinned in seven manifests and six lockfiles; a bump that
+      # misses one builds clients at different rs-dpp versions (HYGI-18).
+      - name: sdk pins agree
+        run: tools/check-sdk-pins.sh
+      # Launch criterion L10: no user-facing "sakura" (the devnet Forge left for testnet) outside
+      # history and developer pages. The allowlist is in the script.
+      - name: no devnet copy (L10)
+        run: |
+          shellcheck tools/audit/no-devnet-copy.sh
+          tools/audit/no-devnet-copy.sh --self-test
+          tools/audit/no-devnet-copy.sh
+      # Conformance vectors and dg --json schemas must stay in sync with their generators.
+      - name: vectors match generators
+        run: |
+          python3 tools/private-repos-vectors/boards.py --check
           python3 docs/schemas/generate.py --check
           python3 e2e/cli/json_check.py --cases e2e/cli/json-fixtures
+      # Organization transitions are byte-identical under evo-sdk 5.0.3 and Forge's pin, and each
+      # SDK reads the other's (docs/design/organizations.md §9,
+      # forge-contracts/fixtures/org/cross-sdk.json).
+      - name: org-vectors
+        working-directory: tools/org-vectors
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm test
 
   web:
     name: web
@@ -153,29 +98,6 @@ jobs:
       - run: pnpm lint:copy
       - run: pnpm test
       - run: pnpm build
-
-  # Organization transitions are byte-identical under evo-sdk 5.0.3 and Forge's pin, and each
-  # SDK reads the other's (docs/design/organizations.md §9, forge-contracts/fixtures/org/cross-sdk.json).
-  org-vectors:
-    name: org-vectors
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: tools/org-vectors
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: tools/org-vectors/package-lock.json
-      - run: npm ci --no-audit --no-fund --ignore-scripts
-      - run: npm test
 
   # The headless minting CLI the QA harness and the web e2e fund identities with: its offline
   # tests (tx building, the funding ledger, the Insight → DAPI Core fallback).

@@ -18,14 +18,14 @@ on:
       - action/**
       - install.sh
       - .github/workflows/mirror-action.yml
+  # Not on every crate change: each live run signs on testnet as the OWNER fixture (and would
+  # collide with the nightly's nonces); the Testnet Nightly's CLI suite already runs those crates,
+  # the importer included (scenarios 31–34), every day.
   push:
     branches: [master]
     paths:
       - action/**
       - install.sh
-      - crates/forge-import/**
-      - crates/git-remote-dash/**
-      - crates/forge-core/**
       - .github/workflows/mirror-action.yml
 
 permissions:

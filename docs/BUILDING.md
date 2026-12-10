@@ -380,8 +380,9 @@ without `E2E_LIVE_TARGET=1`. They are not part of the per-push gate:
   seeds (idempotent) and that `deployments/fixtures/<network>.json` records; without that file
   they skip. The write specs need a funded identity.
 
-The `Testnet Nightly` workflow seeds the v2 fixture, runs Playwright against a testnet build,
-and runs the CLI suite on testnet. The funded jobs run only when the fixture secrets are
+The `Web e2e` workflow runs the read-only Playwright specs against a testnet build on every PR
+and master push that touches the web app. The `Testnet Nightly` workflow seeds the v2 fixture
+they read and runs the CLI suite on testnet. The funded jobs run only when the fixture secrets are
 configured, reporting a clear SKIP when they are not.
 
 ## Notes for sandboxed / offline environments
