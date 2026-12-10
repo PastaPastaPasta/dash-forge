@@ -31,8 +31,7 @@ import {
 } from '@/lib/storage'
 import { errText } from '@/lib/storage/util'
 import { useStorageConfig, type StorageConfigState } from '@/hooks/use-storage-config'
-import { useUserSyncStatus } from '@/hooks/use-user-sync'
-import { settingsSyncOn } from '@/lib/user-sync/session'
+import { useIdentitySettingsSync } from '@/hooks/use-user-sync'
 import { Button } from '@/components/ui/button'
 import { useConfirmAction } from '@/components/ui/confirm-action'
 import { UnlockMore } from '@/components/auth/unlock-more'
@@ -350,7 +349,12 @@ function AddProfile({
 export function Profiles({ config, storable, save, onEdit }: { config: StorageConfig; storable: boolean; save: (c: StorageConfig) => Promise<void>; onEdit: (p: StorageProfile) => void }): JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [confirm, confirmDialog] = useConfirmAction()
-  const syncOn = settingsSyncOn(useUserSyncStatus())
+  const sync = useIdentitySettingsSync()
+  const removal = {
+    on: 'Your other synced devices will remove this profile too. ',
+    unknown: 'With settings sync on, your other devices remove it too. ',
+    unavailable: '',
+  }[sync]
   // Read the latest config/save when the async confirm resolves so a settings sync arriving
   // while the dialog is open is never overwritten or recorded as deleted.
   const latestRef = useRef({ config, save, storable })
@@ -409,7 +413,7 @@ export function Profiles({ config, storable, save, onEdit }: { config: StorageCo
                     onClick={() => {
                       void confirm({
                         title: `Remove ${p.name}?`,
-                        body: `${syncOn ? 'Your other synced devices will remove this profile too.' : 'If you sync later, your other devices will remove this profile too.'} Files already stored there stay. The next browser push will ask where to store new files.`,
+                        body: `${removal}Files already stored there stay. The next browser push will ask where to store new files.`,
                         confirmLabel: 'Remove profile',
                       }).then((ok) => {
                         if (ok) void remove(p.name)

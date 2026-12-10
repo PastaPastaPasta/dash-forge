@@ -8,14 +8,16 @@
 
 import { useState } from 'react'
 import { Plus, X } from 'lucide-react'
-import { useUserSyncStatus } from '@/hooks/use-user-sync'
-import { settingsSyncOn } from '@/lib/user-sync/session'
+import { useIdentitySettingsSync } from '@/hooks/use-user-sync'
+import { SettingsSyncHint } from '@/components/settings-sync-hint'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { normalizeGateway, setUserGateways, userGateways } from '@/lib/view'
 
+const GATEWAY_HINT = 'Tried before the public gateways. Files are still verified.'
+
 export function GatewaysField(): JSX.Element {
-  const syncOn = settingsSyncOn(useUserSyncStatus())
+  const sync = useIdentitySettingsSync()
   const [list, setList] = useState<string[]>(() => userGateways())
   const [draft, setDraft] = useState('')
   const [bad, setBad] = useState(false)
@@ -74,9 +76,14 @@ export function GatewaysField(): JSX.Element {
         </Button>
       </form>
       <p id="gateway-hint" className={bad ? 'text-[12px] text-danger-700 dark:text-danger-400' : 'text-[12px] text-anvil-500 dark:text-anvil-400'}>
-        {bad
-          ? 'That is not an https URL.'
-          : 'Tried before the public gateways. Files are still verified. ' + (syncOn ? 'Your gateway list syncs with your identity.' : 'Your gateway list stays in this browser while sync is off.')}
+        {bad ? 'That is not an https URL.' : (
+          <SettingsSyncHint
+            state={sync}
+            on={`${GATEWAY_HINT} Your gateway list syncs with your identity.`}
+            unknown={`${GATEWAY_HINT} Your gateway list syncs with your identity when settings sync is on.`}
+            unavailable={`${GATEWAY_HINT} Your gateway list stays in this browser.`}
+          />
+        )}
       </p>
     </div>
   )

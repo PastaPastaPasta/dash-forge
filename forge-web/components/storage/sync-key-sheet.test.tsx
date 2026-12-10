@@ -268,7 +268,9 @@ describe('the sheet', () => {
     show({ kind: 'synced', syncedAt: 1 })
     click(byTestId('sync-move-key'))
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain(MOVE_WHY)
+    const phrase = document.querySelector<HTMLTextAreaElement>('#sync-key-phrase')!
     await submit('words')
+    expect(phrase.value).toBe('')
     expect(calls.move).toHaveBeenCalledTimes(1)
     expect(calls.move.mock.calls[0]![0]).toMatchObject({ mnemonic: 'words', networkKey: 'testnet' })
     const done = byTestId('sync-key-done')!

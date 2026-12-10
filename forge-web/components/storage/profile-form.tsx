@@ -22,8 +22,8 @@ import {
   type ProviderId,
   type StorageProfile,
 } from '@/lib/storage'
-import { useUserSyncStatus } from '@/hooks/use-user-sync'
-import { settingsSyncOn } from '@/lib/user-sync/session'
+import { useIdentitySettingsSync } from '@/hooks/use-user-sync'
+import { SettingsSyncHint } from '@/components/settings-sync-hint'
 import { CopyBlock } from '@/components/storage/copy-block'
 import { Input } from '@/components/ui/input'
 
@@ -158,10 +158,7 @@ export function ProfileForm({
 }): JSX.Element {
   const preset = providerPreset(provider)
   const [values, setValues] = useState<Values>(() => initialValues(provider, existing))
-  const syncOn = settingsSyncOn(useUserSyncStatus())
-  const secretNote = syncOn
-    ? 'Saved encrypted in this browser. Your sync key encrypts a copy on Dash Platform for your other devices.'
-    : 'Saved encrypted in this browser. If you turn on settings sync, an encrypted copy goes to Dash Platform.'
+  const sync = useIdentitySettingsSync()
   const idBase = useId()
   const kept = existing?.secrets ?? {}
   const manual = preset.kind === 'ipfs-kubo' ? corsFix('kubo', '', typeof window === 'undefined' ? 'https://forge.dashhq.org' : window.location.origin) : null
@@ -211,7 +208,14 @@ export function ProfileForm({
             />
             {hint || f.secret ? (
               <p id={`${id}-hint`} className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">
-                {f.secret ? secretNote : null}
+                {f.secret ? (
+                  <SettingsSyncHint
+                    state={sync}
+                    on="Saved encrypted in this browser. Your sync key encrypts a copy on Dash Platform for your other devices."
+                    unknown="Saved encrypted in this browser. With settings sync on, an encrypted copy goes to Dash Platform."
+                    unavailable="Saved encrypted in this browser."
+                  />
+                ) : null}
                 {keepable ? ` ${KEEP_NOTE}` : null}
                 {f.secret && hint ? ' ' : null}
                 {hint ? (
