@@ -21,6 +21,9 @@ export const PEER_SOURCE = 'ipfs-peer://bitswap'
 /** localStorage key: `off` turns peer reads off in this browser. */
 export const PEER_SETTING_KEY = 'forge.ipfsPeer'
 
+/** A gateway read that serves within this long (plus its bytes at {@link PEER_FLOOR_BYTES_PER_MS}), where the peer had not, counts against peer reads ({@link peerFirst}). */
+const GATEWAY_QUICK_MS = 500
+
 /** Failed or stalled peer reads in a row that switch peer reads off for {@link BREAKER_MS}. */
 const BREAKER_FAILURES = 3
 const BREAKER_MS = 5 * 60_000
@@ -28,6 +31,8 @@ const BREAKER_MS = 5 * 60_000
 let peer: Promise<IpfsPeer | null> | null = null
 let resolvedPeer: IpfsPeer | null = null
 let failuresInRow = 0
+/** When the latest failure counted toward the breaker was. */
+let failureCountedAt = -Infinity
 let offUntil = 0
 const totals = { reads: 0, served: 0, fellBack: 0, bytes: 0 }
 
@@ -143,12 +148,13 @@ export function ipfsCidOf(uris: readonly string[]): string | null {
 /** Bytes `[start, end)` of `cid` from IPFS peers, for {@link peerFirst}. No bootstrap peer connected yet: `race` at once, so a gateway races the dial. */
 export async function peerReadRange(cid: string, start: number, end: number, { signal, progress, hurry, race }: PeerReadControl): Promise<Uint8Array> {
   const cold = resolvedPeer === null || !resolvedPeer.reachable()
+  const startedAt = Date.now()
   if (cold) race()
   const p = await startedPeer()
   if (p === null) throw new Error('the IPFS peer did not start')
   // A cold read the gateway wins is not held against the peer, unless the dial then fails too:
   // otherwise an unreachable bootstrap peer would never trip the breaker.
-  if (cold) void p.connect().then(() => p.reachable() || noteFailure())
+  if (cold) void p.connect().then(() => p.reachable() || noteFailure(startedAt))
   return p.readRange(cid, start, end, { signal, onBlock: progress, onSlow: hurry })
 }
 
@@ -231,6 +237,7 @@ export function peerFirst<T>(
   if (cancel?.aborted) return Promise.reject(new Error('cancelled'))
   totals.reads += 1
   const event: ReadEvent = { what, start: now() }
+  const startedAt = Date.now()
   log.push(event)
   if (log.length > 100) log.shift()
   const peerCtl = new AbortController()
@@ -238,6 +245,9 @@ export function peerFirst<T>(
   return new Promise<T>((resolve, reject) => {
     let done = false
     let gatewayStarted = false
+    let gatewayStartedAt = 0
+    // A large read takes the gateway longer even when only the peer is slow.
+    const quickMs = GATEWAY_QUICK_MS + (Number.isFinite(bytes) ? bytes / PEER_FLOOR_BYTES_PER_MS : 0)
     let peerFailed = false
     let cold = false
     let gatewayError: { e: unknown } | null = null
@@ -267,18 +277,21 @@ export function peerFirst<T>(
         failuresInRow = 0
       } else {
         totals.fellBack += 1
-        if (!cold || peerFailed) noteFailure()
+        // Held against the peer when it failed, or the gateway was quick where the peer was not: a
+        // gateway as slow as the peer means the node behind both was, which peer reads do not fix.
+        if ((!cold || peerFailed) && (peerFailed || Date.now() - gatewayStartedAt < quickMs)) noteFailure(startedAt)
       }
       resolve(v)
     }
     const lose = (): void => {
       if (!peerFailed || gatewayError === null || !finish('neither')) return
-      noteFailure()
+      noteFailure(startedAt)
       reject(gatewayError.e)
     }
     const startGateway = (): void => {
       if (gatewayStarted || done) return
       gatewayStarted = true
+      gatewayStartedAt = Date.now()
       event.gateway = now()
       clearTimeout(timer)
       gatewayRead(gatewayCtl.signal).then(
@@ -322,7 +335,15 @@ export function peerFirst<T>(
   })
 }
 
-function noteFailure(): void {
+/**
+ * Count a failed or overtaken peer read that started at `startedAt` toward the breaker. Reads that
+ * were already in flight when the latest failure was counted are the same episode and do not count
+ * again: an IPFS node that stalls for a moment holds up every read at once, and its gateway with
+ * them, which is no reason to stop asking peers.
+ */
+function noteFailure(startedAt: number): void {
+  if (startedAt < failureCountedAt) return
+  failureCountedAt = Date.now()
   failuresInRow += 1
   if (failuresInRow >= BREAKER_FAILURES) {
     offUntil = Date.now() + BREAKER_MS
@@ -336,6 +357,7 @@ export function resetPeerReads(): void {
   peer = null
   resolvedPeer = null
   failuresInRow = 0
+  failureCountedAt = -Infinity
   offUntil = 0
   totals.reads = 0
   totals.served = 0
