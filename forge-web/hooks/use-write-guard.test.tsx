@@ -167,6 +167,22 @@ describe('useWriteGuard with an empty balance', () => {
     expect(guard.check(issue)).toBe(true)
   })
 
+  it('asks once for the key fix and the write when the key has budget left but not enough', () => {
+    const issue = sumPreviews([previewCreate('issue')])
+    const admission = BigInt(issue.admit.balance)
+    const renewal = BigInt(KEY_RENEW_CREDITS)
+    state.keyLimits = { expiresAt: null, remaining: 1n, total: 500_000_000n }
+    state.balance = '0'
+    act(() => root.render(<Probe />))
+    expect(guard.check(issue)).toBe(false)
+    expect(openTopUp).toHaveBeenLastCalledWith({ blocker: 'balance', keyBlocker: 'key-budget', shortfall: admission + renewal, need: admission + renewal })
+
+    state.balance = String(admission + renewal)
+    act(() => root.render(<Probe />))
+    expect(guard.check(issue)).toBe(false)
+    expect(openTopUp).toHaveBeenLastCalledWith(expect.objectContaining({ blocker: 'key-budget' }))
+  })
+
   it('opens the key sheet when renewal is funded, even if the issue alone would be short', () => {
     state.balance = String(KEY_RENEW_CREDITS)
     state.keyLimits = { expiresAt: null, remaining: 0n, total: 500_000_000n }

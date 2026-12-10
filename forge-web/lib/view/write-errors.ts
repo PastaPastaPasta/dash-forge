@@ -49,6 +49,8 @@ export interface TopUpReason {
   readonly blocker: 'balance' | 'key-budget' | 'key-expiry' | 'key-disabled' | 'key-missing' | 'key-level'
   readonly keyBlocker?: Exclude<TopUpReason['blocker'], 'balance'>
   readonly measuredAdmission?: true
+  /** The balance a top-up in the sheet before this one confirmed, when the session's read may still lag it. */
+  readonly confirmedBalance?: bigint
   readonly shortfall?: bigint
   /** What the write needs available in that budget (credits), when known: the sheet works out what is still short from it once the funds change. */
   readonly need?: bigint

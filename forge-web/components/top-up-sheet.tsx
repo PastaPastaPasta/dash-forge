@@ -156,7 +156,7 @@ export function TopUpSheet(): JSX.Element | null {
         setLeaving(false)
       }
     }
-    if (pendingKey) openTopUp({ blocker: pendingKey })
+    if (pendingKey) openTopUp({ blocker: pendingKey, ...(landed?.balance != null ? { confirmedBalance: landed.balance } : {}) })
     else close()
   }
   const nextButton = next === null ? null : (
@@ -170,7 +170,8 @@ export function TopUpSheet(): JSX.Element | null {
   const keyProblem = blocker !== 'balance'
   const pasted = storage === 'session'
   const keyFee = keySetupCredits(storage, blocker)
-  const renewalShort = now.balance !== null && now.balance < BigInt(keyFee)
+  const knownBalance = now.balance !== null && reason.confirmedBalance !== undefined && reason.confirmedBalance > now.balance ? reason.confirmedBalance : now.balance
+  const renewalShort = knownBalance !== null && knownBalance < BigInt(keyFee)
   // A stored Forge browser key with a budget can take more budget in place.
   const canTopUpKey = reason.blocker === 'key-budget' && storage === 'vault' && keyLimits?.total != null
   // A key a wallet granted through App Connect is renewed in that wallet; the identity file or

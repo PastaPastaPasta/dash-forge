@@ -99,6 +99,12 @@ export function useWriteGuard(): WriteGuard {
         return false
       }
       const a = affordability(need, available, keyLimits)
+      if (!a.ok && a.blocker === 'balance' && !affordability(need, a.need, keyLimits).ok) {
+        // The key cannot cover this write either: one top-up pays for its fix and the write.
+        const total = BigInt(keySetupCredits(storage)) + a.need
+        openTopUp({ blocker: 'balance', keyBlocker: 'key-budget', need: total, shortfall: total - available })
+        return false
+      }
       if (!a.ok) {
         const measured = a.blocker === 'balance' && typeof need !== 'number' && need.admit.measured && need.admit.balance > shownCredits(need)
         openTopUp({ blocker: a.blocker, shortfall: a.shortfall, need: a.need, ...(measured ? { measuredAdmission: true } : {}) })

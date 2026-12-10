@@ -118,6 +118,14 @@ describe('the top-up sheet', () => {
     expect(useUiStore.getState().loginView).toBe('import')
   })
 
+  it('trusts the balance a top-up just confirmed while the session read lags', () => {
+    session.balance = '0'
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry' }))
+    expect(document.body.textContent).toContain('Top up first.')
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry', confirmedBalance: 200_000_000n }))
+    expect(document.body.textContent).not.toContain('Top up first.')
+  })
+
   it.each(['key-missing', 'key-level'] as const)('budgets for first registration for %s', (blocker) => {
     session.balance = '30000000'
     act(() => useUiStore.getState().openTopUp({ blocker }))
