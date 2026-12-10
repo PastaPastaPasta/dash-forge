@@ -19,10 +19,12 @@ let proved = false
 const reads: string[] = []
 let banReads = 0
 let memberReads = 0
+let failing: string | null = null
 
 vi.mock('../sdk', () => ({
   queryDocumentsWithProof: async (_sdk: unknown, q: { documentTypeName: string }) => {
     reads.push(q.documentTypeName)
+    if (q.documentTypeName === failing) throw new Error('transport error')
     return { documents: docs[q.documentTypeName] ?? [] }
   },
 }))
@@ -79,6 +81,7 @@ beforeEach(() => {
   reads.length = 0
   banReads = 0
   memberReads = 0
+  failing = null
 })
 
 describe('scanAssignedAndMentions: moderation (Q5)', () => {
@@ -95,6 +98,14 @@ describe('scanAssignedAndMentions: moderation (Q5)', () => {
     const result = await scanAssignedAndMentions({} as never, forge, 'testnet', ME, null, [])
     expect(result.assigned.map((t) => t.repo?.name)).toEqual(['other-project', 'other-project'])
     expect(reads.filter((type) => type === 'repo')).toHaveLength(1)
+  })
+
+  it('still lists external assignments when their repo read fails', async () => {
+    docs.event = [{ ...hide('issue1', OWNER), kind: 6, value: ME }]
+    docs.issue = [{ ...issue(1, OWNER, ''), repoId: 'elsewhere' }]
+    failing = 'repo'
+    const result = await scanAssignedAndMentions({} as never, forge, 'testnet', ME, null, [])
+    expect(result.assigned.map((t) => [t.id, t.repo])).toEqual([['issue1', null]])
   })
 
   it('leaves out what a banned identity wrote', async () => {

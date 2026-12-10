@@ -103,7 +103,7 @@ export function LandingPage(): JSX.Element {
           <Link href="/start/" className={buttonClass({ variant: 'ghost', size: 'lg' })} data-testid="hero-getting-started">
             <BookOpen className="h-4 w-4" aria-hidden /> Getting started
           </Link>
-          <Link href="/docs/verify-forge/" className="inline-flex rounded-md hover:underline" title="How your browser verifies reads">
+          <Link href="/docs/verify-forge/" className="inline-flex rounded-md hover:underline" title="How your browser verifies reads" aria-label="How your browser verifies reads">
             <VerificationChip
               segments={[
                 {
@@ -233,7 +233,7 @@ export function LandingPage(): JSX.Element {
             <Step
               icon={<Upload className="h-4 w-4 text-forge-500" aria-hidden />}
               title="3. Push with git"
-              body="Push to a dash:// remote with git. Store your code on your own storage or on Dash Platform."
+              body="Create a repo here or with dg, then git push to its dash:// remote. Your code goes to your storage or to Platform."
               link={{ href: DOCS.quickStart, label: 'Quick start' }}
             />
           </ol>

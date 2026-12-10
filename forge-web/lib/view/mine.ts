@@ -581,7 +581,7 @@ export async function scanAssignedAndMentions(
   const scannedIds = scanned.flatMap((r) => r.assignedIds).filter((t) => !unassigned.has(t))
   const assignedRows = await readTargetsByIds(sdk, forge, [...new Set([...scannedIds, ...fromIndex])])
   const missing = [...assignedRows.values()].map((row) => row.repoId).filter((id) => !repoOf.has(id))
-  for (const [id, repo] of await readReposByIds(sdk, forge, missing)) repoOf.set(id, repo)
+  for (const [id, repo] of await readReposByIds(sdk, forge, missing).catch(() => new Map<string, RepoLite>())) repoOf.set(id, repo)
   const newestFirst = (a: TargetRow, b: TargetRow): number => b.createdAt - a.createdAt
   return {
     assigned: [...assignedRows.values()].map((t) => ({ ...t, repo: repoOf.get(t.repoId) ?? null })).sort(newestFirst),

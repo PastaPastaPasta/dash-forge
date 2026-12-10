@@ -162,6 +162,8 @@ export function shortRepoPath(repo: { readonly owner: string; readonly name: str
  */
 const OWNER_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9.-]*$/
 const NAME_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+/** A path of one segment that opens a profile: an identity id, a DPNS label or a `.dash` name. Any other dotted name is a missing file and stays a 404. */
+const PROFILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9-]*(\.dash)?$/i
 
 /**
  * Whether this build hands out short URLs. Not the IPFS variant (`pnpm build:ipfs`): a short URL
@@ -334,7 +336,7 @@ export const SHORT_URL_EXPAND_SOURCE = `function (pathname, base, reserved) {
   var dec = function (s) { try { return decodeURIComponent(s); } catch (e) { return null; } };
   var owner = dec(parts[0]);
   if (parts.length === 1) {
-    return owner !== null && reserved.indexOf(owner.toLowerCase()) < 0 && ${OWNER_SEGMENT}.test(owner)
+    return owner !== null && reserved.indexOf(owner.toLowerCase()) < 0 && ${PROFILE_SEGMENT}.test(owner)
       ? base + '/u/?name=' + encodeURIComponent(owner) : null;
   }
   var name = dec(parts[1]);
@@ -454,7 +456,7 @@ export function expandShortPath(pathname: string, base: string, reserved: readon
   }
   const owner = dec(parts[0]!)
   if (parts.length === 1) {
-    return owner !== null && !reserved.includes(owner.toLowerCase()) && OWNER_SEGMENT.test(owner)
+    return owner !== null && !reserved.includes(owner.toLowerCase()) && PROFILE_SEGMENT.test(owner)
       ? `${base}/u/?name=${encodeURIComponent(owner)}` : null
   }
   let name = dec(parts[1]!)

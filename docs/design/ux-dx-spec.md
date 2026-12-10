@@ -234,7 +234,7 @@ Filters (state/label/assignee/author) client-side over paged proof-verified read
 Newest `release` per tag. Assets are URLs into the owner's storage with `sha256`, streamed-hashed on download; a mismatch turns the row red and blocks the save. *"Published by <maintainer>"* is always shown, because a revoked maintainer can delete their releases; a superseded release for the tag is listed as *"previous"*.
 
 ### 5.10 Notifications (local-only)
-`/notifications` + header badge. Subscriptions are local: repos you own or belong to, issues/PRs you authored or commented on, starred repos (opt-in). Polls the `(repoId, $createdAt)` feeds and comment indexes every 60 s while open, keyed by last-seen `$createdAt`. Empty-state copy: *"Notifications are computed in this browser from the chain. Nothing is sent to you; nothing leaves your device."* No email, push or cross-device sync, by design.
+`/notifications` + header badge. Subscriptions are local: repos you own or belong to, issues/PRs you authored or commented on, starred repos (opt-in). Polls the `(repoId, $createdAt)` feeds and comment indexes every 60 s while open, keyed by last-seen `$createdAt`. Empty-state copy: *"This browser checks Dash Platform for activity while a Forge tab is open."* Where a notification service is configured, it adds where to set up email or push (Settings → Notifications).
 
 ### 5.11 Search
 - Jump box: `owner/name`, `@name`, `#n` in repo context.
