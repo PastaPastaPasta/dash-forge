@@ -135,7 +135,7 @@ dg pr list <your id>/project --state all
 dg storage status <your id>/project                                 # every copy of every pack answers
 ```
 
-Then open `https://forge.dashhq.org/<your id>/project`. Run `dg storage advertise <your id>/project` once, so readers and the web app know where the packs live.
+Then open `https://testnet-forge.dashhq.org/<your id>/project`. For a mainnet import, use `https://forge.dashhq.org/<your id>/project`. Run `dg storage advertise <your id>/project` once, so readers and the web app know where the packs live.
 
 ## 5. Keep it in sync
 
@@ -183,11 +183,11 @@ When Forge becomes the home:
    ```
 4. **Tell contributors** how to get set up: install `dg` and `git-remote-dash`, `dg auth new`, then `dg repo clone <your id>/project`. Reading and cloning need no identity; pushing, issues and reviews do.
 
-A DPNS username makes addresses readable: `dg auth name register <label>`, then `dash://<label>/project` and `forge.dashhq.org/<label>/project` work everywhere. Names of 3–19 characters made only of `a`–`z`, `0`, `1` and `-` are contested and refused, so pick one with another digit or longer than 19 characters (for example `alice-project2`); see [Identity and keys](identity-and-keys.md#what-an-identity-is).
+A DPNS username makes addresses readable: `dg auth name register <label>`, then `dash://<label>/project` and the web address `/<label>/project` work on that network. Names of 3–19 characters made only of `a`–`z`, `0`, `1` and `-` are contested and refused, so pick one with another digit or longer than 19 characters (for example `alice-project2`); see [Identity and keys](identity-and-keys.md#what-an-identity-is).
 
 ## 7. Invite collaborators
 
-Each collaborator needs their own Dash identity (`dg auth new`) and sends you its id (`dg auth status` shows it). Then:
+Each person signs in with their own Dash identity and runs `dg collab accept <your id>/project` on the repository's network. Ask for their identity id (`dg auth status` shows it) or DPNS name. As the owner, run:
 
 ```sh
 dg collab add <your id>/project <their identity id> --role writer       # or --role maintainer
@@ -198,7 +198,8 @@ dg collab list <your id>/project
 |---|---|
 | Write | `writer` |
 | Maintain / Admin | `maintainer` |
-| Triage, Read | none needed: anyone can open issues and PRs, comment and review |
+| Triage | `triage` to close, label or assign any issue or pull request |
+| Read | Anyone can read public content. Give `reader` access for a private repository or for members-only content. |
 
 [Collaborating](collaborating.md#members) says what each role can do. Only the repository's owner can add or remove members, and consensus enforces it.
 
@@ -262,10 +263,11 @@ For example, the dry run of a repository with about 800 KiB of packs, 36 PRs, 20
 | **Transferring a repository** | Not possible: the owner is fixed | Create a repository under the new owner and push to it (history is unchanged) |
 | **Deleting a repository, issue or PR** | Not possible: they are permanent | Archive the repository (`dg repo archive`), close issues and PRs |
 | **Git LFS** | Not supported | Keep large binaries out of git; attach them to releases, which go to your storage |
-| **`https://` clone URLs, shallow clones** | `dash://` only (needs `git-remote-dash`); no `--depth` ([E205](../errors.md#e205)) | `git clone --filter=blob:none` for a light clone; the web app offers a zip of any branch |
+| **HTTPS pushes, shallow clones over `dash://`** | Push with `dash://` and `git-remote-dash`. Public repositories also have [read-only HTTPS clone URLs](../FAQ.md#can-i-clone-with-plain-git). The `dash://` helper refuses `--depth` ([E205](../errors.md#e205)) | `git clone --filter=blob:none` for a light clone; the web app offers a zip of any branch |
 | **Email notifications** | None on forge.dashhq.org or testnet-forge.dashhq.org: no server sends them. A site operator can run the optional [forge-notify](../hosting/forge-notify.md) service for email and Web Push | The web app's **Notifications**, or a webhook to your own notifier |
 | **Code search** | Within one repository, in the web app: built in your browser from the repository's files, the default branch only for a large repository ([Search the code](quick-start.md#search-the-code)). No search across repositories: that needs an indexer, and Forge runs none | `git grep` in a clone |
-| **Secret scanning, Dependabot** | None | Run those tools locally or in your own CI |
+| **Secret scanning** | A public push checks newly published files and can refuse likely secrets ([E807](../errors.md#e807)). See [what your version checks](quick-start.md#secrets-in-a-push). | Scan existing history locally or in CI |
+| **Dependabot** | Forge has no automatic dependency updates | Run a dependency updater in your own CI |
 | **Private repositories in the web app** | The web app reads private repositories and supports creating, editing, renaming and deleting files, issues, PRs, reviews and PR merges, but can't update branches or apply suggestions in them yet | Use `dg` for those |
 
 The [FAQ](../FAQ.md) has more on what Forge is and isn't.

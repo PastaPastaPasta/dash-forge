@@ -29,18 +29,6 @@ You need two programs on your `PATH`:
 
 You also need **git 2.44 or newer**. An older git works for most repositories, but refuses to clone a history with a malformed author or committer line ([E511](../errors.md#e511)).
 
-### Build from source
-
-You need Rust (the repository pins the version; rustup installs it for you) and `protoc` 25 or newer. [BUILDING.md](../BUILDING.md) explains both.
-
-```sh
-git clone https://github.com/PastaPastaPasta/dash-forge && cd dash-forge
-cargo install --locked --path crates/dg
-cargo install --locked --path crates/git-remote-dash
-```
-
-`cargo install` puts both binaries in `~/.cargo/bin`, which rustup already added to your `PATH`.
-
 ### Prebuilt binaries (Linux and macOS)
 
 This one line installs the latest release's checksum-verified binaries into `~/.local/bin`:
@@ -52,6 +40,18 @@ curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/i
 The latest release, v0.3.2, works on mainnet and testnet, with testnet as its default network.
 
 [INSTALL.md](../INSTALL.md) covers what the script checks (the SHA-256, and the build attestation when `gh` is installed), manual downloads, Windows (WSL), `cargo binstall`, and pinning a version.
+
+### Build from source
+
+Install the pinned Rust toolchain with rustup and use `protoc` 25 or newer. On Linux you also need a C compiler, `clang`, `pkg-config` and the OpenSSL headers. [Building from source](../BUILDING.md) lists the packages.
+
+```sh
+git clone https://github.com/PastaPastaPasta/dash-forge && cd dash-forge
+cargo install --locked --path crates/dg
+cargo install --locked --path crates/git-remote-dash
+```
+
+`cargo install` puts both binaries in `~/.cargo/bin`, which rustup already added to your `PATH`.
 
 ### Check the install
 
@@ -134,7 +134,9 @@ With a sealed key file, each command that signs asks for the passphrase once:
 - A plain `git push` asks on the terminal, once per push.
 - Without a terminal (a GUI git client, a cron job) the push stops with [`E303`](../errors.md#e303) before anything is written. Its message names the ways out: run it in a terminal, keep the key in the OS keychain, or set `DASH_FORGE_PASSPHRASE` (or a [`dfk1:` key](identity-and-keys.md)) for scripts.
 
-`git push` and `git clone` use the same network: `git-remote-dash` reads the one `dg` recorded, so plain git commands need no flags or environment either. A repository's own git config (`dash.network`, which `dg init` and `dg repo clone` write) wins over it, and `DASH_FORGE_NETWORK` wins over both. Inside such a clone, `dg` uses the repository's network too, and commands that leave out the repository use the clone's (`dg issue list`, `dg pr view 3`, `dg issue label 3 add bug`, `dg release download v1.0`), as `gh` does; `-R <owner>/<name>` names another one. In a clone of a fork, `dg pr create` opens the PR in the fork's parent.
+**Which network?** `dg` checks `--network` first, then the clone's local or worktree `dash.network` for commands that use the current repository, then `config.toml`, `DASH_FORGE_NETWORK` and the network recorded in your key. Plain `git clone` and `git push` check `DASH_FORGE_NETWORK` first, then `dash.network` at any git config scope, then `config.toml`. A global `dash.network` applies only to plain git. `dg` warns when a higher setting overrides the network in the environment. Both tools default to testnet. When `dg` runs git for you, it passes its chosen network to git.
+
+Inside a clone, commands that leave out the repository use the clone's (`dg issue list`, `dg pr view 3`, `dg issue label 3 add bug`, `dg release download v1.0`), as `gh` does; `-R <owner>/<name>` names another one. In a clone of a fork, `dg pr create` opens the PR in the fork's parent.
 
 Then check everything:
 
@@ -143,9 +145,9 @@ dg auth status      # identity, key, budget left, expiry, balance, where the key
 dg doctor --fix     # free, local fixes only: file modes and config directories
 ```
 
-`git push` has a cost guard that is on by default: a push estimated above 0.05 DASH asks before it spends. A small push goes through (one with its packs on Platform is quoted about 0.012 DASH on bonsia), a megabyte of packs on Platform asks. `dg doctor` shows the guard in its `cost guard` row. `dg doctor --fix` only makes local fixes and never spends anything.
+`git push` has a cost guard that is on by default: a push estimated above 0.05 DASH asks before it uploads the pack. Small pushes usually go through. Storing a megabyte of packs on Platform costs enough to trigger the prompt. `dg doctor` shows the guard in its `cost guard` row. `dg doctor --fix` only makes local fixes and never spends anything.
 
-Your identity id is the long base58 string, such as `ExampLeidentityExampLeidentityExampLeidentEx`. You will use it in repository addresses. A DPNS username is optional: `dg auth name register <label>`. It needs your identity's master key once, so pass the identity file with `--master <file>` or type the 12-word recovery phrase when asked; the limited key `dg auth login` stored cannot sign it. A name with a digit other than 0 or 1 cost about 0.0007 DASH on bonsia (`dg` quotes an upper bound of 0.001). Names work everywhere a repository address does: `forge.dashhq.org/alice/project`, `git clone dash://alice/project` and `dg … alice/project`.
+Your identity id is the long base58 string, such as `ExampLeidentityExampLeidentityExampLeidentEx`. You will use it in repository addresses. A DPNS username is optional: `dg auth name register <label>`. It needs your identity's master key once, so pass the identity file with `--master <file>` or type the 12-word recovery phrase when asked; the limited key `dg auth login` stored cannot sign it. `dg` shows the registration price before you confirm. Names work everywhere a repository address does: `forge.dashhq.org/alice/project`, `git clone dash://alice/project` and `dg … alice/project`.
 
 ---
 
@@ -322,9 +324,12 @@ It **refuses** a branch or tag that adds one of these, with [E807](../errors.md#
 - a PEM private key (`-----BEGIN … PRIVATE KEY-----` with a key inside)
 - an AWS access key ID together with its secret
 - a GitHub or GitLab token whose built-in checksum is valid
+
+The v0.3.2 helper warns about WIF keys and has no specific check for Forge keys or recovery phrases. To refuse the three formats below, use a `git-remote-dash` newer than v0.3.2 ([build from source](#build-from-source) until the next release).
+
 - a Dash Forge secret key (`dfk1:`, `dfrk1:`, or `fue1:`)
 - a Dash or Bitcoin private key in WIF form whose checksum is valid
-- a 12- or 24-word English BIP-39 recovery phrase whose checksum is valid
+- a 12- or 24-word English BIP-39 recovery phrase in lowercase on one line, with spaces between the words and a valid checksum
 
 It **warns** and pushes anyway for:
 

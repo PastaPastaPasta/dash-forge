@@ -2,6 +2,8 @@
 
 How bytes are compressed before they ever hit Platform, what each byte costs, and which data can be deleted and refunded. The fee constants are Platform's `FEE_VERSION3` (`rs-platform-version/src/version/fee/v3.rs`, in use from protocol 14); the per-write figures are the ones measured on devnets and used by the cost engines (`forge_core::cost::push_fees` in `crates/forge-core/src/cost.rs`, and `forge-web/lib/sdk/cost.ts`). **Every measured figure here is from a devnet and is to be re-measured on testnet (Platform 5.0.0-rc.4)**, which uses the same fee schedule. The on-chain model is forge-v2 ([contracts/forge-v2.md](contracts/forge-v2.md)). [guides/costs.md](guides/costs.md) is the one table of what Forge costs, and wins if the two ever disagree.
 
+The [cost guide](guides/costs.md#what-each-action-costs) also includes measurements from testnet. Its members-only estimates use `ENABLE_ANCHOR_CREDITS` and `ENABLE_WRAP_CREDITS` in [audience.ts](../forge-web/lib/view/audience.ts) and `enable_estimate` in [keys.rs](../crates/dg/src/keys.rs). The live tests for [passkeys](../forge-web/lib/auth/passkey-vault.live.test.ts) and [boards](../forge-web/lib/repo/boards.live.test.ts) record balance changes for each step.
+
 ## 1. Compression: blobs are never stored raw
 
 Forge stores **git packfiles**, not loose blobs, at every layer (push transport, `chunk` docs, external backends). A packfile applies two compression stages:

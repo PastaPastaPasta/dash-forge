@@ -50,10 +50,6 @@ You, directly, and only for what you write. Platform fees come from your identit
 
 Measured on testnet: creating a repository costs about **0.0024 DASH**. A push to your own bucket costs about **0.004–0.0055 DASH**. An issue costs about 0.0012 DASH, and a fork of a small repository about 0.008 DASH. Storing packs on Platform costs up to about 0.39 DASH per MiB. Mainnet charges the same amounts in real Dash. The full table is in [Costs](guides/costs.md).
 
-## What happened to devnet bonsia?
-
-Retired; everything on it is gone. See the [archived devnet move notes](archive/devnet-move.md).
-
 ## Is it on mainnet?
 
 Yes, since 2026-11-24, at [forge.dashhq.org](https://forge.dashhq.org).
@@ -103,7 +99,7 @@ Also not available, and by design: hosted CI (bring a [runner](guides/self-host-
 
 ## Can I use a username instead of the long identity id?
 
-Yes: register a DPNS username in the web app (Settings → Choose a username), with `dg auth name register <label>`, or in the Dash bridge. Then `forge.dashhq.org/alice/project`, `@alice` in the web header's jump box, `git clone dash://alice/project` and `dg … alice/project` all resolve it, with a proof-verified DPNS read. `dg repo list --owner` and granting access (`dg collab add`) still take the identity id.
+Yes: register a DPNS username in the web app (Settings → Choose a username), with `dg auth name register <label>`, or in the Dash bridge. Then `forge.dashhq.org/alice/project`, `@alice` in the web header's jump box, `git clone dash://alice/project` and `dg … alice/project` all resolve it, with a proof-verified DPNS read. `dg repo list --owner alice` and `dg collab add <owner>/<repo> alice` also accept a DPNS name.
 
 ## Can I clone with plain git?
 
