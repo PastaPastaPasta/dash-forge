@@ -37,6 +37,14 @@ afterEach(() => {
 })
 
 describe('ProfileForm secret fields', () => {
+  it.each([['r2', 'r2-main'], ['minio', 's3-main']] as const)('leaves the %s example endpoint in the placeholder', (provider, name) => {
+    act(() => root.render(<ProfileForm provider={provider} existing={null} onChange={() => undefined} />))
+    expect(field('endpoint').value).toBe('')
+    expect(field('endpoint').placeholder).toMatch(/^https:/)
+    expect(field('name').value).toBe(name)
+    expect(host.textContent).toContain('CORS')
+  })
+
   it('keeps typed secrets out of the DOM and still hands them to the profile', () => {
     const onChange = vi.fn<(p: StorageProfile, problem: string | null) => void>()
     act(() => root.render(<ProfileForm provider="aws" existing={null} onChange={onChange} />))

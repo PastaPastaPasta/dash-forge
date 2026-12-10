@@ -18,6 +18,12 @@ import { idbPut, resetMemoryStores } from '@/lib/idb'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { WrongMasterKeyError } from '@/lib/auth/limited-key'
 
+const net = vi.hoisted(() => ({ value: 'testnet' as 'testnet' | 'mainnet' }))
+vi.mock('@/lib/constants', async (original) => {
+  const real = await original<typeof import('@/lib/constants')>()
+  return { ...real, get ACTIVE_NETWORK() { return real.NETWORKS[net.value] } }
+})
+
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
 const WORDS = Array(12).fill('abandon').join(' ')
 const PASS = 'fake-passphrase-not-real-123'
@@ -67,7 +73,7 @@ function type(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   el.dispatchEvent(new Event('input', { bubbles: true }))
 }
 const button = (text: RegExp): HTMLButtonElement => [...host.querySelectorAll('button')].find((b) => text.test(b.textContent ?? '')) as HTMLButtonElement
-const render = (): void => act(() => root.render(<KeyRevokeDialog unlimited={false} onClose={onClose} />))
+const render = (unlimited = false): void => act(() => root.render(<KeyRevokeDialog unlimited={unlimited} onClose={onClose} />))
 async function unlock(): Promise<void> {
   act(() => type(host.querySelector<HTMLInputElement>('#revoke-unlock-passphrase')!, PASS))
   await act(async () => button(/^Unlock$/).click())
@@ -82,6 +88,7 @@ beforeEach(() => {
   auth.scope = 'signing'
   auth.passkeyProblem = 'Checking whether passkeys work on this page.'
   auth.passkeys = []
+  net.value = 'testnet'
   auth.revokeStored.mockReset()
   auth.unlockMore.mockClear()
   onClose.mockClear()
@@ -169,14 +176,16 @@ describe('KeyRevokeDialog', () => {
     expect(note).toMatch(/notifications/)
   })
 
-  it('on testnet, a key the wallet granted is disconnected in the wallet first; the recovery phrase stays below', () => {
-    expect(ACTIVE_NETWORK.network).toBe('testnet')
+  it.each(['testnet', 'mainnet'] as const)('on %s, leads with wallet disconnect for a limited wallet key', (network) => {
+    net.value = network
     auth.scope = 'full'
     auth.origin = 'app-connect'
     render()
     expect(host.querySelector('[data-testid="revoke-in-wallet"]')!.textContent).toMatch(/More → Tools → Connections and disconnect Dash Forge/)
     expect(host.querySelector('[data-testid="revoke-with-phrase-heading"]')!.textContent).toBe('Or use your recovery phrase instead')
     expect(host.querySelector('[data-testid="key-revoke-dialog"]')).not.toBeNull()
+    render(true)
+    expect(host.querySelector('[data-testid="revoke-in-wallet"]')).toBeNull()
     // Keys a renewal left live are disabled only by the master key: no wallet-first then.
     auth.heldOnly = [4]
     render()

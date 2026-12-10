@@ -113,7 +113,7 @@ export function DevicesKeys(): JSX.Element {
               <ShieldOff className="h-3.5 w-3.5" aria-hidden /> Disable all other keys
             </Button>
             <span className="text-[12px] text-anvil-600 dark:text-anvil-300">
-              Disables {others.length === 1 ? 'the 1 signing key' : `the ${others.length} signing keys`} other than this browser&apos;s, wallet sign-ins and other apps&apos; keys included.
+              Disables {others.length === 1 ? 'the 1 authentication key' : `the ${others.length} authentication keys`} other than this browser&apos;s, wallet sign-ins and other apps&apos; keys included.
             </span>
           </div>
         ) : null}
@@ -335,7 +335,7 @@ function DisableOthersDialog({ rows, labels, onClose, onDone }: { rows: KeyRow[]
         }}
       >
         <p className="text-anvil-600 dark:text-anvil-300">
-          Your master key disables these {rows.length} {rows.length === 1 ? 'key' : 'keys'} on Platform: every signing key except this browser&apos;s own.
+          Your master key disables these {rows.length} {rows.length === 1 ? 'key' : 'keys'} on Platform. This browser keeps its own key.
           The master key is used once and is not stored. Your encryption, decryption and transfer keys stay.
         </p>
         <p className="rounded-md border border-caution/40 bg-caution/5 px-3 py-2 text-caution-700 dark:text-caution-400" data-testid="disable-others-warning">

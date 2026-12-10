@@ -15,7 +15,7 @@ import type { SyncOutcome } from '@/lib/user-sync/service'
 const auth = vi.hoisted(() => ({ unlockScope: 'full' as 'full' | 'signing' | null }))
 const ID = vi.hoisted(() => 'Owner11111111111111111111111111111111111111')
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: ID, signer: {}, origin: null, unlockScope: auth.unlockScope, controller: { noteOwnKey: vi.fn() } }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: ID, signer: {}, balance: '100000000000', groupKey: true, vaults: [{ identityId: ID, methods: ['passphrase'] }], origin: null, unlockScope: auth.unlockScope, controller: { noteOwnKey: vi.fn() } }) }))
 vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: vi.fn(), addSyncKeyWithPhrase: vi.fn(), turnOnSyncWithPhrase: vi.fn() }))
 
 import { FOR_NOW_LINE, LOCKED_SUMMARY, SYNCING_LINE, SyncNote, UNLOCK_LINE, UNLOCK_UNKNOWN_LINE } from './sync-note'
@@ -84,16 +84,16 @@ describe('the sync line after turning sync on', () => {
   it.each(['signing', null] as const)('a tab unlocked %s that never synced here: unlock, in words true whether sync is on or off', (scope) => {
     auth.unlockScope = scope
     show({ kind: 'local', syncedAt: null })
-    expect(note()).toBe(`${LOCKED_SUMMARY}${UNLOCK_UNKNOWN_LINE}`)
+    expect(note()).toContain(`${LOCKED_SUMMARY}${UNLOCK_UNKNOWN_LINE}`)
     expect(note()).not.toMatch(/this device only|stay on this device|other devices/i)
   })
 
   it('a reloaded tab (signing key only) on a device that synced: synced with your identity, and unlock to see them', () => {
     auth.unlockScope = 'signing'
     show({ kind: 'local', syncedAt: 1_700_000_000_000 })
-    expect(note()).toBe(`Synced with your identity${UNLOCK_LINE} Last synced ${formatDate(1_700_000_000_000)}.`)
+    expect(note()).toContain(`Synced with your identity${UNLOCK_LINE} Last synced ${formatDate(1_700_000_000_000)}.`)
     expect(note()).not.toMatch(/this device only/i)
-    expect(document.querySelectorAll('[data-testid="sync-note"] button')).toHaveLength(0)
+    expect(document.querySelector('[data-testid="sync-unlock"] input[type="password"]')).not.toBeNull()
   })
 
   it('the turn-on sheet stays until the tab takes the key, so "Turn on sync" never shows again under it', async () => {

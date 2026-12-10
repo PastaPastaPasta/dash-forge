@@ -22,17 +22,18 @@ import {
   type ProviderId,
   type StorageProfile,
 } from '@/lib/storage'
+import { useIdentitySettingsSync } from '@/hooks/use-user-sync'
+import { SettingsSyncHint } from '@/components/settings-sync-hint'
 import { CopyBlock } from '@/components/storage/copy-block'
 import { Input } from '@/components/ui/input'
 
-const SECRET_NOTE = 'Stored encrypted in this browser only. Never sent to Forge (there is no Forge server) and never written to Platform.'
 const KEEP_NOTE = 'Leave empty to keep the stored value.'
 
 type Values = Record<string, string | boolean>
 const SECRET_KEYS: readonly (keyof ProfileSecrets)[] = ['accessKeyId', 'secretAccessKey', 'sessionToken', 'apiAuth', 'pinningToken']
 
 /** Providers whose suggested profile name is the provider id itself (the rest get `-main`). */
-const BARE_NAMES: readonly ProviderId[] = ['aws', 'minio', 'pinata', 'kubo', 'pinning']
+const BARE_NAMES: readonly ProviderId[] = ['aws', 'pinata', 'kubo', 'pinning']
 
 function initialValues(provider: ProviderId, existing: StorageProfile | null): Values {
   const preset = providerPreset(provider)
@@ -50,7 +51,8 @@ function initialValues(provider: ProviderId, existing: StorageProfile | null): V
   }
   const defaults: Values = {}
   for (const [k, v] of Object.entries(preset.defaults)) if (v !== undefined) defaults[k] = v
-  return { name: BARE_NAMES.includes(provider) ? provider : `${provider}-main`, ...empty, ...defaults }
+  const name = BARE_NAMES.includes(provider) ? provider : `${provider === 'minio' ? 's3' : provider}-main`
+  return { name, ...empty, ...defaults }
 }
 
 const str = (v: string | boolean | undefined): string => (typeof v === 'string' ? v.trim() : '')
@@ -114,7 +116,7 @@ function fieldsFor(provider: ProviderId): FieldSpec[] {
   if (kind === 's3') {
     return [
       { key: 'name', label: 'Profile name' },
-      { key: 'endpoint', label: 'S3 endpoint' },
+      { key: 'endpoint', label: 'S3 endpoint', placeholder: provider === 'r2' ? 'https://<account-id>.r2.cloudflarestorage.com' : 'https://s3.example.org' },
       { key: 'region', label: 'Region' },
       { key: 'bucket', label: 'Bucket' },
       { key: 'publicUrl', label: 'Public URL', placeholder: 'https://pub-….r2.dev' },
@@ -156,6 +158,7 @@ export function ProfileForm({
 }): JSX.Element {
   const preset = providerPreset(provider)
   const [values, setValues] = useState<Values>(() => initialValues(provider, existing))
+  const sync = useIdentitySettingsSync()
   const idBase = useId()
   const kept = existing?.secrets ?? {}
   const manual = preset.kind === 'ipfs-kubo' ? corsFix('kubo', '', typeof window === 'undefined' ? 'https://forge.dashhq.org' : window.location.origin) : null
@@ -205,12 +208,19 @@ export function ProfileForm({
             />
             {hint || f.secret ? (
               <p id={`${id}-hint`} className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">
-                {f.secret ? SECRET_NOTE : null}
+                {f.secret ? (
+                  <SettingsSyncHint
+                    state={sync}
+                    on="Saved encrypted in this browser. Your sync key encrypts a copy on Dash Platform for your other devices."
+                    unknown="Saved encrypted in this browser. With settings sync on, an encrypted copy goes to Dash Platform."
+                    unavailable="Saved encrypted in this browser."
+                  />
+                ) : null}
                 {keepable ? ` ${KEEP_NOTE}` : null}
                 {f.secret && hint ? ' ' : null}
                 {hint ? (
                   <>
-                    {hint.text}
+                    {hint.text}{f.key === 'bucket' ? ' Allow this site in the bucket’s CORS rules. Test shows the rule if the check fails.' : null}
                     {hint.href ? (
                       <>
                         {' '}

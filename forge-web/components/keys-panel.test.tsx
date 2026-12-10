@@ -13,6 +13,7 @@ import { useUiStore } from '@/hooks/use-ui-store'
 
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
 const session = vi.hoisted(() => ({
+  network: 'testnet',
   origin: null as string | null,
   storage: 'vault' as 'vault' | 'session',
   low: false,
@@ -23,7 +24,7 @@ const session = vi.hoisted(() => ({
 
 vi.mock('@/lib/constants', async (orig) => {
   const real = await orig<typeof import('@/lib/constants')>()
-  return { ...real, ACTIVE_NETWORK: { ...real.ACTIVE_NETWORK, network: 'testnet' } }
+  return { ...real, ACTIVE_NETWORK: { ...real.ACTIVE_NETWORK, get network() { return session.network } } }
 })
 vi.mock('@/components/pending-renewal', () => ({ PendingRenewal: () => null }))
 vi.mock('@/contexts/auth-context', () => ({
@@ -51,6 +52,7 @@ const { KeysPanel } = await import('./keys-panel')
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
+  session.network = 'testnet'
   session.origin = null
   session.storage = 'vault'
   session.low = false
@@ -93,6 +95,15 @@ describe('renewal (fresh key made in this browser)', () => {
 })
 
 describe('renewal (key a wallet granted)', () => {
+  it('shows where to disconnect a mainnet wallet key outside Advanced', async () => {
+    session.network = 'mainnet'
+    session.origin = 'app-connect'
+    await show()
+    const line = [...host.querySelectorAll('p')].find((p) => p.textContent?.includes('More → Tools → Connections and disconnect Dash Forge'))
+    expect(line?.textContent).toContain('To disable this key in DashPay for Android')
+    expect(line!.closest('details')).toBeNull()
+  })
+
   it('offers "Renew in your wallet" but not as the primary while not due', async () => {
     session.origin = 'app-connect'
     await show()

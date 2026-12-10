@@ -11,9 +11,10 @@ import { Check, Circle, Link2, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
+import { writesPausedReason } from '@/lib/devnet-notice'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { FaucetButton } from '@/components/faucet-links'
-import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
+import { SyncKeySheet, useSyncKeyGuard, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { CopyRow } from '@/components/ui/copy-row'
@@ -58,6 +59,8 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
   const pathname = usePathname()
   const search = useSearchParams().toString()
   const [open, setOpen] = useState(false)
+  const checkSync = useSyncKeyGuard()
+  const paused = writesPausedReason()
   const step = keyStepOf(status)
   // A reloaded tab holds the signing key only: the sync key opens with the rest of the vault, here.
   if (unlockScope === 'signing') {
@@ -72,9 +75,10 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
       <p className="text-dense">Turn on settings sync to {what}. Forge keeps your organization key with your synced settings, so every device you sign in on has it.</p>
       {step !== null ? (
         <>
-          <Button variant="primary" onClick={() => setOpen(true)} data-testid={step === 'add' ? 'org-sync-add' : 'org-sync-turn-on'}>
+          <Button variant="primary" disabled={step === 'first' && paused !== null} onClick={() => { if (checkSync(step)) setOpen(true) }} data-testid={step === 'add' ? 'org-sync-add' : 'org-sync-turn-on'}>
             {step === 'add' ? ADD_SYNC_KEY : TURN_ON_ACTION}
           </Button>
+          {step === 'first' && paused ? <p>{paused}</p> : null}
           <SyncKeySheet mode={step} open={open} onClose={() => setOpen(false)} />
         </>
       ) : (
