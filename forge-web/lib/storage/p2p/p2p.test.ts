@@ -401,6 +401,21 @@ describe('peerFirst', () => {
     }
   })
 
+  it('does not hold a read against the peer when the gateway was as slow (the node behind both stalled)', async () => {
+    vi.useFakeTimers()
+    overridePeerReads(true)
+    try {
+      for (let i = 0; i < 4; i++) {
+        const one = peerFirst(() => later(10_000, 'peer'), () => later(900, 'gw'), { headStartMs: 1000, size: () => 1 })
+        await vi.advanceTimersByTimeAsync(2000)
+        await expect(one).resolves.toBe('gw')
+      }
+      expect(peerReadsOn()).toBe(true)
+    } finally {
+      overridePeerReads(null)
+    }
+  })
+
   it('reports the gateway error when neither serves', async () => {
     vi.useFakeTimers()
     const got = peerFirst(() => later(10, 'peer down', true), () => later(10, 'gateway down', true), { headStartMs: 1000 })

@@ -21,6 +21,9 @@ export const PEER_SOURCE = 'ipfs-peer://bitswap'
 /** localStorage key: `off` turns peer reads off in this browser. */
 export const PEER_SETTING_KEY = 'forge.ipfsPeer'
 
+/** A gateway read that serves within this long, where the peer had not, counts against peer reads ({@link peerFirst}). */
+const GATEWAY_QUICK_MS = 500
+
 /** Failed or stalled peer reads in a row that switch peer reads off for {@link BREAKER_MS}. */
 const BREAKER_FAILURES = 3
 const BREAKER_MS = 5 * 60_000
@@ -242,6 +245,7 @@ export function peerFirst<T>(
   return new Promise<T>((resolve, reject) => {
     let done = false
     let gatewayStarted = false
+    let gatewayStartedAt = 0
     let peerFailed = false
     let cold = false
     let gatewayError: { e: unknown } | null = null
@@ -271,7 +275,9 @@ export function peerFirst<T>(
         failuresInRow = 0
       } else {
         totals.fellBack += 1
-        if (!cold || peerFailed) noteFailure(startedAt)
+        // Held against the peer when it failed, or the gateway was quick where the peer was not: a
+        // gateway as slow as the peer means the node behind both was, which peer reads do not fix.
+        if ((!cold || peerFailed) && (peerFailed || Date.now() - gatewayStartedAt < GATEWAY_QUICK_MS)) noteFailure(startedAt)
       }
       resolve(v)
     }
@@ -283,6 +289,7 @@ export function peerFirst<T>(
     const startGateway = (): void => {
       if (gatewayStarted || done) return
       gatewayStarted = true
+      gatewayStartedAt = Date.now()
       event.gateway = now()
       clearTimeout(timer)
       gatewayRead(gatewayCtl.signal).then(
