@@ -200,7 +200,7 @@ describe('the merge box through its own merge', () => {
     // The merge is not checked again against the base it just moved (it would report conflicts).
     expect(checks).toHaveBeenCalledTimes(1)
     expect(host.querySelector('[data-testid="conflict-paths"]')).toBeNull()
-    expect(host.textContent).not.toMatch(/Can't merge in the browser/)
+    expect(host.textContent).not.toMatch(/Merge with dg pr merge/)
     // Nothing is left to merge: the header says Merged, with no method menu, button or cost.
     expect(host.querySelector('[data-testid="merge-done"]')?.textContent).toBe('Merged')
     expect(host.querySelector('#merge-method')).toBeNull()

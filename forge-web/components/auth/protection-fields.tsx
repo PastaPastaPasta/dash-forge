@@ -7,6 +7,7 @@
  * vault seals with. A passkey is enrolled on demand, so the ceremony runs only when asked for.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Fingerprint } from 'lucide-react'
 import { enrollPasskey, MIN_PASSPHRASE, passkeyUserName, passkeysAvailable, type Protection } from '@/lib/auth'
@@ -182,7 +183,7 @@ export function ErrorBox({ error, className }: { error: string | null; className
           <span className="font-medium">{clock.title}.</span> {clock.body}
         </>
       ) : (
-        error
+        <Ticked text={error} />
       )}
     </div>
   )

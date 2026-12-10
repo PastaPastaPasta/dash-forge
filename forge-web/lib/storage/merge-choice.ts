@@ -48,6 +48,10 @@ export function fragmentBytes(objectCount: number): number {
   return FANOUT_LEN + LOCATOR_ROW_LEN * objectCount
 }
 
+export function artifactChunkCredits(plainBytes: number, sealed: boolean): number {
+  return estimateChunkCredits(sealed ? sealedLength(plainBytes, WRITER_SEG_LOG2) : plainBytes)
+}
+
 /**
  * Where `policy` would store a pack of `estimate`, and what Platform would cost. `sealed`: a
  * private repo stores the pack and its fragment sealed, each longer than its plaintext.
@@ -60,8 +64,7 @@ export function storageChoice(
 ): StorageChoice {
   const byName = new Map(profiles.map((p) => [p.name, p]))
   const isPlatform = (name: string): boolean => byName.get(name)?.settings.kind === 'platform'
-  const stored = (plain: number): number => (sealed ? sealedLength(plain, WRITER_SEG_LOG2) : plain)
-  const price = estimate === null ? null : estimateChunkCredits(stored(estimate.bytes)) + estimateChunkCredits(stored(fragmentBytes(estimate.objectCount)))
+  const price = estimate === null ? null : artifactChunkCredits(estimate.bytes, sealed) + artifactChunkCredits(fragmentBytes(estimate.objectCount), sealed)
   if (policy === null || policy.targets.length === 0) {
     return {
       label: 'Dash Platform (no storage configured)',

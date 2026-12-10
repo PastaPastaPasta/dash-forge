@@ -14,6 +14,7 @@
  * dropped after use.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import Link from 'next/link'
 import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import { useEffect, useRef, useState } from 'react'
@@ -346,7 +347,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
       {note ? <p className="mt-2 text-[12px] text-verify-700 dark:text-verify-400">{note}</p> : null}
       {error ? (
         <p role="alert" className="mt-2 text-[12px] text-danger-700 dark:text-danger-400 break-words">
-          {error}
+          <Ticked text={error} />
         </p>
       ) : null}
       {confirmDialog}

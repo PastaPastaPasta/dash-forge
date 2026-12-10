@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { dgNetworkFlags } from '@/lib/view/repo-commands'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -146,7 +147,7 @@ describe('Pin on a public repo', () => {
     expect(buttons('Done')).toHaveLength(1)
     expect(buttons('Close')).toHaveLength(0)
     expect(host.querySelector('[role="dialog"]')?.querySelector(':scope details')?.contains(host.querySelector('[data-testid="pin-state"]'))).toBeFalsy()
-    expect(host.textContent).toContain('dg repo pin owner/repo --follow')
+    expect(host.textContent).toContain(`dg repo pin owner/repo --follow ${dgNetworkFlags()}`)
   })
 
   it('leads to storage setup and the self-host guide when there is no usable storage', async () => {
@@ -165,7 +166,7 @@ describe('Pin on a public repo', () => {
     const details = host.querySelector('details')!
     expect(details.open).toBe(false)
     expect(details.textContent).toContain('1 file over 512 MiB needs the command below.')
-    expect(details.textContent).toContain('dg repo pin owner/repo --follow')
+    expect(details.textContent).toContain(`dg repo pin owner/repo --follow ${dgNetworkFlags()}`)
   })
 
   it('gives small sizes in readable units, not 0.0 MiB', async () => {
@@ -225,7 +226,7 @@ describe('Pin on a private repo (IPFS only, members)', () => {
     await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
     await act(async () => buttons('Pin')[1]!.click())
     expect(state.start).toHaveBeenCalledWith(true)
-    expect(host.textContent).toContain('dg ipfs pin owner/repo --follow')
+    expect(host.textContent).toContain(`dg ipfs pin owner/repo --follow ${dgNetworkFlags()}`)
   })
 
   it('offers node setup when none is configured and cancels on close', async () => {

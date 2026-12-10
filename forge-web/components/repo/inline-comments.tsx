@@ -16,6 +16,7 @@
  *   diff no longer shows, collapse under "n comments on an older version".
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { longEditBlock } from '@/components/repo/long-body'
 import { MakeOthersPublicButton, MakePublicButton, bundleable } from '@/components/repo/make-public'
 import { EditedAfterPublicNote, MadePublicBy, PublicEditHint } from '@/components/repo/made-public'
@@ -649,7 +650,7 @@ export function SuggestedBody({
           </>
         ) : (
           <span className="text-anvil-500 dark:text-anvil-400" title={suggestions.why ?? undefined}>
-            {suggestions.why}
+            <Ticked text={suggestions.why ?? ''} />
           </span>
         )}
         <BranchRunSlot at={`comment:${c.id}`} />

@@ -103,6 +103,8 @@ export class PlatformDeclinedError extends Error {
   }
 }
 
+class PlatformWriteBlockedError extends Error {}
+
 /** The byte windows compared at both ends of an artifact (the whole of a small one). */
 function edgeWindows(size: number): (readonly [number, number])[] {
   if (size <= 2 * EDGE_WINDOW) return [[0, size]]
@@ -329,6 +331,8 @@ export interface StoreOptions {
   readonly profiles: readonly StorageProfile[]
   /** Asked once, with the price, before anything is written to Platform. False stops it. */
   readonly confirmPlatform: (q: PlatformQuestion) => Promise<boolean>
+  /** Checks the estimated charge for chunks still missing, just before writing them. */
+  readonly canStoreOnPlatform?: (credits: number) => boolean
   /**
    * Platform storage the user allowed before the run started, in credits (the merge box's
    * "Allow storing on Platform, up to ≈X"): a Platform copy that costs no more is not asked about
@@ -340,9 +344,10 @@ export interface StoreOptions {
 
 /**
  * Store `bytes` under `policy`, verifying every copy, and return what the manifest records.
- * Before the first Platform chunk the user is asked, with the price; declining throws
- * {@link PlatformDeclinedError} (nothing configured) or {@link ReplicationError} (the policy
- * needed the Platform copy). Fewer than `replicas` confirmations throws {@link ReplicationError}.
+ * Ask before writing missing Platform chunks unless their cost fits the pre-agreed amount.
+ * Declining throws {@link PlatformDeclinedError} without a policy or {@link ReplicationError}
+ * when the policy needs the copy. A refused write check throws {@link PlatformWriteBlockedError}
+ * before the first write. A policy that falls short of its replicas and fallback throws {@link ReplicationError}.
  */
 export async function storeArtifact(
   sdk: EvoSDK,
@@ -368,35 +373,35 @@ export async function storeArtifact(
     failures.push({ target, reason: errText(e) })
     step({ target, phase: 'failed', reason: errText(e) })
   }
-  /** Ask once per push (unless allowed up front); every Platform write goes through this first. */
-  const agreePlatform = async (reason: string): Promise<boolean> => {
-    if (platformAgreed === null) {
-      const estimateCredits = estimateChunkCredits(bytes.length)
-      platformAgreed = withinPreAgreement(opts.preAgreedCredits ?? null, estimateCredits) || (await opts.confirmPlatform({ bytes: bytes.length, estimateCredits, reason }))
-    }
-    return platformAgreed
-  }
-
-  const platformCopy = async (target: string): Promise<void> => {
+  const policy = opts.policy
+  const notMet = (replicas: number): ReplicationError => new ReplicationError(replicas, confirmed.map((c) => c.target), failures, platformWritten)
+  const platformCopy = async (target: string, reason: string): Promise<boolean> => {
     step({ target, phase: 'start' })
     try {
       const r = await putPlatformChunks(sdk, auth, repo, bytes, hashHex, (done, total, written) => {
         if (written > 0) platformWritten = true
         step({ target, phase: 'progress', done, total })
+      }, async (remainingBytes) => {
+        const estimateCredits = estimateChunkCredits(remainingBytes)
+        platformAgreed ??= withinPreAgreement(opts.preAgreedCredits ?? null, estimateCredits) ||
+          (await opts.confirmPlatform({ bytes: remainingBytes, estimateCredits, reason }))
+        if (!platformAgreed) throw new PlatformDeclinedError()
+        if (opts.canStoreOnPlatform?.(estimateCredits) === false) throw new PlatformWriteBlockedError('The Platform upload could not start')
       })
       chunkCount = r.chunkCount
       confirmed.push({ target, uris: [r.locator], platform: true })
       step({ target, phase: 'done', uris: [r.locator] })
+      return true
     } catch (e) {
-      fail(target, e)
-      throw e
+      fail(target, e instanceof PlatformDeclinedError ? new Error('storing on Platform was declined') : e)
+      if (e instanceof PlatformWriteBlockedError || !policy?.targets.length) throw e
+      if (e instanceof PlatformDeclinedError) throw notMet(policy.replicas)
+      return false
     }
   }
 
-  const policy = opts.policy
   if (policy === null || policy.targets.length === 0) {
-    if (!(await agreePlatform('No storage is configured for browser pushes to this repo.'))) throw new PlatformDeclinedError()
-    await platformCopy('platform')
+    await platformCopy('platform', 'No storage is configured for browser pushes to this repo.')
   } else {
     const byName = new Map(opts.profiles.map((p) => [p.name, p]))
     const isPlatform = (name: string): boolean => byName.get(name)?.settings.kind === 'platform'
@@ -404,27 +409,18 @@ export async function storeArtifact(
     const external = await storeOnExternalTargets(policy.targets.filter((name) => !isPlatform(name)), byName, bytes, hashHex, step)
     for (const copy of external.confirmed) confirmed.push({ ...copy, platform: false })
     failures.push(...external.failures)
-    const notMet = (): ReplicationError => new ReplicationError(policy.replicas, confirmed.map((c) => c.target), failures, platformWritten)
     // Platform targets only if they can still make up the policy: never pay for chunks whose
     // push is about to fail anyway — and never without the user's go-ahead on the price.
     for (const [i, name] of onChain.entries()) {
       // Met already (one place of your own confirmed, policy "one"): no Platform charge.
       if (confirmed.length >= policy.replicas) break
       if (confirmed.length + (onChain.length - i) < policy.replicas) break
-      if (!(await agreePlatform(`Your storage policy for this repo includes Dash Platform (${name}).`))) {
-        fail(name, new Error('storing on Platform was declined'))
-        throw notMet()
-      }
-      await platformCopy(name).catch(() => undefined)
+      await platformCopy(name, `Your storage policy for this repo includes Dash Platform (${name}).`)
     }
     if (confirmed.length < policy.replicas) {
-      if (!policy.platformFallback || confirmed.some((c) => c.platform)) throw notMet()
-      if (!(await agreePlatform(`Your storage did not confirm (${failures.map((f) => f.target).join(', ')}).`))) throw notMet()
-      try {
-        await platformCopy('platform (fallback)')
-      } catch {
-        throw notMet()
-      }
+      if (!policy.platformFallback || confirmed.some((c) => c.platform)) throw notMet(policy.replicas)
+      const reason = `Your storage did not confirm (${failures.map((f) => f.target).join(', ')}).`
+      if (!(await platformCopy('platform (fallback)', reason))) throw notMet(policy.replicas)
     }
   }
 

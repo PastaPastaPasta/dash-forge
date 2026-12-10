@@ -242,10 +242,11 @@ export function FileCommitPanel({
     choice !== null && choice.platform.kind !== 'never' && allowPlatform ? choice.platformCredits : null
   const capInTotal = preAgreedCredits !== null && choice?.platform.kind !== 'fallback'
   const cost = useMemo(
-    () => (capInTotal && preAgreedCredits !== null && !uploadPaid ? sumPreviews([writesCost, previewCredits(preAgreedCredits)]) : writesCost),
+    () => (capInTotal && preAgreedCredits !== null && !uploadPaid ? sumPreviews([previewCredits(preAgreedCredits), writesCost]) : writesCost),
     [capInTotal, preAgreedCredits, uploadPaid, writesCost],
   )
 
+  const clickCost = savedDone?.includes('verify') ? writesCost : cost
   const unlockFirst = signer === null && sessionLocked
   const summaryProblem = trimmedSummary === '' ? 'Enter a commit summary.' : null
   const canSubmit =
@@ -274,7 +275,7 @@ export function FileCommitPanel({
   const submit = useCallback(async (): Promise<void> => {
     if (runningRef.current || disabled || summaryProblem !== null || branchProblem !== null || who === null) return
     if (storageNeedsUnlock || storageError !== null) return
-    if (!guard.check(writesCost, 'core', 'commit file changes') || !sdk || !signer) return
+    if (!guard.check(clickCost, 'core', 'commit file changes') || !sdk || !signer) return
     if (upload === null) return
     if (!access.isInitial && reader === null) return
 
@@ -308,7 +309,7 @@ export function FileCommitPanel({
       setDetails({})
     }
 
-    begin(preAgreedCredits)
+    begin(preAgreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
     const targetLabel = creatingBranch ? trimmedBranch : access.shortBranch
 
     try {
@@ -416,6 +417,7 @@ export function FileCommitPanel({
     storageNeedsUnlock,
     storageError,
     guard,
+    clickCost,
     writesCost,
     sdk,
     signer,

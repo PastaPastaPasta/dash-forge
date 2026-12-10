@@ -78,7 +78,7 @@ export async function storeSealed(
   seal: SealArtifact | null | undefined,
   upload: UploadPack,
   plain: Uint8Array,
-  info: { readonly packHash: string; readonly objectCount: number },
+  info: Parameters<UploadPack>[1],
 ): Promise<StoredArtifactPack> {
   let bytes = plain
   let packHash = info.packHash
@@ -88,7 +88,7 @@ export async function storeSealed(
     if (sniff(bytes).kind !== 'sealed') throw new MergeStopped("this private repository's pack was not sealed; nothing was stored")
     packHash = bytesToHex(sha256(bytes))
   }
-  const stored = await upload(bytes, { packHash, objectCount: info.objectCount })
+  const stored = await upload(bytes, { ...info, packHash })
   return { ...stored, packHash, sizeBytes: bytes.length }
 }
 
@@ -96,7 +96,7 @@ export async function storeSealed(
  * Store an artifact (the merge pack, then its index fragment) under the merger's storage
  * policy, or on Platform once they agree to the price. `null`: nothing can be uploaded.
  */
-export type UploadPack = (bytes: Uint8Array, info: { readonly packHash: string; readonly objectCount: number }) => Promise<StoredPack>
+export type UploadPack = (bytes: Uint8Array, info: { readonly packHash: string; readonly objectCount: number; readonly fragment?: boolean }) => Promise<StoredPack>
 
 /**
  * What has been done so far. Keep it across retries — for the same base tip and head only

@@ -6,7 +6,7 @@
  * The button says what it will do, decided in the merge worker before anything is offered:
  * `Merge (fast-forward)`, `Create merge commit and merge` (when the two sides merge cleanly: a
  * file both changed is merged line by line exactly as git merges it, QW3-016), or a disabled
- * `Can't merge in the browser — merge with \`dg pr merge\`` with the paths that conflict (or that
+ * `Merge with \`dg pr merge\`` with the paths that conflict (or that
  * only git merges: renames, a moved directory, binary or very large files) and the
  * `dg pr checkout` line. A writer on a
  * protected base branch sees `Protected branch — maintainers only`; a narrow screen, why it
@@ -36,13 +36,15 @@
  * checked against what the public can read.
  */
 
+import { Ticked } from '@/components/ui/ticked'
+import { prMergeCommand } from '@/lib/view/repo-commands'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GitMerge, Loader2 } from 'lucide-react'
 
 import { readConfigHistory, readTargetLog, refNameHash, resolveRefByHash, type PullView, type RepoRef } from '@/lib/repo'
 import { matchesProtected } from '@/lib/rules'
 import { prMergeBase } from '@/lib/rules/v2'
-import { EXISTING, bytesToBase64, previewCreate, showing, sumPreviews } from '@/lib/sdk'
+import { EXISTING, bytesToBase64, previewCreate, previewCredits, showing, sumPreviews } from '@/lib/sdk'
 import { mergeReaders, missingFromClosure } from '@/lib/merge/verify'
 import { MEMBERS_MESSAGE_WARNING, mergeMessage, mergeSourceLabel, squashDraft, type MergeCheck, type MergeInput, type SquashAuthors } from '@/lib/merge/engine'
 import { checkMergeInWorker, runMergeInWorker } from '@/lib/merge/client'
@@ -146,7 +148,7 @@ function UnmetRules({ rules, children, className = 'mt-3' }: { rules: readonly s
       <p className="font-medium text-anvil-900 dark:text-anvil-50">Merging is blocked: the branch rules are not met</p>
       <ul className="mt-1 list-disc pl-5 text-[12px] text-anvil-700 dark:text-anvil-200">
         {rules.map((r) => (
-          <li key={r}>{r}</li>
+          <li key={r}><Ticked text={r} /></li>
         ))}
       </ul>
       {children}
@@ -472,6 +474,9 @@ export function MergePanel({
   // shown charge leaves it out.
   const bound = sumPreviews([previewCreate('packManifest', {}, EXISTING), ...writes])
   const cost = packsNothing ? showing(bound, sumPreviews(writes)) : bound
+  const agreedCost = !packsNothing && !run.done.includes('pack') && preAgreedCredits !== null && storage?.platform.kind !== 'fallback'
+    ? sumPreviews([previewCredits(preAgreedCredits), cost])
+    : cost
   // Why a rebase cannot run here: still checking, or where and why it stops (null: it can).
   const rebaseProblem =
     method !== 'rebase'
@@ -499,7 +504,7 @@ export function MergePanel({
     // and the prompt above asks.
     if (storageNeedsUnlock) return
     // Signed out or a locked session: the guard opens sign-in / unlock (never a silent no-op).
-    if (!guard.check(cost, 'core', 'merge this pull request') || !sdk || !signer) return
+    if (!guard.check(agreedCost, 'core', 'merge this pull request') || !sdk || !signer) return
     // One run at a time, from the first click on (the re-read below takes a moment).
     if (starting.current) return
     starting.current = true
@@ -525,7 +530,7 @@ export function MergePanel({
     }
     // The run starts: its bypass (if any) is what its retries record.
     setBypassed(bypass)
-    begin(preAgreedCredits)
+    begin(preAgreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), cost]), 'core'))
     const digest = (text: string): string => bytesToHex(sha256(new TextEncoder().encode(text))).slice(0, 16)
     const intent = `merge:${repo.repoId}:${pull.number}:${head}:${baseTipOid}${input.squash ? `:squash:${digest(input.squash.message)}` : input.rebase ? ':rebase' : input.noFastForward ? ':no-ff' : ''}${input.message !== undefined ? `:msg:${digest(input.message)}` : ''}`
     try {
@@ -621,7 +626,7 @@ export function MergePanel({
       setBusy(false)
       starting.current = false
     }
-  }, [sdk, signer, reader, readers, baseOnly, refProblem, busy, guard, cost, repo, pull.id, pull.number, head, publish, pull.baseRefName, pull.createdAt, pull.author, baseRefName, input, run, baseTipOid, onMerged, upload, begin, storageNeedsUnlock, preAgreedCredits, deletable, alsoDelete, closeIssues, closing, checkSourceBranch, recheckMembers, onBranchDeleted])
+  }, [sdk, signer, reader, readers, baseOnly, refProblem, busy, guard, agreedCost, cost, repo, pull.id, pull.number, head, publish, pull.baseRefName, pull.createdAt, pull.author, baseRefName, input, run, baseTipOid, onMerged, upload, begin, storageNeedsUnlock, preAgreedCredits, deletable, alsoDelete, closeIssues, closing, checkSourceBranch, recheckMembers, onBranchDeleted])
   // Publishing: the dialog's choices land in `input` first, then the run starts (the next render).
   const [publishing, setPublishing] = useState(false)
   const [publishGo, setPublishGo] = useState(0)
@@ -637,7 +642,7 @@ export function MergePanel({
   const onMergeClick = (): void => {
     // Locked: the click opens Unlock (the guard); merging is the next click, once unlocked.
     if (unlockFirst) {
-      guard.check(cost, 'core', 'merge this pull request')
+      guard.check(agreedCost, 'core', 'merge this pull request')
       return
     }
     // A retry resumes the merge it started with (and its bypass, already confirmed).
@@ -734,9 +739,9 @@ export function MergePanel({
               </Button>
             </>
           ) : button.kind === 'unavailable' ? (
-            <span className="text-dense text-anvil-600 dark:text-anvil-400">{button.reason}</span>
+            <span className="text-dense text-anvil-600 dark:text-anvil-400"><Ticked text={button.reason} /></span>
           ) : button.kind === 'mobile' ? null : (
-            <Button disabled>{button.label}</Button>
+            <Button disabled><Ticked text={button.label} /></Button>
           )}
         </div>
       </div>
@@ -746,9 +751,9 @@ export function MergePanel({
       {button.kind === 'mobile' && !mergedHere ? (
         <div className="mt-3 space-y-2" data-testid="merge-phone-handoff">
           {unmetRules.length > 0 ? <UnmetRules rules={unmetRules} className="" /> : null}
-          <p className="text-[12px] text-anvil-600 dark:text-anvil-400">{button.reason}</p>
+          <p className="text-[12px] text-anvil-600 dark:text-anvil-400"><Ticked text={button.reason} /></p>
           {typeof window === 'undefined' ? null : <CopyRow text={handoffLink(window.location.href)} label="Copy the link to this pull request" />}
-          <CopyRow text={`dg pr merge ${repo.ownerId}/${repo.name} ${pull.number}`} label="Copy the merge command" />
+          <CopyRow text={prMergeCommand(repo, pull.number)} label="Copy the merge command" />
         </div>
       ) : null}
 
@@ -805,7 +810,7 @@ export function MergePanel({
         </p>
       ) : mergeable && rebaseProblem !== null && policyAllows(8) ? (
         <p className="mt-2 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="rebase-problem">
-          {rebaseProblem}
+          <Ticked text={rebaseProblem} />
         </p>
       ) : mergeable && !methodAllowed ? (
         <p className="mt-2 text-[12px] text-caution-700 dark:text-caution-400">The branch policy does not allow this merge method; pick another.</p>
@@ -836,7 +841,7 @@ export function MergePanel({
           ) : null}
           {squash.warning !== null ? (
             <p className="mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="squash-warning">
-              {squash.warning}
+              <Ticked text={squash.warning} />
             </p>
           ) : null}
         </div>
@@ -926,7 +931,7 @@ export function MergePanel({
       ) : null}
       {failure ? (
         <p role="alert" className="mt-2 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400">
-          {failure.message}
+          <Ticked text={failure.message} />
         </p>
       ) : null}
       {stopped ? (
@@ -985,7 +990,7 @@ export function MergePanel({
       >
         <ul className="list-disc pl-5 text-dense text-anvil-800 dark:text-anvil-100" data-testid="merge-bypass-rules">
           {unmetRules.map((r) => (
-            <li key={r}>{r}</li>
+            <li key={r}><Ticked text={r} /></li>
           ))}
         </ul>
         <p className="mt-3 text-[12px] text-anvil-600 dark:text-anvil-400">

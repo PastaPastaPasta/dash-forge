@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resetMemoryStores, idbEntries, idbGet, idbPut } from '../idb'
 import { lockVault, storeInVault, unlockWithPassphrase } from '../auth/vault'
+import * as writes from '../sdk/write'
+import { estimateChunkCredits, previewCredits } from '../sdk/cost'
 import { splitChunks, manifestUrisProblem } from '../repo/push'
 import { CHUNK_PAYLOAD_MAX, FIELD_MAX } from '../constants'
 import { isPrivateHost, isPublicHttpsUrl } from '../net'
@@ -343,9 +345,13 @@ describe('CORS fix blocks', () => {
 // The replication engine against in-memory S3 and kubo
 // ---------------------------------------------------------------------------
 
-const REPO: RepoRef = { forge: { core: 'CORE', collab: 'COLLAB', community: 'COLLAB', group: 'G' }, repoId: 'REPO', ownerId: ID, name: 'r', visibility: 'public' }
+const REPO: RepoRef = { forge: { core: 'CORE', collab: 'COLLAB', community: 'COLLAB', group: 'G' }, repoId: ID, ownerId: ID, name: 'r', visibility: 'public' }
 const AUTH: WriteAuth = { identityId: ID, network: 'devnet', getSigningKeyWif: () => '' }
-const SDK = {} as EvoSDK
+const storedChunks = new Map<number, { seq: number }>()
+const SDK = {
+  contracts: { fetch: async () => ({ schemas: {} }) },
+  documents: { query: async () => storedChunks },
+} as unknown as EvoSDK
 
 /** Serve `obj` for a (possibly ranged) GET. */
 function serve(obj: Uint8Array, init?: RequestInit): Response {
@@ -410,7 +416,11 @@ function fakeNetwork(opts: { s3Down?: boolean; corruptOnce?: boolean; publicDeni
 
 describe('storeArtifact', () => {
   const bytes = new TextEncoder().encode('PACK a small pack')
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    storedChunks.clear()
+  })
 
   it('stores on S3, verifies through the API and the public URL, and records the public URL first', async () => {
     const net = fakeNetwork()
@@ -549,14 +559,54 @@ describe('storeArtifact', () => {
   })
 
   it('does not ask again when Platform storage was allowed up front, within the allowed amount', async () => {
-    const { estimateChunkCredits } = await import('../sdk/cost')
     const confirm = vi.fn(async () => false)
-    // Allowed up to exactly what it costs: no question (the copy then runs against the fake SDK).
-    await storeArtifact(SDK, AUTH, REPO, bytes, { policy: null, profiles: [], confirmPlatform: confirm, preAgreedCredits: estimateChunkCredits(bytes.length) }).catch(() => undefined)
+    vi.spyOn(writes, 'createDocumentIdempotent').mockResolvedValue({ documentId: ID, confirmed: true, cost: previewCredits(0), actualCredits: null })
+    await storeArtifact(SDK, AUTH, REPO, bytes, { policy: null, profiles: [], confirmPlatform: confirm, preAgreedCredits: estimateChunkCredits(bytes.length) })
     expect(confirm).not.toHaveBeenCalled()
     // Allowed less than it costs (the real pack came out larger than the estimate): it asks.
-    await storeArtifact(SDK, AUTH, REPO, bytes, { policy: null, profiles: [], confirmPlatform: confirm, preAgreedCredits: estimateChunkCredits(bytes.length) - 1 }).catch(() => undefined)
+    await expect(storeArtifact(SDK, AUTH, REPO, bytes, {
+      policy: null, profiles: [], confirmPlatform: confirm, preAgreedCredits: estimateChunkCredits(bytes.length) - 1,
+    })).rejects.toBeInstanceOf(PlatformDeclinedError)
     expect(confirm).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([null, Number.MAX_SAFE_INTEGER])('checks affordability before the first Platform chunk with a cap of %s', async (cap) => {
+    const check = vi.fn(() => false)
+    const write = vi.spyOn(writes, 'createDocumentIdempotent')
+    await expect(storeArtifact(SDK, AUTH, REPO, bytes, {
+      policy: null, profiles: [], confirmPlatform: async () => true, preAgreedCredits: cap, canStoreOnPlatform: check,
+    })).rejects.toThrow(/^The Platform upload could not start$/)
+    expect(check).toHaveBeenCalledWith(estimateChunkCredits(bytes.length))
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('resumes an interrupted upload when the balance covers only its missing chunk', async () => {
+    const pack = new Uint8Array(CHUNK_PAYLOAD_MAX + 17)
+    let balance = estimateChunkCredits(pack.length)
+    const canStoreOnPlatform = vi.fn((credits: number) => credits <= balance)
+    const confirmPlatform = vi.fn(async () => true)
+    const opts = { policy: null, profiles: [], confirmPlatform, canStoreOnPlatform }
+    let interrupted = false
+    const write = vi.spyOn(writes, 'createDocumentIdempotent').mockImplementation(async (_sdk, _auth, { data }) => {
+      const seq = Number(data['seq'])
+      if (seq === 1 && !interrupted) {
+        interrupted = true
+        throw new Error('connection lost')
+      }
+      storedChunks.set(seq, { seq })
+      balance -= estimateChunkCredits(seq === 0 ? CHUNK_PAYLOAD_MAX : 17)
+      return { documentId: ID, confirmed: true, cost: previewCredits(0), actualCredits: null }
+    })
+    await expect(storeArtifact(SDK, AUTH, REPO, pack, opts)).rejects.toThrow('connection lost')
+    expect(balance).toBe(estimateChunkCredits(17))
+    await expect(storeArtifact(SDK, AUTH, REPO, pack, opts)).resolves.toMatchObject({ storage: 0, chunkCount: 2 })
+    expect(confirmPlatform).toHaveBeenLastCalledWith(expect.objectContaining({ bytes: 17, estimateCredits: estimateChunkCredits(17) }))
+    expect(canStoreOnPlatform.mock.calls).toEqual([[estimateChunkCredits(pack.length)], [estimateChunkCredits(17)]])
+    expect(write.mock.calls.map(([, , { data }]) => data['seq'])).toEqual([0, 1, 1])
+    const asked = confirmPlatform.mock.calls.length
+    await expect(storeArtifact(SDK, AUTH, REPO, pack, opts)).resolves.toMatchObject({ storage: 0, chunkCount: 2 })
+    expect(confirmPlatform).toHaveBeenCalledTimes(asked)
+    expect(canStoreOnPlatform).toHaveBeenCalledTimes(2)
   })
 
   it('asks before storing on Platform when nothing is configured, and stops when declined', async () => {

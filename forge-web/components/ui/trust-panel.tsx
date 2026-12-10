@@ -12,29 +12,13 @@
  * encrypted, what an outsider still sees); it is not a check and has no state.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { useEffect, useId, useState } from 'react'
 import { ChevronDown, Loader2, Lock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { shortOid, timeAgo, TRUST_ROW_TITLE, type PrivacyNote, type TrustLink, type TrustReport } from '@/lib/view'
 import { Author } from '@/components/author'
 import { TRUST_META } from './verification-chip'
-
-/** Inline `code` spans for the backticked parts of a sentence (ref names, oids). */
-function Sentence({ text }: { text: string }): JSX.Element {
-  return (
-    <>
-      {text.split('`').map((part, i) =>
-        i % 2 === 1 ? (
-          <code key={i} className="font-mono text-anvil-800 dark:text-anvil-100">
-            {part}
-          </code>
-        ) : (
-          <span key={i}>{part}</span>
-        ),
-      )}
-    </>
-  )
-}
 
 function StateWord({ link }: { link: TrustLink }): JSX.Element {
   const meta = TRUST_META[link.state]
@@ -54,7 +38,7 @@ function Row({ title, link, children }: { title: string; link: TrustLink; childr
         <StateWord link={link} />
       </div>
       <p className="mt-0.5 text-[12px] leading-snug text-anvil-600 dark:text-anvil-300">
-        {children ?? <Sentence text={link.detail} />}
+        {children ?? <Ticked className="font-mono text-anvil-800 dark:text-anvil-100" text={link.detail} />}
       </p>
       {link.note ? (
         <p className="mt-1 text-[11px] leading-snug text-anvil-500 dark:text-anvil-400">{link.note}</p>
@@ -83,7 +67,7 @@ function PrivacyRow({ note }: { note: PrivacyNote }): JSX.Element {
 /** The branch-tip sentence, with the signer as an identity pill (DPNS name when known). */
 function TipSentence({ report }: { report: TrustReport }): JSX.Element {
   const { tip } = report
-  if (tip.heads.length === 0) return <Sentence text={tip.detail} />
+  if (tip.heads.length === 0) return <Ticked className="font-mono text-anvil-800 dark:text-anvil-100" text={tip.detail} />
   const heads = [...tip.heads].sort((a, b) => b.createdAt - a.createdAt)
   const name = tip.name === '' ? 'This ref' : tip.name
   if (heads.length === 1) {
@@ -98,7 +82,7 @@ function TipSentence({ report }: { report: TrustReport }): JSX.Element {
   }
   return (
     <>
-      <Sentence text={tip.detail} />
+      <Ticked className="font-mono text-anvil-800 dark:text-anvil-100" text={tip.detail} />
       <span className="mt-1 block space-y-1">
         {heads.map((h) => (
           <span key={`${h.id}${h.oid}`} className="flex flex-wrap items-center gap-1">

@@ -6,6 +6,7 @@
  * or a Fork button, and a signed-out reader both routes.
  */
 
+import { gitNetworkArgs } from '@/lib/view/repo-commands'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -34,13 +35,13 @@ describe('pushHintOf', () => {
   it("gives a maintainer or writer this repo's own address, never one under their own id", () => {
     for (const r of ['maintainer', 'writer'] as const) {
       const hint = pushHintOf({ repo, identity: ME, role: known(r), forks: [] })
-      expect(hint).toEqual({ kind: 'member', command: `git push dash://${OWNER}/qa-collab-settings HEAD:my-fix` })
+      expect(hint).toEqual({ kind: 'member', command: `git ${gitNetworkArgs()} push dash://${OWNER}/qa-collab-settings HEAD:my-fix` })
     }
   })
 
   it("points a non-member at their fork by the fork's own name", () => {
     const hint = pushHintOf({ repo, identity: ME, role: known(null), forks: [fork] })
-    expect(hint).toEqual({ kind: 'fork', forks: [{ name: 'qa-collab-fork', command: `git push dash://${ME}/qa-collab-fork HEAD:my-fix` }] })
+    expect(hint).toEqual({ kind: 'fork', forks: [{ name: 'qa-collab-fork', command: `git ${gitNetworkArgs()} push dash://${ME}/qa-collab-fork HEAD:my-fix` }] })
   })
 
   it('asks a non-member without a fork to fork first', () => {
@@ -74,7 +75,7 @@ describe('pushHintOf', () => {
   })
 
   it('quotes a name a shell would treat specially', () => {
-    expect(pushCommand(OWNER, "a b'c")).toBe(`git push 'dash://${OWNER}/a b'\\''c' HEAD:my-fix`)
+    expect(pushCommand(OWNER, "a b'c")).toBe(`git ${gitNetworkArgs()} push 'dash://${OWNER}/a b'\\''c' HEAD:my-fix`)
   })
 })
 
@@ -108,7 +109,7 @@ describe('PushBranchHint', () => {
   it("shows the fork's push command to its owner", () => {
     role = known(null)
     render([fork])
-    expect(host.querySelector('code')?.textContent).toBe(`git push dash://${ME}/qa-collab-fork HEAD:my-fix`)
+    expect(host.querySelector('code')?.textContent).toBe(`git ${gitNetworkArgs()} push dash://${ME}/qa-collab-fork HEAD:my-fix`)
     expect(host.textContent).not.toContain(`${ME}/qa-collab-settings`)
   })
 

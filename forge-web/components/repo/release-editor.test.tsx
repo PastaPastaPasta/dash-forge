@@ -5,6 +5,8 @@
  * The dialog, and the writer's §16.3 warnings in it, must survive that refresh until closed.
  */
 
+import { longBodyTrailer } from '@/lib/rules/long-body'
+import { notesShown } from '@/lib/repo/releases'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReleaseList, ReleaseView } from '@/lib/repo'
 import type { RepoHome } from '@/lib/view'
 
-const { publish } = vi.hoisted(() => ({ publish: vi.fn() }))
+const { publish, sealedManifest } = vi.hoisted(() => ({ publish: vi.fn(), sealedManifest: vi.fn() }))
+vi.mock('./sealed-release-assets', () => ({ useSealedManifest: sealedManifest }))
 vi.mock('@/lib/repo/new-release', async (orig) => ({ ...(await orig<typeof import('@/lib/repo/new-release')>()), publishRelease: publish }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identityId: 'M', network: 'devnet' } }) }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, network: 'devnet', ready: true }) }))
@@ -44,8 +47,8 @@ const BEFORE: ReleaseList = { current: [revision('OLD')], previous: [] }
 const WARNING = 'Your revision of release v1 is older than another one'
 
 /** A releases list keyed by revision, as the page renders it, and the editor outside it. */
-function Page({ after }: { after: ReleaseList }): JSX.Element {
-  const [list, setList] = useState(BEFORE)
+function Page({ after, initial = BEFORE }: { after: ReleaseList; initial?: ReleaseList }): JSX.Element {
+  const [list, setList] = useState(initial)
   const editor = useReleaseEditor(home, list, () => setList(after))
   return (
     <>
@@ -64,6 +67,7 @@ function Page({ after }: { after: ReleaseList }): JSX.Element {
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
+  sealedManifest.mockReset().mockReturnValue({ data: null })
   publish.mockReset()
   publish.mockResolvedValue({ release: { documentId: 'NEW' }, assets: [], warnings: [{ message: WARNING, newer: revision('THEIRS') }], orphaned: [] })
   host = document.createElement('div')
@@ -84,6 +88,31 @@ async function editAndPublish(): Promise<void> {
 }
 
 describe('the sealed release editor', () => {
+  it('opens continued notes from the asset list and publishes cleared title and notes', async () => {
+    const fields = { tag: 'v1', name: 'One', notes: 'First part', notesContinue: true, assetManifest: 'ab'.repeat(32) }
+    const initial = { current: [{ ...revision('OLD'), notes: fields.notes, notesBody: fields.notes, sealed: { epoch: 0, fields } }], previous: [] }
+    const page = () => <Page initial={initial} after={BEFORE} />
+    act(() => root.render(page()))
+    act(() => button(/Edit release v1/).click())
+    const title = document.querySelector<HTMLInputElement>('#release-title')!
+    const notes = document.querySelector<HTMLTextAreaElement>('#release-notes')!
+    expect(sealedManifest).toHaveBeenCalledWith(home.repo, fields, true)
+    expect(notes.disabled).toBe(true)
+    sealedManifest.mockReturnValue({ data: { manifest: { notes: 'First part and the rest' } } })
+    act(() => root.render(page()))
+    expect(notes.disabled).toBe(false)
+    expect(notes.value).toBe('First part and the rest')
+    expect(title.value).toBe('One')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, '')
+      title.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(notes, '')
+      notes.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button(/Sign & publish/).click())
+    expect(publish.mock.calls[0]![3]).toMatchObject({ name: null, notes: null })
+  })
+
   it('keeps the dialog and its warnings when the edited card remounts under the new revision', async () => {
     act(() => root.render(<Page after={{ current: [revision('NEW')], previous: [revision('OLD')] }} />))
     await editAndPublish()
@@ -149,6 +178,38 @@ describe('the public release editor (Edit, Yank, Unpublish, Restore)', () => {
       </>
     )
   }
+
+  it.each(['Corrected notes', ''])('edits prefilled fields, keeping the import metadata when the body becomes "%s"', async (replacement) => {
+    const prefix = '> Published on github.com by @ada on 2026-09-14\n\n'
+    const footer = '\n\n---\n_forge-import: 1 of 2 assets are not mirrored here (too large)._'
+    const release = { ...pubRev('R1'), notes: prefix + 'First notes' + footer }
+    act(() => root.render(<PublicPage initial={{ current: [release], previous: [] }} />))
+    act(() => button(/Edit release v1/).click())
+    const title = document.querySelector<HTMLInputElement>('#release-title')!
+    const notes = document.querySelector<HTMLTextAreaElement>('#release-notes')!
+    expect(title.value).toBe('One')
+    expect(notes.value).toBe('First notes')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, '')
+      title.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(notes, replacement)
+      notes.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button(/Sign & publish/).click())
+    expect(publish.mock.calls[0]![3]).toMatchObject({ name: null, notes: prefix + replacement + footer })
+    expect(notesShown(publish.mock.calls[0]![3].notes)).toMatchObject({ body: replacement, published: { author: 'ada' }, omitted: { count: 1 } })
+  })
+
+  it('keeps incomplete notes intact when editing other fields', async () => {
+    const release = { ...pubRev('R1'), notes: 'First notes\n\n' + longBodyTrailer('ab'.repeat(32), 6000) }
+    act(() => root.render(<PublicPage initial={{ current: [release], previous: [] }} />))
+    await act(async () => button(/Edit release v1/).click())
+    const notes = document.querySelector<HTMLTextAreaElement>('#release-notes')!
+    expect(notes.disabled).toBe(true)
+    expect(notes.value).toBe(release.notesBody)
+    await act(async () => button(/Sign & publish/).click())
+    expect(publish.mock.calls[0]![3].notes).toBe('')
+  })
 
   it('pre-ticks Yanked when editing a yanked public release so editing notes does not silently un-yank it, and unticking un-yanks', async () => {
     publish.mockResolvedValue({ release: { documentId: 'NEW' }, assets: [] })

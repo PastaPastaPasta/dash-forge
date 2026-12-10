@@ -99,7 +99,7 @@ export async function publishMergeIndex(
   }
   const fragmentHash = bytesToHex(sha256(fragment.bytes))
   if (!beginWrite()) return { kind: 'skipped', reason: 'it took too long' }
-  const stored = await storeSealed(repo, seal, upload, fragment.bytes, { packHash: fragmentHash, objectCount: fragment.objectCount })
+  const stored = await storeSealed(repo, seal, upload, fragment.bytes, { packHash: fragmentHash, objectCount: fragment.objectCount, fragment: true })
   const w = await writePackManifest(
     sdk,
     auth,

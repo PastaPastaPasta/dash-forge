@@ -4,6 +4,7 @@
  * are unmet (code owner approvals included), above that pointer, so a maintainer knows what waits.
  */
 
+import { dgNetworkFlags } from '@/lib/view/repo-commands'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -107,7 +108,7 @@ describe('the merge box on a phone (Q5-B14)', () => {
     expect(host.querySelector('[data-testid="merge-rules-unmet"]')).toBeNull()
     const handoff = host.querySelector('[data-testid="merge-phone-handoff"]')!
     expect(handoff.textContent).toContain('Merging builds the merged history in this browser')
-    expect(handoff.textContent).toContain('dg pr merge alice/demo 1')
+    expect(handoff.textContent).toContain(`dg pr merge alice/demo 1 ${dgNetworkFlags()}`)
     expect(handoff.textContent).toContain(window.location.origin)
     expect(handoff.querySelector('button[aria-label="Copy the link to this pull request"]')).not.toBeNull()
     expect(handoff.querySelector('button[aria-label="Copy the merge command"]')).not.toBeNull()
