@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { GitFork, Lock } from 'lucide-react'
 import { StepCard, type StepState } from '@/components/mirror/step-card'
-import { ActionStep, CliStep, GithubStep, KeyStep, ReadyCard, RepoStep, StorageStep, WaitStep, WayStep, WorkflowStep, storageChoice } from '@/components/mirror/mirror-steps'
+import { ActionStep, CliStep, GithubStep, KeyStep, ReadyCard, RepoStep, StorageStep, WaitStep, WayStep, WorkflowStep, storageChoice, storagePricing } from '@/components/mirror/mirror-steps'
 import { Button } from '@/components/ui/button'
 import { SignInButton } from '@/components/sign-in-button'
 import { UnlockMore } from '@/components/auth/unlock-more'
@@ -25,30 +25,30 @@ import { exportPrivateRepoKey, privateRefsFingerprint, readMirrorRefs, type Expo
 import { errorMessage } from '@/lib/utils'
 import { KEY_REGISTER_CREDITS, previewCredits, sumPreviews } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
-import { PLATFORM_PROFILE } from '@/lib/storage'
+import { PLATFORM_PROFILE, tileOf, type StorageProfile } from '@/lib/storage'
 import { EMPTY_PROGRESS, clearMirrorProgress, loadMirrorProgress, refsFingerprint, resumed, saveMirrorProgress, withAnswer, type MirrorProgress, type RunnerKeyRecord } from '@/lib/mirror/progress'
-import { mirrorRepoInput, suggestForgeName, type MirrorCliSettings } from '@/lib/mirror/wizard'
-import { firstRunCap, suggestedKeyBudget } from '@/lib/mirror/cost'
+import { mirrorRepoInput, parseCliStorage, suggestForgeName, type MirrorCliSettings, type MirrorCliStorage } from '@/lib/mirror/wizard'
+import { cliFirstRunCap, firstRunCap, suggestedKeyBudget } from '@/lib/mirror/cost'
 import { MirrorCostRail, useMirrorCost } from '@/components/mirror/mirror-cost'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
 
 type StepId = 'way' | 'github' | 'repo' | 'action' | 'storage' | 'key' | 'workflow' | 'wait' | 'cli'
-const ACTION_STEPS: readonly StepId[] = ['storage', 'key', 'workflow', 'wait']
+const ACTION_STEPS: readonly StepId[] = ['key', 'workflow', 'wait']
 const TITLES: Readonly<Record<StepId, string>> = {
   way: 'Do you maintain the repo on GitHub?',
   github: 'The GitHub repository',
   action: 'The GitHub Action',
   cli: 'Run it on your computer',
   repo: 'The Forge repository',
-  storage: 'Where the Action stores git data',
+  storage: 'Where the mirror keeps the code',
   key: 'The runner key',
   workflow: 'The workflow file and its secrets',
   wait: 'The first mirror run',
 }
 
-/** `cap: null`: sized from the estimate for storage of your own (a typed or linked cap wins). */
-const DEFAULT_CLI: { name: string | null; collab: boolean; cap: string | null } = { name: null, collab: false, cap: null }
-const MIRROR_PARAMS = ['way', 'repo', 'name', 'collab', 'cap']
+/** `cap: null`: sized from the estimate for the chosen storage (a typed or linked cap wins). `storage: null`: Pinata. */
+const DEFAULT_CLI: { name: string | null; collab: boolean; cap: string | null; storage: MirrorCliStorage | null } = { name: null, collab: false, cap: null, storage: null }
+const MIRROR_PARAMS = ['way', 'repo', 'name', 'collab', 'cap', 'storage']
 
 /** Keep Next's router tree intact and tolerate Safari's history write limit. */
 function replaceMirrorUrl(url: URL): void {
@@ -76,7 +76,9 @@ function doneSteps(p: MirrorProgress): Readonly<Record<StepId, boolean>> {
     action: p.actionLater !== null,
     cli: false,
     repo: p.repo !== null,
-    storage: p.storage !== null,
+    // Picked before the repository now. A repository made earlier with the Action left for later
+    // needs no pick until the Action is set up.
+    storage: p.storage !== null || (p.repo !== null && p.actionLater === true),
     key: p.runnerKey?.saved === true,
     workflow: p.workflowAdded,
     wait: p.mirroredAt !== null,
@@ -90,7 +92,7 @@ function summariesOf(p: MirrorProgress): Partial<Record<StepId, React.ReactNode>
     action: p.actionLater ? 'Not set up yet' : 'Setting it up',
     github: p.github ? <span className="font-mono">github.com/{p.github.owner}/{p.github.name}{p.github.private ? ' (private)' : ''}</span> : null,
     repo: p.repo ? <span className="font-mono">{p.repo.name}{p.repo.visibility === 'private' ? ' (private)' : ''}</span> : null,
-    storage: storageSummary(p.storage),
+    storage: p.storage === null && p.repo !== null && p.actionLater === true ? 'Picked when you set up the Action' : storageSummary(p.storage),
     key: keySummary(p.runnerKey),
     workflow: p.workflowAdded ? '.github/workflows/forge-mirror.yml' : null,
   }
@@ -100,6 +102,13 @@ function storageSummary(storage: string | null): React.ReactNode {
   if (storage === PLATFORM_PROFILE) return 'Dash Platform'
   if (storage) return <span className="font-mono">{storage}</span>
   return null
+}
+
+/** The saved storage pick as the command line names its kind (Pinata when none is picked). */
+function cliStorageOf(name: string | null, profiles: readonly StorageProfile[]): MirrorCliStorage {
+  if (name === PLATFORM_PROFILE) return 'platform'
+  const p = profiles.find((x) => x.name === name)
+  return p !== undefined && tileOf(p) !== 'pinata' ? 'bucket' : 'pinata'
 }
 
 function keySummary(key: RunnerKeyRecord | null): React.ReactNode {
@@ -133,7 +142,7 @@ export function MirrorWizard(): JSX.Element {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     setQuery(params)
-    setCli({ name: params.get('name'), collab: params.get('collab') === '1', cap: params.get('cap') })
+    setCli({ name: params.get('name'), collab: params.get('collab') === '1', cap: params.get('cap'), storage: parseCliStorage(params.get('storage')) })
   }, [])
   const [reopened, setReopened] = useState<StepId | null>(null)
   // The runner key's `dfk1:` value lives only here, in this tab, until it is pasted into GitHub,
@@ -212,7 +221,8 @@ export function MirrorWizard(): JSX.Element {
   }, [settled, query, progress.way, update])
 
   const mirrorCost = useMirrorCost(progress.github)
-  const cliSettings: MirrorCliSettings = { ...cli, name: cli.name ?? suggestForgeName(progress.github?.name ?? ''), cap: cli.cap ?? firstRunCap(mirrorCost.cost.bucket, cli.collab) }
+  const cliStorage = cli.storage ?? 'pinata'
+  const cliSettings: MirrorCliSettings = { ...cli, storage: cliStorage, name: cli.name ?? suggestForgeName(progress.github?.name ?? ''), cap: cli.cap ?? cliFirstRunCap(mirrorCost.cost[cliStorage === 'platform' ? 'platform' : 'bucket'], cli.collab) }
   useEffect(() => {
     // No way chosen yet: a `?repo=` from a GitHub address stays until one is (sign-out clears it).
     if (!settled || query === null || progress.way === null) return
@@ -230,10 +240,12 @@ export function MirrorWizard(): JSX.Element {
       url.searchParams.set('collab', cliSettings.collab ? '1' : '0')
       if (cli.cap !== null) url.searchParams.set('cap', cli.cap)
       else url.searchParams.delete('cap')
+      if (cli.storage !== null) url.searchParams.set('storage', cli.storage)
+      else url.searchParams.delete('storage')
       replaceMirrorUrl(url)
     }, 300)
     return () => clearTimeout(timer)
-  }, [settled, query, progress.way, progress.github, cli.name, cli.cap, cliSettings.name, cliSettings.collab])
+  }, [settled, query, progress.way, progress.github, cli.name, cli.cap, cli.storage, cliSettings.name, cliSettings.collab])
 
   const restart = (): void => {
     setMade(null)
@@ -253,7 +265,7 @@ export function MirrorWizard(): JSX.Element {
     ? ['way']
     : progress.way === 'cli'
       ? ['way', 'github', 'cli']
-      : ['way', 'github', 'repo', 'action', ...(progress.actionLater === false ? ACTION_STEPS : [])]
+      : ['way', 'github', 'storage', 'repo', 'action', ...(progress.actionLater === false ? ACTION_STEPS : [])]
   const current = reopened ?? order.find((s) => !done[s]) ?? (progress.actionLater === true ? null : 'wait')
   const signedIn = identity !== null && loaded === identity
 
@@ -316,6 +328,7 @@ export function MirrorWizard(): JSX.Element {
   const choice = storageChoice(progress.storage, storage.config?.profiles ?? [])
   const profile = storage.config?.profiles.find((p) => p.name === progress.storage) ?? null
   const chosenKind = choice?.ok && choice.kind === 'platform' ? 'platform' : 'bucket'
+  const pricing = storagePricing(progress.storage, storage.config?.profiles ?? [])
 
   const summaries = summariesOf(progress)
   const firstsOrNone = firsts.data ?? { first: {}, rest: {} }
@@ -330,7 +343,7 @@ export function MirrorWizard(): JSX.Element {
     }} />
     if (s === 'cli' && progress.github) return (
       <>
-        <CliStep github={progress.github} settings={cliSettings} onSettings={(next) => setCli({ name: next.name, collab: next.collab, cap: next.cap === cliSettings.cap ? cli.cap : next.cap })} />
+        <CliStep github={progress.github} settings={cliSettings} onSettings={(next) => setCli({ name: next.name, collab: next.collab, storage: next.storage, cap: next.cap === cliSettings.cap ? cli.cap : next.cap })} />
         <div className="space-y-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
           <button type="button" className="inline-flex items-center text-left text-dense text-forge-700 underline dark:text-forge-400 coarse:min-h-11" onClick={() => update({ way: 'action' })}>Maintain it on GitHub? Keep it in sync automatically instead.</button>
           <div><Button variant="ghost" size="sm" onClick={restart}>Start over</Button></div>
@@ -347,9 +360,9 @@ export function MirrorWizard(): JSX.Element {
       case 'action':
         return <ActionStep onDone={(actionLater) => update({ actionLater })} />
       case 'repo':
-        return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} mirrorCost={mirrorCost} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
+        return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} mirrorCost={mirrorCost} pricing={pricing} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
       case 'storage':
-        return <StorageStep storage={storage} github={gh} mirrorCost={mirrorCost} initial={progress.storage} onDone={(name) => update({ storage: name })} />
+        return <StorageStep storage={storage} mirrorCost={mirrorCost} initial={progress.storage} onDone={(name) => update({ storage: name })} />
       case 'key':
         return (
           <KeyStep
@@ -442,11 +455,11 @@ export function MirrorWizard(): JSX.Element {
           {order.map((s, i) => (
             <StepCard key={s} n={i + 1} id={s} title={TITLES[s]} state={stateOf(s)} summary={summaries[s]} optional={s === 'key'} onChange={s === 'wait' ? undefined : () => setReopened(s)}>
               {body(s)}
-              {ACTION_STEPS.includes(s) && !done[s] ? <div className="border-t border-anvil-100 pt-3 dark:border-anvil-850"><Button variant="ghost" size="sm" onClick={() => update({ actionLater: true })}>Not now</Button></div> : null}
+              {(ACTION_STEPS.includes(s) || (s === 'storage' && done.repo && progress.actionLater === false)) && !done[s] ? <div className="border-t border-anvil-100 pt-3 dark:border-anvil-850"><Button variant="ghost" size="sm" onClick={() => update({ actionLater: true })}>Not now</Button></div> : null}
             </StepCard>
           ))}
           {progress.way === 'action' && progress.actionLater === true && signedIn && progress.github && progress.repo && current === null ? (
-            <ReadyCard key={progress.repo.repoId} identity={identity} github={progress.github} repo={progress.repo} onSetup={() => update({ actionLater: false })} />
+            <ReadyCard key={progress.repo.repoId} identity={identity} github={progress.github} repo={progress.repo} storage={cliStorageOf(progress.storage, storage.config?.profiles ?? [])} onSetup={() => update({ actionLater: false })} />
           ) : null}
         </ol>
         {progress.way !== null ? (
@@ -466,7 +479,7 @@ export function MirrorWizard(): JSX.Element {
                 <ul className="space-y-2">
                   <RailItem label="Forge repository" note={done.repo ? 'done' : 'repo, maintainer and settings'} />
                   <RailItem label="Runner key" note={done.key ? 'optional · done' : 'optional · budget is a cap'} />
-                  <RailItem label="The mirror itself" note={progress.github ? <MirrorCostRail state={mirrorCost} /> : 'priced once you name the GitHub repository'} />
+                  <RailItem label="The mirror itself" note={progress.github ? <MirrorCostRail state={mirrorCost} kind={progress.storage !== null ? pricing.kind : null} label={pricing.label} /> : 'priced once you name the GitHub repository'} />
                 </ul>
                 {left.length > 0 ? (
                   <div className="space-y-1">

@@ -524,10 +524,32 @@ export const ACTION_COST_CAP = 0.05
 // Command-line copy
 // ---------------------------------------------------------------------------
 
+/** Where `dg import` puts the code: a Pinata profile, a bucket profile, or Platform. */
+export type MirrorCliStorage = 'pinata' | 'bucket' | 'platform'
+
+export const MIRROR_CLI_STORAGES: readonly MirrorCliStorage[] = ['pinata', 'bucket', 'platform']
+
+/** `value` when it names a {@link MirrorCliStorage}, else null (a URL's `storage=`). */
+export function parseCliStorage(value: string | null): MirrorCliStorage | null {
+  return MIRROR_CLI_STORAGES.find((s) => s === value) ?? null
+}
+
 export interface MirrorCliSettings {
   readonly name: string
   readonly collab: boolean
   readonly cap: string
+  readonly storage: MirrorCliStorage
+}
+
+/**
+ * The commands that point dg at the chosen storage before `dg import`. `dg storage add` with no
+ * arguments asks for each value (Pinata is one of its kinds); `use … --global` makes the profile
+ * dash.storage, which `dg import` reads. Platform needs none: it is where dg stores without one.
+ */
+export function cliStorageCommands(storage: MirrorCliStorage): readonly string[] {
+  if (storage === 'pinata') return ['dg storage add', 'dg storage use pinata --global']
+  if (storage === 'bucket') return ['dg storage add', 'dg storage use <profile> --global']
+  return []
 }
 
 /** dg refuses an auth key budget above 1000 DASH. */
@@ -536,11 +558,11 @@ export function cliCostCapProblem(cap: string): string | null {
 }
 
 /** Commands for dg's own identity, or the existing repo named by the ready card. */
-export function mirrorCliCommands({ github, name, collab, cap, config = ACTIVE_NETWORK, ownerId }: MirrorCliSettings & {
+export function mirrorCliCommands({ github, name, collab, cap, storage, config = ACTIVE_NETWORK, ownerId }: MirrorCliSettings & {
   readonly github: GithubName & { readonly private?: boolean }
   readonly config?: NetworkConfig
   readonly ownerId?: string
-}): { login: string; newIdentity: string; githubLogin: string; createPrivate?: string; copy: string; storage: string } {
+}): { login: string; newIdentity: string; githubLogin: string; createPrivate?: string; copy: string; storage: readonly string[] } {
   const normalized = normalizeV2RepoName(name.trim())
   if (normalized === null) throw new Error('Enter a repo name starting with a letter or digit, using a–z, 0–9, . _ - (up to 63 characters).')
   const problem = cliCostCapProblem(cap)
@@ -560,6 +582,6 @@ export function mirrorCliCommands({ github, name, collab, cap, config = ACTIVE_N
       ...(collab ? ['--state', shellWord(`${normalized}.sync.json`)] : []),
       flags,
     ].join(' '),
-    storage: 'dg storage use <profile> --global',
+    storage: cliStorageCommands(storage),
   }
 }

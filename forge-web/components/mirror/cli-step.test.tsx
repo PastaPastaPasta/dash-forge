@@ -43,7 +43,7 @@ describe('CliStep', () => {
   it('updates commands live and copies the current command', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-    await act(async () => root.render(<Form initial={{ name: 'project', collab: false, cap: '0.2' }} />))
+    await act(async () => root.render(<Form initial={{ name: 'project', collab: false, cap: '0.2', storage: 'pinata' }} />))
     expect(commands()).toContain("--repo project --sync code,releases --max-spend 0.2")
     expect(commands()).toContain(dgNetworkFlags(ACTIVE_NETWORK))
     expect(host.querySelector('input[type="checkbox"]')?.getAttribute('checked')).toBeNull()
@@ -58,8 +58,23 @@ describe('CliStep', () => {
     expect(host.textContent).toContain('replaces its branches and tags')
   })
 
+  it('carries the chosen storage into the commands, priced beside the choice', async () => {
+    await act(async () => root.render(<Form initial={{ name: 'project', collab: false, cap: '0.2', storage: 'pinata' }} />))
+    const radios = (): HTMLInputElement[] => [...host.querySelectorAll<HTMLInputElement>('input[name="mirror-cli-storage"]')]
+    expect(radios().map((r) => r.checked)).toEqual([true, false, false])
+    expect(radios()[0]!.closest('label')?.querySelector('[data-testid="mirror-storage-price"]')).not.toBeNull()
+    expect(commands()).toContain('dg storage use pinata --global')
+    await act(async () => radios()[2]!.click())
+    expect(radios()[2]!.closest('label')?.querySelector('[data-testid="mirror-storage-price"]')).not.toBeNull()
+    expect(radios()[0]!.closest('label')?.querySelector('[data-testid="mirror-storage-price"]')).toBeNull()
+    expect(commands()).not.toContain('dg storage')
+    expect(host.textContent).toContain('dg import stores the code on Platform')
+    await act(async () => radios()[1]!.click())
+    expect(commands()).toContain('dg storage use <profile> --global')
+  })
+
   it('withholds commands for an invalid name or cap', async () => {
-    await act(async () => root.render(<Form initial={{ name: '', collab: false, cap: '0.2' }} />))
+    await act(async () => root.render(<Form initial={{ name: '', collab: false, cap: '0.2', storage: 'pinata' }} />))
     expect(host.querySelector('[role="alert"]')).not.toBeNull()
     expect(host.querySelector('code')).toBeNull()
     await fill('mirror-cli-name', '.github')

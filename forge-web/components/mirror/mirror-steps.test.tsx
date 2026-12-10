@@ -21,7 +21,7 @@ vi.mock('@/lib/mirror/cost', async (orig) => ({
   ...(await orig<typeof import('@/lib/mirror/cost')>()),
   githubActivity: () => (counts.activity ? Promise.resolve(counts.activity) : new Promise(() => {})),
 }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ balance: null, isLoading: false }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ balance: null, isLoading: false, vaults: [], identity: null }) }))
 vi.mock('@/lib/mirror/wizard', async (original) => ({
   ...await original<typeof import('@/lib/mirror/wizard')>(),
   latestCommit: async () => 'a'.repeat(40),
@@ -42,6 +42,8 @@ const storage: StorageConfigState = {
 }
 let host: HTMLDivElement
 let root: Root
+/** Any warning-coloured text on the page. */
+const cautionTone = (): boolean => [...host.querySelectorAll('*')].some((e) => /\bcaution\b|-caution-/.test(String(e.getAttribute('class'))))
 const render = async (element: JSX.Element): Promise<void> => { await act(async () => root.render(element)) }
 const field = (id: string): HTMLElement => host.querySelector<HTMLInputElement>(`#${id}`)!.parentElement!
 const fill = async (id: string, value: string): Promise<void> => {
@@ -68,11 +70,15 @@ afterEach(() => {
 })
 
 describe('mirror fiat costs and budgets', () => {
-  it('prices each storage choice for the whole first upload, beside its DASH phrase', async () => {
-    await render(<StorageStep storage={storage} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
-    expect(host.textContent).toContain('the first upload costs about 0.0055 DASH (≈ $0.22 on mainnet) instead of 0.39 DASH (≈ $15.63 on mainnet)')
-    expect(host.textContent).toContain("about 0.39 DASH (≈ $15.63 on mainnet) for this repository's first upload")
-    expect(host.querySelector('[data-testid="mirror-cost-warning"]')).toBeNull()
+  it('defaults to Pinata with nothing saved: priced beside it, connected in place, no Use button yet', async () => {
+    await render(<StorageStep storage={storage} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    const pinata = host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-pinata"]')!
+    expect(pinata.checked).toBe(true)
+    expect(pinata.closest('label')?.querySelector('[data-testid="mirror-storage-price"]')?.textContent).toBe('at least 0.0055 DASH (≈ $0.22 on mainnet)')
+    expect(host.querySelector('[data-testid="mirror-storage-wizard"]')?.textContent).toContain('Pinata')
+    expect(host.querySelector('[data-testid="mirror-storage-use"]')).toBeNull()
+    expect(host.querySelector('[data-testid="mirror-cost-compare"]')?.textContent).toContain('Dash Platform instead: at least 0.39 DASH')
+    expect(cautionTone()).toBe(false)
   })
 
   it('picks a usable saved bucket by default, before Platform', async () => {
@@ -82,7 +88,7 @@ describe('mirror fiat costs and budgets', () => {
       secrets: { accessKeyId: 'a', secretAccessKey: 's' },
     } as unknown as StorageProfile
     const config = { ...EMPTY_STORAGE_CONFIG, profiles: [r2] }
-    await render(<StorageStep storage={{ ...storage, config, usable: config }} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    await render(<StorageStep storage={{ ...storage, config, usable: config }} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
     expect(host.querySelector<HTMLInputElement>('input[name="mirror-storage"]')?.checked).toBe(true)
     expect(host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-platform"]')?.checked).toBe(false)
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Use r2')).toBe(true)
@@ -100,29 +106,82 @@ describe('mirror fiat costs and budgets', () => {
       secrets: { pinningToken: 'jwt' },
     } as unknown as StorageProfile
     const config = { ...EMPTY_STORAGE_CONFIG, profiles: [r2, pinata] }
-    await render(<StorageStep storage={{ ...storage, config, usable: config }} github={github} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    await render(<StorageStep storage={{ ...storage, config, usable: config }} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Use pinata')).toBe(true)
   })
 
-  it('warns before an expensive mirror and picks the cheaper storage in one click', async () => {
+  it('shows only the picked choice’s price for an expensive mirror, the other folded, no warnings', async () => {
     const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
-    await render(<StorageStep storage={storage} github={big} mirrorCost={staticMirrorCost(big.sizeKib, BITCOIN)} initial={null} onDone={() => {}} />)
-    expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('Storing this code on Dash Platform costs about 128 DASH')
-    expect(host.querySelector('[data-testid="mirror-cost-records-warning"]')?.textContent).toContain('add about 497 DASH')
-    expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('Optional: add issues, PRs and comments+497 DASH')
-    expect(host.querySelector('[data-testid="mirror-cost-platform"]')?.textContent).toContain('Dash Platform · code backup128 DASH')
-    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('cheapest')
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="mirror-cost-pick-bucket"]')!.click())
+    await render(<StorageStep storage={storage} mirrorCost={staticMirrorCost(big.sizeKib, BITCOIN)} initial={null} onDone={() => {}} />)
+    const price = (): string => host.querySelector('[data-testid="mirror-storage-price"]')?.textContent ?? ''
+    expect(price()).toMatch(/^0\.\d+ DASH/)
+    expect(host.querySelectorAll('[data-testid="mirror-storage-price"]')).toHaveLength(1)
+    expect(host.querySelector('[data-testid="mirror-cost-compare"]')?.textContent).toContain('Dash Platform instead: 128 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-key-note"]')).toBeNull()
+    expect(cautionTone()).toBe(false)
+    await act(async () => host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-platform"]')!.click())
+    expect(price()).toMatch(/^128 DASH/)
+    expect(host.querySelector('[data-testid="mirror-storage-wizard"]')).toBeNull()
+    expect(host.querySelector('[data-testid="mirror-cost-key-note"]')?.textContent).toContain('pick Pinata or your own bucket')
+    expect(host.querySelector('[data-testid="mirror-storage-use"]')?.textContent).toBe('Use Dash Platform')
+    await act(async () => host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-bucket"]')!.click())
     expect(host.querySelector('[data-testid="mirror-storage-wizard"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="mirror-storage-use"]')).toBeNull()
+  })
+
+  it('a pasted-key tab starts on Platform, the one choice it can finish', async () => {
+    await render(<StorageStep storage={{ ...storage, storable: false }} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    expect(host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-platform"]')?.checked).toBe(true)
+    expect(host.querySelector('[data-testid="mirror-storage-pinata"]')).toBeNull()
+    expect(host.querySelector('[data-testid="mirror-storage-use"]')?.textContent).toBe('Use Dash Platform')
+  })
+
+  it('a locked tab can still pick Platform; unlocking is asked inside the Pinata option', async () => {
+    await render(<StorageStep storage={{ ...storage, config: null, needsUnlock: true }} mirrorCost={staticMirrorCost(github.sizeKib)} initial={null} onDone={() => {}} />)
+    expect(host.querySelector('[data-testid="mirror-storage-unlock"]')).not.toBeNull()
+    await act(async () => host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-platform"]')!.click())
+    expect(host.querySelector('[data-testid="mirror-storage-unlock"]')).toBeNull()
+    expect(host.querySelector('[data-testid="mirror-storage-use"]')?.textContent).toBe('Use Dash Platform')
+  })
+
+  it('picks a profile saved while connecting, a saved pick once settings open, never an unusable one', async () => {
+    const r2 = {
+      name: 'r2',
+      settings: { kind: 's3', provider: 'r2', endpoint: 'https://acct.r2.cloudflarestorage.com', region: 'auto', bucket: 'forge-packs', pathStyle: true, publicUrl: 'https://pub.example', prefix: '' },
+      secrets: { accessKeyId: 'a', secretAccessKey: 's' },
+    } as unknown as StorageProfile
+    const kubo = { name: 'kubo', settings: { kind: 'ipfs-kubo', provider: 'kubo', api: 'https://k.example', gateway: '' }, secrets: {} } as unknown as StorageProfile
+    const withProfiles = (profiles: StorageProfile[]): StorageConfigState => ({ ...storage, config: { ...EMPTY_STORAGE_CONFIG, profiles }, usable: { ...EMPTY_STORAGE_CONFIG, profiles } })
+    const step = (s: StorageConfigState, initial: string | null = null): JSX.Element => <StorageStep storage={s} mirrorCost={staticMirrorCost(github.sizeKib)} initial={initial} onDone={() => {}} />
+    const use = (): string | null | undefined => host.querySelector('[data-testid="mirror-storage-use"]')?.textContent
+    // Loading, then the saved pick opens: it wins over the default.
+    await render(step({ ...storage, config: null }, 'r2'))
+    await render(step(withProfiles([r2]), 'r2'))
+    expect(use()).toBe('Use r2')
+    act(() => root.unmount())
+    root = createRoot(host)
+    // Connecting Pinata (the default) when an unusable profile arrives: it is not picked.
+    await render(step(storage))
+    await render(step(withProfiles([kubo])))
+    expect(host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-pinata"]')?.checked).toBe(true)
+    // A usable one saved in the connect form is.
+    await render(step(withProfiles([kubo, r2])))
+    expect(use()).toBe('Use r2')
+  })
+
+  it('keeps a saved Platform pick', async () => {
+    await render(<StorageStep storage={storage} mirrorCost={staticMirrorCost(github.sizeKib)} initial="platform" onDone={() => {}} />)
+    expect(host.querySelector<HTMLInputElement>('[data-testid="mirror-storage-platform"]')?.checked).toBe(true)
   })
 
   it('calls totals lower bounds when GitHub gave no counts, and offers to read them again', async () => {
     const retry = vi.fn()
     const big = { ...github, sizeKib: 334_970 }
     const state = { ...staticMirrorCost(big.sizeKib), uncounted: 'GitHub didn’t give the repository’s counts.', retry }
-    await render(<MirrorCostSummary github={big} state={state} />)
-    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('Pinata or your own bucket · code backupcheapestat least 0.0055 DASH')
-    expect(host.querySelector('[data-testid="mirror-cost-warning"]')?.textContent).toContain('costs at least 128 DASH')
+    await render(<MirrorCostSummary github={big} state={state} kind="bucket" />)
+    expect(host.querySelector('[data-testid="mirror-cost-bucket"]')?.textContent).toContain('Pinata or your own bucket · code backupat least 0.0055 DASH')
+    expect(host.querySelector('[data-testid="mirror-cost-platform"]')).toBeNull()
+    expect(host.querySelector('[data-testid="mirror-cost-compare"]')?.textContent).toContain('at least 128 DASH')
     await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click())
     expect(retry).toHaveBeenCalledOnce()
   })
@@ -137,7 +196,7 @@ describe('mirror fiat costs and budgets', () => {
     expect(box().closest('label')?.querySelector('[data-testid="mirror-records-price"]')?.textContent).toContain('Adds about 497 DASH')
     await act(async () => box().click())
     expect(Number(cap())).toBeGreaterThan(700)
-    expect(host.querySelector('[data-testid="mirror-cost-key-warning"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="mirror-cost-key-note"]')).not.toBeNull()
     await fill('mirror-cost-cap', '2')
     await act(async () => box().click())
     expect(cap()).toBe('2')
@@ -156,16 +215,20 @@ describe('mirror fiat costs and budgets', () => {
     expect(host.querySelector<HTMLInputElement>('#runner-budget')!.value).toBe('3')
   })
 
-  it('sizes the CLI cap for your own storage and says Platform would stop dg before it writes', async () => {
+  it('sizes the CLI cap for the chosen storage and follows the choice until a cap is typed', async () => {
     counts.activity = BITCOIN
     const big = { ...github, owner: 'bitcoin', name: 'bitcoin', sizeKib: 334_970 }
     await render(<ul><ReadyCard identity="identity" github={big} repo={{ name: 'bitcoin' }} onSetup={() => {}} /></ul>)
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('0.59')
-    expect(host.querySelector('[data-testid="mirror-records-price"]')?.textContent).toMatch(/Adds about 497 DASH.* with your own storage, about 515 DASH.* on Platform/)
-    expect(host.textContent).toContain('Sized for a backup to your own storage. With packs on Platform (dg estimates about 173 DASH')
+    expect(host.querySelector('[data-testid="mirror-records-price"]')?.textContent).toMatch(/^Adds about 497 DASH/)
+    expect(host.textContent).not.toContain('dg import would stop')
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-cli-storage"]')[2]!.click())
+    expect(Number(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value)).toBeGreaterThan(170)
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-cli-storage"]')[0]!.click())
     await fill('mirror-cli-cap', '0.2')
-    expect(host.textContent).toContain('even with your own storage: dg import would stop before it starts')
+    expect(host.textContent).toContain('on your own storage, about 0.54 DASH')
+    expect(host.textContent).toContain('dg import would stop before it starts')
   })
 
   it('does not warn about a small repository whose cap is above what dg estimates', async () => {
@@ -179,7 +242,7 @@ describe('mirror fiat costs and budgets', () => {
   it('offers to count again when the comments were only partly counted', async () => {
     const retry = vi.fn()
     const partial = { ...BITCOIN, comments: 30_000, commentsAtLeast: true }
-    await render(<MirrorCostSummary github={github} state={{ ...staticMirrorCost(github.sizeKib, partial), retry }} />)
+    await render(<MirrorCostSummary github={github} state={{ ...staticMirrorCost(github.sizeKib, partial), retry }} kind="bucket" />)
     expect(host.querySelector('[data-testid="mirror-cost-records"]')?.textContent).toContain('+at least')
     await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Count again')!.click())
     expect(retry).toHaveBeenCalledOnce()
@@ -200,13 +263,13 @@ describe('mirror fiat costs and budgets', () => {
     const none = { ...BITCOIN, issues: 0, prs: 0, open: 0, comments: 0, reviewComments: 0, reviews: 0, openPrs: 0 }
     await render(<RecordsPrice state={staticMirrorCost(1, none)} kind="bucket" />)
     expect(text()).toContain('Adds nothing')
-    // Below the threshold with your own storage, above it on Platform: the command line warns.
+    // Below the threshold with your own storage, above it on Platform: the command line stresses it.
     const mid = staticMirrorCost(1, BITCOIN)
     const split = { ...mid, cost: { ...mid.cost, bucket: { ...mid.cost.bucket, recordsDash: 0.9 }, platform: { ...mid.cost.platform, recordsDash: 1.1 } } }
     await render(<RecordsPrice state={split} />)
-    expect(host.querySelector('[data-testid="mirror-records-price"]')?.className).toContain('text-caution-700')
+    expect(host.querySelector('[data-testid="mirror-records-price"]')?.className).toContain('font-medium')
     await render(<RecordsPrice state={split} kind="bucket" />)
-    expect(host.querySelector('[data-testid="mirror-records-price"]')?.className).not.toContain('text-caution-700')
+    expect(host.querySelector('[data-testid="mirror-records-price"]')?.className).not.toContain('font-medium')
   })
 
   it('updates the runner budget bound as typed and hides it for invalid input', async () => {
@@ -248,7 +311,7 @@ describe('mirror fiat costs and budgets', () => {
 
   it('updates the CLI spending bound, preserves commands, and follows currency and off settings', async () => {
     function Cli(): JSX.Element {
-      const [settings, setSettings] = useState<MirrorCliSettings>({ name: 'repo', collab: false, cap: '0.2' })
+      const [settings, setSettings] = useState<MirrorCliSettings>({ name: 'repo', collab: false, cap: '0.2', storage: 'pinata' })
       return <CliStep github={github} settings={settings} onSettings={setSettings} />
     }
     await render(<Cli />)

@@ -429,3 +429,36 @@ it('does not apply an old URL way when switching to an identity without saved ch
   expect(state('way')).toBe('active')
   expect(state('github')).toBeUndefined()
 })
+
+describe('MirrorWizard: storage before the repository', () => {
+  it('asks where the code goes before the Forge repository, without Not now', async () => {
+    savedAnswers.patch = { repo: null, storage: null, actionLater: null }
+    await renderAs(A)
+    expect(state('storage')).toBe('active')
+    expect(state('repo')).toBe('todo')
+    const ids = [...host.querySelectorAll('[data-testid^="mirror-step-"]')].map((e) => e.getAttribute('data-testid'))
+    expect(ids.indexOf('mirror-step-storage')).toBeLessThan(ids.indexOf('mirror-step-repo'))
+    expect(host.textContent).not.toContain('Not now')
+  })
+
+  it('keeps a repository saved for later ready without a storage pick, and asks for one on setup', async () => {
+    savedAnswers.patch = { storage: null, actionLater: true }
+    await renderAs(A)
+    expect(host.querySelector('[data-testid="mirror-ready"]')).not.toBeNull()
+    expect(host.textContent).toContain('dg storage use pinata --global')
+    await act(async () => button('Set up the Action').click())
+    expect(state('storage')).toBe('active')
+  })
+
+  it('carries a linked CLI storage choice into the commands and the address', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?way=cli&repo=octo/repo&storage=platform')
+    await renderAs(null)
+    await act(async () => button('Answer GitHub').click())
+    expect(host.querySelectorAll<HTMLInputElement>('input[name="mirror-cli-storage"]')[2]!.checked).toBe(true)
+    expect(host.textContent).not.toContain('dg storage use')
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-cli-storage"]')[0]!.click())
+    await act(async () => vi.advanceTimersByTime(300))
+    expect(new URLSearchParams(window.location.search).get('storage')).toBe('pinata')
+    expect(host.textContent).toContain('dg storage use pinata --global')
+  })
+})

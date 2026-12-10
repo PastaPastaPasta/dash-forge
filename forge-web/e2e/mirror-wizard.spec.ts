@@ -162,7 +162,8 @@ test('m1. signed out: choose a path, copy CLI commands and resume their settings
     ['Copy the dg sign-in command', `dg auth login --budget 0.4 ${flags}`],
     ['Copy the GitHub sign-in command', 'gh auth login'],
     ['Copy the import command', command],
-    ['Copy the storage command', 'dg storage use <profile> --global'],
+    ['Copy the storage add command', 'dg storage add'],
+    ['Copy the storage use command', 'dg storage use pinata --global'],
   ]) {
     await cli.getByRole('button', { name: label, exact: true }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text)
@@ -221,33 +222,14 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await page.getByTestId('mirror-github-found').getByTestId('mirror-rights').getByRole('checkbox').check()
   await page.getByTestId('mirror-github-found').getByRole('button', { name: /^Mirror / }).click()
 
-  // 2. The Forge repo: the lowercased name is MAINTAINER's empty fixture, so it is reused.
-  await expect(step(page, 'repo')).toHaveAttribute('data-state', 'active')
-  await expect(page.getByLabel('Forge repository name')).toHaveValue(EMPTY.name)
-  const existing = page.getByTestId('mirror-repo-existing')
-  await expect(existing).toContainText(`You already have ${EMPTY.name}`, { timeout: 60_000 })
-  await expect(existing).toContainText('no cost')
-  await shot(page, 'mirror-03-repo-existing')
-  // Another name is priced before anything is signed.
-  await page.getByLabel('Forge repository name').fill('mirror-e2e-never-created')
-  await expect(step(page, 'repo').getByTestId('cost-preview')).toBeVisible({ timeout: 60_000 })
-  await expect(step(page, 'repo').getByRole('button', { name: /Sign & create mirror-e2e-never-created/ })).toBeEnabled()
-  await expect(step(page, 'repo')).toContainText(`The e2e mirror source (mirror of github.com/${GH.owner}/${GH.name})`)
-  await page.getByLabel('Forge repository name').fill(EMPTY.name)
-  await existing.getByRole('button', { name: `Mirror into ${EMPTY.name}` }).click()
-
-  // The Action is optional. Later keeps a ready repo and owner-qualified CLI commands.
-  await expect(step(page, 'action')).toHaveAttribute('data-state', 'active')
-  await step(page, 'action').getByRole('button', { name: 'Later', exact: true }).click()
-  const ready = page.getByTestId('mirror-ready')
-  await expect(ready).toBeVisible()
-  await expect(ready).toContainText(`--repo ${EMPTY.owner}/${EMPTY.name}`)
-  await ready.getByRole('button', { name: 'Set up the Action', exact: true }).click()
-
-  // 3. Storage: an R2 bucket added through the storage wizard, then picked for the mirror.
+  // 2. Storage: an R2 bucket added through the storage wizard, then picked for the mirror.
+  // Pinata is picked by default, priced beside it, with its connect form open in place.
   await expect(step(page, 'storage')).toHaveAttribute('data-state', 'active')
+  await expect(page.getByTestId('mirror-storage-pinata')).toBeChecked()
+  await expect(step(page, 'storage').getByTestId('mirror-storage-price')).toContainText('DASH')
   await expect(page.getByTestId('mirror-storage-platform')).toBeVisible()
-  await step(page, 'storage').getByRole('button', { name: /Add a bucket/ }).click()
+  await shot(page, 'mirror-03-storage-pinata')
+  await page.getByTestId('mirror-storage-bucket').check()
   const wizard = page.getByTestId('mirror-storage-wizard')
   await wizard.getByTestId('tile-r2').click()
   await wizard.getByLabel('Profile name', { exact: true }).fill('r2-mirror-e2e')
@@ -268,7 +250,31 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await shot(page, 'mirror-04-storage-r2')
   await step(page, 'storage').getByRole('button', { name: 'Use r2-mirror-e2e' }).click()
 
-  // Resumable: a reload comes back to the runner key, steps 1-3 answered.
+  // 3. The Forge repo: the lowercased name is MAINTAINER's empty fixture, so it is reused.
+  await expect(step(page, 'repo')).toHaveAttribute('data-state', 'active')
+  await expect(page.getByLabel('Forge repository name')).toHaveValue(EMPTY.name)
+  const existing = page.getByTestId('mirror-repo-existing')
+  await expect(existing).toContainText(`You already have ${EMPTY.name}`, { timeout: 60_000 })
+  await expect(existing).toContainText('no cost')
+  await shot(page, 'mirror-03b-repo-existing')
+  // Another name is priced before anything is signed.
+  await page.getByLabel('Forge repository name').fill('mirror-e2e-never-created')
+  await expect(step(page, 'repo').getByTestId('cost-preview')).toBeVisible({ timeout: 60_000 })
+  await expect(step(page, 'repo').getByRole('button', { name: /Sign & create mirror-e2e-never-created/ })).toBeEnabled()
+  await expect(step(page, 'repo')).toContainText(`The e2e mirror source (mirror of github.com/${GH.owner}/${GH.name})`)
+  await page.getByLabel('Forge repository name').fill(EMPTY.name)
+  await existing.getByRole('button', { name: `Mirror into ${EMPTY.name}` }).click()
+
+  // The Action is optional. Later keeps a ready repo and owner-qualified CLI commands.
+  await expect(step(page, 'action')).toHaveAttribute('data-state', 'active')
+  await step(page, 'action').getByRole('button', { name: 'Later', exact: true }).click()
+  const ready = page.getByTestId('mirror-ready')
+  await expect(ready).toBeVisible()
+  await expect(ready).toContainText(`--repo ${EMPTY.owner}/${EMPTY.name}`)
+  await ready.getByRole('button', { name: 'Set up the Action', exact: true }).click()
+  await expect(step(page, 'key')).toHaveAttribute('data-state', 'active')
+
+  // Resumable: a reload comes back to the runner key, the steps before it answered.
   await expect(step(page, 'storage')).toHaveAttribute('data-state', 'done')
   await expect.poll(() => savedStorageChoice(page), { timeout: 10_000 }).toBe('r2-mirror-e2e')
   await page.reload({ waitUntil: 'domcontentloaded' })
