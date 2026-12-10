@@ -141,7 +141,7 @@ export async function readOwnMoves(repo: RepoHome['repo'], load: () => Promise<R
 
 /**
  * A number that changes whenever `home` is a new object (the plain home was re-read), except when
- * it completes the list page's early home it replaces (`refsPending`: the same read's repo and
+ * it completes the list page's early home it replaces (`refsPending`: the same repo and
  * config, now with its refs): what was resolved from that one stands, under the new home's refs
  * ({@link withRefsOf}), so the page's reads are not keyed afresh.
  */
@@ -149,10 +149,16 @@ function useRevision(home: RepoHome | null): number {
   const last = useRef<{ home: RepoHome | null; rev: number }>({ home, rev: 0 })
   const prev = last.current.home
   if (prev !== home) {
-    const completes = prev?.refsPending === true && home !== null && home.repo === prev.repo && home.config === prev.config
+    const completes = prev?.refsPending === true && home !== null && sameRead(prev, home)
     last.current = { home, rev: completes ? last.current.rev : last.current.rev + 1 }
   }
   return last.current.rev
+}
+
+/** Whether `home` holds the repo and config `early` was told with (a re-read of the same, for an own ref move, included). */
+function sameRead(early: RepoHome, home: RepoHome): boolean {
+  if (home.repo !== early.repo && (home.repo.repoId !== early.repo.repoId || home.repo.visibility !== early.repo.visibility)) return false
+  return home.config === early.config || JSON.stringify(home.config) === JSON.stringify(early.config)
 }
 
 /** `resolved`, read from a list page's early home, with the public refs of `home`, the full one that replaced it. */
@@ -396,7 +402,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     // Before anything renders a link: warm seeds are keyed by repoId, so an address form that
     // differs from the first tab visit (e.g. with/without `?repo=`) must register its members-only
     // refs synchronously for `addr` too (idempotent; skipped if the session already closed).
-    if ((fresh.lane?.access === 'member' || fresh.lane?.access === 'former') && !fresh.lane.session.closed) {
+    if ((fresh.lane?.access === 'member' || fresh.lane?.access === 'former') && !fresh.lane.session.closed && fresh.refsPending !== true) {
       registerMembersRefs(addr, fresh, false)
     }
     return { home: fresh, pending: false, error: null, retry: reload }

@@ -84,7 +84,8 @@ function noteEarlyHome(key: string, load: HomeCacheEntry, home: RepoHome | undef
     if (earlyHomes.get(key)?.load !== load) return
     earlyHomes.delete(key)
   } else {
-    if (homeCache.get(key) !== load || load.settled !== undefined) return
+    // The first attempt's only: a re-read for this tab's own ref move keeps the home already shown.
+    if (homeCache.get(key) !== load || load.settled !== undefined || earlyHomes.get(key)?.load === load) return
     earlyHomes.set(key, { home, load })
   }
   for (const l of earlyListeners) l()

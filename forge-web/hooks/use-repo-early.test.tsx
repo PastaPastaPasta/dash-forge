@@ -16,6 +16,7 @@ import type { RepoAddress } from '@/hooks/use-query-param'
 const state = vi.hoisted(() => ({
   homes: 0,
   access: 0,
+  retries: 0,
   release: (): void => undefined,
   /** The members-key sessions read, by cache key: one is read again only once it is dropped. */
   sessions: new Map<string, { id: string; closed: boolean; resolution: { keys: Map<number, unknown> } }>(),
@@ -88,7 +89,14 @@ vi.mock('@/lib/view', () => ({
   withMembersSession: (home: RepoHome, session: unknown, access: string) => ({ ...home, repo: { ...home.repo, lane: session }, lane: { access, session } }),
 }))
 vi.mock('@/lib/view/own-ref-moves', () => ({ awaitingOwnRefMoves: () => false, forgetOwnRefMoves: () => undefined, showsOwnRefMoves: () => true }))
-vi.mock('@/lib/view/retry', () => ({ retryUntil: (load: () => Promise<unknown>) => load(), retryWhileMissing: (load: () => Promise<unknown>) => load() }))
+vi.mock('@/lib/view/retry', () => ({
+  // A re-read for this tab's own ref move: the same address read again, `state.retries` more times.
+  retryUntil: async (load: () => Promise<unknown>) => {
+    let home = await load()
+    for (let i = 0; i < state.retries; i++) home = await load()
+    return home
+  },
+  retryWhileMissing: (load: () => Promise<unknown>) => load() }))
 vi.mock('@/lib/view/private-nav', () => ({ forgetPrivateNav: () => undefined, sealRepoUrls: () => undefined, sealMembersRefs: () => undefined }))
 
 import { usePrivateHome } from './use-private-home'
@@ -103,9 +111,9 @@ let root: Root
 /** Each render's state: whether the page body would render, its members key, and its branches. */
 let renders: { settled: boolean; lane: string; branches: number; pending: boolean }[] = []
 
-function Page(): null {
-  const home = useRepoHome(ADDR, { refs: 'default' })
-  const priv = usePrivateHome(home.data ?? null, ADDR)
+function Page({ addr = ADDR }: { addr?: RepoAddress }): null {
+  const home = useRepoHome(addr, { refs: 'default' })
+  const priv = usePrivateHome(home.data ?? null, addr)
   if (priv !== null && !priv.pending) {
     renders.push({ settled: home.settled, lane: priv.home.repo.lane?.id ?? '', branches: priv.home.branches.length, pending: priv.home.refsPending === true })
   }
@@ -125,6 +133,7 @@ beforeEach(() => {
   root = createRoot(host)
   state.sessions.clear()
   state.access = 0
+  state.retries = 0
   renders = []
 })
 afterEach(() => {
@@ -145,6 +154,23 @@ describe('a list page before its default branch is read', () => {
     await act(async () => state.release())
     await flush()
     // The full home's refs, laid over what was resolved: no render without the key, no second access read.
+    expect(renders.at(-1)).toEqual({ settled: true, lane, branches: 1, pending: false })
+    expect(new Set(renders.map((r) => r.lane))).toEqual(new Set([lane]))
+    expect(state.access).toBe(1)
+  })
+
+  it('keeps the first early home and the members key through re-reads for an own ref move', async () => {
+    state.retries = 2
+    // Another address: the first test's home is still cached under its own.
+    act(() => root.render(<Page addr={{ ...ADDR, name: 'demo2' }} />))
+    await flush()
+    const lane = renders.at(-1)?.lane as string
+    expect(lane).toMatch(/^lane/)
+    renders = []
+    for (let i = 0; i < 3; i++) {
+      await act(async () => state.release())
+      await flush()
+    }
     expect(renders.at(-1)).toEqual({ settled: true, lane, branches: 1, pending: false })
     expect(new Set(renders.map((r) => r.lane))).toEqual(new Set([lane]))
     expect(state.access).toBe(1)
