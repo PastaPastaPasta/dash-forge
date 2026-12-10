@@ -101,7 +101,7 @@ describe('the low-funds banner', () => {
   it('offers import when the tab uses a pasted key', async () => {
     session.storage = 'session'
     await show()
-    expect(main().textContent).toBe('Use a limited key instead')
+    expect(main().textContent).toBe('Create a new limited key')
     expect(host.textContent).not.toMatch(/renew/i)
     act(() => main().click())
     expect(useUiStore.getState().loginView).toBe('import')

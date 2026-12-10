@@ -83,7 +83,7 @@ export function LowFundsBanner(): JSX.Element | null {
             variant="primary"
             onClick={() => (topUp ? openTopUp({ blocker: 'balance', proactive: true }) : openLogin(inWallet ? 'wallet-renew' : viaWallet ? 'wallet' : pasted ? 'import' : 'renew'))}
           >
-            {topUp ? 'Top up' : pasted ? 'Use a limited key instead' : inWallet ? 'Renew in your wallet' : viaWallet ? 'Sign in again with your wallet' : 'Renew key'}
+            {topUp ? 'Top up' : pasted ? 'Create a new limited key' : inWallet ? 'Renew in your wallet' : viaWallet ? 'Sign in again with your wallet' : 'Renew key'}
           </Button>
           {either && !phraseIsAdvanced() ? (
             <Button size="sm" variant="outline" onClick={() => openLogin('renew')} data-testid="low-funds-renew-with-file">

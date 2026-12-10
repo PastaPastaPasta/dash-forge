@@ -57,7 +57,7 @@ function BlockerDescription({ reason, balance, keyLimits, after, pasted }: { rea
   }
   if (reason.blocker === 'key-budget') {
     if (reason.proactive) {
-      return <>This browser&apos;s key has {keyLimits?.remaining != null && keyLimits.total != null ? <><KeyBudgetText remaining={keyLimits.remaining} total={keyLimits.total} /> of budget</> : 'little budget'} left. {pasted ? 'Use a limited key to keep writing.' : 'Top it up or renew it before your next write.'}</>
+      return <>This browser&apos;s key has {keyLimits?.remaining != null && keyLimits.total != null ? <><KeyBudgetText remaining={keyLimits.remaining} total={keyLimits.total} /> of budget</> : 'little budget'} left. {pasted ? 'Create a new limited key to keep writing.' : 'Top it up or renew it before your next write.'}</>
     }
     return <>This browser&apos;s key does not have enough budget left for this write{shortfall}. Reading still works.</>
   }
@@ -72,7 +72,7 @@ function BlockerDescription({ reason, balance, keyLimits, after, pasted }: { rea
   }
   switch (reason.blocker) {
     case 'key-expiry':
-      if (reason.proactive && keyLimits?.expiresAt != null && keyLimits.expiresAt > Date.now()) return <>This browser&apos;s key expires on {formatDate(keyLimits.expiresAt)}. {pasted ? 'Use a limited key to keep writing.' : 'Renew it to keep writing from this browser.'}</>
+      if (reason.proactive && keyLimits?.expiresAt != null && keyLimits.expiresAt > Date.now()) return <>This browser&apos;s key expires on {formatDate(keyLimits.expiresAt)}. {pasted ? 'Create a new limited key to keep writing.' : 'Renew it to keep writing from this browser.'}</>
       return <>This browser&apos;s key has expired. Reading still works.</>
     case 'key-disabled':
       return <>This browser&apos;s key was disabled on Platform. Reading still works.</>
@@ -189,7 +189,7 @@ export function TopUpSheet(): JSX.Element | null {
   )
   let title = 'Top up your balance'
   if (canTopUpKey && !inWallet && !phraseIsAdvanced()) title = "Top up this browser's key"
-  else if (keyProblem && pasted) title = 'Use a limited key instead'
+  else if (keyProblem && pasted) title = 'Create a new limited key'
   else if (keyProblem) title = "Renew this browser's key"
 
   return (
@@ -242,7 +242,7 @@ export function TopUpSheet(): JSX.Element | null {
                   </Button>
                 ) : null}
                 <Button variant={renewalShort || canTopUpKey || inWallet || phraseIsAdvanced() ? 'outline' : 'primary'} onClick={() => renewVia(pasted ? 'import' : 'renew')}>
-                  {pasted ? 'Use a limited key instead' : inWallet ? 'Renew with identity file' : 'Renew key'}
+                  {pasted ? 'Create a new limited key' : inWallet ? 'Renew with identity file' : 'Renew key'}
                 </Button>
               </div>
               <p className="text-[12px] text-anvil-500 dark:text-anvil-400">

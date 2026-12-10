@@ -112,9 +112,9 @@ describe('the top-up sheet', () => {
   it('offers import for a pasted key without promising to renew it', () => {
     session.storage = 'session'
     act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry' }))
-    expect(q('[role="dialog"] h2')?.textContent).toBe('Use a limited key instead')
+    expect(q('[role="dialog"] h2')?.textContent).toBe('Create a new limited key')
     expect(document.body.textContent).not.toContain('Renewal replaces')
-    act(() => button('Use a limited key instead')!.click())
+    act(() => button('Create a new limited key')!.click())
     expect(useUiStore.getState().loginView).toBe('import')
   })
 
