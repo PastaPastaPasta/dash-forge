@@ -41,7 +41,7 @@ const TITLES: Readonly<Record<StepId, string>> = {
   cli: 'Run it on your computer',
   repo: 'The Forge repository',
   storage: 'Where the mirror keeps the code',
-  key: 'The runner key',
+  key: 'Runner key for automatic sync',
   workflow: 'The workflow file and its secrets',
   wait: 'The first mirror run',
 }
@@ -453,7 +453,7 @@ export function MirrorWizard(): JSX.Element {
       <div className={progress.way === null ? '' : 'grid gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]'}>
         <ol className="min-w-0 space-y-3" aria-label="Mirror setup steps">
           {order.map((s, i) => (
-            <StepCard key={s} n={i + 1} id={s} title={TITLES[s]} state={stateOf(s)} summary={summaries[s]} optional={s === 'key'} onChange={s === 'wait' ? undefined : () => setReopened(s)}>
+            <StepCard key={s} n={i + 1} id={s} title={TITLES[s]} state={stateOf(s)} summary={summaries[s]} onChange={s === 'wait' ? undefined : () => setReopened(s)}>
               {body(s)}
               {(ACTION_STEPS.includes(s) || (s === 'storage' && done.repo && progress.actionLater === false)) && !done[s] ? <div className="border-t border-anvil-100 pt-3 dark:border-anvil-850"><Button variant="ghost" size="sm" onClick={() => update({ actionLater: true })}>Not now</Button></div> : null}
             </StepCard>
@@ -478,7 +478,7 @@ export function MirrorWizard(): JSX.Element {
                 <h2 className="text-dense font-medium text-anvil-500 dark:text-anvil-400">On Platform</h2>
                 <ul className="space-y-2">
                   <RailItem label="Forge repository" note={done.repo ? 'done' : 'repo, maintainer and settings'} />
-                  <RailItem label="Runner key" note={done.key ? 'optional · done' : 'optional · budget is a cap'} />
+                  <RailItem label="Runner key" note={done.key ? 'done' : 'required for automatic sync'} />
                   <RailItem label="The mirror itself" note={progress.github ? <MirrorCostRail state={mirrorCost} kind={progress.storage !== null ? pricing.kind : null} label={pricing.label} /> : 'priced once you name the GitHub repository'} />
                 </ul>
                 {left.length > 0 ? (
