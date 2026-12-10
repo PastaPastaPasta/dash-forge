@@ -21,8 +21,14 @@ on:
     branches: [master]
     paths:
       - 'forge-web/**'
-      # Bundled into the web app: the /docs hub renders docs/ at build time (forge-web/lib/docs).
+      # Bundled into the web app: the /docs hub renders docs/ at build time (forge-web/lib/docs),
+      # but not these subtrees (lib/docs/catalog.ts lists what it renders).
       - 'docs/**'
+      - '!docs/schemas/**'
+      - '!docs/design/**'
+      - '!docs/research/**'
+      - '!docs/qa/**'
+      - '!docs/archive/**'
       - 'forge-contracts/deployments/**'
       - 'forge-contracts/config/**'
       - '.github/workflows/web-e2e.yml'
@@ -70,7 +76,9 @@ jobs:
           echo "Changed files:"
           printf '%s\n' "$files"
           pattern='^(forge-web/|docs/|forge-contracts/deployments/|forge-contracts/config/|forge-contracts/scripts/seed-v2-fixture\.mjs$|\.github/workflows/web-e2e\.yml$)'
-          if printf '%s\n' "$files" | grep -Eq "$pattern"; then
+          # docs/ subtrees the /docs hub never renders (the same list as the push paths above).
+          unrendered='^docs/(schemas|design|research|qa|archive)/'
+          if printf '%s\n' "$files" | grep -Ev "$unrendered" | grep -Eq "$pattern"; then
             echo "web=true" >> "$GITHUB_OUTPUT"
           else
             echo "web=false" >> "$GITHUB_OUTPUT"

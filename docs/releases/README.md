@@ -47,14 +47,14 @@ workflow, so the tag must have been cut after `skip_ipfs` was added. A tag push 
 the web build. Do not use this for a flake: re-run it first. Ship the web CAR with the next
 release, and do not record a Forge release for the web app of a tag that has none.
 
-The dry run also runs on a PR that touches `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
-a crate's `Cargo.toml` or `build.rs`, `install.sh`, `build-support/`, the gateway Dockerfile, `release.yml` or
-`web-ipfs.yml`. A PR that changes only crate source does not trigger it: the six-platform build
-takes about an hour, so after a merge to `master` that touches `crates/` or any of those files
-the same dry run builds every target. It builds and packages every target and uploads the
-archives as workflow artifacts. It never attests anything or creates a release. Once
-`release.yml` is on `master`, you can also
-start one by hand: `gh workflow run release.yml --ref <branch> -f dry_run=true`.
+The dry run also runs on a PR that touches the root `Cargo.toml`, `rust-toolchain.toml`, a
+crate's `build.rs`, `install.sh`, `build-support/`, the gateway Dockerfile, `release.yml` or
+`web-ipfs.yml`, and every Monday on `master`. A PR that changes only crate source or
+dependencies does not trigger it: the six-platform build takes about an hour, and `rust.yml`
+already builds those PRs on Linux and checks them on Windows. It builds and packages every target and uploads the
+archives as workflow artifacts. It never attests anything or creates a release. To check a
+branch before the weekly run, start one by hand:
+`gh workflow run release.yml --ref <branch> -f dry_run=true`.
 
 **One-time repository setup (admin).** The workflow only publishes from `master` commits,
 but the tag itself and the `release` environment are protected in the repository settings:

@@ -1,6 +1,6 @@
 # Dash Forge — E2E & Production Test Plan
 
-> **Status (2026-11-25).** Devnet sakura, which this plan names as the live target, went down on 2026-10-24 and is retired. The live suites now run on testnet: the Testnet Nightly (`.github/workflows/nightly.yml`) runs the CLI suite and the Playwright specs there ([e2e/README.md](../../e2e/README.md#running-on-testnet)). Forge is also registered on mainnet (2026-11-24). The sakura details below are historical.
+> **Status (2026-11-25).** Devnet sakura, which this plan names as the live target, went down on 2026-10-24 and is retired. The live suites now run on testnet: the Testnet Nightly (`.github/workflows/nightly.yml`) runs the CLI suite there and `Web e2e` (`.github/workflows/web-e2e.yml`) runs the read-only Playwright specs on every web PR ([e2e/README.md](../../e2e/README.md#running-on-testnet)). Forge is also registered on mainnet (2026-11-24). The sakura details below are historical.
 
 Full pyramid with emphasis on **real end-to-end testing against live networks**, using bridge.thepasta.org / faucet.thepasta.org for identities and funds. Acceptance criteria from `../INIT.md` are the north-star scenarios (marked ⭐).
 
@@ -33,7 +33,7 @@ Contract ids from the `v2` section of `forge-contracts/deployments/<network>.jso
 | Contract validation: `tools/contract-validate` builds forge-core + forge-collab with `fullValidation` at `PlatformVersion` 14, signed transition < 20,480 B, index bounds; `--previous` checks an update against the registered schema | cargo | none | every PR |
 | Integration: forge-core services against live contracts | cargo test (serial per identity) | devnet sakura | nightly + pre-merge label |
 | E2E CLI (real `git` + helper + dg) | bash harness (`e2e/cli/run.sh`) | devnet sakura | nightly + release |
-| E2E Web | Playwright | devnet sakura | nightly + release |
+| E2E Web | Playwright | devnet sakura | every web PR (read-only specs, `Web e2e`) |
 | Relay + import + chaos | mixed | devnet sakura | release |
 | Production smoke | scripted | mainnet | post-deploy + weekly |
 
@@ -112,7 +112,7 @@ forge-v2 repositories, issues and Platform-stored packs are permanent, so the sm
 ## 9. CI wiring
 
 - **PR**: unit + vectors + contract validation + builds (< 10 min, no network).
-- **Nightly** (`Testnet Nightly` workflow): seeds the v2 read fixture (`forge-contracts/scripts/seed-v2-fixture.mjs --production testnet`, idempotent) → Playwright against a testnet build → CLI e2e suite (`e2e/cli`, 11 scenarios) on testnet (`E2E_LIVE_TARGET=1`). Funded jobs run only when the `FORGE_TESTNET_IDENTITY_*` secrets (and, for the CLI suite, `FORGE_TESTNET_MINT_FUNDING_WIF`) are configured and report SKIP otherwise. Teardown deletes the run's `e2e/<run-id>/…` refs; documents that cannot be deleted stay in the reserved fixture repos.
+- **Nightly** (`Testnet Nightly` workflow): seeds the v2 read fixture (`forge-contracts/scripts/seed-v2-fixture.mjs --production testnet`, idempotent) → CLI e2e suite (`e2e/cli`, 11 scenarios) on testnet (`E2E_LIVE_TARGET=1`). Funded jobs run only when the `FORGE_TESTNET_IDENTITY_*` secrets (and, for the CLI suite, `FORGE_TESTNET_MINT_FUNDING_WIF`) are configured and report SKIP otherwise. Teardown deletes the run's `e2e/<run-id>/…` refs; documents that cannot be deleted stay in the reserved fixture repos.
 - **Release**: nightly + scale ladder + backends/chaos + relay + import + fees ledger + onboarding.
 - **Post-deploy/weekly**: mainnet smoke.
 - Serialization: one live job per fixture identity (nonce discipline); parallelism across identities, not within.

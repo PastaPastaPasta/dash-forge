@@ -360,7 +360,8 @@ one.
 Both e2e suites default to a devnet (`DASH_FORGE_NETWORK` / `E2E_NETWORK`, e2e/README.md) and
 run against **live testnet** with `DASH_FORGE_NETWORK=testnet E2E_LIVE_TARGET=1` (CLI) or
 `E2E_NETWORK=testnet` (Playwright). Testnet writes are permanent, so the harness refuses them
-without `E2E_LIVE_TARGET=1`. They are not part of the per-push gate:
+without `E2E_LIVE_TARGET=1`. Only the read-only Playwright specs are part of the per-push gate
+(`Web e2e`, on PRs that touch the web app):
 
 * `make e2e` — the CLI suite (`e2e/cli/run.sh`, 37 scenarios). Needs the funded fixture
   identities described in `e2e/cli/config.sh` under
@@ -380,8 +381,9 @@ without `E2E_LIVE_TARGET=1`. They are not part of the per-push gate:
   seeds (idempotent) and that `deployments/fixtures/<network>.json` records; without that file
   they skip. The write specs need a funded identity.
 
-The `Testnet Nightly` workflow seeds the v2 fixture, runs Playwright against a testnet build,
-and runs the CLI suite on testnet. The funded jobs run only when the fixture secrets are
+The `Web e2e` workflow runs the read-only Playwright specs against a testnet build on every PR
+and master push that touches the web app. The `Testnet Nightly` workflow seeds the v2 fixture
+they read and runs the CLI suite on testnet. The funded jobs run only when the fixture secrets are
 configured, reporting a clear SKIP when they are not.
 
 ## Notes for sandboxed / offline environments

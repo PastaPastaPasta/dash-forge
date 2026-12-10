@@ -1,0 +1,45 @@
+name: install.sh
+
+# install.sh is piped to a shell by users: lint it and run its tests against a fake release on
+# both OS families it supports (no build needed; the binaries are stubs). Only when it or its
+# tests change: nothing else in the repository affects them. release.yml's install-check runs it
+# against the real archives.
+on:
+  pull_request:
+    paths: &paths
+      - install.sh
+      - tests/install/**
+      - .github/workflows/install-sh.yml
+  push:
+    branches: [master]
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: install-sh-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  install-sh:
+    name: install.sh (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh install.sh tests/install/test-install.sh
+      - name: test (sh)
+        run: sh tests/install/test-install.sh
+      - name: test (dash)
+        if: runner.os == 'Linux'
+        run: dash tests/install/test-install.sh

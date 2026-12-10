@@ -18,8 +18,9 @@ name: Release
 #   * workflow_dispatch: build everything; with dry_run=true (the default) stop before
 #     attesting or publishing, so the pipeline can be exercised from any branch without
 #     creating a release. A non-dry-run dispatch must run on a `v*` tag ref.
-#   * pull_request, and push to master, touching crates/Cargo/the pipeline: always a dry
-#     run (master's also seeds the build cache).
+#   * schedule (weekly, on master): a dry run that keeps master releasable and seeds the build
+#     cache that PR dry runs restore (only master saves it).
+#   * pull_request touching the version, the toolchain or the packaging: always a dry run.
 #
 # Before building, `plan` runs forge-contracts/scripts/check-release-network.mjs: a final
 # release (a publishing run of a version with no `-`) is refused unless testnet and the web
@@ -42,24 +43,11 @@ on:
   push:
     # `vendor-sdk-v…` also starts with `v`: those are vendor-sdk.yml's build artifacts.
     tags: ['v*', '!vendor-sdk-*']
-    # A dry run on master: keeps master releasable and seeds the build cache that PR dry
-    # runs restore (only master saves it).
-    branches: [master]
-    paths:
-      - '.github/workflows/release.yml'
-      - '.github/workflows/web-ipfs.yml'
-      - 'install.sh'
-      - 'build-support/**'
-      - 'crates/**'
-      - 'services/forge-gateway/Dockerfile'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      # CLIE-V-02: the release network guard reads these (the registration commit, the web build's network),
-      # so master dry-runs after they change. Not on pull_request: the six-target dry run is an hour of runners.
-      - 'forge-contracts/deployments/**'
-      - 'forge-web/scripts/ipfs-release.sh'
-      - 'forge-contracts/scripts/check-release-network.mjs'
+  # A weekly dry run on master instead of one per merge: the six-target build is about two and
+  # a half hours of runners (one of them macOS), and a platform-specific break only has to be
+  # found before the next tag. The version-bump PR runs the same dry run (below) right before it.
+  schedule:
+    - cron: '0 3 * * 1'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -73,12 +61,10 @@ on:
           notes say so (docs/releases/README.md, "Emergency release without the web CAR"). Leave off.
         type: boolean
         default: false
-  # A dry run on PRs that change what the release-only legs (musl, Windows, macOS) depend on:
-  # dependencies, the toolchain, build scripts and this packaging. A PR that only changes crate
-  # source doesn't trigger it: the six-platform build costs about an hour of runner time
-  # (two of it on scarce macOS runners) and starved the required checks when many PRs were
-  # open. The master dry run above still builds every leg after each merge, so a
-  # platform-specific break shows up at the next merge, well before a tag.
+  # A dry run on PRs that change the version (root Cargo.toml), the toolchain or the packaging
+  # itself. Dependency and crate changes are not on the list: rust.yml builds and tests them on
+  # Linux and checks them on Windows on every PR, the weekly run above builds the musl and macOS legs, and the
+  # version-bump PR runs this dry run before any tag.
   pull_request:
     paths:
       - '.github/workflows/release.yml'
@@ -86,10 +72,8 @@ on:
       - 'install.sh'
       - 'build-support/**'
       - 'services/forge-gateway/Dockerfile'
-      - 'crates/*/Cargo.toml'
       - 'crates/*/build.rs'
       - 'Cargo.toml'
-      - 'Cargo.lock'
       - 'rust-toolchain.toml'
 
 permissions:

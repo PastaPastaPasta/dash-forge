@@ -7,7 +7,9 @@ name: Rust
 # can move underneath a green build. Cargo.lock pins the exact revision.
 #
 # The dependency tree (grovedb / tenderdash / rocksdb) is large, so the full build runs on
-# PRs that actually touch Rust plus nightly — not on every push to unrelated paths. On a PR the
+# PRs and master pushes that actually touch Rust — not on every push to unrelated paths. No
+# scheduled run: the toolchain, the Platform tag and Cargo.lock are all pinned, so an unchanged
+# master builds the same way tomorrow. On a PR the
 # `changes` job decides that; the heavy jobs are then skipped (not absent), and a skipped job
 # counts as passing for a required check.
 on:
@@ -29,19 +31,16 @@ on:
       # The storage fixture the `storage-it` steps run against.
       - 'infra/**'
       - 'Makefile'
-      # dg's --json schemas, and the checker and cases the json schemas step runs.
+      # dg's --json schemas and the cases the `json_schemas` unit test reads.
       - 'docs/schemas/**'
-      - 'e2e/cli/json_check.py'
       - 'e2e/cli/json-fixtures/**'
       - '.github/workflows/rust.yml'
   workflow_dispatch:
-  schedule:
-    - cron: '30 5 * * *'
 
 concurrency:
-  # schedule, workflow_dispatch and push-to-master all resolve github.ref to
-  # refs/heads/master, so keying on ref alone would let the nightly cancel a master build
-  # (and vice versa). Only superseded PR runs are worth cancelling.
+  # workflow_dispatch and push-to-master both resolve github.ref to refs/heads/master, so
+  # keying on ref alone would let a manual run cancel a master build (and vice versa). Only
+  # superseded PR runs are worth cancelling.
   group: rust-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -52,7 +51,7 @@ jobs:
   # Decides whether the heavy jobs run. Always runs and always reports. On a pull request it
   # diffs the merge commit against its first parent (the base tip) and matches the paths that
   # used to be the workflow-level `pull_request.paths` filter -- keep this list and the `push`
-  # list above in step. Any other event (push, schedule, workflow_dispatch) always builds.
+  # list above in step. Any other event (push, workflow_dispatch) always builds.
   # Fails open: if the diff cannot be computed, build.
   changes:
     name: changes (rust)
@@ -85,7 +84,7 @@ jobs:
           fi
           echo "Changed files:"
           printf '%s\n' "$files"
-          pattern='^(crates/|services/|build-support/|forge-contracts/|infra/|docs/schemas/|e2e/cli/json_check\.py$|e2e/cli/json-fixtures/|Cargo\.toml$|Cargo\.lock$|rustfmt\.toml$|Makefile$|\.github/workflows/rust\.yml$)'
+          pattern='^(crates/|services/|build-support/|forge-contracts/|infra/|docs/schemas/|e2e/cli/json-fixtures/|Cargo\.toml$|Cargo\.lock$|rustfmt\.toml$|Makefile$|\.github/workflows/rust\.yml$)'
           if printf '%s\n' "$files" | grep -Eq "$pattern"; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
@@ -183,15 +182,8 @@ jobs:
       - name: fmt
         run: cargo fmt --all -- --check
 
-      # dg's --json schemas: the committed files are what docs/schemas/generate.py writes, and
-      # json_check.py (which checks the CLI e2e suite's real --json output) gives every case in
-      # e2e/cli/json-fixtures its expected verdict. The `json_schemas` unit test (in `cargo test`
-      # below) checks the schemas against dg's commands and builders, and the same cases.
-      - name: json schemas
-        run: |
-          python3 docs/schemas/generate.py --check
-          python3 e2e/cli/json_check.py --cases e2e/cli/json-fixtures
-
+      # dg's --json schemas: ci.yml checks the committed files against their generator on every PR;
+      # the `json_schemas` unit test (in `cargo test` below) checks them against dg's commands.
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 

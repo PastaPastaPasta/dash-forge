@@ -70,8 +70,11 @@ on:
       - 'infra/**'
       - 'Makefile'
       - '.github/workflows/survivability.yml'
+  # Weekly, not daily: the fixtures are pinned by digest and the drill reads no chain, but the
+  # readers import far more than the PR paths above list, so a change elsewhere can still break
+  # the drill on master. A week is soon enough to find which merge did it.
   schedule:
-    - cron: '0 6 * * *'
+    - cron: '0 6 * * 1'
   workflow_dispatch:
 
 concurrency:
