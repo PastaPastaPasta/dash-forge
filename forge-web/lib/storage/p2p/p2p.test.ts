@@ -668,6 +668,27 @@ describe('IpfsPeer against a kubo stand-in', () => {
     expect(pinner.state.wants).toHaveLength(1)
   })
 
+  it('asks a bootstrap peer that could not be dialled first again, after a pinning service node served the block', async () => {
+    const OTHER_ID = '12D3KooWQYhTNQdmr3ArTeUHRYzFg94BKyTkoWBDWez9kSCVe2Xo'
+    const PINNER_ID = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
+    const kubo = fakeKubo(new Map())
+    const other = fakeKubo(dag.blocks, OTHER_ID)
+    other.state.failDials = 1
+    const pinner = fakeKubo(dag.blocks, PINNER_ID)
+    const peer = await IpfsPeer.start(
+      { bootstrap: [BOOTSTRAP, `/dns4/y.libp2p.direct/tcp/4001/tls/ws/p2p/${OTHER_ID}`], routers: [], providers: [`/dns4/bitswap.pinner.example/tcp/443/wss/p2p/${PINNER_ID}`] },
+      kubosBehind({ [PEER_ID]: kubo, [OTHER_ID]: other, [PINNER_ID]: pinner }),
+    )
+    expect(await peer.readRange(root, 0, 10)).toEqual(pack.slice(0, 10))
+    const fromPinner = pinner.state.wants.length
+    expect(fromPinner).toBeGreaterThan(0)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 11_000)
+    expect(await peer.readRange(root, 300_000, 300_010)).toEqual(pack.slice(300_000, 300_010))
+    expect(pinner.state.wants).toHaveLength(fromPinner)
+    expect(other.state.wants.length).toBeGreaterThan(0)
+  })
+
   it('never dials a pinning service node for a block the bootstrap peer serves', async () => {
     const PINNER_ID = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
     const kubo = fakeKubo(dag.blocks)
