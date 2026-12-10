@@ -4,7 +4,7 @@
  * the worse one wins; the UI says which one blocks.
  */
 
-import { CREDITS_PER_DASH, type CostPreview } from '../sdk/cost'
+import { CREDITS_PER_DASH, KEY_RENEW_CREDITS, type CostPreview } from '../sdk/cost'
 
 /** Below this balance the pill turns amber (0.01 DASH). */
 export const LOW_BALANCE_CREDITS = CREDITS_PER_DASH / 100
@@ -33,19 +33,27 @@ export interface FundsState {
   readonly spendable: bigint
 }
 
+export function keyFundsState(key: KeyLimits | null, now = Date.now()): { level: 'low' | 'empty'; reason: 'key-expiry' | 'key-budget' } | null {
+  if (key?.expiresAt != null && key.expiresAt <= now) return { level: 'empty', reason: 'key-expiry' }
+  if (key?.remaining != null && key.remaining <= 0n) return { level: 'empty', reason: 'key-budget' }
+  if (key?.remaining != null && key.total != null && Number(key.remaining) < Number(key.total) * LOW_KEY_FRACTION) {
+    return { level: 'low', reason: 'key-budget' }
+  }
+  if (key?.expiresAt != null && key.expiresAt - now < LOW_KEY_EXPIRY_MS) return { level: 'low', reason: 'key-expiry' }
+  return null
+}
+
 /** Judge a balance (credits) and an optional key's limits. */
 export function fundsState(balance: bigint, key: KeyLimits | null = null, now = Date.now()): FundsState {
+  const status = keyFundsState(key, now)
   const keyLeft = key?.remaining ?? null
   const spendable = keyLeft !== null && keyLeft < balance ? keyLeft : balance
-  if (key?.expiresAt != null && key.expiresAt <= now) return { level: 'empty', reason: 'key-expiry', spendable: 0n }
   if (balance <= 0n) return { level: 'empty', reason: 'balance', spendable: 0n }
-  if (keyLeft !== null && keyLeft <= 0n) return { level: 'empty', reason: 'key-budget', spendable: 0n }
-  if (balance < BigInt(LOW_BALANCE_CREDITS)) return { level: 'low', reason: 'balance', spendable }
-  if (keyLeft !== null && key?.total != null && key.total > 0n && Number(keyLeft) < Number(key.total) * LOW_KEY_FRACTION) {
-    return { level: 'low', reason: 'key-budget', spendable }
+  if (status?.level === 'empty') {
+    return { level: 'empty', reason: balance < BigInt(KEY_RENEW_CREDITS) ? 'balance' : status.reason, spendable: 0n }
   }
-  if (key?.expiresAt != null && key.expiresAt - now < LOW_KEY_EXPIRY_MS) return { level: 'low', reason: 'key-expiry', spendable }
-  return { level: 'comfortable', reason: null, spendable }
+  if (balance < BigInt(LOW_BALANCE_CREDITS)) return { level: 'low', reason: 'balance', spendable }
+  return { level: status?.level ?? 'comfortable', reason: status?.reason ?? null, spendable }
 }
 
 /**
@@ -205,7 +213,7 @@ export function fundsNotice(
       key,
       fix: 'top-up',
       message: empty
-        ? 'Your balance is 0: writes are off until you top up. Reading still works.'
+        ? 'Top up your balance to write again. Reading still works while writes are off.'
         : `${threshold.before}${threshold.dash} DASH${threshold.after}`,
       threshold: empty ? undefined : threshold,
     }
@@ -263,8 +271,7 @@ export function affordability(
   const keyLeft = key?.remaining ?? null
   const keyShort = keyLeft !== null && keyLeft < budgetNeed
   const balanceShort = balance < balanceNeed
-  // Both short: name the one that leaves less (topping up the other alone would not help).
-  if (keyShort && (!balanceShort || keyLeft <= balance)) return { ok: false, blocker: 'key-budget', shortfall: budgetNeed - keyLeft, need: budgetNeed }
   if (balanceShort) return { ok: false, blocker: 'balance', shortfall: balanceNeed - balance, need: balanceNeed }
+  if (keyShort) return { ok: false, blocker: 'key-budget', shortfall: budgetNeed - keyLeft, need: budgetNeed }
   return { ok: true }
 }

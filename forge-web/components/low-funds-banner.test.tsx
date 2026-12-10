@@ -68,7 +68,7 @@ describe('the low-funds banner', () => {
     act(() => main().click())
     expect(useUiStore.getState().loginView).toBe('wallet-renew')
     act(() => withFile.click())
-    expect(useUiStore.getState().loginView).toBe('import')
+    expect(useUiStore.getState().loginView).toBe('renew')
   })
 
   it('a wallet-granted key shows no second button', async () => {
@@ -91,7 +91,7 @@ describe('the low-funds banner', () => {
     expect(main().textContent).toBe('Renew in your wallet')
     const withFile = host.querySelector<HTMLButtonElement>('[data-testid="low-funds-renew-with-file"]')!
     act(() => withFile.click())
-    expect(useUiStore.getState().loginView).toBe('import')
+    expect(useUiStore.getState().loginView).toBe('renew')
     act(() => main().click())
     expect(useUiStore.getState().loginView).toBe('wallet-renew')
   })

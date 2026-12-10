@@ -83,6 +83,7 @@ export function CodeSearchBox({ addr }: { addr: RepoAddress }): JSX.Element | nu
           spellCheck={false}
           enterKeyHint="search"
           className="h-8 py-1 pl-8 pr-7"
+          aria-keyshortcuts="/"
           {...{ [CODE_SEARCH_FIELD]: '' }}
           data-testid="code-search-box"
         />

@@ -20,17 +20,17 @@ const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
 const EXPIRES = Date.UTC(2026, 11, 29)
 
 /** Where the signed-in key came from: `app-connect` for a wallet's grant. */
-const session = vi.hoisted(() => ({ origin: null as 'app-connect' | 'passkey' | null }))
+const session = vi.hoisted(() => ({ balance: '19312430240', remaining: 4_000_000_000n, origin: null as 'app-connect' | 'passkey' | null }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: ID,
     storage: 'vault',
     origin: session.origin,
-    balance: String(19_312_430_240),
-    keyLimits: { remaining: 4_000_000_000n, total: 5_000_000_000n, expiresAt: EXPIRES },
+    balance: session.balance,
+    keyLimits: { remaining: session.remaining, total: 5_000_000_000n, expiresAt: EXPIRES },
     // fundsState's: the balance (0.19 DASH) is above the key's 0.04 left, so the key caps it.
-    funds: { level: 'comfortable', reason: null, spendable: 4_000_000_000n },
+    funds: { level: session.remaining === 0n ? 'empty' : 'comfortable', reason: session.remaining === 0n ? 'key-budget' : null, spendable: session.remaining },
     refreshBalance: async () => undefined,
   }),
 }))
@@ -49,7 +49,11 @@ let host: HTMLDivElement
 let root: Root
 const q = (sel: string): HTMLElement | null => document.querySelector<HTMLElement>(sel)
 
+const button = (label: string): HTMLButtonElement | undefined => [...document.querySelectorAll('button')].find((b) => b.textContent === label)
+
 beforeEach(() => {
+  session.balance = '19312430240'
+  session.remaining = 4_000_000_000n
   session.origin = null
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -93,6 +97,25 @@ describe('the top-up sheet', () => {
     // The balance does not cap a key with less left than it (QW2-035).
     expect(q('[data-testid="key-funds-line"]')!.textContent).not.toMatch(/capped/)
     expect(q('[data-testid="top-up-coverage"]')!.textContent).toMatch(/covers about \d+\.$/)
+  })
+
+  it('opens the balance from the pill even for a spent key, with a route to renew', () => {
+    session.remaining = 0n
+    act(() => root.render(<><FundsPill /><TopUpSheet /></>))
+    act(() => q('[data-testid="funds-pill"]')!.click())
+    expect(q('[data-testid="identity-top-up"]')).not.toBeNull()
+    act(() => button('Review key renewal')!.click())
+    expect(q('[data-testid="top-up-sheet"]')?.dataset.blocker).toBe('key-budget')
+  })
+
+  it('offers the balance first when renewal is short and remembers a disabled key', () => {
+    session.balance = '1'
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-disabled' }))
+    expect(q('[data-testid="top-up-sheet"] button')?.textContent).toBe('Top up your balance')
+    act(() => button('Top up your balance')!.click())
+    expect(q('[data-testid="identity-top-up"]')).not.toBeNull()
+    act(() => button('Review key renewal')!.click())
+    expect(q('[data-testid="top-up-sheet"]')?.dataset.blocker).toBe('key-disabled')
   })
 
   it('puts fiat beside the issue price before describing how many issues the funds cover', () => {
@@ -164,16 +187,16 @@ describe('the top-up sheet for a key a wallet granted (App Connect)', () => {
     expect(useUiStore.getState().topUp).toBeNull()
   })
 
-  it('the identity file still opens the import renewal', () => {
+  it('the identity file opens renewal for the signed-in identity', () => {
     open('key-expiry')
     act(() => byText('Renew with identity file')!.click())
-    expect(useUiStore.getState().loginView).toBe('import')
+    expect(useUiStore.getState().loginView).toBe('renew')
   })
 
   it('a spent budget offers the wallet, the master-key top-up and the identity file', () => {
     open('key-budget')
     expect(byText('Renew in your wallet')).not.toBeNull()
-    expect(byText('Top up key')).not.toBeNull()
+    expect(byText('Top up key budget')).not.toBeNull()
     expect(byText('Renew with identity file')).not.toBeNull()
   })
 

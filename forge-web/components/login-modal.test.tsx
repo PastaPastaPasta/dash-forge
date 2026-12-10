@@ -589,6 +589,21 @@ describe('QA wave 3 (bonsia): the import form', () => {
     expect(byText("Renew this browser's key")).not.toBeNull()
   })
 
+  it('refuses a same-network file for another identity during renewal', async () => {
+    auth.identity = OTHER
+    auth.storage = 'vault'
+    act(() => useUiStore.getState().openLogin('renew'))
+    await flush()
+    const fileInput = q<HTMLInputElement>('input[aria-label="Identity file"]')!
+    const file = { name: 'demo.identity.json', text: async () => 'devnet-sakura' }
+    Object.defineProperty(fileInput, 'files', { value: [file] })
+    await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })) })
+    await flush()
+    expect(q('[data-testid="import-other-file"]')?.getAttribute('role')).toBe('alert')
+    expect(byText("Renew this browser's key")!.hasAttribute('disabled')).toBe(true)
+    expect(auth.importIdentity).not.toHaveBeenCalled()
+  })
+
   it("QW3-007: a key that only got staged is no key to replace: no false renewal copy", async () => {
     auth.vaults = [{ identityId: ID, keyId: 11, createdAt: 1, methods: ['passphrase'], staged: true }]
     await openImportWithWords()

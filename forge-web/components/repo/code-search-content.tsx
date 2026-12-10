@@ -200,6 +200,7 @@ function SearchView({
             autoFocus={initialQuery === ''}
             className="pl-9 font-mono"
             aria-describedby="code-search-help"
+            aria-keyshortcuts="/"
             {...{ [CODE_SEARCH_FIELD]: '' }}
             data-testid="code-search-input"
           />

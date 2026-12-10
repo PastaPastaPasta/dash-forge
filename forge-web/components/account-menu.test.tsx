@@ -4,6 +4,7 @@
  * with the same confirmation as Settings.
  */
 
+import { useUiStore } from '@/hooks/use-ui-store'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -24,7 +25,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: ID,
     storage: session.storage,
-    funds: { level: 'comfortable', reason: null, spendable: 1n },
+    funds: { level: 'empty', reason: 'key-expiry', spendable: 0n },
     keyLimits: null,
     balance: '2644496260',
     logout: session.logout,
@@ -63,6 +64,15 @@ it('shows the balance in DASH, with raw credits only on hover', async () => {
   expect(balance.textContent).toMatch(/^0\.026445 DASH/)
   expect(host.querySelector('#account-panel')!.textContent).not.toMatch(/2,644,496,260/)
   expect(balance.getAttribute('title')).toBe(`${(2644496260).toLocaleString()} credits`)
+})
+
+it('links to your work and opens balance top-up even with an expired key', async () => {
+  await open()
+  const links = [...host.querySelectorAll<HTMLAnchorElement>('#account-panel a')]
+  expect(links.find((a) => a.textContent === 'Your repos, issues and PRs')?.getAttribute('href')).toMatch(/^\/explore\/?#mine$/)
+  expect(links.find((a) => a.textContent === 'Settings')?.getAttribute('href')).toMatch(/^\/settings\/?$/)
+  await act(async () => panelButtons().find((b) => b.textContent === 'Top up')!.click())
+  expect(useUiStore.getState().topUp).toEqual({ blocker: 'balance', proactive: true })
 })
 
 it('signs out after the same confirmation as Settings, and keeps Lock beside it', async () => {

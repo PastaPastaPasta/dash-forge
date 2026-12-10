@@ -277,7 +277,7 @@ test.describe('signed in with a low balance', () => {
 
       // The cue opens the top-up sheet; the banner, dismissed, stays gone for the session.
       await pill.click()
-      await expect(page.getByRole('dialog', { name: 'Top up credits' })).toBeVisible()
+      await expect(page.getByRole('dialog', { name: 'Top up your balance' })).toBeVisible()
       await page.keyboard.press('Escape')
       await banner.getByRole('button', { name: 'Dismiss for this session' }).click()
       await expect(banner).toHaveCount(0)

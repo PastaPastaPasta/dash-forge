@@ -47,6 +47,7 @@ import { creditsAsDash } from './format'
 /** Which budget blocks a write, and by how much (credits): what the top-up / renew sheet shows. */
 export interface TopUpReason {
   readonly blocker: 'balance' | 'key-budget' | 'key-expiry' | 'key-disabled' | 'key-missing' | 'key-level'
+  readonly keyBlocker?: Exclude<TopUpReason['blocker'], 'balance'>
   readonly shortfall?: bigint
   /** What the write needs available in that budget (credits), when known: the sheet works out what is still short from it once the funds change. */
   readonly need?: bigint

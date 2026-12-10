@@ -68,6 +68,7 @@ describe('the top-up sheet after a top-up', () => {
   it('before: the balance it opened at and the shortfall, with the top-up and no Continue', () => {
     act(() => useUiStore.getState().openTopUp(SHORT))
     expect(text()).toContain("Your identity's balance (0.009823 DASH) does not cover this write (short by 0.001746 DASH)")
+    expect(text()).toContain('Dash Platform needs 0.011569 DASH available to accept it. The final charge can be lower.')
     expect(q('top-up-next')).toBeNull()
     expect(q('top-up-coverage')).not.toBeNull()
   })
@@ -80,7 +81,7 @@ describe('the top-up sheet after a top-up', () => {
     expect(text()).toContain("Your identity's balance (0.02173 DASH) now covers this write.")
     expect(text()).not.toMatch(/short by|0\.009823|does not cover/)
     expect(q('top-up-coverage')).toBeNull()
-    expect(text()).not.toContain('Other ways to add credits')
+    expect(text()).not.toContain('Other ways to top up')
     expect(q('top-up-next')!.textContent).toBe('Continue')
     // The write checks the session's balance again, so Continue reads it first.
     await act(async () => q('top-up-next')!.click())

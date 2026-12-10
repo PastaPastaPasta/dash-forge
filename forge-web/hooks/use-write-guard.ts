@@ -45,7 +45,7 @@ export interface WriteGuard {
 }
 
 const EMPTY_REASON: Readonly<Record<'balance' | 'key-budget' | 'key-expiry', string>> = {
-  balance: 'Balance is 0 — reading still works.',
+  balance: 'Top up your balance to write again.',
   'key-budget': "This browser's key budget is spent — reading still works.",
   'key-expiry': "This browser's key has expired — reading still works.",
 }
@@ -86,8 +86,10 @@ export function useWriteGuard(): WriteGuard {
       }
       if (funds?.level === 'empty') {
         // An empty balance names what this write needs, so the sheet can tell once a top-up covers it.
-        const short = (funds.reason ?? 'balance') === 'balance' ? affordability(need, BigInt(balance ?? '0')) : null
-        openTopUp(short !== null && !short.ok ? { blocker: 'balance', shortfall: short.shortfall, need: short.need } : { blocker: funds.reason ?? 'balance' })
+        const short = affordability(need, BigInt(balance ?? '0'))
+        if (!short.ok) openTopUp({ blocker: 'balance', shortfall: short.shortfall, need: short.need })
+        else if (funds.reason === 'balance') openTopUp()
+        else openTopUp({ blocker: funds.reason ?? 'balance' })
         return false
       }
       const a = affordability(need, BigInt(balance ?? '0'), keyLimits)

@@ -29,10 +29,10 @@ import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advan
 import { KeyBudgetText, KeyFundsLine } from '@/components/funds-summary'
 import { faucetUrls } from '@/lib/faucets'
 import { typicalIssueCredits } from '@/lib/sdk'
-import { issueCoverageParts, renewsInWallet, sheetFunds, type KeyLimits } from '@/lib/view/funds'
+import { issueCoverageParts, keyFundsState, renewsInWallet, sheetFunds, type KeyLimits } from '@/lib/view/funds'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
-import { creditsToDash } from '@/lib/sdk/cost'
+import { creditsToDash, KEY_RENEW_CREDITS } from '@/lib/sdk/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { readTopUpJournal } from '@/lib/auth/identity-top-up'
 import { errorMessage } from '@/lib/utils'
@@ -68,7 +68,7 @@ function BlockerDescription({ reason, balance, keyLimits, after }: { reason: Top
     return <>Your identity&apos;s balance is now {balance !== null ? <>{creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance /></> : 'being read'}.</>
   }
   if (reason.blocker === 'balance') {
-    return <>Your identity&apos;s balance{balance !== null ? <> ({creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance />)</> : null} does not cover this write{shortfall}. Reading still works; drafts stay here.</>
+    return <>Your identity&apos;s balance{balance !== null ? <> ({creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance />)</> : null} does not cover this write{shortfall}. {reason.need !== undefined ? <>Dash Platform needs {creditsAsDash(Number(reason.need))} DASH available to accept it. The final charge can be lower.</> : 'Reading still works. Your drafts stay here.'}</>
   }
   switch (reason.blocker) {
     case 'key-expiry':
@@ -85,6 +85,7 @@ function BlockerDescription({ reason, balance, keyLimits, after }: { reason: Top
 
 export function TopUpSheet(): JSX.Element | null {
   const reason = useUiStore((s) => s.topUp)
+  const openTopUp = useUiStore((s) => s.openTopUp)
   const close = useUiStore((s) => s.closeTopUp)
   const openLogin = useUiStore((s) => s.openLogin)
   const { identity, storage, keyLimits, balance, funds, origin, unlimitedKey, refreshBalance } = useAuth()
@@ -162,7 +163,10 @@ export function TopUpSheet(): JSX.Element | null {
     </Button>
   )
   const coverage = issueCoverageParts(funds?.spendable ?? null, ISSUE_CREDITS)
-  const keyProblem = reason.blocker !== 'balance'
+  const keyBlocker = reason.keyBlocker ?? keyFundsState(keyLimits)?.reason
+  const blocker = reason.blocker
+  const keyProblem = blocker !== 'balance'
+  const renewalShort = now.balance !== null && now.balance < BigInt(KEY_RENEW_CREDITS)
   // A stored Forge browser key with a budget can take more budget in place.
   const canTopUpKey = reason.blocker === 'key-budget' && storage === 'vault' && keyLimits?.total != null
   // A key a wallet granted through App Connect is renewed in that wallet; the identity file or
@@ -170,12 +174,17 @@ export function TopUpSheet(): JSX.Element | null {
   const inWallet = renewsInWallet(origin, ACTIVE_NETWORK.network, unlimitedKey) && storage === 'vault'
   // DashPay or Dash Wallet holds this identity (it granted the key, or may have): buy credits there.
   const walletIdentity = origin === 'app-connect' || origin === 'passkey'
-  const renewVia = (view: 'import' | 'wallet-renew' | 'wallet'): void => {
+  const renewVia = (view: 'renew' | 'wallet-renew' | 'wallet'): void => {
     close()
     openLogin(view)
   }
-  let title = 'Top up credits'
-  if (canTopUpKey && !inWallet && !phraseIsAdvanced()) title = "Add budget to this browser's key"
+  const balanceButton = !keyProblem ? null : (
+    <Button variant={renewalShort ? 'primary' : 'outline'} className="w-full" onClick={() => openTopUp({ blocker: 'balance', proactive: true, keyBlocker: blocker })}>
+      Top up your balance
+    </Button>
+  )
+  let title = 'Top up your balance'
+  if (canTopUpKey && !inWallet && !phraseIsAdvanced()) title = "Top up this browser's key"
   else if (keyProblem) title = "Renew this browser's key"
 
   return (
@@ -189,9 +198,13 @@ export function TopUpSheet(): JSX.Element | null {
         {reason.proactive ? <KeyFundsLine balance={shownBalance} /> : null}
         {keyProblem ? (
           <>
+            {renewalShort ? (
+              <p>Renewal costs about {creditsAsDash(KEY_RENEW_CREDITS)} DASH from your balance. Top up first.</p>
+            ) : null}
+            {renewalShort ? balanceButton : null}
             {inWallet ? (
               <>
-                <Button variant="primary" className="w-full" onClick={() => renewVia('wallet-renew')} data-testid="renew-in-wallet">
+                <Button variant={renewalShort ? 'outline' : 'primary'} className="w-full" onClick={() => renewVia('wallet-renew')} data-testid="renew-in-wallet">
                   Renew in your wallet
                 </Button>
                 {origin === 'app-connect' ? null : (
@@ -202,7 +215,7 @@ export function TopUpSheet(): JSX.Element | null {
               </>
             ) : phraseIsAdvanced() ? (
               <>
-                <Button variant="primary" className="w-full" onClick={() => renewVia('wallet')} data-testid="sign-in-with-wallet">
+                <Button variant={renewalShort ? 'outline' : 'primary'} className="w-full" onClick={() => renewVia('wallet')} data-testid="sign-in-with-wallet">
                   Sign in again with your wallet
                 </Button>
                 <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="renew-stays-live">
@@ -214,16 +227,16 @@ export function TopUpSheet(): JSX.Element | null {
               <div className="flex flex-wrap gap-2">
                 {canTopUpKey ? (
                   <Button
-                    variant={inWallet || phraseIsAdvanced() ? 'outline' : 'primary'}
+                    variant={renewalShort || inWallet || phraseIsAdvanced() ? 'outline' : 'primary'}
                     onClick={() => {
                       close()
                       setTopUpKey(true)
                     }}
                   >
-                    Top up key
+                    Top up key budget
                   </Button>
                 ) : null}
-                <Button variant={canTopUpKey || inWallet || phraseIsAdvanced() ? 'outline' : 'primary'} onClick={() => renewVia('import')}>
+                <Button variant={renewalShort || canTopUpKey || inWallet || phraseIsAdvanced() ? 'outline' : 'primary'} onClick={() => renewVia('renew')}>
                   {inWallet ? 'Renew with identity file' : 'Renew key'}
                 </Button>
               </div>
@@ -232,6 +245,7 @@ export function TopUpSheet(): JSX.Element | null {
                 not stored.
               </p>
             </PhraseAdvanced>
+            {renewalShort ? null : balanceButton}
           </>
         ) : phraseIsAdvanced() ? (
           <>
@@ -264,7 +278,7 @@ export function TopUpSheet(): JSX.Element | null {
             ) : null}
             {next !== null && landed === null ? null : (
               <details className="text-dense" data-testid="top-up-other-ways" open={unfinishedTopUp || undefined}>
-                <summary className="cursor-pointer text-[12px] text-anvil-500 dark:text-anvil-400 coarse:flex coarse:min-h-11 coarse:items-center">Other ways to add credits</summary>
+                <summary className="cursor-pointer text-[12px] text-anvil-500 dark:text-anvil-400 coarse:flex coarse:min-h-11 coarse:items-center">Other ways to top up</summary>
                 <div className="mt-2 space-y-2">
                   {walletIdentity ? (
                     <>
@@ -290,7 +304,7 @@ export function TopUpSheet(): JSX.Element | null {
                 </p>
                 <div>
                   <button type="button" aria-expanded={other} onClick={() => setOther((o) => !o)} className="hit-area text-[12px] text-anvil-500 underline hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100">
-                    Other ways to add credits
+                    Other ways to top up
                   </button>
                   {other ? (
                     <div className="mt-2 space-y-2" data-testid="top-up-other-ways">
@@ -306,6 +320,9 @@ export function TopUpSheet(): JSX.Element | null {
             )}
           </>
         )}
+        {balanceSheet && keyBlocker ? (
+          <Button variant="outline" onClick={() => openTopUp({ blocker: keyBlocker, proactive: true })}>Review key renewal</Button>
+        ) : null}
       </div>
     </Dialog>
   )

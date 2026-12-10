@@ -151,6 +151,14 @@ describe('useWriteGuard with an empty balance', () => {
     expect(openTopUp).toHaveBeenCalledWith({ blocker: 'balance', shortfall: 1000n, need: 1000n })
   })
 
+  it('checks the balance requirement before sending a blocked write to key renewal', () => {
+    state.balance = '500'
+    state.funds = { level: 'empty', reason: 'key-budget', spendable: 0n }
+    act(() => root.render(<Probe />))
+    expect(guard.check(1000)).toBe(false)
+    expect(openTopUp).toHaveBeenCalledWith({ blocker: 'balance', shortfall: 500n, need: 1000n })
+  })
+
   it('an empty key budget opens its sheet as before', () => {
     state.funds = { level: 'empty', reason: 'key-budget', spendable: 0n }
     act(() => root.render(<Probe />))
