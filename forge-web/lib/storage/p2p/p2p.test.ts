@@ -653,6 +653,21 @@ describe('IpfsPeer against a kubo stand-in', () => {
     }
   })
 
+  it('asks the bootstrap peer first again when it only dropped a block a pinning service node then served', async () => {
+    const PINNER_ID = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
+    const kubo = fakeKubo(dag.blocks)
+    const pinner = fakeKubo(dag.blocks, PINNER_ID)
+    const peer = await IpfsPeer.start(
+      { bootstrap: [BOOTSTRAP], routers: [], providers: [`/dns4/bitswap.pinner.example/tcp/443/wss/p2p/${PINNER_ID}`] },
+      kubosBehind({ [PEER_ID]: kubo, [PINNER_ID]: pinner }),
+    )
+    kubo.state.sendThrows = 1
+    expect(await peer.readRange(root, 0, 10)).toEqual(pack.slice(0, 10))
+    expect(pinner.state.wants).toHaveLength(1)
+    expect(await peer.readRange(root, 300_000, 300_010)).toEqual(pack.slice(300_000, 300_010))
+    expect(pinner.state.wants).toHaveLength(1)
+  })
+
   it('never dials a pinning service node for a block the bootstrap peer serves', async () => {
     const PINNER_ID = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
     const kubo = fakeKubo(dag.blocks)

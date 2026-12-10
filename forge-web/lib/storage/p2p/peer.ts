@@ -91,6 +91,8 @@ interface Pending {
 }
 
 class PeerError extends Error {}
+/** A peer answered DONT_HAVE. */
+class NotHeldError extends PeerError {}
 
 const now = (): number => Math.round(globalThis.performance?.now() ?? 0)
 
@@ -157,7 +159,7 @@ class Link {
     const p = this.inflight.get(key)
     if (p === undefined) return
     this.settle(key, p)
-    p.reject(new PeerError(`${this.peer} does not have the block`))
+    p.reject(new NotHeldError(`${this.peer} does not have the block`))
   }
 
   close(why: string): void {
@@ -385,7 +387,7 @@ export class IpfsPeer {
     return readFileRange(rootId(root), start, end, (id) => this.block(read, id), this.nodes)
   }
 
-  /** Fetch and keep the root node of the file `root`, from the bootstrap peers only (nothing for a single raw block, which is the content). */
+  /** Fetch and keep the root node of the file `root`, from the bootstrap peers (or the peer already serving `root`) only, nothing for a single raw block, which is the content. */
   prefetchRoot(root: string): void {
     let id: BlockId
     try {
@@ -451,18 +453,23 @@ export class IpfsPeer {
   private async fromPeers(root: string, asking: Asking, id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
     const tried = new Set<string>()
     const reasons: string[] = []
+    let asked = 0
+    let notHeld = 0
+    let servedBy = ''
     const ask = async (links: readonly Link[]): Promise<Uint8Array | null> => {
       for (const link of links) {
         if (tried.has(link.peer) || link.dead) continue
         tried.add(link.peer)
         if (signal.aborted) throw new PeerError('cancelled')
+        asked += 1
         try {
           const data = await link.get(id, signal)
-          this.preferServer(root, link.peer)
+          servedBy = link.peer
           this.stats.blocks += 1
           this.stats.bytes += data.length
           return data
         } catch (e) {
+          if (e instanceof NotHeldError) notHeld += 1
           reasons.push(e instanceof Error ? e.message : String(e))
         }
       }
@@ -471,22 +478,33 @@ export class IpfsPeer {
     const server = this.links.get(this.rootServer.get(root) ?? '')
     const fromServer = server === undefined ? null : await ask([server])
     if (fromServer !== null) return fromServer
+    const [askedBefore, notHeldBefore] = [asked, notHeld]
     const fromBootstrap = await ask(await this.connect())
-    if (fromBootstrap !== null) return fromBootstrap
+    if (fromBootstrap !== null) {
+      this.rootServer.delete(root)
+      return fromBootstrap
+    }
+    // Another peer is asked first for the rest of `root` only when every bootstrap peer asked said
+    // it lacks the block: one that stalled, dropped or was not reached is asked again next block.
+    const lacked = asked > askedBefore && notHeld - notHeldBefore === asked - askedBefore
+    const elsewhere = async (links: readonly Link[]): Promise<Uint8Array | null> => {
+      const data = await ask(links)
+      if (data !== null && lacked) this.preferServer(root, servedBy)
+      return data
+    }
     if (signal.aborted) throw new PeerError('cancelled')
     if (asking.routing) {
       asking.slow = true
       for (const f of [...asking.onSlow]) f()
-      const fromKnown = await ask(await this.linksTo((this.opts.providers ?? []).filter(browserDialable)))
+      const fromKnown = await elsewhere(await this.linksTo((this.opts.providers ?? []).filter(browserDialable)))
       if (fromKnown !== null) return fromKnown
-      const fromProviders = await ask(await this.providers(root))
+      const fromProviders = await elsewhere(await this.providers(root))
       if (fromProviders !== null) return fromProviders
     }
     throw new PeerError(`no IPFS peer served the block${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}`)
   }
 
   private preferServer(root: string, peer: string): void {
-    if (this.rootServer.get(root) === peer) return
     this.rootServer.delete(root)
     this.rootServer.set(root, peer)
     if (this.rootServer.size > ROOTS_KEPT) this.rootServer.delete(this.rootServer.keys().next().value as string)

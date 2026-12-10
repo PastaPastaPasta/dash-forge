@@ -14,7 +14,7 @@
   "ipfsProviders": [
     "/dns4/bitswap-v3.pinata.cloud/tcp/443/wss/p2p/Qmdv6yNikmUWUWXufLJLRNkv6Y9sY5cmgeX5RVWA4WNMz4"
   ],
-  "ipfsProvidersNote": "Pinning services' own bitswap nodes, which the web app dials only when the ipfsPeers do not have a block, before it asks ipfsRouters. A pack just uploaded to such a service is served by its node within seconds, while public gateways took 70 s or more to find a 91 MiB one and delegated-ipfs.dev answers an early lookup with no providers for minutes (2026-12-10 probes). Each entry is the browser-dialable address the service announces for itself (Pinata: the dnsaddr record of bitswap-v3.pinata.cloud, which cid.contact returns for every Pinata upload). Byte sources only, like every peer and gateway.",
+  "ipfsProvidersNote": "Pinning services' own bitswap nodes, which the web app dials only when the ipfsPeers do not serve a block (they lack it, stall or are unreachable), before it asks ipfsRouters; once the ipfsPeers have said they lack a pack, the node that served it is asked first for the rest of it. A pack just uploaded to such a service is served by its node within seconds, while public gateways took 70 s or more to find a 91 MiB one and delegated-ipfs.dev answers an early lookup with no providers for minutes (2026-12-10 probes). Each entry is the browser-dialable address the service announces for itself (Pinata: the dnsaddr record of bitswap-v3.pinata.cloud, which cid.contact returns for every Pinata upload). Byte sources only, like every peer and gateway.",
   "ipfsRouters": [
     "https://delegated-ipfs.dev"
   ]
