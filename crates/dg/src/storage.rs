@@ -1871,6 +1871,7 @@ enum Advertised {
 }
 
 async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
+    ctx.require_confirmable("dg storage advertise")?;
     // The same precedence the helper uses (forge_core::storage::policy::pick_scoped).
     let value = |remote_key: &str, key: &str| {
         pick_scoped(
@@ -1896,23 +1897,17 @@ async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
     )?;
     let mode = resolved.advertised_mode();
     let uris = resolved.advertised_uris();
-    let read_from = if uris.is_empty() {
-        String::new()
-    } else {
-        format!(" (read from {})", uris.join(", "))
-    };
-    let name = mode_name(mode);
-    let cost = crate::fmt::cost_line(
-        crate::repo_settings::backend_estimate(&uris),
-        ctx.fiat_price(),
-    );
-    ctx.confirm_or_cancel(&format!(
-        "Advertise {name} on {repo}{read_from} for {cost}?"
-    ))?;
     let repo_ref = RepoRef::parse(repo)?;
     let (client, bridge, identity) = ctx.connect_with_identity().await?;
     let handle = resolve(&client, &identity, &repo_ref).await?;
     let svc = forge_core::repo::RepoService::new(&client, &identity, &bridge);
+    let next = forge_core::repo::CurrentConfig {
+        backend_mode: mode,
+        backend_uris: uris.clone(),
+        ..svc.current_config(&handle).await?
+    };
+    ctx.confirm_or_cancel(&advertise_prompt(repo, &next, ctx.fiat_price()))?;
+    let name = mode_name(mode);
     let doc = svc
         .set_backend(&handle, mode, Some(&uris))
         .await
@@ -1936,6 +1931,23 @@ async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
         },
     );
     Ok(())
+}
+
+fn advertise_prompt(
+    repo: &str,
+    next: &forge_core::repo::CurrentConfig,
+    price: crate::fmt::Price,
+) -> String {
+    let name = mode_name(next.backend_mode);
+    let read_from = if next.backend_uris.is_empty() {
+        String::new()
+    } else {
+        format!(" (read from {})", next.backend_uris.join(", "))
+    };
+    let cost = crate::fmt::cost_line(crate::repo_settings::config_estimate(next), price);
+    forge_core::user_error::one_line(&crate::fmt::safe(&format!(
+        "Advertise {name} on {repo}{read_from} for {cost}?"
+    )))
 }
 
 /// Probe each pack's mirror URIs and report an availability matrix. Platform-tier packs
@@ -2277,6 +2289,25 @@ async fn probe_uris(uris: &[String], reader: &PackReader) -> Vec<serde_json::Val
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn advertise_quotes_the_full_config_and_shows_urls_on_one_safe_line() {
+        use forge_core::repo::CurrentConfig;
+        let mut config = CurrentConfig {
+            backend_uris: vec!["https://bucket.example/\x1b[31m\nobjects".into()],
+            ..CurrentConfig::default()
+        };
+        let price = crate::fmt::Price::fixed_usd(30.0, true);
+        let prompt = advertise_prompt("alice/demo", &config, price);
+        assert!(prompt.contains("https://bucket.example/[31m objects"));
+        assert!(!prompt.chars().any(char::is_control));
+        config.protected_patterns = vec!["r".repeat(100)];
+        config.moved_to = Some("destination".into());
+        let larger = advertise_prompt("alice/demo", &config, price);
+        let cost = crate::fmt::cost_line(crate::repo_settings::config_estimate(&config), price);
+        assert!(larger.ends_with(&format!("for {cost}?")));
+        assert_ne!(larger, prompt);
+    }
+
     use super::*;
 
     #[tokio::test]

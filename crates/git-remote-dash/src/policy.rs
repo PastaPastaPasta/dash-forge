@@ -356,6 +356,10 @@ pub fn have_tty() -> bool {
     open_tty().is_ok()
 }
 
+fn cost_guard_terminal(have_terminal: impl FnOnce() -> bool) -> bool {
+    forge_core::sealed::prompts_allowed() && have_terminal()
+}
+
 /// Run the guard end to end: `Ok(())` to proceed, the user-facing refusal otherwise.
 /// `platform_bytes`: whether this push stores the pack itself on Platform (the expensive
 /// case, where adding your own storage is the fix).
@@ -396,7 +400,7 @@ pub fn enforce_pack(
                 || unchosen_platform_bytes > UNCONFIGURED_PLATFORM_ASK_BYTES
         }
     };
-    let tty = could_ask && forge_core::sealed::prompts_allowed() && have_tty();
+    let tty = could_ask && cost_guard_terminal(have_tty);
     match guard(
         credits,
         policy.cost_warn_threshold,
@@ -758,6 +762,26 @@ mod tests {
             guard(0, Some(1.0), ConfirmMode::Auto, true, 3 * mib),
             Guard::Proceed
         );
+    }
+
+    #[test]
+    fn git_terminal_prompt_zero_disables_a_present_cost_guard_terminal() {
+        const CHILD: &str = "DG_TEST_COST_GUARD_TERMINAL";
+        if std::env::var_os(CHILD).is_some() {
+            let disabled = std::env::var_os("GIT_TERMINAL_PROMPT").unwrap() == "0";
+            assert_eq!(cost_guard_terminal(|| true), !disabled);
+            return;
+        }
+        let name = std::thread::current().name().unwrap().to_owned();
+        for value in ["0", "1"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name])
+                .env(CHILD, "1")
+                .env("GIT_TERMINAL_PROMPT", value)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
     }
 
     #[test]

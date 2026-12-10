@@ -46,17 +46,13 @@ const REPLACE_BASE_CREDITS: u64 = 17_000_000;
 const CREDITS_PER_TEXT_BYTE: u64 = 27_500;
 
 /// The estimate of appending `config` (its text is what grows the document).
-fn config_estimate(c: &CurrentConfig) -> u64 {
+pub(crate) fn config_estimate(c: &CurrentConfig) -> u64 {
     let text: usize = c.default_branch.len()
         + c.protected_patterns.iter().map(String::len).sum::<usize>()
         + c.backend_uris.iter().map(String::len).sum::<usize>()
         // `movedTo`: a 32-byte id (36.2M measured on sakura with it, 2026-10-05)
         + if c.moved_to.is_some() { 32 } else { 0 };
     CONFIG_BASE_CREDITS + CREDITS_PER_TEXT_BYTE * text as u64
-}
-
-pub(crate) fn backend_estimate(uris: &[String]) -> u64 {
-    CONFIG_BASE_CREDITS + CREDITS_PER_TEXT_BYTE * uris.iter().map(|u| u.len() as u64).sum::<u64>()
 }
 
 /// The estimate of appending `policy`, the repository's first when `first`: its required check

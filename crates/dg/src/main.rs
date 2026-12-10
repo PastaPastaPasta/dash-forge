@@ -542,8 +542,9 @@ pub enum RepoCommand {
     /// Sync a fork with the repo it was forked from (GitHub's "Sync fork").
     ///
     /// Fast-forwards the fork's default branch to the parent's default branch, or `--branch`
-    /// to the parent's branch of the same name. Copies new packs when a storage profile is available,
-    /// or records them by reference with `--no-copy`. One ref update moves the branch. A branch with commits of its own is never moved
+    /// to the parent's branch of the same name. Copies new packs to usable storage. With
+    /// `--no-copy` or no usable storage profile, it records them by reference. One ref update
+    /// moves the branch. A branch with commits of its own is never moved
     /// (E105 names the pull request that merges the parent's instead). Maintainers and writers
     /// of the fork; a protected branch, maintainers.
     Sync {

@@ -109,6 +109,8 @@ fi
 # 2. Pinned version, with a v prefix.
 if run_install "$work/p2" DASH_FORGE_VERSION=v0.1.0 &&
     "$work/p2/dg" --version | grep -q '^dg 0.1.0 ' &&
+    grep -Fq 'dg auth login <file>' "$work/out" &&
+    grep -Fq '(no identity yet? dg auth new)' "$work/out" &&
     ! grep -Fq -- '--wallet' "$work/out"; then
     ok "installs a pinned DASH_FORGE_VERSION"
 else
@@ -118,7 +120,7 @@ fi
 if run_install "$work/p-wallet" DASH_FORGE_VERSION=v0.3.2 &&
     grep -Fq 'dg auth login --network mainnet --wallet' "$work/out" &&
     grep -Fq 'dg auth login <file> --network testnet' "$work/out" &&
-    grep -Fq 'create a testnet identity' "$work/out"; then
+    grep -Fq '(no identity yet? dg auth new --network testnet)' "$work/out"; then
     ok "shows wallet sign-in and testnet identity creation"
 else
     not_ok "shows wallet sign-in and testnet identity creation"
