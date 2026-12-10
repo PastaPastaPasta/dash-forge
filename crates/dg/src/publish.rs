@@ -850,7 +850,7 @@ fn check_funds(needed: u64, balance: Option<u64>, network: &Network) -> Result<(
         network.top_up_url()
     ));
     let u = if *network == Network::Testnet {
-        u.fix(format!("on testnet: open the web app ({}), click your balance (Top up credits), enter your 12 words, and pay the address it shows from the faucet at https://faucet.thepasta.org", network.web_origin()))
+        u.fix(format!("on testnet: open the web app ({}), click your balance (Top up your balance), enter your 12 words, and pay the address it shows from the faucet at https://faucet.thepasta.org", network.web_origin()))
     } else {
         u
     };
