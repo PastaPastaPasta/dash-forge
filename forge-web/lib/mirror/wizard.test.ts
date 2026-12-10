@@ -17,6 +17,7 @@ import {
   PRIVATE_MIRROR_RELEASE,
   GithubCheckError,
   mirrorCliCommands,
+  parseCliStorage,
   PLATFORM_STORAGE,
   checkGithubRepo,
   costCapProblem,
@@ -360,7 +361,7 @@ describe('licenseNotice (LEG-10)', () => {
 })
 
 describe('mirrorCliCommands', () => {
-  const options = { github: { owner: 'alice', name: 'Project' }, name: 'project', collab: false, cap: '0.2', config: { ...NETWORKS.devnet, network: 'devnet' as const, devnetName: 'sakura' } }
+  const options = { github: { owner: 'alice', name: 'Project' }, name: 'project', collab: false, cap: '0.2', storage: 'pinata' as const, config: { ...NETWORKS.devnet, network: 'devnet' as const, devnetName: 'sakura' } }
 
   it('copies code and releases to dg’s own identity on the selected network', () => {
     const c = mirrorCliCommands(options)
@@ -370,6 +371,15 @@ describe('mirrorCliCommands', () => {
     expect(c.newIdentity).toBe('dg auth new --network devnet --devnet-name sakura')
     expect(c.githubLogin).toBe('gh auth login')
     expect(mirrorCliCommands({ ...options, cap: '1000' }).login).toContain('--budget 1000')
+  })
+
+  it('points dg at the chosen storage before the import, and at nothing for Platform', () => {
+    expect(mirrorCliCommands(options).storage).toEqual(['dg storage add', 'dg storage use pinata --global'])
+    expect(mirrorCliCommands({ ...options, storage: 'bucket' }).storage).toEqual(['dg storage add', 'dg storage use <profile> --global'])
+    expect(mirrorCliCommands({ ...options, storage: 'platform' }).storage).toEqual([])
+    expect(parseCliStorage('platform')).toBe('platform')
+    expect(parseCliStorage('nope')).toBeNull()
+    expect(parseCliStorage(null)).toBeNull()
   })
 
   it('adds a state file only for collaboration, and raises both auth budgets above 0.25', () => {

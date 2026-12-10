@@ -7,15 +7,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EvoSDK } from '@dashevo/evo-sdk'
-import { AlertTriangle, CheckCircle2, ExternalLink, GitFork, Loader2, Plus } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ExternalLink, GitFork, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { CopyRow } from '@/components/ui/copy-row'
 import { SecretValue } from '@/components/ui/secret-value'
 import { CostPreview } from '@/components/ui/cost-preview'
-import { MirrorCostSummary, RecordsPrice, useMirrorCost, type MirrorCostState } from '@/components/mirror/mirror-cost'
-import { RUNNER_KEY_MAX_DASH, firstRunCap, formatDashAmount, importerEstimate } from '@/lib/mirror/cost'
+import { CHOICE_LABELS, ChoicePrice, MirrorCostNotes, MirrorCostSummary, RecordsPrice, useMirrorCost, type MirrorCostState } from '@/components/mirror/mirror-cost'
+import { RUNNER_KEY_MAX_DASH, cliFirstRunCap, firstRunCap, formatDashAmount, importerEstimate } from '@/lib/mirror/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { CopyBlock } from '@/components/storage/copy-block'
 import { StorageWizardView } from '@/components/storage/storage-wizard'
@@ -41,7 +41,7 @@ import { createEpochZero } from '@/lib/repo/private-members'
 import { privateRefsFingerprint, readMirrorRefs, type ExportedRepoKey } from '@/lib/mirror/private-key'
 import { CREDITS_PER_DASH, KEY_REGISTER_CREDITS, previewCredits } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
-import { corsFix, PLATFORM_PROFILE, tileOf, type ProviderId, type StorageProfile } from '@/lib/storage'
+import { corsFix, PLATFORM_PROFILE, tileOf, type StorageProfile } from '@/lib/storage'
 import { creditsAsDash, formatDate, plural, shortIdentity } from '@/lib/view/format'
 import {
   DASH_FORGE_REPO,
@@ -51,6 +51,8 @@ import {
   GithubCheckError,
   mirrorCliCommands,
   type MirrorCliSettings,
+  type MirrorCliStorage,
+  MIRROR_CLI_STORAGES,
   costCapProblem,
   cliCostCapProblem,
   ACTION_COST_CAP,
@@ -359,6 +361,7 @@ export function RepoStep({
   github,
   firsts,
   mirrorCost,
+  pricing,
   onDone,
 }: {
   sdk: EvoSDK | null
@@ -368,6 +371,8 @@ export function RepoStep({
   /** Which of the creation's documents are this identity's first (priced higher). */
   firsts: RepoCreationFirsts
   mirrorCost: MirrorCostState
+  /** The storage picked in the step before: its price is the one shown. */
+  pricing: { kind: 'bucket' | 'platform'; label: string }
   /** `created`: the wizard made it just now (so it has no refs yet). */
   onDone: (repo: { repoId: string; name: string; visibility: 'public' | 'private' }, created: boolean) => void
 }): JSX.Element {
@@ -457,7 +462,7 @@ export function RepoStep({
             <dt className="text-anvil-500 dark:text-anvil-400">Default branch</dt>
             <dd className="font-mono">{github.defaultBranch}</dd>
           </dl>
-          <MirrorCostSummary github={github} state={mirrorCost} />
+          <MirrorCostSummary github={github} state={mirrorCost} kind={pricing.kind} label={pricing.label} />
           <CostPreview cost={cost} label="One-time fee, this button: create the empty repository" />
           <Hint>
             {mustBePrivate
@@ -504,103 +509,105 @@ export function storageChoice(name: string | null, profiles: readonly StoragePro
   return p ? mirrorStorageOf(p) : { ok: false, reason: `The storage profile ${name} is no longer in this browser. Pick storage again.` }
 }
 
+/** Which price applies to the storage named `name`, and what it is called beside that price. */
+export function storagePricing(name: string | null, profiles: readonly StorageProfile[]): { kind: 'bucket' | 'platform'; label: string } {
+  if (name === PLATFORM_PROFILE) return { kind: 'platform', label: 'Dash Platform' }
+  const p = profiles.find((x) => x.name === name)
+  if (p === undefined) return { kind: 'bucket', label: CHOICE_LABELS.bucket }
+  return { kind: 'bucket', label: tileOf(p) === 'pinata' ? 'Pinata' : `${p.name} (your bucket)` }
+}
+
 function optionClass(selected: boolean): string {
   return cn('flex items-start gap-2.5 rounded-md border p-3 text-dense', selected ? 'border-forge-500 bg-forge-500/5' : 'border-anvil-200 dark:border-anvil-750')
 }
 
-function storageButtonLabel(picked: string | null): string {
-  if (picked === PLATFORM_PROFILE) return 'Use Dash Platform'
-  if (picked) return `Use ${picked}`
-  return 'Pick where the mirror stores git data'
-}
+/** Options that connect new storage here, before it is a saved profile. */
+const NEW_PINATA = '\0pinata'
+const NEW_BUCKET = '\0bucket'
 
-export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { storage: StorageConfigState; github: GithubRepo; mirrorCost: MirrorCostState; initial: string | null; onDone: (name: string) => void }): JSX.Element {
+/**
+ * Where the mirror keeps the code, priced at the choice: the picked option shows its total, the
+ * other choice is folded into "Compare". Pinata is the default when nothing is saved here, and
+ * connects in place; a saved profile is picked as before (an IPFS pin first, then a bucket).
+ */
+export function StorageStep({ storage, mirrorCost, initial, onDone }: { storage: StorageConfigState; mirrorCost: MirrorCostState; initial: string | null; onDone: (name: string) => void }): JSX.Element {
   const { config, needsUnlock, storable } = storage
-  const [adding, setAdding] = useState<ProviderId | 'any' | null>(null)
   const profiles = (config?.profiles ?? []).filter((p) => p.settings.kind !== 'platform')
-  const [chosen, setPicked] = useState<string | null>(initial)
-  // The cheapest sensible default: storage of your own saved here (an IPFS pin first, then a
-  // bucket), never Platform, which is a choice made on purpose.
+  const hasPinata = profiles.some((p) => tileOf(p) === 'pinata')
   const usable = profiles.filter((p) => mirrorStorageOf(p).ok)
-  const picked = chosen ?? (usable.find((p) => p.settings.kind.startsWith('ipfs')) ?? usable[0])?.name ?? null
-  // A profile saved in the embedded wizard is picked for the mirror at once (not one that merely
+  // A pasted-key tab cannot keep storage settings: Platform is the one choice it can complete.
+  const fallback = (usable.find((p) => p.settings.kind.startsWith('ipfs')) ?? usable[0])?.name ?? (!storable ? PLATFORM_PROFILE : hasPinata ? NEW_BUCKET : NEW_PINATA)
+  const known = (n: string | null): n is string => n !== null && (n === PLATFORM_PROFILE || n === NEW_PINATA || n === NEW_BUCKET || profiles.some((p) => p.name === n))
+  const [chosen, setPicked] = useState<string | null>(initial)
+  const picked = known(chosen) ? chosen : fallback
+  // A profile saved in the connect form is picked for the mirror at once (not one that merely
   // finished loading).
-  const names = profiles.map((p) => p.name)
+  const names = config === null ? null : profiles.map((p) => p.name).join('\n')
   const [seen, setSeen] = useState(names)
-  if (names.join('\n') !== seen.join('\n')) {
+  if (names !== seen) {
     setSeen(names)
     // Profiles are kept sorted by name: the new one is the name not seen before.
-    const added = names.find((n) => !seen.includes(n))
-    if (adding !== null && added !== undefined) {
-      setPicked(added)
-      setAdding(null)
-    }
+    const added = seen === null || names === null ? undefined : usable.find((p) => !seen.split('\n').includes(p.name))?.name
+    if ((picked === NEW_PINATA || picked === NEW_BUCKET) && added !== undefined) setPicked(added)
   }
-  const choice = storageChoice(picked, config?.profiles ?? [])
+  const connecting = picked === NEW_PINATA || picked === NEW_BUCKET
+  const choice = connecting ? null : storageChoice(picked, config?.profiles ?? [])
   const profile = profiles.find((p) => p.name === picked) ?? null
   const origin = typeof window === 'undefined' ? 'https://forge.dashhq.org' : window.location.origin
   const cors = profile?.settings.kind === 's3' ? { bucket: profile.settings.bucket, ...corsFix(profile.settings.provider, profile.settings.bucket, origin) } : null
-  const { bucket, platform } = mirrorCost.cost
+  const kind = picked === PLATFORM_PROFILE ? 'platform' : 'bucket'
 
-  if (needsUnlock) return <UnlockMore title="Unlock this tab to use your storage settings" testId="mirror-storage-unlock" />
+  const option = (value: string, title: React.ReactNode, note: React.ReactNode, extra?: { disabledReason?: string; testId?: string }): JSX.Element => {
+    const selected = picked === value
+    return (
+      <div key={value} className="space-y-2">
+        <label className={cn(optionClass(selected), extra?.disabledReason !== undefined && 'opacity-70')}>
+          <input type="radio" name="mirror-storage" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={selected} disabled={extra?.disabledReason !== undefined} onChange={() => setPicked(value)} data-testid={extra?.testId} />
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">{title}</span> <span className="text-anvil-500 dark:text-anvil-400">{note}</span>
+            {extra?.disabledReason !== undefined ? <span className="mt-1 block text-[12px] text-caution-700 dark:text-caution-400">{extra.disabledReason}</span> : null}
+          </span>
+          {selected ? <span className="shrink-0 text-right" data-testid="mirror-storage-price"><ChoicePrice state={mirrorCost} kind={kind} /></span> : null}
+        </label>
+        {selected && (value === NEW_PINATA || value === NEW_BUCKET) ? (
+          needsUnlock ? (
+            <UnlockMore title="Unlock this tab to use your storage settings" testId="mirror-storage-unlock" />
+          ) : storable ? (
+            <div data-testid="mirror-storage-wizard">
+              <StorageWizardView key={value} storage={storage} embedded initialProvider={value === NEW_PINATA ? 'pinata' : null} providerOnly={value === NEW_PINATA} />
+            </div>
+          ) : (
+            <Hint>This tab signs with a pasted key, which cannot keep storage settings. Sign in with your identity to connect {value === NEW_PINATA ? 'Pinata' : 'a bucket'}, or use Dash Platform.</Hint>
+          )
+        ) : null}
+      </div>
+    )
+  }
 
   return (
     <>
-      <p className="text-dense text-anvil-600 dark:text-anvil-300">
-        <strong className="font-medium">Recommended: your own storage, Pinata or an R2 or S3 bucket.</strong> The code then stays off Platform, so the first upload costs about {formatDashAmount(bucket.codeTotal)} DASH<FiatNote dash={bucket.codeTotal} /> instead of {formatDashAmount(platform.codeTotal)} DASH<FiatNote dash={platform.codeTotal} />.
-      </p>
-      <MirrorCostSummary github={github} state={mirrorCost} onPickBucket={storable && profiles.length === 0 ? () => setAdding('pinata') : undefined} />
+      <p className="text-dense text-anvil-600 dark:text-anvil-300">Pick where the mirror keeps the code. Pinata or a bucket of your own keeps it off Platform, the cheapest way.</p>
       <fieldset className="space-y-2">
         <legend className="sr-only">Storage for the mirror</legend>
         {profiles.map((p) => {
           const m = mirrorStorageOf(p)
           const test = config?.lastTests[p.name]
-          return (
-            <label
-              key={p.name}
-              className={cn(optionClass(picked === p.name), !m.ok && 'opacity-70')}
-            >
-              <input type="radio" name="mirror-storage" className="mt-0.5 h-4 w-4 accent-forge-700" checked={picked === p.name} disabled={!m.ok} onChange={() => setPicked(p.name)} />
-              <span className="min-w-0">
-                <span className="font-mono font-medium">{p.name}</span>{' '}
-                <span className="text-anvil-500 dark:text-anvil-400">
-                  {p.settings.kind === 's3' ? `${p.settings.bucket} · ${new URL(p.settings.endpoint).host}` : tileOf(p) === 'pinata' ? 'Pinata · IPFS' : p.settings.kind}
-                  {test ? ` · ${test.ok ? 'passed its checks' : 'failed some checks'} ${formatDate(test.at)}` : ''}
-                </span>
-                {!m.ok ? <span className="mt-1 block text-[12px] text-caution-700 dark:text-caution-400">{m.reason}</span> : null}
-              </span>
-            </label>
+          return option(
+            p.name,
+            <span className="font-mono">{p.name}</span>,
+            <>
+              {p.settings.kind === 's3' ? `${p.settings.bucket} · ${new URL(p.settings.endpoint).host}` : tileOf(p) === 'pinata' ? 'Pinata · IPFS' : p.settings.kind}
+              {test ? ` · ${test.ok ? 'passed its checks' : 'failed some checks'} ${formatDate(test.at)}` : ''}
+            </>,
+            m.ok ? undefined : { disabledReason: m.reason },
           )
         })}
-        <label className={optionClass(picked === PLATFORM_PROFILE)}>
-          <input type="radio" name="mirror-storage" className="mt-0.5 h-4 w-4 accent-forge-700" checked={picked === PLATFORM_PROFILE} onChange={() => setPicked(PLATFORM_PROFILE)} data-testid="mirror-storage-platform" />
-          <span>
-            <span className="font-medium">Dash Platform</span>{' '}
-            <span className="text-anvil-500 dark:text-anvil-400">
-              nothing to set up · permanent · about {formatDashAmount(platform.codeTotal)} DASH<FiatNote dash={platform.codeTotal} /> for this repository&apos;s first upload
-            </span>
-          </span>
-        </label>
+        {hasPinata || !storable ? null : option(NEW_PINATA, 'Pinata (IPFS)', 'nothing to run · connect with a Pinata API key', { testId: 'mirror-storage-pinata' })}
+        {storable ? option(NEW_BUCKET, 'Your own bucket', 'R2, S3, B2, Garage…', { testId: 'mirror-storage-bucket' }) : null}
+        {option(PLATFORM_PROFILE, 'Dash Platform', 'nothing to set up · permanent', { testId: 'mirror-storage-platform' })}
       </fieldset>
-
-      {adding !== null ? (
-        <div className="rounded-lg border border-anvil-200 p-3 dark:border-anvil-800" data-testid="mirror-storage-wizard">
-          <StorageWizardView storage={storage} embedded initialProvider={adding === 'any' ? null : adding} />
-          <Button variant="ghost" size="sm" className="mt-3" onClick={() => setAdding(null)}>
-            Close
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button variant={picked === null ? 'primary' : 'outline'} onClick={() => setAdding('pinata')} disabled={!storable} data-testid="mirror-connect-pinata">
-            <Plus className="h-4 w-4" aria-hidden /> Connect Pinata (IPFS)
-          </Button>
-          <Button variant="outline" onClick={() => setAdding('any')} disabled={!storable}>
-            <Plus className="h-4 w-4" aria-hidden /> Add a bucket (R2, S3, B2, Garage…)
-          </Button>
-        </div>
-      )}
-      {!storable ? <Hint tone="caution">This tab signs with a pasted key, which cannot keep storage settings: sign in with your identity to add a bucket, or use Platform.</Hint> : null}
+      {!storable ? <Hint>This tab signs with a pasted key, which cannot keep storage settings. Sign in with your identity to use Pinata or a bucket of your own.</Hint> : null}
+      <MirrorCostNotes state={mirrorCost} kind={kind} runnerKey />
 
       {cors ? (
         <details className="rounded-md border border-anvil-200 p-3 text-dense dark:border-anvil-750" data-testid="mirror-cors">
@@ -611,9 +618,11 @@ export function StorageStep({ storage, github, mirrorCost, initial, onDone }: { 
         </details>
       ) : null}
 
-      <Button variant="primary" disabled={choice === null || !choice.ok} onClick={() => picked && onDone(picked)}>
-        {storageButtonLabel(picked)}
-      </Button>
+      {choice?.ok ? (
+        <Button variant="primary" onClick={() => onDone(picked)} data-testid="mirror-storage-use">
+          {picked === PLATFORM_PROFILE ? 'Use Dash Platform' : `Use ${picked}`}
+        </Button>
+      ) : null}
     </>
   )
 }
@@ -753,7 +762,7 @@ export function KeyStep({
               {budgetError ? <Hint tone="danger">{budgetError}</Hint> : null}
               {firstRunDash !== undefined && firstRunDash > RUNNER_KEY_MAX_DASH ? (
                 <Hint tone="caution">
-                  This mirror&apos;s first run can need up to about {formatDashAmount(firstRunDash)} DASH<FiatNote dash={firstRunDash} />, more than a key can hold ({RUNNER_KEY_MAX_DASH} DASH). Pick your own bucket in the storage step, or do the first copy with dg import from your computer.
+                  This mirror&apos;s first run can need up to about {formatDashAmount(firstRunDash)} DASH<FiatNote dash={firstRunDash} />, more than a key can hold ({RUNNER_KEY_MAX_DASH} DASH). Pick Pinata or a bucket of your own, or do the first copy with dg import.
                 </Hint>
               ) : null}
             </div>
@@ -951,7 +960,7 @@ export function WorkflowStep({
             <RecordsPrice state={mirrorCost} kind={kind} />
           </span>
         </label>
-        <MirrorCostSummary github={github} state={mirrorCost} only={kind} records={collab} heading="What this mirror costs" />
+        <MirrorCostSummary github={github} state={mirrorCost} kind={kind} label={profile ? storagePricing(profile.name, [profile]).label : undefined} records={collab} runnerKey heading="What this mirror costs" />
         {noReleases ? <Hint>Releases are left out: a private repo&apos;s release files need storage of your own, and on Platform a release with files would leave every run partial.</Hint> : null}
         {yaml.error ? <Hint tone="danger">{yaml.error}</Hint> : null}
         {yaml.text ? (
@@ -1274,6 +1283,27 @@ export function ActionStep({ onDone }: { onDone: (later: boolean) => void }): JS
   )
 }
 
+const CLI_STORAGE_LABELS: Readonly<Record<MirrorCliStorage, string>> = { pinata: 'Pinata', bucket: 'Your own bucket', platform: 'Dash Platform' }
+const CLI_STORAGE_NOTES: Readonly<Record<MirrorCliStorage, string>> = { pinata: 'IPFS, nothing to run', bucket: 'R2, S3, B2, Garage…', platform: 'nothing to set up · permanent' }
+
+/** Where dg import puts the code, the picked option priced beside it. */
+function CliStorageChoice({ value, state, onChange }: { value: MirrorCliStorage; state: MirrorCostState; onChange: (storage: MirrorCliStorage) => void }): JSX.Element {
+  return (
+    <fieldset className="space-y-2" data-testid="mirror-cli-storage">
+      <legend className="mb-1 text-dense">Where the code goes</legend>
+      {MIRROR_CLI_STORAGES.map((s) => (
+        <label key={s} className={optionClass(value === s)}>
+          <input type="radio" name="mirror-cli-storage" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={value === s} onChange={() => onChange(s)} />
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">{CLI_STORAGE_LABELS[s]}</span> <span className="text-anvil-500 dark:text-anvil-400">{CLI_STORAGE_NOTES[s]}</span>
+          </span>
+          {value === s ? <span className="shrink-0 text-right" data-testid="mirror-storage-price"><ChoicePrice state={state} kind={s === 'platform' ? 'platform' : 'bucket'} /></span> : null}
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
 /** Shared by the public CLI path and the ready card's existing, owner-qualified repo. */
 export function CliStep({ github, settings, onSettings, ownerId, privateDest }: {
   github: GithubRepo
@@ -1291,13 +1321,9 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
   }
   const capError = cliCostCapProblem(settings.cap)
   const mirrorCost = useMirrorCost(github)
-  // dg import stores packs on Platform unless dg has storage of its own: price that.
-  const { bucket, platform } = mirrorCost.cost
-  const ownEstimate = importerEstimate(bucket, settings.collab)
-  const platformEstimate = importerEstimate(platform, settings.collab)
-  const known = capError === null && !mirrorCost.loading
-  const capBelowOwn = known && Number(settings.cap) < ownEstimate
-  const capBelowPlatform = known && !capBelowOwn && Number(settings.cap) < platformEstimate
+  const kind = settings.storage === 'platform' ? 'platform' : 'bucket'
+  const estimate = importerEstimate(mirrorCost.cost[kind], settings.collab)
+  const capBelow = capError === null && !mirrorCost.loading && Number(settings.cap) < estimate
   const Heading = ownerId ? 'h4' : 'h3'
   const commands = nameError === null && capError === null ? mirrorCliCommands({ github, ...settings, ownerId }) : null
   const alias = `/github.com/${github.owner}/${github.name}/`
@@ -1309,6 +1335,7 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
           <Input id="mirror-cli-name" value={settings.name} readOnly={ownerId !== undefined} onChange={(e) => onSettings({ ...settings, name: e.target.value })} className="font-mono" autoCapitalize="off" autoComplete="off" spellCheck={false} aria-invalid={nameError !== null} />
         </Field>
         {nameError ? <Hint tone="danger">{nameError}</Hint> : null}
+        <CliStorageChoice value={settings.storage} state={mirrorCost} onChange={(storage) => onSettings({ ...settings, storage })} />
         <label className="flex items-start gap-2 text-dense">
           <input type="checkbox" checked={settings.collab} onChange={(e) => onSettings({ ...settings, collab: e.target.checked })} className="mt-1 accent-forge-700" />
           <span>
@@ -1318,24 +1345,19 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
                 ? 'Takes longer and costs more on a busy repo. Encrypted to this private repository’s members.'
                 : 'Takes longer and costs more on a busy repo. Every issue, comment and review becomes a permanent public copy.'}
             </span>
-            <RecordsPrice state={mirrorCost} />
+            <RecordsPrice state={mirrorCost} kind={kind} />
           </span>
         </label>
         <Field label="Spending cap (DASH)" htmlFor="mirror-cli-cap" hint={<>dg shows the estimate and asks before it writes. It stops before spending more than this{capError === null ? <FiatNote dash={Number(settings.cap)} kind="bound" /> : null}.</>}>
           <Input id="mirror-cli-cap" value={settings.cap} onChange={(e) => onSettings({ ...settings, cap: e.target.value })} inputMode="decimal" className="font-mono" autoComplete="off" aria-invalid={capError !== null} />
         </Field>
         {capError ? <Hint tone="danger">{capError}</Hint> : null}
-        {capBelowOwn ? (
+        {capBelow ? (
           <Hint tone="caution">
-            Below dg&apos;s estimate for this mirror, about {formatDashAmount(ownEstimate)} DASH<FiatNote dash={ownEstimate} /> even with your own storage: dg import would stop before it starts.
+            Below dg&apos;s estimate for this mirror on {settings.storage === 'platform' ? 'Platform' : 'your own storage'}, about {formatDashAmount(estimate)} DASH<FiatNote dash={estimate} />: dg import would stop before it starts.
           </Hint>
         ) : null}
-        {capBelowPlatform ? (
-          <Hint>
-            Sized for a backup to your own storage. With packs on Platform (dg estimates about {formatDashAmount(platformEstimate)} DASH<FiatNote dash={platformEstimate} />), dg import stops before writing anything.
-          </Hint>
-        ) : null}
-        <MirrorCostSummary github={github} state={mirrorCost} records={settings.collab} />
+        <MirrorCostSummary github={github} state={mirrorCost} kind={kind} label={CLI_STORAGE_LABELS[settings.storage]} records={settings.collab} />
       </fieldset>
       {commands ? (
         <>
@@ -1355,10 +1377,18 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
                 <Hint>Create the private Forge repository first. A private GitHub source is never mirrored into a public Forge repo.</Hint>
               </>
             ) : null}
-            <Hint>
-              Cheapest first: point dg at storage of your own (<Link href={DOCS.storage} className="underline">set it up</Link>), so the code backup costs about {formatDashAmount(mirrorCost.cost.bucket.codeTotal)} DASH<FiatNote dash={mirrorCost.cost.bucket.codeTotal} /> instead of {formatDashAmount(mirrorCost.cost.platform.codeTotal)} DASH<FiatNote dash={mirrorCost.cost.platform.codeTotal} /> on Platform. Without it, dg import stores the code on Platform.
-            </Hint>
-            <CopyRow text={commands.storage} label="Copy the storage command" />
+            {commands.storage.length > 0 ? (
+              <>
+                <Hint>
+                  {settings.storage === 'pinata'
+                    ? <>Once: point dg at Pinata. At <span className="font-mono">dg storage add</span>, name it pinata, pick IPFS: Pinata and paste a Pinata JWT (Pinata → API Keys → New Key).</>
+                    : <>Once: point dg at your bucket. <span className="font-mono">dg storage add</span> asks for its details (<Link href={DOCS.storage} className="underline">guide</Link>); then use the profile name you gave it.</>}
+                </Hint>
+                {commands.storage.map((c, i) => <CopyRow key={c} text={c} label={i === 0 ? 'Copy the storage add command' : 'Copy the storage use command'} />)}
+              </>
+            ) : (
+              <Hint>Without storage of its own (dash.storage), dg import stores the code on Platform.</Hint>
+            )}
             <CopyRow text={commands.copy} label="Copy the import command" />
             <Hint>{ownerId ? <>dg import writes into {settings.name} and replaces its branches and tags to match GitHub.</> : <>If you already have a repo with this name, dg import writes into it and replaces its branches and tags.</>}</Hint>
           </section>
@@ -1377,15 +1407,19 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
   )
 }
 
-export function ReadyCard({ identity, github, repo, onSetup }: {
+export function ReadyCard({ identity, github, repo, storage = 'pinata', onSetup }: {
   identity: string
   github: GithubRepo
   repo: { name: string; visibility?: 'public' | 'private' }
+  /** The storage picked for this mirror, as dg names its kind. */
+  storage?: MirrorCliStorage
   onSetup: () => void
 }): JSX.Element {
   const mirrorCost = useMirrorCost(github)
-  const [chosen, setSettings] = useState<{ collab: boolean; cap: string | null }>({ collab: false, cap: null })
-  const settings: MirrorCliSettings = { name: repo.name, collab: chosen.collab, cap: chosen.cap ?? firstRunCap(mirrorCost.cost.bucket, chosen.collab) }
+  // Follows the saved pick (storage settings can open after this card) until one is picked here.
+  const [chosen, setSettings] = useState<{ collab: boolean; cap: string | null; storage: MirrorCliStorage | null }>({ collab: false, cap: null, storage: null })
+  const picked = chosen.storage ?? storage
+  const settings: MirrorCliSettings = { name: repo.name, collab: chosen.collab, storage: picked, cap: chosen.cap ?? cliFirstRunCap(mirrorCost.cost[picked === 'platform' ? 'platform' : 'bucket'], chosen.collab) }
   return (
     <li className="space-y-4 rounded-lg border border-verify/30 bg-white p-4 dark:bg-anvil-900" data-testid="mirror-ready">
       <h2 className="text-prose">Your Forge repo is ready</h2>
@@ -1394,7 +1428,7 @@ export function ReadyCard({ identity, github, repo, onSetup }: {
         <Button variant="outline" onClick={onSetup}>Set up the Action</Button>
       </div>
       <h3 className="text-dense font-medium">Fill it now from the command line</h3>
-      <CliStep github={github} settings={settings} onSettings={(next) => setSettings({ collab: next.collab, cap: next.cap === settings.cap ? chosen.cap : next.cap })} ownerId={identity} privateDest={repo.visibility === 'private'} />
+      <CliStep github={github} settings={settings} onSettings={(next) => setSettings({ collab: next.collab, storage: next.storage === settings.storage ? chosen.storage : next.storage, cap: next.cap === settings.cap ? chosen.cap : next.cap })} ownerId={identity} privateDest={repo.visibility === 'private'} />
     </li>
   )
 }

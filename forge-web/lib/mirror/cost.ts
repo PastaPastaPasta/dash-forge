@@ -284,6 +284,11 @@ export function firstRunCap(choice: ChoiceCost, records: boolean): string {
   return String(Math.max(0.1, Math.ceil((importerEstimate(choice, records) + 0.05) * 100) / 100))
 }
 
+/** The command line's starting cap: {@link firstRunCap}, at most the 1000 DASH dg accepts. */
+export function cliFirstRunCap(choice: ChoiceCost, records: boolean): string {
+  return String(Math.min(1000, Number(firstRunCap(choice, records))))
+}
+
 /** About what `forge-import` estimates for a first run (an upper bound): it refuses a lower cap. */
 export function importerEstimate(choice: ChoiceCost, records: boolean): number {
   return (choice.codeTotal - choice.releasesDash) * 1.35 + choice.releasesDash * 2 + (records ? choice.recordsBoundDash : 0)

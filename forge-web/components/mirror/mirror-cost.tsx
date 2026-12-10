@@ -1,8 +1,6 @@
 'use client'
 
-import { AlertTriangle } from 'lucide-react'
 import { FiatNote } from '@/components/ui/fiat-note'
-import { Button } from '@/components/ui/button'
 import { useAsync } from '@/hooks/use-async'
 import { PUSH_COST_DASH } from '@/lib/sdk/cost'
 import {
@@ -76,67 +74,32 @@ function Lines({ lines }: { lines: readonly CostLine[] }): JSX.Element {
 }
 
 /** What each storage choice is called. Storage of your own (a bucket or an IPFS pin) prices as `bucket`. */
-const CHOICE_LABELS: Readonly<Record<ChoiceCost['kind'], string>> = { bucket: 'Pinata or your own bucket', platform: 'Dash Platform' }
+export const CHOICE_LABELS: Readonly<Record<ChoiceCost['kind'], string>> = { bucket: 'Pinata or your own bucket', platform: 'Dash Platform' }
+
+/** The chosen storage's mirror total, as on its option. `records`: with issues and PRs. */
+export function ChoicePrice({ state, kind, records = false }: { state: MirrorCostState; kind: ChoiceCost['kind']; records?: boolean }): JSX.Element {
+  const { cost, activity, loading } = state
+  if (loading) return <span className="font-mono text-fg-muted">…</span>
+  const c = cost[kind]
+  return <Dash dash={records ? c.fullTotal : c.codeTotal} strong atLeast={(!cost.counted) || (records && activity?.commentsAtLeast === true)} />
+}
 
 /**
- * The whole mirror's price, one total per storage choice, the cheaper one named, details folded.
- * The code backup (code and releases, the default) leads; issues and PRs are an optional add-on.
- * `records`: issues and PRs are (true) or are not (false) part of the mirror, or not chosen yet.
- * `only`: show just the chosen storage. `onPickBucket`: a button that picks the cheaper choice.
+ * What goes with the chosen storage's total: the price of a later push, notes on how complete the
+ * counts are, and the comparison with the other choice and the itemised total, folded.
+ * `runnerKey`: the Action's path, where a first run must fit one runner key.
  */
-export function MirrorCostSummary({
-  github,
-  state,
-  records,
-  only,
-  onPickBucket,
-  heading = 'The mirror itself',
-}: {
-  github: GithubRepo
-  state: MirrorCostState
-  records?: boolean
-  only?: 'bucket' | 'platform'
-  onPickBucket?: () => void
-  heading?: string
-}): JSX.Element {
+export function MirrorCostNotes({ state, kind, records = false, runnerKey = false }: { state: MirrorCostState; kind: ChoiceCost['kind']; records?: boolean; runnerKey?: boolean }): JSX.Element {
   const { cost, activity, loading, uncounted, retry } = state
+  const chosen = cost[kind]
+  const other = cost[kind === 'bucket' ? 'platform' : 'bucket']
   const atLeast = !cost.counted && !loading
-  const choices: ChoiceCost[] = only ? [cost[only]] : [cost.bucket, cost.platform]
-  const showRecords = records !== false && (cost.counted || loading)
-  const saving = cost.platform.codeTotal - cost.bucket.codeTotal
-  const expensiveCode = !only && cost.platform.codeTotal >= EXPENSIVE_DASH
-  const recordsOf = only ? cost[only] : cost.bucket
-  const expensiveRecords = records !== false && cost.counted && recordsOf.recordsDash >= EXPENSIVE_DASH
-  // Comments GitHub was not asked to count in full make every total with them a lower bound.
   const partial = activity?.commentsAtLeast === true
-  const chosen = only ? cost[only] : null
-  const firstRun = chosen ? Number(firstRunCap(chosen, records === true)) : null
+  const firstRun = runnerKey && !loading ? Number(firstRunCap(chosen, records)) : null
   return (
-    <section className="space-y-2 rounded-md border border-anvil-200 p-3 text-dense dark:border-anvil-750" aria-label={heading} data-testid="mirror-cost">
-      <p className="font-medium">
-        {heading}: github.com/{github.owner}/{github.name}
-        <span className="block text-[12px] font-normal text-fg-muted">Paid by the mirror&apos;s runs, separately from any fee on this page.</span>
-      </p>
-      <ul className="space-y-1.5">
-        {choices.map((c) => (
-          <li key={c.kind} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5" data-testid={`mirror-cost-${c.kind}`}>
-            <span>
-              <span className="font-medium">{CHOICE_LABELS[c.kind]}</span>
-              <span className="text-fg-muted"> · {records === true ? 'total' : 'code backup'}</span>
-              {!only && c.kind === 'bucket' && saving > 0.001 ? <span className="ml-1.5 text-[12px] text-verify-700 dark:text-verify-400">cheapest</span> : null}
-            </span>
-            {loading ? <span className="font-mono text-fg-muted">…</span> : <Dash dash={records === true ? c.fullTotal : c.codeTotal} strong atLeast={atLeast || (records === true && partial)} />}
-          </li>
-        ))}
-        {showRecords && records !== true ? (
-          <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-fg-muted" data-testid="mirror-cost-records">
-            <span>Optional: add issues, PRs and comments</span>
-            <span>+{loading ? '…' : <Dash dash={recordsOf.recordsDash} atLeast={partial} />}</span>
-          </li>
-        ) : null}
-      </ul>
+    <>
       <p className="text-[12px] text-fg-muted">
-        Then about {formatDashAmount((only ? cost[only] : cost.bucket).perPushDash)} DASH a push{only === 'platform' ? `, plus ${PUSH_COST_DASH.perMib} DASH per MiB of new code` : !only ? ` with your own storage, ${formatDashAmount(cost.platform.perPushDash)} plus ${PUSH_COST_DASH.perMib} per new MiB on Platform` : ''}. A run with nothing new costs nothing.
+        Then about {formatDashAmount(chosen.perPushDash)} DASH a push{kind === 'platform' ? `, plus ${PUSH_COST_DASH.perMib} DASH per MiB of new code` : ''}. A run with nothing new costs nothing.
       </p>
       {loading ? <p className="text-[12px] text-fg-muted">Reading the repository&apos;s issues and comments from GitHub…</p> : null}
       {partial && retry ? (
@@ -146,60 +109,34 @@ export function MirrorCostSummary({
         </p>
       ) : null}
       {uncounted ? (
-        <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="mirror-cost-uncounted">
+        <p className="text-[12px] text-fg-muted" data-testid="mirror-cost-uncounted">
           {uncounted}{' '}
           {retry ? <button type="button" className="underline" onClick={retry}>Try again</button> : <>dg import --dry-run gives dg&apos;s own estimate, an upper bound.</>}
         </p>
       ) : null}
-
-      {expensiveCode ? (
-        <p className="flex gap-1.5 text-caution-700 dark:text-caution-400" data-testid="mirror-cost-warning">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          <span>
-            Storing this code on Dash Platform costs {atLeast ? '' : 'about '}<Dash dash={cost.platform.codeTotal} atLeast={atLeast} />, permanently. Pinata or your own bucket does the same first upload for {atLeast ? '' : 'about '}<Dash dash={cost.bucket.codeTotal} atLeast={atLeast} />.
-          </span>
-        </p>
-      ) : null}
-      {expensiveRecords ? (
-        <p className="flex gap-1.5 text-caution-700 dark:text-caution-400" data-testid="mirror-cost-records-warning">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          <span>
-            Issues, pull requests and their comments add {partial ? '' : 'about '}<Dash dash={recordsOf.recordsDash} atLeast={partial} />{only ? '' : ' with your own storage, more on Platform'}. A code backup leaves them out, and that is the default.
-          </span>
-        </p>
-      ) : null}
       {firstRun !== null && firstRun > RUNNER_KEY_MAX_DASH ? (
-        <p className="flex gap-1.5 text-caution-700 dark:text-caution-400" data-testid="mirror-cost-key-warning">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          <span>
-            The first run can need up to about <Dash dash={firstRun} />, more than a runner key can hold ({RUNNER_KEY_MAX_DASH} DASH). {only === 'platform' ? 'Use Pinata or your own bucket, or ' : ''}{records ? 'leave issues and PRs out, or ' : ''}do the first copy with dg import from your computer, then let the Action keep it in sync.
-          </span>
+        <p className="text-[12px]" data-testid="mirror-cost-key-note">
+          The first run can need up to about {formatDashAmount(firstRun)} DASH, more than a runner key holds ({RUNNER_KEY_MAX_DASH} DASH): {kind === 'platform' ? 'pick Pinata or your own bucket, or ' : ''}{records ? 'leave issues and PRs out, or ' : ''}do the first copy with dg import from your computer, then let the Action keep it in sync.
         </p>
       ) : null}
-      {onPickBucket && expensiveCode ? (
-        <Button variant="outline" size="sm" onClick={onPickBucket} data-testid="mirror-cost-pick-bucket">
-          Connect Pinata or a bucket (cheapest)
-        </Button>
-      ) : null}
-
       <details className="text-[12px]" data-testid="mirror-cost-details">
-        <summary className="cursor-pointer text-fg-muted">What&apos;s in these totals</summary>
+        <summary className="w-fit cursor-pointer text-fg-muted coarse:inline-flex coarse:min-h-11 coarse:items-center">Compare, and what&apos;s in this price</summary>
         <div className="mt-2 space-y-3">
-          {choices.map((c) => (
-            <div key={c.kind} className="space-y-1">
-              <p className="font-medium">First upload, {c.kind === 'bucket' ? 'Pinata or your own bucket' : 'Dash Platform'}</p>
-              <Lines lines={c.firstUpload} />
-              <p className="text-fg-muted">
-                Then about {formatDashAmount(c.perPushDash)} DASH a push
-                {c.kind === 'platform' ? `, plus ${PUSH_COST_DASH.perMib} DASH for each MiB of new code` : ''}. A run with nothing new costs nothing.
-              </p>
-            </div>
-          ))}
-          {cost.counted && recordsOf.records.length > 0 ? (
+          {loading ? null : (
+            <p data-testid="mirror-cost-compare">
+              {CHOICE_LABELS[other.kind]} instead: <Dash dash={records ? other.fullTotal : other.codeTotal} atLeast={atLeast || (records && partial)} />
+              {records ? '' : ' for the code backup'}.
+            </p>
+          )}
+          <div className="space-y-1">
+            <p className="font-medium">First upload, {CHOICE_LABELS[kind]}</p>
+            <Lines lines={chosen.firstUpload} />
+          </div>
+          {cost.counted && chosen.records.length > 0 ? (
             <div className="space-y-1">
-              <p className="font-medium">Issues and PRs, if you include them{only === 'platform' ? '' : ' (Pinata or your own bucket)'}</p>
-              <Lines lines={recordsOf.records} />
-              {activity?.commentsAtLeast ? <p className="text-fg-muted">This repository has even more comments than were counted here.</p> : null}
+              <p className="font-medium">Issues and PRs, if you include them</p>
+              <Lines lines={chosen.records} />
+              {partial ? <p className="text-fg-muted">This repository has even more comments than were counted here.</p> : null}
               <p className="text-fg-muted">Then each new issue, comment or review costs about 0.0005–0.0013 DASH.</p>
             </div>
           ) : null}
@@ -208,17 +145,74 @@ export function MirrorCostSummary({
           </p>
         </div>
       </details>
+    </>
+  )
+}
+
+/**
+ * The whole mirror's price with the chosen storage; the other choice is folded into "Compare".
+ * The code backup (code and releases, the default) leads; issues and PRs are an optional add-on.
+ * `records`: issues and PRs are (true) or are not (false) part of the mirror, or not chosen yet.
+ * `label`: what the chosen storage is called here (default: {@link CHOICE_LABELS}).
+ */
+export function MirrorCostSummary({
+  github,
+  state,
+  kind,
+  label,
+  records,
+  runnerKey = false,
+  heading = 'The mirror itself',
+}: {
+  github: GithubRepo
+  state: MirrorCostState
+  kind: ChoiceCost['kind']
+  label?: string
+  records?: boolean
+  runnerKey?: boolean
+  heading?: string
+}): JSX.Element {
+  const { cost, activity, loading } = state
+  const chosen = cost[kind]
+  // A step with the issues box prices them beside it.
+  const showRecords = records === undefined && (cost.counted || loading)
+  return (
+    <section className="space-y-2 rounded-md border border-anvil-200 p-3 text-dense dark:border-anvil-750" aria-label={heading} data-testid="mirror-cost">
+      <p className="font-medium">
+        {heading}: github.com/{github.owner}/{github.name}
+        <span className="block text-[12px] font-normal text-fg-muted">Paid by the mirror&apos;s runs, separately from any fee on this page.</span>
+      </p>
+      <ul className="space-y-1.5">
+        <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5" data-testid={`mirror-cost-${kind}`}>
+          <span>
+            <span className="font-medium">{label ?? CHOICE_LABELS[kind]}</span>
+            <span className="text-fg-muted"> · {records === true ? 'total' : 'code backup'}</span>
+          </span>
+          <ChoicePrice state={state} kind={kind} records={records === true} />
+        </li>
+        {showRecords ? (
+          <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-fg-muted" data-testid="mirror-cost-records">
+            <span>Optional: add issues, PRs and comments</span>
+            <span>+{loading ? '…' : <Dash dash={chosen.recordsDash} atLeast={activity?.commentsAtLeast === true} />}</span>
+          </li>
+        ) : null}
+      </ul>
+      <MirrorCostNotes state={state} kind={kind} records={records === true} runnerKey={runnerKey} />
     </section>
   )
 }
 
-/** One line for the side panel: the cheapest full total and the Platform one. */
-export function MirrorCostRail({ state }: { state: MirrorCostState }): JSX.Element {
+/** One line for the side panel: the chosen storage's total, or both before one is chosen. */
+export function MirrorCostRail({ state, kind = null, label }: { state: MirrorCostState; kind?: ChoiceCost['kind'] | null; label?: string }): JSX.Element {
   const { cost } = state
+  const prefix = cost.counted ? 'about' : 'at least'
+  const records = kind ? cost[kind].recordsDash : cost.bucket.recordsDash
   return (
     <span data-testid="mirror-cost-rail">
-      {cost.counted ? 'from' : 'at least'} {formatDashAmount(cost.bucket.codeTotal)} DASH with Pinata or a bucket, {formatDashAmount(cost.platform.codeTotal)} on Platform
-      {cost.counted && cost.bucket.recordsDash > 0 ? `; issues and PRs add ${state.activity?.commentsAtLeast ? 'at least ' : ''}${formatDashAmount(cost.bucket.recordsDash)}` : ''}
+      {kind
+        ? `${prefix} ${formatDashAmount(cost[kind].codeTotal)} DASH with ${label ?? CHOICE_LABELS[kind]}`
+        : `${cost.counted ? 'from' : 'at least'} ${formatDashAmount(cost.bucket.codeTotal)} DASH with Pinata or a bucket, ${formatDashAmount(cost.platform.codeTotal)} on Platform`}
+      {cost.counted && records > 0 ? `; issues and PRs add ${state.activity?.commentsAtLeast ? 'at least ' : ''}${formatDashAmount(records)}` : ''}
     </span>
   )
 }
@@ -236,7 +230,7 @@ export function RecordsPrice({ state, kind }: { state: MirrorCostState; kind?: C
   if (own === 0) return <span className={muted} data-testid="mirror-records-price">Adds nothing: there are no issues or PRs to copy.</span>
   const partial = activity?.commentsAtLeast === true
   return (
-    <span className={cn('block text-[12px]', Math.max(own, kind ? own : cost.platform.recordsDash) >= EXPENSIVE_DASH ? 'font-medium text-caution-700 dark:text-caution-400' : 'text-fg-muted')} data-testid="mirror-records-price">
+    <span className={cn('block text-[12px]', Math.max(own, kind ? own : cost.platform.recordsDash) >= EXPENSIVE_DASH ? 'font-medium' : 'text-fg-muted')} data-testid="mirror-records-price">
       Adds {partial ? '' : 'about '}<Dash dash={own} atLeast={partial} />
       {kind ? '' : <> with your own storage, {partial ? '' : 'about '}<Dash dash={cost.platform.recordsDash} atLeast={partial} /> on Platform</>} for this repository&apos;s issues, PRs, comments and reviews.
     </span>

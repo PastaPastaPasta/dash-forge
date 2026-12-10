@@ -71,9 +71,10 @@ export function StorageWizard(): JSX.Element {
 /**
  * The wizard over a caller's {@link useStorageConfig} (the `/mirror` wizard shares one with its
  * own profile picker, so a profile saved here shows there at once). `embedded` leaves out the
- * saved-profile list and the browser-push default, which that page shows its own way.
+ * saved-profile list and the browser-push default, which that page shows its own way. `providerOnly`
+ * (with `initialProvider`) shows just that provider's form: the caller already offered the choice.
  */
-export function StorageWizardView({ storage, embedded = false, initialProvider = null }: { storage: StorageConfigState; embedded?: boolean; initialProvider?: ProviderId | null }): JSX.Element {
+export function StorageWizardView({ storage, embedded = false, initialProvider = null, providerOnly = false }: { storage: StorageConfigState; embedded?: boolean; initialProvider?: ProviderId | null; providerOnly?: boolean }): JSX.Element {
   const { config, loading, error, storable, save, reload, discard, needsUnlock } = storage
   const [provider, setProvider] = useState<ProviderId | null>(initialProvider)
   const [editing, setEditing] = useState<StorageProfile | null>(null)
@@ -86,6 +87,10 @@ export function StorageWizardView({ storage, embedded = false, initialProvider =
   const start = (p: ProviderId, existing: StorageProfile | null = null): void => {
     setEditing(existing)
     setProvider(p)
+  }
+
+  if (providerOnly && initialProvider !== null) {
+    return <AddProfile provider={initialProvider} existing={null} config={config} storable={storable} save={save} onDone={() => undefined} cancellable={false} />
   }
 
   return (
@@ -220,6 +225,7 @@ function AddProfile({
   storable,
   save,
   onDone,
+  cancellable = true,
 }: {
   provider: ProviderId
   existing: StorageProfile | null
@@ -227,6 +233,7 @@ function AddProfile({
   storable: boolean
   save: (c: StorageConfig) => Promise<void>
   onDone: () => void
+  cancellable?: boolean
 }): JSX.Element {
   const preset = providerPreset(provider)
   // An edit starts from the saved profile, so it can be tested before any field changes.
@@ -325,7 +332,7 @@ function AddProfile({
         >
           Save profile
         </Button>
-        <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
+        {cancellable ? <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button> : null}
         <span id={statusId} role="status" aria-live="polite" className={cn('text-[12px]', blocking && draft ? 'text-caution-700 dark:text-caution-400' : 'text-anvil-500 dark:text-anvil-400')}>
           {status}
         </span>
