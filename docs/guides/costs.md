@@ -34,6 +34,8 @@ Identity: ExampLeidentityExampLeidentityExampLeidentEx
 Balance:  0.4821 DASH (48210000000 credits)
 ```
 
+**Why a write can need more than its price.** Before accepting a write, Platform checks that your identity can cover its estimated fees. For example, a short comment that costs about 0.00055 DASH can need about 0.00203 DASH available. Platform charges the actual fee and the rest stays in your balance. Your limited key also needs enough budget for the write.
+
 When the balance runs out, writes fail with [`E401`](../errors.md#e401). Reads keep working, and nothing you stored is lost.
 
 ---
@@ -50,9 +52,9 @@ Every byte you store on Platform costs about **27,700 credits**. On top of that,
 
 The per-document fee is why a small write costs about 0.001 DASH, not the few hundred thousand credits its bytes alone would cost.
 
-Historical rule of thumb for packs on Platform †: **1 MiB ≈ 0.33–0.36 DASH** measured on devnet moutai, about 0.0046–0.0050 DASH for each 14.7 KB chunk document; `dg` and `git push` quote ~0.39 DASH/MiB, an upper bound. About 75–85% of it is the deposit.
+Historical rule of thumb for packs on Platform †: **1 MiB ≈ 0.33–0.36 DASH**, about 0.0046–0.0050 DASH for each 14.7 KB chunk document; `dg` and `git push` quote ~0.39 DASH/MiB, an upper bound. About 75–85% of it is the deposit.
 
-A chunk costs a little more the more chunks the whole network holds: every chunk of every repository sits in one tree, and adding one rewrites the chunks on its path to the root (about 7M credits per level, ~1.4% of a chunk). The quote allows for a network of up to about 65,000 chunks (~1 GB of packs on Platform). The dashpay/dash import on moutai (19,107 chunks, 2026-09-28) paid about 98M credits per chunk beyond its bytes, where the old quote allowed 94M, so its estimate came in 0.6% under the charge. The quote now allows 140M.
+A chunk costs a little more the more chunks the whole network holds: every chunk of every repository sits in one tree, and adding one rewrites the chunks on its path to the root (about 7M credits per level, ~1.4% of a chunk). The quote allows for a network of up to about 65,000 chunks (~1 GB of packs on Platform). The dashpay/dash import (19,107 chunks, 2026-09-28) paid about 98M credits per chunk beyond its bytes, where the old quote allowed 94M, so its estimate came in 0.6% under the charge. The quote now allows 140M.
 
 `dg cost estimate` prices a first push the way `git push` prices it: the pack and its browse index, their two manifests, one ref update, and the history index a push to the default branch publishes. Run in a repository (or with `--path <repository>`), it builds the pack a push of `HEAD` would upload and computes the history index, as the push does, and prices them on the storage that repository's `git push` would use (its forge remote's `dashStorage`, else `dash.storage`, else Platform). `--backend` prices another, and `--private` prices a private repository, whose pack and indexes are stored sealed (a local clone cannot tell its visibility). In a shallow clone, where a push publishes no history index, the quote leaves it out and says why:
 
@@ -99,9 +101,9 @@ A deposit only comes back when the document is deleted. Some documents can never
 
 ## What each action costs
 
-This is the one table of what Forge costs; the other guides link here. Measured on **testnet, Platform 5.0.0-rc.4** (`dash-testnet-51`, protocol 14, SDK 5.0.0-rc.3), on **2026-10-17**, against isolated contracts with the release schemas. Each amount is the signing identity's stable proved balance change. The ECON-05 measurements and sample counts are recorded in `dash-forge-qa/evidence/testnet-rehearsal/econ/CALIBRATION.md` and `measurements.jsonl`.
+This is the one table of what Forge costs; the other guides link here. Measured on **testnet, Platform 5.0.0-rc.4** (`dash-testnet-51`, protocol 14, SDK 5.0.0-rc.3), on **2026-10-17**, against isolated contracts with the release schemas. Each amount is the signing identity's stable proved balance change.
 
-A first write can create repository, author, target or identity-contract index state and cost more. The ranges below distinguish later writes from the measured first. **† means a historical devnet benchmark, not rerun on testnet**; large packs, imports, forks, external-storage pushes and key updates retain their named older provenance.
+A first write can create repository, author, target or identity-contract index state and cost more. The ranges below distinguish later writes from the measured first. **† means a historical devnet benchmark, not rerun on testnet**.
 
 | Action | Cost |
 |---|---|
@@ -137,13 +139,13 @@ A first write can create repository, author, target or identity-contract index s
 | CI check run | ~0.00072 DASH later, ~0.00122 first (queued check) |
 | Bot push grant | ~0.00028 DASH later, ~0.00044 first. The CLI bot-allow aggregate cost ~0.00218, including its additional artifact writes |
 | Fork a repository | ~0.008 DASH for a small repository (1 pack, 1 branch, testnet). Copying the parent's packs to your own storage (the default when you have storage others can read) costs nothing on Platform beyond a few bytes per extra address; `--no-copy` references them instead ([Pin or fork](pin-and-fork.md)) |
-| Mirror a GitHub repository, first run † | Historical moutai examples: 0.078 DASH (`dash-faucet`) and 0.112 for a repository with 2 PRs, 15 comments and 7 reviews. A large repository scales with its size and records: bitcoin/bitcoin is estimated at ~0.37 DASH with your own bucket, ~128 DASH with packs on Platform, and ~500 DASH more for its issues, PRs, comments and reviews (the /mirror wizard prices each repository). No-new-content rerun: 0 |
-| Top up a browser key's budget † | ~0.00002 DASH on moutai |
+| Mirror a GitHub repository, first run † | Historical examples: 0.078 DASH (`dash-faucet`) and 0.112 for a repository with 2 PRs, 15 comments and 7 reviews. A large repository scales with its size and records: bitcoin/bitcoin is estimated at ~0.37 DASH with your own bucket, ~128 DASH with packs on Platform, and ~500 DASH more for its issues, PRs, comments and reviews (the /mirror wizard prices each repository). No-new-content rerun: 0 |
+| Top up a limited key's budget † | ~0.00002 DASH |
 | Clone, fetch, browse, read issues, download a zip | **free** |
 
 ### Members-only and private content
 
-New public repositories turn members-only content on, and a private repository is encrypted from the start, so these rows are the ones most repositories pay. Each is **per key share**: the key is wrapped to every member who holds it, one document each. The per-key figures below remain historical measurements on a Platform v5 devnet (October 2026) (`forge-web/lib/view/audience.ts` `ENABLE_ANCHOR_CREDITS` and `ENABLE_WRAP_CREDITS`; `dg`'s `keys::enable_estimate`).
+New public repositories turn members-only content on, and a private repository is encrypted from the start, so these rows are the ones most repositories pay. Each is **per key share**: the key is wrapped to every member who holds it, one document each. The per-key figures below remain historical measurements on a Platform v5 devnet (October 2026).
 
 | Action | Cost |
 |---|---|
@@ -163,7 +165,7 @@ Removal is the one that surprises organisations: its cost grows with the number 
 
 **How Trending counts.** Trending on Explore ranks repositories by their **new stargazers in the last week** (or today, which is the UTC day so far: the windows start at 00:00 UTC), read with a proof from the star's weekly window index. Every new star counts. An unstar is refunded, but the star keeps counting in the windows it was in until they pass; starring the same repository again inside one of them counts once. Explore leaves private repositories and an owner's star of their own repository out of Trending when it reads the ranking. No index gives a star's time back, so it can only take the owner's star out of a repository created inside the window (less than a week old): an owner's star of an older repository may count, by one.
 
-Where the historical numbers come from: the per-write balance changes recorded by the push calibration (2026-09-27/28; its figures are the constants in `forge_core::cost::push_fees`), the web app's measured model (`forge-web/lib/sdk/cost.ts`), the live measurements in the pull requests that built each feature and in [e2e/README.md](../../e2e/README.md), and the contract costs in [forge-v2.md §7](../contracts/forge-v2.md#7-measured-size-and-cost).
+See [Storage economics](../economics.md) for the measurements behind these estimates.
 
 ```sh
 dg cost prices
@@ -182,9 +184,9 @@ Per-operation cost reference (upper bounds; see `dg cost audit` for what you've 
 
 These are the upper bounds `dg` and `git push` quote before signing: each is priced as the first of its kind (a repository's first issue, a thread's first comment), at or above the most the table above measured for that write.
 
-**Measured on devnet bonsia** (Platform 4.2.0-beta.7, 2026-09-30), where some writes cost more than on moutai: a repository's first issue 0.0012 DASH and a later one 0.0008; a first push to your own bucket 0.0052 DASH and a later one ~0.0040, the history index's manifests included; a limited key for `dg auth login` ~0.00027 DASH and a CI runner key 0.00043 (quoted 0.0005, one identity update); a CI check run 0.00082–0.00122 DASH (see [CI](ci.md#what-it-costs)).
+**Historical devnet measurements** (Platform 4.2.0-beta.7, 2026-09-30): a repository's first issue 0.0012 DASH and a later one 0.0008; a first push to your own bucket 0.0052 DASH and a later one ~0.0040, the history index's manifests included; a limited key for `dg auth login` ~0.00027 DASH and a CI runner key 0.00043 (quoted 0.0005, one identity update); a CI check run 0.00082–0.00122 DASH (see [CI](ci.md#what-it-costs)).
 
-**What you've actually spent.** `dg cost audit` estimates one identity's total Forge spend — with no repository argument, every document it has created across the network, totalled by type and by repository; give it a repository (`dg cost audit owner/name`) for that repository's live pack-storage tally instead: its packs on Platform and the deposit their chunks lock, and apart from them the packs kept off Platform (a bucket, IPFS, or a fork's parent), which lock none. forge-v2 keeps no on-chain spend ledger, so the identity audit is `(proved document count) × (that type's typical create cost, measured on devnet bonsia)`, with each pack's chunks priced by its size as `git push` prices them, the same figure shape as the web app's **Settings → Spend** ledger — but the two are not expected to agree: the web ledger is a per-browser history of actual balance changes (so it sees refunds, and misses writes made from any other browser or from `dg` itself), while this audit is a network-wide estimate at each type's flat rate (so it misses a first-of-its-kind write's or an unusually large write's true cost — see the table above). Treat both as estimates, and see [above](#what-each-action-costs) for where they can diverge. `--owner` takes an identity id or a DPNS name and defaults to the signing identity; `--since` takes a duration (`24h`, `7d`, `2w`, `1y`) or an absolute date (`2026-01-01`); neither combines with the repository argument. Its repository scope has one gap: a membership revoked with no other trace left in that repo (no issue/patch filed, no still-registered CI runner, and — in a public repo — no `repoKey`) cannot be found by any proved query; the command's own output says so. `chunk` counts also come from each owned pack's own `packManifest` rather than being queried directly, so a chunk uploaded by a push that never finished with a manifest (interrupted, or a mid-push membership revocation) is not counted either — the output notes this gap too. On a network with RC2's fused star (the three-contract devnet set) there is no `starBeat` to count (it isn't queried), and each star is priced at the fused star's ~46 M credits (a registration fee probe, not yet a measured charge).
+**What you've actually spent.** `dg cost audit` estimates one identity's total Forge spend — with no repository argument, every document it has created across the network, totalled by type and by repository; give it a repository (`dg cost audit owner/name`) for that repository's live pack-storage tally instead: its packs on Platform and the deposit their chunks lock, and apart from them the packs kept off Platform (a bucket, IPFS, or a fork's parent), which lock none. forge-v2 keeps no on-chain spend ledger, so the identity audit is `(proved document count) × (that type's typical create cost from historical measurements)`, with each pack's chunks priced by its size as `git push` prices them, the same figure shape as the web app's **Settings → Spend** ledger — but the two are not expected to agree: the web ledger is a per-browser history of actual balance changes (so it sees refunds, and misses writes made from any other browser or from `dg` itself), while this audit is a network-wide estimate at each type's flat rate (so it misses a first-of-its-kind write's or an unusually large write's true cost — see the table above). Treat both as estimates, and see [above](#what-each-action-costs) for where they can diverge. `--owner` takes an identity id or a DPNS name and defaults to the signing identity; `--since` takes a duration (`24h`, `7d`, `2w`, `1y`) or an absolute date (`2026-01-01`); neither combines with the repository argument. Its repository scope has one gap: a membership revoked with no other trace left in that repo (no issue/patch filed, no still-registered CI runner, and — in a public repo — no `repoKey`) cannot be found by any proved query; the command's own output says so. `chunk` counts also come from each owned pack's own `packManifest` rather than being queried directly, so a chunk uploaded by a push that never finished with a manifest (interrupted, or a mid-push membership revocation) is not counted either — the output notes this gap too. On a network with RC2's fused star (the three-contract devnet set) there is no `starBeat` to count (it isn't queried), and each star is priced at the fused star's ~46 M credits (a registration fee probe, not yet a measured charge).
 
 ```sh
 dg cost audit --since 30d
@@ -234,7 +236,7 @@ Sizes and fees below were computed with `forge-core`'s own code from a full clon
 | junegunn/fzf (`master`) | 178 | 3,746 / 3,488 | 6,925 B, 1 chunk | ~0.0044 DASH | ~0.0016 DASH |
 | dtolnay/anyhow (`master`) | 62 | 931 / 668 | 2,490 B, 1 chunk | ~0.0032 DASH | ~0.0016 DASH |
 
-**Measured (v1):** backfilling dashpay/dash's v1 index with `dg repo reindex` on devnet moutai (Platform 4.2.0-beta.6, 2026-09-29) cost **0.02479 DASH** for 66,965 B (quoted 0.02455 before a repository's first-index margin was added; the quote now includes it and stays above the charge). That index was computed in a shallow clone, so its counts (33,553 / 7,979) were short; a shallow clone is now refused. The v2 backfill of the dash mirror waits for its re-import on testnet. Computing dash's full v2 index takes about 1.5 s on the pusher's machine.
+**Measured (v1):** backfilling dashpay/dash's v1 index with `dg repo reindex` on a devnet (Platform 4.2.0-beta.6, 2026-09-29) cost **0.02479 DASH** for 66,965 B (quoted 0.02455 before a repository's first-index margin was added; the quote now includes it and stays above the charge). That index was computed in a shallow clone, so its counts (33,553 / 7,979) were short; a shallow clone is now refused. The v2 backfill of the dash mirror waits for its re-import on testnet. Computing dash's full v2 index takes about 1.5 s on the pusher's machine.
 
 `dg repo reindex <repo>`, run inside a clone that has the default branch's tip, publishes the index for a repository pushed before it existed, or a v2 index over a v1 one, and quotes its price before asking. A push that stores no new pack, such as a retry of a recorded one, publishes none; `dg repo reindex` fills that in.
 
@@ -246,7 +248,7 @@ Packs are git packfiles: delta-compressed and deflated, typically 20–35% of th
 
 ### Passkeys for other devices
 
-A passkey's entry is one small stored item, written with this browser's key (so it comes out of that key's budget, like any write). Measured on testnet with the live test (`lib/auth/passkey-vault.live.test.ts`), which prints what each step costs.
+A passkey's entry is one small stored item, written with this browser's key (so it comes out of that key's budget, like any write). The table shows testnet charges.
 
 | Action | About | Notes |
 |---|---|---|
@@ -260,7 +262,7 @@ At most 10 passkeys per identity. An entry is always the same size, whatever key
 
 ### Boards
 
-A board's definition is one document per member who edits it, and a card one document per member, item and board, replaced in place by every later change ([boards design](../design/boards.md#7-costs)). Measured on testnet (2026-10-27, on the scratch set and the live set) with the live test (`lib/repo/boards.live.test.ts`), which prints what each write costs.
+A board's definition is one document per member who edits it, and a card one document per member, item and board, replaced in place by every later change ([boards design](../design/boards.md#7-costs)). Measured on testnet on 2026-10-27.
 
 | Action | About | Notes |
 |---|---|---|
@@ -316,13 +318,17 @@ The audit trail grows forever: each ref update costs about 0.0006–0.0009 DASH 
 
 ## Seeing costs before you pay
 
-- **`dg` asks first.** Every command that writes asks before it writes (`[y/N]`; `dg init` and `dg repo create` ask `Proceed? [Y/n]` after showing the price) unless you pass `--yes`. `dg repo create`, `dg repack` and `dg repo reindex` show their price before the question. For other commands, use `dg cost estimate` before you write (in a repository it quotes a first push of it to `--backend platform`, `s3`, `ipfs`, `https` or `mixed`) and `dg cost prices` / `dg cost audit` to see the reference table or what you've already spent. With `--json` or no terminal, `dg` refuses to write without `--yes` ([`E802`](../errors.md#e802)).
-- **`git push` prints its estimate** before it writes to Platform, and what Platform actually charged when it is done. The estimate prices every write as the first of its kind, so it is an upper bound: 1.08–1.27x the charge on a first import of 1 MiB or more, up to about 1.6x on a tiny first push and 1.85x on a small later one. It asks before spending more than 0.05 DASH by default, and before storing more than 1 MiB on Platform when `dash.storage` is unset (Platform packs are permanent). To change that:
+- **Repository writes.** `dg init` and `dg repo create` show the price and ask `Proceed? [Y/n]`. `dg repack` and `dg repo reindex` also quote before asking. Most other paid commands ask `[y/N]`. For a command that asks, `--yes` confirms. With `--json` or without a terminal, it stops with [E802](../errors.md#e802) unless you pass `--yes`.
+- **Organizations.** On test networks most organization commands show the cost and proceed. New requests, 1-of-1 actions, joining a change and migrating old requests still ask. Organizations are unavailable on mainnet. See [organization costs](organizations.md#what-dg-org-commands-cost).
+- **Storage and settings sync.** In v0.3.2, `dg storage share` and `dg storage sync move-key` can spend without a separate confirmation. In v0.3.2, `dg storage sync add-key` only adds an existing key to this device. Turning sync on with that command needs a `dg` newer than v0.3.2 ([build from source](../BUILDING.md) until the next release). Turning it on or completing an interrupted setup writes to Platform. With sync on, adding or removing a storage profile or changing the default with `dg storage use --global` can write settings to Platform without asking again.
+- **Followed repositories.** After you confirm `dg repo pin <repo> --follow`, `dg repo pin --all` copies new packs without asking again.
+- **Push estimates.** `dg cost estimate` prices a first push. `git push` shows its estimate for the packs and refs, then reports what Platform charged. It asks before spending more than 0.05 DASH by default, and before storing more than 1 MiB on Platform when `dash.storage` is unset (Platform packs are permanent). To change that:
   ```sh
   git config --global dash.costWarnThreshold 0.1    # ask above 0.1 DASH (default 0.05; `off` disables the threshold)
   git config --global dash.confirm auto             # auto | always | never | refuse
   ```
-  Without a terminal (CI), a push over the threshold stops with [`E801`](../errors.md#e801) rather than spending. Before it uploads anything, a push also checks that your balance and your key's remaining budget cover the estimate ([`E401`](../errors.md#e401) / [`E402`](../errors.md#e402)); a push resumed after an interruption quotes only the chunks left.
+  Creating a members-only branch or changing its audience can send paid branch keys before that question. Updating pull request heads, sending keys to CI bots and refreshing storage shared with maintainers can also add writes outside the estimate.
+  Without a terminal (CI), a push over the threshold stops with [`E801`](../errors.md#e801) before uploading the pack. A push also checks that your balance and your key's remaining budget cover the estimate ([`E401`](../errors.md#e401) / [`E402`](../errors.md#e402)); a push resumed after an interruption quotes only the chunks left.
 - **`forge-import --dry-run`** estimates a whole GitHub import, and `--max-spend` caps it. Without `--max-spend`, a run is capped at the estimate it shows you.
 - **`dg init` and `dg repo create`** stop before creating anything when no storage is chosen, and quote what Platform storage would cost for this repository ([E508](../errors.md#e508)).
 - **The web app** shows the price on every button that signs (repository, issue, comment, state change, review, member, star, release, key top-up), with refunds for deletes. After each write a toast shows the actual balance change. **Settings → Spend** keeps a local ledger in this browser: month and all-time totals by repository, and estimates that missed by more than 25 %.

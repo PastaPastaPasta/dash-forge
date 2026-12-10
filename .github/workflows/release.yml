@@ -70,7 +70,7 @@ on:
         description: >-
           EMERGENCY ONLY: do not build the web app's IPFS CAR, so a failing or flaky web build
           cannot hold back a binary fix. The release then has no forge-web-* assets and its
-          notes say so (docs/INSTALL.md, "Emergency release without the web CAR"). Leave off.
+          notes say so (docs/releases/README.md, "Emergency release without the web CAR"). Leave off.
         type: boolean
         default: false
   # A dry run on PRs that change what the release-only legs (musl, Windows, macOS) depend on:
@@ -899,7 +899,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Gate for publishing. Its protection (required reviewers, a `v*` deployment tag rule)
-    # is repository configuration, not code — see docs/INSTALL.md "Cutting a release".
+    # is repository configuration, not code — see docs/releases/README.md "Cutting a release".
     environment: release
     permissions:
       contents: write # create the GitHub Release and upload its assets

@@ -16,6 +16,8 @@ Disabling keys doesn't take the sync key back, and every wallet sign-in hands ou
 3. **Rotate each credential**, as in the rest of this page. The update syncs under the new key, which the site doesn't have.
 4. **Add the new key on your other devices**, once each: **Settings → Sync → Add the sync key** in the web app, or `dg storage sync add-key`, with the same recovery phrase.
 
+If your identity used the exposed sync key for private repositories or members-only content, moving sync leaves those repository keys exposed. Import the new encryption key from your recovery phrase under **Settings → Members-only and private content**. For each affected repository, ask a maintainer to rotate its key, or rotate it yourself if you maintain it. In the CLI, using the wallet-provided encryption key for `dg repo keys rotate <owner>/<repo>` needs a `dg` newer than v0.3.2 ([build from source](../BUILDING.md) until the next release). Rotation protects new content. Anyone with the old key can still read content encrypted under it.
+
 After the move:
 
 - **Wallet sign-ins no longer carry the sync key.** A new device signs in with your wallet as before, then adds the key once with your recovery phrase (**Add the sync key**, or `dg storage sync add-key`).
