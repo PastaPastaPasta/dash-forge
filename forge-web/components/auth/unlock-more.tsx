@@ -91,7 +91,7 @@ export function UnlockMore({
         <Lock className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden /> {title}
       </p>
       {methods.length === 1 && methods[0] === 'device' ? null : (
-        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">After a reload only the signing key opens by itself. Unlock once for this tab.</p>
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">After a reload, only this browser&apos;s Forge key opens automatically. Unlock once for this tab.</p>
       )}
       {methods.length === 1 && methods[0] === 'device' ? <ProtectThisKey testId={testId} then={then} /> : null}
       {methods.includes('passkey') ? (

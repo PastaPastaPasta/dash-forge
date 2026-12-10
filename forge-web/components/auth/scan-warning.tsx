@@ -64,8 +64,7 @@ export function ScanSafety({ syncs = ACTIVE_NETWORK.v2?.user !== undefined }: { 
       </li>
       {syncs && (
         <li data-testid="scan-warning-sync">
-          An approval can also give the key that reads the storage settings you sync, credentials included. Disabling keys
-          doesn’t take that back:{' '}
+          Approval can share a key that reads synced settings and storage credentials. For identities without a separate encryption key, that key also reads private repos and members-only content. Disabling keys won’t undo access:{' '}
           <Link prefetch={false} href={DOCS.moveSyncKey} target="_blank" rel="noreferrer noopener" className="text-forge-700 underline dark:text-forge-400" data-testid="scan-warning-rotate">
             move sync to a new key
           </Link>

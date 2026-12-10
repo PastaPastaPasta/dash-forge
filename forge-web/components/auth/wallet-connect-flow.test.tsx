@@ -42,6 +42,7 @@ const { ID, FORGE, v2, auth } = vi.hoisted(() => ({
 const FAKE_VAULT_PASSPHRASE = 'fake-vault-passphrase-000'
 const FAKE_RENEWAL_PASSPHRASE = 'fake-renewal-passphrase-789'
 const adoptWalletKeys = vi.fn()
+const forget = vi.fn()
 
 vi.mock('@/lib/constants', async (importOriginal) => {
   const m = await importOriginal<typeof import('@/lib/constants')>()
@@ -78,6 +79,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     adoptWalletKeys,
     identity: auth.identity,
+    forget,
     isLoading: false,
     vaults: [],
     unlockScope: auth.unlockScope,
@@ -301,7 +303,7 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
 
   it('asks to unlock first when a locked vault holds a wallet key', async () => {
     v2.available = true
-    walletSignInBlocker.mockResolvedValueOnce('Unlock the key stored for 9r27eD…9dUD first.')
+    walletSignInBlocker.mockResolvedValueOnce({ identityId: ID, message: 'Unlock the key stored for this identity first.' })
     const onUnlock = vi.fn()
     act(() => root.render(<WalletConnectFlow onDone={vi.fn()} onUnlock={onUnlock} />))
     await flush()
@@ -309,7 +311,14 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     expect(q('qr-value')).toBeNull()
     expect(v2.calls).not.toContain('request')
     await act(async () => byText('Unlock').click())
-    expect(onUnlock).toHaveBeenCalled()
+    expect(onUnlock).toHaveBeenCalledWith(ID)
+    await act(async () => byText('Forget this key').click())
+    await act(async () => byText('Cancel').click())
+    expect(forget).not.toHaveBeenCalled()
+    await act(async () => byText('Forget this key').click())
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')!.click())
+    expect(forget).toHaveBeenCalledWith(ID)
+    expect(v2.calls).toContain('request')
   })
 
   it('confirms who answered, shows the granted limits and the group notice, then stores it as App Connect\'s', async () => {
@@ -348,8 +357,7 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     await flush()
     act(() => q('wallet-confirm-me')!.click())
     expect(q('wallet-protect')).not.toBeNull()
-    // Skipping is honest: the same words as the prompt that asks for it later.
-    expect(q('protect-why')!.textContent).toContain('Private repos, storage settings and wallet sign-ins need a passkey or passphrase on this key.')
+    expect(q('protect-why')!.textContent).toContain('needs a passkey or passphrase for private repos, members-only posts, storage settings and settings sync across visits.')
     await act(async () => q('protect-skip')!.click())
     expect(adoptWalletKeys).toHaveBeenCalledWith(ID, [V2_GRANT.key], { device: true }, { discardPendingRenewal: false, origin: 'app-connect' })
     expect(onDone).toHaveBeenCalled()

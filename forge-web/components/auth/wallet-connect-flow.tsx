@@ -12,8 +12,8 @@
  *    also runs when the tab regains focus and when that page reports the wallet came back.
  * 2. Confirm: the identity that answered, shortened as the wallet's approval screen shows it (the
  *    response does not prove who answered). "That's me, continue" or "Not me, start over".
- * 3. Protect: "Add a passkey" leads; "Skip for now" keeps the spend-capped key in this browser
- *    alone; a password is under a disclosure.
+ * 3. Protect: "Protect with a passkey" leads; "Skip for now" keeps the spend-capped key in this browser
+ *    alone; a passphrase is under a disclosure.
  *
  * Released wallets answer App Connect v2 on the `dashpay://connect` carrier (DashPay for Android
  * 11.9.2, Dash Wallet for iOS 9.1.4; `dash-key:` is refused on mainnet;
@@ -38,7 +38,9 @@ import { Button } from '@/components/ui/button'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Field, Input } from '@/components/ui/input'
 import { Qr } from '@/components/ui/qr'
-import { ErrorBox, PROTECT_KEY_LATER, PROTECT_KEY_TITLE, useProtection } from '@/components/auth/protection-fields'
+import { forgetConfirm } from '@/components/keys-panel'
+import { useConfirmAction } from '@/components/ui/confirm-action'
+import { ErrorBox, PROTECT_KEY_TITLE, useProtection } from '@/components/auth/protection-fields'
 import { deferOfferThisLoad } from '@/lib/auth/passkey-vault/offer'
 import { Waiting } from '@/components/auth/step-status'
 import { ScanOnlyHere, ScanSafety } from '@/components/auth/scan-warning'
@@ -93,7 +95,7 @@ type Step =
       readonly notice: string | null
     }
   /** A locked vault holds a wallet key that a new approval would disable: unlock it first. */
-  | { readonly kind: 'blocked'; readonly message: string }
+  | { readonly kind: 'blocked'; readonly identityId: string; readonly message: string }
   /**
    * A renewal's new key is granted (the wallet has already disabled the old one) and is being
    * stored. When storing needs a decision or an unlock (an unfinished renewal on this device, a
@@ -162,11 +164,12 @@ export function WalletConnectFlow({
   onDone: () => void
   mode?: 'login' | 'renew'
   /** Open the sheet's Unlock view (a v2 sign-in that must wait for a locked wallet key to be opened). */
-  onUnlock?: () => void
+  onUnlock?: (identityId: string) => void
   /** Open the sheet's install step, for someone without DashPay (mainnet). */
   onGetDashPay?: () => void
 }): JSX.Element {
-  const { adoptWalletKeys, isLoading, vaults, unlockScope, controller, origin, identity } = useAuth()
+  const [confirm, confirmDialog] = useConfirmAction()
+  const { adoptWalletKeys, forget, isLoading, vaults, unlockScope, controller, origin, identity } = useAuth()
   // Read when the request starts (a scope change must not restart a running request).
   const scopeRef = useRef(unlockScope)
   scopeRef.current = unlockScope
@@ -393,7 +396,7 @@ export function WalletConnectFlow({
       const blocker = await latest.current.controller.walletSignInBlocker()
       if (signal.aborted) return
       if (blocker !== null) {
-        setStep({ kind: 'blocked', message: blocker })
+        setStep({ kind: 'blocked', ...blocker })
         return
       }
       const { timeMs } = await readChainClock(sdk)
@@ -494,14 +497,28 @@ export function WalletConnectFlow({
   if (step?.kind === 'blocked') {
     return (
       <div className="space-y-3" data-testid="wallet-blocked">
-        <p className="text-dense">{step.message}</p>
+        <p className="text-dense">{shortId(step.identityId)} · {step.message}</p>
         <div className="flex flex-wrap gap-2">
           {onUnlock ? (
-            <Button variant="primary" onClick={onUnlock}>
+            <Button variant="primary" onClick={() => onUnlock(step.identityId)}>
               Unlock
             </Button>
           ) : null}
+          <Button variant="outline" disabled={isLoading} onClick={async () => {
+            try {
+              if (await confirm(await forgetConfirm(step.identityId))) {
+                await forget(step.identityId)
+                restart()
+              }
+            } catch (e) {
+              setError(errorMessage(e))
+            }
+          }}>
+            Forget this key
+          </Button>
         </div>
+        <ErrorBox error={error} />
+        {confirmDialog}
       </div>
     )
   }
@@ -752,7 +769,7 @@ function CopyLink({ uri }: { uri: string }): JSX.Element {
 
 /**
  * After "That's me": the key is kept by this browser unless the user adds a passkey (the obvious
- * next step) or a password. Without passkey support, Continue keeps it in this browser.
+ * next step) or a passphrase. Without passkey support, Continue keeps it in this browser.
  */
 function ProtectStep({ onPick, busy, passkeyName }: { onPick: (p: Protection) => void; busy: boolean; passkeyName: string }): JSX.Element {
   const canPasskey = passkeysAvailable()
@@ -769,10 +786,10 @@ function ProtectStep({ onPick, busy, passkeyName }: { onPick: (p: Protection) =>
     setProblem(null)
     try {
       const p = await enrollPasskey(passkeyName)
-      if (p === null) setProblem("This passkey can't protect keys here. Skip for now, or use a password.")
+      if (p === null) setProblem("This passkey can't protect keys here. Skip for now, or use a passphrase.")
       else onPick({ passkey: p })
     } catch (e) {
-      setProblem(`${errorMessage(e, 'Passkey setup was cancelled')}. Skip for now, or use a password.`)
+      setProblem(`${errorMessage(e, 'Passkey setup was cancelled')}. Skip for now, or use a passphrase.`)
     } finally {
       setEnrolling(false)
     }
@@ -781,11 +798,11 @@ function ProtectStep({ onPick, busy, passkeyName }: { onPick: (p: Protection) =>
     <>
       <p className="text-dense font-medium">{PROTECT_KEY_TITLE}</p>
       <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="protect-why">
-        {canPasskey ? PROTECT_KEY_LATER : `Forge keeps your spend-capped key in this browser. ${PROTECT_KEY_LATER}`}
+        You can skip protection to sign in now. This browser needs a passkey or passphrase for private repos, members-only posts, storage settings and settings sync across visits.
       </p>
       {canPasskey ? (
         <Button variant="primary" className="w-full" loading={enrolling || busy} onClick={() => void addPasskey()} data-testid="protect-passkey">
-          <Fingerprint className="h-4 w-4" aria-hidden /> Add a passkey
+          <Fingerprint className="h-4 w-4" aria-hidden /> Protect with a passkey
         </Button>
       ) : (
         <Button variant="primary" className="w-full" loading={busy} onClick={() => onPick({ device: true })} data-testid="protect-skip">
@@ -805,11 +822,11 @@ function ProtectStep({ onPick, busy, passkeyName }: { onPick: (p: Protection) =>
       ) : null}
       {problem ? <p className="text-[12px] text-caution-700 dark:text-caution-400">{problem}</p> : null}
       <details className="text-dense" data-testid="protect-password">
-        <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">Use a password instead</summary>
+        <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">Use a passphrase instead</summary>
         <div className="space-y-2 pt-2">
           {fields}
           <Button variant="outline" size="sm" loading={busy} onClick={savePassword} data-testid="protect-password-save">
-            Save with password
+            Save with passphrase
           </Button>
         </div>
       </details>

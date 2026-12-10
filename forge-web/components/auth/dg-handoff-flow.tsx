@@ -41,6 +41,7 @@ export interface HandoffTarget {
 export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDone: () => void; readonly renew?: boolean; readonly target?: HandoffTarget }): JSX.Element {
   const { adoptHandoffKey, isLoading, step, keyId, vaults, identity, unlockScope, controller, logout } = useAuth()
   const lockFirst = useUiStore((s) => s.loginLockFirst)
+  const [replaceLocked, setReplaceLocked] = useState(false)
   const requestRef = useRef<HandoffRequest | null>(null)
   const [requestText, setRequestText] = useState<string | null>(null)
   const fresh = useCallback(() => {
@@ -116,7 +117,7 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
     } catch (e) {
       // A reloaded tab holds the signing key only: replacing the vault must carry over what it
       // seals, so unlock it here first, then carry on.
-      if (e instanceof UnlockNeededError && lockFirst && !locked) {
+      if (e instanceof UnlockNeededError && (lockFirst || replaceLocked) && !locked) {
         // Opened from "Lost the passkey?": the unlock it asks for is the one that is lost.
         logout()
         return submit(true)
@@ -132,10 +133,16 @@ export function DgHandoffFlow({ onDone, renew = false, target }: { readonly onDo
 
   // A reloaded tab holds the signing key only, and a renewal must carry over what the vault
   // seals: unlock first, before dg is asked to pay for a key.
-  if (renew && unlockScope === 'signing') {
+  if (renew && unlockScope === 'signing' && !replaceLocked) {
     return (
-      <div data-testid="dg-handoff">
+      <div className="space-y-2" data-testid="dg-handoff">
         <UnlockMore forgot={false} title="Unlock this tab to renew its key" testId="dg-unlock" />
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
+          Can&apos;t unlock?{' '}
+          <button type="button" className="hit-area text-forge-700 underline dark:text-forge-400" onClick={() => setReplaceLocked(true)}>
+            Replace this key with dg
+          </button>. The replacement cannot carry over storage settings locked with this key.
+        </p>
       </div>
     )
   }
