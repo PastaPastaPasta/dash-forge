@@ -12,15 +12,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RepoHome } from '@/lib/view'
 import type { PrivateSession } from '@/lib/repo/private-session'
 
-const { keyOk, accepted } = vi.hoisted(() => ({ keyOk: { value: true }, accepted: { value: true } }))
+const { keyOk, accepted, planRotation } = vi.hoisted(() => ({ keyOk: { value: true }, accepted: { value: true }, planRotation: vi.fn() }))
 vi.mock('@/lib/repo/private-members', async (orig) => ({
   ...(await orig<typeof import('@/lib/repo/private-members')>()),
+  planRotation,
   hasUsableEncryptionKey: async () => keyOk.value,
 }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet' }) }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identityId: 'O' }, identity: 'O' }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identityId: OWNER }, identity: OWNER, balance: '1000000000', keyLimits: null }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
-vi.mock('@/hooks/use-private-write', () => ({ usePrivateWrite: () => ({ context: {}, done: () => undefined }) }))
+vi.mock('@/hooks/use-private-write', () => ({ usePrivateWrite: () => ({ context: { ops: { keyIds: [1] } }, done: () => undefined }) }))
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
 vi.mock('@/components/org/owner-author', () => ({ OwnerAuthor: ({ ownerId }: { ownerId: string }) => <span>{ownerId}</span> }))
 vi.mock('@/components/repo/invite-banner', () => ({
@@ -34,8 +35,10 @@ vi.mock('@/components/repo/invite-banner', () => ({
     </button>
   ),
 }))
-vi.mock('@/components/confirm-dialog', () => ({
-  ConfirmDialog: ({ open, title }: { open: boolean; title: string }) => (open ? <div data-testid="confirm">{title}</div> : null),
+vi.mock('@/hooks/use-environments', () => ({
+  useEnvironments: () => ({ state: { data: { book: { manifests: [] } }, error: null } }),
+  useEnvWriter: () => null,
+  useRepoPeople: () => null,
 }))
 
 import { base58Encode } from '@/lib/auth/base58'
@@ -43,10 +46,11 @@ import { PrivateMembers } from './private-members'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const OWNER = base58Encode(new Uint8Array(32).fill(1))
 const INVITEE = base58Encode(new Uint8Array(32).fill(7))
-const home = { repo: { repoId: 'R', name: 'secret', ownerId: 'O', visibility: 'private', forge: { core: 'C', collab: 'L', community: 'M' } } } as unknown as RepoHome
+const home = { repo: { repoId: 'R', name: 'secret', ownerId: OWNER, visibility: 'private', forge: { core: 'C', collab: 'L', community: 'M' } } } as unknown as RepoHome
 const session = {
-  members: [{ identity: 'O', role: 'maintainer' }],
+  members: [{ identity: OWNER, role: 'maintainer' }],
   resolution: { currentEpoch: 0, writeEpoch: 0 },
   anchors: new Map(),
 } as unknown as PrivateSession
@@ -77,7 +81,7 @@ describe('private repo: Add as … on an accepted invitation', () => {
   it('opens the confirm once their encryption key checks out', async () => {
     keyOk.value = true
     await pick()
-    expect(host.querySelector('[data-testid="confirm"]')?.textContent).toBe('Add with Write access')
+    expect(host.querySelector('[role="dialog"] h2')?.textContent).toBe('Add with Write access')
     expect(host.querySelector<HTMLInputElement>('#member-id')!.value).toBe(INVITEE)
   })
 
@@ -103,7 +107,38 @@ describe('private repo: Add as … on an accepted invitation', () => {
   it('opens nothing for an identity with no encryption key, and the form says why', async () => {
     keyOk.value = false
     await pick()
-    expect(host.querySelector('[data-testid="confirm"]')).toBeNull()
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
     expect(host.querySelector('[data-testid="member-no-key"]')).not.toBeNull()
+  })
+})
+
+describe('private member removal', () => {
+  async function openRemoval(): Promise<HTMLElement> {
+    const removing = {
+      ...session,
+      members: [...session.members, { identity: INVITEE, role: 'maintainer' }, { identity: 'reader', role: 'writer' }],
+      anchors: new Map([[1, { epoch: 1, owner: INVITEE, createdAt: 0 }]]),
+      wraps: [],
+      resolution: { currentEpoch: 1, writeEpoch: 0, keys: new Map([[0, {}]]) },
+    } as unknown as PrivateSession
+    await act(async () => root.render(<PrivateMembers home={home} session={removing} />))
+    act(() => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!.click())
+    return host.querySelector<HTMLElement>('[role="dialog"]')!
+  }
+
+  it('shows the lost history and unreachable member before the owner signs', async () => {
+    planRotation.mockReturnValue({ unreachable: ['reader'], recipients: [{ done: false }], bots: [] })
+    const dialog = await openRemoval()
+    expect(dialog.querySelector('[data-testid="removal-vanishing"]')?.textContent).toContain('becomes unreadable')
+    expect(dialog.textContent).toContain("1 remaining member has no encryption key and won't get the new key")
+    expect([...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Sign & remove')?.disabled).toBe(false)
+  })
+
+  it('shows a failed plan in the dialog and blocks signing without quoting a price', async () => {
+    planRotation.mockImplementation(() => { throw new Error('Import your current encryption key to plan the removal.') })
+    const dialog = await openRemoval()
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Import your current encryption key')
+    expect([...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Sign & remove')?.disabled).toBe(true)
+    expect(dialog.textContent).not.toMatch(/DASH|action is free/)
   })
 })

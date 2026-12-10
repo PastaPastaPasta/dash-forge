@@ -54,7 +54,7 @@ describe('CliStep', () => {
     expect(commands()).toContain('dg auth login --budget 0.5')
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Copy the import command"]')!.click())
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('--repo my-copy --sync all --max-spend 0.5'))
-    expect(host.querySelector('a[href^="/github.com/alice/Project"]')).not.toBeNull()
+    expect(host.querySelector('a[href^="/github.com"]')?.getAttribute('href')).toMatch(/^\/github\.com\/?\?owner=alice&name=Project$/)
     expect(host.textContent).toContain('replaces its branches and tags')
   })
 

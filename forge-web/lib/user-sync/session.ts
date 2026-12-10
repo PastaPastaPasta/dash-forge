@@ -69,6 +69,10 @@ export function userSyncStatus(): UserSyncStatus {
   return state.status
 }
 
+export function settingsSyncOn(status: UserSyncStatus): boolean {
+  return status.kind === 'synced' || status.kind === 'syncing' || status.kind === 'error'
+}
+
 /** The effective storage config the last sync produced for `identityId`, or null (use the local one). */
 export function syncedStorage(identityId: string): StorageConfig | null {
   return state.identityId === identityId ? state.storage : null

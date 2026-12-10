@@ -753,7 +753,7 @@ function deviceOnly(protection: Protection): boolean {
  */
 export class DeviceOnlyRefusedError extends Error {
   constructor() {
-    super('This browser also holds other keys or storage settings for this identity: add a passkey or a password to keep them.')
+    super('This browser also holds other keys or storage settings for this identity: add a passkey or a passphrase to keep them.')
     this.name = 'DeviceOnlyRefusedError'
   }
 }

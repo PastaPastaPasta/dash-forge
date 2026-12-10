@@ -11,13 +11,15 @@ import { Check, Circle, Link2, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
+import { writesPausedReason } from '@/lib/devnet-notice'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { FaucetButton } from '@/components/faucet-links'
-import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
+import { SyncKeySheet, useSyncKeyGuard, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { CopyRow } from '@/components/ui/copy-row'
 import { FiatNote } from '@/components/ui/fiat-note'
+import { Dialog } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
 import { useOrgWriteGuard } from '@/components/org/use-org-guard'
 import { useAuth } from '@/contexts/auth-context'
@@ -30,10 +32,10 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
-import { changePartCost, inviteCost } from '@/lib/org/cost'
+import { changePartCost, inviteCost, orgCreateCost } from '@/lib/org/cost'
 import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
-import { changePartOf, createOrganization, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, keyChangeViews, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
+import { canDiscardOrg, changePartOf, createOrganization, discardOrgJournal, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, keyChangeViews, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
 import { orgPortFor } from '@/lib/org/service'
 import type { OrgRecord } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
@@ -57,6 +59,8 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
   const pathname = usePathname()
   const search = useSearchParams().toString()
   const [open, setOpen] = useState(false)
+  const checkSync = useSyncKeyGuard()
+  const paused = writesPausedReason()
   const step = keyStepOf(status)
   // A reloaded tab holds the signing key only: the sync key opens with the rest of the vault, here.
   if (unlockScope === 'signing') {
@@ -71,9 +75,10 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
       <p className="text-dense">Turn on settings sync to {what}. Forge keeps your organization key with your synced settings, so every device you sign in on has it.</p>
       {step !== null ? (
         <>
-          <Button variant="primary" onClick={() => setOpen(true)} data-testid={step === 'add' ? 'org-sync-add' : 'org-sync-turn-on'}>
+          <Button variant="primary" disabled={step === 'first' && paused !== null} onClick={() => { if (checkSync(step)) setOpen(true) }} data-testid={step === 'add' ? 'org-sync-add' : 'org-sync-turn-on'}>
             {step === 'add' ? ADD_SYNC_KEY : TURN_ON_ACTION}
           </Button>
+          {step === 'first' && paused ? <p>{paused}</p> : null}
           <SyncKeySheet mode={step} open={open} onClose={() => setOpen(false)} />
         </>
       ) : (
@@ -136,13 +141,28 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
   const [step, setStep] = useState<{ at: CreateStep; detail?: string } | null>(null)
   const [deposit, setDeposit] = useState<{ address: string; duffs: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState<OrgJournal | null>(null)
+  const [pending, setPending] = useState<OrgJournal | null | undefined>(undefined)
+  const [discardOpen, setDiscardOpen] = useState(false)
   const network = orgNetworkName()
 
   useEffect(() => {
     if (identity === null) return
-    void readOrgJournal(network, identity).then((j) => setPending(j ?? null), () => setPending(null))
+    let active = true
+    void readOrgJournal(network, identity).then(
+      (j) => { if (active) setPending(j ?? null) },
+      (e: unknown) => { if (active) setError(errorMessage(e)) },
+    )
+    return () => { active = false }
   }, [identity, network])
+
+  const refreshPending = async (creator: string): Promise<void> => {
+    try {
+      setPending((await readOrgJournal(network, creator)) ?? null)
+    } catch (e) {
+      setPending(undefined)
+      setError(errorMessage(e))
+    }
+  }
 
   const run = async (label: string): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
@@ -165,6 +185,7 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
           name: me,
           phrase,
           lockIndex: 0,
+          expectedChange: pending?.change ?? null,
           funding: coreFunding(sdk, DEFAULT_NETWORK, network, phrase),
           onStep: (at, detail) => setStep({ at, ...(detail ? { detail } : {}) }),
           onDeposit: (address, duffs) => setDeposit({ address, duffs }),
@@ -176,6 +197,27 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
       onDone?.(record.orgId)
     } catch (e) {
       setError(errorMessage(e))
+      await refreshPending(signer.identityId)
+      setStep(null)
+      setDeposit(null)
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const discard = async (): Promise<void> => {
+    if (!pending || pending.creator !== identity) return
+    setDiscardOpen(false)
+    setRunning(true)
+    setError(null)
+    try {
+      await discardOrgJournal(pending)
+      setPending(null)
+      setName('')
+      requestAnimationFrame(() => document.getElementById('org-name')?.focus())
+    } catch (e) {
+      setError(errorMessage(e))
+      await refreshPending(identity)
     } finally {
       setRunning(false)
     }
@@ -192,30 +234,53 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
     )
   }
   const faucet = faucetUrls().find(fillsAddress)
+  const create = orgCreateCost()
+  const createCost = { member: Number(create.member.toPrecision(2)), org: Number(create.org.toPrecision(2)) }
   return (
     <section className={CARD} data-testid="org-new">
       <h2 className="text-prose">New organization</h2>
       {step === null ? (
-        pending !== null ? (
+        pending ? (
           <div className="mt-3 space-y-2">
-            <p className="text-dense">Creating {pending.label} stopped part way. Nothing is lost: continue where it was.</p>
-            <Button variant="primary" onClick={() => void run(pending.label)} data-testid="org-new-resume">
-              Continue creating {pending.label}
-            </Button>
+            <p className="text-dense [overflow-wrap:anywhere]">Continue setting up {pending.label} where you left off.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" className="h-auto min-h-9 whitespace-normal [overflow-wrap:anywhere]" disabled={running} onClick={() => void run(pending.label)} data-testid="org-new-resume">
+                Continue creating {pending.label}
+              </Button>
+              {canDiscardOrg(pending) ? (
+                <Button disabled={running} onClick={() => setDiscardOpen(true)}>Discard</Button>
+              ) : null}
+            </div>
+            <Dialog
+              open={discardOpen}
+              onClose={() => setDiscardOpen(false)}
+              title="Discard organization setup?"
+              description="Any DASH already sent stays at the deposit address. Discarding does not refund it, and it counts toward the next organization you create."
+              footer={
+                <>
+                  <Button onClick={() => setDiscardOpen(false)}>Cancel</Button>
+                  <Button variant="danger" onClick={() => void discard()}>Discard setup</Button>
+                </>
+              }
+            >
+              <p className="break-all font-mono text-dense">{pending.depositAddress}</p>
+            </Dialog>
           </div>
         ) : (
           <form
             className="mt-3 space-y-3"
             onSubmit={(e) => {
               e.preventDefault()
-              if (name.trim()) void run(name.trim())
+              if (pending === null && name.trim()) void run(name.trim())
             }}
           >
             <p className="text-dense text-anvil-600 dark:text-anvil-300">An organization owns repositories. You start as its only signer and add members later.</p>
             <Field label="Name" htmlFor="org-name">
               <Input id="org-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} autoComplete="off" data-testid="org-name" />
             </Field>
-            <Button variant="primary" type="submit" disabled={name.trim() === '' || key.state !== 'ready'} data-testid="org-create">
+            <p className="text-dense">Deposit at least {ORG_DEPOSIT_DUFFS / 1e8} DASH at the address shown next. We suggest {ORG_DEPOSIT_DASH} DASH<FiatNote dash={ORG_DEPOSIT_DASH} />.</p>
+            <p className={NOTE}>You pay about {createCost.member} DASH<FiatNote dash={createCost.member} /> for setup. The organization pays about {createCost.org} DASH from its deposit.</p>
+            <Button variant="primary" type="submit" disabled={pending !== null || name.trim() === '' || key.state !== 'ready'} data-testid="org-create">
               Create
             </Button>
           </form>
@@ -562,7 +627,7 @@ export function OrgKeyBackup(): JSX.Element | null {
   return (
     <details className={CARD} data-testid="org-key-backup">
       <summary className="cursor-pointer text-prose">Back up your organization key</summary>
-      <p className={`mt-2 ${NOTE}`}>These words are your share of every organization you sign for. Forge keeps them in your synced settings; with them, multisig.dashhq.org and dti recover your shares.</p>
+      <p className={`mt-2 ${NOTE}`}>Forge syncs these words for every organization you sign for. Recover your shares with multisig.dashhq.org or the Dash Threshold Identity command-line tool (dti).</p>
       {phrase === null ? (
         <Button
           size="sm"

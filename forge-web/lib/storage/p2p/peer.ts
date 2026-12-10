@@ -61,6 +61,12 @@ export interface PeerOptions {
   readonly bootstrap: readonly string[]
   /** Delegated routing endpoints (`/routing/v1`, IPIP-337) asked for providers when no bootstrap peer has a root. */
   readonly routers: readonly string[]
+  /**
+   * Multiaddrs (with `/p2p/<id>`) of large pinning services' bitswap nodes, dialled only when no
+   * bootstrap peer has a block, before the routers are asked: a pack such a service has just
+   * taken in is served by its own node at once, long before routers and gateways find it.
+   */
+  readonly providers?: readonly string[]
 }
 
 /** One range read: the root its blocks hang from, its cancel, a tick per block, and what to do when the bootstrap peers cannot serve it. */
@@ -85,6 +91,8 @@ interface Pending {
 }
 
 class PeerError extends Error {}
+/** A peer answered DONT_HAVE. */
+class NotHeldError extends PeerError {}
 
 const now = (): number => Math.round(globalThis.performance?.now() ?? 0)
 
@@ -151,7 +159,7 @@ class Link {
     const p = this.inflight.get(key)
     if (p === undefined) return
     this.settle(key, p)
-    p.reject(new PeerError(`${this.peer} does not have the block`))
+    p.reject(new NotHeldError(`${this.peer} does not have the block`))
   }
 
   close(why: string): void {
@@ -311,6 +319,8 @@ export class IpfsPeer {
   private readonly leaves = new Map<string, Uint8Array>()
   private leafBytes = 0
   private readonly rootPeers = new Map<string, { readonly at: number; readonly peers: Promise<string[]> }>()
+  /** The peer that last served a block of each root, asked first for the root's next blocks. */
+  private readonly rootServer = new Map<string, string>()
   private lookups = 0
   private readonly lookupQueue: (() => void)[] = []
 
@@ -343,9 +353,14 @@ export class IpfsPeer {
 
   /** The bootstrap peers this node is connected to, dialling (again) those it is not. */
   async connect(): Promise<Link[]> {
+    return this.linksTo(this.opts.bootstrap)
+  }
+
+  /** Links to `addrs` (each with its `/p2p/<id>`), dialling those not connected. */
+  private async linksTo(addrs: readonly string[]): Promise<Link[]> {
     const links = await Promise.all(
-      this.opts.bootstrap.map((addr) => {
-        const live = this.bootstrapLink(addr)
+      addrs.map((addr) => {
+        const live = this.linkOf(addr)
         return live !== undefined && !live.dead ? live : this.dial([addr])
       }),
     )
@@ -354,10 +369,10 @@ export class IpfsPeer {
 
   /** Whether a bootstrap peer is connected. */
   reachable(): boolean {
-    return this.opts.bootstrap.some((addr) => this.bootstrapLink(addr)?.dead === false)
+    return this.opts.bootstrap.some((addr) => this.linkOf(addr)?.dead === false)
   }
 
-  private bootstrapLink(addr: string): Link | undefined {
+  private linkOf(addr: string): Link | undefined {
     return this.links.get(/\/p2p\/([^/]+)$/.exec(addr)?.[1] ?? '')
   }
 
@@ -372,7 +387,7 @@ export class IpfsPeer {
     return readFileRange(rootId(root), start, end, (id) => this.block(read, id), this.nodes)
   }
 
-  /** Fetch and keep the root node of the file `root`, from the bootstrap peers only (nothing for a single raw block, which is the content). */
+  /** Fetch and keep the root node of the file `root`, from the bootstrap peers (or the peer already serving `root`) only, nothing for a single raw block, which is the content. */
   prefetchRoot(root: string): void {
     let id: BlockId
     try {
@@ -438,6 +453,8 @@ export class IpfsPeer {
   private async fromPeers(root: string, asking: Asking, id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
     const tried = new Set<string>()
     const reasons: string[] = []
+    let notHeld = 0
+    let servedBy = ''
     const ask = async (links: readonly Link[]): Promise<Uint8Array | null> => {
       for (const link of links) {
         if (tried.has(link.peer) || link.dead) continue
@@ -445,25 +462,50 @@ export class IpfsPeer {
         if (signal.aborted) throw new PeerError('cancelled')
         try {
           const data = await link.get(id, signal)
+          servedBy = link.peer
           this.stats.blocks += 1
           this.stats.bytes += data.length
           return data
         } catch (e) {
+          if (e instanceof NotHeldError) notHeld += 1
           reasons.push(e instanceof Error ? e.message : String(e))
         }
       }
       return null
     }
+    const server = this.links.get(this.rootServer.get(root) ?? '')
+    const fromServer = server === undefined ? null : await ask([server])
+    if (fromServer !== null) return fromServer
+    const notHeldBefore = notHeld
     const fromBootstrap = await ask(await this.connect())
-    if (fromBootstrap !== null) return fromBootstrap
+    if (fromBootstrap !== null) {
+      this.rootServer.delete(root)
+      return fromBootstrap
+    }
+    // Another peer is asked first for the rest of `root` only when every bootstrap peer said it lacks
+    // the block: one that stalled, dropped or could not be dialled is asked again next block.
+    const lacked = this.opts.bootstrap.length > 0 && notHeld - notHeldBefore === this.opts.bootstrap.length
+    const elsewhere = async (links: readonly Link[]): Promise<Uint8Array | null> => {
+      const data = await ask(links)
+      if (data !== null && lacked) this.preferServer(root, servedBy)
+      return data
+    }
     if (signal.aborted) throw new PeerError('cancelled')
     if (asking.routing) {
       asking.slow = true
       for (const f of [...asking.onSlow]) f()
-      const fromProviders = await ask(await this.providers(root))
+      const fromKnown = await elsewhere(await this.linksTo((this.opts.providers ?? []).filter(browserDialable)))
+      if (fromKnown !== null) return fromKnown
+      const fromProviders = await elsewhere(await this.providers(root))
       if (fromProviders !== null) return fromProviders
     }
     throw new PeerError(`no IPFS peer served the block${reasons.length > 0 ? ` (${reasons.join('; ')})` : ''}`)
+  }
+
+  private preferServer(root: string, peer: string): void {
+    this.rootServer.delete(root)
+    this.rootServer.set(root, peer)
+    if (this.rootServer.size > ROOTS_KEPT) this.rootServer.delete(this.rootServer.keys().next().value as string)
   }
 
   /** Connected peers that provide `root` (delegated routing); looked up again once those are gone. */

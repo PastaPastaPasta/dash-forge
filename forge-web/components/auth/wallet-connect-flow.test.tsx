@@ -42,6 +42,7 @@ const { ID, FORGE, v2, auth } = vi.hoisted(() => ({
 const FAKE_VAULT_PASSPHRASE = 'fake-vault-passphrase-000'
 const FAKE_RENEWAL_PASSPHRASE = 'fake-renewal-passphrase-789'
 const adoptWalletKeys = vi.fn()
+const forget = vi.fn()
 
 vi.mock('@/lib/constants', async (importOriginal) => {
   const m = await importOriginal<typeof import('@/lib/constants')>()
@@ -78,6 +79,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     adoptWalletKeys,
     identity: auth.identity,
+    forget,
     isLoading: false,
     vaults: [],
     unlockScope: auth.unlockScope,
@@ -222,7 +224,13 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     expect(q('qr-value')!.textContent).toBe('dashpay://connect?v=2&n=d&r=qr')
     expect(q('approval-terms')!.textContent).toMatch(/One approval covers all of Forge, spending up to 0\.05\d* DASH/)
     expect(q('approval-terms')!.textContent).toMatch(/until /)
-    expect(q('wallet-support')!.textContent).toMatch(/App Connect v2/)
+    if (ACTIVE_NETWORK.network === 'testnet') {
+      expect(q('wallet-support')!.querySelector('a')?.href).toBe('https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0')
+      expect(q('wallet-support')!.textContent).toContain('Android testnet APK')
+      expect(q('wallet-support')!.textContent).toContain('installs beside the store app')
+    } else {
+      expect(q('wallet-support')!.textContent).toMatch(/App Connect v2/)
+    }
     expect(host.textContent).not.toMatch(/older code/i)
     expect(v2.awaited).toBe(1)
   })
@@ -244,13 +252,13 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     expect(Boolean(linkFirst)).toBe(phone)
   })
 
-  it('at a protocol no released wallet reads, the code still shows and Details says released DashPay builds cannot sign in', async () => {
+  it('at a protocol no released wallet reads, the code still shows and Details explains the upgrade', async () => {
     v2.available = true
     v2.released = false
     act(() => root.render(<WalletConnectFlow onDone={vi.fn()} />))
     await flush()
     expect(q('qr-value')).not.toBeNull()
-    expect(q('wallet-support')!.textContent).toMatch(/Released DashPay builds \(11\.9\.2, and the 12\.0\.2 pre-release\) can't sign in on .* ./)
+    expect(q('wallet-support')!.textContent).toMatch(/Wallet sign-in is unverified on .* since its latest Platform upgrade/)
   })
 
   it('offers the install step from the code only when the sheet gives one', async () => {
@@ -301,7 +309,7 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
 
   it('asks to unlock first when a locked vault holds a wallet key', async () => {
     v2.available = true
-    walletSignInBlocker.mockResolvedValueOnce('Unlock the key stored for 9r27eD…9dUD first.')
+    walletSignInBlocker.mockResolvedValueOnce({ identityId: ID, message: 'Unlock the key stored for this identity first.' })
     const onUnlock = vi.fn()
     act(() => root.render(<WalletConnectFlow onDone={vi.fn()} onUnlock={onUnlock} />))
     await flush()
@@ -309,7 +317,14 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     expect(q('qr-value')).toBeNull()
     expect(v2.calls).not.toContain('request')
     await act(async () => byText('Unlock').click())
-    expect(onUnlock).toHaveBeenCalled()
+    expect(onUnlock).toHaveBeenCalledWith(ID)
+    await act(async () => byText('Forget this key').click())
+    await act(async () => byText('Cancel').click())
+    expect(forget).not.toHaveBeenCalled()
+    await act(async () => byText('Forget this key').click())
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')!.click())
+    expect(forget).toHaveBeenCalledWith(ID)
+    expect(v2.calls).toContain('request')
   })
 
   it('confirms who answered, shows the granted limits and the group notice, then stores it as App Connect\'s', async () => {
@@ -348,8 +363,7 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     await flush()
     act(() => q('wallet-confirm-me')!.click())
     expect(q('wallet-protect')).not.toBeNull()
-    // Skipping is honest: the same words as the prompt that asks for it later.
-    expect(q('protect-why')!.textContent).toContain('Private repos, storage settings and wallet sign-ins need a passkey or passphrase on this key.')
+    expect(q('protect-why')!.textContent).toContain('needs a passkey or passphrase for private repos, members-only posts, storage settings and settings sync across visits.')
     await act(async () => q('protect-skip')!.click())
     expect(adoptWalletKeys).toHaveBeenCalledWith(ID, [V2_GRANT.key], { device: true }, { discardPendingRenewal: false, origin: 'app-connect' })
     expect(onDone).toHaveBeenCalled()

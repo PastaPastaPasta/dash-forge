@@ -166,6 +166,7 @@ A string no user reads (a developer error, a log line) opts out with a `copy-lin
 | **identity**: your Dash identity, which is your account | account (except once: "Your identity is your account") | |
 | **sign in** (verb), **sign-in** (noun); **unlock** reopens a key already in this browser | log in, login (except the `dg auth login` command) | |
 | **recovery phrase**: the 12 words | recovery words, mnemonic, seed | The `--mnemonic` flag keeps its name; its help says "recovery phrase". |
+| **passphrase**: protects this browser's key | password | |
 | **limited key**: the spend-capped key Forge signs with; "this browser's key" only where the location matters | browser key, signing key | |
 | **balance**: the identity's DASH; **budget**: what a limited key may still spend | credits as a unit | Show amounts in DASH. |
 | **top up** (verb), **top-up** (noun) | Add credits, Add budget | |

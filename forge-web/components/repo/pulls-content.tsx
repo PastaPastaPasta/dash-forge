@@ -18,6 +18,7 @@
  * parent's form, with the fork's default branch as the head (QW3-012).
  */
 
+import { PrivateComposeNote, privateComposeBlock } from '@/components/repo/private-compose'
 import { Byline } from '@/components/repo/byline'
 import { useMirrorTrust } from '@/hooks/use-mirror-trust'
 import { trustedOrigin } from '@/lib/repo/provenance'
@@ -170,6 +171,8 @@ export function PullsContent({ home, addr }: { home: RepoHome; addr: RepoAddress
   const bulkAllowed = useBulkAllowed(home)
   const bulkRows = useMemo(() => rows.map((r) => ({ id: r.id, number: r.number, title: r.title, author: r.author, open: r.state.open, merged: r.state.merged, labels: r.state.labels })), [rows])
   const bulk = useBulkSelection(bulkRows)
+  const archived = home.config?.archived === true
+  const composeBlock = archived ? ARCHIVED_REASON : privateComposeBlock(home)
   const filtered = hasPullFilters(query)
   const lastPage = data !== null && data.rows.length === 0 ? pastLastPage(query.page, data.matching, PULL_PAGE_SIZE) : null
   const counts = data?.counts
@@ -181,9 +184,8 @@ export function PullsContent({ home, addr }: { home: RepoHome; addr: RepoAddress
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <SearchBox id="pull-search" label="Search pull requests" search={search} placeholder="is:open label:bug author:@me" />
         <TriageNav addr={addr} />
-        {home.config?.archived === true ? (
-          // An archived repo takes no new pull request (QW3-017), as its New issue says.
-          <Button variant="primary" size="sm" disabled title={ARCHIVED_REASON} data-testid="new-pull-archived">
+        {composeBlock !== null ? (
+          <Button variant="primary" size="sm" disabled title={composeBlock} aria-describedby={archived ? undefined : 'pull-compose-block'} data-testid={archived ? 'new-pull-archived' : undefined}>
             <GitPullRequest className="h-3.5 w-3.5" aria-hidden /> New pull request
           </Button>
         ) : (
@@ -196,6 +198,7 @@ export function PullsContent({ home, addr }: { home: RepoHome; addr: RepoAddress
           </Link>
         )}
       </div>
+      {composeBlock !== null && !archived ? <div id="pull-compose-block"><PrivateComposeNote reason={composeBlock} /></div> : null}
       <DroppedNote search={search} reason={pullDroppedReason(search.dropped, search.notFound)} testId="pull-search-dropped" />
       <AuthorLoginNote login={query.authorLogin} notFound={search.notFound} />
 
@@ -301,8 +304,8 @@ export function PullsContent({ home, addr }: { home: RepoHome; addr: RepoAddress
       <SearchedNote searchedOf={data?.searchedOf} noun="pull requests" onMore={reload} oldest={query.sort === 'oldest'} reading={loading ? progress ?? data?.searchedOf?.searched ?? 0 : null} />
       <LabelsIncompleteNote complete={data?.labelsComplete} />
       {data !== null && !data.stateComplete ? (
-        <p className="mt-2 text-[12px] text-danger-700 dark:text-danger-400">
-          Some of these pull requests have too many events to read completely, so their labels and assignees are unverified.
+        <p className="mt-2 text-[12px] text-caution-700 dark:text-caution-400">
+          Forge couldn&apos;t read the full history of some pull requests. Their labels and assignees may be out of date.
         </p>
       ) : null}
 

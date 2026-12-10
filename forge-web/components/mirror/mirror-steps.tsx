@@ -32,6 +32,7 @@ import { DOCS } from '@/lib/docs-links'
 import { PRIVATE_REPOS_SETTINGS } from '@/lib/settings-links'
 import { dgNetworkFlags } from '@/lib/view/repo-commands'
 import { MIRROR_NAMED_PAGES, reposNamed } from '@/lib/view/discovery'
+import { upstreamAliasPath } from '@/lib/short-url'
 import { matchUpstream } from '@/lib/view/upstream-alias'
 import type { ForgeIds } from '@/lib/deployments'
 import { parseDashAmount } from '@/lib/auth'
@@ -302,7 +303,7 @@ function AlreadyMirrored({ github }: { github: GithubRepo }): JSX.Element | null
   return (
     <Hint>
       {match.partial ? 'At least ' : ''}{plural(match.mirrors.length, 'Forge repo says it mirrors', 'Forge repos say they mirror')} github.com/{github.owner}/{github.name}.{' '}
-      <Link href={`/github.com/${github.owner}/${github.name}/`} className="underline">See them</Link>. Anyone can keep their own copy.
+      <Link href={upstreamAliasPath(github.owner, github.name)} className="underline">See them</Link>. Anyone can keep their own copy.
     </Hint>
   )
 }
@@ -1222,7 +1223,7 @@ export function WayStep({ initial, onDone }: { initial: MirrorWay | null; onDone
       <fieldset className="grid gap-3 sm:grid-cols-2">
         <legend className="sr-only">Do you maintain the repo on GitHub?</legend>
         {([
-          ['action', 'Yes, keep it in sync automatically', 'Needs GitHub write access', 'A GitHub Action mirrors every push. Setup adds a workflow file and secrets to the GitHub repo.'],
+          ['action', 'Yes, keep it in sync automatically', 'Needs GitHub write access', 'A GitHub Action mirrors every push. If you sign in with a wallet, use dg to make the runner key it needs.'],
           ['cli', 'No, copy it from the command line', 'Anyone', 'Generates dg import commands to run on your computer. This page signs nothing; dg signs and pays.'],
         ] as const).map(([value, title, badge, body]) => (
           <label key={value} className={cn('flex cursor-pointer flex-col gap-2 rounded-md border p-3.5', way === value ? 'border-forge-500 bg-forge-500/5' : 'border-anvil-200 dark:border-anvil-750')}>
@@ -1326,7 +1327,7 @@ export function CliStep({ github, settings, onSettings, ownerId, privateDest }: 
   const capBelow = capError === null && !mirrorCost.loading && Number(settings.cap) < estimate
   const Heading = ownerId ? 'h4' : 'h3'
   const commands = nameError === null && capError === null ? mirrorCliCommands({ github, ...settings, ownerId }) : null
-  const alias = `/github.com/${github.owner}/${github.name}/`
+  const alias = upstreamAliasPath(github.owner, github.name)
   return (
     <div className="space-y-4" data-testid="mirror-cli">
       <fieldset className="space-y-3">

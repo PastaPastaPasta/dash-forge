@@ -42,7 +42,7 @@ function rowsFor(p: StorageProfile): ProbeRow[] {
 /** A stable fingerprint of what a test ran against (settings and secrets). */
 export function profileSnapshot(p: StorageProfile): string {
   // A digest, not the values: it becomes a React key and sits in state, where dev tools show it.
-  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([p.name, p.settings, p.secrets]))))
+  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([p.settings, p.secrets]))))
 }
 
 /**
@@ -105,11 +105,11 @@ export function StorageTest({ profile, onDone, buttonLabel, disabled = false }: 
           {rows.map((r) => {
             const m = META[r.state]
             return (
-              <li key={r.id} data-testid={`probe-${r.id}`} data-state={r.state} className="flex items-start gap-2 px-3 py-2 text-dense">
+              <li key={r.id} data-testid={`probe-${r.id}`} data-state={r.state} className="grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 px-3 py-2 text-dense sm:grid-cols-[1rem_15rem_3.5rem_minmax(0,1fr)]">
                 <m.Icon className={cn('mt-0.5 h-4 w-4 shrink-0', m.klass, r.state === 'running' && 'animate-spin')} aria-hidden />
-                <span className="w-[15rem] shrink-0 font-mono text-[12px] text-anvil-700 dark:text-anvil-200">{r.label}</span>
-                <span className={cn('w-14 shrink-0 font-mono text-[12px] font-semibold', m.klass)}>{m.word}</span>
-                <span className="min-w-0 break-words text-[12px] text-anvil-600 dark:text-anvil-300">{r.detail}</span>
+                <span className="min-w-0 break-words font-mono text-[12px] text-anvil-700 dark:text-anvil-200">{r.label}</span>
+                <span className={cn('font-mono text-[12px] font-semibold', m.klass)}>{m.word}</span>
+                <span className="col-span-2 col-start-2 min-w-0 break-words text-[12px] text-anvil-600 dark:text-anvil-300 sm:col-auto">{r.detail}</span>
               </li>
             )
           })}
