@@ -60,6 +60,12 @@ describe('forgetConfirm (QW3-034)', () => {
     expect((await forgetConfirm(ID)).body).toMatch(/Your unfinished top-up stays in this browser/)
   })
 
+  it('names the available ways to disable the key before forgetting it', async () => {
+    expect((await forgetConfirm(ID, { unlimited: false, walletDisconnect: true })).body).toContain('disconnect Dash Forge')
+    expect((await forgetConfirm(ID, { unlimited: false })).body).toContain('until the key expires')
+    expect((await forgetConfirm(ID, { unlimited: true })).body).toContain('Disable key on Platform')
+  })
+
   it('QW4-021: says the spend history and notifications here are deleted with the key', async () => {
     expect(FORGET_CONFIRM.body).toContain(FORGET_DELETES)
     expect(FORGET_DELETES).toMatch(/spend history \(Settings → Spend\).*notifications/)

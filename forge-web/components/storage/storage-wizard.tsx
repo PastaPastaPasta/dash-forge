@@ -31,6 +31,8 @@ import {
 } from '@/lib/storage'
 import { errText } from '@/lib/storage/util'
 import { useStorageConfig, type StorageConfigState } from '@/hooks/use-storage-config'
+import { useUserSyncStatus } from '@/hooks/use-user-sync'
+import { settingsSyncOn } from '@/lib/user-sync/session'
 import { Button } from '@/components/ui/button'
 import { useConfirmAction } from '@/components/ui/confirm-action'
 import { UnlockMore } from '@/components/auth/unlock-more'
@@ -243,7 +245,8 @@ function AddProfile({
     return { profile, problem: profileProblem(profile) }
   })
   // A test result counts only for the exact values it ran against.
-  const [tested, setTested] = useState<{ ok: boolean; snapshot: string } | null>(null)
+  const [tested, setTested] = useState<{ ok: boolean; at: number; snapshot: string } | null>(null)
+  const [originalSnapshot] = useState(() => draft ? profileSnapshot(draft.profile) : null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const statusId = useId()
@@ -287,9 +290,11 @@ function AddProfile({
   const problem = draft?.problem ?? (draft ? null : 'fill in the fields')
   const blocking = problem ?? (nameTaken ? 'a profile with that name exists' : null)
   const snapshot = draft ? profileSnapshot(draft.profile) : ''
-  const result = tested !== null && tested.snapshot === snapshot ? tested.ok : null
+  const renameOnly = existing !== null && draft !== null && existing.name !== draft.profile.name && originalSnapshot === snapshot
+  const result = tested?.snapshot === snapshot ? tested : renameOnly ? config.lastTests[existing.name] : null
+  const canSave = !blocking && storable && (result != null || renameOnly)
   const status =
-    blocking ?? (!storable ? 'Sign in with a stored key to save.' : result === null ? 'Run the test first.' : result ? 'All checks passed.' : 'Some checks failed: you can still save, but browser pushes need them all.')
+    blocking ?? (!storable ? 'Sign in with a stored key to save.' : result == null ? (renameOnly ? 'This profile has no recorded test.' : 'Run the test first.') : result.ok ? 'All checks passed.' : 'Some checks failed: you can still save, but browser pushes need them all.')
 
   return (
     <section className="space-y-4 rounded-lg border border-anvil-200 bg-white p-4 dark:border-anvil-750 dark:bg-anvil-900" aria-label={`${preset.title} settings`}>
@@ -303,24 +308,24 @@ function AddProfile({
         onChange={(profile, p) => setDraft({ profile, problem: p })}
       />
       {draft && !blocking ? (
-        <StorageTest key={snapshot} profile={draft.profile} onDone={(ok, snap) => setTested({ ok, snapshot: snap })} />
+        <StorageTest key={snapshot} profile={draft.profile} onDone={(ok, snap) => setTested({ ok, at: Date.now(), snapshot: snap })} />
       ) : null}
       <div className="flex flex-wrap items-center gap-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
         <Button
           variant="primary"
           size="sm"
-          disabled={blocking !== null || result === null || !storable}
+          disabled={!canSave}
           aria-describedby={statusId}
           loading={saving}
           onClick={async () => {
-            if (!draft || result === null) return
+            if (!draft || !canSave) return
             setSaving(true)
             setSaveError(null)
             try {
               // A first profile becomes the default: saved but unticked, it left release assets and
               // browser pushes with nowhere to go (L-10).
               let next = existing ? withRenamedProfile(config, existing.name, draft.profile) : withFirstDefault(withProfile(config, draft.profile), draft.profile.name)
-              next = { ...next, lastTests: { ...next.lastTests, [draft.profile.name]: { at: Date.now(), ok: result } } }
+              if (result) next = { ...next, lastTests: { ...next.lastTests, [draft.profile.name]: { at: result.at, ok: result.ok } } }
               await save(next)
               onDone()
             } catch (e) {
@@ -333,7 +338,7 @@ function AddProfile({
           Save profile
         </Button>
         {cancellable ? <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button> : null}
-        <span id={statusId} role="status" aria-live="polite" className={cn('text-[12px]', blocking && draft ? 'text-caution-700 dark:text-caution-400' : 'text-anvil-500 dark:text-anvil-400')}>
+        <span id={statusId} role="status" aria-live="polite" className={cn('text-[12px]', (blocking && draft) || result?.ok === false ? 'text-caution-700 dark:text-caution-400' : 'text-anvil-500 dark:text-anvil-400')}>
           {status}
         </span>
       </div>
@@ -345,6 +350,7 @@ function AddProfile({
 export function Profiles({ config, storable, save, onEdit }: { config: StorageConfig; storable: boolean; save: (c: StorageConfig) => Promise<void>; onEdit: (p: StorageProfile) => void }): JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [confirm, confirmDialog] = useConfirmAction()
+  const syncOn = settingsSyncOn(useUserSyncStatus())
   // Read the latest config/save when the async confirm resolves so a settings sync arriving
   // while the dialog is open is never overwritten or recorded as deleted.
   const latestRef = useRef({ config, save, storable })
@@ -402,8 +408,8 @@ export function Profiles({ config, storable, save, onEdit }: { config: StorageCo
                     aria-label={`Remove ${p.name}`}
                     onClick={() => {
                       void confirm({
-                        title: `Remove ${p.name} from this browser?`,
-                        body: 'Packs already stored there stay; repos that point at it will ask for another place on their next browser push.',
+                        title: `Remove ${p.name}?`,
+                        body: `${syncOn ? 'Your other synced devices will remove this profile too.' : 'If you sync later, your other devices will remove this profile too.'} Files already stored there stay. The next browser push will ask where to store new files.`,
                         confirmLabel: 'Remove profile',
                       }).then((ok) => {
                         if (ok) void remove(p.name)

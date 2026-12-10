@@ -18,6 +18,7 @@ vi.mock('@/hooks/use-route', () => ({ usePathname: () => '/org/', useSearchParam
 vi.mock('@/components/auth/unlock-more', () => ({ UnlockMore: ({ title, testId }: { title: string; testId: string }) => <div data-testid={testId}>{title}</div> }))
 const sheet = vi.hoisted(() => ({ modes: [] as string[] }))
 vi.mock('@/components/storage/sync-key-sheet', () => ({
+  useSyncKeyGuard: () => () => true,
   ADD_SYNC_KEY: 'Add the sync key',
   TURN_ON_ACTION: 'Turn on sync',
   SyncKeySheet: ({ mode }: { mode: string }) => {

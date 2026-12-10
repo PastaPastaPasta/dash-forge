@@ -8,11 +8,14 @@
 
 import { useState } from 'react'
 import { Plus, X } from 'lucide-react'
+import { useUserSyncStatus } from '@/hooks/use-user-sync'
+import { settingsSyncOn } from '@/lib/user-sync/session'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { normalizeGateway, setUserGateways, userGateways } from '@/lib/view'
 
 export function GatewaysField(): JSX.Element {
+  const syncOn = settingsSyncOn(useUserSyncStatus())
   const [list, setList] = useState<string[]>(() => userGateways())
   const [draft, setDraft] = useState('')
   const [bad, setBad] = useState(false)
@@ -73,7 +76,7 @@ export function GatewaysField(): JSX.Element {
       <p id="gateway-hint" className={bad ? 'text-[12px] text-danger-700 dark:text-danger-400' : 'text-[12px] text-anvil-500 dark:text-anvil-400'}>
         {bad
           ? 'That is not an https URL.'
-          : 'Tried first for ipfs:// storage, before the public defaults. Saved in this browser only. Files are still verified.'}
+          : 'Tried before the public gateways. Files are still verified. ' + (syncOn ? 'Your gateway list syncs with your identity.' : 'Your gateway list stays in this browser while sync is off.')}
       </p>
     </div>
   )

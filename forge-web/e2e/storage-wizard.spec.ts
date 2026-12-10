@@ -147,7 +147,7 @@ test('s4. accessible, and usable at 390 px', async ({ browser }) => {
   await page.getByTestId('tile-r2').click()
   expect(await runAxe(page, 'storage wizard')).toEqual([])
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(page.getByText(/use a desktop browser for this step/i)).toBeVisible()
+  await expect(page.getByText(/set up storage on a desktop browser/i)).toBeVisible()
   await expect(page.getByTestId('tile-minio')).toBeVisible()
   await shot(page, 'a-06-mobile')
 })
