@@ -512,6 +512,8 @@ function ComposeIssueDialog({
   const missing = form === null ? [] : missingAnswers(form, answers)
   // A chooser whose config turns blank issues off needs a template picked.
   const needsTemplate = chooser !== null && !chooser.blankIssuesEnabled && template === null
+  // Until the default branch is read (a list page's early home), whether it does is not known yet.
+  const templatesPending = home.refsPending === true
   // The template's labels the repo defines (as GitHub applies them), applied with the issue when
   // the author may label: each is one more event.
   const labelsToApply = useMemo(() => {
@@ -561,7 +563,7 @@ function ComposeIssueDialog({
   }
 
   const submit = (): void => {
-    if (pending || bodyTooLong || missing.length > 0 || needsTemplate || labelsLoading || !guard.check(cost, 'collab', 'open an issue')) return
+    if (pending || bodyTooLong || missing.length > 0 || needsTemplate || templatesPending || labelsLoading || !guard.check(cost, 'collab', 'open an issue')) return
     if (!sdk || !signer || title.trim() === '') return
     // Checked at submit, against all the members-only text the tab has opened by now (text pasted
     // while the members session was still loading included).
@@ -639,8 +641,8 @@ function ComposeIssueDialog({
             variant="primary"
             onClick={submit}
             loading={pending}
-            disabled={title.trim() === '' || bodyTooLong || missing.length > 0 || needsTemplate || labelsLoading || guard.disabledReason !== null || audience.blocked !== null}
-            title={guard.disabledReason ?? audience.blocked ?? (needsTemplate ? 'Pick a template' : missing.length > 0 ? `Answer: ${missing.join(', ')}` : undefined)}
+            disabled={title.trim() === '' || bodyTooLong || missing.length > 0 || needsTemplate || templatesPending || labelsLoading || guard.disabledReason !== null || audience.blocked !== null}
+            title={guard.disabledReason ?? audience.blocked ?? (needsTemplate ? 'Pick a template' : templatesPending ? 'Checking the repository for issue templates' : missing.length > 0 ? `Answer: ${missing.join(', ')}` : undefined)}
           >
             {identity ? 'Submit issue' : locked ? 'Unlock to submit' : 'Sign in to submit'}
           </Button>

@@ -135,6 +135,16 @@ describe('Security policy hint when the code cannot be read', () => {
   })
 })
 
+describe("Security policy hint on a list page's early home", () => {
+  it('does not say there is no policy while the default branch is still read', async () => {
+    tipFor.tip = null
+    find.mockResolvedValue(null)
+    await render(<SecurityHint home={{ ...home('public', 'hint-early'), refsPending: true } as RepoHome} addr={addr} enabled />)
+    expect(text()).not.toContain('Contact a maintainer privately')
+    expect(find).not.toHaveBeenCalled()
+  })
+})
+
 describe('Security policy page', () => {
   const content = (h: RepoHome): JSX.Element => <SecurityPolicyContent home={h} addr={addr} />
   const withBranch = (h: RepoHome): RepoHome =>

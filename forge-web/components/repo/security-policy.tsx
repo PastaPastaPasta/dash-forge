@@ -89,7 +89,9 @@ export function useSecurityPolicy(home: RepoHome, enabled = true): SecurityPolic
     { enabled: reader !== null && tip !== null, initial: () => settledLookup(key) },
   )
   // Nothing to find: a private or empty repo, or code no browser can read.
-  if (!eligible || tip === null || unavailable) return null
+  if (!eligible) return null
+  if (home.refsPending === true) return undefined
+  if (tip === null || unavailable) return null
   return state.data === null ? undefined : state.data.file
 }
 
