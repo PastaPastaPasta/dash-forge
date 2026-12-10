@@ -126,7 +126,7 @@ describe('MirrorWizard: the runner key value', () => {
     await renderAs(A)
     const summary = host.querySelector('[data-testid="mirror-step-key"]')!
     expect(summary.textContent).toContain('Key 3: 0.5 DASH (≤ $20.00 on mainnet) until')
-    expect(summary.querySelector('button')?.getAttribute('aria-label')).toBe('Change: The runner key')
+    expect(summary.querySelector('button')?.getAttribute('aria-label')).toBe('Change: Runner key for automatic sync')
   })
 
   it('is dropped on an identity switch, and switching back does not restore it', async () => {
@@ -202,6 +202,7 @@ const state = (id: string): string | null | undefined => host.querySelector(`[da
 describe('MirrorWizard: paths', () => {
   it('starts with only the entry question, and shows the CLI without signing in', async () => {
     await renderAs(null)
+    expect(host.querySelector('#mirror-way-action-body')?.textContent).toContain('use dg to make the required runner key')
     expect(state('way')).toBe('active')
     expect(state('github')).toBeUndefined()
     expect(host.querySelector('input[name="mirror-way"]:checked')).toBeNull()
@@ -271,7 +272,7 @@ describe('MirrorWizard: paths', () => {
   it('Not now keeps answers, shows the ready card, and resumes the first unanswered Action step', async () => {
     await renderAs(A)
     expect(state('key')).toBe('active')
-    expect(host.textContent).toContain('Optional')
+    expect(host.textContent).toContain('Runner key for automatic sync')
     await act(async () => button('Not now').click())
     expect(host.querySelector('[data-testid="mirror-ready"]')).not.toBeNull()
     expect(state('action')).toBe('done')

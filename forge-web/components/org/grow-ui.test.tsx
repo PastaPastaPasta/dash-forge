@@ -3,6 +3,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { idbPut, resetMemoryStores } from '@/lib/idb'
+import { orgNetworkName } from '@/lib/org/gate'
 import type { ForgeChange } from '@/lib/org/grow'
 import type { ForgeOrgRead, KeyChangeView } from '@/lib/org/grow-service'
 
@@ -31,7 +33,6 @@ vi.mock('@/hooks/use-org-key', () => ({
 vi.mock('@/components/ui/fiat-note', () => ({ FiatNote: ({ dash }: { dash: number }) => <span data-testid="fiat-note">{` (~${dash})`}</span> }))
 const guard = vi.hoisted(() => ({ allow: true, calls: [] as unknown[][] }))
 vi.mock('@/components/org/use-org-guard', () => ({ useOrgWriteGuard: () => (...a: unknown[]) => (guard.calls.push(a), guard.allow) }))
-vi.mock('@/lib/org/grow-service', async (orig) => ({ ...(await orig<typeof import('@/lib/org/grow-service')>()), readOrgJournal: async () => undefined }))
 
 const { AddMember, NewOrganization, KeyChangeCard, JoinCard, OrgFunding, changeNeedsMyKey, changeSteps, createSteps } = await import('./grow')
 const { changePartCost, inviteCost } = await import('@/lib/org/cost')
@@ -51,6 +52,7 @@ beforeEach(() => {
   key.state = 'ready'
   sync.status = { kind: 'local', syncedAt: null }
   auth.value = { identity: ALICE, signer: { identityId: ALICE } }
+  resetMemoryStores()
   resetChangeApprovals()
 })
 afterEach(() => {
@@ -92,6 +94,29 @@ describe('New organization', () => {
     await act(async () => root.render(<NewOrganization key="c" />))
     expect(host.querySelector('[data-testid="org-sync-add"]')!.textContent).toBe('Add the sync key')
     expect(sheet.modes.at(-1)).toBe('add')
+  })
+
+  it('shows deposit and fees before creation, and only discards an unfinished setup on confirmation', async () => {
+    const network = orgNetworkName()
+    const storageKey = `org-create:${network}:${ALICE}`
+    const pending = { change: 'draft', network, creator: ALICE, label: 'Anvil Guild', depositAddress: 'yDeposit', step: 'funding' }
+    await idbPut('journal', storageKey, pending)
+    await act(async () => root.render(<NewOrganization />))
+    const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
+    await act(async () => button('Discard')!.click())
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Any DASH already sent stays at the deposit address')
+    await act(async () => button('Cancel')!.click())
+    expect(button('Continue creating Anvil Guild')).toBeDefined()
+    await act(async () => button('Discard')!.click())
+    await act(async () => button('Discard setup')!.click())
+    expect(host.querySelector('#org-name')).not.toBeNull()
+    expect(host.textContent).toContain(`Deposit at least ${ORG_DEPOSIT_DUFFS / 1e8} DASH`)
+    expect(host.textContent).toContain(`suggest ${ORG_DEPOSIT_DASH} DASH`)
+    expect(host.textContent).toContain('You pay about 0.006 DASH')
+    await idbPut('journal', storageKey, { ...pending, lockTxid: 'saved' })
+    await act(async () => root.render(<NewOrganization key="locked" />))
+    expect(button('Continue creating Anvil Guild')).toBeDefined()
+    expect(button('Discard')).toBeUndefined()
   })
 
   it('a reloaded tab (signing key only) is asked to unlock in place, not sent to turn sync on', async () => {

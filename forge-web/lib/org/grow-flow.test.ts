@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { resetMemoryStores } from '../idb'
 import { base58Encode } from '../auth/base58'
 import { DEPLOYMENTS, forgeV2Ids, type ForgeIds } from '../deployments'
 import type { WriteAuth } from '../sdk/write'
@@ -11,16 +12,10 @@ import { fakeOrgPort, type FakeOrgPort } from './fake-port'
 import { orgDocOf } from './transport'
 import { declaredOrgLink } from './gate'
 import { changePartCost, messageCredits, type ChangePart } from './cost'
-import { advance, changePartOf, keyChangeProfileProblem, createOrganization, joinChange, keyChangeViews, openPhrase, readForgeOrg, resetGrowCaches, soloWrites, startChange, type Funding, type GrowContext } from './grow-service'
+import { advance, changePartOf, keyChangeProfileProblem, createOrganization, discardOrgJournal, readOrgJournal, joinChange, keyChangeViews, openPhrase, readForgeOrg, resetGrowCaches, soloWrites, startChange, type Funding, type GrowContext } from './grow-service'
 import { createRequest, loadOrg, resetOrgCaches, signRequest, ceremonyStateOf } from './service'
 import { hex } from './util'
 
-const journal = vi.hoisted(() => new Map<string, unknown>())
-vi.mock('../idb', () => ({
-  idbGet: async (_s: string, k: string) => journal.get(k),
-  idbPut: async (_s: string, k: string, v: unknown) => void journal.set(k, v),
-  idbDelete: async (_s: string, k: string) => void journal.delete(k),
-}))
 vi.mock('../view/dpns', async (orig) => ({ ...(await orig<typeof import('../view/dpns')>()), resolveDpnsName: async () => null }))
 
 const V = JSON.parse(readFileSync(resolve(__dirname, '../../../forge-contracts/fixtures/org/dti-2of3.json'), 'utf8')) as { members: { mnemonic: string }[] }
@@ -186,7 +181,7 @@ beforeEach(() => {
   }
   identities.clear()
   docs.clear()
-  journal.clear()
+  resetMemoryStores()
   fees.length = 0
   failOnce.clear()
   resetGrowCaches()
@@ -205,7 +200,7 @@ describe('organizations made and grown in Forge', () => {
     expect(profileOf(orgId)!.data['links']).toEqual([declaredOrgLink('testnet', 1, 1)])
     expect(port.members.map((m) => m.ownerId)).toEqual([alice.auth.identityId])
     expect(port.shares).toHaveLength(1)
-    expect(journal.size).toBe(0)
+    expect(await readOrgJournal('testnet', alice.auth.identityId)).toBeUndefined()
 
     // 1 of 1: an owner action is signed and sent at once.
     const view1 = await loadOrg(sdk, record, { network: 'testnet', forge, port })
@@ -308,6 +303,21 @@ describe('organizations made and grown in Forge', () => {
     expect(keyChangeProfileProblem(d({ displayName: 'Mine', links: [declaredOrgLink('testnet', 1, 1)] }), stored, change, next, 'testnet')).toMatch(/more than the declared link/)
   }, 60_000)
 
+  it('a discarded creation cannot save or broadcast a lock after a deposit arrives in another tab', async () => {
+    const delayed: Funding = {
+      ...funding,
+      async lock(...args) {
+        const pending = (await readOrgJournal('testnet', alice.auth.identityId))!
+        await discardOrgJournal(pending)
+        return funding.lock(...args)
+      },
+      prove: vi.fn(funding.prove),
+    }
+    await expect(createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: delayed })).rejects.toThrow(/changed in another tab/)
+    expect(delayed.prove).not.toHaveBeenCalled()
+    expect(await readOrgJournal('testnet', alice.auth.identityId)).toBeUndefined()
+  })
+
   it('a creation resumed after its ceremony was posted keeps the name it started with', async () => {
     failOnce.add('IdentityCreate')
     await expect(createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding })).rejects.toThrow()
@@ -320,7 +330,9 @@ describe('organizations made and grown in Forge', () => {
     let calls = 0
     const flaky: Funding = { ...funding, prove: async (lock) => (calls++ === 0 ? Promise.reject(new Error('DAPI unavailable')) : funding.prove(lock)) }
     await expect(createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: flaky })).rejects.toThrow(/DAPI/)
-    expect(journal.size).toBe(1)
+    const saved = (await readOrgJournal('testnet', alice.auth.identityId))!
+    expect(saved.lockTxid).toBeTruthy()
+    await expect(discardOrgJournal(saved)).rejects.toThrow(/moved on/)
     const record = await createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: flaky })
     expect(identities.has(record.orgId)).toBe(true)
     expect(port.messages.filter((m) => m.ownerId === alice.auth.identityId).length).toBe(new Set(port.messages.map((m) => hex(m.digest))).size)
