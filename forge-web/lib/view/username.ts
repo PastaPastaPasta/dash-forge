@@ -16,8 +16,10 @@
  */
 
 import { ACTIVE_NETWORK, type NetworkConfig } from '../constants'
-import { homographSafe } from './dpns'
+import { isContestedUsername } from './dpns'
 import { dgNetworkFlags, shellWord } from './repo-commands'
+
+export { isContestedUsername }
 
 /** What a typed name is. `label` is as typed (case kept: DPNS stores it), less `@` and `.dash`. */
 export type UsernameCheck =
@@ -39,12 +41,6 @@ export function usernameProblem(label: string): string | null {
   if (label.startsWith('-') || label.endsWith('-')) return 'Starts and ends with a letter or a digit.'
   if (label.includes('--')) return 'No two “-” in a row.'
   return null
-}
-
-/** Whether a valid `label` goes to a masternode vote (see the header). */
-export function isContestedUsername(label: string): boolean {
-  const normalized = homographSafe(label)
-  return normalized.length >= 3 && normalized.length <= 19 && /^[a-z01-]+$/.test(normalized)
 }
 
 /** What the typed `input` is (see {@link UsernameCheck}). */
