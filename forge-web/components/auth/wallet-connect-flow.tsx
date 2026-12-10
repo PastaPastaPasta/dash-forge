@@ -840,27 +840,22 @@ const NOT_OFFERED = `Wallet sign-in isn't available on ${ACTIVE_NETWORK.key} rig
 /** Platform did not answer the protocol check in time. */
 const UNREAD = "Couldn't read Platform to check what your wallet can answer. Try again."
 
-export const DASHPAY_ANDROID_RELEASES = 'https://github.com/dashpay/dash-wallet/releases/latest'
+const DASHPAY_TESTNET_RELEASE = 'https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0'
 
-/**
- * Which wallets can answer here (docs/design/wallet-primary.md): App Connect v2 in DashPay for
- * Android 11.9.2 and Dash Wallet for iOS 9.1.4, while the chain runs a protocol they read
- * (`releasedWalletReads`); on testnet only Android's testnet build was ever verified.
- */
+/** Mainnet uses the store wallets. On testnet, DashPay 12.1.0 for Android reads protocol 15. */
 function WalletSupportNote({ releasedWallet }: { releasedWallet: boolean | null }): JSX.Element | null {
   if (releasedWallet === null) return null
   return (
     <p data-testid="wallet-support" className="text-[12px] text-anvil-500 dark:text-anvil-400">
       {!releasedWallet && ACTIVE_NETWORK.network !== 'devnet'
-        ? `Released DashPay builds (11.9.2, and the 12.0.2 pre-release) can't sign in on ${networkName()} since its latest Platform upgrade.`
+        ? `Wallet sign-in is unverified on ${networkName()} since its latest Platform upgrade.`
         : ACTIVE_NETWORK.network === 'testnet' ? (
           <>
-            Works with DashPay for Android 11.9.2 or later, which reads App Connect v2 dashpay://connect codes. On testnet, use its testnet build (More → Tools → Connections): the{' '}
-            <code>-testnet.apk</code> on the{' '}
-            <a href={DASHPAY_ANDROID_RELEASES} target="_blank" rel="noreferrer" className="text-forge-700 underline dark:text-forge-400">
-              DashPay Wallet releases (opens in a new tab)
+            On testnet, install the Android testnet APK from{' '}
+            <a href={DASHPAY_TESTNET_RELEASE} target="_blank" rel="noreferrer" className="text-forge-700 underline dark:text-forge-400">
+              DashPay 12.1.0 (opens in a new tab)
             </a>
-            .
+            . It installs beside the store app. In DashPay, open More → Tools → Connections to scan the code.
           </>
         ) : (
           'Works with DashPay for Android 11.9.2 or later and Dash Wallet for iOS 9.1.4 or later (More → Tools → Connections), which read App Connect v2 dashpay://connect codes.'
