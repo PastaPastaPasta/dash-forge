@@ -62,8 +62,8 @@ on:
         type: boolean
         default: false
   # A dry run on PRs that change the version (root Cargo.toml), the toolchain or the packaging
-  # itself. Dependency and crate changes are not on the list: rust.yml builds them for Linux and
-  # Windows on every PR, the weekly run above builds the musl and macOS legs, and the
+  # itself. Dependency and crate changes are not on the list: rust.yml builds and tests them on
+  # Linux and checks them on Windows on every PR, the weekly run above builds the musl and macOS legs, and the
   # version-bump PR runs this dry run before any tag.
   pull_request:
     paths:

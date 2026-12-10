@@ -360,7 +360,8 @@ one.
 Both e2e suites default to a devnet (`DASH_FORGE_NETWORK` / `E2E_NETWORK`, e2e/README.md) and
 run against **live testnet** with `DASH_FORGE_NETWORK=testnet E2E_LIVE_TARGET=1` (CLI) or
 `E2E_NETWORK=testnet` (Playwright). Testnet writes are permanent, so the harness refuses them
-without `E2E_LIVE_TARGET=1`. They are not part of the per-push gate:
+without `E2E_LIVE_TARGET=1`. Only the read-only Playwright specs are part of the per-push gate
+(`Web e2e`, on PRs that touch the web app):
 
 * `make e2e` — the CLI suite (`e2e/cli/run.sh`, 37 scenarios). Needs the funded fixture
   identities described in `e2e/cli/config.sh` under

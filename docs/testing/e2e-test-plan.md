@@ -33,7 +33,7 @@ Contract ids from the `v2` section of `forge-contracts/deployments/<network>.jso
 | Contract validation: `tools/contract-validate` builds forge-core + forge-collab with `fullValidation` at `PlatformVersion` 14, signed transition < 20,480 B, index bounds; `--previous` checks an update against the registered schema | cargo | none | every PR |
 | Integration: forge-core services against live contracts | cargo test (serial per identity) | devnet sakura | nightly + pre-merge label |
 | E2E CLI (real `git` + helper + dg) | bash harness (`e2e/cli/run.sh`) | devnet sakura | nightly + release |
-| E2E Web | Playwright | devnet sakura | nightly + release |
+| E2E Web | Playwright | devnet sakura | every web PR (read-only specs, `Web e2e`) |
 | Relay + import + chaos | mixed | devnet sakura | release |
 | Production smoke | scripted | mainnet | post-deploy + weekly |
 

@@ -51,7 +51,7 @@ The dry run also runs on a PR that touches the root `Cargo.toml`, `rust-toolchai
 crate's `build.rs`, `install.sh`, `build-support/`, the gateway Dockerfile, `release.yml` or
 `web-ipfs.yml`, and every Monday on `master`. A PR that changes only crate source or
 dependencies does not trigger it: the six-platform build takes about an hour, and `rust.yml`
-already builds those PRs for Linux and Windows. It builds and packages every target and uploads the
+already builds those PRs on Linux and checks them on Windows. It builds and packages every target and uploads the
 archives as workflow artifacts. It never attests anything or creates a release. To check a
 branch before the weekly run, start one by hand:
 `gh workflow run release.yml --ref <branch> -f dry_run=true`.
