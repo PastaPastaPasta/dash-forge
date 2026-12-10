@@ -103,7 +103,7 @@ export function LandingPage(): JSX.Element {
           <Link href="/start/" className={buttonClass({ variant: 'ghost', size: 'lg' })} data-testid="hero-getting-started">
             <BookOpen className="h-4 w-4" aria-hidden /> Getting started
           </Link>
-          <Link href="/docs/verify-forge/" className="inline-flex rounded-md hover:underline" title="How your browser verifies reads" aria-label="How your browser verifies reads">
+          <Link href="/docs/verify-forge/" className="inline-flex rounded-md hover:underline" title="How your browser verifies reads">
             <VerificationChip
               segments={[
                 {
