@@ -245,7 +245,7 @@ The code is valid for 10 minutes; in a terminal `dg` offers a new one when it ex
 
 `dg auth status` shows each key's origin (`Origin:`: your DashPay wallet, registered with your recovery phrase, an identity file, a dfk1 key, or the OS keychain for a key an earlier `dg` stored), its budget left and its expiry, and for a wallet key "Renew in your wallet". `--json` has the same as `keyOrigin` (`wallet`, `phrase`, `file`, `dfk1`, `keychain`). To renew it, run `dg auth login` again: the code names the identity (dg prints "This code renews …") and reads only that identity's answer, and the wallet disables the previous key it gave this computer in the same update (dg sends the same connection id, kept in `app-connect.toml` beside `config.toml`; a damaged file or id is reported, not replaced). To sign in as another identity instead, run `dg auth login --wallet --any-identity`. Signing in again as the same identity keeps the encryption key the old key had beside it, when `dg` can open the stored copy (not a sealed file you replace without its passphrase); a wallet sign-in does not bring one of its own, so private repositories otherwise need `dg auth login <file>` or `--mnemonic` once. To disable the key, disconnect Dash Forge in the wallet (Connections), or `dg auth keys disable <id>` with your master key.
 
-Wallets: DashPay for Android 11.9.2 or later, or Dash Wallet for iOS 9.1.4 or later, on mainnet. On testnet no released DashPay build signs in since testnet moved to Platform protocol 15 on 2026-11-25 (11.9.2 and the 12.0.2 pre-release both fail): sign in with your identity file or recovery phrase there.
+Wallets: DashPay for Android 11.9.2 or later, or Dash Wallet for iOS 9.1.4 or later, on mainnet. On testnet, install the `-testnet.apk` from [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0).
 
 ### A browser key from dg
 
@@ -262,7 +262,7 @@ On a computer where `dg` is signed in, a browser can get its key without the rec
 
 When the page knows your identity (a renewal, or a key this browser already holds), the command carries `--for-identity <id>` and `--replace <key>`, and `dg` refuses before signing if it would make the key for another identity. The printed line is sealed to the tab that showed the request: anyone else who sees it cannot open it, and it opens on that network only. `--replace <id>` (filled in by Renew) disables the browser's old key in the same update; `--with-encryption-key` hands over the identity's encryption key too, for private repos. This computer keeps signing with its own key. A key that came from `dg` renews with `dg` by default, so renewing never asks for the recovery phrase.
 
-Ways to get one in the web app (**Sign in**). Where a released wallet can sign you in (mainnet today), the sheet shows **Use my Dash wallet**, badged Recommended, **No DashPay yet? Get it first** and **Sign in with a passkey**; everything else is under **Other ways to sign in**, and on mainnet the routes that take your recovery phrase are under its **Advanced**. Where none can (testnet since protocol 15, and devnets), **Create a new identity** comes first and the wallet is listed last under **Other ways to sign in**, saying why. The sheet decides from the protocol the chain runs: when a network upgrades past what released DashPay reads, it stops leading with the wallet with no new build.
+Open **Sign in** on mainnet or testnet. **Use my Dash wallet** comes first, followed by **Sign in with a passkey** where available. Mainnet also offers **No DashPay yet? Get it first**. On testnet, **Create a new identity** is under **Other ways to sign in**. On mainnet, open **Other ways to sign in → Advanced** to create one in the browser. Where Forge cannot recommend a released wallet, it shows **Create a new identity** first.
 
 | Route | What happens |
 |---|---|
@@ -292,12 +292,13 @@ The **Use my Dash wallet** tile asks your wallet for one key for all of Forge th
 
 | Wallet | Network | Works today |
 |---|---|---|
+| [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0), `-testnet.apk` | testnet | **Yes** on Platform protocol 15. |
 | DashPay Wallet for Android 11.9.2 and 12.0.2 (pre-release), testnet builds | testnet | No, since testnet moved to Platform protocol 15 on 2026-11-25: they fail to read it. |
 | Dash Wallet for iOS 9.1.4 or later | testnet | No: there is no testnet build of the iOS app to install. |
 | DashPay Wallet for Android 11.9.2, Dash Wallet for iOS 9.1.4 | mainnet | **Yes**: the web app at forge.dashhq.org and `dg auth login --network mainnet --wallet` both show a `dashpay://connect` code. |
 | Any released wallet | devnets | No: released wallets carry no devnet's settings. |
 
-On mainnet the sheet lists the wallet first, badged Recommended. On testnet it lists creating an identity first and the wallet under **Other ways to sign in**. In the wallet the feature is under More → Tools → Connections.
+On mainnet and testnet the sheet lists the wallet first, badged Recommended. In the wallet the feature is under More → Tools → Connections.
 
 What to expect:
 

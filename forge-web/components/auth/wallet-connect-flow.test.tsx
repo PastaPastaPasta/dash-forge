@@ -222,7 +222,12 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     expect(q('qr-value')!.textContent).toBe('dashpay://connect?v=2&n=d&r=qr')
     expect(q('approval-terms')!.textContent).toMatch(/One approval covers all of Forge, spending up to 0\.05\d* DASH/)
     expect(q('approval-terms')!.textContent).toMatch(/until /)
-    expect(q('wallet-support')!.textContent).toMatch(/App Connect v2/)
+    if (ACTIVE_NETWORK.network === 'testnet') {
+      expect(q('wallet-support')!.querySelector('a')?.href).toBe('https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0')
+      expect(q('wallet-support')!.textContent).toContain('Android testnet APK')
+    } else {
+      expect(q('wallet-support')!.textContent).toMatch(/App Connect v2/)
+    }
     expect(host.textContent).not.toMatch(/older code/i)
     expect(v2.awaited).toBe(1)
   })
@@ -244,13 +249,13 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     expect(Boolean(linkFirst)).toBe(phone)
   })
 
-  it('at a protocol no released wallet reads, the code still shows and Details says released DashPay builds cannot sign in', async () => {
+  it('at a protocol no released wallet reads, the code still shows and Details explains the upgrade', async () => {
     v2.available = true
     v2.released = false
     act(() => root.render(<WalletConnectFlow onDone={vi.fn()} />))
     await flush()
     expect(q('qr-value')).not.toBeNull()
-    expect(q('wallet-support')!.textContent).toMatch(/Released DashPay builds \(11\.9\.2, and the 12\.0\.2 pre-release\) can't sign in on .* ./)
+    expect(q('wallet-support')!.textContent).toMatch(/Wallet sign-in is unverified on .* since its latest Platform upgrade/)
   })
 
   it('offers the install step from the code only when the sheet gives one', async () => {

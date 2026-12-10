@@ -20,6 +20,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { releasedWalletReads } from '@/lib/auth/app-connect-v2'
 import { AlreadyStoredError, UnlockNeededError } from '@/lib/auth/controller'
 import { PlatformPasskeyError } from '@/lib/auth/passkey-vault/service'
 import type { VaultInfo } from '@/lib/auth/vault'
@@ -671,15 +672,18 @@ describe('App Connect v2 in the sheet', () => {
     expect(shownTiles()).toEqual(['tile-wallet', 'tile-import', 'tile-dg', 'tile-create'])
   })
 
-  it('on testnet with v2 on offer, the wallet leads and names its testnet build; creating stays recommended for newcomers', async () => {
+  it('on testnet at protocol 15, the wallet leads and creation is under Other ways', async () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
+    releasedWallet = releasedWalletReads(15)
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
     expect(shownTiles()).toEqual(['tile-wallet'])
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBeUndefined()
-    expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/its testnet build/)
+    expect(q('[data-testid="tile-wallet"]')!.textContent).toContain('DashPay 12.1.0 Android testnet build')
+    await click(q('[data-testid="signin-more"]'))
+    expect(shownTiles()).toContain('tile-create')
     expect(q('[data-testid="tile-wallet"]')!.textContent).not.toMatch(/#591/)
     expect(q('[data-testid="tile-create-cost"]')!.textContent).toMatch(/Testnet · free test credits/)
     // One short line: an issue and a small push. The full push price list shows before each push.
@@ -724,17 +728,17 @@ describe('App Connect v2 in the sheet', () => {
     expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
   })
 
-  it('at a protocol no released wallet reads (testnet at 15), creating leads and the wallet tile says why, under Other ways', async () => {
+  it('above the verified protocol on testnet, creating leads and the wallet tile says why, under Other ways', async () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
-    releasedWallet = false
+    releasedWallet = releasedWalletReads(16)
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
     expect(tileOrder()).toEqual(['tile-create', 'tile-import', 'tile-dg', 'tile-wallet'])
     expect(q('[data-testid="tile-create-badge"]')!.textContent).toBe('Recommended')
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBe('true')
-    expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/Released DashPay builds can't sign in on testnet since its latest Platform upgrade/)
+    expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/Wallet sign-in is unverified on testnet since its latest Platform upgrade/)
     expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
   })
 

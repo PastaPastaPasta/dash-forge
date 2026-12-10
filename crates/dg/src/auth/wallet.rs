@@ -48,7 +48,7 @@ const WALLET_MAX_DAYS: u64 = 365;
 const SCAN_HOW: &str =
     "open DashPay or Dash Wallet → More → Tools → Connections → Scan QR, or open the link on the phone";
 /// Testnet needs DashPay's testnet build.
-const TESTNET_WALLET: &str = "on testnet, use DashPay's testnet build: the `-testnet.apk` on https://github.com/dashpay/dash-wallet/releases/latest (installs beside the store app)";
+const TESTNET_WALLET: &str = "on testnet, use DashPay for Android 12.1.0: install dashpay-wallet-12.1.0-testnet.apk from https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0";
 /// The fix a JSON field and `dg auth status` name for a wallet key.
 pub(crate) const RENEW: &str = "dg auth login";
 /// How long a key a wallet added stays usable (#664).
@@ -1515,7 +1515,10 @@ mod tests {
             fixes.contains("More → Tools → Connections → Scan QR"),
             "{fixes}"
         );
-        assert!(fixes.contains("-testnet.apk"), "{fixes}");
+        assert!(
+            fixes.contains("dashpay-wallet-12.1.0-testnet.apk"),
+            "{fixes}"
+        );
         assert!(fixes.contains(RENEW), "{fixes}");
     }
 

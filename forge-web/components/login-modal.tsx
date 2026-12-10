@@ -328,12 +328,12 @@ function ChooseView({ onPick, onDone }: { onPick: (v: View) => void; onDone: () 
             body={
               walletFirst
                 ? network === 'testnet'
-                  ? "DashPay on your phone (its testnet build): scan a QR code (or tap a link on the phone) and approve once for all of Forge. Your recovery phrase stays on the phone."
+                  ? "Use the DashPay 12.1.0 Android testnet build. Scan the QR code or open the link on your phone and approve once for all of Forge."
                   : 'DashPay (Dash Wallet) on your phone: scan a QR code (or tap a link on the phone) and approve once for all of Forge.'
                 : network === 'devnet'
                   ? `Test wallets only on ${ACTIVE_NETWORK.key}: released Dash Wallet apps carry no devnet's settings.`
                   : walletV2 && !releasedWallet
-                    ? `Released DashPay builds can't sign in on ${networkName()} since its latest Platform upgrade. Use another way until a DashPay update ships.`
+                    ? `Wallet sign-in is unverified on ${networkName()} since its latest Platform upgrade. Choose another way.`
                     : "Wallet sign-in isn't available here right now. Use another way."
             }
             muted={!walletFirst}

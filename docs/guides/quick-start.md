@@ -94,26 +94,22 @@ dg auth new
 - **In the web app**: on [testnet-forge.dashhq.org](https://testnet-forge.dashhq.org), **Sign in → Other ways to sign in → Create a new identity**. It shows 12 words, checks three of them, protects this browser's key with a passkey or a passphrase, and shows a deposit QR code. One registration creates the identity and a limited key for this browser. (On [forge.dashhq.org](https://forge.dashhq.org), mainnet, **No DashPay yet? Get it first** under the wallet tile leads newcomers to DashPay instead, to create the identity in the wallet and sign in with it; creating in the page is under **Other ways to sign in → Advanced**.)
 - **With the Dash bridge**: <https://bridge.thepasta.org>, on testnet, then **Download Key Backup**.
 
-To sign the *browser* in with an identity you already have, the web app also offers **Use my Dash wallet** (scan a QR code with DashPay and approve once for all of Forge). That works on mainnet; on testnet no released DashPay build signs in since protocol 15. [Identity and keys](identity-and-keys.md#signing-in-with-the-dash-wallet-app-what-works-today) says which wallets and networks work, and the caveats.
+To sign the *browser* in with an identity you already have, choose **Sign in → Use my Dash wallet** (scan a QR code with DashPay and approve once for all of Forge). On testnet, use the `-testnet.apk` from [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0). [Identity and keys](identity-and-keys.md#signing-in-with-the-dash-wallet-app-what-works-today) says which wallets and networks work, and the caveats.
 
 ---
 
 ## 3. Sign in
 
-`dg auth new` signs you in. With an identity you already have, sign in once per computer with your DashPay wallet:
+`dg auth new` signs you in. If you already have a testnet identity, sign in with its recovery phrase. For a bridge backup, give `dg` the path to the downloaded identity file instead.
 
 ```sh
-dg auth login
+dg auth login --mnemonic --network testnet
+# or: dg auth login --network testnet /path/to/identity.json
 ```
 
-It prints a QR code (and the same request as a `dashpay://connect` link). Scan it in DashPay (**More → Tools → Connections → Scan QR**; mainnet only for now: no released DashPay build signs in on testnet since protocol 15, so use the file or words below there) and approve: the wallet adds a limited key to your identity, and `dg` shows the identity and asks you to confirm it before storing the key. The recovery phrase and the master key stay on the phone. [Signing in from the terminal with DashPay](identity-and-keys.md#signing-in-from-the-terminal-with-dashpay) has the details.
+If your identity is in DashPay, use `dg auth login --network testnet --wallet` with the Android 12.1.0 testnet build. It prints a QR code (and the same request as a `dashpay://connect` link). Scan it in DashPay (**More → Tools → Connections → Scan QR**) and approve: the wallet adds a limited key to your identity, and `dg` shows the identity and asks you to confirm it before storing the key. The recovery phrase and the master key stay on the phone. [Signing in from the terminal with DashPay](identity-and-keys.md#signing-in-from-the-terminal-with-dashpay) has the details.
 
-No wallet? Sign in with a bridge `dash-identity-<id>.json` or the 12 words instead:
-
-```sh
-dg auth login ~/Downloads/dash-identity-<id>.json
-# or: dg auth login --mnemonic
-```
+With an identity file or recovery phrase, `dg` asks before it registers a key:
 
 ```
 Registering a limited key for this computer on ExampLeidentityExampLeidentityExampLeidentEx (testnet):

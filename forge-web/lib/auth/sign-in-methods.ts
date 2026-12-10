@@ -44,10 +44,7 @@ export interface SignInContext {
 /**
  * Whether a released wallet finishes sign-in here, which decides whether the sheet leads with the
  * wallet tile: wherever App Connect v2 is on offer on mainnet or testnet and the chain runs a
- * protocol released wallets read. DashPay for Android 11.9.2 answers v2 at protocol 14 (checked on
- * testnet with its released testnet build; docs/design/wallet-primary.md) and fails at 15; Dash
- * Wallet for iOS 9.1.4 does per its release, with no verified route to testnet. Not on a devnet:
- * released wallets carry no devnet's settings.
+ * protocol a released wallet reads. Released wallets carry no devnet's settings.
  */
 export function walletSignInReady(network: Network, v2Offered: boolean, releasedWallet: boolean): boolean {
   return (network === 'mainnet' || network === 'testnet') && v2Offered && releasedWallet
