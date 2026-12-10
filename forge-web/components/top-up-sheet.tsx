@@ -162,6 +162,8 @@ export function TopUpSheet(): JSX.Element | null {
       } finally {
         setLeaving(false)
       }
+      // Closed or replaced while the balance was read (another identity signed in): nothing to go on to.
+      if (useUiStore.getState().topUp !== reason) return
     }
     if (pendingKey) openTopUp({ blocker: pendingKey, ...(landed?.balance != null ? { confirmedBalance: landed.balance } : {}) })
     else close()

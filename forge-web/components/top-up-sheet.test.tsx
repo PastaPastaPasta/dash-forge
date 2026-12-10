@@ -20,7 +20,7 @@ const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
 const EXPIRES = Date.UTC(2026, 11, 29)
 
 /** Where the signed-in key came from: `app-connect` for a wallet's grant. */
-const session = vi.hoisted(() => ({ balance: '19312430240', identity: null as string | null | undefined, storage: 'vault' as 'vault' | 'session', remaining: 4_000_000_000n, origin: null as 'app-connect' | 'passkey' | null }))
+const session = vi.hoisted(() => ({ balance: '19312430240', identity: null as string | null | undefined, refresh: null as null | (() => Promise<void>), storage: 'vault' as 'vault' | 'session', remaining: 4_000_000_000n, origin: null as 'app-connect' | 'passkey' | null }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
@@ -31,12 +31,16 @@ vi.mock('@/contexts/auth-context', () => ({
     keyLimits: { remaining: session.remaining, total: 5_000_000_000n, expiresAt: EXPIRES },
     // fundsState's: the balance (0.19 DASH) is above the key's 0.04 left, so the key caps it.
     funds: { level: session.remaining === 0n ? 'empty' : 'comfortable', reason: session.remaining === 0n ? 'key-budget' : null, spendable: session.remaining },
-    refreshBalance: async () => undefined,
+    refreshBalance: async () => session.refresh?.(),
   }),
 }))
 // The flow itself is covered in lib/auth/identity-top-up.test.ts.
 vi.mock('@/components/identity-top-up-flow', () => ({
-  IdentityTopUpFlow: ({ faucets }: { faucets: readonly string[] }) => <div data-testid="identity-top-up" data-faucet={faucets.join(' ')} />,
+  IdentityTopUpFlow: ({ faucets, onToppedUp }: { faucets: readonly string[]; onToppedUp?: (b: bigint | null) => void }) => (
+    <div data-testid="identity-top-up" data-faucet={faucets.join(' ')}>
+      <button data-testid="mock-landed" onClick={() => onToppedUp?.(500_000_000n)} />
+    </div>
+  ),
 }))
 
 const { TopUpSheet, faucetUrl } = await import('./top-up-sheet')
@@ -57,6 +61,7 @@ beforeEach(() => {
   session.origin = null
   session.storage = 'vault'
   session.identity = undefined
+  session.refresh = null
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -128,6 +133,21 @@ describe('the top-up sheet', () => {
     session.identity = 'Bdx8pb9VYHqoeWDoY96HNNrjoQyZvaoBjSqZJ5fajRDB'
     act(() => root.render(<TopUpSheet />))
     expect(q('[data-testid="top-up-sheet"]')).toBeNull()
+    expect(useUiStore.getState().topUp).toBeNull()
+  })
+
+  it('does not go on to the key sheet for an identity that signed in while the balance was read', async () => {
+    session.balance = '0'
+    act(() => root.render(<TopUpSheet />))
+    act(() => useUiStore.getState().openTopUp({ blocker: 'balance', keyBlocker: 'key-expiry', need: 100n, shortfall: 100n }))
+    act(() => q('[data-testid="mock-landed"]')!.click())
+    let done: () => void = () => undefined
+    session.refresh = () => new Promise<void>((resolve) => { done = resolve })
+    act(() => q('[data-testid="top-up-next"]')!.click())
+    session.identity = 'Bdx8pb9VYHqoeWDoY96HNNrjoQyZvaoBjSqZJ5fajRDB'
+    act(() => root.render(<TopUpSheet />))
+    expect(useUiStore.getState().topUp).toBeNull()
+    await act(async () => { done() })
     expect(useUiStore.getState().topUp).toBeNull()
   })
 
