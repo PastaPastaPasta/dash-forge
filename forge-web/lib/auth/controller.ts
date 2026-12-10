@@ -1376,7 +1376,7 @@ export class AuthController {
     // A key without a budget or an expiry is never kept by this browser alone.
     const unlimited = [main, ...rest].some((k) => k.limits === null || k.limits.total == null || k.limits.expiresAt == null)
     if (unlimited && protection.device && !protection.passphrase && !protection.passkey) {
-      throw new Error('This key has no spending limit: add a passkey or a password.')
+      throw new Error('This key has no spending limit: add a passkey or a passphrase.')
     }
     const appConnect = options.origin === 'app-connect'
     const pending = await stagedInfo(this.network, identityId)
@@ -1497,14 +1497,14 @@ export class AuthController {
    * nobody knows beforehand which identity will answer: a locked vault holding keys a master-key
    * update could not otherwise disable (wallet keys) must be unlocked first, while it still opens.
    */
-  async walletSignInBlocker(): Promise<string | null> {
+  async walletSignInBlocker(): Promise<{ identityId: string; message: string } | null> {
     const sdk = await this.getSdk()
     for (const v of await listVaults(this.network)) {
       if (v.staged === true) continue
       try {
         await this.assertUnlockedIfWalletKeys(sdk, v.identityId, v.keyId)
       } catch (e) {
-        if (e instanceof VaultLockedError) return e.message
+        if (e instanceof VaultLockedError) return { identityId: v.identityId, message: e.message }
         throw e
       }
     }

@@ -80,11 +80,19 @@ afterEach(() => {
 describe('importing an encryption key in Settings', () => {
   it('encrypts this device’s passkeys again with it, without asking for a passkey', async () => {
     await importFromPhrase()
+    expect(host.querySelector<HTMLTextAreaElement>('#enc-phrase')?.value).toBe('')
     expect(m.importKey).toHaveBeenCalledTimes(1)
     expect(host.textContent).toMatch(/encryption key 7 is stored in this browser/)
     // No id: this device's own passkeys, no prompt.
     expect(m.reseal).toHaveBeenCalledTimes(1)
     expect(m.reseal).toHaveBeenCalledWith()
+  })
+
+  it('keeps the entered phrase when the import fails', async () => {
+    m.importKey.mockRejectedValueOnce(new Error('Check the phrase'))
+    await importFromPhrase()
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Check the phrase')
+    expect(host.querySelector<HTMLTextAreaElement>('#enc-phrase')?.value).toBe(Array(12).fill('abandon').join(' '))
   })
 
   it('a re-seal that fails does not fail the import', async () => {
@@ -131,6 +139,7 @@ describe('inline, where a private action asks for the key (New repo, a private r
       await Promise.resolve()
       await Promise.resolve()
     })
+    expect(host.querySelector<HTMLTextAreaElement>('#enc-phrase')?.value).toBe('')
     expect(m.importKey).toHaveBeenCalledTimes(1)
     expect(host.textContent).toMatch(/encryption key 7 is stored in this browser/)
   })

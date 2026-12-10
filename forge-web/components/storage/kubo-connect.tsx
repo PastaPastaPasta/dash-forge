@@ -116,7 +116,7 @@ export function KuboConnectView({ storage, fragmentOnly = false, showUnlock = tr
         <p className="font-medium">Connect the IPFS node on this computer? kubo {node.version}, peer {node.peerId.slice(0, 12)}…</p>
         {!canSave ? <>
           {identity === null ? <><p>Sign in to finish connecting</p><SignInButton /></> : storage.needsUnlock ? showUnlock ? <UnlockMore title="Unlock this tab to connect your node" /> : <p>Unlock your storage settings below to finish connecting.</p> : <p>{storage.error ?? 'Storage credentials need a signed-in session with a stored key.'}</p>}
-        </> : collision ? <p role="alert">A different profile already uses this name. Run dg ipfs up --name with another name.</p> : <StorageTest key={`${identity}:${profileSnapshot(node.profile)}`} profile={node.profile} buttonLabel="Test and save" disabled={busy} onDone={async (ok) => {
+        </> : collision ? <p role="alert">A different profile already uses this name. Run dg ipfs up --name with another name.</p> : <StorageTest key={`${identity}:${node.profile.name}:${profileSnapshot(node.profile)}`} profile={node.profile} buttonLabel="Test and save" disabled={busy} onDone={async (ok) => {
           if (!ok || !config || !canSave) return
           setBusy(true)
           setError(null)

@@ -141,7 +141,7 @@ function StateNote({ embargo, now }: { embargo: Embargo | null; now: number }): 
     case 'scheduled':
       return (
         <p className="text-anvil-700 dark:text-anvil-200" data-testid="embargo-state">
-          {embargoDue(embargo, now) ? 'Due since' : 'Publishes on'} <strong>{whenText(embargo.plan.at)}</strong> ({untilText(embargo.plan.at, now)}).
+          {embargoDue(embargo, now) ? 'Due since' : 'Scheduled for'} <strong>{whenText(embargo.plan.at)}</strong> ({untilText(embargo.plan.at, now)}).
         </p>
       )
   }
@@ -233,7 +233,7 @@ export function EmbargoPanel({
               Set by <Author identityId={embargo.setBy} />. Only members can see this date.
               {waiting ? (
                 <>
-                  {' '}A release bot publishes it then: <code className="font-mono">dg embargo run --wait</code>.
+                  {' '}A member must run <code className="font-mono">dg embargo run --wait --yes</code>.
                 </>
               ) : null}
             </p>
@@ -259,7 +259,7 @@ export function EmbargoPanel({
         open={editing !== null}
         onClose={() => setEditing(null)}
         title={waiting ? 'Change the publication date?' : 'Set a publication date?'}
-        description="Only members can see the date and what is published. At that time a release bot makes the issue public, publishes the code squashed into one commit, then tags and releases it. Nothing is published before then."
+        description="Only members can see the plan. Nothing publishes automatically. A member must run dg embargo run --wait --yes in a clone of the repo."
         cost={draft !== null && 'value' in draft ? cost(draft.value) : 'pending'}
         confirmLabel={waiting ? 'Change date' : 'Set date'}
         {...(signer === null ? { blocked: 'Sign in to set a publication date.' } : guard.disabledReason !== null ? { blocked: guard.disabledReason } : draft !== null && 'problem' in draft && editing?.at !== '' ? { blocked: draft.problem } : {})}
@@ -275,6 +275,12 @@ export function EmbargoPanel({
       >
         {editing !== null ? (
           <div className="space-y-2 text-dense">
+            <p>
+              {isIssue
+                ? 'When due, the command makes this issue public and publishes the fix as one squashed commit.'
+                : "When due, the command publishes this pull request's changes as one squashed commit and marks it merged."}
+              {editing.tag.trim() !== '' ? ' It also tags the commit and publishes a release.' : ''}
+            </p>
             <label className="block">
               <span className="text-[12px] font-medium">Publish on (UTC)</span>
               <Input type="datetime-local" value={editing.at} onChange={(e) => setEditing({ ...editing, at: e.target.value })} data-testid="embargo-at" />
@@ -290,9 +296,7 @@ export function EmbargoPanel({
                   <Input value={editing.onto} onChange={(e) => setEditing({ ...editing, onto: e.target.value })} data-testid="embargo-onto" />
                 </label>
               </div>
-            ) : (
-              <p className="text-[12px] text-anvil-600 dark:text-anvil-300">Publishes this pull request&apos;s branch onto its base and records it merged.</p>
-            )}
+            ) : null}
             <label className="block">
               <span className="text-[12px] font-medium">Tag and release (optional)</span>
               <Input value={editing.tag} onChange={(e) => setEditing({ ...editing, tag: e.target.value })} placeholder="v1.2.3" data-testid="embargo-tag" />

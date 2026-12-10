@@ -256,7 +256,7 @@ describe('a passkey that is not one of this vault’s', () => {
     adapter.overrideNextHandle(new Uint8Array(32).fill(1))
     const e = await vault.open().catch((x: unknown) => x)
     expect(e).toBeInstanceOf(PasskeyError)
-    expect(platformPasskeyError(e)).toMatchObject({ code: 'not-vault', message: expect.stringMatching(/only unlocks the browser that made it/) })
+    expect(platformPasskeyError(e)).toMatchObject({ code: 'not-vault', message: expect.stringMatching(/only unlocks the browser that made it.*Settings → Devices & keys → Passkeys for other devices/) })
   })
 
   it('a passkey for another network’s vault', async () => {

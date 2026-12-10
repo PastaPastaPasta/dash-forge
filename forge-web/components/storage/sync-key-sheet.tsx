@@ -17,12 +17,13 @@ import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { Field, Textarea } from '@/components/ui/input'
+import { useOrgWriteGuard } from '@/components/org/use-org-guard'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
 import { addSyncKeyWithPhrase, moveSyncKeyWithPhrase, turnOnSyncWithPhrase } from '@/lib/auth/sync-key-move'
 import { ACTIVE_NETWORK, DEFAULT_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
-import { KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, previewCreate, previewCredits, sumPreviews, type CostPreview as Cost } from '@/lib/sdk/cost'
+import { EXISTING, KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, previewCreate, previewCredits, sumPreviews, type CostPreview as Cost } from '@/lib/sdk/cost'
 import { ADD_SYNC_KEY } from '@/lib/settings-links'
 import { GUARDED_SLOTS } from '@/lib/user-sync/move-key'
 import { namedAction, spendAction } from '@/lib/spend-toast'
@@ -49,13 +50,21 @@ export const TURN_ON_ACTION = 'Turn on sync'
 export const TURN_ON_TITLE = 'Turn on settings sync'
 export const TURN_ON_WHY = 'Your settings follow your identity to every device you sign in on. Your recovery phrase adds a sync key to your identity.'
 
-/**
- * What turning sync on writes: the identity update adding the sync key (bounded as a first key,
- * expected as a later one: the identity already holds this browser's), then each guarded slot
- * started empty (`turnOnSync`).
- */
-export function turnOnSyncCost(): Cost {
-  return sumPreviews([previewCredits(KEY_REGISTER_CREDITS, undefined, KEY_RENEW_CREDITS), ...GUARDED_SLOTS.map(() => previewCreate('state'))])
+export function syncKeyCost(mode: SyncKeyMode): Cost | null {
+  if (mode === 'add') return null
+  const slots = sumPreviews(GUARDED_SLOTS.map(() => previewCreate('state', {}, mode === 'move' ? EXISTING : undefined)))
+  const key = mode === 'first' ? previewCredits(KEY_REGISTER_CREDITS, undefined, KEY_RENEW_CREDITS) : previewCredits(KEY_RENEW_CREDITS)
+  const cost = sumPreviews([key, slots])
+  // The identity update uses the master key. Only the settings writes draw on the limited key's budget.
+  return { ...cost, admit: { ...cost.admit, budget: slots.admit.budget } }
+}
+
+export function useSyncKeyGuard(): (mode: SyncKeyMode) => boolean {
+  const check = useOrgWriteGuard()
+  return (mode) => {
+    const cost = syncKeyCost(mode)
+    return cost === null || check(cost, TITLE[mode])
+  }
 }
 
 const BUTTON: Record<SyncKeyMode, string> = { move: 'Move to a new key', add: 'Add the key', first: TURN_ON_ACTION }
@@ -89,6 +98,8 @@ function stepTaken(ms = SETTLE_MS): Promise<void> {
 export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }: { readonly mode: SyncKeyMode; readonly open: boolean; readonly onClose: () => void; readonly title?: string; readonly why?: string; readonly finish?: boolean }): JSX.Element | null {
   const { identity, signer, controller, origin } = useAuth()
   const { sdk, ready } = useSdk()
+  const check = useSyncKeyGuard()
+  const cost = syncKeyCost(mode)
   const contractId = ACTIVE_NETWORK.v2?.user
   const phrase = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false)
@@ -97,6 +108,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
   const [left, setLeft] = useState<{ readonly credentials: boolean; readonly wallet: boolean }>({ credentials: false, wallet: false })
 
   const closeNow = (): void => {
+    if (phrase.current) phrase.current.value = ''
     setError(null)
     setDone(null)
     setLeft({ credentials: false, wallet: false })
@@ -107,12 +119,12 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
   }
 
   const submit = async (): Promise<void> => {
-    const mnemonic = phrase.current?.value ?? ''
-    if (phrase.current) phrase.current.value = ''
+    if (!check(mode)) return
     if (identity === null || contractId === undefined || !ready || sdk === null) {
       setError('Still connecting to Platform; try again in a moment.')
       return
     }
+    const mnemonic = phrase.current?.value ?? ''
     setBusy(true)
     setError(null)
     try {
@@ -121,6 +133,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
         // A key only the owner could have registered (a move's newest rotation, here or with dg): not the new-key alert's business.
         const added = await addSyncKeyWithPhrase(input)
         if (added.ownerAdded) controller.noteOwnKey(identity, added.keyId)
+        if (phrase.current) phrase.current.value = ''
         await stepTaken()
         closeNow()
       } else {
@@ -146,6 +159,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
           })
         })
         // The key sync uses now, when only the owner could have registered it (this run, or a move's newest rotation): not the new-key alert's business.
+        if (phrase.current) phrase.current.value = ''
         if (out.ownerAdded) controller.noteOwnKey(identity, out.keyId)
         if (mode === 'first') {
           await stepTaken()
@@ -205,7 +219,7 @@ export function SyncKeySheet({ mode, open, onClose, title, why, finish = false }
       ) : (
         <div className="space-y-2">
           <p className="text-dense text-anvil-600 dark:text-anvil-300">{why ?? WHY[mode]}</p>
-          {mode === 'first' ? <CostPreview cost={turnOnSyncCost()} /> : null}
+          {cost ? <CostPreview cost={cost} note={mode === 'move' ? 'Includes the key update and settings. Shared storage may cost more.' : undefined} /> : null}
           <PhraseWarning />
           <Field label="Recovery phrase (12 or 24 words)" htmlFor="sync-key-phrase">
             <Textarea id="sync-key-phrase" ref={phrase} autoFocus className="min-h-[64px] font-mono" spellCheck={false} autoComplete="off" />

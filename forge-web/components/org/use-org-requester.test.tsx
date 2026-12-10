@@ -267,7 +267,7 @@ describe('an organization request from outside the org pages, on a reloaded (loc
     await send()
 
     expect(q('org-unlock-tab')).toBeNull()
-    expect(document.body.textContent).toContain('Enter the seed phrase you use in multisig.dashhq.org for Acme')
+    expect(document.body.textContent).toContain('Enter the recovery phrase you use in multisig.dashhq.org for Acme')
     typePhrase(q('org-phrase') as HTMLInputElement, PHRASE)
     await act(async () => (q('org-unlock-submit') as HTMLButtonElement).click())
     await vi.waitFor(() => expect(svc.create).toHaveBeenCalledTimes(1))
@@ -295,7 +295,7 @@ describe('an organization request from outside the org pages, on a reloaded (loc
     await send()
     await vi.waitFor(() => expect(q('org-unlock-problem')?.textContent).toContain("Your synced settings don't hold your key for Acme"))
     expect(q('org-phrase')).not.toBeNull()
-    expect(document.body.textContent).toContain('Enter your organization key for Acme')
+    expect(document.body.textContent).toContain('Enter your organization recovery phrase for Acme')
     expect(document.body.textContent).not.toContain('multisig.dashhq.org')
     expect(svc.create).not.toHaveBeenCalled()
   })

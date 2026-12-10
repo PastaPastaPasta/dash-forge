@@ -6,6 +6,7 @@
  * each route only supplies its own body via a render prop.
  */
 
+import { usePathname } from '@/hooks/use-route'
 import { useEffect, type ReactNode } from 'react'
 import { GitBranch } from 'lucide-react'
 import Link from 'next/link'
@@ -31,7 +32,7 @@ import { failedRows, selectRef, type RepoHome, type RepoHomeRefs, type SelectedR
 import { useRepoTrust } from '@/hooks/use-repo-trust'
 import { TrustFailureBanner } from '@/components/ui/trust-alert'
 import { TrustPanel } from '@/components/ui/trust-panel'
-import { repoHref, useExpiredLink, type RepoAddress } from '@/hooks/use-query-param'
+import { parseItemNumber, repoHref, useExpiredLink, useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { SignedOutView } from '@/contexts/auth-context'
 import { usePublicView } from '@/hooks/use-public-view'
 import { MembersOnlyCreateNotice, PublicViewBanner, ViewAsPublicButton } from '@/components/repo/audience'
@@ -219,12 +220,7 @@ function ScaffoldBody({
       <>
         {offline}
         <RepoHeader home={home} addr={addr} hasBody={false} />
-        <EmptyState
-          icon={GitBranch}
-          title="This link only works in the tab that opened it"
-          body="File and branch names of a private repo are kept out of links. Open the repo and browse to it again."
-          action={<Link href={repoHref('/repo', addr)} className={buttonClass({ variant: 'primary' })}>Open the repo</Link>}
-        />
+        <ExpiredPrivateLink addr={addr} isPrivate={home.repo.visibility === 'private'} />
       </>
     )
   }
@@ -317,4 +313,33 @@ function RepoTrustBanner({ home, selected }: { home: RepoHome; selected: Selecte
   const failures = failedRows(useRepoTrust(home, selected), REPO_ROWS)
   if (failures.length === 0) return null
   return <TrustFailureBanner lead="Nothing that failed its check is shown on this page." failures={failures} />
+}
+
+function ExpiredPrivateLink({ addr, isPrivate }: { addr: RepoAddress; isPrivate: boolean }): JSX.Element {
+  const path = usePathname().replace(/\/$/, '')
+  const number = parseItemNumber(useParam('number'))
+  let href = repoHref('/repo/tree', addr)
+  let label = 'Browse files'
+  if (path === '/repo/pull') {
+    const valid = Number.isFinite(number)
+    href = valid ? repoHref('/repo/pull', addr, { number: String(number) }) : repoHref('/repo/pulls', addr)
+    label = valid ? `Open pull request #${number}` : 'Browse pull requests'
+  } else if (path === '/repo/commits' || path === '/repo/commit') {
+    href = repoHref('/repo/commits', addr)
+    label = 'Browse commits'
+  } else if (path === '/repo/search') {
+    href = repoHref('/repo/search', addr)
+    label = 'Search again'
+  } else if (path === '/repo/compare') {
+    href = repoHref('/repo/compare', addr)
+    label = 'Choose branches'
+  }
+  return (
+    <EmptyState
+      icon={GitBranch}
+      title={isPrivate ? 'This private link expired' : 'This link expired'}
+      body={`Forge keeps ${isPrivate ? 'private' : 'members-only'} file and branch names out of links. Reloading or opening a new tab clears the selection.`}
+      action={<Link href={href} className={buttonClass({ variant: 'primary' })}>{label}</Link>}
+    />
+  )
 }

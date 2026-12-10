@@ -7,7 +7,7 @@
  * browser history, in bookmarks, and in the request a reload sends to whoever hosts the app. For a
  * private repo a member reads, those values are replaced by random per-tab tokens (`~` + 16 hex)
  * that this module resolves in memory. A token means nothing outside the tab that made it: a
- * reload or a copied link opens the repo root instead.
+ * reload or a copied link offers a route back without the expired tokens.
  */
 
 const TOKEN = /^~[0-9a-f]{16}$/

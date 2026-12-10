@@ -12,8 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UserSyncStatus } from '@/lib/user-sync/session'
 
 const state = vi.hoisted(() => ({ status: { kind: 'off' } as UserSyncStatus, origin: null as string | null }))
-const calls = vi.hoisted(() => ({ move: vi.fn(), add: vi.fn(), first: vi.fn(), charged: vi.fn(), own: vi.fn() }))
+const calls = vi.hoisted(() => ({ move: vi.fn(), add: vi.fn(), first: vi.fn(), check: vi.fn(), charged: vi.fn(), own: vi.fn() }))
 vi.mock('@/hooks/use-user-sync', () => ({ useUserSyncStatus: () => state.status }))
+vi.mock('@/components/org/use-org-guard', () => ({ useOrgWriteGuard: () => calls.check }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'Owner11111111111111111111111111111111111111', signer: {}, origin: state.origin, controller: { chargedUpdate: calls.charged, noteOwnKey: calls.own } }) }))
 vi.mock('@/lib/auth/sync-key-move', () => ({ moveSyncKeyWithPhrase: calls.move, addSyncKeyWithPhrase: calls.add, turnOnSyncWithPhrase: calls.first }))
@@ -23,7 +24,7 @@ vi.mock('@/lib/constants', async (orig) => {
   return { ...real, ACTIVE_NETWORK: { ...real.ACTIVE_NETWORK, key: 'testnet', v2: { ...real.ACTIVE_NETWORK.v2, user: 'User111111111111111111111111111111111111111' } } }
 })
 
-import { ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE, turnOnSyncCost } from './sync-key-sheet'
+import { ADD_SYNC_KEY, ADD_WHY, BEHIND_LINE, FINISH_ACTION, FINISH_WHY, ALREADY_NEWEST, MOVE_ACTION, MOVE_WHY, MOVED_DONE, MOVED_LINE, OTHER_DEVICES, ROTATE_NOW, TURN_ON_ACTION, TURN_ON_TITLE, TURN_ON_WHY, WALLET_NOTE, syncKeyCost } from './sync-key-sheet'
 import { KEY_REGISTER_CREDITS, previewCreate, previewCredits, shownCredits, sumPreviews } from '@/lib/sdk/cost'
 import { creditsAsDash } from '@/lib/view/format'
 import { ADD_KEY_LINE, FIRST_KEY_LINE, SyncNote } from './sync-note'
@@ -38,6 +39,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   state.origin = null
+  calls.check.mockReset().mockReturnValue(true)
   calls.move.mockReset().mockResolvedValue({ keyId: 6, created: true, ownerAdded: true, slots: 2, shares: 0, startedSlots: [], written: 2, credentials: true, walletKeyLeft: true })
   calls.add.mockReset().mockResolvedValue({ keyId: 6, ownerAdded: true })
   calls.first.mockReset().mockResolvedValue({ keyId: 5, created: true, ownerAdded: true, slots: 0, shares: 0, startedSlots: ['storage', 'prefs', 'org'], written: 3 })
@@ -113,7 +115,7 @@ describe('the sync line', () => {
     // The first line says why, not the title again.
     expect(TURN_ON_WHY).not.toContain(TURN_ON_TITLE)
     // The fee is the standard cost preview (the key's identity update and the three slots it starts), not "one small fee".
-    const cost = turnOnSyncCost()
+    const cost = syncKeyCost('first')!
     expect(cost.credits).toBe(sumPreviews([previewCredits(KEY_REGISTER_CREDITS), previewCreate('state'), previewCreate('state'), previewCreate('state')]).credits)
     expect(shownCredits(cost)).toBeLessThan(cost.credits)
     expect(dialog.querySelector('[data-testid="cost-preview"]')?.textContent).toContain(creditsAsDash(shownCredits(cost)))
@@ -266,7 +268,9 @@ describe('the sheet', () => {
     show({ kind: 'synced', syncedAt: 1 })
     click(byTestId('sync-move-key'))
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain(MOVE_WHY)
+    const phrase = document.querySelector<HTMLTextAreaElement>('#sync-key-phrase')!
     await submit('words')
+    expect(phrase.value).toBe('')
     expect(calls.move).toHaveBeenCalledTimes(1)
     expect(calls.move.mock.calls[0]![0]).toMatchObject({ mnemonic: 'words', networkKey: 'testnet' })
     const done = byTestId('sync-key-done')!
@@ -336,7 +340,22 @@ describe('the sheet', () => {
     await submit('wrong words')
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("This recovery phrase doesn't make this identity's sync key.")
     expect(byTestId('sync-key-done')).toBeNull()
-    expect((document.getElementById('sync-key-phrase') as HTMLTextAreaElement).value).toBe('')
+    expect((document.getElementById('sync-key-phrase') as HTMLTextAreaElement).value).toBe('wrong words')
+  })
+
+  it('checks a move before asking for a phrase and checks again before signing', async () => {
+    show({ kind: 'synced', syncedAt: 1 })
+    calls.check.mockReturnValue(false)
+    click(byTestId('sync-move-key'))
+    expect(dialogShown()).toBe(false)
+    expect(calls.check).toHaveBeenCalledWith(syncKeyCost('move'), MOVE_ACTION)
+    calls.check.mockReturnValue(true)
+    click(byTestId('sync-move-key'))
+    expect(byTestId('cost-preview')?.textContent).toMatch(/DASH.*Shared storage may cost more/)
+    calls.check.mockReturnValue(false)
+    await submit('unfinished input')
+    expect(calls.move).not.toHaveBeenCalled()
+    expect((document.getElementById('sync-key-phrase') as HTMLTextAreaElement).value).toBe('unfinished input')
   })
 })
 

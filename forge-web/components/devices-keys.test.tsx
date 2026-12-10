@@ -107,7 +107,7 @@ afterEach(() => {
 describe('Disable all other keys', () => {
   it('counts the keys it would disable and lists them in a confirm dialog', async () => {
     await render()
-    expect(host.querySelector('[data-testid="disable-others"]')!.textContent).toMatch(/Disables the 4 signing keys other than this browser's, wallet sign-ins/)
+    expect(host.querySelector('[data-testid="disable-others"]')!.textContent).toMatch(/Disables the 4 authentication keys other than this browser's, wallet sign-ins/)
     expect(document.querySelector('[data-testid="disable-others-dialog"]')).toBeNull()
     await act(async () => button(/Disable all other keys/).click())
     const listed = [...document.querySelectorAll('[data-testid="disable-others-list"] li')].map((li) => li.getAttribute('data-key-id'))

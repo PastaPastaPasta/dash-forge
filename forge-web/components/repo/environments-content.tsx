@@ -17,6 +17,7 @@
  */
 
 import { Ticked } from '@/components/ui/ticked'
+import { PrivateSettingsLink } from '@/components/private-settings-link'
 import { useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertTriangle, Eye, EyeOff, KeyRound, Lock, Pencil, Plus, Users } from 'lucide-react'
@@ -125,9 +126,9 @@ function Environments({ home }: { home: RepoHome }): JSX.Element {
 }
 
 /** Why this tab can't change environments, leading into the `dg` command. */
-function editHint(maintainer: boolean, encryption: EnvironmentsRead['encryption'] | undefined): string {
+function editHint(maintainer: boolean, encryption: EnvironmentsRead['encryption'] | undefined): string | JSX.Element {
   if (!maintainer) return 'Only maintainers can change environments, here or with dg: '
-  if (encryption === 'none') return 'Add your encryption key to this browser (Settings → Members-only and private content) to change them here, or use dg: '
+  if (encryption === 'none') return <>Add your encryption key in <PrivateSettingsLink /> to change environments here, or use dg: </>
   return 'Unlock this tab to change them here, or use dg: '
 }
 

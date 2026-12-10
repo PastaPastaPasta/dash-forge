@@ -12,7 +12,7 @@ import { hexToBytes } from '@noble/hashes/utils.js'
 
 import { ACTIVE_NETWORK, type NetworkConfig } from '../constants'
 import type { ForgeIds } from '../deployments'
-import { idbDelete, idbGet, idbPut } from '../idb'
+import { idbGet, idbUpdate } from '../idb'
 import { authSdk, type WasmIdentity } from '../sdk/facade'
 import { asConsensusRefusal, broadcastPresigned, type WriteAuth } from '../sdk/write'
 import { assertWritesAllowed } from '../sdk/write'
@@ -341,6 +341,8 @@ export interface OrgJournal {
   readonly lockIndex: number
   readonly depositAddress: string
   readonly startHeight?: number | null
+  /** When an earlier, discarded setup at this address began (ms): its deposit still counts. */
+  readonly depositSince?: number
   readonly lockTxid?: string | null
   readonly lockRaw?: string | null
   readonly orgId?: string | null
@@ -350,7 +352,31 @@ export interface OrgJournal {
 const journalKey = (network: string, creator: string): string => `org-create:${network}:${creator}`
 
 export const readOrgJournal = (network: string, creator: string): Promise<OrgJournal | undefined> => idbGet<OrgJournal>('journal', journalKey(network, creator))
-export const clearOrgJournal = (network: string, creator: string): Promise<void> => idbDelete('journal', journalKey(network, creator))
+
+export const canDiscardOrg = (j: OrgJournal): boolean => !j.lockTxid && !j.lockRaw && !j.orgId && (!j.step || j.step === 'funding')
+
+/** Where a discarded setup watched for its deposit: the next one at that address watches from there, so DASH already sent counts. */
+interface DiscardedDeposit {
+  readonly depositAddress: string
+  readonly startHeight: number | null
+  readonly startedAt: number
+}
+
+const discardedKey = (network: string, creator: string): string => `org-create-from:${network}:${creator}`
+
+const depositStart = (j: Pick<OrgJournal, 'depositAddress' | 'startHeight' | 'startedAt' | 'depositSince'>): DiscardedDeposit => ({ depositAddress: j.depositAddress, startHeight: j.startHeight ?? null, startedAt: j.depositSince ?? j.startedAt })
+
+export async function discardOrgJournal(pending: OrgJournal): Promise<void> {
+  const key = journalKey(pending.network, pending.creator)
+  const from = discardedKey(pending.network, pending.creator)
+  await idbUpdate<OrgJournal>('journal', key, (current) => {
+    if (current === undefined) return []
+    if (current.change !== pending.change || !canDiscardOrg(current)) {
+      throw new Error('Creation has moved on. Check the saved progress before continuing.')
+    }
+    return [[key, undefined], [from, depositStart(current)]]
+  })
+}
 
 /** The registration key path of a member phrase (`dti`): `m/44'/<coin>'/17492'/1'/<i>'`. */
 export const registrationPath = (network: string, index: number): string => `m/44'/${network === 'mainnet' ? 5 : 1}'/17492'/1'/${index}'`
@@ -366,6 +392,7 @@ export interface Funding {
 }
 
 export interface CreateOptions {
+  readonly expectedChange?: string | null
   readonly label: string
   /** The member's name in the ceremony (their DPNS name or short id). */
   readonly name: string
@@ -391,36 +418,62 @@ export async function createOrganization(ctx: GrowContext, opts: CreateOptions):
   const now = opts.now ?? Date.now
   const unlocked = openPhrase(opts.phrase)
   const step = (s: CreateStep, detail?: string): void => opts.onStep?.(s, detail)
-  let journal: OrgJournal | undefined = await readOrgJournal(ctx.network, ctx.auth.identityId)
-  const key = await opts.funding.key(journal?.lockIndex ?? opts.lockIndex)
-  if (journal === undefined || journal.depositAddress !== key.address) {
-    journal = { network: ctx.network, creator: ctx.auth.identityId, label: opts.label, name: opts.name.slice(0, 64), change: newChangeId(), startedAt: now(), lockIndex: opts.lockIndex, depositAddress: key.address, startHeight: await opts.funding.startHeight().catch(() => null), step: 'funding' }
+  let saved = await readOrgJournal(ctx.network, ctx.auth.identityId)
+  if (opts.expectedChange !== undefined && opts.expectedChange !== (saved?.change ?? null)) {
+    throw new Error('Creation changed in another tab. Check the saved progress before continuing.')
+  }
+  const storageKey = journalKey(ctx.network, ctx.auth.identityId)
+  const key = await opts.funding.key(saved?.lockIndex ?? opts.lockIndex)
+  if (saved && saved.depositAddress !== key.address) {
+    throw new Error('Your organization key changed since this setup started, so its deposit address no longer matches. Sign in with the key you started with to continue.')
+  }
+  const fromKey = discardedKey(ctx.network, ctx.auth.identityId)
+  const earlier = saved ? undefined : await idbGet<DiscardedDeposit>('journal', fromKey)
+  const resumed = earlier?.depositAddress === key.address ? earlier : undefined
+  let journal: OrgJournal = saved ?? {
+    network: ctx.network,
+    creator: ctx.auth.identityId,
+    label: opts.label,
+    name: opts.name.slice(0, 64),
+    change: newChangeId(),
+    startedAt: now(),
+    lockIndex: opts.lockIndex,
+    depositAddress: key.address,
+    startHeight: resumed ? resumed.startHeight : await opts.funding.startHeight().catch(() => null),
+    ...(resumed ? { depositSince: resumed.startedAt } : {}),
+    step: 'funding',
   }
   const save = async (patch: Partial<OrgJournal>): Promise<void> => {
-    journal = { ...(journal as OrgJournal), ...patch }
-    await idbPut('journal', journalKey(ctx.network, ctx.auth.identityId), journal)
+    const next = { ...journal, ...patch }
+    await idbUpdate<OrgJournal>('journal', storageKey, (current) => {
+      if (current?.change !== saved?.change || current?.lockTxid !== saved?.lockTxid) {
+        throw new Error('Creation changed in another tab. Check the saved progress before continuing.')
+      }
+      return [[storageKey, next]]
+    })
+    saved = next
+    journal = next
   }
   await save({})
-  const j = (): OrgJournal => journal as OrgJournal
-  if (!j().lockTxid || !j().lockRaw) {
+  if (!journal.lockTxid || !journal.lockRaw) {
     step('funding')
     opts.onDeposit?.(key.address, 0)
-    const lock = await opts.funding.lock(key.address, key.privateKey, j().startHeight ?? { startedAt: j().startedAt }, (d) => opts.onDeposit?.(key.address, d))
+    const lock = await opts.funding.lock(key.address, key.privateKey, journal.startHeight ?? { startedAt: journal.depositSince ?? journal.startedAt }, (d) => opts.onDeposit?.(key.address, d))
     await save({ lockTxid: lock.txid, lockRaw: lock.raw })
   }
   step('funding', 'Proving the deposit…')
-  const proof = await opts.funding.prove({ txid: j().lockTxid as string, raw: j().lockRaw as string }, (s) => step('funding', s))
+  const proof = await opts.funding.prove({ txid: journal.lockTxid as string, raw: journal.lockRaw as string }, (s) => step('funding', s))
   const orgId = await identityIdOfLock(proof)
   await save({ orgId, step: 'keys' })
   const room = orgId
 
   step('keys')
   await ensureBound(ctx, orgId, room, unlocked.keys)
-  const label = j().label
-  const t0 = j().startedAt
-  const name = j().name ?? opts.name
-  const solo = soloCeremony({ seed: unlocked.seed, keys: unlocked.keys, room, network: ctx.network, label, name, creator: ctx.auth.identityId, change: j().change, at: (i) => new Date(t0 + i * 1000).toISOString() })
-  await postEnvelopes(ctx, orgId, solo.envelopes, `org-create:${j().change}`)
+  const label = journal.label
+  const t0 = journal.startedAt
+  const name = journal.name ?? opts.name
+  const solo = soloCeremony({ seed: unlocked.seed, keys: unlocked.keys, room, network: ctx.network, label, name, creator: ctx.auth.identityId, change: journal.change, at: (i) => new Date(t0 + i * 1000).toISOString() })
+  await postEnvelopes(ctx, orgId, solo.envelopes, `org-create:${journal.change}`)
   const c = solo.state.ceremonies[solo.cid] as Ceremony
   const keys = setKeys(c)
 
@@ -443,7 +496,7 @@ export async function createOrganization(ctx: GrowContext, opts: CreateOptions):
   await opts.pointer?.(orgId, { room, cid: solo.cid, organizer: ctx.auth.identityId, label })
   const record: OrgRecord = { network: ctx.network, orgId, room, relay: RELAY_ORIGIN, authPub: unlocked.keys.authPub, label, threshold: 1, members: [{ index: 1, name, authPub: unlocked.keys.authPub }], identityId: ctx.auth.identityId, boundKeys: [unlocked.keys.authPub] }
   saveOrg(record)
-  await clearOrgJournal(ctx.network, ctx.auth.identityId)
+  await idbUpdate<OrgJournal>('journal', storageKey, (current) => current?.change === journal.change ? [[storageKey, undefined], [fromKey, undefined]] : [])
   step('done')
   return record
 }

@@ -31,7 +31,7 @@ export async function syncedMemberKey(orgKey: OrgKey, record: OrgRecord): Promis
   }
 }
 
-export const noSyncedKeyText = (label: string): string => `Your synced settings don't hold your key for ${label}. Enter its seed phrase.`
+export const noSyncedKeyText = (label: string): string => `Your synced settings don't hold your key for ${label}. Enter its recovery phrase.`
 
 /** A locked tab can't tell sync that is off from sync that is locked: Unlock first, the phrase one step away. */
 export function LockedTabUnlock({

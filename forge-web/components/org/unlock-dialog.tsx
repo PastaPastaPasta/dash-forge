@@ -89,9 +89,9 @@ export function UnlockDialog({
   }
 
   const description = !forgeRoom
-    ? `Enter the seed phrase you use in multisig.dashhq.org for ${record.label}. It stays in this tab's memory until you close the tab or sign out.`
+    ? `Enter the recovery phrase you use in multisig.dashhq.org for ${record.label}. It stays in this tab's memory until you close the tab or sign out.`
     : step === 'phrase'
-      ? `Enter your organization key for ${record.label}. It stays in this tab's memory until you close the tab or sign out.`
+      ? `Enter your organization recovery phrase for ${record.label}. It stays in this tab's memory until you close the tab or sign out.`
       : `Forge keeps your organization key for ${record.label} with your synced settings.`
 
   return (

@@ -15,6 +15,7 @@
  */
 
 import { Ticked } from '@/components/ui/ticked'
+import Link from 'next/link'
 import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import { useEffect, useRef, useState } from 'react'
 import { KeyRound, Trash2 } from 'lucide-react'
@@ -42,7 +43,7 @@ import {
 import { onEncryptionKeyChange, removeEncryptionKey, storedEncryptionKeyIds } from '@/lib/auth/vault'
 import { errorMessage } from '@/lib/utils'
 import { otherIdentityFileMessage } from '@/lib/auth/controller'
-import { PRIVATE_REPOS_ANCHOR } from '@/lib/settings-links'
+import { PRIVATE_REPOS_ANCHOR, syncSettingsHref } from '@/lib/settings-links'
 import { Button } from '@/components/ui/button'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Field, Input, Textarea } from '@/components/ui/input'
@@ -130,6 +131,7 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
       if (id === null) {
         setError('This identity has no encryption key that opens with that. Register one (Register a new key), or run `dg auth keys add --encryption`.')
       } else {
+        if (phrase.current) phrase.current.value = ''
         setNote(`Members-only and private content can be read and written here: encryption key ${id} is stored in this browser.`)
         // A new encryption key: this device's passkeys that held the old one are encrypted again
         // (no prompt, no spend when there are none). A failure only leaves them at "Needs update".
@@ -140,7 +142,6 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
     } finally {
       setBusy(false)
       if (pasted.current) pasted.current.value = ''
-      if (phrase.current) phrase.current.value = ''
     }
   }
 
@@ -251,10 +252,11 @@ export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): J
         <div className="mt-3 space-y-3">
           {phraseIsAdvanced() && keyIds === null ? (
             <p className="text-[12px] text-anvil-600 dark:text-anvil-300" data-testid="encryption-phrase-only">
-              Wallets can&apos;t share your encryption key yet. To read and write private content here, add it below.
+              If your wallet shares an encryption key at sign-in, protect this browser with a passkey or passphrase to keep it. If your sync key moved, add it in{' '}
+              <Link href={syncSettingsHref()} className="text-forge-700 underline dark:text-forge-400">Settings → Sync</Link>. For a separate encryption key, use Advanced below.
             </p>
           ) : null}
-          <PhraseAdvanced label={keyIds === null ? 'Advanced: add your encryption key (recovery phrase, identity file or key)' : 'Advanced: add another encryption key'} testId="encryption-advanced">
+          <PhraseAdvanced label={keyIds === null ? 'Advanced: add your encryption key (recovery phrase, identity file or key)' : 'Advanced: add another encryption key'} testId="encryption-advanced" onToggle={(open) => { if (!open && phrase.current) phrase.current.value = '' }}>
           <p className="text-dense font-medium">{keyIds === null ? 'Read and write members-only and private content' : 'Add another encryption key'}</p>
           <div role="tablist" aria-label="Encryption key method" className="inline-flex flex-wrap rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750" onKeyDown={onTabListKeyDown}>
             {(

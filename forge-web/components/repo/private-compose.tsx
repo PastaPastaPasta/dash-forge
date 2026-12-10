@@ -7,6 +7,7 @@
  * holding it). The seal itself happens in `lib/repo/private-writes.ts` on every write.
  */
 
+import { PrivateSettingsLink } from '@/components/private-settings-link'
 import type { RepoRef } from '@/lib/repo'
 import type { RepoHome } from '@/lib/view'
 import { FORMER_MEMBER_TEXT } from '@/lib/view/audience'
@@ -21,6 +22,8 @@ import { BODY_LIMIT, TITLE_LIMIT, textUse, type TextLimit } from '@/lib/view/tex
 import { TextCounter } from '@/components/ui/text-counter'
 import { LongComposeNote, type LongCompose } from '@/components/repo/long-body'
 
+const ADD_ENCRYPTION_KEY = 'Add your encryption key to this browser to write to this private repo.'
+
 /** For a public repo: always null. For a private one: null when sealed writes can go ahead, else why not. */
 export function privateComposeBlock(home: RepoHome, thread: 'public' | 'members' | 'specificPeople' = 'public', writtenWhilePrivate = false): string | null {
   // A member removed since reads a members-only thread they held the key for, but can't reply:
@@ -33,7 +36,7 @@ export function privateComposeBlock(home: RepoHome, thread: 'public' | 'members'
 /** {@link privateComposeBlock} from a repo and its private access (components without a home). */
 export function privateWriteBlock(repo: RepoRef, access: RepoHome['private']): string | null {
   if (repo.visibility !== 'private') return null
-  if (access?.access === 'no-key') return 'Add your encryption key to this browser (Settings → Members-only and private content) to write to this private repo.'
+  if (access?.access === 'no-key') return ADD_ENCRYPTION_KEY
   if (access?.access === 'locked') return 'Unlock to write to this private repo.'
   if (access?.access === 'bot') return BOT_WRITE_TEXT
   if (access?.access !== 'member') return 'Only members can write to a private repo.'
@@ -44,7 +47,7 @@ export function privateWriteBlock(repo: RepoRef, access: RepoHome['private']): s
 export function PrivateComposeNote({ reason }: { reason: string }): JSX.Element {
   return (
     <p className="text-dense text-anvil-500 dark:text-anvil-400" data-testid="private-compose-note">
-      {reason}
+      {reason === ADD_ENCRYPTION_KEY ? <>To write to this private repo, add your encryption key in <PrivateSettingsLink />.</> : reason}
     </p>
   )
 }

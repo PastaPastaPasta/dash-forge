@@ -124,7 +124,7 @@ export function ConnectFlow({ initial = '' }: { initial?: string }): JSX.Element
           setPhrase(EMPTY_PHRASE)
         }}
         title={`Connect ${candidate?.label ?? 'the organization'}?`}
-        description="Your seed phrase shows which member you are. Forge records on Platform that this Forge identity is that member, so you can sign from any device."
+        description="Your recovery phrase shows which member you are. Forge records on Platform that this Forge identity is that member, so you can sign from any device."
         cost={memberCost}
         confirmLabel="Connect"
         successNote="Connected"

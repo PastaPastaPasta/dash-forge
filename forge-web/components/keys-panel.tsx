@@ -26,7 +26,7 @@ import { keyBudgetWords, keyOriginLabel, renewableInWallet, renewsInWallet } fro
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { FORGET_DELETES, topUpStays } from '@/components/top-up-stays'
 import { KeyTopUpDialog } from '@/components/key-top-up-dialog'
-import { KeyRevokeDialog } from '@/components/key-revoke-dialog'
+import { canDisconnectInWallet, KeyRevokeDialog } from '@/components/key-revoke-dialog'
 import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import { PendingRenewal } from '@/components/pending-renewal'
 import { useConfirmAction, type ConfirmActionOptions } from '@/components/ui/confirm-action'
@@ -34,7 +34,7 @@ import { useConfirmAction, type ConfirmActionOptions } from '@/components/ui/con
 /** Shown before deleting a stored key: for a wallet-granted key this is the only copy. */
 export const FORGET_CONFIRM: ConfirmActionOptions = {
   title: "Forget this browser's key?",
-  body: `This deletes the key from this device but doesn't revoke it. It stays valid until it expires, and a wallet key never does: use "Revoke on Platform" for that. ${FORGET_DELETES}`,
+  body: `Forgetting removes the key from this device. Any other copy can still sign while the key is valid on Platform. ${FORGET_DELETES}`,
   confirmLabel: 'Forget key',
 }
 
@@ -49,8 +49,14 @@ export const FORGET_DISABLED_CONFIRM: ConfirmActionOptions = {
  * {@link FORGET_CONFIRM} ({@link FORGET_DISABLED_CONFIRM} for a key found `disabled`), saying
  * what stays when the identity was topped up here.
  */
-export async function forgetConfirm(identityId: string, { disabled = false }: { readonly disabled?: boolean } = {}): Promise<ConfirmActionOptions> {
-  const base = disabled ? FORGET_DISABLED_CONFIRM : FORGET_CONFIRM
+export async function forgetConfirm(identityId: string, { disabled = false, unlimited, walletDisconnect = false }: { readonly disabled?: boolean; readonly unlimited?: boolean; readonly walletDisconnect?: boolean } = {}): Promise<ConfirmActionOptions> {
+  let base = disabled ? FORGET_DISABLED_CONFIRM : FORGET_CONFIRM
+  if (!disabled && unlimited !== undefined) {
+    const revoke = unlimited
+      ? 'Other copies can still sign. Use Disable key on Platform to stop them.'
+      : `Other copies can sign until the key expires. To disable it now, ${walletDisconnect ? 'disconnect Dash Forge in DashPay for Android or use Revoke on Platform' : 'use Revoke on Platform'}.`
+    base = { ...base, body: `Forgetting removes the key from this device. ${revoke} ${FORGET_DELETES}` }
+  }
   const stays = await topUpStays(identityId)
   return stays === null ? base : { ...base, body: `${base.body} ${stays}` }
 }
@@ -60,11 +66,11 @@ export async function forgetConfirm(identityId: string, { disabled = false }: { 
  * just dropped; a stored one is forgotten after {@link forgetConfirm}. Render the returned dialog.
  */
 export function useSignOut(): readonly [() => void, JSX.Element | null] {
-  const { identity, storage, logout, forget } = useAuth()
+  const { identity, storage, logout, forget, origin, unlimitedKey, heldOnly } = useAuth()
   const [confirm, confirmDialog] = useConfirmAction()
   const signOut = (): void => {
     if (storage === 'session' || identity === null) return void logout()
-    void forgetConfirm(identity)
+    void forgetConfirm(identity, { unlimited: unlimitedKey, walletDisconnect: canDisconnectInWallet(origin, unlimitedKey, heldOnly) })
       .then(confirm)
       .then((ok) => (ok ? forget(identity) : undefined))
   }
@@ -209,6 +215,9 @@ export function KeysPanel(): JSX.Element {
           </>
         )}
       </div>
+      {storage === 'vault' && phraseIsAdvanced() && canDisconnectInWallet(origin, unlimitedKey, heldOnly) ? (
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">To disable this key in DashPay for Android, open More → Tools → Connections and disconnect Dash Forge.</p>
+      ) : null}
       {storage === 'vault' ? (
         <PhraseAdvanced testId="key-master-actions">
           <div className="flex flex-wrap gap-2">

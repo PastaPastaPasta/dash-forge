@@ -22,7 +22,7 @@ import { setActive } from '@/lib/user-sync/overlay'
 import { forgeUserPort } from '@/lib/user-sync/platform'
 import { syncedAt, syncUserSettings } from '@/lib/user-sync/service'
 import { assertMoveFinished, moveUnfinished, pendingMove } from '@/lib/user-sync/unfinished-move'
-import { dropSyncedStorage, onLocalSettingsChange, requestUserSync, syncSubject, setSyncSubject, subscribeUserSync, userSyncStatus, type UserSyncStatus } from '@/lib/user-sync/session'
+import { dropSyncedStorage, onLocalSettingsChange, requestUserSync, syncSubject, setSyncSubject, settingsSyncOn, subscribeUserSync, userSyncStatus, type UserSyncStatus } from '@/lib/user-sync/session'
 
 /** The least time between two syncs a tab switch starts. */
 const VISIBILITY_SYNC_MS = 60_000
@@ -125,4 +125,14 @@ export function quietSigner(controller: AuthController, signer: WriteAuth): Writ
 
 export function useUserSyncStatus(): UserSyncStatus {
   return useSyncExternalStore(subscribeUserSync, userSyncStatus, userSyncStatus)
+}
+
+export type IdentitySettingsSync = 'on' | 'unknown' | 'unavailable'
+
+export function useIdentitySettingsSync(): IdentitySettingsSync {
+  const status = useUserSyncStatus()
+  if (ACTIVE_NETWORK.v2?.user === undefined) return 'unavailable'
+  if (settingsSyncOn(status) || status.kind === 'moved' || status.kind === 'behind') return 'on'
+  if (status.kind === 'local' && (status.syncedAt !== null || status.addKey)) return 'on'
+  return 'unknown'
 }
