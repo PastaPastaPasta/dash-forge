@@ -220,7 +220,7 @@ describe('GithubStep: informational hints and private sources', () => {
     await check(repo())
     expect(host.textContent).toContain(`${more ? 'At least ' : ''}${count} Forge ${count === 1 ? 'repo says it mirrors' : 'repos say they mirror'} github.com/alice/project`)
     expect(host.textContent).toContain('Anyone can keep their own copy.')
-    expect(host.querySelector('a[href^="/github.com/alice/project"]')).not.toBeNull()
+    expect(host.querySelector('a[href^="/github.com"]')?.getAttribute('href')).toMatch(/^\/github\.com\/?\?owner=alice&name=project$/)
   })
 })
 

@@ -21,7 +21,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AlreadyStoredError, UnlockNeededError } from '@/lib/auth/controller'
-import { PlatformPasskeyError } from '@/lib/auth/passkey-vault/service'
+import { PasskeyError } from '@/lib/vendor/platform-auth/passkey-vault'
+import { platformPasskeyError, PlatformPasskeyError } from '@/lib/auth/passkey-vault/service'
 import type { VaultInfo } from '@/lib/auth/vault'
 import { TopUpSheet } from './top-up-sheet'
 import { useUiStore } from '@/hooks/use-ui-store'
@@ -38,6 +39,7 @@ const auth = {
   storage: null as 'vault' | 'session' | null,
   vaults: [] as VaultInfo[],
   lastIdentity: null as string | null,
+  adoptHandoffKey: vi.fn(),
   importIdentity: vi.fn(),
   forget: vi.fn(async () => undefined),
   logout: vi.fn(),
@@ -117,6 +119,7 @@ vi.mock('@/contexts/auth-context', () => ({
     vaultsError: null,
     reloadVaults: () => undefined,
     limitedKeys: true,
+    adoptHandoffKey: auth.adoptHandoffKey,
     importIdentity: auth.importIdentity,
     unlock: auth.unlock,
     forget: auth.forget,
@@ -135,6 +138,7 @@ vi.mock('@/contexts/auth-context', () => ({
     controller: {
       supportsLimitedKeys: () => false,
       checkGroup: async () => ({ notice: null }),
+      handoffBlocker: async () => null,
       walletSignInBlocker: async () => null,
       checkFileNetwork: (key: string | null) => {
         if (key !== null && key !== 'devnet-sakura') throw new Error(`This identity file is for ${key}, but this site is on devnet-sakura.`)
@@ -330,7 +334,7 @@ describe('QW-010: the words find a key this browser already holds', () => {
     await click(byText("Create this browser's key"))
     expect(q('[data-testid="renew-unlock"]')).not.toBeNull()
     expect(vi.mocked(Element.prototype.scrollIntoView).mock.calls.length).toBeGreaterThan(scrolled)
-    await click(byText('Sign out of this tab, then replace the key'))
+    await click(byText('Lock this browser, then replace the key'))
     expect(auth.logout).toHaveBeenCalledTimes(1)
     expect(q('[data-testid="renew-unlock"]')).toBeNull()
   })
@@ -534,13 +538,21 @@ describe('QA wave 2 (bonsia): sign-in intent and polish', () => {
     act(() => useUiStore.getState().openLogin(undefined, { action: 'read this private repo', privateRepo: true }))
     await flush()
     expect(host.ownerDocument.body.textContent).toMatch(/Sign in to read this private repo/)
-    expect(q('[data-testid="signin-intent"]')!.textContent).toMatch(/Read and write members-only and private content/)
+    expect(q('[data-testid="signin-intent"]')!.textContent).toMatch(/Other ways to sign in, use your identity file or dg/)
     await click(q('[data-testid="tile-import"]'))
     expect(q<HTMLInputElement>('[data-testid="enable-private-repos"]')!.checked).toBe(true)
     // D25: the box also opens members-only content in public repos, so it does not say "private" alone.
     const label = q('[data-testid="enable-private-repos"]')!.closest('label')!.textContent!
     expect(label).toMatch(/^Read and write members-only and private content/)
     expect(label).toMatch(/members-only content in public repos/)
+  })
+
+  it('points a DashPay identity to its wallet on mainnet', async () => {
+    network.override = 'mainnet'
+    auth.vaults = []
+    act(() => useUiStore.getState().openLogin(undefined, { privateRepo: true, action: 'read this private repo' }))
+    await flush()
+    expect(q('[data-testid="signin-intent"]')!.textContent).toContain('Sign in with your wallet and protect this browser. If your identity has its own Forge encryption key, import it in Settings.')
   })
 
   it('QW2-031: an identity file for another network is refused when it is picked', async () => {
@@ -616,6 +628,41 @@ describe('QA wave 3 (bonsia): the import form', () => {
       q<HTMLInputElement>('#vault-passphrase-2')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
     expect(auth.importIdentity).not.toHaveBeenCalled()
+  })
+
+  it('can replace a locked renewal with dg, keeping the target identity and locking only on submit', async () => {
+    auth.identity = ID
+    auth.keyId = 6
+    auth.unlockScope = 'signing'
+    auth.vaults.unshift({ identityId: OTHER, keyId: 3, createdAt: 2, methods: ['device'] })
+    auth.logout.mockImplementationOnce(() => {
+      auth.identity = null
+      auth.keyId = null
+      auth.unlockScope = null
+    })
+    auth.adoptHandoffKey.mockRejectedValueOnce(new UnlockNeededError()).mockRejectedValueOnce(new Error('Reply expired')).mockResolvedValueOnce({})
+    act(() => useUiStore.getState().openLogin('renew'))
+    await flush()
+    await click(byText('With dg'))
+    expect(q('[data-testid="dg-unlock"]')).not.toBeNull()
+    await click(byText('Replace this key with dg'))
+    expect(q('[data-testid="dg-unlock"]')).toBeNull()
+    expect(auth.logout).not.toHaveBeenCalled()
+    act(() => type(q<HTMLTextAreaElement>('#dg-reply')!, 'test reply'))
+    act(() => type(q<HTMLInputElement>('#vault-passphrase')!, 'a new passphrase'))
+    act(() => type(q<HTMLInputElement>('#vault-passphrase-2')!, 'a new passphrase'))
+    await click(byText("Renew this browser's key"))
+    expect(auth.logout).toHaveBeenCalledTimes(1)
+    expect(auth.adoptHandoffKey).toHaveBeenCalledTimes(2)
+    expect(q('[role="alert"]')?.textContent).toContain('Reply expired')
+    const command = q('[data-testid="dg-handoff"] pre')?.textContent
+    expect(command).toContain(`--for-identity ${ID}`)
+    expect(command).toContain('--replace 6')
+    expect(q('[data-testid="protect-why"]')).toBeNull()
+    act(() => type(q<HTMLTextAreaElement>('#dg-reply')!, 'another test reply'))
+    await click(byText("Renew this browser's key"))
+    expect(auth.adoptHandoffKey).toHaveBeenCalledTimes(3)
+    expect(auth.adoptHandoffKey.mock.lastCall?.[3]).toEqual({ renew: true, identityId: ID })
   })
 
   it("QW3-007: a key that only got staged is no key to replace: no false renewal copy", async () => {
@@ -885,10 +932,10 @@ describe('Sign in with a passkey (passkeys that hold a key on Platform)', () => 
 
   it('says a browser-only passkey only unlocks the browser that made it', async () => {
     auth.passkeyProblem = null
-    auth.signInWithPasskey.mockRejectedValueOnce(new PlatformPasskeyError('This passkey only unlocks the browser that made it. Use it there, or sign in another way.', 'not-vault'))
+    auth.signInWithPasskey.mockRejectedValueOnce(platformPasskeyError(new PasskeyError('Local passkey', 'not-vault')))
     await openChooser()
     await click(q('[data-testid="tile-passkey"]'))
-    expect(q('[role="alert"]')!.textContent).toMatch(/only unlocks the browser that made it/)
+    expect(q('[role="alert"]')!.textContent).toMatch(/Settings → Devices & keys → Passkeys for other devices/)
     expect(q('[data-testid="passkey-unlock-instead"]')).toBeNull()
     expect(useUiStore.getState().loginOpen).toBe(true)
   })

@@ -72,14 +72,14 @@ describe('ScanSafety (under Details)', () => {
     const limits = host.querySelector('[data-testid="scan-warning-limits"]')!.textContent
     expect(limits).toContain('within the limits above')
     expect(limits).not.toContain('no spending limit or expiry')
-    expect(host.textContent).not.toContain('encryption key')
+    expect(limits).not.toContain('encryption key')
   })
 
   it('where settings sync, says a scan can also give the sync key and that disabling keys does not undo it', () => {
     act(() => root.render(<ScanSafety syncs />))
-    expect(host.querySelector('[data-testid="scan-warning-sync"]')!.textContent).toContain('Disabling keys')
+    expect(host.querySelector('[data-testid="scan-warning-sync"]')!.textContent).toContain('Disabling keys won’t undo access. To protect future settings, move sync to a new key.')
     expect(host.querySelector('[data-testid="scan-warning-rotate"]')!.getAttribute('href')).toContain('/docs/rotate-storage-credentials/#if-a-site-may-have-your-settings-sync-key')
-    expect(host.textContent).not.toContain('encryption key')
+    expect(host.textContent).toContain('Without your own Forge encryption key, it also reads private repos and members-only content.')
   })
 
   it('where nothing syncs, says nothing about a sync key', () => {

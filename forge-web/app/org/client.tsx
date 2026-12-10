@@ -29,6 +29,7 @@ import { dismissedRequests, subscribeDismissed, type OrgRecord } from '@/lib/org
 import { NEW_ORG_PARAM, orgNetworkName } from '@/lib/org/gate'
 import { otherNetworkSite } from '@/lib/network-sites'
 import { listReposByOwner } from '@/lib/view'
+import { identityHref } from '@/lib/view/profile-links'
 import { shortIdentity } from '@/lib/view/format'
 
 export const NOT_ON_MAINNET = 'Organizations are not available on mainnet yet.'
@@ -106,7 +107,7 @@ function OrgHub({ invite, fresh }: { invite: string; fresh: boolean }): JSX.Elem
       </div>
     )
   }
-  const create = <NewOrganization onDone={(orgId) => router.push(`/org/?id=${encodeURIComponent(orgId)}`)} />
+  const create = <NewOrganization key={identity} onDone={(orgId) => router.push(`/org/?id=${encodeURIComponent(orgId)}`)} />
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-xl">Organizations</h1>
@@ -210,6 +211,7 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
       <h1 className="text-xl" data-testid="org-title">
         {shownRecord.label} · Organization · {signersText(shownRecord.threshold, shownRecord.members.length)}
       </h1>
+      <OrgProfileLink orgId={orgId} />
 
       {view?.reconnect ? (
         <div className="space-y-3" data-testid="org-reconnect">
@@ -264,19 +266,23 @@ function OrgPage({ orgId }: { orgId: string }): JSX.Element {
       <OrgRepos orgId={orgId} canCreate />
 
       <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
-        <summary className="cursor-pointer text-prose">Members ({shownRecord.members.length})</summary>
+        <summary className="cursor-pointer text-prose">Signers ({shownRecord.members.length})</summary>
         <ul className="mt-2 space-y-1 text-dense">
           {shownRecord.members.map((m) => (
             <li key={m.authPub}>
-              {m.name ? givenName(m.name) : `Member ${m.index}`}
+              {m.name ? givenName(m.name) : `Signer ${m.index}`}
               {m.authPub === shownRecord.authPub ? <span className="text-anvil-500 dark:text-anvil-400"> (you)</span> : null}
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">Members and the threshold change in multisig.dashhq.org.</p>
+        <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">Change signers and the number of signatures required at multisig.dashhq.org.</p>
       </details>
     </div>
   )
+}
+
+function OrgProfileLink({ orgId }: { orgId: string }): JSX.Element {
+  return <Link href={identityHref(orgId)} className="text-dense text-forge-700 underline dark:text-forge-400">View public profile</Link>
 }
 
 /**
@@ -294,6 +300,7 @@ function VisitorOrgPage({ orgId }: { orgId: string }): JSX.Element {
       <h1 className="flex flex-wrap items-center gap-2 text-xl" data-testid="org-title">
         {name} <OwnerChip ownerId={orgId} />
       </h1>
+      <OrgProfileLink orgId={orgId} />
       {identity !== null && owner.isOrg && owner.forgeMade === false ? (
         <details className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="org-connect-more">
           <summary className="cursor-pointer text-prose">One of its members? Connect it</summary>
@@ -388,6 +395,7 @@ function ForgeOrgPage({ orgId, record, requestId, sent }: { orgId: string; recor
       <h1 className="text-xl" data-testid="org-title">
         {label} · Organization · {signersText(threshold, size)}
       </h1>
+      <OrgProfileLink orgId={orgId} />
       {sent && requestId !== '' && (linked === null || focused !== null) ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-forge-500 p-4" data-testid="org-send">
           <p className="text-dense">Send this to your co-signers. They sign it from this page.</p>

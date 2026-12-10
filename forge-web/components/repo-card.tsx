@@ -39,13 +39,16 @@ export function RepoCard({
     <div className="group flex h-full flex-col rounded-lg border border-anvil-200 bg-white p-4 transition-colors hover:border-forge-400/60 dark:border-anvil-800 dark:bg-anvil-900">
       <div className="flex items-center gap-2">
         {repo.visibility === 'private' ? (
-          <Lock className="h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-label="private" />
+          <Lock className="h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
         ) : (
           <GitBranch className="h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
         )}
         <Link href={href} className="min-w-0 truncate font-mono text-prose text-anvil-900 hover:text-forge-800 coarse:-my-3 coarse:min-w-11 coarse:py-3 dark:text-anvil-50 dark:hover:text-forge-400">
           {repo.name}
         </Link>
+        {repo.visibility === 'private' ? (
+          <span className="shrink-0 rounded bg-anvil-100 px-1.5 py-0.5 text-[11px] text-fg-muted dark:bg-anvil-800">Private</span>
+        ) : null}
         {repo.role || badge ? (
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
             {repo.role ? (

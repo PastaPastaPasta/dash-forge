@@ -124,8 +124,7 @@ export default function NewRepoPage(): JSX.Element {
     const asked = new URLSearchParams(window.location.search).get('owner')
     if (asked && orgs.some((r) => r.orgId === asked)) setOwner(asked)
   }, [orgs])
-  const effectiveOwner = identity === null && orgs.length > 0 && owner === '' ? (orgs[0]?.orgId ?? '') : owner
-  const org = useOrgRequester(effectiveOwner || null)
+  const org = useOrgRequester(identity ? owner || null : null)
   const orgRecord = org.record
   const forOrg = orgRecord !== null
   // A returning owner's repo costs less than the first (D-011): read which it is.
@@ -157,6 +156,7 @@ export default function NewRepoPage(): JSX.Element {
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('visibility') === 'private') setVisibility('private')
   }, [])
+  const orgNeedsPublic = forOrg && visibility === 'private'
   const isPrivate = visibility === 'private' && !forOrg
   // A private create wraps its key from the encryption key in this browser's vault, and so does
   // a public one that turns members-only content on: read it for both.
@@ -276,6 +276,8 @@ export default function NewRepoPage(): JSX.Element {
   // What a 1-of-1 organization's create actually charges: the member's consent; the rest the organization pays.
   const soloCost = soloOrg === null ? null : previewSoloRepoCreate(confirm ?? { name: repoName ?? 'x' }, orgCreation.data ?? { first: {}, rest: { contract: false } }, firsts)
 
+  const memberCost = forOrg ? soloCost?.member ?? org.cost(3, cost).member : null
+
   const create = async (i: CreateRepoInput, intent?: string): Promise<void> => {
     if (orgRecord !== null && forge) {
       await org.submit((s) => newRepoRequest(s, forge, orgRecord.orgId, orgRecord.label, i, org.solo ? signer?.identityId : undefined), intent, soloCost ?? undefined)
@@ -322,7 +324,7 @@ export default function NewRepoPage(): JSX.Element {
     )
   }
 
-  if (!identity && orgs.length === 0) {
+  if (!identity) {
     return (
       <AppShell>
         <EmptyState
@@ -362,8 +364,8 @@ export default function NewRepoPage(): JSX.Element {
                 </label>
               ) : null}
               {orgs.map((r) => (
-                <label key={r.orgId} className={'flex items-center gap-2 rounded-md border px-3 py-2 text-dense ' + (effectiveOwner === r.orgId ? 'border-forge-500 bg-forge-500/10' : 'border-anvil-200 dark:border-anvil-750')}>
-                  <input type="radio" name="repo-owner" checked={effectiveOwner === r.orgId} onChange={() => setOwner(r.orgId)} />
+                <label key={r.orgId} className={'flex items-center gap-2 rounded-md border px-3 py-2 text-dense ' + (owner === r.orgId ? 'border-forge-500 bg-forge-500/10' : 'border-anvil-200 dark:border-anvil-750')}>
+                  <input type="radio" name="repo-owner" checked={owner === r.orgId} onChange={() => setOwner(r.orgId)} />
                   {r.label}
                 </label>
               ))}
@@ -408,7 +410,6 @@ export default function NewRepoPage(): JSX.Element {
             <Textarea id="repo-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What is this repo for?" className="min-h-[64px]" maxLength={500} />
           </Field>
 
-          {forOrg ? null : (
           <fieldset>
             <legend className="mb-1 text-dense font-medium">Visibility</legend>
             <div role="radiogroup" aria-label="Visibility" onKeyDown={onRadioGroupKeyDown} className="grid gap-2 sm:grid-cols-2">
@@ -423,7 +424,8 @@ export default function NewRepoPage(): JSX.Element {
                   type="button"
                   role="radio"
                   aria-checked={visibility === v}
-                  tabIndex={radioTabIndex(visibility === v, i, true)}
+                  disabled={forOrg && v === 'private'}
+                  tabIndex={forOrg && v === 'public' ? 0 : radioTabIndex(visibility === v, i, true)}
                   data-testid={`visibility-${v}`}
                   onClick={() => setVisibility(v)}
                   className={
@@ -434,13 +436,12 @@ export default function NewRepoPage(): JSX.Element {
                   <Icon className="mt-0.5 h-4 w-4 shrink-0 text-anvil-500" aria-hidden />
                   <span>
                     <span className="font-medium">{label}</span>
-                    <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">{hint}</span>
+                    <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">{forOrg && v === 'private' ? 'Organizations can only own public repos for now.' : hint}</span>
                   </span>
                 </button>
               ))}
             </div>
           </fieldset>
-          )}
           {!isPrivate && !forOrg ? (
             <details ref={membersDetailsRef} data-testid="new-members-details" className="rounded-md border border-anvil-200 px-3 py-2 dark:border-anvil-750">
               <summary className="cursor-pointer text-dense font-medium text-anvil-700 coarse:flex coarse:min-h-11 coarse:items-center dark:text-anvil-200">
@@ -575,11 +576,14 @@ export default function NewRepoPage(): JSX.Element {
           ) : null}
 
           {orgRecord ? (
-            <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="new-org-note">
-              {org.solo
-                ? `${orgRecord.label} creates it now and pays the fee. You also get Maintain access, so you push with your own identity.`
-                : `This creates a request. The repository is created once ${requestSigners(orgRecord)} sign; the organization pays the fee.`}
-            </p>
+            <div className="space-y-2" data-testid="new-org-note">
+              <p className="text-dense text-anvil-600 dark:text-anvil-300">
+                {org.solo
+                  ? `${orgRecord.label} creates it now and pays for the repo. You also get Maintain access, so you push with your own identity.`
+                  : `The organization pays to create the repo once ${requestSigners(orgRecord)} sign your request.`}
+              </p>
+              {memberCost && <CostPreview cost={memberCost} label="You pay" />}
+            </div>
           ) : (
           <div className="space-y-1.5">
             <CostPreview cost={cost} />
@@ -616,6 +620,7 @@ export default function NewRepoPage(): JSX.Element {
               nameError ??
               branchError ??
               (forOrg ? null : guard.disabledReason) ??
+              (orgNeedsPublic ? 'Choose Public to continue, or choose yourself as owner to keep the repo private.' : null) ??
               privateBlocked ??
               (name.trim() === '' ? 'Enter a repository name to continue.' : null)
             return (
@@ -656,13 +661,13 @@ export default function NewRepoPage(): JSX.Element {
         description={
           orgRecord
             ? org.solo
-              ? `${orgRecord.label} will own it and be its maintainer, and you get Maintain access (your consent comes first). ${confirm ? protectionNote(confirm) : ''}The name is permanent.`
-              : `${orgRecord.label} will own it and be its maintainer. ${confirm ? protectionNote(confirm) : ''}It is created ${onceSigned(orgRecord)} The name is permanent.`
+              ? `${orgRecord.label} will own and maintain this public repo, and you get Maintain access (your consent comes first). ${confirm ? protectionNote(confirm) : ''}The name is permanent.`
+              : `${orgRecord.label} will own and maintain this public repo. ${confirm ? protectionNote(confirm) : ''}It is created ${onceSigned(orgRecord)} The name is permanent.`
             : confirm?.visibility === 'private'
             ? `You'll be its maintainer. ${protectionNote(confirm)}${PRIVATE_FACTS.map((f) => f.charAt(0).toUpperCase() + f.slice(1)).join('. ')}. The name is permanent. It can be made public later, but never private again. Repos can be archived but not deleted.`
             : `You'll be its maintainer. ${confirm ? protectionNote(confirm) : ''}${confirm?.membersOnly === true ? 'Members-only content will be on: members can post things only members can read. ' : ''}The name is permanent, and repos can be archived but not deleted.`
         }
-        cost={forOrg ? (soloCost ? soloCost.member : org.cost(3, cost).member) : confirm ? costOf(confirm) : cost}
+        cost={memberCost ?? (confirm ? costOf(confirm) : cost)}
         {...(soloCost ? { orgCost: soloCost.org } : {})}
         confirmLabel={forOrg ? (org.solo ? 'Sign & create' : 'Sign & ask co-signers') : 'Sign & create'}
         {...(forOrg

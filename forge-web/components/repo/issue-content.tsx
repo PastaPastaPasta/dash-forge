@@ -932,7 +932,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
               <div className="mt-2 flex flex-wrap gap-2">
                 {caps.canPin ? (
                   <Button size="sm" variant="outline" onClick={() => setPending({ kind: 'flag', flag: 'pin', on: !meta.pinned })} data-testid="pin-toggle">
-                    {meta.pinned ? 'Unpin' : 'Pin'}
+                    {meta.pinned ? 'Unpin issue' : 'Pin issue'}
                   </Button>
                 ) : null}
                 {caps.canLock ? <LockToggle locked={meta.locked} onToggle={(on) => setPending({ kind: 'flag', flag: 'lock', on })} /> : null}

@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { KeyRound } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Button, buttonClass } from '@/components/ui/button'
-import { EmptyState } from '@/components/ui/states'
+import { EmptyState, Spinner } from '@/components/ui/states'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
 import { IdentityPill } from '@/components/ui/identity-pill'
@@ -15,22 +15,22 @@ import { ACTIVE_NETWORK, networkName } from '@/lib/constants'
 
 export default function LoginPage(): JSX.Element {
   const openLogin = useUiStore((s) => s.openLogin)
-  const { identity } = useAuth()
+  const { identity, resuming } = useAuth()
 
   useEffect(() => {
-    if (!identity) openLogin()
-  }, [identity, openLogin])
+    if (!identity && !resuming) openLogin()
+  }, [identity, resuming, openLogin])
 
   return (
     <AppShell>
-      {identity ? (
+      {resuming ? <Spinner label="Checking your sign-in" /> : identity ? (
         <EmptyState
           title="You're signed in"
-          body="Your key is in the browser keystore for this network."
+          body={`This browser holds your Forge key for ${networkName()}.`}
           action={
             <div className="flex items-center gap-3">
               <IdentityPill identityId={identity} />
-              <Link href="/" className={buttonClass({ variant: 'primary' })}>Go to discovery</Link>
+              <Link href="/explore/" className={buttonClass({ variant: 'primary' })}>Explore repositories</Link>
             </div>
           }
         />

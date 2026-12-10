@@ -392,8 +392,8 @@ export function IssuesContent({ home, addr }: { home: RepoHome; addr: RepoAddres
                     <Byline author={issue.author} createdAt={issue.createdAt} origin={trustedOrigin(issue.origin, issue.author, trust)} verb="opened" link={false} />
                     <HiddenRowMark hidden={hiddenIds.get(issue.id)} />
                     {!issue.stateComplete ? (
-                      <span className="rounded-full bg-danger/10 px-2 py-0.5 text-[11px] text-danger-700 dark:text-danger-400" title="This issue's events could not be read completely, so its labels and assignees are unverified. Open or closed is proved.">
-                        labels unverified
+                      <span className="rounded-full bg-caution/10 px-2 py-0.5 text-[11px] text-caution-700 dark:text-caution-400" title="Forge couldn't read this issue's full history to check its labels and assignees.">
+                        Labels and assignees may be out of date
                       </span>
                     ) : null}
                   </div>
@@ -632,7 +632,7 @@ function ComposeIssueDialog({
       open={open}
       onClose={onClose}
       title="Open an issue"
-      description={`In ${ownerLabel(addr.owner, ownerName)}/${addr.name}. Anyone can open one.`}
+      description={`In ${ownerLabel(addr.owner, ownerName)}/${addr.name}. ${repo.visibility === 'private' ? 'Only members can read its title and text.' : 'Anyone can open one.'}`}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={pending}>Cancel</Button>

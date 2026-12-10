@@ -530,7 +530,7 @@ export async function showOtherWays(scope: Page | Locator): Promise<void> {
   if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click()
 }
 
-/** Opens the protection form's collapsed "Use a password instead", where the passphrase fields sit. */
+/** Opens the protection form's collapsed "Use a passphrase instead", where the passphrase fields sit. */
 export async function usePassword(scope: Page | Locator): Promise<void> {
   const disclosure = scope.getByTestId('protect-password').first()
   if ((await disclosure.count()) === 0 || (await disclosure.getAttribute('open')) !== null) return

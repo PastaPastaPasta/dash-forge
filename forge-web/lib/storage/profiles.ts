@@ -89,7 +89,7 @@ export const PROVIDERS: readonly ProviderPreset[] = [
     title: 'Cloudflare R2',
     blurb: 'recommended: free egress',
     kind: 's3',
-    defaults: { region: 'auto', pathStyle: true, endpoint: 'https://<account-id>.r2.cloudflarestorage.com' },
+    defaults: { region: 'auto', pathStyle: true, endpoint: '' },
     hints: {
       endpoint: { text: 'R2 → Overview → Account details → S3 API. Use the origin only, without the bucket.', href: 'https://dash.cloudflare.com/?to=/:account/r2/overview' },
       bucket: { text: 'R2 → Create bucket, e.g. forge.' },
@@ -129,7 +129,7 @@ export const PROVIDERS: readonly ProviderPreset[] = [
     title: 'Garage / RustFS / other S3',
     blurb: 'self-hosted or any S3-compatible store',
     kind: 's3',
-    defaults: { region: 'us-east-1', pathStyle: true, endpoint: 'https://s3.example.org' },
+    defaults: { region: 'us-east-1', pathStyle: true, endpoint: '' },
     hints: {
       endpoint: { text: 'Your server’s S3 API origin (Garage: port 3900 and region garage; local test server: http://127.0.0.1:<port>).' },
       bucket: { text: 'The bucket, publicly readable but not writable (Garage: bucket website --allow; RustFS: an s3:GetObject bucket policy; MinIO: mc anonymous set download).' },
