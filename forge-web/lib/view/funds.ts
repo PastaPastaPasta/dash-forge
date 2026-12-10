@@ -4,7 +4,7 @@
  * the worse one wins; the UI says which one blocks.
  */
 
-import { CREDITS_PER_DASH, KEY_RENEW_CREDITS, type CostPreview } from '../sdk/cost'
+import { CREDITS_PER_DASH, KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, type CostPreview } from '../sdk/cost'
 
 /** Below this balance the pill turns amber (0.01 DASH). */
 export const LOW_BALANCE_CREDITS = CREDITS_PER_DASH / 100
@@ -43,14 +43,18 @@ export function keyFundsState(key: KeyLimits | null, now = Date.now()): { level:
   return null
 }
 
+export function keySetupCredits(storage: string | null, blocker?: string): number {
+  return storage === 'session' || blocker === 'key-missing' || blocker === 'key-level' ? KEY_REGISTER_CREDITS : KEY_RENEW_CREDITS
+}
+
 /** Judge a balance (credits) and an optional key's limits. */
-export function fundsState(balance: bigint, key: KeyLimits | null = null, now = Date.now()): FundsState {
+export function fundsState(balance: bigint, key: KeyLimits | null = null, now = Date.now(), storage: string | null = null): FundsState {
   const status = keyFundsState(key, now)
   const keyLeft = key?.remaining ?? null
   const spendable = keyLeft !== null && keyLeft < balance ? keyLeft : balance
   if (balance <= 0n) return { level: 'empty', reason: 'balance', spendable: 0n }
   if (status?.level === 'empty') {
-    return { level: 'empty', reason: balance < BigInt(KEY_RENEW_CREDITS) ? 'balance' : status.reason, spendable: 0n }
+    return { level: 'empty', reason: balance < BigInt(keySetupCredits(storage)) ? 'balance' : status.reason, spendable: 0n }
   }
   if (balance < BigInt(LOW_BALANCE_CREDITS)) return { level: 'low', reason: 'balance', spendable }
   return { level: status?.level ?? 'comfortable', reason: status?.reason ?? null, spendable }
@@ -249,7 +253,7 @@ export function nextFundsChange(key: KeyLimits | null, now = Date.now()): number
 }
 
 /** What a write needs available: its preview, or a bare estimate (then it needs that much). */
-export type WriteNeed = number | Pick<CostPreview, 'credits' | 'admit'>
+export type WriteNeed = number | Pick<CostPreview, 'credits' | 'expected' | 'admit'>
 
 /**
  * Whether a write fits, and if not, which budget blocks it (D-012). Platform accepts a write

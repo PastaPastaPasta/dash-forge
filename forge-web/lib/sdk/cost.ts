@@ -404,6 +404,7 @@ export function typicalIssueCredits(): number {
  * A write short of either is refused before it runs, and nothing is charged.
  */
 export interface Admission {
+  readonly measured?: true
   readonly budget: number
   readonly balance: number
 }
@@ -584,11 +585,13 @@ export function admissionFor(documentType: string, bytes: number, credits: numbe
     return { budget: Math.ceil(credits * DEFAULT_ADMISSION_FACTOR.budget), balance: Math.ceil(credits * DEFAULT_ADMISSION_FACTOR.balance) }
   }
   const text = ADMISSION_PER_TEXT_BYTE * bytes
+  const measuredBalance = Math.ceil((measured.balance + text) * ADMISSION_MARGIN)
   return {
+    ...(measuredBalance >= credits ? { measured: true } : {}),
     // ECON-05: historical admission probes can be below today's actual charge.
     // Keep their extra headroom, but never admit less than the calibrated preview.
     budget: Math.max(credits, Math.ceil((measured.budget + text) * ADMISSION_MARGIN)),
-    balance: Math.max(credits, Math.ceil((measured.balance + text) * ADMISSION_MARGIN)),
+    balance: Math.max(credits, measuredBalance),
   }
 }
 
@@ -618,7 +621,7 @@ export function withAddressee(preview: CostPreview): CostPreview {
   const extra = Math.ceil(ADDRESSEE_CREDITS * HEADROOM)
   return previewCredits(
     preview.credits + extra,
-    { budget: preview.admit.budget + extra, balance: preview.admit.balance + extra },
+    { ...preview.admit, budget: preview.admit.budget + extra, balance: preview.admit.balance + extra },
     shownCredits(preview) + extra,
   )
 }
@@ -759,5 +762,6 @@ export function sumPreviews(parts: readonly CostPreview[]): CostPreview {
     shown += shownCredits(p)
     spent += Math.max(0, p.credits)
   }
-  return previewCredits(credits, { budget, balance }, shown)
+  const measured = parts.length > 0 && parts.every((p) => p.admit.measured)
+  return previewCredits(credits, { budget, balance, ...(measured ? { measured: true } : {}) }, shown)
 }

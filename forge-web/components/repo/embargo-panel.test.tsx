@@ -171,7 +171,7 @@ describe('EmbargoPanel', () => {
     act(() => (el.querySelector('[data-testid="embargo-withdraw"]') as HTMLButtonElement).click())
     expect(el.querySelector('[data-testid="confirm"]')).toBeNull()
     expect(guardState.calls).toHaveLength(2)
-    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    guardState.disabledReason = 'Top up your balance to write again.'
     show({ embargo: embargo({ state: 'scheduled' }) })
     expect((el.querySelector('[data-testid="embargo-set"]') as HTMLButtonElement).disabled).toBe(true)
     expect((el.querySelector('[data-testid="embargo-withdraw"]') as HTMLButtonElement).disabled).toBe(true)

@@ -29,10 +29,10 @@ import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advan
 import { KeyBudgetText, KeyFundsLine } from '@/components/funds-summary'
 import { faucetUrls } from '@/lib/faucets'
 import { typicalIssueCredits } from '@/lib/sdk'
-import { issueCoverageParts, keyFundsState, renewsInWallet, sheetFunds, type KeyLimits } from '@/lib/view/funds'
+import { issueCoverageParts, keyFundsState, keySetupCredits, renewsInWallet, sheetFunds, type KeyLimits } from '@/lib/view/funds'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
-import { creditsToDash, KEY_RENEW_CREDITS } from '@/lib/sdk/cost'
+import { creditsToDash, KEY_REGISTER_CREDITS } from '@/lib/sdk/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { readTopUpJournal } from '@/lib/auth/identity-top-up'
 import { errorMessage } from '@/lib/utils'
@@ -48,7 +48,7 @@ export function faucetUrl(): string | null {
  */
 const ISSUE_CREDITS = typicalIssueCredits()
 
-function BlockerDescription({ reason, balance, keyLimits, after }: { reason: TopUpReason; balance: string | null; keyLimits: KeyLimits | null; after: 'covered' | 'read' | null }): JSX.Element {
+function BlockerDescription({ reason, balance, keyLimits, after, pasted }: { reason: TopUpReason; balance: string | null; keyLimits: KeyLimits | null; after: 'covered' | 'read' | null; pasted: boolean }): JSX.Element {
   const shortfall = reason.shortfall && reason.shortfall > 0n
     ? <> (short by {creditsAsDash(Number(reason.shortfall))} DASH<FiatNote dash={creditsToDash(Number(reason.shortfall))} />)</>
     : null
@@ -57,22 +57,22 @@ function BlockerDescription({ reason, balance, keyLimits, after }: { reason: Top
   }
   if (reason.blocker === 'key-budget') {
     if (reason.proactive) {
-      return <>This browser&apos;s key has {keyLimits?.remaining != null && keyLimits.total != null ? <><KeyBudgetText remaining={keyLimits.remaining} total={keyLimits.total} /> of budget</> : 'little budget'} left. Top it up or renew it before your next write.</>
+      return <>This browser&apos;s key has {keyLimits?.remaining != null && keyLimits.total != null ? <><KeyBudgetText remaining={keyLimits.remaining} total={keyLimits.total} /> of budget</> : 'little budget'} left. {pasted ? 'Use a limited key to keep writing.' : 'Top it up or renew it before your next write.'}</>
     }
     return <>This browser&apos;s key does not have enough budget left for this write{shortfall}. Reading still works.</>
   }
   if (reason.blocker === 'balance' && after === 'covered') {
-    return <>Your identity&apos;s balance{balance !== null ? <> ({creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance />)</> : null} now covers this write.</>
+    return <>Your identity&apos;s balance{balance !== null ? <> ({creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance />)</> : null} now covers {reason.keyBlocker ? 'a new key and this write' : 'this write'}.</>
   }
   if (reason.blocker === 'balance' && after === 'read') {
     return <>Your identity&apos;s balance is now {balance !== null ? <>{creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance /></> : 'being read'}.</>
   }
   if (reason.blocker === 'balance') {
-    return <>Your identity&apos;s balance{balance !== null ? <> ({creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance />)</> : null} does not cover this write{shortfall}. {reason.need !== undefined ? <>Dash Platform needs {creditsAsDash(Number(reason.need))} DASH available to accept it. The final charge can be lower.</> : 'Reading still works. Your drafts stay here.'}</>
+    return <>Your identity&apos;s balance{balance !== null ? <> ({creditsAsDash(Number(balance))} DASH<FiatNote dash={creditsToDash(Number(balance))} balance />)</> : null} does not cover {reason.keyBlocker ? 'a new key and this write' : 'this write'}{shortfall}. {reason.measuredAdmission && reason.need !== undefined ? <>Dash Platform needs about {creditsAsDash(Number(reason.need))} DASH<FiatNote dash={creditsToDash(Number(reason.need))} /> available to accept it. The final charge can be lower.</> : 'Reading still works. Your drafts stay here.'}</>
   }
   switch (reason.blocker) {
     case 'key-expiry':
-      if (reason.proactive && keyLimits?.expiresAt != null && keyLimits.expiresAt > Date.now()) return <>This browser&apos;s key expires on {formatDate(keyLimits.expiresAt)}. Renew it to keep writing from this browser.</>
+      if (reason.proactive && keyLimits?.expiresAt != null && keyLimits.expiresAt > Date.now()) return <>This browser&apos;s key expires on {formatDate(keyLimits.expiresAt)}. {pasted ? 'Use a limited key to keep writing.' : 'Renew it to keep writing from this browser.'}</>
       return <>This browser&apos;s key has expired. Reading still works.</>
     case 'key-disabled':
       return <>This browser&apos;s key was disabled on Platform. Reading still works.</>
@@ -139,6 +139,7 @@ export function TopUpSheet(): JSX.Element | null {
   })
   const shownBalance = now.balance === null ? null : now.balance.toString()
   const shownReason: TopUpReason = balanceSheet && !reason.proactive ? { ...reason, shortfall: now.shortfall ?? 0n } : reason
+  const pendingKey = !reason.proactive ? reason.keyBlocker : undefined
   const onToppedUp = (b: bigint | null): void => setToppedUp({ reason, balance: b })
   // Covered now (or nothing says what the write needs): back to the write, which checks again.
   // Topped up ahead of any write: done.
@@ -155,7 +156,8 @@ export function TopUpSheet(): JSX.Element | null {
         setLeaving(false)
       }
     }
-    close()
+    if (pendingKey) openTopUp({ blocker: pendingKey })
+    else close()
   }
   const nextButton = next === null ? null : (
     <Button variant="primary" className="w-full" onClick={() => void goOn()} disabled={leaving} data-testid="top-up-next">
@@ -166,7 +168,9 @@ export function TopUpSheet(): JSX.Element | null {
   const keyBlocker = reason.keyBlocker ?? keyFundsState(keyLimits)?.reason
   const blocker = reason.blocker
   const keyProblem = blocker !== 'balance'
-  const renewalShort = now.balance !== null && now.balance < BigInt(KEY_RENEW_CREDITS)
+  const pasted = storage === 'session'
+  const keyFee = keySetupCredits(storage, blocker)
+  const renewalShort = now.balance !== null && now.balance < BigInt(keyFee)
   // A stored Forge browser key with a budget can take more budget in place.
   const canTopUpKey = reason.blocker === 'key-budget' && storage === 'vault' && keyLimits?.total != null
   // A key a wallet granted through App Connect is renewed in that wallet; the identity file or
@@ -174,7 +178,7 @@ export function TopUpSheet(): JSX.Element | null {
   const inWallet = renewsInWallet(origin, ACTIVE_NETWORK.network, unlimitedKey) && storage === 'vault'
   // DashPay or Dash Wallet holds this identity (it granted the key, or may have): buy credits there.
   const walletIdentity = origin === 'app-connect' || origin === 'passkey'
-  const renewVia = (view: 'renew' | 'wallet-renew' | 'wallet'): void => {
+  const renewVia = (view: 'import' | 'renew' | 'wallet-renew' | 'wallet'): void => {
     close()
     openLogin(view)
   }
@@ -185,6 +189,7 @@ export function TopUpSheet(): JSX.Element | null {
   )
   let title = 'Top up your balance'
   if (canTopUpKey && !inWallet && !phraseIsAdvanced()) title = "Top up this browser's key"
+  else if (keyProblem && pasted) title = 'Use a limited key instead'
   else if (keyProblem) title = "Renew this browser's key"
 
   return (
@@ -192,14 +197,14 @@ export function TopUpSheet(): JSX.Element | null {
       open
       onClose={close}
       title={title}
-      description={<BlockerDescription reason={shownReason} balance={shownBalance} keyLimits={keyLimits} after={reason.proactive ? null : now.after} />}
+      description={<BlockerDescription pasted={pasted} reason={shownReason} balance={shownBalance} keyLimits={keyLimits} after={reason.proactive ? null : now.after} />}
     >
       <div className="space-y-3 text-dense" data-testid="top-up-sheet" data-blocker={reason.blocker}>
         {reason.proactive ? <KeyFundsLine balance={shownBalance} /> : null}
         {keyProblem ? (
           <>
             {renewalShort ? (
-              <p>Renewal costs about {creditsAsDash(KEY_RENEW_CREDITS)} DASH from your balance. Top up first.</p>
+              <p>{keyFee === KEY_REGISTER_CREDITS ? 'Registering a key costs up to' : 'Renewal costs about'} {creditsAsDash(keyFee)} DASH<FiatNote dash={creditsToDash(keyFee)} /> from your balance. Top up first.</p>
             ) : null}
             {renewalShort ? balanceButton : null}
             {inWallet ? (
@@ -236,13 +241,12 @@ export function TopUpSheet(): JSX.Element | null {
                     Top up key budget
                   </Button>
                 ) : null}
-                <Button variant={renewalShort || canTopUpKey || inWallet || phraseIsAdvanced() ? 'outline' : 'primary'} onClick={() => renewVia('renew')}>
-                  {inWallet ? 'Renew with identity file' : 'Renew key'}
+                <Button variant={renewalShort || canTopUpKey || inWallet || phraseIsAdvanced() ? 'outline' : 'primary'} onClick={() => renewVia(pasted ? 'import' : 'renew')}>
+                  {pasted ? 'Use a limited key instead' : inWallet ? 'Renew with identity file' : 'Renew key'}
                 </Button>
               </div>
               <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
-                {canTopUpKey ? 'Top-up keeps this key and adds budget; renewing' : 'Renewing'} replaces it. Your identity file or recovery phrase signs once and is
-                not stored.
+                {pasted ? 'Forge leaves your pasted key as it is.' : canTopUpKey ? 'Top-up keeps this key and adds budget. Renewal replaces it.' : 'Renewal replaces this key.'} Your identity file or recovery phrase signs once and is not stored.
               </p>
             </PhraseAdvanced>
             {renewalShort ? null : balanceButton}
@@ -320,8 +324,8 @@ export function TopUpSheet(): JSX.Element | null {
             )}
           </>
         )}
-        {balanceSheet && keyBlocker ? (
-          <Button variant="outline" onClick={() => openTopUp({ blocker: keyBlocker, proactive: true })}>Review key renewal</Button>
+        {balanceSheet && keyBlocker && !pendingKey ? (
+          <Button variant="outline" onClick={() => openTopUp({ blocker: keyBlocker, proactive: true })}>{pasted ? 'Review key options' : 'Review key renewal'}</Button>
         ) : null}
       </div>
     </Dialog>

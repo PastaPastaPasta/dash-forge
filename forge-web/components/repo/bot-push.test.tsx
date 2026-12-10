@@ -156,8 +156,8 @@ describe('renew', () => {
   })
 
   it('blocks GiveDialog when useWriteGuard reports writes disabled', async () => {
-    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    guardState.disabledReason = 'Top up your balance to write again.'
     await open('give')
-    expect(problem()).toBe('Balance is 0 — reading still works.')
+    expect(problem()).toBe('Top up your balance to write again.')
   })
 })

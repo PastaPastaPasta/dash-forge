@@ -130,7 +130,7 @@ describe('New environment', () => {
     click(q('[data-audience="maintainers"]'))
     click(save())
     expect(q('[data-testid="confirm"]')).toBeNull()
-    guardState.disabledReason = 'Balance is 0 — reading still works.'
+    guardState.disabledReason = 'Top up your balance to write again.'
     act(() => root.render(<EnvChangeDialog mode={{ kind: 'create' }} ctx={ctx(PEOPLE)} onClose={() => undefined} onSaved={() => undefined} />))
     expect(save().disabled).toBe(true)
   })

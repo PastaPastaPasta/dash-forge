@@ -76,7 +76,7 @@ let renewedKey = -1
  */
 async function openSettings(p: Page): Promise<void> {
   await p.getByRole('button', { name: 'Account menu' }).click()
-  await p.getByRole('link', { name: 'Settings' }).click()
+  await p.getByRole('link', { name: 'Settings', exact: true }).click()
   await expect(p.getByTestId('keys-panel')).toBeVisible({ timeout: 30_000 })
 }
 

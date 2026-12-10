@@ -12,12 +12,13 @@ import { useUiStore } from '@/hooks/use-ui-store'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
-const session = vi.hoisted(() => ({ origin: null as 'app-connect' | 'passkey' | null, reason: 'key-expiry' as 'key-expiry' | 'key-budget' | 'balance', level: 'low' as 'low' | 'empty' }))
+const session = vi.hoisted(() => ({ storage: 'vault' as 'session' | 'vault', origin: null as 'app-connect' | 'passkey' | null, reason: 'key-expiry' as 'key-expiry' | 'key-budget' | 'balance', level: 'low' as 'low' | 'empty' }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: ID,
     origin: session.origin,
+    storage: session.storage,
     funds: { level: session.level, reason: session.reason, spendable: 1_000_000_000n },
   }),
 }))
@@ -37,6 +38,7 @@ async function show(): Promise<void> {
 
 beforeEach(() => {
   session.origin = null
+  session.storage = 'vault'
   session.reason = 'key-expiry'
   session.level = 'low'
   sessionStorage.clear()
@@ -94,6 +96,15 @@ describe('the low-funds banner', () => {
     expect(useUiStore.getState().loginView).toBe('renew')
     act(() => main().click())
     expect(useUiStore.getState().loginView).toBe('wallet-renew')
+  })
+
+  it('offers import when the tab uses a pasted key', async () => {
+    session.storage = 'session'
+    await show()
+    expect(main().textContent).toBe('Use a limited key instead')
+    expect(host.textContent).not.toMatch(/renew/i)
+    act(() => main().click())
+    expect(useUiStore.getState().loginView).toBe('import')
   })
 
   it('a low balance is still a top-up, whatever the key came from', async () => {

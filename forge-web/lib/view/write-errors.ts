@@ -48,6 +48,7 @@ import { creditsAsDash } from './format'
 export interface TopUpReason {
   readonly blocker: 'balance' | 'key-budget' | 'key-expiry' | 'key-disabled' | 'key-missing' | 'key-level'
   readonly keyBlocker?: Exclude<TopUpReason['blocker'], 'balance'>
+  readonly measuredAdmission?: true
   readonly shortfall?: bigint
   /** What the write needs available in that budget (credits), when known: the sheet works out what is still short from it once the funds change. */
   readonly need?: bigint
@@ -189,7 +190,7 @@ function refusalSentence(r: ConsensusRefusal): string {
 /** The sheet for `blocker`, with the shortfall when the figures name one (`required` above `has`). */
 function sheetFor(blocker: TopUpReason['blocker'], has: bigint | undefined, required: bigint | undefined): TopUpReason {
   if (has === undefined || required === undefined || required <= has) return { blocker }
-  return { blocker, shortfall: required - has, need: required }
+  return { blocker, shortfall: required - has, need: required, ...(blocker === 'balance' ? { measuredAdmission: true } : {}) }
 }
 
 /** `what` (a sentence start naming `has`), then what Platform needs; '' when a figure is missing. */

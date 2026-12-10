@@ -25,6 +25,12 @@ describe('fundsState (ux-dx-spec §4)', () => {
     expect(fundsState(10n ** 11n, key(0n, 90 * DAY), NOW)).toMatchObject({ level: 'empty', reason: 'key-budget' })
     expect(fundsState(10n ** 11n, key(4_000_000_000n, -1), NOW)).toMatchObject({ level: 'empty', reason: 'key-expiry' })
   })
+  it('budgets for registration when an unusable key was pasted', () => {
+    const expired = key(100_000_000n, -1)
+    expect(fundsState(30_000_000n, expired, NOW, 'session').reason).toBe('balance')
+    expect(fundsState(48_000_000n, expired, NOW, 'session').reason).toBe('key-expiry')
+  })
+
   it('prioritizes funding renewal when the key is unusable and the balance is short', () => {
     for (const limits of [key(100n, -1), key(0n, 90 * DAY)]) {
       for (const balance of [0n, 1n, 27_999_999n]) {

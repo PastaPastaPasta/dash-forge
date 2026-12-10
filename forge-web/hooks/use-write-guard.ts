@@ -23,7 +23,8 @@ import { useUiStore } from '@/hooks/use-ui-store'
 import { toast } from '@/hooks/use-toasts'
 import type { ForgeContractKind } from '@/lib/deployments'
 import { writesPausedReason } from '@/lib/devnet-notice'
-import { affordability, type WriteNeed } from '@/lib/view/funds'
+import { shownCredits } from '@/lib/sdk/cost'
+import { affordability, keyFundsState, keySetupCredits, type WriteNeed } from '@/lib/view/funds'
 import { writeFailure } from '@/lib/view/write-errors'
 
 export interface WriteGuard {
@@ -51,7 +52,7 @@ const EMPTY_REASON: Readonly<Record<'balance' | 'key-budget' | 'key-expiry', str
 }
 
 export function useWriteGuard(): WriteGuard {
-  const { identity, signer, balance, funds, keyLimits, grants, refreshBalance, recheckSession, origin, resuming, unlockScope } = useAuth()
+  const { identity, signer, balance, funds, keyLimits, storage, grants, refreshBalance, recheckSession, origin, resuming, unlockScope } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
   const openTopUp = useUiStore((s) => s.openTopUp)
 
@@ -84,22 +85,32 @@ export function useWriteGuard(): WriteGuard {
         openLogin(unlockScope === 'signing' ? 'unlock' : 'wallet-replace')
         return false
       }
-      if (funds?.level === 'empty') {
-        // An empty balance names what this write needs, so the sheet can tell once a top-up covers it.
-        const short = affordability(need, BigInt(balance ?? '0'))
-        if (!short.ok) openTopUp({ blocker: 'balance', shortfall: short.shortfall, need: short.need })
-        else if (funds.reason === 'balance') openTopUp()
-        else openTopUp({ blocker: funds.reason ?? 'balance' })
+      const available = BigInt(balance ?? '0')
+      const key = keyFundsState(keyLimits)
+      if (key?.level === 'empty') {
+        const keyFee = BigInt(keySetupCredits(storage))
+        if (available < keyFee) {
+          const admission = typeof need === 'number' ? need : need.admit.balance
+          const total = keyFee + BigInt(Math.ceil(Math.max(0, admission)))
+          openTopUp({ blocker: 'balance', keyBlocker: key.reason, need: total, shortfall: total - available })
+        } else {
+          openTopUp({ blocker: key.reason })
+        }
         return false
       }
-      const a = affordability(need, BigInt(balance ?? '0'), keyLimits)
+      const a = affordability(need, available, keyLimits)
       if (!a.ok) {
-        openTopUp({ blocker: a.blocker, shortfall: a.shortfall, need: a.need })
+        const measured = a.blocker === 'balance' && typeof need !== 'number' && need.admit.measured && need.admit.balance > shownCredits(need)
+        openTopUp({ blocker: a.blocker, shortfall: a.shortfall, need: a.need, ...(measured ? { measuredAdmission: true } : {}) })
+        return false
+      }
+      if (funds?.level === 'empty') {
+        openTopUp()
         return false
       }
       return true
     },
-    [balance, funds, grants, identity, keyLimits, openLogin, openTopUp, resuming, signer, unlockScope],
+    [balance, funds, grants, identity, keyLimits, openLogin, openTopUp, resuming, signer, storage, unlockScope],
   )
 
   const failed = useCallback(

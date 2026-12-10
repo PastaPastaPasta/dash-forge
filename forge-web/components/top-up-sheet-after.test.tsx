@@ -46,7 +46,7 @@ const q = (id: string): HTMLElement | null => document.querySelector<HTMLElement
 const text = (): string => document.body.textContent ?? ''
 const render = (): void => act(() => root.render(<TopUpSheet />))
 // The re-walk's write: needed 0.011569 DASH with 0.009823 there.
-const SHORT = { blocker: 'balance' as const, shortfall: 174_600_000n, need: 1_156_900_000n }
+const SHORT = { blocker: 'balance' as const, measuredAdmission: true as const, shortfall: 174_600_000n, need: 1_156_900_000n }
 
 beforeEach(() => {
   landed.balance = 0n
@@ -68,7 +68,7 @@ describe('the top-up sheet after a top-up', () => {
   it('before: the balance it opened at and the shortfall, with the top-up and no Continue', () => {
     act(() => useUiStore.getState().openTopUp(SHORT))
     expect(text()).toContain("Your identity's balance (0.009823 DASH) does not cover this write (short by 0.001746 DASH)")
-    expect(text()).toContain('Dash Platform needs 0.011569 DASH available to accept it. The final charge can be lower.')
+    expect(text()).toContain('Dash Platform needs about 0.011569 DASH available to accept it. The final charge can be lower.')
     expect(q('top-up-next')).toBeNull()
     expect(q('top-up-coverage')).not.toBeNull()
   })
@@ -87,6 +87,22 @@ describe('the top-up sheet after a top-up', () => {
     await act(async () => q('top-up-next')!.click())
     expect(auth.refreshBalance).toHaveBeenCalledTimes(1)
     expect(useUiStore.getState().topUp).toBeNull()
+  })
+
+  it('keeps the renewal and write target until funded, then continues straight to the key', async () => {
+    auth.balance = '0'
+    render()
+    act(() => useUiStore.getState().openTopUp({ blocker: 'balance', keyBlocker: 'key-expiry', need: 172_000_000n, shortfall: 172_000_000n }))
+    expect(text()).toContain('a new key and this write (short by 0.00172 DASH)')
+    expect(text()).not.toContain('Dash Platform needs')
+    landed.balance = 144_000_000n
+    act(() => q('land-top-up')!.click())
+    expect(q('top-up-next')).toBeNull()
+    landed.balance = 172_000_000n
+    act(() => q('land-top-up')!.click())
+    expect(text()).toContain('now covers a new key and this write')
+    await act(async () => q('top-up-next')!.click())
+    expect(useUiStore.getState().topUp?.blocker).toBe('key-expiry')
   })
 
   it('a top-up that still falls short: the shortfall left, no Continue', () => {
