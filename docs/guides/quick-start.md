@@ -16,7 +16,7 @@ Replace every `<…>` placeholder in the commands with your own value before run
 
 Allow about 15 minutes. Most of it is waiting for the network to confirm your identity (or, if you build from source, the first build).
 
-> **Which network?** The commands use **testnet**, the tools' default, where DASH is free test money ([testnet-forge.dashhq.org](https://testnet-forge.dashhq.org)). For real repositories, add `--network mainnet` to `dg auth new` or `dg auth login`; it becomes your default, and the web app is [forge.dashhq.org](https://forge.dashhq.org). [Networks](../networks.md) has the details.
+> **Which network?** The commands use **testnet**, the tools' default, where DASH is free test money ([testnet-forge.dashhq.org](https://testnet-forge.dashhq.org)). For real repositories, use `--network mainnet` with `dg auth new` or `dg auth login` (in place of `--network testnet` where a command here has it); it becomes your default, and the web app is [forge.dashhq.org](https://forge.dashhq.org). [Networks](../networks.md) has the details.
 
 ---
 
