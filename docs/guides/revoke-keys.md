@@ -66,7 +66,7 @@ dg auth keys add
 
 ## From the web app
 
-**Settings → Devices & keys** lists every key on your identity. Under the list, **Disable all other keys** disables every signing key except this browser's own and the master.
+**Settings → Devices & keys** lists every key on your identity. Under the list, **Disable all other keys** disables every authentication key except this browser's own and the master.
 
 1. Sign in, then open **Settings → Devices & keys**. The button appears when there is at least one other signing key to disable.
 2. Select **Disable all other keys**. The dialog lists each key with its kind and what it may sign for, says that other apps (a wallet sign-in, for one) will need to sign in again, and shows the cost.

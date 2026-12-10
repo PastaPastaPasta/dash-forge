@@ -34,7 +34,7 @@ Identity: ExampLeidentityExampLeidentityExampLeidentEx
 Balance:  0.4821 DASH (48210000000 credits)
 ```
 
-**Why a write can need more than its price.** Before accepting a write, Platform checks that your identity can cover its estimated fees. For example, a short comment that costs about 0.00055 DASH can need about 0.00203 DASH available. Platform charges the actual fee and the rest stays in your balance. Your limited key also needs enough budget for the write.
+**Why a write can need more than its price.** Before accepting a write, Platform checks that your identity can cover its estimated fees. For example, a short comment that costs about 0.00055 DASH can need about 0.00203 DASH available. Platform charges the actual fee and the rest stays in your balance. Your limited key's budget is checked the same way: it needs somewhat more left than the price.
 
 When the balance runs out, writes fail with [`E401`](../errors.md#e401). Reads keep working, and nothing you stored is lost.
 
@@ -320,7 +320,7 @@ The audit trail grows forever: each ref update costs about 0.0006–0.0009 DASH 
 
 - **Repository writes.** `dg init` and `dg repo create` show the price and ask `Proceed? [Y/n]`. `dg repack` and `dg repo reindex` also quote before asking. Most other paid commands ask `[y/N]`. For a command that asks, `--yes` confirms. With `--json` or without a terminal, it stops with [E802](../errors.md#e802) unless you pass `--yes`.
 - **Organizations.** On test networks most organization commands show the cost and proceed. New requests, 1-of-1 actions, joining a change and migrating old requests still ask. Organizations are unavailable on mainnet. See [organization costs](organizations.md#what-dg-org-commands-cost).
-- **Storage and settings sync.** In v0.3.2, `dg storage share` and `dg storage sync move-key` can spend without a separate confirmation. In v0.3.2, `dg storage sync add-key` only adds an existing key to this device. Turning sync on with that command needs a `dg` newer than v0.3.2 ([build from source](../BUILDING.md) until the next release). Turning it on or completing an interrupted setup writes to Platform. With sync on, adding or removing a storage profile or changing the default with `dg storage use --global` can write settings to Platform without asking again.
+- **Storage and settings sync.** In v0.3.2, `dg storage share` and `dg storage sync move-key` spend without asking; newer builds show the price and ask first. In v0.3.2, `dg storage sync add-key` only adds an existing key to this device. Turning sync on with that command needs a `dg` newer than v0.3.2 ([build from source](../BUILDING.md) until the next release). Turning it on or completing an interrupted setup writes to Platform. With sync on, adding or removing a storage profile or changing the default with `dg storage use --global` can write settings to Platform without asking again.
 - **Followed repositories.** After you confirm `dg repo pin <repo> --follow`, `dg repo pin --all` copies new packs without asking again.
 - **Push estimates.** `dg cost estimate` prices a first push. `git push` shows its estimate for the packs and refs, then reports what Platform charged. It asks before spending more than 0.05 DASH by default, and before storing more than 1 MiB on Platform when `dash.storage` is unset (Platform packs are permanent). To change that:
   ```sh
