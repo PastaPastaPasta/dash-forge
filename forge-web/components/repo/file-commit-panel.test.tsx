@@ -347,7 +347,7 @@ describe('FileCommitPanel', () => {
     expect(q('file-commit-retry')).toBeNull()
   })
 
-  it('shows Retry only for matching inputs and checks reduced ref-only cost when retrying after manifest landed', async () => {
+  it.each(['upload', 'ref'] as const)('checks only outstanding writes on a matching retry after a failed %s step', async (failedStep) => {
     const built: FileCommit = {
       commit: 'bb'.repeat(20),
       tree: 'cc'.repeat(20),
@@ -362,10 +362,10 @@ describe('FileCommitPanel', () => {
           baseTip,
           targetRef,
           commitOid: built.commit,
-          done: ['verify', 'upload', 'manifest', 'index'],
+          done: failedStep === 'upload' ? ['verify'] : ['verify', 'upload', 'manifest', 'index'],
         }
         runs.set(key, { runKey: commitRunKey(baseTip, targetRef, built.commit), run: partial, built })
-        throw new CommitStepError('ref', 'timeout', partial)
+        throw new CommitStepError(failedStep, 'timeout', partial)
       }
       runs.delete(key)
       return {
@@ -405,7 +405,7 @@ describe('FileCommitPanel', () => {
     })
     expect(q('file-commit-retry')).toBeNull()
 
-    // Restoring the exact summary restores Retry and checks reduced ref-only cost
+    // Restoring the exact summary restores Retry.
     act(() => {
       setNativeValue(q('commit-summary') as HTMLInputElement, 'Update a.txt')
     })
@@ -416,6 +416,9 @@ describe('FileCommitPanel', () => {
       await Promise.resolve()
     })
     const retryCost = (guardCheckMock.mock.calls[1] as unknown as [{ credits: number }])[0].credits
+    const ref = previewCreate('protectedRefUpdate', {}, EXISTING)
+    const outstanding = failedStep === 'upload' ? sumPreviews([previewCreate('packManifest', {}, EXISTING), ref]) : ref
+    expect(retryCost).toBe(outstanding.credits)
     expect(retryCost).toBeLessThan(firstCost)
   })
 

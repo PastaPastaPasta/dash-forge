@@ -41,12 +41,17 @@ vi.mock('@/lib/merge/client', () => ({
 }))
 // The run: records the merge input it was started with.
 const started: MergeInput[] = []
+let interruptUpload = false
 vi.mock('@/lib/merge/runner', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/merge/runner')>()
   return {
     ...real,
     runMergeSteps: async (deps: { input: MergeInput }, from: import('@/lib/merge/runner').MergeRun) => {
       started.push(deps.input)
+      if (interruptUpload) {
+        interruptUpload = false
+        throw new real.MergeStepError('upload', 'connection lost', { ...from, done: ['fetch', 'merge', 'pack'] })
+      }
       return { ...from, done: real.MERGE_STEPS.map((s) => s.id), result: { newTip: 'cc'.repeat(20) } }
     },
   }
@@ -109,6 +114,16 @@ describe('rebase and merge (review-parity M1)', () => {
     const chunks = estimateChunkCredits(estimate.bytes) + estimateChunkCredits(fragmentBytes(4))
     expect(checkFunds).toHaveBeenLastCalledWith(sumPreviews([previewCredits(chunks), previewCreate('packManifest', {}, EXISTING), previewCreate('refUpdate', {}, EXISTING), previewCreate('event')]), 'core', 'merge this pull request')
     expect(started).toHaveLength(0)
+  })
+
+  it('leaves chunk pricing to the uploader when retrying a partial upload', async () => {
+    await render()
+    interruptUpload = true
+    await act(async () => submit().click())
+    expect(submit().textContent).toBe('Retry upload')
+    await act(async () => submit().click())
+    expect(checkFunds).toHaveBeenLastCalledWith(sumPreviews([previewCreate('packManifest', {}, EXISTING), previewCreate('refUpdate', {}, EXISTING), previewCreate('event')]), 'core', 'merge this pull request')
+    expect(started).toHaveLength(2)
   })
 
   it('rebases when its own check is clean: no message box, the run is a rebase', async () => {

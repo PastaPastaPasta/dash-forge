@@ -9,6 +9,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CHUNK_PAYLOAD_MAX } from '@/lib/constants'
 import type { RepoRef } from '@/lib/repo'
 import { estimateChunkCredits } from '@/lib/sdk/cost'
 import { withinPreAgreement } from '@/lib/storage/merge-choice'
@@ -20,16 +21,18 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identity
 vi.mock('@/hooks/use-storage-config', () => ({ useStorageConfig: () => ({ config: { profiles: [], policies: [] }, usable: { profiles: [], policies: [] }, needsUnlock: false, sealed: false, error: null, storedSince: async () => false }) }))
 // Platform storage as the real `storeArtifact` gates it: ask unless the copy fits the cap.
 const asked: number[] = []
+let alreadyStored = 0
 vi.mock('@/lib/storage', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/storage')>()
   return {
     ...real,
     policyForRepo: () => null,
     storeArtifact: async (_sdk: unknown, _auth: unknown, _repo: unknown, bytes: Uint8Array, opts: StoreOptions) => {
-      const estimateCredits = estimateChunkCredits(bytes.length)
+      const remaining = bytes.length - alreadyStored
+      const estimateCredits = estimateChunkCredits(remaining)
       if (!withinPreAgreement(opts.preAgreedCredits ?? null, estimateCredits)) {
-        asked.push(bytes.length)
-        if (!(await opts.confirmPlatform({ bytes: bytes.length, estimateCredits, reason: 'No storage is configured.' }))) throw new real.PlatformDeclinedError()
+        asked.push(remaining)
+        if (!(await opts.confirmPlatform({ bytes: remaining, estimateCredits, reason: 'No storage is configured.' }))) throw new real.PlatformDeclinedError()
       }
       if (opts.canStoreOnPlatform?.(estimateCredits) === false) throw new Error('Insufficient funds')
       return { packHash: 'h', sizeBytes: bytes.length, storage: 0, chunkCount: 1, uris: ['platform://x'], confirmed: ['platform'], failures: [] }
@@ -49,6 +52,7 @@ function Harness(): JSX.Element {
 }
 beforeEach(() => {
   asked.length = 0
+  alreadyStored = 0
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -89,6 +93,17 @@ describe('the storage answer given before the merge', () => {
       await stored
     })
     expect(host.querySelector('[data-testid="storage-question"]')).toBeNull()
+  })
+
+  it('keeps the index allowance when the pack resumes with stored chunks', async () => {
+    alreadyStored = CHUNK_PAYLOAD_MAX
+    hook.begin(estimateChunkCredits(pack.length - alreadyStored) + estimateChunkCredits(fragment.length))
+    await act(async () => { await hook.upload!(pack, { packHash: 'p', objectCount: 3 }) })
+    alreadyStored = 0
+    let stored: Promise<unknown> | undefined
+    await act(async () => { stored = hook.upload!(fragment, { packHash: 'f', objectCount: 3, fragment: true }) })
+    expect(asked).toEqual([])
+    await stored
   })
 
   it('checks only the index when resuming after the pack upload', async () => {

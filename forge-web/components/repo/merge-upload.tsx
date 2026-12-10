@@ -14,7 +14,6 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import type { RepoRef } from '@/lib/repo'
 import { previewCredits } from '@/lib/sdk'
-import { estimateChunkCredits } from '@/lib/sdk/cost'
 import { policyForRepo, storeArtifact, type PlatformQuestion } from '@/lib/storage'
 import { artifactChunkCredits, fragmentBytes, remainingPreAgreement, storageChoice, type PackEstimate, type StorageChoice } from '@/lib/storage/merge-choice'
 import type { UploadPack } from '@/lib/merge/runner'
@@ -95,11 +94,15 @@ export function useMergeUpload(repo: RepoRef): MergeUpload {
       // The pre-answer covers the pack and its index fragment together (both priced in the
       // Storage row): each Platform copy spends from it, and one past what is left asks. An
       // answer given mid-run covers the rest of the run (`confirmPlatform` remembers it).
+      let platformCredits = 0
       const stored = await storeArtifact(sdk, signer, repo, bytes, {
         policy, profiles: config.profiles, confirmPlatform, preAgreedCredits: preAgreed.current,
-        canStoreOnPlatform: (credits) => canStore.current?.(storageQuestionCredits(credits, kind === 'index', info.objectCount, repo.visibility === 'private')) ?? true,
+        canStoreOnPlatform: (credits) => {
+          platformCredits = Math.max(platformCredits, credits)
+          return canStore.current?.(storageQuestionCredits(credits, kind === 'index', info.objectCount, repo.visibility === 'private')) ?? true
+        },
       })
-      if (stored.storage === 0) preAgreed.current = remainingPreAgreement(preAgreed.current, estimateChunkCredits(bytes.length))
+      if (stored.storage === 0) preAgreed.current = remainingPreAgreement(preAgreed.current, platformCredits)
       return { storage: stored.storage, chunkCount: stored.chunkCount, uris: stored.uris }
     },
     [sdk, signer, config, policy, repo, confirmPlatform, storedSince],

@@ -6,7 +6,7 @@
  * The button says what it will do, decided in the merge worker before anything is offered:
  * `Merge (fast-forward)`, `Create merge commit and merge` (when the two sides merge cleanly: a
  * file both changed is merged line by line exactly as git merges it, QW3-016), or a disabled
- * `Can't merge in the browser — merge with \`dg pr merge\`` with the paths that conflict (or that
+ * `Merge with \`dg pr merge\`` with the paths that conflict (or that
  * only git merges: renames, a moved directory, binary or very large files) and the
  * `dg pr checkout` line. A writer on a
  * protected base branch sees `Protected branch — maintainers only`; a narrow screen, why it
@@ -474,7 +474,7 @@ export function MergePanel({
   // shown charge leaves it out.
   const bound = sumPreviews([previewCreate('packManifest', {}, EXISTING), ...writes])
   const cost = packsNothing ? showing(bound, sumPreviews(writes)) : bound
-  const agreedCost = !packsNothing && !run.done.includes('upload') && preAgreedCredits !== null && storage?.platform.kind !== 'fallback'
+  const agreedCost = !packsNothing && !run.done.includes('pack') && preAgreedCredits !== null && storage?.platform.kind !== 'fallback'
     ? sumPreviews([previewCredits(preAgreedCredits), cost])
     : cost
   // Why a rebase cannot run here: still checking, or where and why it stops (null: it can).
