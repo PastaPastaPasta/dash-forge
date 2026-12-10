@@ -70,10 +70,10 @@ export function PasskeyOffer(): JSX.Element | null {
           <span className="font-medium">Passkey Vault backup:</span> sign in on your other devices too.{' '}
           <span className="hidden sm:inline">
             {sealedWithPasskey ? "Your passkey already locks this browser's key; this is a separate, optional backup. " : 'Optional. '}
-            It doesn&apos;t recover an account.
           </span>
+          It doesn&apos;t recover an account.
         </p>
-        <div className="flex items-center gap-1">
+        <div className="flex basis-full items-center gap-1 pl-7 sm:basis-auto sm:pl-0">
           <Link href="/settings/keys/#passkeys" onClick={done} className={buttonClass({ size: 'sm', variant: 'outline' })} data-testid="passkey-offer-setup">
             Set up backup
           </Link>

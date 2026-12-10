@@ -83,6 +83,7 @@ describe('the passkey offer', () => {
     await mount()
     expect(offer()!.textContent).toMatch(/Passkey Vault backup: sign in on your other devices too/)
     expect(offer()!.textContent).toMatch(/It doesn't recover an account/)
+    expect(offer()!.querySelector('.hidden')!.textContent).not.toContain('recover')
     expect(offer()!.textContent).not.toMatch(/already locks this browser's key/)
     expect(host.querySelector('[data-testid="passkey-offer-setup"]')!.getAttribute('href')).toMatch(/^\/settings\/keys\/?#passkeys$/)
   })

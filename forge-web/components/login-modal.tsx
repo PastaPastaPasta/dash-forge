@@ -140,7 +140,9 @@ export function LoginModal(): JSX.Element {
         <p data-testid="signin-intent" className="mb-3 rounded-md bg-anvil-100 px-3 py-2 text-dense text-anvil-700 dark:bg-anvil-800 dark:text-anvil-200">
           {intent.about ? <span className="mb-1 block" data-testid="signin-intent-about">{intent.about}</span> : null}
           {intent.privateRepo
-            ? 'Private repos are encrypted for their members. Import your identity with "Read and write members-only and private content" ticked: this browser then keeps your encryption key and opens the private repos you are a member of. Reading costs nothing.'
+            ? ACTIVE_NETWORK.network === 'mainnet'
+              ? 'Made your identity in DashPay? Sign in with your wallet and protect this browser. If your identity has its own Forge encryption key, import it in Settings. Reading private repos you belong to is free.'
+              : 'Under Other ways to sign in, use your identity file or dg with your encryption key. Reading private repos you belong to is free.'
             : intent.credits !== undefined
               ? <>Once you&apos;re signed in, this costs at most about {creditsAsDash(intent.credits)} DASH<FiatNote dash={creditsToDash(intent.credits)} kind="bound" />, paid from your identity&apos;s balance (often less: the exact price shows before you confirm).{isTestNetwork() ? <> On {networkName()} that is free test DASH.</> : null}</>
               : "Once you're signed in, you see what it costs and confirm before anything is signed."}
@@ -204,10 +206,10 @@ export function LoginModal(): JSX.Element {
       ) : null}
       {view === 'welcome' && created ? <WelcomeView created={created} onDone={close} /> : null}
       {view === 'get-dashpay' ? <GetDashPayView onHaveIt={() => setView('wallet')} /> : null}
-      {view === 'wallet' ? <WalletConnectFlow onDone={close} onUnlock={() => setView('unlock')} onGetDashPay={ACTIVE_NETWORK.network === 'mainnet' ? () => setView('get-dashpay') : undefined} /> : null}
+      {view === 'wallet' ? <WalletConnectFlow onDone={close} onUnlock={toUnlock} onGetDashPay={ACTIVE_NETWORK.network === 'mainnet' ? () => setView('get-dashpay') : undefined} /> : null}
       {view === 'wallet-renew' || view === 'wallet-replace' ? (
         <>
-          <WalletConnectFlow mode={view === 'wallet-renew' ? 'renew' : 'login'} onDone={close} onUnlock={() => setView('unlock')} />
+          <WalletConnectFlow mode={view === 'wallet-renew' ? 'renew' : 'login'} onDone={close} onUnlock={toUnlock} />
           <div className={cn('mt-3 border-t border-anvil-200 pt-3 dark:border-anvil-800', ACTIVE_NETWORK.network === 'mainnet' && 'hidden')}>
             <button type="button" data-testid="renew-with-file-instead" onClick={() => setView('renew')} className="hit-area text-[12px] text-anvil-500 underline hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100">
               {view === 'wallet-renew' ? 'Renew with identity file or recovery phrase instead' : 'Use your identity file or recovery phrase instead'}
@@ -458,7 +460,7 @@ const GLOSSARY: readonly (readonly [string, string])[] = [
   ['Recovery phrase', 'Those 12 words. Write them on paper and keep them offline: anyone who has them controls the identity.'],
   ['Master key', 'The all-powerful key your 12 words make. Forge uses it once, to set up this browser’s key, and never stores it.'],
   ['This browser’s key', `A key just for Forge, kept in this browser. It can spend at most ${BROWSER_KEY_DEFAULTS.budgetDash} DASH and expires (after ${BROWSER_KEY_DEFAULTS.days} days by default), so a lost or shared computer can’t empty your identity.`],
-  ['Passkey', 'Your device’s fingerprint, face or PIN unlock. Here it locks this browser’s key. Your fingerprint or face never leaves the device.'],
+  ['Passkey', 'Use your fingerprint, face or PIN to unlock this browser’s key. To sign in elsewhere, add a separate passkey under Settings → Devices & keys → Passkeys for other devices.'],
   ['Credits', 'What writes cost, paid from your identity’s balance; every write shows its price first. Reading and cloning are free.'],
 ]
 
@@ -1227,7 +1229,7 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
               }}
               className="hit-area text-forge-700 underline dark:text-forge-400"
             >
-              Sign out of this tab, then replace the key
+              Lock this browser, then replace the key
             </button>{' '}
             Storage settings saved with the old key are not carried over.
           </p>

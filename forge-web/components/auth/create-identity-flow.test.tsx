@@ -102,15 +102,19 @@ afterEach(() => {
 
 describe('CreateIdentityFlow: the recovery words', () => {
   it('are masked until revealed, and can be hidden again', () => {
+    expect(byText('I wrote them down')!.disabled).toBe(true)
     expect(host.querySelectorAll('[data-testid="mnemonic-words"] li')).toHaveLength(12)
     expect(wordsInDom()).toEqual([])
     act(() => byText('Reveal recovery phrase')!.click())
+    expect(byText('I wrote them down')!.disabled).toBe(false)
     expect(wordsInDom()).toEqual(WORDS)
     act(() => byText('Hide recovery phrase')!.click())
+    expect(byText('I wrote them down')!.disabled).toBe(false)
     expect(wordsInDom()).toEqual([])
   })
 
   it('keeps the quiz answers out of the DOM and still checks them', async () => {
+    act(() => byText('Reveal recovery phrase')!.click())
     act(() => byText('I wrote them down')!.click())
     const answers: [string, string][] = [
       ['#quiz-0', WORDS[0]!],
@@ -134,11 +138,12 @@ describe('CreateIdentityFlow: the recovery words', () => {
     expect(host.querySelector('[data-testid="create-username"]')).not.toBeNull()
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="create-username-skip"]')!.click())
     expect(host.querySelector('#vault-passphrase')).not.toBeNull()
-    await act(async () => byText('Add a passkey')!.click())
+    await act(async () => byText('Protect with a passkey')!.click())
     expect(enrollPasskey).toHaveBeenLastCalledWith('Dash Forge')
   })
 
   it('names the passkey after the username picked before it', async () => {
+    act(() => byText('Reveal recovery phrase')!.click())
     act(() => byText('I wrote them down')!.click())
     for (const p of [0, 5, 11]) act(() => type(host.querySelector<HTMLInputElement>(`#quiz-${p}`)!, WORDS[p]!))
     await act(async () => byText('Continue')!.click())
@@ -147,15 +152,25 @@ describe('CreateIdentityFlow: the recovery words', () => {
     await flush()
     expect(host.querySelector('[data-testid="username-free"]')).not.toBeNull()
     await act(async () => byText('Continue as alice2.dash')!.click())
-    await act(async () => byText('Add a passkey')!.click())
+    await act(async () => byText('Protect with a passkey')!.click())
     expect(enrollPasskey).toHaveBeenLastCalledWith('alice2.dash')
+    act(() => byText('Back')!.click())
+    expect(host.querySelector<HTMLInputElement>('[data-testid="username-input"]')!.value).toBe('alice2')
+    act(() => byText('Back')!.click())
+    expect(byText('Continue')!.disabled).toBe(true)
+    act(() => byText('Show words again')!.click())
+    expect(wordsInDom()).toEqual([])
+    act(() => byText('Reveal recovery phrase')!.click())
+    expect(wordsInDom()).toEqual(WORDS)
   })
 
   it('"Show words again" masks the words and starts the quiz empty', () => {
+    act(() => byText('Reveal recovery phrase')!.click())
     act(() => byText('I wrote them down')!.click())
     act(() => type(host.querySelector<HTMLInputElement>('#quiz-0')!, WORDS[0]!))
     act(() => byText('Show words again')!.click())
     expect(wordsInDom()).toEqual([])
+    act(() => byText('Reveal recovery phrase')!.click())
     act(() => byText('I wrote them down')!.click())
     expect(host.querySelector<HTMLInputElement>('#quiz-0')!.value).toBe('')
     expect(byText('Continue')!.disabled).toBe(true)
@@ -168,6 +183,7 @@ describe('CreateIdentityFlow: the username picked at sign-up', () => {
     root = createRoot(host)
     act(() => root.render(<CreateIdentityFlow onDone={onDone} />))
     await flush()
+    act(() => byText('Reveal recovery phrase')!.click())
     act(() => byText('I wrote them down')!.click())
     for (const p of [0, 5, 11]) act(() => type(host.querySelector<HTMLInputElement>(`#quiz-${p}`)!, WORDS[p]!))
     await act(async () => byText('Continue')!.click())
@@ -223,7 +239,7 @@ describe('CreateIdentityFlow: the username picked at sign-up', () => {
     act(() => root.render(<CreateIdentityFlow onDone={() => undefined} />))
     await flush()
     expect(host.querySelector('[data-testid="create-resume-username"]')!.textContent).toMatch(/alice2\.dash/)
-    await act(async () => byText('Add a passkey')!.click())
+    await act(async () => byText('Protect with a passkey')!.click())
     expect(enrollPasskey).toHaveBeenLastCalledWith('alice2.dash')
     store.journal = null
   })
