@@ -29,7 +29,7 @@ import { AlertTriangle, CheckCircle2, FilePlus2, Loader2, Lock, Pencil, Plus, Ro
 import type { RepoHome } from '@/lib/view'
 import { ARCHIVED_REASON, formatBytes, isLive, plural, tipOidOf } from '@/lib/view'
 import { repoKey, type ReleaseList } from '@/lib/repo'
-import { isUnpublish } from '@/lib/repo/releases'
+import { isUnpublish, notesShown, replaceReleaseNotesBody } from '@/lib/repo/releases'
 import { BRANCH_PREFIX, TAG_PREFIX, shortRef } from '@/lib/repo/ref-admin'
 import { sourceBranches } from '@/components/repo/branch-admin'
 import { Author } from '@/components/author'
@@ -61,8 +61,9 @@ import { externalTargets, policyForRepo } from '@/lib/storage'
 import { UnconfirmedWriteError, previewCreate, previewCredits, sumPreviews } from '@/lib/sdk'
 import { spendAction } from '@/lib/spend-toast'
 import { fieldEstimate, isLongBody, longBodyCredits } from '@/lib/repo/long-body'
-import { LONG_BODY_MAX_BYTES, utf8Bytes } from '@/lib/rules/long-body'
-import { LongComposeNote, type LongCompose } from '@/components/repo/long-body'
+import { LONG_BODY_MAX_BYTES, parseLongBody, utf8Bytes } from '@/lib/rules/long-body'
+import { useSealedManifest } from '@/components/repo/sealed-release-assets'
+import { LongComposeNote, useLongText, type LongCompose } from '@/components/repo/long-body'
 import { invalidateSessionCache } from '@/lib/view/session-cache'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
@@ -240,8 +241,8 @@ function NewReleaseDialog({
   const [tag, setTag] = useState(fixedTag ?? '')
   // The branch a new tag is made on (GitHub's release "Target"): the default branch until picked.
   const [tagTarget, setTagTarget] = useState(`${BRANCH_PREFIX}${home.defaultBranch}`)
-  const [title, setTitle] = useState('')
-  const [notes, setNotes] = useState('')
+  const [titleDraft, setTitle] = useState<string | null>(null)
+  const [notesDraft, setNotes] = useState<string | null>(null)
   // Carried from the tag's newest revision until touched (a new tag starts unticked).
   const [yankedChoice, setYanked] = useState<Carried>(null)
   const [draftChoice, setDraftFlag] = useState<Carried>(null)
@@ -293,15 +294,33 @@ function NewReleaseDialog({
   // An unpublish sends no files: the ones picked before do not count for it.
   const newFiles = unpublishing ? [] : files
   const kept = useMemo(() => carriedAssets(existing, files), [existing, files])
-  const finalName = title.trim() || existing?.name || ''
-  const finalNotes = notes.trimEnd() || existing?.notes || ''
+  const editing = fixedTag !== undefined
+  const storedNotes = existing?.notes ?? ''
+  const continued = editing && sealedExisting?.notesContinue === true
+  const manifest = useSealedManifest(repo, sealedExisting, continued)
+  const noteField = continued ? manifest.data?.manifest.notes : storedNotes
+  const long = editing && noteField !== undefined && parseLongBody(noteField).kind !== 'plain'
+  const longText = useLongText(repo, noteField ?? '', long)
+  const incomplete = noteField === undefined || (long && (!longText.read || Boolean(longText.read.long?.incomplete)))
+  const fullNotes = long ? longText.read?.text : noteField
+  const originalBody = fullNotes === undefined ? existing?.notesBody ?? '' : sealedRepo ? fullNotes : notesShown(fullNotes).body
+  const title = titleDraft ?? (editing ? existing?.name ?? '' : '')
+  const notes = notesDraft ?? (editing ? originalBody : '')
+  const changedTitle = editing && titleDraft !== null && title !== existing?.name
+  const changedNotes = editing && notesDraft !== null && notes !== originalBody
+  const nameInput = changedTitle ? title.trim() || null : editing ? '' : title.trim()
+  const notesInput = changedNotes
+    ? (sealedRepo ? notes.trimEnd() : replaceReleaseNotesBody(fullNotes ?? storedNotes, notes.trimEnd())) || null
+    : editing ? '' : notes.trimEnd()
+  const finalName = nameInput === null ? '' : nameInput || existing?.name || ''
+  const finalNotes = notesInput === null ? '' : notesInput || storedNotes
   // New public notes longer than the field: stored whole (forge-v2.md §6.3; releases are a
   // maintainer's, and maintainers may). A private release's notes keep the field's 5,120 bytes here.
-  const longNotes = !sealedRepo && repo !== null && repo !== undefined && notes.trimEnd() !== '' && isLongBody(repo, 'release', notes.trimEnd())
+  const longNotes = !sealedRepo && Boolean(notesInput) && isLongBody(repo, 'release', finalNotes)
   const longNotesCompose: LongCompose = {
     long: longNotes,
-    problem: longNotes && utf8Bytes(notes.trimEnd()) > LONG_BODY_MAX_BYTES ? `The notes hold at most ${LONG_BODY_MAX_BYTES} bytes.` : null,
-    credits: longNotes && repo ? longBodyCredits(repo, utf8Bytes(notes.trimEnd())) : 0,
+    problem: longNotes && utf8Bytes(finalNotes) > LONG_BODY_MAX_BYTES ? `The notes hold at most ${LONG_BODY_MAX_BYTES} bytes.` : null,
+    credits: longNotes && repo ? longBodyCredits(repo, utf8Bytes(finalNotes)) : 0,
   }
   const yanked = yankedChoice ?? existing?.yanked ?? false
   const draftFlag = draftChoice ?? sealedExisting?.draft === true
@@ -313,7 +332,7 @@ function NewReleaseDialog({
     const base = carriedFields(
       {
         tagName: trimmedTag,
-        name: title.trim(),
+        name: nameInput,
         yanked: yankedChoice ?? undefined,
         draft: draftChoice ?? undefined,
         prerelease: prereleaseChoice ?? undefined,
@@ -321,13 +340,13 @@ function NewReleaseDialog({
       },
       sealedExisting,
     )
-    return sealedReleasePreview(base, notes.trimEnd(), newFiles.length)
-  }, [sealedRepo, trimmedTag, title, notes, yankedChoice, draftChoice, prereleaseChoice, unpublishing, sealedExisting, newFiles.length])
+    return sealedReleasePreview(base, notesInput, newFiles.length)
+  }, [sealedRepo, trimmedTag, nameInput, notesInput, yankedChoice, draftChoice, prereleaseChoice, unpublishing, sealedExisting, newFiles.length])
   const problem = publicUnpublishing
     ? tagProblem(trimmedTag)
     : tagProblem(trimmedTag) ??
       (newTag && targetOid === null ? `${trimmedTag} does not exist yet, and this repo has no branch to tag: push one first.` : null) ??
-      releaseTextProblem(sealedRepo ? { name: title.trim(), notes: notes.trimEnd() } : { name: finalName, notes: longNotes ? '' : finalNotes }) ??
+      releaseTextProblem({ name: finalName, notes: longNotes ? '' : finalNotes }) ??
       longNotesCompose.problem ??
       assetFilesProblem(newFiles, sealedRepo ? [] : kept) ??
       // A sealed revision whose notes continue stores an asset list even with no file.
@@ -375,8 +394,8 @@ function NewReleaseDialog({
         repo,
         {
           tagName: trimmedTag,
-          name: title.trim(),
-          notes: notes.trimEnd(),
+          name: nameInput,
+          notes: notesInput,
           files: newFiles,
           draft,
           // Public releases state `yanked` explicitly so the write always matches the checkbox;
@@ -607,14 +626,14 @@ function NewReleaseDialog({
                 <>
                   {trimmedTag} already has a release{existing.name ? ` (“${existing.name}”)` : ''}. This one replaces it as the current release and keeps its{' '}
                   {plural(kept.length, 'asset')}
-                  {existing.assets.length > kept.length ? ` (a new file of the same name replaces ${existing.assets.length - kept.length})` : ''}, and its title and notes where you leave them blank. The old one is listed as previous.
+                  {existing.assets.length > kept.length ? ` (a new file of the same name replaces ${existing.assets.length - kept.length})` : ''}{editing ? '.' : ', and its title and notes where you leave them blank.'} The old one is listed as previous.
                   {existing.yanked && !yanked ? ' It is yanked now: publishing without "Yanked" ticked un-yanks it.' : ''}
                 </>
               ) : (
                 <>
                   {trimmedTag} was unpublished{existing.name ? ` (“${existing.name}”)` : ''}. Publishing it again restores the release and keeps its{' '}
                   {plural(kept.length, 'asset')}
-                  {existing.assets.length > kept.length ? ` (a new file of the same name replaces ${existing.assets.length - kept.length})` : ''}, and its title and notes where you leave them blank.
+                  {existing.assets.length > kept.length ? ` (a new file of the same name replaces ${existing.assets.length - kept.length})` : ''}{editing ? '.' : ', and its title and notes where you leave them blank.'}
                   {existing.yanked && !yanked ? ' It was yanked: publishing without "Yanked" ticked un-yanks it.' : ''}
                 </>
               )}
@@ -624,22 +643,22 @@ function NewReleaseDialog({
         {publicUnpublishing ? null : (
           <>
         <Field label="Title (optional)" htmlFor="release-title">
-          <Input id="release-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={existing?.name || undefined} disabled={locked} />
+          <Input id="release-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={editing ? undefined : existing?.name || undefined} disabled={locked} />
         </Field>
-        <Field label="Notes (optional)" htmlFor="release-notes" hint="Markdown supported.">
+        <Field label="Notes (optional)" htmlFor="release-notes" hint={incomplete ? "You can edit the notes once the full text is available." : "Markdown supported."}>
           <Textarea
             id="release-notes"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder={existing?.notesBody || undefined}
-            disabled={locked}
+            placeholder={editing ? undefined : existing?.notesBody || undefined}
+            disabled={locked || incomplete}
             {...(sealedPlan ? { 'aria-describedby': 'sealed-release-budget' } : {})}
           />
         </Field>
         {sealedPlan ? (
           <SealedBudget used={sealedPlan.used} limit={sealedPlan.limit} notesContinue={sealedPlan.notesContinue} storageMaybe={sealedPlan.storesList === 'maybe' && gap !== null} />
         ) : null}
-        <LongComposeNote compose={longNotesCompose} text={notes.trimEnd()} />
+        <LongComposeNote compose={longNotesCompose} text={finalNotes} />
         <label className="flex items-start gap-2 text-dense text-anvil-700 dark:text-anvil-200">
           <input type="checkbox" checked={yanked} onChange={(e) => setYanked(e.target.checked)} disabled={locked} className="mt-0.5" data-testid="release-yanked" />
           <span>

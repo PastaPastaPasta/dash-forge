@@ -86,10 +86,10 @@ export interface ResolvedSealedRelease {
 /** What a sealed revision states; absent fields are carried from the tag's newest revision. */
 export interface SealedReleaseInput {
   readonly tagName: string
-  /** Absent or empty: carried. */
-  readonly name?: string
-  /** Absent or empty: carried (with the asset list they may continue in). */
-  readonly notes?: string
+  /** Absent or empty: carried. Null clears it. */
+  readonly name?: string | null
+  /** Absent or empty: carried (with the asset list they may continue in). Null clears them. */
+  readonly notes?: string | null
   readonly prerelease?: boolean
   readonly draft?: boolean
   /** Absent: carried; only an explicit yank or un-yank changes it. */
@@ -309,7 +309,7 @@ export function sealedWriteWarnings(tag: string, before: ReleaseList, after: Rel
 export function carriedFields(input: SealedReleaseInput, carried: ReleaseFields | undefined): ReleaseFields {
   return statement({
     tag: input.tagName,
-    name: nonEmpty(input.name) ?? carried?.name,
+    name: input.name === null ? undefined : nonEmpty(input.name) ?? carried?.name,
     notes: carried?.notes,
     targetOid: carried?.targetOid,
     prerelease: input.prerelease ?? carried?.prerelease,
@@ -362,8 +362,8 @@ export interface SealedReleasePreview {
  * notes that continue in a list the composer has not opened are measured by their prefix, and a
  * list it cannot tell is empty is counted (TLV 21's 35 bytes): the preview never understates.
  */
-export function sealedReleasePreview(base: ReleaseFields, typedNotes: string, files: number): SealedReleasePreview {
-  const newNotes = nonEmpty(typedNotes)
+export function sealedReleasePreview(base: ReleaseFields, typedNotes: string | null, files: number): SealedReleasePreview {
+  const newNotes = typedNotes === null ? '' : nonEmpty(typedNotes)
   const plan = assetListPlan(base, newNotes, files)
   const hasList = files > 0 || base.assetManifest !== undefined
   const fit =
@@ -714,7 +714,7 @@ export async function createSealedRelease(
   const carriedFrom = newestRevision(before.list, tag)
   const carried = carriedFrom?.sealed?.fields
   const base = carriedFields(input, carried)
-  const newNotes = nonEmpty(input.notes)
+  const newNotes = input.notes === null ? '' : nonEmpty(input.notes)
   const plan = assetListPlan(base, newNotes, files.length)
   const prev = plan === 'rebuild' && carried?.assetManifest !== undefined ? await env.openManifest(carried, before.keys) : null
   const scope = storedListScope(before.list, carriedFrom, auth.identityId)

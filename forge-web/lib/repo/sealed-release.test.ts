@@ -198,6 +198,13 @@ describe('carry-forward (§16.3: a revision is a complete statement)', () => {
     expect(fields).toEqual({ ...full, name: 'Renamed', draft: undefined, prerelease: undefined, yanked: undefined })
   })
 
+  it('clears the name and notes when explicitly removed and keeps the asset list', async () => {
+    const { env } = envOf(await listOf(full), [k0])
+    await createSealedRelease(sdk, auth, REPO, { tagName: 'v1.0.0', name: null, notes: null }, env)
+    const { fields } = await writtenFields()
+    expect(fields).toEqual({ ...full, name: undefined, notes: undefined })
+  })
+
   it('a first revision carries nothing', () => {
     expect(carriedFields({ tagName: 'v2', notes: 'ignored here' }, undefined)).toEqual({ tag: 'v2' })
   })

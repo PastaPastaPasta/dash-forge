@@ -16,6 +16,7 @@
  *   a maintainer now is ignored, with one warning naming it (D24).
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertTriangle, Eye, EyeOff, KeyRound, Lock, Pencil, Plus, Users } from 'lucide-react'
@@ -194,14 +195,7 @@ export function EnvironmentsView({ view, onRetry, actions = null }: { view: EnvP
 
 /** {@link EMPTY_TEXT} with its command as code. */
 function EmptyText(): JSX.Element {
-  const [before, cmd, after] = EMPTY_TEXT.split('`') as [string, string, string]
-  return (
-    <p>
-      {before}
-      <code className="font-mono text-[12px]">{cmd}</code>
-      {after}
-    </p>
-  )
+  return <p><Ticked className="font-mono text-[12px]" text={EMPTY_TEXT} /></p>
 }
 
 function EnvCard({

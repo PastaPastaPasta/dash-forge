@@ -310,8 +310,9 @@ export interface SealedFlags {
 /** What {@link publishRelease} publishes. */
 interface PublishInput {
   readonly tagName: string
-  readonly name: string
-  readonly notes: string
+  /** Empty carries the newest revision. Null explicitly clears the field. */
+  readonly name: string | null
+  readonly notes: string | null
   readonly files: readonly { readonly name: string; readonly size: number; arrayBuffer(): Promise<ArrayBuffer> }[]
   /** The dialog's draft token; bound to the content digest here. */
   readonly draft: string
@@ -393,7 +394,7 @@ async function publishSealedRelease(
   const files = retry ? [] : input.files
   const problem =
     tagProblem(input.tagName) ??
-    (retry ? null : (releaseTextProblem(input) ?? assetFilesProblem(files))) ??
+    (retry ? null : (releaseTextProblem({ name: input.name ?? '', notes: input.notes ?? '' }) ?? assetFilesProblem(files))) ??
     (files.length > 0 && externalTargets(storage.policy, storage.profiles).length === 0 ? NO_EXTERNAL_STORAGE : null)
   if (problem) throw new Error(problem)
   if (input.createTag !== undefined) {
@@ -497,11 +498,11 @@ export async function publishRelease(
   // The release this one supersedes (or restores after an unpublish), read now (never a list the
   // page may not have loaded): its assets, title and notes carry forward unless given (D-504).
   const existing = input.stored ? null : newestReleaseRevision(await readReleases(sdk, repo), input.tagName)
-  const name = input.stored?.name ?? (input.name || existing?.name || '')
-  const typed = input.stored?.notes ?? (input.notes || existing?.notes || '')
+  const name = input.stored?.name ?? (input.name === null ? '' : input.name || existing?.name || '')
+  const typed = input.stored?.notes ?? (input.notes === null ? '' : input.notes || existing?.notes || '')
   // New notes longer than the field are stored whole first (forge-v2.md §6.3); carried notes and a
   // retry's are the field as written before.
-  const longNotes = !input.stored && input.notes !== '' && isLongBody(repo, 'release', input.notes)
+  const longNotes = !input.stored && input.notes !== null && input.notes !== '' && isLongBody(repo, 'release', input.notes)
   const keep = carriedAssets(existing, input.files)
   const problem =
     releaseTextProblem({ name, notes: longNotes ? '' : typed }) ??

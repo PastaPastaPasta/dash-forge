@@ -16,7 +16,7 @@ import type { RepoRef } from '@/lib/repo'
 import { previewCredits } from '@/lib/sdk'
 import { estimateChunkCredits } from '@/lib/sdk/cost'
 import { policyForRepo, storeArtifact, type PlatformQuestion } from '@/lib/storage'
-import { fragmentBytes, remainingPreAgreement, storageChoice, type PackEstimate, type StorageChoice } from '@/lib/storage/merge-choice'
+import { artifactChunkCredits, fragmentBytes, remainingPreAgreement, storageChoice, type PackEstimate, type StorageChoice } from '@/lib/storage/merge-choice'
 import type { UploadPack } from '@/lib/merge/runner'
 import { creditsAsDash, formatBytes, plural } from '@/lib/view'
 import { useStorageConfig } from '@/hooks/use-storage-config'
@@ -37,7 +37,7 @@ export interface MergeUpload {
   /** The step it stops: the pack's upload, or (rarely: its own copy asks) the browse index's. */
   readonly questionStep: 'upload' | 'index'
   /** Call at each attempt with the pre-answer: credits allowed on Platform (null: none given). */
-  readonly begin: (preAgreedCredits?: number | null) => void
+  readonly begin: (preAgreedCredits?: number | null, canStore?: (credits: number) => boolean) => void
   /**
    * Storage settings are stored in this browser and sealed in this tab (a resumed session):
    * the upload waits for the in-page unlock. With none stored there is nothing to unlock.
@@ -57,11 +57,10 @@ export function useMergeUpload(repo: RepoRef): MergeUpload {
   const answer = useRef<((ok: boolean) => void) | null>(null)
   // One answer per merge: the pack and its index fragment share it.
   const agreed = useRef<boolean | null>(null)
+  const canStore = useRef<((credits: number) => boolean) | undefined>(undefined)
   const preAgreed = useRef<number | null>(null)
   // The pack's object count, so the question can price the index fragment too.
   const packObjects = useRef(0)
-  // Which of the run's uploads is asking: its first is the pack, the next its index fragment.
-  const uploads = useRef(0)
   const [asking, setAsking] = useState<'upload' | 'index'>('upload')
 
   const confirmPlatform = useCallback((q: PlatformQuestion): Promise<boolean> => {
@@ -86,8 +85,8 @@ export function useMergeUpload(repo: RepoRef): MergeUpload {
   const policy = config === null ? null : policyForRepo(config, repo.repoId)
   const upload = useCallback<UploadPack>(
     async (bytes, info) => {
-      const kind = uploads.current++ === 0 ? 'upload' : 'index'
-      if (kind === 'upload') packObjects.current = info.objectCount
+      const kind = info.fragment ? 'index' : 'upload'
+      packObjects.current = info.objectCount
       setAsking(kind)
       if (!sdk || !signer) throw new Error('sign in to continue')
       if (config === null) throw new Error("your storage settings aren't unlocked yet")
@@ -96,7 +95,10 @@ export function useMergeUpload(repo: RepoRef): MergeUpload {
       // The pre-answer covers the pack and its index fragment together (both priced in the
       // Storage row): each Platform copy spends from it, and one past what is left asks. An
       // answer given mid-run covers the rest of the run (`confirmPlatform` remembers it).
-      const stored = await storeArtifact(sdk, signer, repo, bytes, { policy, profiles: config.profiles, confirmPlatform, preAgreedCredits: preAgreed.current })
+      const stored = await storeArtifact(sdk, signer, repo, bytes, {
+        policy, profiles: config.profiles, confirmPlatform, preAgreedCredits: preAgreed.current,
+        canStoreOnPlatform: (credits) => canStore.current?.(storageQuestionCredits(credits, kind === 'index', info.objectCount, repo.visibility === 'private')) ?? true,
+      })
       if (stored.storage === 0) preAgreed.current = remainingPreAgreement(preAgreed.current, estimateChunkCredits(bytes.length))
       return { storage: stored.storage, chunkCount: stored.chunkCount, uris: stored.uris }
     },
@@ -110,13 +112,13 @@ export function useMergeUpload(repo: RepoRef): MergeUpload {
 
   const question =
     pending === null ? null : (
-      <StorageQuestion question={pending} fragment={asking === 'index'} objects={packObjects.current} onAnswer={(ok) => answer.current?.(ok)} />
+      <StorageQuestion sealed={repo.visibility === 'private'} question={pending} fragment={asking === 'index'} objects={packObjects.current} onAnswer={(ok) => answer.current?.(ok)} />
     )
 
-  const begin = useCallback((preAgreedCredits: number | null = null) => {
+  const begin = useCallback((preAgreedCredits: number | null = null, check?: (credits: number) => boolean) => {
+    canStore.current = check
     agreed.current = null
     preAgreed.current = preAgreedCredits
-    uploads.current = 0
   }, [])
   return {
     upload: config === null ? null : upload,
@@ -130,14 +132,20 @@ export function useMergeUpload(repo: RepoRef): MergeUpload {
   }
 }
 
+function storageQuestionCredits(credits: number, fragment: boolean, objects: number, sealed: boolean): number {
+  return credits + (fragment ? 0 : artifactChunkCredits(fragmentBytes(objects), sealed))
+}
+
 /** The run's upload step, waiting for the merger's choice: where, why, and the price. */
 function StorageQuestion({
   question,
+  sealed,
   fragment,
   objects,
   onAnswer,
 }: {
   question: PlatformQuestion
+  sealed: boolean
   /** The index fragment asking on its own (the pack is stored): its price alone. */
   fragment: boolean
   objects: number
@@ -161,7 +169,7 @@ function StorageQuestion({
       </p>
       <p className="text-[12px] text-anvil-600 dark:text-anvil-400">{question.reason} Platform storage is permanent and paid once.</p>
       <div className="flex flex-wrap items-center gap-2">
-        <CostPreview cost={previewCredits(question.estimateCredits + (fragment ? 0 : estimateChunkCredits(indexBytes)))} />
+        <CostPreview cost={previewCredits(storageQuestionCredits(question.estimateCredits, fragment, objects, sealed))} />
         <span className="text-[12px] text-anvil-600 dark:text-anvil-400">
           {fragment ? `the index of the ${plural(objects, 'object')} just stored` : `${plural(objects, 'object')}, and a browse index of about ${formatBytes(indexBytes)}`}
         </span>

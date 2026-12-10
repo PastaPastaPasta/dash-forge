@@ -442,7 +442,7 @@ describe('FileCommitPanel', () => {
       await Promise.resolve()
     })
     const writes = sumPreviews([previewCreate('packManifest', {}, EXISTING), previewCreate('protectedRefUpdate', {}, EXISTING)])
-    expect((guardCheckMock.mock.calls[0] as unknown as [{ credits: number }])[0].credits).toBe(writes.credits)
+    expect(guardCheckMock).toHaveBeenCalledWith(sumPreviews([previewCredits(1000), writes]), 'core', 'commit file changes')
     const expected = document.createElement('div')
     const expectedRoot = createRoot(expected)
     act(() => expectedRoot.render(<CostPreview cost={sumPreviews([writes, previewCredits(1000)])} />))

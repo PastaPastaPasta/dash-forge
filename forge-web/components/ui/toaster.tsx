@@ -1,5 +1,6 @@
 'use client'
 
+import { Ticked } from './ticked'
 import { useEffect, useRef, useState } from 'react'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
@@ -22,14 +23,14 @@ function ToastDetail({ detail, isError }: { detail: string; isError: boolean }):
   if (isError) {
     return (
       <div className="mt-0.5 break-words text-[12px] text-anvil-500 dark:text-anvil-400">
-        {detail}
+        <Ticked text={detail} />
       </div>
     )
   }
   return (
     <div className="mt-0.5 text-[12px] text-anvil-500 dark:text-anvil-400">
       <div ref={ref} className={cn('break-words', !expanded && 'line-clamp-2')}>
-        {detail}
+        <Ticked text={detail} />
       </div>
       {overflows || expanded ? (
         <button

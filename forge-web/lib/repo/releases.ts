@@ -264,16 +264,25 @@ function visiblePart(text: string): string {
  * `text` read in full (else the field's first part).
  */
 export function notesShown(text: string): { body: string; omitted: OmittedAssets | null; published: ReleasePublished | null } {
-  const { published, rest } = releasePublishedOf(visiblePart(text))
-  const { body, omitted } = omittedAssets(rest)
+  const { body: withPublisher, omitted } = omittedAssets(text)
+  const { published, rest: body } = releasePublishedOf(withPublisher)
   return { body, omitted, published }
+}
+
+/** Replace the editable body, retaining an imported release's publisher line and asset footer. */
+export function replaceReleaseNotesBody(original: string, body: string): string {
+  const { body: withPublisher } = omittedAssets(original)
+  const { published, rest } = releasePublishedOf(withPublisher)
+  const prefix = published === null ? '' : withPublisher.slice(0, withPublisher.length - rest.length)
+  const separator = published !== null && !prefix.endsWith('\n') && body !== '' ? '\n\n' : ''
+  return prefix + separator + body + original.slice(withPublisher.length)
 }
 
 function toRelease(doc: PlainDocument): ReleaseView {
   const { assets, bad } = parseReleaseAssets(str(doc, 'assets'))
   const created = doc['$createdAt']
   const notes = str(doc, 'notes')
-  const { body, omitted, published } = notesShown(notes)
+  const { body, omitted, published } = notesShown(visiblePart(notes))
   const target = bytesField(doc, 'targetOid')
   return {
     ...(target !== undefined && (target.length === 20 || target.length === 32) ? { targetOid: bytesToHex(target) } : {}),

@@ -26,8 +26,12 @@ function gitNetworkConfig(config: NetworkConfig): [string, string][] {
     : [['dash.network', config.network]]
 }
 
+export function gitNetworkArgs(config: NetworkConfig = ACTIVE_NETWORK): string {
+  return gitNetworkConfig(config).map(([key, value]) => `-c ${shellWord(`${key}=${value}`)}`).join(' ')
+}
+
 /** The `dg` flags that select `config`'s network. */
-export function dgNetworkFlags(config: NetworkConfig): string {
+export function dgNetworkFlags(config: NetworkConfig = ACTIVE_NETWORK): string {
   return config.devnetName !== null ? `--network devnet --devnet-name ${config.devnetName}` : `--network ${config.network}`
 }
 
@@ -37,8 +41,7 @@ export function dgNetworkFlags(config: NetworkConfig): string {
  * is shown (a repo this site does not show).
  */
 export function cloneByIdCommand(repoId: string, config: NetworkConfig = ACTIVE_NETWORK): string {
-  const pairs = gitNetworkConfig(config)
-  return ['git clone', ...pairs.map(([k, v]) => `-c ${shellWord(`${k}=${v}`)}`), shellWord(`dash://${repoId}`)].join(' ')
+  return `git clone ${gitNetworkArgs(config)} ${shellWord(`dash://${repoId}`)}`
 }
 
 /** Installs the latest release's `dg` and `git-remote-dash` on Linux and macOS (`install.sh`, checksum-verified). */
@@ -70,7 +73,7 @@ export function repoCommands(owner: string, name: string, config: NetworkConfig 
   const quoted = shellWord(remote)
   return {
     remote,
-    gitClone: ['git clone', ...pairs.map(([k, v]) => `-c ${shellWord(`${k}=${v}`)}`), quoted].join(' '),
+    gitClone: `git clone ${gitNetworkArgs(config)} ${quoted}`,
     dgClone: `dg repo clone ${shellWord(`${owner}/${name}`)} ${dgNetworkFlags(config)}`,
     remoteAdd: `git remote add origin ${quoted}`,
     setNetwork: pairs.map(([k, v]) => `git config ${k} ${shellWord(v)}`).join(' && '),
@@ -78,4 +81,14 @@ export function repoCommands(owner: string, name: string, config: NetworkConfig 
     authLoginWords: `dg auth login --mnemonic ${dgNetworkFlags(config)}`,
     authNew: `dg auth new ${dgNetworkFlags(config)}`,
   }
+}
+
+/** The copy-to-shell checkout line, from the resolved repo (never the URL's own text). */
+export function checkoutCommand(repo: { readonly ownerId: string; readonly name: string }, number: number): string {
+  return `dg pr checkout ${shellWord(`${repo.ownerId}/${repo.name}`)} ${number} ${dgNetworkFlags()}`
+}
+
+export function prMergeCommand(repo: { readonly ownerId: string; readonly name: string }, number: number, record?: { oid: string; bypass: boolean }): string {
+  const flags = record ? ` --event-only --merge-oid ${shellWord(record.oid)}${record.bypass ? ' --override-policy' : ''}` : ''
+  return `dg pr merge ${shellWord(`${repo.ownerId}/${repo.name}`)} ${number}${flags} ${dgNetworkFlags()}`
 }

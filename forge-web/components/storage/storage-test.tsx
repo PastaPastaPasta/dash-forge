@@ -6,6 +6,7 @@
  * the provider, prefilled with the bucket and this app's origin, with a Re-test button.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { useEffect, useRef, useState } from 'react'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
@@ -123,7 +124,7 @@ export function StorageTest({ profile, onDone, buttonLabel, disabled = false }: 
           <p className="flex items-start gap-2 text-dense text-anvil-800 dark:text-anvil-100">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-caution-700 dark:text-caution-400" aria-hidden />
             <span>
-              <span className="font-medium">Fix CORS.</span> {fix.where} {profile.settings.provider === 'kubo' ? LOCAL_ACCESS_HINT : null}
+              <span className="font-medium">Fix CORS.</span> <Ticked text={fix.where} /> {profile.settings.provider === 'kubo' ? LOCAL_ACCESS_HINT : null}
             </span>
           </p>
           <CopyBlock text={fix.text} label="Copy the CORS configuration" />

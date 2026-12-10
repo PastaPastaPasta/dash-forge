@@ -328,6 +328,7 @@ export interface StoreOptions {
   readonly policy: StoragePolicy | null
   readonly profiles: readonly StorageProfile[]
   /** Asked once, with the price, before anything is written to Platform. False stops it. */
+  readonly canStoreOnPlatform?: (credits: number) => boolean
   readonly confirmPlatform: (q: PlatformQuestion) => Promise<boolean>
   /**
    * Platform storage the user allowed before the run started, in credits (the merge box's
@@ -372,7 +373,11 @@ export async function storeArtifact(
   const agreePlatform = async (reason: string): Promise<boolean> => {
     if (platformAgreed === null) {
       const estimateCredits = estimateChunkCredits(bytes.length)
-      platformAgreed = withinPreAgreement(opts.preAgreedCredits ?? null, estimateCredits) || (await opts.confirmPlatform({ bytes: bytes.length, estimateCredits, reason }))
+      const agreed = withinPreAgreement(opts.preAgreedCredits ?? null, estimateCredits) || (await opts.confirmPlatform({ bytes: bytes.length, estimateCredits, reason }))
+      if (agreed && opts.canStoreOnPlatform?.(estimateCredits) === false) {
+        throw new Error('The Platform upload could not start. Check your balance and key budget, then try again.')
+      }
+      platformAgreed = agreed
     }
     return platformAgreed
   }

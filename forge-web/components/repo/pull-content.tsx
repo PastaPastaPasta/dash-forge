@@ -20,6 +20,8 @@
  * plaintext by design.
  */
 
+import { Ticked } from '@/components/ui/ticked'
+import { checkoutCommand, prMergeCommand } from '@/lib/view/repo-commands'
 import { aliasedReader } from '@/lib/view/blind-reader'
 import { membersLane } from '@/lib/repo'
 import { blindBook } from '@/lib/repo/members-blinds'
@@ -2065,7 +2067,7 @@ function PullPage({
                   combined={unrecordedCheck.data.combined}
                   prPaths={cmp === null || cmp.truncated || cmp.fellBack === true ? null : cmp.changes.flatMap((c) => (c.oldPath ? [c.path, c.oldPath] : [c.path]))}
                   bypass={actions.unmetRules.length > 0}
-                  command={`dg pr merge ${repo.ownerId}/${repo.name} ${pull.number} --event-only --merge-oid ${unverifiedOid}${actions.unmetRules.length > 0 ? ' --override-policy' : ''}`}
+                  command={prMergeCommand(repo, pull.number, { oid: unverifiedOid, bypass: actions.unmetRules.length > 0 })}
                 />
               ) : null}
 
@@ -2133,7 +2135,7 @@ function PullPage({
                       ) : suggest.write.can && suggest.who === null ? (
                         <CommitIdentityPrompt what="update the branch" />
                       ) : (
-                        <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? 'Use `dg pr update-branch` for a private repo.' : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
+                        <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? <Ticked text="Use `dg pr update-branch` for a private repo." /> : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
                       )}
                     </section>
                   ) : null}
@@ -3055,11 +3057,6 @@ function commentSlots({
       </div>
     ),
   }
-}
-
-/** The copy-to-shell checkout line, from the resolved repo (never the URL's own text). */
-export function checkoutCommand(repo: { readonly ownerId: string; readonly name: string }, number: number): string {
-  return `dg pr checkout ${repo.ownerId}/${repo.name} ${number}`
 }
 
 /**

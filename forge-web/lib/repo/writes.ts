@@ -1198,8 +1198,8 @@ export async function unpublishRelease(
 /** The fields of a release revision a writer states (the sealed-only ones on a private repo). */
 export interface ReleaseInput {
   readonly tagName: string
-  readonly name?: string
-  readonly notes?: string
+  readonly name?: string | null
+  readonly notes?: string | null
   /** A public release states it (absent: false); a sealed revision carries it when absent. */
   readonly yanked?: boolean
   /** A public release's asset list; a private repo's assets are sealed files ({@link SealedReleaseOptions}). */

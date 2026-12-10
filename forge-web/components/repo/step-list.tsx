@@ -5,6 +5,7 @@
 
 import { Check, CirclePause, Loader2, Minus, X } from 'lucide-react'
 
+import { Ticked } from '@/components/ui/ticked'
 import { cn } from '@/lib/utils'
 
 export type StepState = 'todo' | 'running' | 'done' | 'skipped' | 'failed'
@@ -31,7 +32,7 @@ export function StepRow({
         {waiting ? (
           <span className="text-[12px] font-medium text-caution-700 dark:text-caution-400">Waiting for your choice</span>
         ) : detail ? (
-          <span className="text-[12px] text-anvil-600 dark:text-anvil-400">({detail})</span>
+          <span className="text-[12px] text-anvil-600 dark:text-anvil-400">(<Ticked text={detail} />)</span>
         ) : null}
       </span>
       {question}

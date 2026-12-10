@@ -283,7 +283,7 @@ export type MergeButton =
   | { readonly kind: 'checking' }
   | { readonly kind: 'fast-forward'; readonly label: 'Merge (fast-forward)' }
   | { readonly kind: 'merge-commit'; readonly label: 'Create merge commit and merge' }
-  | { readonly kind: 'conflicts'; readonly label: "Can't merge in the browser — merge with `dg pr merge`"; readonly checkout: string }
+  | { readonly kind: 'conflicts'; readonly label: 'Merge with `dg pr merge`'; readonly checkout: string }
   | { readonly kind: 'protected'; readonly label: 'Protected branch — maintainers only' }
   | { readonly kind: 'mobile'; readonly reason: string }
   | { readonly kind: 'unavailable'; readonly reason: string }
@@ -360,7 +360,7 @@ export function mergeButton(i: MergeButtonInputs): MergeButton {
     case 'conflict':
       // Lines both sides changed (git conflicts too), or a shape only git merges — renames, a moved
       // directory, binary or very large files, a .gitattributes merge rule (QW3-016).
-      return { kind: 'conflicts', label: "Can't merge in the browser — merge with `dg pr merge`", checkout: i.checkout }
+      return { kind: 'conflicts', label: 'Merge with `dg pr merge`', checkout: i.checkout }
     case 'malformed':
       return {
         kind: 'unavailable',

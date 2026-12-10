@@ -9,6 +9,7 @@
  * mocked.
  */
 
+import { dgNetworkFlags } from '@/lib/view/repo-commands'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -546,7 +547,7 @@ describe('Finish', () => {
     await renderRow({ visibility: 'public' })
     expect(q('[data-testid="make-public-step"][data-step="history"]')?.getAttribute('data-state')).toBe('owner')
     expect(q('[data-testid="make-public-step"][data-step="history"]')?.textContent).toContain('Waiting for the owner')
-    expect(tid('make-public-owner-history')?.textContent).toBe('The owner publishes the history: they finish it here or with dg repo make-public carol/ledger --resume.')
+    expect(tid('make-public-owner-history')?.textContent).toBe(`The owner publishes the history: they finish it here or with dg repo make-public carol/ledger --resume ${dgNetworkFlags()}.`)
     expect(tid('make-public-finish')).toBeNull()
   })
 })

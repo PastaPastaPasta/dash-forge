@@ -15,6 +15,7 @@
  * needs the current key in this browser.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { useEffect, useMemo, useState } from 'react'
 import { KeyRound } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
@@ -248,7 +249,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
           <ResolvedPerson person={person} />
           {noKey ? (
             <p className="mt-2 text-[12px] text-caution-700 dark:text-caution-400" data-testid="member-no-key">
-              {noEncryptionKeyMessage(shortId(trimmed))}
+              <Ticked text={noEncryptionKeyMessage(shortId(trimmed))} />
             </p>
           ) : null}
           {keyCheck.error ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">Couldn&apos;t read that identity: {keyCheck.error}</p> : null}

@@ -103,6 +103,14 @@ describe('publishRelease superseding a release (D-504)', () => {
     expect(written[0]).toMatchObject({ yanked: true, name: 'One', notes: 'first notes' })
   })
 
+  it('clears explicitly removed text and keeps the existing files', async () => {
+    failWrite = false
+    const { assets } = await publishRelease(sdk, auth, repo, { tagName: 'v1', name: null, notes: null, draft: 'd', files: [] }, storage)
+    expect(written.at(-1)).not.toHaveProperty('name')
+    expect(written.at(-1)).not.toHaveProperty('notes')
+    expect(assets.map((a) => a.name)).toEqual(kept)
+  })
+
   it('a failed write counts only the files this attempt uploaded', async () => {
     failWrite = true
     const input = { tagName: 'v1', name: '', notes: 'second', draft: 'd', files: [file('new.bin')] }

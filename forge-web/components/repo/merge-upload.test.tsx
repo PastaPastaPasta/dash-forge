@@ -31,6 +31,7 @@ vi.mock('@/lib/storage', async (importOriginal) => {
         asked.push(bytes.length)
         if (!(await opts.confirmPlatform({ bytes: bytes.length, estimateCredits, reason: 'No storage is configured.' }))) throw new real.PlatformDeclinedError()
       }
+      if (opts.canStoreOnPlatform?.(estimateCredits) === false) throw new Error('Insufficient funds')
       return { packHash: 'h', sizeBytes: bytes.length, storage: 0, chunkCount: 1, uris: ['platform://x'], confirmed: ['platform'], failures: [] }
     },
   }
@@ -71,7 +72,7 @@ describe('the storage answer given before the merge', () => {
     expect(asked).toEqual([])
     let stored: Promise<unknown> = Promise.resolve()
     await act(async () => {
-      stored = hook.upload!(fragment, { packHash: 'f', objectCount: 3 })
+      stored = hook.upload!(fragment, { packHash: 'f', objectCount: 3, fragment: true })
     })
     expect(asked).toEqual([fragment.length])
     // The run is waiting: the question is announced (a live region) and focused.
@@ -88,6 +89,16 @@ describe('the storage answer given before the merge', () => {
       await stored
     })
     expect(host.querySelector('[data-testid="storage-question"]')).toBeNull()
+  })
+
+  it('checks only the index when resuming after the pack upload', async () => {
+    const canStore = vi.fn(() => false)
+    hook.begin(Number.MAX_SAFE_INTEGER, canStore)
+    await act(async () => {
+      await expect(hook.upload!(fragment, { packHash: 'f', objectCount: 3, fragment: true })).rejects.toThrow('Insufficient funds')
+    })
+    expect(canStore).toHaveBeenCalledWith(estimateChunkCredits(fragment.length))
+    expect(hook.questionStep).toBe('index')
   })
 
   it('does not take focus from a field being typed in', async () => {
@@ -107,7 +118,7 @@ describe('the storage answer given before the merge', () => {
     act(() => hook.begin(estimateChunkCredits(pack.length) + estimateChunkCredits(fragment.length)))
     await act(async () => {
       await hook.upload!(pack, { packHash: 'p', objectCount: 3 })
-      await hook.upload!(fragment, { packHash: 'f', objectCount: 3 })
+      await hook.upload!(fragment, { packHash: 'f', objectCount: 3, fragment: true })
     })
     expect(asked).toEqual([])
   })

@@ -11,6 +11,7 @@
  * store.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { useId, useState } from 'react'
 import { AlertTriangle, ExternalLink, Lock } from 'lucide-react'
 import {
@@ -227,7 +228,7 @@ export function ProfileForm({
         )
       })}
       {manual ? <div className="space-y-2 sm:col-span-2">
-        <p className="text-[12px]">{manual.where}</p>
+        <p className="text-[12px]"><Ticked text={manual.where} /></p>
         <CopyBlock text={manual.text} label="Copy the manual node setup" />
       </div> : null}
       {preset.kind === 's3' ? (

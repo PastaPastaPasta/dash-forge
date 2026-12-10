@@ -112,7 +112,7 @@ test('c3. contributor opens a PR from the fork, diff shown before submit', async
   await page.getByLabel('Description', { exact: true }).fill(`Opened from the browser by v2-pulls (${RUN}).`)
   await expect(page.getByTestId('cost-preview').first()).toContainText('DASH')
   // The push hint lists one command per fork the contributor owns, so a presence check takes the first.
-  await expect(page.getByText(/git push dash:\/\//).first()).toBeVisible()
+  await expect(page.getByText(/git -c dash\.network=\S+(?: -c dash\.devnetName=\S+)? push dash:\/\//).first()).toBeVisible()
   expect(await runAxe(page, 'new PR')).toEqual([])
   await shot(page, 'c-new-pr')
   await page.getByRole('button', { name: /create pull request/i }).click()

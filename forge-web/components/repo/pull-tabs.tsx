@@ -20,6 +20,7 @@
  *   a run whose log does not open, keeps the opaque name.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { CheckCircle2, CircleDashed, GitCommit, ListChecks, MinusCircle, RefreshCw, XCircle } from 'lucide-react'
@@ -107,7 +108,7 @@ export function CommitList({
       {signing ? <SignedCommitRows commits={commits} at={at} signing={signing} /> : <CommitRows commits={commits} at={at} signatures={null} />}
       {commits.truncated ? (
         <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">
-          Showing the newest {commits.commits.length} of {plural(commits.total ?? 'many', 'commit')}. {allHint}
+          Showing the newest {commits.commits.length} of {plural(commits.total ?? 'many', 'commit')}. <Ticked text={allHint} />
         </p>
       ) : null}
     </div>

@@ -559,6 +559,14 @@ describe('storeArtifact', () => {
     expect(confirm).toHaveBeenCalledTimes(1)
   })
 
+  it.each([null, Number.MAX_SAFE_INTEGER])('checks affordability before the first Platform chunk with a cap of %s', async (cap) => {
+    const check = vi.fn(() => false)
+    await expect(storeArtifact(SDK, AUTH, REPO, bytes, {
+      policy: null, profiles: [], confirmPlatform: async () => true, preAgreedCredits: cap, canStoreOnPlatform: check,
+    })).rejects.toThrow(/upload could not start/)
+    expect(check).toHaveBeenCalledWith(expect.any(Number))
+  })
+
   it('asks before storing on Platform when nothing is configured, and stops when declined', async () => {
     const confirm = vi.fn(async () => false)
     await expect(storeArtifact(SDK, AUTH, REPO, bytes, { policy: null, profiles: [], confirmPlatform: confirm })).rejects.toBeInstanceOf(PlatformDeclinedError)

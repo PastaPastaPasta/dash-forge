@@ -5,6 +5,9 @@
  * disabled with the reason and the paths when it is not, pointing at `dg pr merge --rebase`.
  */
 
+import { EXISTING, previewCreate, previewCredits, sumPreviews } from '@/lib/sdk'
+import { estimateChunkCredits } from '@/lib/sdk/cost'
+import { fragmentBytes, widenEstimate } from '@/lib/storage/merge-choice'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,7 +24,8 @@ const reader = { readObject: vi.fn() }
 vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet', status: { phase: 'ready' } }) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identityId: 'me' }, identity: 'me' }) }))
-vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
+const checkFunds = vi.fn(() => true)
+vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: checkFunds, failed: (e: unknown) => String(e), disabledReason: null }) }))
 vi.mock('@/hooks/use-prefs', () => ({
   usePrefs: () => [{ mergeName: 'Merger', mergeEmail: 'm@example.invalid', diffLayout: 'split' }, () => undefined],
   useMinWidth: () => true,
@@ -97,6 +101,16 @@ const render = async (): Promise<void> => {
 }
 
 describe('rebase and merge (review-parity M1)', () => {
+  it('checks the upload, manifest, ref and event together before starting the merge', async () => {
+    await render()
+    checkFunds.mockReturnValueOnce(false)
+    await act(async () => submit().click())
+    const estimate = widenEstimate({ bytes: 4000, objectCount: 4 }, 'Mergerm@example.invalidMergerm@example.invalid')!
+    const chunks = estimateChunkCredits(estimate.bytes) + estimateChunkCredits(fragmentBytes(4))
+    expect(checkFunds).toHaveBeenLastCalledWith(sumPreviews([previewCredits(chunks), previewCreate('packManifest', {}, EXISTING), previewCreate('refUpdate', {}, EXISTING), previewCreate('event')]), 'core', 'merge this pull request')
+    expect(started).toHaveLength(0)
+  })
+
   it('rebases when its own check is clean: no message box, the run is a rebase', async () => {
     await render()
     await act(async () => choose('rebase'))
@@ -119,8 +133,9 @@ describe('rebase and merge (review-parity M1)', () => {
     expect(submit().disabled).toBe(true)
     // git's rebase stops at the same commit: the box does not send the merger to dg for it.
     expect(host.querySelector('[data-testid="rebase-problem"]')?.textContent).toBe(
-      "Can't rebase: commit 1234567 does not apply cleanly on the base branch (src/a.rs). git's rebase stops there too: pick another method, or rebase the PR's branch yourself (`dg pr checkout`).",
+      "Can't rebase: commit 1234567 does not apply cleanly on the base branch (src/a.rs). git's rebase stops there too: pick another method, or rebase the PR's branch yourself (dg pr checkout).",
     )
+    expect(host.querySelector('[data-testid="rebase-problem"] code')?.textContent).toBe('dg pr checkout')
     // The merge commit is still offered.
     await act(async () => choose('merge'))
     expect(submit().disabled).toBe(false)
@@ -133,7 +148,7 @@ describe('rebase and merge (review-parity M1)', () => {
     await act(async () => undefined)
     expect(submit().disabled).toBe(true)
     expect(host.querySelector('[data-testid="rebase-problem"]')?.textContent).toBe(
-      "Can't rebase in the browser: the PR's history holds a merge commit (abcdef1), which only git's rebase flattens. Rebase with `dg pr merge --rebase`, or pick another method.",
+      "Can't rebase in the browser: the PR's history holds a merge commit (abcdef1), which only git's rebase flattens. Rebase with dg pr merge --rebase, or pick another method.",
     )
   })
 })

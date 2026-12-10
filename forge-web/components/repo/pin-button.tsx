@@ -1,5 +1,6 @@
 'use client'
 
+import { dgNetworkFlags, shellWord } from '@/lib/view/repo-commands'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Pin } from 'lucide-react'
@@ -100,7 +101,7 @@ function PublicPinDialog({ repo, pin, onClose }: { repo: RepoRef; pin: ReturnTyp
   const pinned = hasPin && missing === 0 && tooLarge === 0
   const nothingToCopy = s !== null && missing === 0 && (s.packs.length === 0 || tooLarge > 0 || onPlatform > 0)
   const current = pin.rows.findLast((r) => r.state === 'copying')
-  const follow = `dg repo pin ${repo.ownerId}/${repo.name} --follow`
+  const follow = `dg repo pin ${shellWord(`${repo.ownerId}/${repo.name}`)} --follow ${dgNetworkFlags()}`
 
   let primary: JSX.Element | null = null
   if (pin.running === 'pin') primary = <Button onClick={pin.cancel}>Cancel</Button>
@@ -201,7 +202,7 @@ function PrivatePinDialog({ repo, onClose }: { repo: RepoRef; onClose: () => voi
           {p?.unverifiableSkipped ? <p>{plural(p.unverifiableSkipped, 'release file')} skipped: no recorded size or SHA-256.</p> : null}
           {p?.membersOnlySkipped ? <p>{plural(p.membersOnlySkipped, 'members-only file')} skipped (key not held).</p> : null}
           <p>Keep it up to date:</p>
-          <CopyBlock text={`dg ipfs pin ${repo.ownerId}/${repo.name} --follow`} label="Copy the follow command" />
+          <CopyBlock text={`dg ipfs pin ${shellWord(`${repo.ownerId}/${repo.name}`)} --follow ${dgNetworkFlags()}`} label="Copy the follow command" />
         </div>
       </details>
     </div>

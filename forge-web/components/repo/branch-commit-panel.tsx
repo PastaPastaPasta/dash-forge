@@ -13,6 +13,7 @@
  * unlock there and goes on once they open.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { GitCommit } from 'lucide-react'
@@ -21,7 +22,7 @@ import { capabilitiesOf } from '@/lib/rules/roles'
 import { holdingsOfRole, readConfigBundle, readRoleOracle, repoKey, type PullView, type RepoRef } from '@/lib/repo'
 import { readBranchTip } from '@/lib/repo/source-branch'
 import { matchesProtected } from '@/lib/rules'
-import { EXISTING, previewCreate, sumPreviews } from '@/lib/sdk'
+import { EXISTING, previewCreate, previewCredits, sumPreviews } from '@/lib/sdk'
 import { MEMBERS_SUGGESTION_CONFIRM, unapplicable, applySuggestionCommit, planSuggestion, readTextFile, SuggestionRefused, updateBranchCommit, type BranchCommit, type SuggestionComment } from '@/lib/merge/branch-commit'
 import { parseSuggestions } from '@/lib/rules/v2'
 import { parseCommit } from '@/lib/view/git-objects'
@@ -189,9 +190,10 @@ export function useBranchCommit({
         setError("The source repo's objects are still loading; try again in a moment.")
         return
       }
-      if (!guard.check(branchCommitCost(isMember), 'core')) return
+      const writesCost = branchCommitCost(isMember)
+      if (!guard.check(writesCost, 'core')) return
       setBusy(true)
-      begin()
+      begin(null, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
       const refName = pull.sourceRefName
       try {
         // The commit's pack, ref and event are one action: one toast with their total (QW3-039).
@@ -317,7 +319,7 @@ export function useBranchCommit({
         )}
         {error ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400">
-            <span className="min-w-0 flex-1">{error}</span>
+            <span className="min-w-0 flex-1"><Ticked text={error} /></span>
             {retry !== null && !busy ? (
               <Button size="sm" variant="outline" onClick={() => void start(retry)}>
                 Retry
