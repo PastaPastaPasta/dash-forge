@@ -86,6 +86,17 @@ describe('scanAssignedAndMentions: moderation (Q5)', () => {
     expect((await scan()).sort()).toEqual(['issue1', 'issue2', 'issue3'])
   })
 
+  it('links external assignments with one batched repo read, only when needed', async () => {
+    await scan()
+    expect(reads).not.toContain('repo')
+    docs.event = [1, 2].map((n) => ({ ...hide(`issue${n}`, OWNER), kind: 6, value: ME }))
+    docs.issue = [1, 2].map((n) => ({ ...issue(n, OWNER, ''), repoId: 'elsewhere' }))
+    docs.repo = [{ $id: 'elsewhere', $ownerId: FRIEND, $createdAt: 0, name: 'other-project' }]
+    const result = await scanAssignedAndMentions({} as never, forge, 'testnet', ME, null, [])
+    expect(result.assigned.map((t) => t.repo?.name)).toEqual(['other-project', 'other-project'])
+    expect(reads.filter((type) => type === 'repo')).toHaveLength(1)
+  })
+
   it('leaves out what a banned identity wrote', async () => {
     bans = [{ id: 'b1', identity: BANNED, by: OWNER, reason: null, createdAt: 1 }]
     expect((await scan()).sort()).toEqual(['issue1', 'issue3'])

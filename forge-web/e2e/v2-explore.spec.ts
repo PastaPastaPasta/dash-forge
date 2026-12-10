@@ -56,6 +56,14 @@ test('x1. explore lists recent repos, trending, most starred and most forked, an
   expect(errors, errors.join('\n')).toEqual([])
 })
 
+test('Explore opens an exact owner/name search', async ({ page }) => {
+  await page.goto('/explore/')
+  const input = page.locator('#explore-search')
+  await input.fill(`${DEMO_OWNER}/forge-v2-demo`)
+  await input.press('Enter')
+  await expect(page).toHaveURL(atRoute(new RegExp(`/repo/?\\?${await ownerIs(DEMO_OWNER)}&name=forge-v2-demo(&|$)`)))
+})
+
 test('x2. the header: New menu, jump box, and the landing links Explore', async ({ page }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('link', { name: 'Explore' }).first()).toBeVisible()
@@ -149,7 +157,7 @@ test('x3. #n in a repo opens the issue or the PR', async ({ page }) => {
 
 test('x4. notifications, signed out, say what they are', async ({ page }) => {
   await page.goto('/notifications/', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByText('Notifications are computed in this browser from the chain. Nothing is sent to you; nothing leaves your device.', { exact: false })).toBeVisible()
+  await expect(page.getByText('This browser checks Dash Platform for activity while a Forge tab is open.', { exact: false })).toBeVisible()
   const serious = await runAxe(page, 'notifications-signed-out')
   expect(serious, serious.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([])
 })

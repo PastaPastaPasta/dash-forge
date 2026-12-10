@@ -206,10 +206,17 @@ describe('the GitHub alias: /github.com/<owner>/<repo> (CJ-3)', () => {
   })
 })
 
+describe('a single owner segment', () => {
+  it.each(['alice', 'alice.dash', 'Bdx8pb9VYHqoeWDoY96HNNrjoQyZvaoBjSqZJ5fajRDB'])('opens the profile for %s under the deployment base', (owner) => {
+    for (const run of [expand, expandShortPath]) expect(run(`/forge/${owner}/`, '/forge')).toBe(`/forge/u/?name=${owner}`)
+  })
+})
+
 describe('the shim leaves everything else alone', () => {
   it.each([
     '/',
-    '/alice',
+    '/explore',
+    '/%2F',
     '/repo/tree',
     '/settings/storage',
     '/_next/static/chunks/x.js',
@@ -313,7 +320,7 @@ describe('landingShimScript (index.html served for every unknown path)', () => {
     expect(run('/dash-forge/alice/project', '/dash-forge')).toEqual(['/dash-forge/repo/?owner=alice&name=project'])
   })
 
-  it.each(['/nope', '/explore/x/y', '/alice/project/commit/xyz'])('sends the unknown path %s to /404/', (path) => {
+  it.each(['/-nope', '/explore/x/y', '/alice/project/commit/xyz'])('sends the unknown path %s to /404/', (path) => {
     expect(run(path)).toEqual(['/404/'])
   })
 

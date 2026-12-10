@@ -484,6 +484,37 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         )}
       </div>
 
+      <details className="text-dense">
+        <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
+          First time? Install tools &amp; sign in
+        </summary>
+        <div className="mt-2 space-y-2">
+          <CopyRow text={INSTALL_COMMAND} label="Copy the install command" />
+          <p className={note}>
+            Installs <span className="font-mono">dg</span> and <span className="font-mono">git-remote-dash</span> on Linux and macOS.{' '}
+            <Link href={DOCS.install} className="hit-area text-forge-700 underline dark:text-forge-400">
+              Other systems →
+            </Link>
+          </p>
+          {ACTIVE_NETWORK.network === 'testnet' ? (
+            <>
+              <CopyRow text={cmd.authLoginWords} label="Copy the sign-in command" onCopied={expectDgKey} />
+              <p className={note} data-testid="empty-repo-sign-in">
+                Type your 12 words when it asks (released DashPay builds can&apos;t sign in on testnet since its latest Platform upgrade). New identity: <span className="font-mono">{cmd.authNew}</span>.
+              </p>
+            </>
+          ) : (
+            <>
+              <CopyRow text={cmd.authLogin} label="Copy the sign-in command" onCopied={expectDgKey} />
+              <p className={note} data-testid="empty-repo-sign-in">
+                Scan the QR code with DashPay for Android or Dash Wallet for iOS, or use your 12 words with{' '}
+                <span className="font-mono">{cmd.authLoginWords}</span>. New identity: <span className="font-mono">{cmd.authNew}</span>.
+              </p>
+            </>
+          )}
+        </div>
+      </details>
+
       {askOrg ? null : (
         <div className="space-y-1.5">
           <h3 className="text-dense font-medium">Push an existing repository</h3>
@@ -505,37 +536,6 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
               text={`echo ${shellWord(`# ${repoName}`)} > README.md && git add README.md && git commit -m 'First commit' && git push -u origin HEAD:${branchName}`}
               label="Copy the first commit and push commands"
             />
-          </div>
-        </details>
-
-        <details className="text-dense">
-          <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
-            First time? Install tools &amp; sign in
-          </summary>
-          <div className="mt-2 space-y-2">
-            <CopyRow text={INSTALL_COMMAND} label="Copy the install command" />
-            <p className={note}>
-              Installs <span className="font-mono">dg</span> and <span className="font-mono">git-remote-dash</span> on Linux and macOS.{' '}
-              <Link href={DOCS.install} className="hit-area text-forge-700 underline dark:text-forge-400">
-                Other systems →
-              </Link>
-            </p>
-            {ACTIVE_NETWORK.network === 'testnet' ? (
-              <>
-                <CopyRow text={cmd.authLoginWords} label="Copy the sign-in command" onCopied={expectDgKey} />
-                <p className={note} data-testid="empty-repo-sign-in">
-                  Type your 12 words when it asks (released DashPay builds can&apos;t sign in on testnet since its latest Platform upgrade). New identity: <span className="font-mono">{cmd.authNew}</span>.
-                </p>
-              </>
-            ) : (
-              <>
-                <CopyRow text={cmd.authLogin} label="Copy the sign-in command" onCopied={expectDgKey} />
-                <p className={note} data-testid="empty-repo-sign-in">
-                  Scan the QR code with DashPay for Android or Dash Wallet for iOS, or use your 12 words with{' '}
-                  <span className="font-mono">{cmd.authLoginWords}</span>. New identity: <span className="font-mono">{cmd.authNew}</span>.
-                </p>
-              </>
-            )}
           </div>
         </details>
 

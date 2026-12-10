@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { PUSH_COST_DASH, dashRange } from '@/lib/sdk/cost'
 import type { Network } from '@/lib/constants'
 import { FiatNote } from './fiat-note'
@@ -20,6 +21,6 @@ export function PushCostShort({ network }: { network: Network }): JSX.Element {
   )
 }
 
-export function PushStorageHint(): JSX.Element {
-  return <>Pushing code? Add your own storage first, or deposit about {PUSH_COST_DASH.perMib.toFixed(1)} DASH per MiB<FiatNote dash={Number(PUSH_COST_DASH.perMib.toFixed(1))} />.</>
+export function PushStorageHint({ storage = 'your own storage' }: { storage?: ReactNode }): JSX.Element {
+  return <>Pushing code? Add {storage} first, or deposit about {PUSH_COST_DASH.perMib.toFixed(1)} DASH per MiB<FiatNote dash={Number(PUSH_COST_DASH.perMib.toFixed(1))} />.</>
 }

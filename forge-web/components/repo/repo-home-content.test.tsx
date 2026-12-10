@@ -117,15 +117,16 @@ describe('the empty repo’s storage warning', () => {
 })
 
 describe('the empty repo’s first-push steps', () => {
-  it('leads with pushing an existing repo and folds start-from-scratch, setup and cost behind disclosures', () => {
+  it('offers setup before the visible push commands and folds setup, start-from-scratch and cost', () => {
     identity = OWNER
     render(home([]))
     const summaries = [...host.querySelectorAll('section[aria-label="Empty repository"] details > summary')].map((s) => s.textContent)
-    expect(summaries).toEqual(['Start from scratch', 'First time? Install tools & sign in', 'Storage & push cost'])
+    expect(summaries).toEqual(['First time? Install tools & sign in', 'Start from scratch', 'Storage & push cost'])
     const lines = [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
-    expect(lines[0]).toMatch(/^git remote add origin dash:\/\//)
+    const remote = lines.findIndex((line) => line?.startsWith('git remote add origin dash://'))
+    expect(remote).toBeGreaterThan(0)
     // A repository made with `git init` is on master unless git was told otherwise: name the branch first (-m never overwrites one).
-    expect(lines.slice(2, 4)).toEqual(['git branch -m main', 'git push -u origin main'])
+    expect(lines.slice(remote + 2, remote + 4)).toEqual(['git branch -m main', 'git push -u origin main'])
     expect(lines).toContain('curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh')
     // Released DashPay can't sign in on testnet, so there the command takes the 12 words.
     const signIn = host.querySelector('[data-testid="empty-repo-sign-in"]')?.textContent ?? ''
@@ -211,7 +212,7 @@ describe('an empty repo an organization owns, for a member of it who cannot push
       expect(pushLines()).not.toContain('git push -u origin main')
       expect(host.textContent).not.toContain('No storage configured')
       // Clone, setup and cost stay where they were, folded.
-      expect(summaries()).toEqual(['Start from scratch', 'First time? Install tools & sign in', 'Storage & push cost'])
+      expect(summaries()).toEqual(['First time? Install tools & sign in', 'Start from scratch', 'Storage & push cost'])
     }
   })
 
