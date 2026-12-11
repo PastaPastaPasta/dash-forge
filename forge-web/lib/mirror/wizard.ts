@@ -395,6 +395,8 @@ export interface WorkflowOptions {
 /** The GitHub repository the workflow is committed to, and the branch to commit it on. */
 export interface ActionHome extends GithubName {
   readonly defaultBranch: string
+  /** GitHub would not show it to this browser (private, say): its runs cannot be read here. */
+  readonly hidden?: boolean
 }
 
 /**

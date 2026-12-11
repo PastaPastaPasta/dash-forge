@@ -17,7 +17,7 @@ const { WaitStep } = await import('./mirror-steps')
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const SOURCE: GithubRepo = { owner: 'alice', name: 'project', description: '', defaultBranch: 'main', sizeKib: 1, archived: false, fork: false, htmlUrl: '' }
-const HOME = { owner: 'bob', name: 'project-mirror' }
+const HOME = { owner: 'bob', name: 'project-mirror', defaultBranch: 'main' }
 const STARTED = Date.parse('2026-12-11T00:00:00Z')
 
 let host: HTMLDivElement
@@ -102,6 +102,14 @@ describe('WaitStep: the GitHub run', () => {
     expect(host.textContent).not.toContain('On GitHub:')
     await tick()
     expect(asked).toHaveLength(1)
+  })
+
+  it('never asks about the runs of a repository GitHub would not show', async () => {
+    await act(async () => {
+      root.render(<WaitStep sdk={null} forge={{} as ForgeIds} identity="Owner111" github={SOURCE} home={{ ...HOME, hidden: true }} repo={{ repoId: 'R1', name: 'project' }} progress={{ ...EMPTY_PROGRESS, startedAt: STARTED }} onBaseline={() => undefined} onMirrored={() => undefined} onRestart={() => undefined} />)
+    })
+    expect(asked).toEqual([])
+    expect(host.textContent).not.toContain('On GitHub:')
   })
 
   it('never asks about a private source’s runs', async () => {

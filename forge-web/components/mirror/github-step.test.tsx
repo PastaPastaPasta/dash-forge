@@ -158,7 +158,7 @@ describe('RightsStep', () => {
     expect(done).not.toHaveBeenCalled()
     await fill('#mirror-runner-branch', 'trunk')
     await act(async () => buttonNamed('I have the right to copy it').click())
-    expect(done).toHaveBeenCalledWith({ owner: 'bob', name: 'hidden', defaultBranch: 'trunk' })
+    expect(done).toHaveBeenCalledWith({ owner: 'bob', name: 'hidden', defaultBranch: 'trunk', hidden: true })
   })
 
   it('treats the source itself named as your own as the source', async () => {

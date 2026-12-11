@@ -358,7 +358,7 @@ export function RightsStep({ github, initialRunner, onDone }: {
       return
     }
     if (sameGithubName(name, github)) return onDone(null)
-    if (branch !== null) return onDone({ ...name, defaultBranch: branch.trim() || 'main' })
+    if (branch !== null) return onDone({ ...name, defaultBranch: branch.trim() || 'main', hidden: true })
     setChecking(true)
     try {
       const found = await checkGithubRepo(name)
@@ -1194,7 +1194,7 @@ export function WaitStep({
   identity: string
   github: GithubRepo
   /** The repository the Action runs in. */
-  home?: GithubName
+  home?: ActionHome
   repo: { repoId: string; name: string }
   progress: MirrorProgress
   /** No baseline was read before the workflow could run: the first check here is it. */
@@ -1215,7 +1215,8 @@ export function WaitStep({
   const isPrivateDest = progress.repo?.visibility === 'private' || github.private === true
   const followsSource = !sameGithubName(home, github)
   // A private source's Action runs in that private repository: GitHub shows its runs to members only.
-  const actionRun = useActionRun(home, progress.startedAt, refs === null && github.private !== true)
+  const runsHidden = github.private === true || home.hidden === true
+  const actionRun = useActionRun(home, progress.startedAt, refs === null && !runsHidden)
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
@@ -1304,7 +1305,7 @@ export function WaitStep({
           <p className="flex items-center gap-2 text-dense">
             <Loader2 className="h-4 w-4 animate-spin text-forge-600" aria-hidden /> Waiting for the first copy to reach <span className="font-mono">{repo.name}</span>…
           </p>
-          {actionRun.stopped || github.private === true ? null : <RunLine run={actionRun.run} now={now} />}
+          {actionRun.stopped || runsHidden ? null : <RunLine run={actionRun.run} now={now} />}
           <Hint>
             Checking Platform every {POLL_MS / 1000} s{progress.startedAt > 0 ? `, ${minutes(now - progress.startedAt)} since you opened this page` : ''}. You can close this page: it picks up here.
           </Hint>
