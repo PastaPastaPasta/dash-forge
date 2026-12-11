@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@dashevo/evo-sdk": "5.1.0",
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.0",
     "evo-sdk-503": "npm:@dashevo/evo-sdk@5.0.3",
     "vitest": "2.1.9"
   }
