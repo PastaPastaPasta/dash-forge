@@ -102,7 +102,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm lint:copy
       - run: pnpm test
-      - run: pnpm build
+      # No `pnpm build` here: on every PR that can change the build, web-e2e.yml builds it for
+      # testnet and web-ipfs.yml builds the release network's IPFS export on two architectures,
+      # and pages.yml builds it again on master before it deploys.
 
   # The headless minting CLI the QA harness and the web e2e fund identities with: its offline
   # tests (tx building, the funding ledger, the Insight → DAPI Core fallback).

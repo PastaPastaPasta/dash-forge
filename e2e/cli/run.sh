@@ -18,8 +18,10 @@
 # marker is a FAIL.
 #
 # Usage:
-#   bash e2e/cli/run.sh                 # run all scenarios
+#   bash e2e/cli/run.sh                 # run the full default set (= `full`)
+#   bash e2e/cli/run.sh core            # the nightly's core set (CORE below)
 #   bash e2e/cli/run.sh 01 04 06        # run a subset (by leading number)
+#   bash e2e/cli/run.sh --list core     # print what a selection runs, and run nothing
 #   RUN_ID=my-tag bash e2e/cli/run.sh   # pin the run-id (branch namespace)
 #   E2E_TIMEOUT=300 bash e2e/cli/run.sh # per-command timeout (seconds)
 #   E2E_SCENARIO_TIMEOUT=900 …          # per-scenario timeout (seconds)
@@ -35,19 +37,6 @@
 
 set -uo pipefail
 HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib.sh
-source "${HARNESS_DIR}/lib.sh"
-
-# run.sh owns a single shared workroot + run-id + cleanup for the whole suite.
-harness_init
-export RUN_ID WORKROOT BIN_DIR PATH DG
-export HARNESS_SHARED=1
-
-# The shared forge-v2 test repo: created (resumably, ~0.001 DASH) on the first run.
-harness_ensure_repo "$E2E_REPO_NAME" || { log "${C_RED}fatal:${C_RST} could not create/resolve ${E2E_REMOTE}"; exit 1; }
-# The setup's own dg --json output (the create above), checked like a scenario's.
-SETUP_JSON_OK=1
-check_json_outputs || SETUP_JSON_OK=0
 
 SCENARIOS=(
   "01-round-trip"
@@ -89,16 +78,62 @@ SCENARIOS=(
   "40-environments"
 )
 
-# Optional subset filter (match by leading number or substring).
-if [[ $# -gt 0 ]]; then
-  filtered=()
-  for want in "$@"; do
-    for s in "${SCENARIOS[@]}"; do
-      [[ "$s" == "$want"* || "$s" == *"$want"* ]] && filtered+=("$s")
-    done
+# The nightly's core set: at least one scenario per area (push and fetch, consensus-refused
+# writes, issues, a PR, a private repo, members-only content, a release asset, auth keys, a new
+# user, request budgets), about 22 minutes on testnet. The rest of the full set runs once a week
+# (nightly.yml): the slowest scenarios (10, 21, 18, 16, 19) and the deeper checks of areas the
+# core already covers.
+CORE=(01 02 04 05 06 09 11 12 13 14 15 17 20 23 24 26 35 38 40)
+
+# 31-34 read GitHub (gh or GH_TOKEN) and create a repo per run; 32 and 33 also need a
+# test-hooks git-remote-dash. 36 mints its own identity and creates two repos. 37 runs
+# forge-runner with act and Docker. They run when named (`run.sh 31 32 33 34 36 37`), not in
+# the full set.
+NOT_IN_FULL=(31 32 33 34 36 37)
+
+LIST_ONLY=0
+if [[ "${1:-}" == "--list" ]]; then LIST_ONLY=1; shift; fi
+
+# No argument is `full`. Otherwise `core`, `full`, or scenarios by leading number or substring.
+[[ $# -gt 0 ]] || set -- full
+wants=()
+for want in "$@"; do
+  case "$want" in
+    core) wants+=("${CORE[@]}");;
+    full)
+      for s in "${SCENARIOS[@]}"; do
+        [[ " ${NOT_IN_FULL[*]} " == *" ${s%%-*} "* ]] || wants+=("${s%%-*}")
+      done;;
+    *) wants+=("$want");;
+  esac
+done
+filtered=()
+for s in "${SCENARIOS[@]}"; do
+  for want in "${wants[@]}"; do
+    if [[ "$s" == "$want"* || "$s" == *"$want"* ]]; then filtered+=("$s"); break; fi
   done
-  SCENARIOS=("${filtered[@]}")
+done
+SCENARIOS=(${filtered[@]+"${filtered[@]}"})
+[[ ${#SCENARIOS[@]} -gt 0 ]] || { echo "run.sh: no scenario matches: $*" >&2; exit 1; }
+
+if [[ $LIST_ONLY -eq 1 ]]; then
+  printf '%s\n' "${SCENARIOS[@]}"
+  exit 0
 fi
+
+# shellcheck source=lib.sh
+source "${HARNESS_DIR}/lib.sh"
+
+# run.sh owns a single shared workroot + run-id + cleanup for the whole suite.
+harness_init
+export RUN_ID WORKROOT BIN_DIR PATH DG
+export HARNESS_SHARED=1
+
+# The shared forge-v2 test repo: created (resumably, ~0.001 DASH) on the first run.
+harness_ensure_repo "$E2E_REPO_NAME" || { log "${C_RED}fatal:${C_RST} could not create/resolve ${E2E_REMOTE}"; exit 1; }
+# The setup's own dg --json output (the create above), checked like a scenario's.
+SETUP_JSON_OK=1
+check_json_outputs || SETUP_JSON_OK=0
 
 # 11, 13 and 30 store on local RustFS (infra/docker-compose.yml). A runner without it does not
 # start them (each would only fail slowly).
@@ -111,16 +146,6 @@ if ! curl -fsS -m 3 -o /dev/null "http://127.0.0.1:9000/health/ready" 2>/dev/nul
     if [[ "$s" == 11-* || "$s" == 13-* || "$s" == 30-* ]]; then NO_INFRA+=("$s"); else kept+=("$s"); fi
   done
   [[ ${#NO_INFRA[@]} -gt 0 ]] && info "the local S3 store (RustFS) is not up: not running ${NO_INFRA[*]} (make infra-up to include them); they count as infra drops"
-  SCENARIOS=("${kept[@]}")
-fi
-
-# 31-34 read GitHub (gh or GH_TOKEN) and create a repo per run; 32 and 33 also need a
-# test-hooks git-remote-dash. 36 mints its own identity and creates two repos. 37 runs
-# forge-runner with act and Docker. They run when named (`run.sh 31 32 33 34 36 37`), not in
-# the default set.
-if [[ $# -eq 0 ]]; then
-  kept=()
-  for s in "${SCENARIOS[@]}"; do [[ "$s" == 31-* || "$s" == 32-* || "$s" == 33-* || "$s" == 34-* || "$s" == 36-* || "$s" == 37-* ]] || kept+=("$s"); done
   SCENARIOS=("${kept[@]}")
 fi
 

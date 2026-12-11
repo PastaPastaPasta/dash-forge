@@ -13,8 +13,9 @@ skipWithoutFixture()
  * landed (not the loading shell). Moderate/minor findings are logged, not gated.
  *
  * The theme is set the way the app stores it (`localStorage.theme`, read by next-themes before
- * first paint) and asserted on <html>: emulating `prefers-color-scheme` alone does not switch
- * the app, whose default is dark — which is how an earlier "light" run was really a dark run.
+ * first paint), then switched in place after the dark check, and asserted on <html> each time:
+ * emulating `prefers-color-scheme` alone does not switch the app, whose default is dark — which
+ * is how an earlier "light" run was really a dark run.
  *
  * Each test waits a fixed 45 s for its page's Platform content, so it starts only while the
  * devnet's quorum keys can check DAPI's proofs (`quorum-sync.ts`): a test started in the gap
@@ -63,47 +64,66 @@ const PAGES: [label: string, href: Href, ready: (page: Page) => Locator][] = [
   ['empty-repo', repoUrl('', '', EMPTY), (page) => page.getByText(/empty|nothing pushed|push/i).first()],
 ]
 
-for (const theme of ['dark', 'light'] as const) {
-  test.describe(`${theme} theme`, () => {
-    test.beforeEach(async ({ page }) => {
-      await page.emulateMedia({ colorScheme: theme })
-      await page.addInitScript((t) => localStorage.setItem('theme', t), theme)
-    })
+const THEMES = ['dark', 'light'] as const
+type Theme = (typeof THEMES)[number]
 
-    for (const [label, href, ready] of PAGES) {
-      test(`a11y: ${label} (${theme}) has no serious/critical axe violations`, async ({ page }) => {
-        await page.goto(typeof href === 'function' ? href() : href, { waitUntil: 'domcontentloaded' })
-        await expectLanded(page, ready(page))
-        expect(await page.evaluate(() => document.documentElement.className)).toContain(theme)
-        const serious = await runAxe(page, `${label}-${theme}`)
-        expect(
+/**
+ * Switch the theme in place, the way next-themes takes a choice made in another tab (its
+ * `storage` listener), so one page load serves both themes.
+ */
+async function switchTheme(page: Page, theme: Theme): Promise<void> {
+  await page.emulateMedia({ colorScheme: theme })
+  await page.evaluate((t) => {
+    localStorage.setItem('theme', t)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'theme', newValue: t }))
+  }, theme)
+  await expect.poll(() => page.evaluate(() => document.documentElement.className)).toContain(theme)
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ colorScheme: THEMES[0] })
+  await page.addInitScript((t) => localStorage.setItem('theme', t), THEMES[0])
+})
+
+for (const [label, href, ready] of PAGES) {
+  test(`a11y: ${label} has no serious/critical axe violations in either theme`, async ({ page }) => {
+    await page.goto(typeof href === 'function' ? href() : href, { waitUntil: 'domcontentloaded' })
+    await expectLanded(page, ready(page))
+    for (const theme of THEMES) {
+      await switchTheme(page, theme)
+      const serious = await runAxe(page, `${label}-${theme}`)
+      expect
+        .soft(
           serious,
           `serious/critical a11y violations on ${label} (${theme}):\n` +
             serious.map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n) => n.target.join(' ')).slice(0, 4).join(' | ')}`).join('\n'),
-        ).toEqual([])
-      })
+        )
+        .toEqual([])
     }
-
-    test(`a11y: sign-in views (${theme})`, async ({ page }) => {
-      await page.goto('/explore/', { waitUntil: 'domcontentloaded' })
-      await page.getByRole('banner').getByRole('button', { name: 'Sign in' }).click()
-      const dialog = page.getByRole('dialog', { name: 'Sign in to Dash Forge' })
-      await expect(dialog).toBeVisible()
-      const views: [string, () => Promise<void>][] = [
-        ['tiles', async () => {}],
-        ['help', async () => { await showOtherWays(dialog); await dialog.getByTestId('signin-help').locator('summary').click() }],
-        ['import', async () => { await showOtherWays(dialog); await dialog.getByTestId('tile-import').click() }],
-        ['import-phrase', async () => dialog.getByRole('tab', { name: 'Recovery phrase' }).click()],
-      ]
-      for (const [view, open] of views) {
-        await open()
-        await page.waitForTimeout(250) // the 150 ms fade-in: axe reads blended colors mid-fade
-        const serious = await runAxe(page, `signin-${view}-${theme}`)
-        expect(serious, `${view}: ` + serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`).join('\n')).toEqual([])
-      }
-    })
   })
 }
+
+test('a11y: sign-in views, in either theme', async ({ page }) => {
+  await page.goto('/explore/', { waitUntil: 'domcontentloaded' })
+  await page.getByRole('banner').getByRole('button', { name: 'Sign in' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Dash Forge' })
+  await expect(dialog).toBeVisible()
+  const views: [string, () => Promise<void>][] = [
+    ['tiles', async () => {}],
+    ['help', async () => { await showOtherWays(dialog); await dialog.getByTestId('signin-help').locator('summary').click() }],
+    ['import', async () => { await showOtherWays(dialog); await dialog.getByTestId('tile-import').click() }],
+    ['import-phrase', async () => dialog.getByRole('tab', { name: 'Recovery phrase' }).click()],
+  ]
+  for (const [view, open] of views) {
+    await open()
+    await page.waitForTimeout(250) // the 150 ms fade-in: axe reads blended colors mid-fade
+    for (const theme of THEMES) {
+      await switchTheme(page, theme)
+      const serious = await runAxe(page, `signin-${view}-${theme}`)
+      expect.soft(serious, `${view} (${theme}): ` + serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`).join('\n')).toEqual([])
+    }
+  }
+})
 
 // QW4-044: one h1 per page, naming it (axe's wcag tags leave out page-has-heading-one).
 test('a11y: the profile and the signed-out /new and /settings gates have one h1', async ({ page }) => {

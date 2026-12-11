@@ -26,7 +26,8 @@ import { E2E_NETWORK } from './network'
  * s5. A pasted private key never reaches the DOM (no `value` attribute, no password field
  *     outside a form, whose Chrome warning prints the element into the console).
  *
- * Runs in Chromium and WebKit (`playwright.config.ts`). Local only: no key is registered.
+ * Runs in Chromium and WebKit (`playwright.config.ts`), except s3, whose ~80 s of connect
+ * deadlines are the same in every engine: Chromium only. Local only: no key is registered.
  */
 
 /** A well-formed identity file whose master key belongs to no identity (nothing can be written). */
@@ -140,7 +141,8 @@ test('s2. the Platform library cannot download: a named error and a working "Try
   await context.close()
 })
 
-test('s3. Platform never answers: every sub-view reaches content or a named error in time', async ({ browser, baseURL }) => {
+test('s3. Platform never answers: every sub-view reaches content or a named error in time', async ({ browser, baseURL, browserName }) => {
+  test.skip(browserName === 'webkit', 'the connect deadline is the same in every engine; Chromium runs it')
   test.setTimeout(5 * 60_000)
   const context = await browser.newContext()
   // Every network request off this origin hangs: the DAPI nodes and the quorum endpoint. (Not
