@@ -56,8 +56,3 @@ export async function latestActionRun(home: GithubName, since: number, fetchImpl
   const run = runOf(home, runs[0])
   return run !== null && run.createdAt >= since ? run : null
 }
-
-/** `run` as GitHub has it now (one request). */
-export async function refreshActionRun(home: GithubName, run: ActionRun, fetchImpl: typeof fetch = fetch): Promise<ActionRun> {
-  return runOf(home, (await getJson(`${repoPath(home)}/actions/runs/${run.id}`, fetchImpl)) ?? undefined) ?? run
-}

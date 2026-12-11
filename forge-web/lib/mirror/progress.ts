@@ -86,9 +86,14 @@ const sameHome = (a: ActionHome | null, b: ActionHome | null): boolean =>
 export function withAnswer(p: MirrorProgress, patch: Partial<MirrorProgress>): MirrorProgress {
   const next = { ...p, ...patch }
   // A different GitHub repository is acknowledged afresh, unless the patch carries the answer.
-  if ('github' in patch && !sameGithub(p.github, next.github)) return { ...next, rightsAcknowledged: 'rightsAcknowledged' in patch ? next.rightsAcknowledged : false, runner: 'runner' in patch ? next.runner : null, repo: null, ...DOWNSTREAM }
+  // An older page's "Later" answer belonged to the old repository too: the new one is set up here.
+  if ('github' in patch && !sameGithub(p.github, next.github)) return { ...next, rightsAcknowledged: 'rightsAcknowledged' in patch ? next.rightsAcknowledged : false, runner: 'runner' in patch ? next.runner : null, actionLater: 'actionLater' in patch ? next.actionLater : null, repo: null, ...DOWNSTREAM }
+  // The runner key's value was shown once and is saved in the old repository's secrets only:
+  // the key step asks again (another key, or the one this tab still holds).
+  if ('runner' in patch && !sameHome(next.runner, p.runner)) {
+    return { ...next, ...DOWNSTREAM, runnerKey: next.runnerKey === null || 'runnerKey' in patch ? next.runnerKey : { ...next.runnerKey, saved: false } }
+  }
   const changed =
-    ('runner' in patch && !sameHome(next.runner, p.runner)) ||
     ('repo' in patch && next.repo?.repoId !== p.repo?.repoId) ||
     ('storage' in patch && next.storage !== p.storage) ||
     ('runnerKey' in patch && next.runnerKey?.keyId !== p.runnerKey?.keyId)

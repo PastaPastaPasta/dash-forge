@@ -39,6 +39,10 @@ vi.mock('@/lib/constants', async (importOriginal) => {
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null }) }))
 vi.mock('@/lib/mirror/cost', async (orig) => ({ ...(await orig<typeof import('@/lib/mirror/cost')>()), githubActivity: () => new Promise(() => {}) }))
+vi.mock('@/lib/mirror/wizard', async (orig) => ({
+  ...(await orig<typeof import('@/lib/mirror/wizard')>()),
+  checkGithubRepo: async ({ owner, name }: { owner: string; name: string }) => ({ owner, name, defaultBranch: 'main', description: '', sizeKib: 1, archived: false, fork: false, htmlUrl: '' }),
+}))
 vi.mock('@/hooks/use-storage-config', () => ({ useStorageConfig: () => ({ config: null, needsUnlock: false }) }))
 vi.mock('@/lib/mirror/progress', async (importOriginal) => {
   const m = await importOriginal<typeof import('@/lib/mirror/progress')>()
@@ -201,6 +205,7 @@ describe('MirrorWizard: the rights acknowledgement (LEG-10)', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => button('I have the right to copy it').click())
+    await flush()
     expect(saves.at(-1)?.[1]).toMatchObject({ rightsAcknowledged: true, runner: { owner: 'me', name: 'runner', defaultBranch: 'main' } })
     expect(state('rights')).toBe('done')
     expect(host.querySelector('[data-testid="mirror-step-rights"]')?.textContent).toContain('me/runner')
@@ -211,6 +216,22 @@ describe('MirrorWizard: the rights acknowledgement (LEG-10)', () => {
     await renderAs(A)
     expect(host.querySelector('[data-testid="key-step"]')).not.toBeNull()
     expect(host.querySelector('[data-testid="mirror-step-github"]')?.getAttribute('data-state')).toBe('done')
+  })
+
+  it('Change on the set-up step of an older Later record sets the Action up', async () => {
+    savedAnswers.patch = { actionLater: true, workflowAdded: true }
+    await renderAs(A)
+    expect(state('setup')).toBe('done')
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Change: Set it up"]')!.click())
+    expect(saves.at(-1)?.[1]).toMatchObject({ actionLater: false })
+  })
+
+  it('an older Later record without a Forge repository is set up afresh', async () => {
+    savedAnswers.patch = { actionLater: true, repo: null }
+    await renderAs(A)
+    expect(state('setup')).toBe('active')
+    expect(state('repo')).toBe('active')
+    expect(host.querySelector('[data-testid="mirror-ready"]')).toBeNull()
   })
 })
 

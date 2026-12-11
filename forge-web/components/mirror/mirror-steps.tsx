@@ -84,7 +84,7 @@ import {
   type MirrorStorage,
   type UsableMirrorStorage,
 } from '@/lib/mirror/wizard'
-import { ActionRunRateLimited, latestActionRun, refreshActionRun, type ActionRun } from '@/lib/mirror/action-run'
+import { ActionRunRateLimited, latestActionRun, type ActionRun } from '@/lib/mirror/action-run'
 import { refsFingerprint, type MirrorProgress, type MirrorWay, type RunnerKeyRecord } from '@/lib/mirror/progress'
 import { cn, errorMessage } from '@/lib/utils'
 import { spendAction } from '@/lib/spend-toast'
@@ -143,7 +143,8 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
 
   // A URL checks only after auth and saved progress settle, and never answers the step.
   useEffect(() => {
-    if (!settled || initial !== null || !prefill || autoChecked.current || text !== prefill || mode !== 'public') return
+    // The address is read after the first render: an empty box takes it then.
+    if (!settled || initial !== null || !prefill || autoChecked.current || (text !== prefill && text !== '') || mode !== 'public') return
     autoChecked.current = true
     setText(prefill)
     void check(prefill)
@@ -342,23 +343,30 @@ export function RightsStep({ github, initialRunner, onDone }: {
   const elsewhereAllowed = github.private !== true
   const [where, setWhere] = useState<'source' | 'own'>(initialRunner !== null && elsewhereAllowed ? 'own' : 'source')
   const [text, setText] = useState(initialRunner ? `${initialRunner.owner}/${initialRunner.name}` : '')
-  const [branch, setBranch] = useState(initialRunner?.defaultBranch ?? 'main')
+  // Asked only when GitHub will not show the repository to this browser.
+  const [branch, setBranch] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const source = `${github.owner}/${github.name}`
-  const agree = (): void => {
-    if (where === 'source') {
-      onDone(null)
-      return
-    }
+  const agree = async (): Promise<void> => {
+    if (where === 'source') return onDone(null)
+    let name: GithubName
     try {
-      const name = parseGithubRepo(text)
-      if (sameGithubName(name, github)) {
-        onDone(null)
-        return
-      }
-      onDone({ ...name, defaultBranch: branch.trim() || 'main' })
+      name = parseGithubRepo(text)
     } catch (e) {
       setError(errorMessage(e))
+      return
+    }
+    if (sameGithubName(name, github)) return onDone(null)
+    if (branch !== null) return onDone({ ...name, defaultBranch: branch.trim() || 'main' })
+    setChecking(true)
+    try {
+      const found = await checkGithubRepo(name)
+      onDone({ owner: found.owner, name: found.name, defaultBranch: found.defaultBranch })
+    } catch {
+      setBranch(initialRunner?.defaultBranch ?? 'main')
+    } finally {
+      setChecking(false)
     }
   }
   return (
@@ -382,13 +390,15 @@ export function RightsStep({ github, initialRunner, onDone }: {
             </span>
           </label>
           {where === 'own' ? (
-            <div className="grid gap-3 pl-6 sm:grid-cols-[minmax(0,1fr)_11rem]">
-              <Field label="Your GitHub repository" htmlFor="mirror-runner-repo" hint="Any repository you can add a workflow to. An empty one is fine.">
-                <Input id="mirror-runner-repo" value={text} onChange={(e) => { setText(e.target.value); setError(null) }} placeholder="you/forge-mirror" className="font-mono" spellCheck={false} autoCapitalize="off" autoComplete="off" />
+            <div className="space-y-3 pl-6">
+              <Field label="Your GitHub repository" htmlFor="mirror-runner-repo" hint="One for this mirror only. An empty one is fine. GitHub pauses its hourly run after 60 days without a commit there: turn it back on in its Actions tab.">
+                <Input id="mirror-runner-repo" value={text} onChange={(e) => { setText(e.target.value); setError(null); setBranch(null) }} placeholder={`you/${github.name}-mirror`} className="font-mono" spellCheck={false} autoCapitalize="off" autoComplete="off" />
               </Field>
-              <Field label="Its default branch" htmlFor="mirror-runner-branch">
-                <Input id="mirror-runner-branch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" className="font-mono" spellCheck={false} autoCapitalize="off" autoComplete="off" />
-              </Field>
+              {branch !== null ? (
+                <Field label="Its default branch" htmlFor="mirror-runner-branch" hint="GitHub did not show this repository to this browser, so name its branch.">
+                  <Input id="mirror-runner-branch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="main" className="font-mono" spellCheck={false} autoCapitalize="off" autoComplete="off" />
+                </Field>
+              ) : null}
             </div>
           ) : null}
           {error ? <Hint tone="danger">{error}</Hint> : null}
@@ -398,7 +408,7 @@ export function RightsStep({ github, initialRunner, onDone }: {
         {github.private === true ? RIGHTS_ACKNOWLEDGEMENT_PRIVATE : RIGHTS_ACKNOWLEDGEMENT}
       </p>
       <div>
-        <Button variant="primary" onClick={agree} data-testid="mirror-rights-agree">I have the right to copy it</Button>
+        <Button variant="primary" loading={checking} onClick={() => void agree()} data-testid="mirror-rights-agree">I have the right to copy it</Button>
       </div>
     </>
   )
@@ -1109,7 +1119,10 @@ const POLL_MS = 10_000
 /** GitHub allows 60 anonymous requests an hour: one every 75 s leaves room for the page's others. */
 const RUN_POLL_MS = 75_000
 
-/** The workflow's newest run since `since`, polled while it is not finished; null until one is seen. */
+/**
+ * The workflow's newest run since `since`, polled until one succeeds (a failed run can be re-run,
+ * or a fixed workflow committed); null until one is seen. A hidden tab does not ask.
+ */
 function useActionRun(home: GithubName, since: number, enabled: boolean): { run: ActionRun | null; stopped: boolean } {
   const [run, setRun] = useState<ActionRun | null>(null)
   const [stopped, setStopped] = useState(false)
@@ -1117,18 +1130,19 @@ function useActionRun(home: GithubName, since: number, enabled: boolean): { run:
     if (!enabled) return
     let stop = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    let last: ActionRun | null = null
     const poll = async (): Promise<void> => {
-      try {
-        last = last === null ? await latestActionRun(home, since) : await refreshActionRun(home, last)
-        if (stop) return
-        setRun(last)
-        if (last?.status === 'completed') return
-      } catch (e) {
-        if (stop) return
-        if (e instanceof ActionRunRateLimited) {
-          setStopped(true)
-          return
+      if (typeof document === 'undefined' || !document.hidden) {
+        try {
+          const latest = await latestActionRun(home, since)
+          if (stop) return
+          setRun(latest)
+          if (latest?.status === 'completed' && latest.conclusion === 'success') return
+        } catch (e) {
+          if (stop) return
+          if (e instanceof ActionRunRateLimited) {
+            setStopped(true)
+            return
+          }
         }
       }
       if (!stop) timer = setTimeout(() => void poll(), RUN_POLL_MS)
@@ -1146,14 +1160,14 @@ function useActionRun(home: GithubName, since: number, enabled: boolean): { run:
 
 /** The GitHub run, in a line: queued, running, or how it ended. */
 function RunLine({ run, now }: { run: ActionRun | null; now: number }): JSX.Element {
-  if (run === null) return <Hint>On GitHub: no run seen yet. A private repository&apos;s runs show only on GitHub.</Hint>
+  if (run === null) return <Hint>On GitHub: no run yet.</Hint>
   if (run.status !== 'completed') {
     return <Hint>On GitHub: {run.status === 'in_progress' ? `running for ${minutes(now - run.createdAt)}` : 'queued'}. The first run builds Dash Forge&apos;s tools for a few minutes, then copies.</Hint>
   }
   if (run.conclusion === 'success') return <Hint tone="ok">On GitHub: the run finished. Checking Platform for the copy.</Hint>
   return (
     <Hint tone="danger">
-      On GitHub: the run ended ({run.conclusion ?? 'stopped'}). <a href={run.htmlUrl} target="_blank" rel="noopener noreferrer" className="underline">Open its log</a>, fix what it says, then re-run it there.
+      On GitHub: the run ended ({run.conclusion ?? 'stopped'}). <a href={run.htmlUrl} target="_blank" rel="noopener noreferrer" className="underline">Open its log</a>, fix what it says, then re-run it there. This page follows the new run.
     </Hint>
   )
 }

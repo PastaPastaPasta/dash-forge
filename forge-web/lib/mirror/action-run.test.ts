@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ActionRunRateLimited, latestActionRun, refreshActionRun } from './action-run'
+import { ActionRunRateLimited, latestActionRun } from './action-run'
 
 const HOME = { owner: 'bob', name: 'mirrors' }
 const json = (status: number, body: unknown, headers: Record<string, string> = {}): typeof fetch =>
@@ -20,13 +20,5 @@ describe('latestActionRun', () => {
 
   it('stops on a spent anonymous allowance', async () => {
     await expect(latestActionRun(HOME, 0, json(403, {}, { 'x-ratelimit-remaining': '0' }))).rejects.toBeInstanceOf(ActionRunRateLimited)
-  })
-})
-
-describe('refreshActionRun', () => {
-  it('brings the run up to date, and keeps it when GitHub no longer shows it', async () => {
-    const before = (await latestActionRun(HOME, 0, json(200, { workflow_runs: [RUN] })))!
-    expect(await refreshActionRun(HOME, before, json(200, { ...RUN, status: 'completed', conclusion: 'failure' }))).toMatchObject({ status: 'completed', conclusion: 'failure' })
-    expect(await refreshActionRun(HOME, before, json(404, {}))).toBe(before)
   })
 })

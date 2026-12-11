@@ -34,7 +34,7 @@ describe('withAnswer', () => {
   })
 
   it('clears the Forge repository, workflow and wait for another GitHub repository', () => {
-    expect(withAnswer(DONE, { github: gh('other') })).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: false, repo: null, ...DOWNSTREAM })
+    expect(withAnswer(DONE, { github: gh('other') })).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: false, actionLater: null, repo: null, ...DOWNSTREAM })
   })
 
   it('asks for the rights acknowledgement again for another GitHub repository, unless the answer comes with it', () => {
@@ -52,8 +52,12 @@ describe('withAnswer', () => {
 
   it('clears the workflow and the wait when the Action moves to another repository, and drops it for another source', () => {
     const runner = { owner: 'alice', name: 'runner', defaultBranch: 'main' }
-    expect(withAnswer(DONE, { runner })).toEqual({ ...DONE, runner, ...DOWNSTREAM })
+    // The key was saved in the old repository's secrets: the key step asks again.
+    expect(withAnswer(DONE, { runner })).toEqual({ ...DONE, runner, ...DOWNSTREAM, runnerKey: { ...DONE.runnerKey!, saved: false } })
+    expect(withAnswer({ ...DONE, runnerKey: null }, { runner }).runnerKey).toBeNull()
     const moved = { ...DONE, runner }
+    // An older page's Later belonged to the old source.
+    expect(withAnswer({ ...DONE, actionLater: true }, { github: gh('other') }).actionLater).toBeNull()
     expect(withAnswer(moved, { runner: { ...runner } })).toEqual(moved)
     expect(withAnswer(moved, { github: gh('other') }).runner).toBeNull()
     expect(withAnswer(moved, { github: gh('project') }).runner).toEqual(runner)
@@ -79,12 +83,12 @@ describe('resumed', () => {
   it('resumes the saved record, and a repository checked before signing in wins over it', () => {
     expect(resumed(EMPTY_PROGRESS, DONE, 999)).toBe(DONE)
     expect(resumed({ ...EMPTY_PROGRESS, github: gh('project') }, DONE, 999)).toEqual(DONE)
-    expect(resumed({ ...EMPTY_PROGRESS, github: gh('other') }, DONE, 999)).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: false, repo: null, ...DOWNSTREAM })
+    expect(resumed({ ...EMPTY_PROGRESS, github: gh('other') }, DONE, 999)).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: false, actionLater: null, repo: null, ...DOWNSTREAM })
   })
 
   it('carries the acknowledgement of a repository checked before signing in, and asks again for another', () => {
     const acked = { ...EMPTY_PROGRESS, github: gh('other'), rightsAcknowledged: true }
-    expect(resumed(acked, DONE, 999)).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: true, repo: null, ...DOWNSTREAM })
+    expect(resumed(acked, DONE, 999)).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: true, actionLater: null, repo: null, ...DOWNSTREAM })
     expect(resumed({ ...EMPTY_PROGRESS, github: gh('project') }, { ...DONE, rightsAcknowledged: false }, 999).rightsAcknowledged).toBe(false)
   })
 })

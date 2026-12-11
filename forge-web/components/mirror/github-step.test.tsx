@@ -125,23 +125,40 @@ describe('RightsStep', () => {
     expect(q('mirror-license')?.textContent).toMatch(/Mirror a repository you own, or one whose licence lets you copy it/)
   })
 
-  it('runs the Action in a repository of your own, and says what is wrong with a bad name', async () => {
+  const fill = async (id: string, value: string): Promise<void> => {
+    const input = host.querySelector<HTMLInputElement>(id)!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  it('runs the Action in a repository of your own, on the branch GitHub names', async () => {
     const done = vi.fn()
     await rights(repo(), done)
     await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-runner"]')[1]!.click())
     await act(async () => buttonNamed('I have the right to copy it').click())
     expect(done).not.toHaveBeenCalled()
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('owner/name')
-    const input = host.querySelector<HTMLInputElement>('#mirror-runner-repo')!
-    const branch = host.querySelector<HTMLInputElement>('#mirror-runner-branch')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'https://github.com/bob/mirrors')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(branch, 'trunk')
-      branch.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    await fill('#mirror-runner-repo', 'https://github.com/bob/mirrors')
+    answers.next = repo({ owner: 'bob', name: 'mirrors', defaultBranch: 'dev' })
     await act(async () => buttonNamed('I have the right to copy it').click())
-    expect(done).toHaveBeenCalledWith({ owner: 'bob', name: 'mirrors', defaultBranch: 'trunk' })
+    expect(done).toHaveBeenCalledWith({ owner: 'bob', name: 'mirrors', defaultBranch: 'dev' })
+    expect(host.querySelector('#mirror-runner-branch')).toBeNull()
+  })
+
+  it('asks for the branch of a repository GitHub will not show', async () => {
+    const { GithubCheckError } = await import('@/lib/mirror/wizard')
+    const done = vi.fn()
+    await rights(repo(), done)
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-runner"]')[1]!.click())
+    await fill('#mirror-runner-repo', 'bob/hidden')
+    answers.next = new GithubCheckError('not-found', 'not found publicly')
+    await act(async () => buttonNamed('I have the right to copy it').click())
+    expect(done).not.toHaveBeenCalled()
+    await fill('#mirror-runner-branch', 'trunk')
+    await act(async () => buttonNamed('I have the right to copy it').click())
+    expect(done).toHaveBeenCalledWith({ owner: 'bob', name: 'hidden', defaultBranch: 'trunk' })
   })
 
   it('treats the source itself named as your own as the source', async () => {

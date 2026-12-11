@@ -77,7 +77,7 @@ function doneSteps(p: MirrorProgress): Readonly<Record<StepId, boolean>> {
     github: p.github !== null,
     rights: p.github !== null && p.rightsAcknowledged,
     // A mirror whose Action was left for later (an older page asked) shows its ready card instead.
-    setup: p.workflowAdded || p.actionLater === true,
+    setup: p.workflowAdded || (p.actionLater === true && p.repo !== null),
     cli: false,
     repo: p.repo !== null,
     // Picked before the repository now. A repository made earlier with the Action left for later
@@ -336,6 +336,8 @@ export function MirrorWizard(): JSX.Element {
   const chosenKind = choice?.ok && choice.kind === 'platform' ? 'platform' : 'bucket'
   const pricing = storagePricing(progress.storage, storage.config?.profiles ?? [])
 
+  // An older page's "Later" is undone here, as its ready card's Set up the Action does.
+  const changeSetup = (): void => (progress.actionLater === true ? update({ actionLater: false }) : setReopened(SETUP_TASKS.find((t) => !done[t]) ?? 'workflow'))
   const summaries = summariesOf(progress)
   const firstsOrNone = firsts.data ?? { first: {}, rest: {} }
 
@@ -485,7 +487,7 @@ export function MirrorWizard(): JSX.Element {
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <ol className="min-w-0 space-y-3" aria-label="Mirror setup steps">
           {order.map((s, i) => (
-            <StepCard key={s} n={i + 1} id={s} title={TITLES[s]} state={stateOf(s)} summary={summaries[s]} onChange={s === 'wait' ? undefined : () => setReopened(s === 'setup' ? 'workflow' : s)}>
+            <StepCard key={s} n={i + 1} id={s} title={TITLES[s]} state={stateOf(s)} summary={summaries[s]} onChange={s === 'wait' ? undefined : s === 'setup' ? changeSetup : () => setReopened(s)}>
               {body(s)}
             </StepCard>
           ))}

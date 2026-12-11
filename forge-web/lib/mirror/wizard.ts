@@ -397,9 +397,12 @@ export interface ActionHome extends GithubName {
   readonly defaultBranch: string
 }
 
-/** Where the workflow runs: `runner` when it is set and is not `github` itself. */
+/**
+ * Where the workflow runs: `runner` when it is set and is not `github` itself. A private source
+ * runs in its own repository only: another repository's token cannot read it.
+ */
 export function actionHome(github: GithubRepo, runner: ActionHome | null | undefined): ActionHome {
-  return runner && !sameGithubName(runner, github) ? runner : github
+  return runner && github.private !== true && !sameGithubName(runner, github) ? runner : github
 }
 
 /** GitHub names compare without case. */
