@@ -16,6 +16,7 @@ const DONE: MirrorProgress = {
   actionLater: false,
   github: gh('project'),
   rightsAcknowledged: true,
+  runner: null,
   repo: { repoId: 'R1', name: 'project' },
   storage: 'r2-main',
   runnerKey: { keyId: 6, budgetCredits: '1', expiresAt: 1, saved: true },
@@ -47,6 +48,15 @@ describe('withAnswer', () => {
     expect(withAnswer(DONE, { storage: 'platform' })).toEqual({ ...DONE, storage: 'platform', ...DOWNSTREAM })
     const key = { keyId: 7, budgetCredits: '1', expiresAt: 1, saved: true }
     expect(withAnswer(DONE, { runnerKey: key })).toEqual({ ...DONE, runnerKey: key, ...DOWNSTREAM })
+  })
+
+  it('clears the workflow and the wait when the Action moves to another repository, and drops it for another source', () => {
+    const runner = { owner: 'alice', name: 'runner', defaultBranch: 'main' }
+    expect(withAnswer(DONE, { runner })).toEqual({ ...DONE, runner, ...DOWNSTREAM })
+    const moved = { ...DONE, runner }
+    expect(withAnswer(moved, { runner: { ...runner } })).toEqual(moved)
+    expect(withAnswer(moved, { github: gh('other') }).runner).toBeNull()
+    expect(withAnswer(moved, { github: gh('project') }).runner).toEqual(runner)
   })
 
   it('keeps a baseline the patch states itself (a repository just created has no refs)', () => {
@@ -113,6 +123,12 @@ describe('path answers and resume', () => {
     expect(await loadMirrorProgress('test', 'old')).toMatchObject({ way: 'action', actionLater: null })
     await idbPut('journal', 'mirror-wizard:test:old', { ...old, rightsAcknowledged: false })
     expect(await loadMirrorProgress('test', 'old')).toMatchObject({ way: null, actionLater: null })
+  })
+
+  it('reads a record saved before the Action could run elsewhere as running in the source', async () => {
+    const { runner: _runner, ...old } = DONE
+    await idbPut('journal', 'mirror-wizard:test:norunner', old)
+    expect(await loadMirrorProgress('test', 'norunner')).toEqual(DONE)
   })
 
   it('round-trips new progress without migrating explicit null answers, and clears it', async () => {

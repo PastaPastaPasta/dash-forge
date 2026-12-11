@@ -126,7 +126,7 @@ describe('MirrorWizard: the runner key value', () => {
     await renderAs(A)
     const summary = host.querySelector('[data-testid="mirror-step-key"]')!
     expect(summary.textContent).toContain('Key 3: 0.5 DASH (≤ $20.00 on mainnet) until')
-    expect(summary.querySelector('button')?.getAttribute('aria-label')).toBe('Change: Runner key for automatic sync')
+    expect(summary.querySelector('button')?.getAttribute('aria-label')).toBe('Change: A runner key for the Action')
   })
 
   it('is dropped on an identity switch, and switching back does not restore it', async () => {
@@ -181,12 +181,30 @@ describe('MirrorWizard: the runner key value', () => {
 })
 
 describe('MirrorWizard: the rights acknowledgement (LEG-10)', () => {
-  it('holds every step after GitHub back for a record saved without it', async () => {
+  it('holds every step after the rights back for a record saved without it', async () => {
     ack.value = false
     await renderAs(A)
     expect(host.querySelector('[data-testid="key-step"]')).toBeNull()
-    // The GitHub step is the open one, not the key step the record's other answers point at.
-    expect(host.querySelector('[data-testid="mirror-step-github"]')?.getAttribute('data-state')).toBe('active')
+    // The rights step is the open one, not the key step the record's other answers point at.
+    expect(host.querySelector('[data-testid="mirror-step-github"]')?.getAttribute('data-state')).toBe('done')
+    expect(host.querySelector('[data-testid="mirror-step-rights"]')?.getAttribute('data-state')).toBe('active')
+  })
+
+  it('one button agrees, and can name a repository of your own to run the Action in', async () => {
+    ack.value = false
+    await renderAs(A)
+    expect(host.querySelector('[data-testid="mirror-rights"]')?.textContent).toContain('I have the right to copy')
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-runner"]')[1]!.click())
+    const input = host.querySelector<HTMLInputElement>('#mirror-runner-repo')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'me/runner')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button('I have the right to copy it').click())
+    expect(saves.at(-1)?.[1]).toMatchObject({ rightsAcknowledged: true, runner: { owner: 'me', name: 'runner', defaultBranch: 'main' } })
+    expect(state('rights')).toBe('done')
+    expect(host.querySelector('[data-testid="mirror-step-rights"]')?.textContent).toContain('me/runner')
+    expect(state('key')).toBe('active')
   })
 
   it('goes on to the answered steps once it is there', async () => {
@@ -200,20 +218,14 @@ const button = (text: string): HTMLButtonElement => [...host.querySelectorAll('b
 const state = (id: string): string | null | undefined => host.querySelector(`[data-testid="mirror-step-${id}"]`)?.getAttribute('data-state')
 
 describe('MirrorWizard: paths', () => {
-  it('starts with only the entry question, and shows the CLI without signing in', async () => {
+  it('starts with the GitHub question, and the CLI behind a link works without signing in', async () => {
     await renderAs(null)
-    expect(host.querySelector('#mirror-way-action-body')?.textContent).toContain('use dg to make the runner key it needs')
-    expect(state('way')).toBe('active')
-    expect(state('github')).toBeUndefined()
-    expect(host.querySelector('input[name="mirror-way"]:checked')).toBeNull()
-    await act(async () => button('Continue').click())
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Pick an option above')
-    expect(state('github')).toBeUndefined()
-    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-way"]')[1]!.click())
-    expect(host.querySelector('[role="alert"]')).toBeNull()
-    await act(async () => button('Continue').click())
-    expect(state('way')).toBe('done')
     expect(state('github')).toBe('active')
+    expect(state('rights')).toBe('todo')
+    expect(host.querySelector('[data-testid="github-answer"]')?.getAttribute('data-way')).toBe('action')
+    await act(async () => button('Use the command line instead').click())
+    expect(state('github')).toBe('active')
+    expect(state('rights')).toBeUndefined()
     await act(async () => button('Answer GitHub').click())
     expect(state('cli')).toBe('active')
     expect(host.querySelector('[data-testid="mirror-signin"]')).toBeNull()
@@ -227,7 +239,7 @@ describe('MirrorWizard: paths', () => {
     window.history.replaceState({ __NA: true, tree: 'router-tree' }, '', '/mirror/?repo=octo/repo')
     await renderAs(null)
     await act(async () => vi.advanceTimersByTime(300))
-    expect(state('way')).toBe('active')
+    expect(state('github')).toBe('active')
     expect(new URLSearchParams(window.location.search).get('repo')).toBe('octo/repo')
   })
 
@@ -241,14 +253,15 @@ describe('MirrorWizard: paths', () => {
     expect(host.textContent).toContain('--budget 0.5')
     await act(async () => button('Start over').click())
     expect(window.location.search).toBe('')
-    expect(state('way')).toBe('active')
+    expect(state('github')).toBe('active')
+    expect(state('rights')).toBe('todo')
   })
 
   it('holds URL choices until auth has finished resuming and gives saved answers precedence', async () => {
     auth.resuming = true
     window.history.replaceState({ __NA: true, tree: 'router-tree' }, '', '/mirror/?way=cli&repo=other/source')
     await renderAs(null)
-    expect(state('way')).toBe('active')
+    expect(state('github')).toBe('active')
     await renderAs(A)
     expect(state('key')).toBe('active')
     expect(state('cli')).toBeUndefined()
@@ -259,29 +272,26 @@ describe('MirrorWizard: paths', () => {
     window.history.replaceState({ __NA: true, tree: 'router-tree' }, '', '/mirror/?way=cli')
     await renderAs(null)
     await act(async () => button('Answer GitHub').click())
-    await act(async () => button('Maintain it on GitHub? Keep it in sync automatically instead.').click())
-    expect(state('github')).toBe('active')
-    expect(host.querySelector('[data-testid="github-answer"]')?.getAttribute('data-way')).toBe('action')
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Change: Do you maintain the repo on GitHub?"]')!.click())
-    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-way"]')[1]!.click())
-    await act(async () => button('Continue').click())
+    await act(async () => button('Keep it in sync automatically with a GitHub Action instead.').click())
+    expect(state('github')).toBe('done')
+    expect(state('rights')).toBe('active')
+    await act(async () => button('Use the command line instead').click())
     expect(state('github')).toBe('done')
     expect(state('cli')).toBe('active')
   })
 
-  it('Not now keeps answers, shows the ready card, and resumes the first unanswered Action step', async () => {
+  it('opens the set-up step at its first unanswered task, with nothing to put off', async () => {
     await renderAs(A)
+    expect(state('setup')).toBe('active')
+    expect(state('repo')).toBe('done')
     expect(state('key')).toBe('active')
-    expect(host.textContent).toContain('Runner key for automatic sync')
-    await act(async () => button('Not now').click())
-    expect(host.querySelector('[data-testid="mirror-ready"]')).not.toBeNull()
-    expect(state('action')).toBe('done')
-    expect(host.textContent).toContain(`--repo ${A}/repo`)
-    expect(host.textContent).not.toContain('Setup still to sign here')
-    await act(async () => button('Set up the Action').click())
-    expect(state('key')).toBe('active')
-    expect(state('storage')).toBe('done')
-    expect(host.querySelector('[data-testid="mirror-ready"]')).toBeNull()
+    expect(state('workflow')).toBe('todo')
+    expect(state('wait')).toBe('todo')
+    expect(host.textContent).not.toContain('Not now')
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Change: Your Forge repository"]')!.click())
+    expect(state('setup')).toBe('active')
+    expect(state('repo')).toBe('active')
+    expect(state('key')).toBe('todo')
   })
 })
 
@@ -297,33 +307,18 @@ describe('MirrorWizard: Action timing and pending CLI source', () => {
     expect(new URLSearchParams(window.location.search).get('name')).toBe('repo')
   })
 
-  it('Later opens a done choice and Change reopens only the choice', async () => {
-    savedAnswers.patch = { actionLater: null }
+  it('a mirror an older page left for later shows its ready card, and Set up the Action resumes', async () => {
+    savedAnswers.patch = { actionLater: true }
     await renderAs(A)
-    expect(state('action')).toBe('active')
+    expect(host.querySelector('[data-testid="mirror-ready"]')).not.toBeNull()
+    expect(state('setup')).toBe('done')
+    expect(state('wait')).toBeUndefined()
+    expect(host.textContent).toContain(`--repo ${A}/repo`)
     expect(host.textContent).not.toContain('Setup still to sign here')
-    await act(async () => button('Later').click())
-    expect(state('action')).toBe('done')
-    expect(host.querySelector('[data-testid="mirror-ready"]')).not.toBeNull()
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Change: The GitHub Action"]')!.click())
-    expect(state('action')).toBe('active')
-    expect(host.querySelector('[data-testid="mirror-ready"]')).toBeNull()
-    await act(async () => button('Set it up now').click())
+    await act(async () => button('Set up the Action').click())
     expect(state('key')).toBe('active')
+    expect(host.querySelector('[data-testid="mirror-ready"]')).toBeNull()
     expect(host.textContent).toContain('Setup still to sign here (not the mirror)')
-  })
-
-  it.each([
-    ['storage', { storage: null }],
-    ['workflow', { runnerKey: { keyId: -1, saved: true, budgetCredits: '0', expiresAt: 0 } }],
-    ['wait', { runnerKey: { keyId: -1, saved: true, budgetCredits: '0', expiresAt: 0 }, workflowAdded: true }],
-  ] as const)('Not now in %s returns to the ready card without losing answers', async (id, patch) => {
-    savedAnswers.patch = patch
-    await renderAs(A)
-    expect(state(id)).toBe('active')
-    await act(async () => button('Not now').click())
-    expect(host.querySelector('[data-testid="mirror-ready"]')).not.toBeNull()
-    expect(saves.at(-1)?.[1]).toMatchObject({ ...patch, actionLater: true })
   })
 })
 
@@ -334,17 +329,14 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     await renderAs(A)
     expect(state('key')).toBe('active')
     await renderAs(null)
-    expect(state('way')).toBe('active')
+    expect(state('github')).toBe('active')
     expect(window.location.search).toBe('?keep=yes')
     savedAnswers.realGithub = true
-    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-way"]')[0]!.click())
-    await act(async () => button('Continue').click())
+    await renderAs(null)
     expect(host.querySelector<HTMLInputElement>('#mirror-github')!.value).toBe('')
     savedAnswers.realGithub = false
     await renderAs(null)
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Change: Do you maintain the repo on GitHub?"]')!.click())
-    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-way"]')[1]!.click())
-    await act(async () => button('Continue').click())
+    await act(async () => button('Use the command line instead').click())
     await act(async () => button('Answer GitHub').click())
     expect(host.querySelector<HTMLInputElement>('#mirror-cli-name')!.value).toBe('repo')
     // A new mirror's cap is sized for storage of your own (a tiny repo: the 0.1 floor).
@@ -366,8 +358,7 @@ describe('MirrorWizard: identity and URL boundaries', () => {
 
   it('keeps a signed-out person’s answers when they sign in', async () => {
     await renderAs(null)
-    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-way"]')[1]!.click())
-    await act(async () => button('Continue').click())
+    await act(async () => button('Use the command line instead').click())
     await act(async () => button('Answer GitHub').click())
     savedAnswers.patch = { github: null }
     await renderAs(A)
@@ -427,18 +418,18 @@ it('does not apply an old URL way when switching to an identity without saved ch
   await renderAs(A)
   savedAnswers.patch = { way: null, github: null }
   await renderAs(B)
-  expect(state('way')).toBe('active')
-  expect(state('github')).toBeUndefined()
+  expect(state('github')).toBe('active')
+  expect(state('rights')).toBe('todo')
 })
 
 describe('MirrorWizard: storage before the repository', () => {
-  it('asks where the code goes before the Forge repository, without Not now', async () => {
+  it('asks where the code goes before setting up the Forge repository', async () => {
     savedAnswers.patch = { repo: null, storage: null, actionLater: null }
     await renderAs(A)
     expect(state('storage')).toBe('active')
-    expect(state('repo')).toBe('todo')
+    expect(state('setup')).toBe('todo')
     const ids = [...host.querySelectorAll('[data-testid^="mirror-step-"]')].map((e) => e.getAttribute('data-testid'))
-    expect(ids.indexOf('mirror-step-storage')).toBeLessThan(ids.indexOf('mirror-step-repo'))
+    expect(ids).toEqual(['mirror-step-github', 'mirror-step-rights', 'mirror-step-storage', 'mirror-step-setup', 'mirror-step-wait'])
     expect(host.textContent).not.toContain('Not now')
   })
 

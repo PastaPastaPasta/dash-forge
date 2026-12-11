@@ -35,6 +35,7 @@ import {
   suggestForgeName,
   workflowSecrets,
   workflowYaml,
+  actionHome,
   type UsableMirrorStorage,
   type WorkflowOptions,
 } from './wizard'
@@ -295,6 +296,27 @@ describe('workflowYaml', () => {
     expect(() => workflowYaml({ ...OPTIONS, devnetName: null })).toThrow(/devnet/)
     expect(costCapProblem('1e3')).not.toBeNull()
     expect(costCapProblem('0.05')).toBeNull()
+  })
+
+  it('in a repository of your own, names the source, carries the acknowledgement and follows it hourly', () => {
+    const y = workflowYaml({ ...OPTIONS, runner: { owner: 'bob', name: 'mirrors' } })
+    expect(y).toContain("github-repo: 'alice/project'")
+    expect(y).toContain("i-have-the-rights: 'true'")
+    expect(y).toContain("push: { paths: ['.github/workflows/forge-mirror.yml'] }")
+    expect(y).toContain("schedule: [{ cron: '17 * * * *' }]")
+    expect(y).not.toContain("branches: ['**']")
+    expect(y).not.toContain('release:')
+    // The source itself, named in any case, is not elsewhere.
+    const same = workflowYaml({ ...OPTIONS, runner: { owner: 'Alice', name: 'PROJECT' } })
+    expect(same).toBe(workflowYaml(OPTIONS))
+    expect(same).not.toContain('github-repo:')
+  })
+
+  it('picks the repository the Action runs in', () => {
+    const source = { owner: 'alice', name: 'project', description: '', defaultBranch: 'main', sizeKib: 1, archived: false, fork: false, htmlUrl: '' }
+    expect(actionHome(source, null)).toBe(source)
+    expect(actionHome(source, { owner: 'ALICE', name: 'project', defaultBranch: 'x' })).toBe(source)
+    expect(actionHome(source, { owner: 'bob', name: 'm', defaultBranch: 'trunk' })).toEqual({ owner: 'bob', name: 'm', defaultBranch: 'trunk' })
   })
 
   it('passes the Action’s own input validation', () => {

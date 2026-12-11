@@ -78,9 +78,9 @@ export function linkButtonClass(primary: boolean): string {
 }
 
 /** A link styled as a button (GitHub pages open in a new tab). */
-export function LinkButton({ href, children, primary = false, testId }: { href: string; children: React.ReactNode; primary?: boolean; testId?: string }): JSX.Element {
+export function LinkButton({ href, children, primary = false, testId, onClick }: { href: string; children: React.ReactNode; primary?: boolean; testId?: string; onClick?: () => void }): JSX.Element {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" data-testid={testId} className={linkButtonClass(primary)}>
+    <a href={href} target="_blank" rel="noopener noreferrer" data-testid={testId} onClick={onClick} className={linkButtonClass(primary)}>
       {children}
     </a>
   )

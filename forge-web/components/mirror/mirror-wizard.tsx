@@ -4,9 +4,9 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { GitFork, Lock } from 'lucide-react'
+import { Check, GitFork, Lock } from 'lucide-react'
 import { StepCard, type StepState } from '@/components/mirror/step-card'
-import { ActionStep, CliStep, GithubStep, KeyStep, ReadyCard, RepoStep, StorageStep, WaitStep, WayStep, WorkflowStep, storageChoice, storagePricing } from '@/components/mirror/mirror-steps'
+import { CliStep, GithubStep, KeyStep, ReadyCard, RepoStep, RightsStep, StorageStep, WaitStep, WorkflowStep, storageChoice, storagePricing } from '@/components/mirror/mirror-steps'
 import { Button } from '@/components/ui/button'
 import { SignInButton } from '@/components/sign-in-button'
 import { UnlockMore } from '@/components/auth/unlock-more'
@@ -27,23 +27,26 @@ import { KEY_REGISTER_CREDITS, previewCredits, sumPreviews } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { PLATFORM_PROFILE, tileOf, type StorageProfile } from '@/lib/storage'
 import { EMPTY_PROGRESS, clearMirrorProgress, loadMirrorProgress, refsFingerprint, resumed, saveMirrorProgress, withAnswer, type MirrorProgress, type RunnerKeyRecord } from '@/lib/mirror/progress'
-import { mirrorRepoInput, parseCliStorage, suggestForgeName, type MirrorCliSettings, type MirrorCliStorage } from '@/lib/mirror/wizard'
+import { actionHome, mirrorRepoInput, parseCliStorage, suggestForgeName, type MirrorCliSettings, type MirrorCliStorage } from '@/lib/mirror/wizard'
 import { cliFirstRunCap, firstRunCap, suggestedKeyBudget } from '@/lib/mirror/cost'
 import { MirrorCostRail, useMirrorCost } from '@/components/mirror/mirror-cost'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
 
-type StepId = 'way' | 'github' | 'repo' | 'action' | 'storage' | 'key' | 'workflow' | 'wait' | 'cli'
-const ACTION_STEPS: readonly StepId[] = ['key', 'workflow', 'wait']
+type StepId = 'github' | 'rights' | 'storage' | 'setup' | 'repo' | 'key' | 'workflow' | 'wait' | 'cli'
+/** The tasks of the set-up step, in order. */
+type SetupTask = 'repo' | 'key' | 'workflow'
+const SETUP_TASKS: readonly SetupTask[] = ['repo', 'key', 'workflow']
+const isSetupTask = (s: StepId | null): s is SetupTask => s === 'repo' || s === 'key' || s === 'workflow'
 const TITLES: Readonly<Record<StepId, string>> = {
-  way: 'Do you maintain the repo on GitHub?',
-  github: 'The GitHub repository',
-  action: 'The GitHub Action',
+  github: 'Which GitHub repository?',
+  rights: 'Your right to copy it',
+  storage: 'Where the code goes',
+  setup: 'Set it up',
+  repo: 'Your Forge repository',
+  key: 'A runner key for the Action',
+  workflow: 'Secrets and the workflow file',
+  wait: 'The first copy',
   cli: 'Run it on your computer',
-  repo: 'The Forge repository',
-  storage: 'Where the mirror keeps the code',
-  key: 'Runner key for automatic sync',
-  workflow: 'The workflow file and its secrets',
-  wait: 'The first mirror run',
 }
 
 /** `cap: null`: sized from the estimate for the chosen storage (a typed or linked cap wins). `storage: null`: Pinata. */
@@ -71,9 +74,10 @@ function clearMirrorUrl(): void {
 /** Which steps are answered. */
 function doneSteps(p: MirrorProgress): Readonly<Record<StepId, boolean>> {
   return {
-    way: p.way !== null,
-    github: p.github !== null && (p.way === 'cli' || p.rightsAcknowledged),
-    action: p.actionLater !== null,
+    github: p.github !== null,
+    rights: p.github !== null && p.rightsAcknowledged,
+    // A mirror whose Action was left for later (an older page asked) shows its ready card instead.
+    setup: p.workflowAdded || p.actionLater === true,
     cli: false,
     repo: p.repo !== null,
     // Picked before the repository now. A repository made earlier with the Action left for later
@@ -87,9 +91,10 @@ function doneSteps(p: MirrorProgress): Readonly<Record<StepId, boolean>> {
 
 /** The one-line summary of each answered step. */
 function summariesOf(p: MirrorProgress): Partial<Record<StepId, React.ReactNode>> {
+  const home = p.github ? actionHome(p.github, p.runner) : null
   return {
-    way: p.way === 'action' ? 'Automatic, with a GitHub Action' : 'From the command line',
-    action: p.actionLater ? 'Not set up yet' : 'Setting it up',
+    rights: home ? <>The Action runs in <span className="font-mono">{home.owner}/{home.name}</span></> : null,
+    setup: p.actionLater ? 'The Action is not set up yet' : 'Repository, runner key and workflow are ready',
     github: p.github ? <span className="font-mono">github.com/{p.github.owner}/{p.github.name}{p.github.private ? ' (private)' : ''}</span> : null,
     repo: p.repo ? <span className="font-mono">{p.repo.name}{p.repo.visibility === 'private' ? ' (private)' : ''}</span> : null,
     storage: p.storage === null && p.repo !== null && p.actionLater === true ? 'Picked when you set up the Action' : storageSummary(p.storage),
@@ -261,17 +266,18 @@ export function MirrorWizard(): JSX.Element {
   const firsts = useAsync(() => repoCreationFirsts(sdk!, identity!, forge!.core), [identity ?? '', sdk !== null], { enabled: sdk !== null && identity !== null && forge !== null })
 
   const done = doneSteps(progress)
-  const order: readonly StepId[] = progress.way === null
-    ? ['way']
-    : progress.way === 'cli'
-      ? ['way', 'github', 'cli']
-      : ['way', 'github', 'storage', 'repo', 'action', ...(progress.actionLater === false ? ACTION_STEPS : [])]
-  const current = reopened ?? order.find((s) => !done[s]) ?? (progress.actionLater === true ? null : 'wait')
+  const cliWay = progress.way === 'cli'
+  const order: readonly StepId[] = cliWay
+    ? ['github', 'cli']
+    : ['github', 'rights', 'storage', 'setup', ...(progress.actionLater === true ? [] : (['wait'] as const))]
+  const current = (isSetupTask(reopened) ? 'setup' : reopened) ?? order.find((s) => !done[s]) ?? (progress.actionLater === true ? null : 'wait')
+  // The set-up task open now: the one reopened, else the first unanswered.
+  const task: SetupTask = isSetupTask(reopened) ? reopened : SETUP_TASKS.find((t) => !done[t]) ?? 'workflow'
   const signedIn = identity !== null && loaded === identity
 
   // For a private destination, unwrap this repository's current write-epoch key in memory when
   // the workflow step is open (never persisted; dropped on identity switch or leaving the step).
-  const exportFor = current === 'workflow' && signedIn && progress.repo && (progress.repo.visibility === 'private' || progress.github?.private === true) ? progress.repo : null
+  const exportFor = current === 'setup' && task === 'workflow' && signedIn && progress.repo && (progress.repo.visibility === 'private' || progress.github?.private === true) ? progress.repo : null
   useEffect(() => {
     if (exportFor === null || sdk === null || forge === null || signer === null || identity === null) {
       setRepoKeyState(null)
@@ -301,7 +307,7 @@ export function MirrorWizard(): JSX.Element {
   }, [exportFor, sdk, forge, signer, identity, unlockScope])
 
   // The repository's refs before the workflow can run: the wait step watches for a change.
-  const baselineFor = current === 'workflow' && signedIn && progress.refsBefore === null ? progress.repo : null
+  const baselineFor = current === 'setup' && task === 'workflow' && signedIn && progress.refsBefore === null ? progress.repo : null
   useEffect(() => {
     if (baselineFor === null || sdk === null || forge === null || identity === null) return
     let live = true
@@ -334,18 +340,17 @@ export function MirrorWizard(): JSX.Element {
   const firstsOrNone = firsts.data ?? { first: {}, rest: {} }
 
   const body = (s: StepId): React.ReactNode => {
-    if (s === 'way') return <WayStep initial={progress.way} onDone={(way) => update({ way })} />
-    if (s === 'github') return <GithubStep initial={progress.github} way={progress.way ?? 'action'} prefill={query?.get('repo')} settled={settled} onDone={(github) => {
+    if (s === 'github') return <GithubStep initial={progress.github} way={cliWay ? 'cli' : 'action'} prefill={query?.get('repo')} settled={settled} onDone={(github) => {
       const source = `${github.owner}/${github.name}`
       if ((progress.github && source !== `${progress.github.owner}/${progress.github.name}`) ||
-        (progress.way === 'cli' && query?.has('repo') && source !== query.get('repo'))) setCli((c) => ({ ...c, name: null }))
-      update({ github, ...(progress.way === 'action' ? { rightsAcknowledged: true } : {}) })
+        (cliWay && query?.has('repo') && source !== query.get('repo'))) setCli((c) => ({ ...c, name: null }))
+      update({ github, ...(progress.way === null ? { way: 'action' as const } : {}) })
     }} />
     if (s === 'cli' && progress.github) return (
       <>
         <CliStep github={progress.github} settings={cliSettings} onSettings={(next) => setCli({ name: next.name, collab: next.collab, storage: next.storage, cap: next.cap === cliSettings.cap ? cli.cap : next.cap })} />
         <div className="space-y-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
-          <button type="button" className="inline-flex items-center text-left text-dense text-forge-700 underline dark:text-forge-400 coarse:min-h-11" onClick={() => update({ way: 'action' })}>Maintain it on GitHub? Keep it in sync automatically instead.</button>
+          <button type="button" className="inline-flex items-center text-left text-dense text-forge-700 underline dark:text-forge-400 coarse:min-h-11" onClick={() => update({ way: 'action' })}>Keep it in sync automatically with a GitHub Action instead.</button>
           <div><Button variant="ghost" size="sm" onClick={restart}>Start over</Button></div>
         </div>
       </>
@@ -353,12 +358,36 @@ export function MirrorWizard(): JSX.Element {
     if (!signedIn || progress.github === null) {
       return identity === null ? <SignInGate /> : <p className="text-dense text-anvil-500 dark:text-anvil-400">Opening your progress…</p>
     }
-    // A step after GitHub never opens without the acknowledgement (a record saved before it).
-    if (!progress.rightsAcknowledged) return null
     const gh = progress.github
+    const where = actionHome(gh, progress.runner)
+    if (s === 'rights') return <RightsStep github={gh} initialRunner={progress.runner} onDone={(runner) => update({ rightsAcknowledged: true, runner })} />
+    // A step after the rights never opens without the acknowledgement.
+    if (!progress.rightsAcknowledged) return null
     switch (s) {
-      case 'action':
-        return <ActionStep onDone={(actionLater) => update({ actionLater })} />
+      case 'setup':
+        return (
+          <ol className="space-y-3" aria-label="Set-up tasks">
+            {SETUP_TASKS.map((t, i) => {
+              const open = t === task
+              const state: StepState = open ? 'active' : done[t] ? 'done' : 'todo'
+              return (
+                <li key={t} data-testid={`mirror-step-${t}`} data-state={state} aria-current={open ? 'step' : undefined} className="space-y-3">
+                  <div className="flex items-start gap-2">
+                    <span aria-hidden className={state === 'done' ? 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-verify-700 text-white' : state === 'active' ? 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-forge-700 text-[11px] font-semibold text-white' : 'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-anvil-300 text-[11px] text-anvil-500 dark:border-anvil-700 dark:text-anvil-400'}>
+                      {state === 'done' ? <Check className="h-3 w-3" /> : String.fromCharCode(97 + i)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h3 className={state === 'todo' ? 'text-dense text-anvil-500 dark:text-anvil-400' : 'text-dense font-medium'}>{TITLES[t]}</h3>
+                      {state === 'done' && summaries[t] ? <div className="break-words text-[12px] text-anvil-600 dark:text-anvil-300">{summaries[t]}</div> : null}
+                    </div>
+                    {state === 'done' ? <Button variant="ghost" size="sm" onClick={() => setReopened(t)} aria-label={`Change: ${TITLES[t]}`}>Change</Button> : null}
+                  </div>
+                  {open ? <div className="space-y-4 pl-7">{body(t)}</div> : null}
+                </li>
+              )
+            })}
+          </ol>
+        )
       case 'repo':
         return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} mirrorCost={mirrorCost} pricing={pricing} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
       case 'storage':
@@ -368,6 +397,7 @@ export function MirrorWizard(): JSX.Element {
           <KeyStep
             identity={identity}
             github={gh}
+            home={where}
             record={progress.runnerKey}
             secret={secret}
             onMakingChange={setMakingKey}
@@ -401,6 +431,7 @@ export function MirrorWizard(): JSX.Element {
           <WorkflowStep
             identity={identity}
             github={gh}
+            home={where}
             repoName={progress.repo.name}
             privateRepo={isPrivate}
             repoKeyResult={repoKeyResult}
@@ -420,6 +451,7 @@ export function MirrorWizard(): JSX.Element {
             forge={forge}
             identity={identity}
             github={gh}
+            home={where}
             repo={progress.repo}
             progress={progress}
             onBaseline={(refsBefore) => update({ refsBefore }, true)}
@@ -431,14 +463,14 @@ export function MirrorWizard(): JSX.Element {
   }
 
   const repoCost =
-    progress.way === 'action' && progress.github && !done.repo
+    !cliWay && progress.github && !done.repo
       ? previewRepoCreate(mirrorRepoInput(progress.github, suggestForgeName(progress.github.name) || 'x'), firstsOrNone)
       : null
-  const keyCost = progress.actionLater !== false || !makingKey || done.key || progress.runnerKey?.keyId === -1 ? null : previewCredits(KEY_REGISTER_CREDITS)
+  const keyCost = progress.actionLater === true || !makingKey || done.key || progress.runnerKey?.keyId === -1 ? null : previewCredits(KEY_REGISTER_CREDITS)
   const left = [repoCost, keyCost].filter((c) => c !== null)
 
   return (
-    <div className={progress.way === null ? 'mx-auto max-w-3xl' : 'mx-auto max-w-5xl'}>
+    <div className="mx-auto max-w-5xl">
       <div className="mb-5 flex items-start gap-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-surface-raised ring-1 ring-inset ring-anvil-200 dark:ring-anvil-700">
           <GitFork className="h-5 w-5 text-fg-muted" aria-hidden />
@@ -450,21 +482,19 @@ export function MirrorWizard(): JSX.Element {
           </p>
         </div>
       </div>
-      <div className={progress.way === null ? '' : 'grid gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]'}>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <ol className="min-w-0 space-y-3" aria-label="Mirror setup steps">
           {order.map((s, i) => (
-            <StepCard key={s} n={i + 1} id={s} title={TITLES[s]} state={stateOf(s)} summary={summaries[s]} onChange={s === 'wait' ? undefined : () => setReopened(s)}>
+            <StepCard key={s} n={i + 1} id={s} title={TITLES[s]} state={stateOf(s)} summary={summaries[s]} onChange={s === 'wait' ? undefined : () => setReopened(s === 'setup' ? 'workflow' : s)}>
               {body(s)}
-              {(ACTION_STEPS.includes(s) || (s === 'storage' && done.repo && progress.actionLater === false)) && !done[s] ? <div className="border-t border-anvil-100 pt-3 dark:border-anvil-850"><Button variant="ghost" size="sm" onClick={() => update({ actionLater: true })}>Not now</Button></div> : null}
             </StepCard>
           ))}
-          {progress.way === 'action' && progress.actionLater === true && signedIn && progress.github && progress.repo && current === null ? (
+          {!cliWay && progress.actionLater === true && signedIn && progress.github && progress.repo && current === null ? (
             <ReadyCard key={progress.repo.repoId} identity={identity} github={progress.github} repo={progress.repo} storage={cliStorageOf(progress.storage, storage.config?.profiles ?? [])} onSetup={() => update({ actionLater: false })} />
           ) : null}
         </ol>
-        {progress.way !== null ? (
-          <aside aria-label={progress.way === 'cli' ? 'What you need' : 'What this writes to Platform'} className="h-fit space-y-3 rounded-lg border border-anvil-200 bg-white p-3 text-dense dark:border-anvil-800 dark:bg-anvil-900 lg:sticky lg:top-20">
-            {progress.way === 'cli' ? (
+        <aside aria-label={cliWay ? 'What you need' : 'What this writes to Platform'} className="h-fit space-y-3 rounded-lg border border-anvil-200 bg-white p-3 text-dense dark:border-anvil-800 dark:bg-anvil-900 lg:sticky lg:top-20">
+            {cliWay ? (
               <>
                 <h2 className="text-dense font-medium text-fg-muted">What you need</h2>
                 <ul className="space-y-2">
@@ -489,8 +519,12 @@ export function MirrorWizard(): JSX.Element {
                 ) : null}
               </>
             )}
-          </aside>
-        ) : null}
+            {!cliWay ? (
+              <button type="button" className="block text-left text-[12px] text-forge-700 underline dark:text-forge-400 coarse:min-h-11" onClick={() => update({ way: 'cli' })} data-testid="mirror-use-cli">
+                Use the command line instead
+              </button>
+            ) : null}
+        </aside>
       </div>
     </div>
   )
