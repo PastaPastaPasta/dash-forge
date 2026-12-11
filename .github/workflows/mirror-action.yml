@@ -87,7 +87,7 @@ jobs:
     name: live mirror (testnet)
     needs: [static, fixtures]
     if: needs.fixtures.outputs.present == 'true'
-    # The Testnet Nightly's seed and CLI jobs sign as the same OWNER identity: one at a time, or
+    # The Testnet Nightly's CLI job signs as the same OWNER identity: one at a time, or
     # a run's writes collide on its nonces ("the second run wrote something").
     concurrency:
       group: testnet-owner-fixture

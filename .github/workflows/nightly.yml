@@ -31,9 +31,11 @@ name: Testnet Nightly
 #     alert rule can see.
 #   * The browser WRITE specs (v2-writes, v2-auth) run by hand (`E2E_WRITE=1` with
 #     `E2E_LIVE_TARGET=1`, see forge-web/e2e/).
-#   * The seed and CLI jobs sign as the OWNER fixture, and so does the Mirror Action's live job
-#     (mirror-action.yml): all three share the `testnet-owner-fixture` concurrency group, so
-#     they queue instead of colliding on the identity's nonces.
+#   * The CLI job signs as the OWNER fixture, and so does the Mirror Action's live job
+#     (mirror-action.yml): the two share the `testnet-owner-fixture` concurrency group, so
+#     they queue instead of colliding on the identity's nonces. Only those two: GitHub keeps
+#     one waiting job per group and cancels an older waiter, so a third member could cancel
+#     the Mirror Action. The seed job writes nothing once the fixture is on chain.
 #
 # Fixture secrets (e2e/cli/config.sh names the roles):
 #   FORGE_TESTNET_IDENTITY_OWNER      - owns the e2e-cli repo and the read fixture's demo repo
@@ -129,9 +131,6 @@ jobs:
     name: seed the read fixture
     needs: fixtures
     if: needs.fixtures.outputs.seeder == 'true'
-    concurrency:
-      group: testnet-owner-fixture
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
