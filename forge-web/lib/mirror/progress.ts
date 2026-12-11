@@ -7,7 +7,7 @@
 
 import { idbDelete, idbGet, idbPut } from '../idb'
 import type { ResolvedRef } from '../repo/refs'
-import type { GithubRepo } from './wizard'
+import type { ActionHome, GithubRepo } from './wizard'
 
 /** A runner key the wizard registered: everything but its private key. */
 export interface RunnerKeyRecord {
@@ -31,6 +31,11 @@ export interface MirrorProgress {
    * wizard writes nothing to Platform before it, and a different repository asks again.
    */
   readonly rightsAcknowledged: boolean
+  /**
+   * The GitHub repository of the person's own that runs the Action, when they do not maintain
+   * the source (null: the source itself). Added later: older records lack it, which means null.
+   */
+  readonly runner: ActionHome | null
   /** The Forge repository the mirror writes to, once it exists (created here or picked). */
   readonly repo: { readonly repoId: string; readonly name: string; readonly visibility?: 'public' | 'private' } | null
   /** The storage profile's name, or `platform`. */
@@ -54,6 +59,7 @@ export const EMPTY_PROGRESS: MirrorProgress = {
   actionLater: null,
   github: null,
   rightsAcknowledged: false,
+  runner: null,
   repo: null,
   storage: null,
   runnerKey: null,
@@ -69,15 +75,24 @@ const DOWNSTREAM = { refsBefore: null, workflowAdded: false, mirroredAt: null } 
 const sameGithub = (a: GithubRepo | null, b: GithubRepo | null): boolean =>
   a?.owner === b?.owner && a?.name === b?.name && Boolean(a?.private) === Boolean(b?.private)
 
+const sameHome = (a: ActionHome | null, b: ActionHome | null): boolean =>
+  a?.owner === b?.owner && a?.name === b?.name && a?.defaultBranch === b?.defaultBranch
+
 /**
  * `p` with the answer `patch`. A different GitHub repository also clears the Forge repository;
- * a different GitHub repository, Forge repository, storage or runner key clears the workflow
+ * a different GitHub repository, Action repository, Forge repository, storage or runner key clears the workflow
  * and the wait, which were made for the old answer.
  */
 export function withAnswer(p: MirrorProgress, patch: Partial<MirrorProgress>): MirrorProgress {
   const next = { ...p, ...patch }
   // A different GitHub repository is acknowledged afresh, unless the patch carries the answer.
-  if ('github' in patch && !sameGithub(p.github, next.github)) return { ...next, rightsAcknowledged: 'rightsAcknowledged' in patch ? next.rightsAcknowledged : false, repo: null, ...DOWNSTREAM }
+  // An older page's "Later" answer belonged to the old repository too: the new one is set up here.
+  if ('github' in patch && !sameGithub(p.github, next.github)) return { ...next, rightsAcknowledged: 'rightsAcknowledged' in patch ? next.rightsAcknowledged : false, runner: 'runner' in patch ? next.runner : null, actionLater: 'actionLater' in patch ? next.actionLater : null, repo: null, ...DOWNSTREAM }
+  // The runner key's value was shown once and is saved in the old repository's secrets only:
+  // the key step asks again (another key, or the one this tab still holds).
+  if ('runner' in patch && !sameHome(next.runner, p.runner)) {
+    return { ...next, ...DOWNSTREAM, runnerKey: next.runnerKey === null || 'runnerKey' in patch ? next.runnerKey : { ...next.runnerKey, saved: false } }
+  }
   const changed =
     ('repo' in patch && next.repo?.repoId !== p.repo?.repoId) ||
     ('storage' in patch && next.storage !== p.storage) ||

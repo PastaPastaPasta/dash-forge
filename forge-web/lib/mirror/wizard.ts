@@ -385,6 +385,31 @@ export interface WorkflowOptions {
   readonly commit: string
   /** True when the destination Forge repository is private (adds `DASH_FORGE_REPO_KEY`). */
   readonly privateRepo?: boolean
+  /**
+   * The repository the workflow lives in, when it is not `github`: a repository of the person's
+   * own that follows `github` on a schedule (they acknowledged the rights in the wizard).
+   */
+  readonly runner?: GithubName | null
+}
+
+/** The GitHub repository the workflow is committed to, and the branch to commit it on. */
+export interface ActionHome extends GithubName {
+  readonly defaultBranch: string
+  /** GitHub would not show it to this browser (private, say): its runs cannot be read here. */
+  readonly hidden?: boolean
+}
+
+/**
+ * Where the workflow runs: `runner` when it is set and is not `github` itself. A private source
+ * runs in its own repository only: another repository's token cannot read it.
+ */
+export function actionHome(github: GithubRepo, runner: ActionHome | null | undefined): ActionHome {
+  return runner && github.private !== true && !sameGithubName(runner, github) ? runner : github
+}
+
+/** GitHub names compare without case. */
+export function sameGithubName(a: GithubName, b: GithubName): boolean {
+  return a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase()
 }
 
 /**
@@ -440,8 +465,10 @@ export function workflowYaml(o: WorkflowOptions): string {
   if (capProblem !== null) throw new Error(capProblem)
   if (o.network === 'devnet' && (o.devnetName === null || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(o.devnetName))) throw new Error('a devnet needs its name')
   const sync = mirrorSync(o.collab, o.privateRepo === true && o.storage.kind === 'platform')
+  const elsewhere = o.runner != null && !sameGithubName(o.runner, o.github)
   const withLines: Line[] = [
     ['repo', o.forgeRepo],
+    ...(elsewhere ? ([['github-repo', `${o.github.owner}/${o.github.name}`], ['i-have-the-rights', 'true']] as Line[]) : []),
     ['network', o.network],
     ...lineIf('devnet-name', o.network === 'devnet' ? (o.devnetName ?? '') : ''),
     ['sync', sync],
@@ -459,7 +486,13 @@ export function workflowYaml(o: WorkflowOptions): string {
   // Only events people with write access start: an issue, comment or pull request event would
   // let anyone start a paid run. With issues and PRs mirrored, the daily run picks them up (the
   // Action's README documents adding those triggers, and the risk).
-  const triggers = [
+  // In a repository of its own, nothing there changes when the source does: it follows the source
+  // hourly, and committing this file starts the first run.
+  const triggers = elsewhere ? [
+    `  push: { paths: ['${WORKFLOW_PATH}'] }`,
+    "  schedule: [{ cron: '17 * * * *' }]     # hourly: follows the source",
+    '  workflow_dispatch:',
+  ] : [
     "  push: { branches: ['**'], tags: ['**'] }",
     '  release: { types: [published, edited] }',
     o.collab ? "  schedule: [{ cron: '17 3 * * *' }]     # daily: issues, PRs and comments too" : "  schedule: [{ cron: '17 3 * * *' }]     # daily reconcile",

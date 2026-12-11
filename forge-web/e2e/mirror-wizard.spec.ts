@@ -115,14 +115,12 @@ test('m1. signed out: choose a path, copy CLI commands and resume their settings
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto(`/mirror/?repo=${GH.owner}/${GH.name}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { name: 'Mirror a GitHub repository', level: 1 })).toBeVisible()
-  await expect(step(page, 'way')).toHaveAttribute('data-state', 'active')
-  await expect(step(page, 'github')).toHaveCount(0)
-  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0)
-  await step(page, 'way').getByRole('button', { name: 'Continue' }).click()
-  await expect(step(page, 'way').getByRole('alert')).toContainText('Pick an option above')
-  await expect(step(page, 'github')).toHaveCount(0)
-  await page.getByRole('radio', { name: 'No, copy it from the command line', exact: true }).check()
-  await step(page, 'way').getByRole('button', { name: 'Continue' }).click()
+  // The browser path opens on the GitHub question; the command line is a link away.
+  await expect(step(page, 'way')).toHaveCount(0)
+  await expect(step(page, 'github')).toHaveAttribute('data-state', 'active')
+  await expect(step(page, 'rights')).toHaveAttribute('data-state', 'todo')
+  await page.getByTestId('mirror-use-cli').click()
+  await expect(step(page, 'rights')).toHaveCount(0)
   await expect(step(page, 'github')).toHaveAttribute('data-state', 'active')
   await expect(page.getByLabel('GitHub repository', { exact: true })).toHaveValue(`${GH.owner}/${GH.name}`)
   await expect(page.getByTestId('mirror-github-found')).toBeVisible()
@@ -190,14 +188,13 @@ test('m1. signed out: choose a path, copy CLI commands and resume their settings
   expect(serious, serious.map((v) => `${v.id}: ${v.help}`).join('\n')).toEqual([])
   await cli.getByRole('button', { name: 'Start over' }).click()
   await expect(page).toHaveURL(/\/mirror\/$/)
-  await expect(step(page, 'way')).toHaveAttribute('data-state', 'active')
+  await expect(step(page, 'github')).toHaveAttribute('data-state', 'active')
+  await expect(step(page, 'rights')).toHaveAttribute('data-state', 'todo')
 
-  await page.getByRole('radio', { name: /Yes, keep it in sync automatically/ }).check()
-  await step(page, 'way').getByRole('button', { name: 'Continue' }).click()
   await checkGithub(page, `${GH.owner}/${GH.name}`)
-  await expect(found.getByRole('button', { name: /^Mirror / })).toBeDisabled()
-  await found.getByTestId('mirror-rights').getByRole('checkbox').check()
-  await found.getByRole('button', { name: /^Mirror / }).click()
+  await expect(found.getByRole('checkbox')).toHaveCount(0)
+  await found.getByRole('button', { name: 'Continue' }).click()
+  await expect(step(page, 'rights')).toHaveAttribute('data-state', 'active')
   await expect(page.getByTestId('mirror-signin')).toBeVisible()
 })
 
@@ -213,16 +210,21 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   })
   page.on('dialog', (d) => void d.accept())
   // The saved vault is captured right after sign-in, so every run starts with no progress.
-  await expect(step(page, 'way')).toHaveAttribute('data-state', 'active')
-  await page.getByRole('radio', { name: /Yes, keep it in sync automatically/ }).check()
-  await step(page, 'way').getByRole('button', { name: 'Continue' }).click()
+  await expect(step(page, 'github')).toHaveAttribute('data-state', 'active')
 
   // 1. GitHub.
   await checkGithub(page, `${GH.owner}/${GH.name}`)
-  await page.getByTestId('mirror-github-found').getByTestId('mirror-rights').getByRole('checkbox').check()
-  await page.getByTestId('mirror-github-found').getByRole('button', { name: /^Mirror / }).click()
+  await page.getByTestId('mirror-github-found').getByRole('button', { name: 'Continue' }).click()
 
-  // 2. Storage: an R2 bucket added through the storage wizard, then picked for the mirror.
+  // 2. The right to copy it: one button, the Action in the source repository by default.
+  const rights = step(page, 'rights')
+  await expect(rights).toHaveAttribute('data-state', 'active')
+  await expect(rights.getByTestId('mirror-license')).toBeVisible()
+  await expect(rights.getByRole('radio', { checked: true })).toHaveAccessibleName(new RegExp(`In ${GH.owner}/${GH.name}`))
+  await shot(page, 'mirror-02b-rights')
+  await rights.getByRole('button', { name: 'I have the right to copy it', exact: true }).click()
+
+  // 3. Storage: an R2 bucket added through the storage wizard, then picked for the mirror.
   // Pinata is picked by default, priced beside it, with its connect form open in place.
   await expect(step(page, 'storage')).toHaveAttribute('data-state', 'active')
   await expect(page.getByTestId('mirror-storage-pinata')).toBeChecked()
@@ -250,7 +252,7 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await shot(page, 'mirror-04-storage-r2')
   await step(page, 'storage').getByRole('button', { name: 'Use r2-mirror-e2e' }).click()
 
-  // 3. The Forge repo: the lowercased name is MAINTAINER's empty fixture, so it is reused.
+  // 4. Set it up: first the Forge repo. The lowercased name is MAINTAINER's empty fixture, so it is reused.
   await expect(step(page, 'repo')).toHaveAttribute('data-state', 'active')
   await expect(page.getByLabel('Forge repository name')).toHaveValue(EMPTY.name)
   const existing = page.getByTestId('mirror-repo-existing')
@@ -264,14 +266,8 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await expect(step(page, 'repo')).toContainText(`The e2e mirror source (mirror of github.com/${GH.owner}/${GH.name})`)
   await page.getByLabel('Forge repository name').fill(EMPTY.name)
   await existing.getByRole('button', { name: `Mirror into ${EMPTY.name}` }).click()
-
-  // The Action is optional. Later keeps a ready repo and owner-qualified CLI commands.
-  await expect(step(page, 'action')).toHaveAttribute('data-state', 'active')
-  await step(page, 'action').getByRole('button', { name: 'Later', exact: true }).click()
-  const ready = page.getByTestId('mirror-ready')
-  await expect(ready).toBeVisible()
-  await expect(ready).toContainText(`--repo ${EMPTY.owner}/${EMPTY.name}`)
-  await ready.getByRole('button', { name: 'Set up the Action', exact: true }).click()
+  await expect(step(page, 'setup')).toHaveAttribute('data-state', 'active')
+  await expect(step(page, 'repo')).toHaveAttribute('data-state', 'done')
   await expect(step(page, 'key')).toHaveAttribute('data-state', 'active')
 
   // Resumable: a reload comes back to the runner key, the steps before it answered.
@@ -284,7 +280,7 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await expect(step(page, 'repo')).toContainText(EMPTY.name)
   await expect(step(page, 'storage')).toContainText('r2-mirror-e2e')
 
-  // 4. The runner key: the form, then a registration stopped before it leaves the browser.
+  // 4b. The runner key: the form, then a registration stopped before it leaves the browser.
   const key = step(page, 'key')
   await key.getByLabel('Budget (DASH)').fill('0.25')
   await key.getByLabel('Expires after (days)').fill('30')
@@ -304,7 +300,7 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await expect(key).toContainText(`--network ${E2E_NETWORK}${E2E_NETWORK === 'devnet' ? ` --devnet-name ${E2E_DEVNET}` : ''}`)
   await key.getByRole('button', { name: 'I added DASH_FORGE_KEY', exact: true }).click()
 
-  // 5. The workflow file and its secrets. The reloaded tab holds only its signing key: the
+  // 4c. The workflow file and its secrets. The reloaded tab holds only its signing key: the
   // bucket's settings (sealed in the vault) open with the passphrase first.
   const wf = step(page, 'workflow')
   await expect(wf).toHaveAttribute('data-state', 'active')
@@ -357,10 +353,9 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await collab.uncheck()
   await expect(page.getByTestId('mirror-yaml')).not.toContainText('pull_request_target')
   await expect(page.getByTestId('mirror-yaml')).toContainText("sync: 'code,releases'")
-  await wf.getByRole('checkbox', { name: /I added the secrets and committed the workflow/ }).check()
-  await wf.getByRole('button', { name: 'Watch for the first run' }).click()
+  await wf.getByRole('button', { name: 'Done: I committed it', exact: true }).click()
 
-  // 6. Waiting: the fixture has nothing pushed, so the page keeps checking.
+  // 5. Waiting: the fixture has nothing pushed, so the page keeps checking.
   await expect(page.getByTestId('mirror-waiting')).toBeVisible()
   await expect(page.getByTestId('mirror-runs-link')).toHaveAttribute('href', `https://github.com/${GH.owner}/${GH.name}/actions/workflows/forge-mirror.yml`)
   await shot(page, 'mirror-07-waiting')
@@ -369,7 +364,7 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   // m3 (same page): the workflow step at 390 px, dark.
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: 'dark' })
-  await wf.getByRole('button', { name: /^Change/ }).click()
+  await step(page, 'setup').getByRole('button', { name: /^Change/ }).click()
   await expect(page.getByTestId('mirror-yaml')).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   expect(overflow).toBeLessThanOrEqual(0)
