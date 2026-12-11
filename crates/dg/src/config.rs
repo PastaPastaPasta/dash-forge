@@ -98,7 +98,7 @@ impl Config {
 
     /// Load the config from an explicit path (returns default when the file is absent). A
     /// file that does not parse is E204 naming its line and column, never the defaults: those
-    /// would quietly switch to testnet and forget the signed-in identity.
+    /// would quietly switch to the default network and forget the signed-in identity.
     pub fn load_from(path: &Path) -> Result<Self> {
         let raw = match std::fs::read_to_string(path) {
             Ok(raw) => raw,

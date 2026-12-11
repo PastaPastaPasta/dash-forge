@@ -120,8 +120,9 @@ fi
 if run_install "$work/p-wallet" DASH_FORGE_VERSION=v0.3.2 &&
     grep -Fq 'dg auth login --network mainnet --wallet' "$work/out" &&
     grep -Fq 'dg auth login <file> --network mainnet' "$work/out" &&
-    grep -Fq '(no identity yet? dg auth new --network mainnet;' "$work/out" &&
-    grep -Fq 'use --network testnet to try it for free' "$work/out"; then
+    grep -Fq '(no identity yet? dg auth new --network mainnet' "$work/out" &&
+    grep -Fq 'needs a small deposit of real DASH;' "$work/out" &&
+    grep -Fq -- '--network testnet is free)' "$work/out"; then
     ok "shows wallet sign-in and mainnet identity creation"
 else
     not_ok "shows wallet sign-in and mainnet identity creation"

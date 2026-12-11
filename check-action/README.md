@@ -11,12 +11,12 @@ Reports a GitHub Actions job's result as a [Dash Forge](../README.md) check run 
 1. **A runner identity and key.** On your own computer, not in CI, create an identity for CI, with a small deposit because it pays for its own reports, then enrol it as the repository's owner. `dg auth new` makes the new identity this computer's default, so sign back in as the owner, or pass `--identity`:
 
    ```sh
-   dg auth new --backup-file runner.json                              # the runner identity
-   dg auth login ~/owner.identity.json                                # back to the owner
-   dg ci runner new alice/project --runner runner.json -o runner.dfk1
+   dg auth new --network mainnet --backup-file runner.json            # the runner identity
+   dg auth login --network mainnet ~/owner.identity.json              # back to the owner
+   dg ci runner new alice/project --network mainnet --runner runner.json -o runner.dfk1
    ```
 
-   For a repository on mainnet, add `--network mainnet` to all three commands and sign back in with your mainnet owner identity, then set `network: mainnet` in step 2. The runner identity and its key must be on the repository's network.
+   For a repository on testnet, use `--network testnet` in all three commands and your testnet owner identity, then set `network: testnet` in step 2. The runner identity and its key must be on the repository's network.
 
    In a terminal, `dg auth new` shows the runner's 12 recovery words once and asks for three of them back; `runner.json` gets a passphrase-sealed copy too. Scripted (no terminal), it never prints the words: they go only to `runner.json`, sealed under `DASH_FORGE_PASSPHRASE`, and it refuses to run without `--backup-file`. `--skip-backup-check` only skips the three-word check (and needs `--backup-file`).
 

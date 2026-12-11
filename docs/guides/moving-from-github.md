@@ -171,7 +171,7 @@ When Forge becomes the home:
 2. **Freeze GitHub.** Archive the GitHub repository (Settings → Archive this repository), or at least protect every branch, so nothing lands there that Forge won't see. Put the new address at the top of the README:
    ```markdown
    > This project moved to Dash Forge: https://forge.dashhq.org/<your id>/project
-   > Clone: `git clone dash://<your id>/project` (needs [git-remote-dash](https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/INSTALL.md))
+   > Clone: `git clone -c dash.network=mainnet dash://<your id>/project` (needs [git-remote-dash](https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/INSTALL.md))
    ```
 3. **Point your checkout at Forge:**
    ```sh
@@ -181,7 +181,7 @@ When Forge becomes the home:
    git branch -u origin/main main
    git push                                # plain git from now on
    ```
-4. **Tell contributors** how to get set up: install `dg` and `git-remote-dash`, `dg auth new`, then `dg repo clone <your id>/project`. Reading and cloning need no identity; pushing, issues and reviews do.
+4. **Tell contributors** how to get set up: install `dg` and `git-remote-dash`, sign in with `dg auth login --network mainnet --wallet` (or make an identity with `dg auth new --network mainnet`, which needs a small deposit of real DASH), then `dg repo clone <your id>/project`. Reading and cloning need no identity; pushing, issues and reviews do.
 
 A DPNS username makes addresses readable: `dg auth name register <label>`, then `dash://<label>/project` and the web address `/<label>/project` work on that network. Names of 3–19 characters made only of `a`–`z`, `0`, `1` and `-` are contested and refused, so pick one with another digit or longer than 19 characters (for example `alice-project2`); see [Identity and keys](identity-and-keys.md#what-an-identity-is).
 

@@ -4,8 +4,8 @@
 # config, with the OS keychain off and NO DASH_FORGE_NETWORK in the environment: the only
 # network source is what `dg auth login` records.
 #
-#   0. L-33: a fresh `dg doctor` exits 0: it either verifies the embedded default deployment
-#      or warns that no deployed network was chosen (without failing with E104).
+#   0. With nothing configured, dg names mainnet as its network, read without contacting it
+#      (the suite never reaches mainnet). L-33: a fresh `dg doctor` on the tested network exits 0.
 #   1. `dg auth login --network <network> [--devnet-name <devnet>] <file>` records the network (a
 #      limited key goes to a passphrase-sealed file).
 #   2. L-24: `dg doctor` outside a repository reports git using the same network.
@@ -15,8 +15,8 @@
 #   5. L-21: `dg repo clone <owner>/<name> <dir>` clones (it used to only print a command),
 #      records the network in the clone, and `cd <dir> && git log` shows both commits.
 #   6. Anonymous: a second empty home with no dg config clones with the web page's
-#      `git clone -c dash.network=… dash://…` line. A bare clone uses a deployed default
-#      when it matches the tested network; an undeployed default fails with E702/git guidance.
+#      `git clone -c dash.network=… dash://…` line. No bare clone: with nothing set it would
+#      ask mainnet, which this suite never reaches.
 #
 # Writes one new repository per run (`e2e-fresh-<run-id>`, about 0.0013 DASH plus two small
 # Platform-stored pushes) under an identity minted for the run (E2E_FRESH_IDENTITY skips the
@@ -31,12 +31,6 @@ NETWORK="$DASH_FORGE_NETWORK"
 DEVNET="$DASH_FORGE_DEVNET_NAME"
 NET_LABEL="${NETWORK}${DEVNET:+-${DEVNET}}"
 NET_ARGS=("${E2E_MINT_NET_ARGS[@]}")
-AUTH_NEW_FIX="dg auth new"
-GIT_NETWORK_FIX="git config --global dash.network"
-if [[ "$NETWORK" == devnet ]]; then
-  AUTH_NEW_FIX="dg auth new --network devnet --devnet-name"
-  GIT_NETWORK_FIX="git config --global dash.network devnet"
-fi
 LOG="${WORKROOT}/s24"
 IDS="${WORKROOT}/s24-ids"
 mkdir -p "$IDS" && chmod 700 "$IDS"
@@ -94,25 +88,16 @@ NAME="$(printf 'e2e-fresh-%s' "$RUN_ID" | tr 'A-Z' 'a-z')"
 NAME="${NAME:0:63}"
 REMOTE="dash://${OWNER}/${NAME}"
 
-step "0. L-33: a fresh dg doctor exits 0"
-# Read-only: with nothing configured, doctor targets the built-in default (mainnet) and
-# only probes it. Nothing in this scenario writes there: every write below runs under the
-# network `dg auth login` records (the tested network).
-run "$LOG-doctor0.json" "$LOG-doctor0.err" "$H" "$H/home" -- _tmo "$DG" --json doctor
-check "exits 0" assert_eq "0" "$?"
-DEFAULT_NET="$(jq_py "$LOG-doctor0.json" 'd["network"]')"
-check "the built-in default is mainnet" assert_eq "mainnet" "$DEFAULT_NET"
-DEFAULT_DEPLOYED="$(jq_py "$LOG-doctor0.json" 'bool(d.get("forgeV2"))')"
-ROW='[c for s in d["sections"] for c in s["checks"] if s["name"] == "network"][0]'
-if [[ "$DEFAULT_DEPLOYED" == False ]]; then
-  check "network row: no network chosen yet" \
-    assert_contains "$(jq_py "$LOG-doctor0.json" "${ROW}[\"detail\"]")" "no network chosen yet"
-  check "its fix records a deployed network" \
-    assert_contains "$(jq_py "$LOG-doctor0.json" "${ROW}[\"fix\"]")" "$AUTH_NEW_FIX"
-else
-  check "the embedded default deployment is healthy" assert_eq "True" "$(jq_py "$LOG-doctor0.json" 'd["ok"]')"
-  info "default ${DEFAULT_NET} is deployed: the undeployed-default warning does not apply"
-fi
+step "0. the built-in default, and L-33: a fresh dg doctor exits 0"
+# `auth status` with no identity reads no network, so the default is named without contacting
+# mainnet. The doctor run names the tested network: nothing here reaches mainnet.
+run "$LOG-status0.json" "$LOG-status0.err" "$H" "$H/home" -- _tmo "$DG" --json auth status
+check "auth status exits 0" assert_eq "0" "$?"
+check "the built-in default is mainnet" assert_eq "mainnet" "$(jq_py "$LOG-status0.json" 'd["network"]')"
+run "$LOG-doctor0.json" "$LOG-doctor0.err" "$H" "$H/home" -- _tmo "$DG" --json "${NET_ARGS[@]}" doctor
+check "doctor exits 0" assert_eq "0" "$?"
+check "doctor ran on ${NET_LABEL}" assert_eq "$NET_LABEL" "$(jq_py "$LOG-doctor0.json" 'd["network"]')"
+check "the deployment is healthy" assert_eq "True" "$(jq_py "$LOG-doctor0.json" 'd["ok"]')"
 
 step "1. dg auth login records the network"
 # A write (it registers a key): run once, never retried.
@@ -197,20 +182,6 @@ if _retry "$LOG-anon.err" anon_once; then
 else
   cat "$LOG-anon.err" >&2; bad "anonymous git clone -c …"
 fi
-if [[ "$DEFAULT_DEPLOYED" != False && "$DEFAULT_NET" != "$NET_LABEL" ]]; then
-  info "default ${DEFAULT_NET} differs from ${NET_LABEL}: explicit clone above selects the tested network"
-else
-  run "$LOG-bare.out" "$LOG-bare.err" "$A" "$ANON" -- _tmo git clone "$REMOTE" bare-clone
-  bare_rc=$?
-  if [[ "$DEFAULT_DEPLOYED" == False ]]; then
-    check "a bare clone with no deployed default fails" test "$bare_rc" -ne 0
-    check "with E702" assert_file_contains "$LOG-bare.err" "[E702]"
-    check "whose fix is git config, not dg flags" assert_file_contains "$LOG-bare.err" "$GIT_NETWORK_FIX"
-    check "and never --devnet-name" assert_not_file_contains "$LOG-bare.err" "--devnet-name"
-  else
-    check "bare clone uses the deployed default network" assert_eq "0" "$bare_rc"
-    check "and has the tip" assert_eq "$C2" "$(git -C "$ANON/bare-clone" rev-parse HEAD)"
-  fi
-fi
+info "no bare clone: with nothing set it would ask mainnet, which this suite never reaches"
 
 finish_scenario

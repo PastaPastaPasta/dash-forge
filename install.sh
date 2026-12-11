@@ -409,8 +409,9 @@ $(case "$target" in *-linux-gnu) printf '%s' "An older glibc is the usual cause:
         say "                                sign in with your DashPay wallet"
         say "  dg auth login <file> --network mainnet"
         say "                                sign in with a mainnet identity file"
-        say "                                (no identity yet? dg auth new --network mainnet;"
-        say "                                use --network testnet to try it for free)"
+        say "                                (no identity yet? dg auth new --network mainnet"
+        say "                                needs a small deposit of real DASH;"
+        say "                                --network testnet is free)"
     else
         say "  dg auth login <file>          sign in with an identity file"
         say "                                (no identity yet? dg auth new)"
