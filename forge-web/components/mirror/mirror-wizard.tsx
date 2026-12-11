@@ -362,7 +362,7 @@ export function MirrorWizard(): JSX.Element {
     }
     const gh = progress.github
     const where = actionHome(gh, progress.runner)
-    if (s === 'rights') return <RightsStep github={gh} initialRunner={progress.runner} onDone={(runner) => update({ rightsAcknowledged: true, runner })} />
+    if (s === 'rights') return <RightsStep key={`${gh.owner}/${gh.name}`} github={gh} initialRunner={progress.runner} onDone={(runner) => update({ rightsAcknowledged: true, runner })} />
     // A step after the rights never opens without the acknowledgement.
     if (!progress.rightsAcknowledged) return null
     switch (s) {

@@ -347,6 +347,9 @@ export function RightsStep({ github, initialRunner, onDone }: {
   const [branch, setBranch] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // A lookup answers only the step, source and name it was made for.
+  const lookup = useRef(0)
+  useEffect(() => () => void (lookup.current += 1), [])
   const source = `${github.owner}/${github.name}`
   const agree = async (): Promise<void> => {
     if (where === 'source') return onDone(null)
@@ -359,14 +362,15 @@ export function RightsStep({ github, initialRunner, onDone }: {
     }
     if (sameGithubName(name, github)) return onDone(null)
     if (branch !== null) return onDone({ ...name, defaultBranch: branch.trim() || 'main', hidden: true })
+    const id = ++lookup.current
     setChecking(true)
     try {
       const found = await checkGithubRepo(name)
-      onDone({ owner: found.owner, name: found.name, defaultBranch: found.defaultBranch })
+      if (id === lookup.current) onDone({ owner: found.owner, name: found.name, defaultBranch: found.defaultBranch })
     } catch {
-      setBranch(initialRunner?.defaultBranch ?? 'main')
+      if (id === lookup.current) setBranch(initialRunner?.defaultBranch ?? 'main')
     } finally {
-      setChecking(false)
+      if (id === lookup.current) setChecking(false)
     }
   }
   return (
@@ -392,7 +396,7 @@ export function RightsStep({ github, initialRunner, onDone }: {
           {where === 'own' ? (
             <div className="space-y-3 pl-6">
               <Field label="Your GitHub repository" htmlFor="mirror-runner-repo" hint="One for this mirror only. An empty one is fine. GitHub pauses its hourly run after 60 days without a commit there: turn it back on in its Actions tab.">
-                <Input id="mirror-runner-repo" value={text} onChange={(e) => { setText(e.target.value); setError(null); setBranch(null) }} placeholder={`you/${github.name}-mirror`} className="font-mono" spellCheck={false} autoCapitalize="off" autoComplete="off" />
+                <Input id="mirror-runner-repo" value={text} onChange={(e) => { lookup.current += 1; setChecking(false); setText(e.target.value); setError(null); setBranch(null) }} placeholder={`you/${github.name}-mirror`} className="font-mono" spellCheck={false} autoCapitalize="off" autoComplete="off" />
               </Field>
               {branch !== null ? (
                 <Field label="Its default branch" htmlFor="mirror-runner-branch" hint="GitHub did not show this repository to this browser, so name its branch.">

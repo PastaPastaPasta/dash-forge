@@ -18,6 +18,10 @@ describe('latestActionRun', () => {
     expect(await latestActionRun(HOME, 0, json(200, { workflow_runs: [] }))).toBeNull()
   })
 
+  it('allows a few minutes of clock skew between this browser and GitHub', async () => {
+    expect(await latestActionRun(HOME, Date.parse('2026-12-11T00:03:00Z'), json(200, { workflow_runs: [RUN] }))).not.toBeNull()
+  })
+
   it('stops on a spent anonymous allowance', async () => {
     await expect(latestActionRun(HOME, 0, json(403, {}, { 'x-ratelimit-remaining': '0' }))).rejects.toBeInstanceOf(ActionRunRateLimited)
   })

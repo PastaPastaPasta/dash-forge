@@ -49,10 +49,13 @@ function runOf(home: GithubName, run: Record<string, unknown> | undefined): Acti
   }
 }
 
+/** `since` is this browser's clock, GitHub's `created_at` its own: a run made just after may read earlier. */
+const CLOCK_SKEW_MS = 5 * 60_000
+
 /** The newest run of `forge-mirror.yml` in `home` created at or after `since` (ms), or null. */
 export async function latestActionRun(home: GithubName, since: number, fetchImpl: typeof fetch = fetch): Promise<ActionRun | null> {
   const body = await getJson(`${repoPath(home)}/actions/workflows/forge-mirror.yml/runs?per_page=1`, fetchImpl)
   const runs = Array.isArray(body?.['workflow_runs']) ? (body['workflow_runs'] as Record<string, unknown>[]) : []
   const run = runOf(home, runs[0])
-  return run !== null && run.createdAt >= since ? run : null
+  return run !== null && run.createdAt >= since - CLOCK_SKEW_MS ? run : null
 }

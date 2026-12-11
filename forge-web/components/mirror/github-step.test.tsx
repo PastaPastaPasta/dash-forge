@@ -161,6 +161,19 @@ describe('RightsStep', () => {
     expect(done).toHaveBeenCalledWith({ owner: 'bob', name: 'hidden', defaultBranch: 'trunk', hidden: true })
   })
 
+  it('drops a lookup that answers after its name was edited', async () => {
+    const done = vi.fn()
+    let answer!: (r: unknown) => void
+    answers.next = new Promise((r) => { answer = r })
+    await rights(repo(), done)
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-runner"]')[1]!.click())
+    await fill('#mirror-runner-repo', 'bob/first')
+    await act(async () => buttonNamed('I have the right to copy it').click())
+    await fill('#mirror-runner-repo', 'bob/second')
+    await act(async () => answer(repo({ owner: 'bob', name: 'first' })))
+    expect(done).not.toHaveBeenCalled()
+  })
+
   it('treats the source itself named as your own as the source', async () => {
     const done = vi.fn()
     await act(async () => root.render(<RightsStep github={repo()} initialRunner={{ owner: 'Alice', name: 'Project', defaultBranch: 'main' }} onDone={done} />))
