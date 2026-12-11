@@ -184,7 +184,7 @@ fn pin_network_with(ctx: &Ctx, root: &Path, env: &[(String, String)]) -> Result<
                 .filter(|v| !v.is_empty())
         })
     };
-    // An empty config resolves to the built-in default (testnet), which a later `dg auth`
+    // An empty config resolves to the built-in default (mainnet), which a later `dg auth`
     // default does not respect: only an explicit `dash.network` pins the clone.
     let pinned = || {
         git(root, &["config", "--local", "--get", "dash.network"], env).is_ok_and(|v| !v.is_empty())

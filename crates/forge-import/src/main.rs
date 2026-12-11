@@ -121,7 +121,7 @@ struct NetArgs {
     #[arg(long, global = true)]
     identity: Option<PathBuf>,
 
-    /// Network (default: `DASH_FORGE_NETWORK`, else testnet).
+    /// Network (default: `DASH_FORGE_NETWORK`, else mainnet).
     #[arg(long, global = true, value_parser = ["testnet", "mainnet", "devnet"])]
     network: Option<String>,
 
@@ -242,7 +242,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 key: key(&r.net),
                 concurrency: r.concurrency,
             };
-            forge_core::user_error::set_network(&cfg.network.network);
+            forge_core::user_error::set_network_target(&cfg.network);
             forge_core::fiat::initialize(&cfg.network.network, None, forge_core::fiat::Mode::Wait);
             Ok(finish(&importer::run(&cfg).await, r.summary_json.as_ref()))
         }

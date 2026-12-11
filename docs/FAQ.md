@@ -56,8 +56,8 @@ Yes, since 2026-11-24, at [forge.dashhq.org](https://forge.dashhq.org).
 
 | Network | Status |
 |---|---|
-| **Mainnet** | **Live** since 2026-11-24 at forge.dashhq.org. Real DASH. |
-| **Testnet** | **Live** since 2026-10-26 at testnet-forge.dashhq.org. Free test DASH; the network can be reset. The CLI's default until you pick a network. |
+| **Mainnet** | **Live** since 2026-11-24 at forge.dashhq.org. Real DASH. The CLI's default when nothing names a network (in v0.3.2, testnet). |
+| **Testnet** | **Live** since 2026-10-26 at testnet-forge.dashhq.org. Free test DASH; the network can be reset. |
 
 Forge has left the devnets it ran on before testnet. [Networks](networks.md) has their history, and [Dash Forge moved to testnet](guides/devnet-move.md) says how to push again.
 

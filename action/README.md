@@ -4,7 +4,7 @@ Keeps a [Dash Forge](../README.md) copy of a GitHub repository up to date: branc
 
 Each run is **idempotent** (running it again writes nothing and costs nothing) and **capped** (it will not spend more than `cost-cap` DASH).
 
-> **Status.** Forge is live on **mainnet** (since 2026-11-24, [forge.dashhq.org](https://forge.dashhq.org)) and on **testnet** ([testnet-forge.dashhq.org](https://testnet-forge.dashhq.org)). The Action's default network is still testnet; to mirror to mainnet, set `network: mainnet` with a runner key of a mainnet identity. Pin a release tag: at `@v0.3.2` the Action's `version` defaults to `0.3.2`, so the default `install: 'true'` downloads that release's `dg`, `git-remote-dash` and `forge-import`, checked against its `SHA256SUMS` (and its build attestation, with `gh` signed in). To run code that is not in a release, pin a commit you have reviewed (`@<40-character commit id>`) with `install: 'source'`: the Action then builds the three tools from that commit, which takes several minutes on the first run; later runs reuse a build cache. Avoid `@master`: it runs master's scripts with the latest release's binaries.
+> **Status.** Forge is live on **mainnet** (since 2026-11-24, [forge.dashhq.org](https://forge.dashhq.org)) and on **testnet** ([testnet-forge.dashhq.org](https://testnet-forge.dashhq.org)). The Action's default network is mainnet (at `@v0.3.2` it is testnet, so set `network:` explicitly); mirror with a runner key of an identity on that network. Pin a release tag: at `@v0.3.2` the Action's `version` defaults to `0.3.2`, so the default `install: 'true'` downloads that release's `dg`, `git-remote-dash` and `forge-import`, checked against its `SHA256SUMS` (and its build attestation, with `gh` signed in). To run code that is not in a release, pin a commit you have reviewed (`@<40-character commit id>`) with `install: 'source'`: the Action then builds the three tools from that commit, which takes several minutes on the first run; later runs reuse a build cache. Avoid `@master`: it runs master's scripts with the latest release's binaries.
 
 ## Quick start
 
@@ -36,7 +36,7 @@ jobs:
       - uses: PastaPastaPasta/dash-forge/action@v0.3.2
         with:
           repo: dash://<owner identity id>/project
-          network: testnet               # the default; or mainnet
+          network: mainnet               # or testnet, to try it for free
           sync: code,releases
           storage-kind: s3
           s3-endpoint: https://s3.example.org
@@ -75,7 +75,7 @@ This is opt-in, because it lets anyone spend your DASH. Anyone with a GitHub acc
 | Input | Default | |
 |---|---|---|
 | `repo` | *(required)* | Destination: `dash://<owner>/<name>`, `<owner>/<name>`, or a bare name (the signer's own). Created if missing when the signer is the owner. |
-| `network` | `testnet` | `mainnet`, `testnet` or `devnet`. Mainnet needs v0.3.0 or later; v0.2.0 knows testnet only. |
+| `network` | `mainnet` | `mainnet`, `testnet` or `devnet`. Mainnet needs v0.3.0 or later; v0.2.0 knows testnet only. |
 | `devnet-name` | empty | The devnet's name. Required when `network` is `devnet`, ignored otherwise. |
 | `sync` | `code,releases` | Comma list of `code`, `issues`, `prs`, `releases`, `labels`. |
 | `storage-kind` | `platform` | Where pack bytes go: `platform`, `s3`, `ipfs-pinning` or `ipfs-pinata` (Pinata with no IPFS node in the job; the `PINATA_JWT` secret). Refs, manifests, issues and PRs are always on Platform. |

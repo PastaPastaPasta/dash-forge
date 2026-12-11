@@ -91,9 +91,9 @@ summary=$(printf '%s' "$summary" | tr '\n\r' '  ')
 # 2000 bytes.
 [[ ${#summary} -le 500 ]] || summary="${summary:0:497}..."
 
-# The default is testnet (matching check-action/action.yml). devnet-name is used, and
+# The default is mainnet (matching check-action/action.yml). devnet-name is used, and
 # checked, only for network devnet.
-network="${INPUT_NETWORK:-testnet}"
+network="${INPUT_NETWORK:-mainnet}"
 devnet="${INPUT_DEVNET_NAME:-}"
 case "$network" in
   mainnet|testnet) ;;

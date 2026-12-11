@@ -2,9 +2,9 @@
 
 > **Current release: [v0.3.2](https://github.com/PastaPastaPasta/dash-forge/releases/tag/v0.3.2)**
 > ([release notes](releases/v0.3.2.md), [changelog](../CHANGELOG.md)). It works on **mainnet** and
-> **testnet** (protocol 15 since 2026-11-25). Testnet stays the default network: pass
-> `--network mainnet`, or sign in with `dg auth login --network mainnet` to make mainnet your
-> default. v0.3.0 works on mainnet but much of it fails on testnet; v0.2.0 works on testnet only. The version policy is in [VERSIONING.md](VERSIONING.md).
+> **testnet** (protocol 15 since 2026-11-25). In v0.3.2, testnet is the default network when
+> nothing is set; a `dg` newer than v0.3.2 uses mainnet. Either way, sign in with
+> `dg auth login --network mainnet` to record mainnet as your default. v0.3.0 works on mainnet but much of it fails on testnet; v0.2.0 works on testnet only. The version policy is in [VERSIONING.md](VERSIONING.md).
 
 Every release on [GitHub Releases](https://github.com/PastaPastaPasta/dash-forge/releases)
 ships prebuilt binaries, so on the networks a release knows you do not need Rust, `protoc`, or

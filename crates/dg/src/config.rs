@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn a_config_that_does_not_parse_is_e204_naming_the_line() {
-        // D-405: this used to fall back to the defaults (testnet, no identity) silently.
+        // D-405: this used to fall back to the defaults (the default network, no identity).
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(

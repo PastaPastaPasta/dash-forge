@@ -16,7 +16,7 @@ The push stops before it stores or pays for anything in almost every case below,
 
 ## Forge is not deployed here (E702)
 
-`dg` and `git push` default to testnet, and an install only works on a network where Forge's contracts are registered. If you see [E702](../errors.md#e702), the build you run knows of no deployment on that network, or the network no longer has the contracts (a reset removes them). Pick a network that has them: `dg doctor` shows which one is in use and what chose it, and [Networks](../networks.md) lists where Forge runs. Set it once with `dg auth login --network <network>` (`--devnet-name <name>` for a devnet), or for git alone `git config --global dash.network <network>`. If you are on the right network and the contracts are missing, wait for the announcement that Forge is back, or update `dg`: a reset can need a new release.
+`dg` and `git push` use mainnet when nothing names a network (testnet in v0.3.2), and an install only works on a network where Forge's contracts are registered. If you see [E702](../errors.md#e702), the build you run knows of no deployment on that network, or the network no longer has the contracts (a reset removes them). Pick a network that has them: `dg doctor` shows which one is in use and what chose it, and [Networks](../networks.md) lists where Forge runs. Set it once with `dg auth login --network <network>` (`--devnet-name <name>` for a devnet), or for git alone `git config --global dash.network <network>`. If you are on the right network and the contracts are missing, wait for the announcement that Forge is back, or update `dg`: a reset can need a new release.
 
 ## The push needs credits (E401, E402)
 

@@ -12,15 +12,16 @@ include:
   - remote: https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/v0.3.2/integrations/gitlab/dash-forge-mirror.yml
 variables:
   FORGE_REPO: dash://<owner identity id>/<repo name>
+  FORGE_NETWORK: mainnet
   FORGE_VERSION: "0.3.2"
 ```
 
-To run code that is not in a release, pin a commit you have reviewed in the URL and set `FORGE_SOURCE_REF: <the same commit>` instead of `FORGE_VERSION`: the job builds the tools from it (several minutes the first time). For mainnet, set `FORGE_NETWORK: mainnet`; it needs v0.3.0 or later, since the v0.2.0 binaries know testnet only.
+To run code that is not in a release, pin a commit you have reviewed in the URL and set `FORGE_SOURCE_REF: <the same commit>` instead of `FORGE_VERSION`: the job builds the tools from it (several minutes the first time). The default network is mainnet (in the v0.3.2 template it is testnet, so set `FORGE_NETWORK` explicitly); mainnet needs v0.3.0 or later, since the v0.2.0 binaries know testnet only.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `FORGE_REPO` | (required) | The destination, `dash://<owner>/<name>`. Nothing runs while it is empty. |
-| `FORGE_NETWORK`, `FORGE_DEVNET_NAME` | `testnet`, empty | The network. `FORGE_DEVNET_NAME` names a devnet, with `FORGE_NETWORK: devnet`. |
+| `FORGE_NETWORK`, `FORGE_DEVNET_NAME` | `mainnet`, empty | The network. `FORGE_DEVNET_NAME` names a devnet, with `FORGE_NETWORK: devnet`. |
 | `FORGE_VERSION` | empty | A Dash Forge release to install, checked against its `SHA256SUMS`. |
 | `FORGE_SOURCE_REF` | empty | A full 40-character lowercase hex dash-forge commit SHA you have reviewed, built from source when no release is set or installable. One of the two is required. |
 | `FORGE_STORAGE_KIND` | `platform` | `s3` to put packs in your bucket (`FORGE_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_PUBLIC_URL`, `_PREFIX`, `_VIRTUAL_HOSTED`, and `FORGE_REPLICAS`), with the `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` variables. |

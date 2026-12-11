@@ -8,6 +8,10 @@ What a version number promises before 1.0 is described in [docs/VERSIONING.md](d
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING: mainnet is the default network.** `dg`, `git-remote-dash` and `forge-import` use mainnet when nothing names a network (no flag, no `config.toml` network, no `DASH_FORGE_NETWORK`, no git config, no key network); v0.3.2 used testnet. The Mirror Action's, check action's and GitLab template's `network` defaults changed the same way. A network you recorded keeps winning: `dg auth login --network testnet` records testnet as your default, a clone keeps its pinned `dash.network`, and a devnet name alone still means that devnet. A repository or DPNS name not found on mainnet, when only the default chose mainnet, now names the testnet form (`--network testnet`, or `git clone -c dash.network=testnet …`); a miss on testnet still names mainnet. Workflows and scripts that relied on the implicit testnet default must now set the network explicitly, or their writes go to mainnet and spend real DASH.
+
 ### Added
 
 - **Pinata: IPFS storage with no node to run.** A Pinata profile uploads packs straight to Pinata with a Pinata JWT, from the web app (Settings → Storage → Pinata, and **Connect Pinata (IPFS)** in the mirror wizard), `dg` (`dg storage add --kind pinata`) and the mirror Action (`storage-kind: ipfs-pinata` with the `PINATA_JWT` secret), so neither your computer nor the GitHub job runs kubo. The CID Pinata reports must equal the one Forge derives, or the upload is refused; files over 64 MiB go up resumably ([guide](docs/guides/bring-your-own-storage.md#ipfs-with-no-node-pinata)). The profile is stored as a pinning-service profile, so synced settings stay readable by older builds; `dg` v0.3.2 cannot upload with it, and its push stops with E502 without writing to Platform.

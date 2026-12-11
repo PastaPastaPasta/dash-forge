@@ -98,7 +98,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 
 The compose file binds the gateway to `127.0.0.1:8080` on the host. Put TLS in front of it ([DNS and TLS](#dns-and-tls)); never expose it as plain HTTP.
 
-Set `GATEWAY_WEB_URL` to the web app of the gateway's network: `https://forge.dashhq.org` for mainnet, `https://testnet-forge.dashhq.org` for testnet. Its default is the mainnet site, while the default network is testnet.
+Set `GATEWAY_WEB_URL` to the web app of the gateway's network: `https://forge.dashhq.org` for mainnet, `https://testnet-forge.dashhq.org` for testnet. Both default to mainnet.
 
 Without Docker: `cargo build --release -p forge-gateway -p git-remote-dash`, put both binaries on `PATH` (or set `GATEWAY_HELPER_DIR`), install `git` and a font (`fonts-dejavu-core`), and run `forge-gateway` with the variables below.
 
@@ -112,7 +112,7 @@ Every setting is a flag (`forge-gateway --help`) and an environment variable. Em
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DASH_FORGE_NETWORK` | `testnet` | `testnet`, `mainnet` or `devnet` (or `devnet-<name>`). |
+| `DASH_FORGE_NETWORK` | `mainnet` | `mainnet`, `testnet` or `devnet` (or `devnet-<name>`). |
 | `DASH_FORGE_DEVNET_NAME` | none | The devnet's name, with `DASH_FORGE_NETWORK=devnet`. |
 | `DASH_FORGE_DAPI_ADDRESSES` | the deployment file's | DAPI nodes, comma-separated. |
 | `DASH_FORGE_QUORUM_URL` | the network's | Where quorum keys come from (the trust anchor every proof is checked against; see [verify-forge](../guides/verify-forge.md#the-one-trusted-input-quorum-keys)). |

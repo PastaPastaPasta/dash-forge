@@ -18,7 +18,7 @@ services:
       - "127.0.0.1:${GATEWAY_HOST_PORT:-8080}:8080"
     environment:
       # The network (forge-core's variables, as for dg and git-remote-dash).
-      DASH_FORGE_NETWORK: ${DASH_FORGE_NETWORK:-testnet}
+      DASH_FORGE_NETWORK: ${DASH_FORGE_NETWORK:-mainnet}
       DASH_FORGE_DEVNET_NAME: ${DASH_FORGE_DEVNET_NAME:-}
       DASH_FORGE_DAPI_ADDRESSES: ${DASH_FORGE_DAPI_ADDRESSES:-}
       DASH_FORGE_QUORUM_URL: ${DASH_FORGE_QUORUM_URL:-}

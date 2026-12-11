@@ -11,7 +11,7 @@
 #   2. L-24: `dg doctor` outside a repository reports git using the same network.
 #   3. `dg init --storage platform` publishes a new repository and pushes main.
 #   4. L-03: with the repository's own dash.network removed, a plain `git push` of a second
-#      commit resolves the network `dg auth login` recorded (it used to go to testnet: E702).
+#      commit resolves the network `dg auth login` recorded (it used to go to the default: E702).
 #   5. L-21: `dg repo clone <owner>/<name> <dir>` clones (it used to only print a command),
 #      records the network in the clone, and `cd <dir> && git log` shows both commits.
 #   6. Anonymous: a second empty home with no dg config clones with the web page's
@@ -95,9 +95,13 @@ NAME="${NAME:0:63}"
 REMOTE="dash://${OWNER}/${NAME}"
 
 step "0. L-33: a fresh dg doctor exits 0"
+# Read-only: with nothing configured, doctor targets the built-in default (mainnet) and
+# only probes it. Nothing in this scenario writes there: every write below runs under the
+# network `dg auth login` records (the tested network).
 run "$LOG-doctor0.json" "$LOG-doctor0.err" "$H" "$H/home" -- _tmo "$DG" --json doctor
 check "exits 0" assert_eq "0" "$?"
 DEFAULT_NET="$(jq_py "$LOG-doctor0.json" 'd["network"]')"
+check "the built-in default is mainnet" assert_eq "mainnet" "$DEFAULT_NET"
 DEFAULT_DEPLOYED="$(jq_py "$LOG-doctor0.json" 'bool(d.get("forgeV2"))')"
 ROW='[c for s in d["sections"] for c in s["checks"] if s["name"] == "network"][0]'
 if [[ "$DEFAULT_DEPLOYED" == False ]]; then
@@ -159,7 +163,7 @@ if _retry "$LOG-push.err" run "$LOG-push.out" "$LOG-push.err" "$H" "$SRC" -- _tm
   ok "pushed ${C2:0:12}"
 else
   cat "$LOG-push.err" >&2
-  check "not E702 (testnet)" assert_not_file_contains "$LOG-push.err" "[E702]"
+  check "not E702 (the default network)" assert_not_file_contains "$LOG-push.err" "[E702]"
   bad "plain git push"; finish_scenario
 fi
 

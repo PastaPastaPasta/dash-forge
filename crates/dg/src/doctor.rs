@@ -2105,8 +2105,8 @@ kind = 'platform'
     #[test]
     fn a_fresh_install_warns_instead_of_failing_on_testnet() {
         // L-33: the quick start's first `dg doctor` (nothing configured) exited 1 with E104, when the
-        // default network had no deployment. Testnet, the default, now has one, and so does
-        // mainnet; an unknown devnet stands in for an undeployed default.
+        // default network had no deployment. Mainnet, the default, has one, and so does
+        // testnet; an unknown devnet stands in for an undeployed default.
         let undeployed = NetworkSettings {
             network: Some("devnet".into()),
             devnet_name: Some("paloma".into()),
@@ -2127,9 +2127,10 @@ kind = 'platform'
         );
         // Chosen explicitly, it is still the failure it was.
         assert_eq!(check_contracts(&undeployed, false).status, Status::Fail);
-        // The default network, testnet, is deployed: nothing to warn about.
-        let testnet = NetworkSettings::default().resolve().unwrap();
-        assert_eq!(check_contracts(&testnet, false).status, Status::Ok);
+        // The default network, mainnet, is deployed: nothing to warn about.
+        let mainnet = NetworkSettings::default().resolve().unwrap();
+        assert_eq!(mainnet.network.key(), "mainnet");
+        assert_eq!(check_contracts(&mainnet, false).status, Status::Ok);
     }
 
     #[test]

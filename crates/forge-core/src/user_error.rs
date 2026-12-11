@@ -47,13 +47,27 @@ use crate::storage::ReplicationError;
 pub const DOCS_URL: &str =
     "https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md";
 
-/// The network this process resolved ([`set_network`]).
-static PROCESS_NETWORK: std::sync::OnceLock<Network> = std::sync::OnceLock::new();
+/// The network this process resolved ([`set_network`]), and whether only the built-in
+/// default chose it.
+static PROCESS_NETWORK: std::sync::OnceLock<(Network, bool)> = std::sync::OnceLock::new();
 
 /// Record the network this process targets, once it is resolved: an error classified without
 /// [`ErrorContext::network`] still opens the top-up bridge on it. Later calls are ignored.
 pub fn set_network(network: &Network) {
-    let _ = PROCESS_NETWORK.set(network.clone());
+    let _ = PROCESS_NETWORK.set((network.clone(), false));
+}
+
+/// [`set_network`] from a resolved target, keeping whether only the default chose it.
+pub fn set_network_target(target: &crate::network::NetworkTarget) {
+    let _ = PROCESS_NETWORK.set((target.network.clone(), target.is_default));
+}
+
+fn process_network<'a>() -> Option<&'a Network> {
+    PROCESS_NETWORK.get().map(|(n, _)| n as &Network)
+}
+
+fn process_network_is_default() -> bool {
+    PROCESS_NETWORK.get().is_some_and(|(_, d)| *d)
 }
 
 /// A repo's page in `network`'s web app ([`Network::web_origin`]).
@@ -689,9 +703,19 @@ pub struct ErrorContext<'a> {
     /// The network the command targeted: the top-up fix opens the bridge on it
     /// ([`Network::top_up_url`]). `None` = the one [`set_network`] recorded, if any.
     pub network: Option<&'a Network>,
+    /// Only the built-in default chose `network`: a miss on mainnet then names testnet.
+    pub network_is_default: bool,
 }
 
 impl ErrorContext<'_> {
+    fn network_was_default(&self) -> bool {
+        if self.network.is_some() {
+            self.network_is_default
+        } else {
+            process_network_is_default()
+        }
+    }
+
     fn headline(&self, what: &str) -> String {
         lead(self.goal, what)
     }
@@ -1225,25 +1249,31 @@ fn not_found(chain: &str, ctx: &ErrorContext<'_>) -> UserError {
         .find_map(|layer| layer.strip_prefix("resolving "));
     if resolving.is_some() || chain.contains("fetching contract") {
         let repo = resolving.map_or("the repository", |r| r.strip_prefix("repo ").unwrap_or(r));
-        let network = ctx.network.or_else(|| PROCESS_NETWORK.get());
+        let network = ctx.network.or_else(process_network);
         let mut err = UserError::new(codes::NOT_FOUND, ctx.headline(&format!("{repo} was not found")))
             .cause(format!("the repository could not be found on {}", network.map_or_else(|| "this network".to_string(), Network::key)))
             .fix("check the owner id and name: `dg repo list --owner <owner identity id>` lists an owner's repositories")
             .fix("check the network: `dg doctor` shows which network and contracts are in use");
-        if network == Some(&Network::Testnet)
-            && resolving.is_some()
+        let other = match network {
+            Some(&Network::Testnet) => Some("mainnet"),
+            Some(&Network::Mainnet) if ctx.network_was_default() => Some("testnet"),
+            _ => None,
+        };
+        let names_the_repo = resolving.is_some()
             && ctx.repo.is_some_and(|named| {
                 named.strip_prefix('@').unwrap_or(named) == repo || named == repo
-            })
-        {
+            });
+        if let Some(other) = other.filter(|_| names_the_repo) {
             if !ctx.via_git {
-                err = err.fix("if you meant mainnet, run this command with `--network mainnet`");
+                err = err.fix(format!(
+                    "if you meant {other}, run this command with `--network {other}`"
+                ));
             } else if !repo.is_empty()
                 && repo
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_./@".contains(&b))
             {
-                err = err.fix(format!("if you meant mainnet, clone with `git clone -c dash.network=mainnet dash://{repo}`"));
+                err = err.fix(format!("if you meant {other}, clone with `git clone -c dash.network={other} dash://{repo}`"));
             }
         }
         return err;
@@ -1261,7 +1291,7 @@ fn insufficient(ctx: &ErrorContext<'_>, detail: &str) -> UserError {
     .cause(detail)
     .fix(format!(
         "top up the identity from any Dash wallet at {} (`dg auth balance` shows the balance)",
-        ctx.network.or_else(|| PROCESS_NETWORK.get()).map_or_else(
+        ctx.network.or_else(process_network).map_or_else(
             || crate::network::TOP_UP_BRIDGE.to_string(),
             Network::top_up_url
         )
@@ -2949,6 +2979,7 @@ mod tests {
         retry_is_idempotent: true,
         via_git: false,
         network: None,
+        network_is_default: false,
     };
 
     /// The SDK's text for a forge-v2 writer-gate refusal: `ReferencedEntityNotFoundError`'s
@@ -3545,6 +3576,7 @@ mod tests {
         retry_is_idempotent: false,
         via_git: false,
         network: None,
+        network_is_default: false,
     };
 
     /// QW4-051: consensus refusals of role-gated writes read as role refusals (E601), not raw
@@ -4173,6 +4205,43 @@ mod tests {
                     let err = not_found(layer, &ctx);
                     assert!(!err.fix.iter().any(|f| f.contains("mainnet")));
                     assert!(!err.message.contains("Alice/project was not found"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_defaulted_mainnet_miss_names_testnet() {
+        for via_git in [true, false] {
+            for network_is_default in [true, false] {
+                let network = Network::Mainnet;
+                let ctx = ErrorContext {
+                    repo: Some("Alice/project"),
+                    network: Some(&network),
+                    network_is_default,
+                    via_git,
+                    ..Default::default()
+                };
+                let layer = if via_git {
+                    "resolving repo Alice/project"
+                } else {
+                    "resolving Alice/project"
+                };
+                let outer = Ctx(layer, Box::new(CoreError::NotFound));
+                let e = classify(
+                    [&outer as &(dyn StdError + 'static), outer.source().unwrap()],
+                    &ctx,
+                );
+                assert!(e.cause.as_deref().unwrap().ends_with("mainnet"));
+                let hint = e.fix.iter().find(|f| f.contains("if you meant testnet"));
+                assert_eq!(hint.is_some(), network_is_default);
+                if let Some(hint) = hint {
+                    assert!(hint.contains(if via_git {
+                        "git clone -c dash.network=testnet dash://Alice/project"
+                    } else {
+                        "--network testnet"
+                    }));
+                    assert_eq!(hint.contains("git clone"), via_git);
                 }
             }
         }
