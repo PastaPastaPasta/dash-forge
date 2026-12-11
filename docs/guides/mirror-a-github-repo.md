@@ -77,11 +77,11 @@ For the Action, you need GitHub write access and a signed-in Dash identity as ab
 For command-line imports, you need:
 
 - `dg` and `git-remote-dash` for `dg import`. The standalone `forge-import` is optional. [Build them from a source clone](quick-start.md#1-install): `cargo install --locked --path crates/forge-import` adds the importer to the two it installs. Or the [install script](../INSTALL.md#install-script-linux-and-macos) fetches all three from the latest release, with `DASH_FORGE_BINARIES="dg git-remote-dash forge-import"` set.
-- A funded identity, signed in with `dg auth new` or `dg auth login` ([quick start, steps 2–3](quick-start.md#2-get-an-identity)). `dg import` uses that stored key. The standalone `forge-import` does not read `dg`'s default: give it `--identity <source>` or `DASH_FORGE_KEY`, for example `DASH_FORGE_KEY=keychain:dash-forge/testnet/<identity id>` for the key `dg auth` keeps in the keychain ([key sources](identity-and-keys.md#where-keys-live-today)).
+- A funded identity, signed in with `dg auth new` or `dg auth login` ([quick start, steps 2–3](quick-start.md#2-get-an-identity)). `dg import` uses that stored key. The standalone `forge-import` does not read `dg`'s default: give it `--identity <source>` or `DASH_FORGE_KEY`, for example `DASH_FORGE_KEY=keychain:dash-forge/mainnet/<identity id>` for the key `dg auth` keeps in the keychain ([key sources](identity-and-keys.md#where-keys-live-today)).
 - The [GitHub CLI](https://cli.github.com), logged in with `gh auth login` (or `GH_TOKEN` / `GITHUB_TOKEN` in the environment). The importer reads issues, PRs and releases through it.
 - Optional but recommended: a storage profile for your own bucket (`dg storage add`; see [Bring your own storage](bring-your-own-storage.md)), so that pack bytes do not go on Platform at about 0.39 DASH/MiB ([Costs](costs.md)).
 
-> **Network.** The tools default to testnet; Forge is also live on mainnet. See [Networks](../networks.md).
+> **Network.** The tools use mainnet when nothing names a network (v0.3.2 uses testnet), so name the network in every command here. See [Networks](../networks.md).
 
 > **Cost.** A first import is mostly git data plus one document per issue, PR, comment and review. The Mirror Action's first live run of a small repository (`dash-faucet`, packs on Platform) cost about **0.078 DASH**; a repository with 2 PRs, 15 comments and 7 reviews cost 0.112 DASH. Re-runs pay only for what is new, and nothing when nothing changed. A large, busy repository costs far more: the /mirror wizard estimates bitcoin/bitcoin at about 128 DASH for its code on Platform (0.37 DASH with your own bucket) and about 500 DASH more for its issues, PRs, comments and reviews. `--dry-run` prints an upper-bound estimate for your repository before you spend anything.
 
@@ -119,7 +119,7 @@ forge-import alice/project --network testnet --max-spend 0.5 --state ./alice-pro
 
 **Git LFS.** If the default branch's `.gitattributes` sets `filter=lfs`, the run warns that the mirror holds the LFS pointer files only: the large files stay on GitHub, and Dash Forge does not mirror LFS objects. The summary JSON says so too (`lfsDetected`).
 
-Unlike `git` and `dg`, the standalone `forge-import` does not read the network `dg auth` recorded: without `--network` (or `DASH_FORGE_NETWORK` / `DASH_FORGE_DEVNET_NAME`) it uses testnet. `dg import alice/project` takes the same core flags and uses `dg`'s network and identity defaults.
+Unlike `git` and `dg`, the standalone `forge-import` does not read the network `dg auth` recorded: without `--network` (or `DASH_FORGE_NETWORK` / `DASH_FORGE_DEVNET_NAME`) it uses mainnet (testnet in v0.3.2). `dg import alice/project` takes the same core flags and uses `dg`'s network and identity defaults.
 
 Useful flags (see `forge-import --help`):
 
@@ -161,8 +161,8 @@ A run with `--limit` that left items out does not advance `--state` either, and 
 **Importing in phases.** A large repository can be imported in steps: the code first, then the issues and PRs, each with its own cap and state file:
 
 ```sh
-forge-import alice/project --sync code,releases,labels --work-dir ./project.git --state ./project-code.sync.json --max-spend 100 --i-have-the-rights
-forge-import alice/project --sync issues,prs,labels --work-dir ./project.git --state ./project-collab.sync.json --max-spend 5 --i-have-the-rights
+forge-import alice/project --network mainnet --sync code,releases,labels --work-dir ./project.git --state ./project-code.sync.json --max-spend 100 --i-have-the-rights
+forge-import alice/project --network mainnet --sync issues,prs,labels --work-dir ./project.git --state ./project-collab.sync.json --max-spend 5 --i-have-the-rights
 ```
 
 **Run the code pass first.** A merged PR is recorded as merged only when a base tip already on chain contains its merge commit. A pass without `code` checks that itself and pushes nothing. It fetches the merged PRs' base branches from the source: into the `--work-dir` mirror when a code run left one there, or else commits only, into a temporary repository that is removed after the run (never inside `--work-dir`). If the base branch's tip on chain does not contain the merge yet, the PR is recorded as closed. The same happens when the base could not be fetched. The run warns for each such PR, the summary counts them (`unprovedMerges`), and `--state` keeps their numbers: the next run reads them again whatever changed, and turns each close into a merge once the code is on chain (one small event per PR; nothing else is written again). A PR whose base branch was deleted at the source can never be proved; it stays closed, and is not revisited. Nor can a PR mirrored before its base branch was on chain at all: a merge counts only into a base that was a branch when the PR was opened on Forge ([forge-v2 §6](../contracts/forge-v2.md)), which is why the code must come first.
@@ -293,7 +293,7 @@ jobs:
         with:
           install: 'source'
           repo: dash://<owner identity id>/<repo name>
-          network: testnet                # the default; or mainnet
+          network: mainnet                # or testnet
           sync: code,releases
           storage-kind: s3
           s3-endpoint: https://s3.example.org
@@ -319,7 +319,7 @@ Before you copy it:
 - **Pinned to a release tag,** the Action installs that release's `dg`, `git-remote-dash` and `forge-import` with [`install.sh`](../../install.sh): it checks each archive against the release's `SHA256SUMS` and, with `gh` signed in, its build provenance attestation. The Action's `version` input defaults to the release it was cut with, so `@v<version>` installs that version.
 - **Build from source.** Pin a commit you have reviewed (all 40 characters) and set `install: 'source'`: the Action compiles the tools from the commit in `uses:` (Rust is preinstalled on `ubuntu-latest`; the Action installs a pinned, checksummed protoc). The first build takes several minutes, and the Action caches the compiled dependencies for later runs (that cache is trusted like any other cache of your repository; `build-cache: 'false'` turns it off). This is what [the setup wizard](#the-setup-wizard) writes, because the site runs `master`, which can be ahead of the latest release. [`.github/workflows/mirror-action.yml`](../../.github/workflows/mirror-action.yml) is this repository's own live test of the Action. To build the tools in your own steps instead, put them on `PATH` and set `install: 'false'`.
 - **Do not use `@master`.** The binaries run with your key, so following whatever `master` holds would hand the key to any future change there, and `master`'s scripts run with the latest release's binaries, which can be older than they expect.
-- **Networks:** the Action defaults to testnet. For mainnet, set `network: mainnet` and pin v0.3.0 or later, or a commit from after the mainnet registration with `install: 'source'`: the v0.2.0 release's binaries know testnet only.
+- **Networks:** the Action defaults to mainnet (at `@v0.3.2` to testnet, so set `network:` explicitly). Mainnet needs v0.3.0 or later, or a commit from after the mainnet registration with `install: 'source'`: the v0.2.0 release's binaries know testnet only.
 - **Anyone who can open an issue or a PR can make a run spend**, up to `cost-cap` per event, until the key's budget or the identity's balance runs out. On a busy public repository, drop the event triggers and let the daily schedule do the work, or remove `issues,prs` from `sync`.
 - **Status.** `ok`, `dry_run` and `partial` succeed (`partial` with a warning, since the next run retries; `fail-on-partial: 'true'` fails it). `cap_exceeded` and `error` fail the step. The job summary shows what was written, the spend against the estimate, and the runner key's remaining budget and expiry.
 - Release assets are not copied. They are recorded by GitHub URL with a sha256: GitHub's digest when it reports one, otherwise one the importer computes by downloading the asset once (nothing is kept, and a re-run reuses the recorded hash). An asset that cannot be hashed is recorded without one, with a warning; `dg release download` and the web refuse to hand out such an asset unverified. GitHub's download links cannot be read by a web page (no CORS), so the web's release page links to them directly and offers to check the downloaded file against the hash.

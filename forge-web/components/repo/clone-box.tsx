@@ -404,7 +404,7 @@ function InstallSheet({ open, onClose }: { open: boolean; onClose: () => void })
             .
           </p>
           <p className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">
-            It defaults to testnet: for mainnet, sign in with <span className="font-mono">dg auth login --network mainnet</span>.
+            Sign in for this network with <span className="font-mono">dg auth login {dgNetworkFlags(ACTIVE_NETWORK)}</span>: it records the network as your default. A dg newer than v0.3.2 uses mainnet when nothing is set; v0.3.2 uses testnet.
           </p>
         </div>
         <details>

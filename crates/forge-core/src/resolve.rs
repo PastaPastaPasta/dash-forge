@@ -99,10 +99,14 @@ pub async fn resolve_owner(client: &PlatformClient, who: &str) -> Result<String>
     let Some(label) = dpns_label(owner) else {
         return Err(owner_shape_error(who));
     };
-    client
-        .resolve_dpns_name(label)
-        .await?
-        .ok_or_else(|| not_registered(owner, label, &client.target().network.key()))
+    client.resolve_dpns_name(label).await?.ok_or_else(|| {
+        not_registered(
+            owner,
+            label,
+            &client.target().network.key(),
+            client.target().is_default,
+        )
+    })
 }
 
 /// E203 for `who`, which is neither an identity id nor DPNS-shaped.
@@ -117,16 +121,19 @@ fn owner_shape_error(who: &str) -> Error {
 }
 
 /// E102 for a DPNS name `label` (typed as `typed`) that is not registered on `network`.
-fn not_registered(typed: &str, label: &str, network: &str) -> Error {
+/// `is_default`: only the built-in default chose `network`.
+fn not_registered(typed: &str, label: &str, network: &str, is_default: bool) -> Error {
     let message = if typed.len() >= 40 {
         format!("{typed:?} is neither a valid identity id nor a DPNS name registered on {network}")
     } else {
         format!("no DPNS name {label}.dash is registered on {network}")
     };
-    let clone = if network == "testnet" {
-        format!("git clone -c dash.network=mainnet dash://{label}/<repo>")
-    } else {
-        "git clone -c dash.network=<testnet|mainnet> dash://…".to_string()
+    let clone = match network {
+        "testnet" => format!("git clone -c dash.network=mainnet dash://{label}/<repo>"),
+        "mainnet" if is_default => {
+            format!("git clone -c dash.network=testnet dash://{label}/<repo>")
+        }
+        _ => "git clone -c dash.network=<testnet|mainnet> dash://…".to_string(),
     };
     UserError::new(codes::NOT_FOUND, message)
         .fix(format!(
@@ -538,7 +545,7 @@ mod tests {
     }
 
     fn dpns_unregistered() -> crate::Result<String> {
-        Err(not_registered("acme", "acme", "testnet"))
+        Err(not_registered("acme", "acme", "testnet", false))
     }
 
     fn user(r: crate::Result<String>) -> crate::user_error::UserError {
@@ -654,7 +661,8 @@ mod tests {
     /// does not call every identity an owner (it resolves assignees and runners too).
     #[test]
     fn an_unregistered_name_names_the_network() {
-        let crate::Error::User(u) = not_registered("qacli2dx7", "qacli2dx7", "devnet-moutai")
+        let crate::Error::User(u) =
+            not_registered("qacli2dx7", "qacli2dx7", "devnet-moutai", false)
         else {
             panic!("expected a phrased error")
         };
@@ -669,10 +677,19 @@ mod tests {
             "git has no --network"
         );
         assert!(u.fix.iter().all(|f| !f.contains("owner")), "{:?}", u.fix);
-        let crate::Error::User(u) = not_registered("alice", "alice", "testnet") else {
+        let crate::Error::User(u) = not_registered("alice", "alice", "testnet", false) else {
             panic!("expected a phrased error")
         };
         assert!(u.fix[0].contains("git clone -c dash.network=mainnet dash://alice/<repo>"));
+        let crate::Error::User(u) = not_registered("alice", "alice", "mainnet", true) else {
+            panic!("expected a phrased error")
+        };
+        assert!(u.message.ends_with("on mainnet"));
+        assert!(u.fix[0].contains("git clone -c dash.network=testnet dash://alice/<repo>"));
+        let crate::Error::User(u) = not_registered("alice", "alice", "mainnet", false) else {
+            panic!("expected a phrased error")
+        };
+        assert!(!u.fix[0].contains("dash.network=testnet dash://alice"));
     }
 
     #[test]

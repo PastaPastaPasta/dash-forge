@@ -11,12 +11,12 @@ Reports a GitHub Actions job's result as a [Dash Forge](../README.md) check run 
 1. **A runner identity and key.** On your own computer, not in CI, create an identity for CI, with a small deposit because it pays for its own reports, then enrol it as the repository's owner. `dg auth new` makes the new identity this computer's default, so sign back in as the owner, or pass `--identity`:
 
    ```sh
-   dg auth new --backup-file runner.json                              # the runner identity
-   dg auth login ~/owner.identity.json                                # back to the owner
-   dg ci runner new alice/project --runner runner.json -o runner.dfk1
+   dg auth new --network mainnet --backup-file runner.json            # the runner identity
+   dg auth login --network mainnet ~/owner.identity.json              # back to the owner
+   dg ci runner new alice/project --network mainnet --runner runner.json -o runner.dfk1
    ```
 
-   For a repository on mainnet, add `--network mainnet` to all three commands and sign back in with your mainnet owner identity, then set `network: mainnet` in step 2. The runner identity and its key must be on the repository's network.
+   For a repository on testnet, use `--network testnet` in all three commands and your testnet owner identity, then set `network: testnet` in step 2. The runner identity and its key must be on the repository's network.
 
    In a terminal, `dg auth new` shows the runner's 12 recovery words once and asks for three of them back; `runner.json` gets a passphrase-sealed copy too. Scripted (no terminal), it never prints the words: they go only to `runner.json`, sealed under `DASH_FORGE_PASSPHRASE`, and it refuses to run without `--backup-file`. `--skip-backup-check` only skips the three-word check (and needs `--backup-file`).
 
@@ -39,7 +39,7 @@ jobs:
         with:
           repo: <owner identity id>/project     # or dash://<owner>/project
           job-status: ${{ job.status }}
-          network: testnet                      # the default; or mainnet
+          network: mainnet                      # or testnet, to try it for free
         env:
           DASH_FORGE_KEY: ${{ secrets.FORGE_RUNNER_KEY }}
 ```
@@ -65,7 +65,7 @@ Optionally, report `in_progress` at the start of a long job with an early step t
 | `log` | | A file to upload as the run's log. It needs `log-storage`. |
 | `log-storage` | | The storage profile the log goes to. The job must provide it: a `storage.toml` under `$XDG_CONFIG_HOME/dash-forge/` naming a bucket, with the bucket's credentials in the job's environment (see [Bring your own storage](../docs/guides/bring-your-own-storage.md)). |
 | `public-log` | `false` | No longer has any effect (it warns): a private repository's check run cannot carry a log. |
-| `network` / `devnet-name` | `testnet` / empty | Which network the Forge repository is on. The default is testnet. Mainnet needs v0.3.0 or later; the v0.2.0 release knows testnet only. `devnet-name` (lowercase letters, digits, `-`) is required with `network: devnet` and ignored otherwise. |
+| `network` / `devnet-name` | `mainnet` / empty | Which network the Forge repository is on. The default is mainnet (at `@v0.3.2` it is testnet, so set `network:` explicitly). Mainnet needs v0.3.0 or later; the v0.2.0 release knows testnet only. `devnet-name` (lowercase letters, digits, `-`) is required with `network: devnet` and ignored otherwise. |
 | `version` | `0.3.2` | The Dash Forge release to install: the release this action version was cut with. Empty: `install: 'true'` builds from source. |
 | `install` | `true` | `true`: install release `version` (the step warns, or fails with `fail-on-error`, if it is not published), or, with `version` empty, build `dg` from the action's own source. `source`: always build from source. `false`: use a `dg` already on `PATH`. A second use of the action in the same job reuses the installed `dg`. |
 | `build-cache` | `true` | A source build reuses its compiled dependencies from `actions/cache`, which is trusted like any other cache of your repository: a workflow there that can write the default branch's caches (one that runs a pull request's code, say) could plant one. `false`: compile everything on every run. |

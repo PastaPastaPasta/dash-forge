@@ -26,7 +26,7 @@ The rest of this guide covers the command-line path: private repositories, GitLa
 9. [What it costs](#9-what-it-costs)
 10. [GitHub features with no Forge equivalent](#10-github-features-with-no-forge-equivalent)
 
-Replace every `<…>` placeholder with your own value. The commands use **testnet**, where Dash is free; add `--network mainnet` for real repositories ([Which network](README.md#which-network)).
+Replace every `<…>` placeholder with your own value. The commands use **mainnet**, where DASH is real money: price the import with `--dry-run` first, as §4 does. To try the whole flow for free, use `--network testnet` instead ([Which network](README.md#which-network)).
 
 ---
 
@@ -73,10 +73,10 @@ dg storage use <profile> --global       # two places for anything you care about
 A Dash identity is your account. You create it yourself by locking some Dash. Nobody issues it, and Forge never creates or funds one for you.
 
 ```sh
-dg auth new
+dg auth new --network mainnet
 ```
 
-`dg` shows a 12-word recovery phrase (write it down), then a deposit address. Fund it from any Dash wallet; on testnet, use the [Dash testnet faucet](https://faucet.testnet.networks.dash.org) or [faucet.thepasta.org](https://faucet.thepasta.org). How much you need depends on the repository: `forge-import --dry-run` in the next step tells you. [Quick start §2–3](quick-start.md#2-get-an-identity) has the details, and [Identity and keys](identity-and-keys.md) covers backups and top-ups.
+`dg` shows a 12-word recovery phrase (write it down), then a deposit address. Fund it with real DASH from any Dash wallet; mainnet has no faucet. How much you need depends on the repository: `forge-import --dry-run` in the next step tells you. [Quick start §2–3](quick-start.md#2-get-an-identity) has the details, and [Identity and keys](identity-and-keys.md) covers backups and top-ups.
 
 ## 4. Import the repository
 
@@ -92,7 +92,7 @@ gh auth login
 The standalone `forge-import` does not read `dg`'s saved identity or network, so give it both. `dg import <owner>/<repo>` is the same engine with `dg`'s defaults, if you prefer.
 
 ```sh
-export DASH_FORGE_KEY=keychain:dash-forge/testnet/<your identity id>   # the key dg auth stored
+export DASH_FORGE_KEY=keychain:dash-forge/mainnet/<your identity id>   # the key dg auth stored
 ```
 
 (If `dg auth status` says the key is in a passphrase-encrypted file, use that file's path instead, and set `DASH_FORGE_PASSPHRASE`. `forge-import` is built to run unattended, so it never asks for the passphrase, even in a terminal.)
@@ -100,11 +100,11 @@ export DASH_FORGE_KEY=keychain:dash-forge/testnet/<your identity id>   # the key
 **Price it first.** A dry run reads everything and writes nothing:
 
 ```sh
-forge-import alice/project --network testnet --dry-run
+forge-import alice/project --network mainnet --dry-run
 ```
 
 ```
-github.com/alice/project → dash://5NGj…/project (testnet)
+github.com/alice/project → dash://5NGj…/project (mainnet)
   would write: 26 ref updates · 2 packs (794.4 KiB) · 1 issues · 36 PRs · 205 comments · 81 reviews · 32 events · 0 releases · 9 labels
   estimate: 0.436514 DASH (dry run: nothing written)
 ```
@@ -112,13 +112,13 @@ github.com/alice/project → dash://5NGj…/project (testnet)
 **Try a few items**, then look at the result on the web:
 
 ```sh
-forge-import alice/project --network testnet --limit 5 --max-spend 0.1 --yes --i-have-the-rights
+forge-import alice/project --network mainnet --limit 5 --max-spend 0.1 --yes --i-have-the-rights
 ```
 
 **Then import everything**, with a cap a little above the estimate and a state file for later runs:
 
 ```sh
-forge-import alice/project --network testnet \
+forge-import alice/project --network mainnet \
   --max-spend 0.5 --state ./project.sync.json --yes --i-have-the-rights --summary-json ./import.json
 ```
 
@@ -135,7 +135,7 @@ dg pr list <your id>/project --state all
 dg storage status <your id>/project                                 # every copy of every pack answers
 ```
 
-Then open `https://testnet-forge.dashhq.org/<your id>/project`. For a mainnet import, use `https://forge.dashhq.org/<your id>/project`. Run `dg storage advertise <your id>/project` once, so readers and the web app know where the packs live.
+Then open `https://forge.dashhq.org/<your id>/project`. For a testnet import, use `https://testnet-forge.dashhq.org/<your id>/project`. Run `dg storage advertise <your id>/project` once, so readers and the web app know where the packs live.
 
 ## 5. Keep it in sync
 
@@ -171,7 +171,7 @@ When Forge becomes the home:
 2. **Freeze GitHub.** Archive the GitHub repository (Settings → Archive this repository), or at least protect every branch, so nothing lands there that Forge won't see. Put the new address at the top of the README:
    ```markdown
    > This project moved to Dash Forge: https://forge.dashhq.org/<your id>/project
-   > Clone: `git clone dash://<your id>/project` (needs [git-remote-dash](https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/INSTALL.md))
+   > Clone: `git clone -c dash.network=mainnet dash://<your id>/project` (needs [git-remote-dash](https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/INSTALL.md))
    ```
 3. **Point your checkout at Forge:**
    ```sh
@@ -181,7 +181,7 @@ When Forge becomes the home:
    git branch -u origin/main main
    git push                                # plain git from now on
    ```
-4. **Tell contributors** how to get set up: install `dg` and `git-remote-dash`, `dg auth new`, then `dg repo clone <your id>/project`. Reading and cloning need no identity; pushing, issues and reviews do.
+4. **Tell contributors** how to get set up: install `dg` and `git-remote-dash`, sign in with `dg auth login --network mainnet --wallet` (or make an identity with `dg auth new --network mainnet`, which needs a small deposit of real DASH), then `dg repo clone <your id>/project`. Reading and cloning need no identity; pushing, issues and reviews do.
 
 A DPNS username makes addresses readable: `dg auth name register <label>`, then `dash://<label>/project` and the web address `/<label>/project` work on that network. Names of 3–19 characters made only of `a`–`z`, `0`, `1` and `-` are contested and refused, so pick one with another digit or longer than 19 characters (for example `alice-project2`); see [Identity and keys](identity-and-keys.md#what-an-identity-is).
 

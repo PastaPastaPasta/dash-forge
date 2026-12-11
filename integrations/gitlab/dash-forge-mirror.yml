@@ -43,8 +43,8 @@
 variables:
   # Required: the destination, dash://<owner identity id>/<name>.
   FORGE_REPO: ""
-  # The network: testnet (the default), mainnet, or devnet with FORGE_DEVNET_NAME.
-  FORGE_NETWORK: testnet
+  # The network: mainnet (the default), testnet, or devnet with FORGE_DEVNET_NAME.
+  FORGE_NETWORK: mainnet
   FORGE_DEVNET_NAME: ""
   # What to install. One of the two is required:
   #   FORGE_VERSION     a published Dash Forge release (e.g. 0.3.2), verified directly against

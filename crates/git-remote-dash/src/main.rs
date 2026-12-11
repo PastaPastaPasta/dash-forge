@@ -41,7 +41,7 @@
 //! The network comes from `DASH_FORGE_NETWORK` / `DASH_FORGE_DEVNET_NAME` /
 //! `DASH_FORGE_DAPI_ADDRESSES`, else git config `dash.network` / `dash.devnetName` /
 //! `dash.dapiAddresses` (e.g. `git clone -c dash.network=devnet -c dash.devnetName=sakura
-//! dash://…`), else the network `dg auth` saved in `config.toml`, else testnet. See
+//! dash://…`), else the network `dg auth` saved in `config.toml`, else mainnet. See
 //! `helper::network_target`.
 
 mod admin;
@@ -86,6 +86,7 @@ fn main() {
             retry_is_idempotent: goal.idempotent,
             via_git: true,
             network: None,
+            network_is_default: false,
         };
         let u = user_error::classify(err.chain(), &ctx);
         u.eprint("dash: ");
@@ -207,7 +208,7 @@ fn run(goal: &mut Goal) -> Result<()> {
     let in_clone = git::LocalRepo::is_clone_of(remote_name.as_deref(), url_arg);
     let rt = runtime()?;
     let mut helper = Helper::new(dash_url, remote_name, in_clone)?;
-    forge_core::user_error::set_network(helper.network());
+    forge_core::user_error::set_network_target(helper.target());
     forge_core::fiat::initialize(helper.network(), None, forge_core::fiat::Mode::Ready);
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -229,7 +230,7 @@ The git remote helper for dash:// URLs. git runs it; you don't run it by hand:
   git fetch, git pull, git push       in that clone
 
 Network: DASH_FORGE_NETWORK, else git config dash.network (a clone made by dg records it),
-else the default dg recorded (testnet when none).
+else the default dg recorded (mainnet when none).
 Signing key for a push: DASH_FORGE_KEY, else identities/<owner id>.identity.json in dg's
 config directory if it exists, else the default dg recorded (`dg auth login`).
 

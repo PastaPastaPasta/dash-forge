@@ -407,9 +407,11 @@ $(case "$target" in *-linux-gnu) printf '%s' "An older glibc is the usual cause:
     if [ -n "$dg_version" ] && "$dir/dg" auth login --help 2>/dev/null | grep -Eq '(^|[[:space:]])--wallet([[:space:]]|$)'; then
         say "  dg auth login --network mainnet --wallet"
         say "                                sign in with your DashPay wallet"
-        say "  dg auth login <file> --network testnet"
-        say "                                sign in with a testnet identity file"
-        say "                                (no identity yet? dg auth new --network testnet)"
+        say "  dg auth login <file> --network mainnet"
+        say "                                sign in with a mainnet identity file"
+        say "                                (no identity yet? dg auth new --network mainnet"
+        say "                                needs a small deposit of real DASH;"
+        say "                                --network testnet is free)"
     else
         say "  dg auth login <file>          sign in with an identity file"
         say "                                (no identity yet? dg auth new)"

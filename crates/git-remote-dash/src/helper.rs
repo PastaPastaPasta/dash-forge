@@ -548,6 +548,10 @@ impl Helper {
         &self.target.network
     }
 
+    pub fn target(&self) -> &NetworkTarget {
+        &self.target
+    }
+
     /// Build a helper for `url`, reading the network config from the environment and git
     /// config ([`network_target`]). No identity is read here: see [`Self::ensure_signer`].
     pub fn new(url: DashUrl, remote: Option<String>, in_clone: bool) -> Result<Self> {
@@ -6961,7 +6965,7 @@ fn oid_to_bytes(oid: &str) -> Result<Vec<u8>> {
 /// environment (`DASH_FORGE_NETWORK`, `DASH_FORGE_DEVNET_NAME`, `DASH_FORGE_DAPI_ADDRESSES`,
 /// `DASH_FORGE_QUORUM_URL` — what `dg` and forge-import set per invocation) > git config
 /// (`dash.network`, `dash.devnetName`, `dash.dapiAddresses`, `dash.quorumUrl`) > the network
-/// `dg auth new` / `dg auth login` saved in `config.toml` > the embedded deployment > testnet
+/// `dg auth new` / `dg auth login` saved in `config.toml` > the embedded deployment > mainnet
 /// (`NetworkSettings::for_git_helper`).
 pub(crate) fn network_target() -> Result<NetworkTarget> {
     resolve_network(NetworkSettings::for_git_helper(crate::git::config_get)?)
@@ -8661,9 +8665,9 @@ mod tests {
     }
 
     #[test]
-    fn nothing_configured_is_testnet() {
+    fn nothing_configured_is_mainnet() {
         let none = NetworkSettings::default;
-        assert_eq!(network_key(none(), none(), none()), "testnet");
+        assert_eq!(network_key(none(), none(), none()), "mainnet");
     }
 
     #[test]

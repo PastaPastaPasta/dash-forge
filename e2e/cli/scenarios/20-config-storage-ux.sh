@@ -37,7 +37,7 @@ rm -rf "$ISO"; mkdir -p "$ISO/xdg/dash-forge" "$ISO/home"
 iso() { # iso <cmd...> — run in the isolated home, with no signing key (a function works too)
   ( export HOME="$ISO/home" XDG_CONFIG_HOME="$ISO/xdg" GIT_CONFIG_GLOBAL="$ISO/gitconfig" \
       NO_COLOR=1 RUST_LOG=error
-    # config.toml is the only network source here, so a fallback to testnet shows.
+    # config.toml is the only network source here, so a fallback to the default shows.
     unset DASH_FORGE_KEY DASH_FORGE_NETWORK DASH_FORGE_DEVNET_NAME; "$@" )
 }
 CONFIG="$ISO/xdg/dash-forge/config.toml"
@@ -49,9 +49,11 @@ check "dg auth status exits 2" assert_eq "2" "$?"
 check "E204" assert_file_contains "$LOG-status.err" "[E204]"
 check "names the file, line and column" assert_file_contains "$LOG-status.err" "config.toml: line 3, column 20:"
 check "fix names the line" assert_file_contains "$LOG-status.err" "fix line 3 of"
-check "prints no network (no fallback to testnet)" assert_not_file_contains "$LOG-status.out" "Network:"
+check "prints no network (no fallback to the default)" assert_not_file_contains "$LOG-status.out" "Network:"
 
-iso _tmo "$DG" --json doctor >"$LOG-doctor.json" 2>"$LOG-doctor.err"
+# Doctor runs on the defaults when config.toml does not parse: name the tested network, so
+# this step never probes the built-in default (mainnet).
+iso _tmo "$DG" "${E2E_MINT_NET_ARGS[@]}" --json doctor >"$LOG-doctor.json" 2>"$LOG-doctor.err"
 check "dg doctor exits 1 (checks failed), not a crash" assert_eq "1" "$?"
 DOCTOR_ROW='[c for s in d["sections"] for c in s["checks"] if c["name"] == "config.toml"]'
 check "doctor has a failing config.toml row" \

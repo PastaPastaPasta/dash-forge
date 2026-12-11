@@ -1,7 +1,7 @@
 /**
  * The repository page's copy-paste commands. Each names this build's network, so it works
- * pasted verbatim where nothing else chose one (else git-remote-dash falls back to testnet:
- * L-03). The network goes into git config (`git clone -c …` keeps it in the clone), never
+ * pasted verbatim where nothing else chose one (else git-remote-dash falls back to its
+ * built-in default: mainnet, or testnet in v0.3.2; L-03). The network goes into git config (`git clone -c …` keeps it in the clone), never
  * into the `dash://` URL, which names only the repository.
  */
 

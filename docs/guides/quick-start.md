@@ -1,6 +1,6 @@
 # Quick start
 
-This guide takes you from nothing to a repository on Dash Forge that you can clone, push to and browse on the web. It uses **testnet**, where Dash is free, so you can try everything without spending real money.
+This guide takes you from nothing to a repository on Dash Forge that you can clone, push to and browse on the web. It uses **mainnet**, where DASH is real money. The amounts are small: you fund an identity with about 0.05 DASH, and a repository costs about 0.0024 DASH to create.
 
 You will:
 
@@ -16,7 +16,9 @@ Replace every `<…>` placeholder in the commands with your own value before run
 
 Allow about 15 minutes. Most of it is waiting for the network to confirm your identity (or, if you build from source, the first build).
 
-> **Which network?** The commands use **testnet**, the tools' default, where DASH is free test money ([testnet-forge.dashhq.org](https://testnet-forge.dashhq.org)). For real repositories, use `--network mainnet` with `dg auth new` or `dg auth login` (in place of `--network testnet` where a command here has it); it becomes your default, and the web app is [forge.dashhq.org](https://forge.dashhq.org). [Networks](../networks.md) has the details.
+> **Which network?** The commands use **mainnet**, and the web app is [forge.dashhq.org](https://forge.dashhq.org). Each command that chooses a network names it (`--network mainnet`), which also records it as your default. [Networks](../networks.md) has the details.
+>
+> **Try it for free on testnet.** Testnet works the same way, with free test DASH, and the network can be reset. Use `--network testnet` in place of `--network mainnet` in the sign-in commands (`dg auth new --network testnet`, `dg auth login --network testnet`), `git clone -c dash.network=testnet dash://<owner>/<repo>` for a clone, and fund the identity from the [Dash testnet faucet](https://faucet.testnet.networks.dash.org) or [faucet.thepasta.org](https://faucet.thepasta.org). The web app is [testnet-forge.dashhq.org](https://testnet-forge.dashhq.org). To sign in there with your wallet, install the `-testnet.apk` from [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0).
 
 ---
 
@@ -71,55 +73,53 @@ A Dash Platform **identity** is your account on Forge. It holds your keys and yo
 **Forge never funds or creates identities for you.** Create one from the terminal:
 
 ```sh
-dg auth new
+dg auth new --network mainnet
 ```
 
 1. `dg` shows a **12-word recovery phrase**. Write the words down, in order, and keep them offline: they are the identity, and nobody can recover it without them. It asks you to type three of them back. The words are shown only in a terminal. Scripted, piped or in CI, `dg auth new` never prints them: pass `--backup-file <new file>` and they go only to that file (0600, sealed under a passphrase, `DASH_FORGE_PASSPHRASE` without a terminal or with `--json`). Without that flag it refuses before it creates anything.
-2. It shows a deposit address as a QR code and as text. Send 0.05 DASH to it from any Dash wallet; on testnet use the [Dash testnet faucet](https://faucet.testnet.networks.dash.org) or [faucet.thepasta.org](https://faucet.thepasta.org). A repository costs about 0.0024 DASH. `dg` locks **everything** the address receives into the identity's credits, so send only what you want to spend on Forge: whatever a faucet sends all becomes credits, where the sample below sent 0.05.
+2. It shows a deposit address as a QR code and as text. Send 0.05 DASH of real money to it from any Dash wallet. There is no faucet on mainnet. A repository costs about 0.0024 DASH. `dg` locks **everything** the address receives into the identity's credits, so send only what you want to spend on Forge.
 3. `dg` waits for the deposit, locks it, registers the identity, and stores a **limited key** for this computer in your OS keychain: it can spend at most 0.25 DASH, only on Forge, for 180 days. The master key is not stored anywhere.
 
 ```
-✓ identity ExampLeidentityExampLeidentityExampLeidentEx created on testnet
+✓ identity ExampLeidentityExampLeidentityExampLeidentEx created on mainnet
   key #5: limited, 0.25 DASH budget, only on Dash Forge, expires in 180 day(s)
-  stored in macOS Keychain (dash-forge/testnet/ExampLeidentityExampLeidentityExampLeidentEx)
+  stored in macOS Keychain (dash-forge/mainnet/ExampLeidentityExampLeidentityExampLeidentEx)
   balance 0.0499 DASH
 ```
 
 `dg` proves the deposit with an InstantSend lock when it can, which takes seconds, and otherwise with a chain lock, which takes a few minutes. If `dg` is interrupted, `dg auth new --resume` continues with the same deposit address.
 
-> **Mainnet.** Fund the deposit from any Dash wallet. There is no faucet on mainnet.
-
 **Other ways in.** All of these derive the same keys from the same 12 words, so an identity made in one opens in the others:
 
-- **In the web app**: on [testnet-forge.dashhq.org](https://testnet-forge.dashhq.org), **Sign in → Other ways to sign in → Create a new identity**. It shows 12 words, checks three of them, protects this browser's key with a passkey or a passphrase, and shows a deposit QR code. One registration creates the identity and a limited key for this browser. (On [forge.dashhq.org](https://forge.dashhq.org), mainnet, **No DashPay yet? Get it first** under the wallet tile leads newcomers to DashPay instead, to create the identity in the wallet and sign in with it; creating in the page is under **Other ways to sign in → Advanced**.)
-- **With the Dash bridge**: <https://bridge.thepasta.org>, on testnet, then **Download Key Backup**.
+- **In the web app**: on [forge.dashhq.org](https://forge.dashhq.org), **No DashPay yet? Get it first** under the wallet tile leads newcomers to DashPay, to create the identity in the wallet and sign in with it. Creating in the page is under **Other ways to sign in → Advanced**: it shows 12 words, checks three of them, protects this browser's key with a passkey or a passphrase, and shows a deposit QR code. One registration creates the identity and a limited key for this browser.
+- **With the Dash bridge**: <https://bridge.thepasta.org/?network=mainnet>, then **Download Key Backup**.
 
-To sign the *browser* in with an identity you already have, choose **Sign in → Use my Dash wallet** (scan a QR code with DashPay and approve once for all of Forge). On testnet, use the `-testnet.apk` from [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0). [Identity and keys](identity-and-keys.md#signing-in-with-the-dash-wallet-app-what-works-today) says which wallets and networks work, and the caveats.
+To sign the *browser* in with an identity you already have, choose **Sign in → Use my Dash wallet** (scan a QR code with DashPay and approve once for all of Forge). [Identity and keys](identity-and-keys.md#signing-in-with-the-dash-wallet-app-what-works-today) says which wallets and networks work, and the caveats.
 
 ---
 
 ## 3. Sign in
 
-`dg auth new` signs you in. If you already have a testnet identity, you can sign in with its recovery phrase without an Android phone. For a bridge backup, give `dg` the path to the downloaded identity file instead.
+`dg auth new` signs you in. If you already have a mainnet identity, you can sign in with its recovery phrase without an Android phone. For a bridge backup, give `dg` the path to the downloaded identity file instead.
 
 ```sh
-dg auth login --mnemonic --network testnet
-# or: dg auth login --network testnet /path/to/identity.json
+dg auth login --mnemonic --network mainnet
+# or: dg auth login --network mainnet /path/to/identity.json
 ```
 
-If your identity is in DashPay, use `dg auth login --network testnet --wallet` with the Android 12.1.0 testnet build. It prints a QR code (and the same request as a `dashpay://connect` link). Scan it in DashPay (**More → Tools → Connections → Scan QR**) and approve: the wallet adds a limited key to your identity, and `dg` shows the identity and asks you to confirm it before storing the key. The recovery phrase and the master key stay on the phone. [Signing in from the terminal with DashPay](identity-and-keys.md#signing-in-from-the-terminal-with-dashpay) has the details.
+If your identity is in DashPay, use `dg auth login --network mainnet --wallet`. It prints a QR code (and the same request as a `dashpay://connect` link). Scan it in DashPay (**More → Tools → Connections → Scan QR**) and approve: the wallet adds a limited key to your identity, and `dg` shows the identity and asks you to confirm it before storing the key. The recovery phrase and the master key stay on the phone. [Signing in from the terminal with DashPay](identity-and-keys.md#signing-in-from-the-terminal-with-dashpay) has the details.
 
 With an identity file or recovery phrase, `dg` asks before it registers a key:
 
 ```
-Registering a limited key for this computer on ExampLeidentityExampLeidentityExampLeidentEx (testnet):
+Registering a limited key for this computer on ExampLeidentityExampLeidentityExampLeidentEx (mainnet):
   it can spend at most 0.25 DASH, only on Dash Forge, until it expires in 180 day(s)
   one identity update, ~0.0005 DASH; the master key signs once and is not stored
 Register the key? [y/N] y
-✓ signed in as ExampLeidentityExampLeidentityExampLeidentEx on testnet
+✓ signed in as ExampLeidentityExampLeidentityExampLeidentEx on mainnet
   key #6: limited, 0.25 DASH budget, expires in 180 day(s)
   with encryption key #4: private repositories you are a member of open with it
-  stored in macOS Keychain (dash-forge/testnet/ExampLeidentityExampLeidentityExampLeidentEx)
+  stored in macOS Keychain (dash-forge/mainnet/ExampLeidentityExampLeidentityExampLeidentEx)
   balance 0.0494 DASH
   the identity file is no longer needed here; keep it (or the words) offline
 ```
@@ -134,7 +134,7 @@ With a sealed key file, each command that signs asks for the passphrase once:
 - A plain `git push` asks on the terminal, once per push.
 - Without a terminal (a GUI git client, a cron job) the push stops with [`E303`](../errors.md#e303) before anything is written. Its message names the ways out: run it in a terminal, keep the key in the OS keychain, or set `DASH_FORGE_PASSPHRASE` (or a [`dfk1:` key](identity-and-keys.md)) for scripts.
 
-**Which network?** `dg` checks `--network` first, then the clone's local or worktree `dash.network` for commands that use the current repository, then `config.toml`, `DASH_FORGE_NETWORK` and the network recorded in your key. Plain `git clone` and `git push` check `DASH_FORGE_NETWORK` first, then `dash.network` at any git config scope, then `config.toml`. A global `dash.network` applies only to plain git. `dg` warns when a higher setting overrides the network in the environment. Both tools default to testnet. When `dg` runs git for you, it passes its chosen network to git.
+**Which network?** `dg` checks `--network` first, then the clone's local or worktree `dash.network` for commands that use the current repository, then `config.toml`, `DASH_FORGE_NETWORK` and the network recorded in your key. Plain `git clone` and `git push` check `DASH_FORGE_NETWORK` first, then `dash.network` at any git config scope, then `config.toml`. A global `dash.network` applies only to plain git. `dg` warns when a higher setting overrides the network in the environment. When nothing names a network, a `dg` newer than v0.3.2 uses mainnet and v0.3.2 uses testnet. When `dg` runs git for you, it passes its chosen network to git.
 
 Inside a clone, commands that leave out the repository use the clone's (`dg issue list`, `dg pr view 3`, `dg issue label 3 add bug`, `dg release download v1.0`), as `gh` does; `-R <owner>/<name>` names another one. In a clone of a fork, `dg pr create` opens the PR in the fork's parent.
 
@@ -186,13 +186,13 @@ dg init                   # = dg repo create --push, for this directory
 ```
 
 ```
-Creating Exam…/my-project on testnet
+Creating Exam…/my-project on mainnet
   repo + maintainer + config     ~0.002 DASH
   members-only content           ~0.0011 DASH   (your key; --no-members-only to skip)
   packs → r2-main (1 of 1 must confirm); Platform: manifest + refs only
   (storage: git config dash.storage; recorded in the repository's public config, which readers and the web follow; `--storage <profile|platform>` records another)
 Proceed? [Y/n] y
-✓ created  https://testnet-forge.dashhq.org/Exam…/my-project
+✓ created  https://forge.dashhq.org/Exam…/my-project
 ✓ remote 'origin' → dash://Exam…/my-project
 ✓ git config dash.storage=r2-main
 dash: Exam…/my-project ← main (8f3e2a1, 312 objects, 1.2 MiB)
@@ -203,18 +203,18 @@ dash: stored pack 6ce98e05facd (1.2 MiB, 312 objects)
 dash: pack 6ce98e05facd (1.2 MiB) stored on r2-main (1 verified)
 dash: updated main → 8f3e2a1
 dash: history index published (full, 42 paths, 1 commit)
-dash: done · Platform charged ≈0.0052 DASH · remaining 0.0418 DASH · https://testnet-forge.dashhq.org/Exam…/my-project
+dash: done · Platform charged ≈0.0052 DASH · remaining 0.0418 DASH · https://forge.dashhq.org/Exam…/my-project
 To dash://Exam…/my-project
  * [new branch]      main -> main
 branch 'main' set up to track 'origin/main'.
 ✓ main → 8f3e2a1   this push ~0.0052 DASH
   total ~0.0076 DASH (create ~0.0024 DASH + push ~0.0052 DASH) · balance 0.0418 DASH
-Open it: https://testnet-forge.dashhq.org/Exam…/my-project
+Open it: https://forge.dashhq.org/Exam…/my-project
 ```
 
-(A first push to your own bucket; the size and paths are illustrative. On testnet, DASH is test money; when `dg` can fetch a price it adds what the same charge would cost on mainnet (`≈ $… on mainnet`). See [Costs](costs.md).)
+(A first push to your own bucket; the size and paths are illustrative. The DASH amounts are real money on mainnet, and `dg` quotes each one before you confirm. See [Costs](costs.md).)
 
-A repository is three small documents in Forge's shared contracts: the `repo` itself, your `maintainer` membership, and the first `config`. The quote before you confirm is an upper bound; the measured cost is printed afterwards. Members-only content (below) is on by default, so a default `dg init` creates for about 0.0024 DASH on testnet. See [Costs](costs.md).
+A repository is three small documents in Forge's shared contracts: the `repo` itself, your `maintainer` membership, and the first `config`. The quote before you confirm is an upper bound; the measured cost is printed afterwards. Members-only content (below) is on by default, so a default `dg init` creates for about 0.0024 DASH. See [Costs](costs.md).
 
 What it does, in order:
 
@@ -258,7 +258,7 @@ git push -u origin main
 Anyone can clone a public repository without an identity: `git clone dash://<owner>/<repo>` reads refs and packs anonymously (`<owner>` is the identity id or DPNS name). Pushing needs your key. On a computer where `dg` has recorded no network, name it in the clone, which keeps it in the clone's git config:
 
 ```sh
-git clone -c dash.network=testnet dash://<owner>/<repo>
+git clone -c dash.network=mainnet dash://<owner>/<repo>
 ```
 
 Without git-remote-dash, a public repository also clones with plain git from dashhq's read-only mirror: `git clone https://git-forge.dashhq.org/<owner>/<repo>.git` (testnet: `testnet-git-forge.dashhq.org`). That mirror is one server run by dashhq, so it is centralized; `dash://` needs no server. [Plain git clones](../FAQ.md#can-i-clone-with-plain-git) has the details.
@@ -284,7 +284,7 @@ dash: storage      → r2-main · Platform stores manifest + refs only, est 0.00
 dash: r2-main      ████████████████ 245 B  verified   0.2 s
 dash: platform     manifest 4 · refUpdate 1     est 0.0058 DASH
 dash: history index published (full, 3 paths, 2 commits)
-dash: done · Platform charged ≈0.0040 DASH · remaining 0.0378 DASH · https://testnet-forge.dashhq.org/Exam…/my-project
+dash: done · Platform charged ≈0.0040 DASH · remaining 0.0378 DASH · https://forge.dashhq.org/Exam…/my-project
 ```
 
 (The numbers are illustrative. Yours depend on the size of the push; a later push costs a little less than the first, and the estimate is an upper bound. See [Costs](costs.md).)
@@ -381,7 +381,7 @@ The check is a safety net, not a guarantee: it knows a handful of formats, and i
 
 ## 7. View it on the web
 
-Open the link from the push's last line. Short links work too: `https://testnet-forge.dashhq.org/<owner id>/my-project` (`forge.dashhq.org` on mainnet).
+Open the link from the push's last line. Short links work too: `https://forge.dashhq.org/<owner id>/my-project` (`testnet-forge.dashhq.org` on testnet).
 
 The web app has no server behind it. Your browser reads the repository straight from Dash Platform, checks the Platform proofs, and re-hashes every file it shows. The **Verification** card in the right-hand rail says what was checked, including whether the quorum keys the proofs rest on agreed with a second source. [Verify Forge](verify-forge.md) explains it.
 

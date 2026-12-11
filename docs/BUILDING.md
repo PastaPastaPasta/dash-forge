@@ -179,8 +179,9 @@ longer do.
 Every binary and the web app target one of **testnet**, **mainnet**, or a **named devnet**.
 Forge's four contracts are registered on testnet (Platform 5.0.0-rc.8, protocol 14, chain id
 `dash-testnet-51`, since 2026-10-26) and on mainnet (chain id `evo1`, since 2026-11-24).
-Every tool defaults to testnet until you choose a network: `dg auth login --network mainnet`
-records mainnet as `dg`'s and `git-remote-dash`'s default. A web build defaults to testnet
+Every tool uses mainnet when nothing names a network (the released v0.3.2 uses testnet):
+`dg auth login --network mainnet` records mainnet as `dg`'s and `git-remote-dash`'s default.
+A web build defaults to testnet
 unless `NEXT_PUBLIC_NETWORK` says otherwise. The e2e workflows target testnet; forge.dashhq.org
 (`pages.yml`) and the release's IPFS build (`ipfs-release.sh`) target mainnet.
 

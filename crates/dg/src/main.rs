@@ -132,7 +132,7 @@ pub struct Cli {
     pub yes: bool,
 
     /// Target network (default: this clone's, else the one `dg auth` saved, else
-    /// DASH_FORGE_NETWORK, else the key's network, else testnet).
+    /// DASH_FORGE_NETWORK, else the key's network, else mainnet).
     #[arg(long, global = true, value_enum)]
     pub network: Option<NetworkArg>,
 
@@ -166,9 +166,9 @@ pub struct Cli {
 /// The network selector exposed on the CLI.
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum NetworkArg {
-    /// Dash testnet (default).
+    /// Dash testnet.
     Testnet,
-    /// Dash mainnet.
+    /// Dash mainnet (default).
     Mainnet,
     /// A named devnet (with `--devnet-name`).
     Devnet,
@@ -2986,7 +2986,7 @@ fn run(cli: &Cli) -> Result<()> {
         Err(e) => return Err(e),
     };
     let ctx = Ctx::resolve(cli, &config)?;
-    forge_core::user_error::set_network(ctx.network());
+    forge_core::user_error::set_network_target(&ctx.target);
     forge_core::fiat::initialize(
         ctx.network(),
         cli.fiat.as_deref(),

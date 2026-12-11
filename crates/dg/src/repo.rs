@@ -162,10 +162,13 @@ fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
                 .map_or_else(|| format!("git clone exited with {status}"), str::to_string);
             (codes::UNEXPECTED, git_said)
         });
-        return Err(UserError::new(code, format!("could not clone {url}"))
+        let mut error = UserError::new(code, format!("could not clone {url}"))
             .cause(cause)
-            .fix("fix what the clone reported, then run the same command again")
-            .into());
+            .fix("fix what the clone reported, then run the same command again");
+        if code == codes::NOT_FOUND && ctx.network_is_default {
+            error = error.fix("if you meant testnet, run this command with `--network testnet`");
+        }
+        return Err(error.into());
     }
     let pinned = crate::git::pin_network(ctx, dest).map_err(|e| {
         UserError::new(

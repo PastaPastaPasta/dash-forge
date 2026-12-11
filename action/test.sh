@@ -431,15 +431,15 @@ fi
 [ "$(grep -c '^::' "$tmp/log")" = 2 ] || fail "mirror.sh emitted unexpected workflow commands: $(cat "$tmp/log")"
 expect log '%250A%0A::add-mask::injected'
 
-# action.yml's defaults: a network Forge is deployed on (testnet, dg's default), and the
+# action.yml's defaults: a network Forge is deployed on (mainnet, dg's default), and the
 # release cut from this commit (the workspace version), which install 'true' downloads.
 case="action.yml defaults"
 default_of() {
     awk -v want="  $1:" '$0 == want { found = 1; next } found && /^    default:/ { sub(/^    default: */, ""); gsub(/"/, ""); print; exit }' "$here/action.yml"
 }
-[ "$(default_of network)" = testnet ] || fail "network defaults to '$(default_of network)'"
-grep -q '"v2"' "$here/../forge-contracts/deployments/testnet.json" ||
-    fail "no forge-v2 deployment for the default network testnet"
+[ "$(default_of network)" = mainnet ] || fail "network defaults to '$(default_of network)'"
+grep -q '"v2"' "$here/../forge-contracts/deployments/mainnet.json" ||
+    fail "no forge-v2 deployment for the default network mainnet"
 devnet_default=$(default_of devnet-name)
 [ -z "$devnet_default" ] || fail "devnet-name defaults to '$devnet_default', not empty"
 [ "$(default_of install)" = true ] || fail "install defaults to '$(default_of install)'"

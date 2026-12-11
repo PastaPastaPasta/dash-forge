@@ -67,19 +67,19 @@ resolve INPUT_JOB_STATUS=success INPUT_NETWORK=testnet INPUT_DEVNET_NAME=moutai 
 has "--network=testnet"
 lacks_prefix "--devnet-name"
 
-case="unset INPUT_NETWORK defaults to testnet, not devnet"
+case="unset INPUT_NETWORK defaults to mainnet, not devnet"
 resolve INPUT_JOB_STATUS=success INPUT_NETWORK= || fail "exit $?"
-has "--network=testnet"
+has "--network=mainnet"
 lacks_prefix "--devnet-name"
 
-# action.yml's defaults: a network Forge is deployed on (testnet, dg's default), and the
+# action.yml's defaults: a network Forge is deployed on (mainnet, dg's default), and the
 # release cut from this commit (the workspace version), which install 'true' downloads.
 case="action.yml defaults"
 default_of() {
   awk -v want="  $1:" '$0 == want { found = 1; next } found && /^    default:/ { sub(/^    default: */, ""); gsub(/"/, ""); print; exit }' "$here/action.yml"
 }
-[[ "$(default_of network)" == testnet ]] || fail "network defaults to '$(default_of network)'"
-grep -q '"v2"' "$here/../forge-contracts/deployments/testnet.json" || fail "no forge-v2 deployment for the default network testnet"
+[[ "$(default_of network)" == mainnet ]] || fail "network defaults to '$(default_of network)'"
+grep -q '"v2"' "$here/../forge-contracts/deployments/mainnet.json" || fail "no forge-v2 deployment for the default network mainnet"
 [[ -z "$(default_of devnet-name)" ]] || fail "devnet-name defaults to '$(default_of devnet-name)', not empty"
 workspace_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml")
 [[ -n "$workspace_version" && "$(default_of version)" == "$workspace_version" ]] ||
