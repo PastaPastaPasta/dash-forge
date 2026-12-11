@@ -119,8 +119,9 @@ jobs:
       # The "showcase repos" specs read imported mirrors that are not yet created on testnet:
       # excluded until the mirrors are imported and pinned (then drop "showcase repos").
       # The specs tagged @slow (nr-1 Slow 3G, about 4 minutes; cl-2 stalled download, 1 minute) run on
-      # the push to master, not on pull requests: they wait out real network time, and the logic
-      # under them has unit tests (lib/sdk/wasm-fetch.test.ts: no chunk timeout, a stall is retried).
+      # pushes to master and manual runs, not on pull requests: they wait out real network time. The
+      # download logic under them has unit tests (lib/sdk/wasm-fetch.test.ts: no chunk timeout, a
+      # stall is retried); what the page shows while it loads is checked only here.
       - name: Playwright
         if: steps.filter.outputs.web == 'true'
         env:

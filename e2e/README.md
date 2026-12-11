@@ -113,7 +113,7 @@ The write specs sign as the identities in `E2E_IDENTITY_DIR`: `OWNER`, `MAINTAIN
 
 With `E2E_IDENTITY_DIR` set and those overrides missing, the specs that would write to the shared fixture skip and say why.
 
-The read-only specs run on every PR that touches the web app (`.github/workflows/web-e2e.yml`), with no secrets, against the shared fixture. The specs tagged `@slow` wait out real network time (nr-1's Slow 3G load, cl-2's stalled download) and run on the push to master only.
+The read-only specs run on every PR that touches the web app (`.github/workflows/web-e2e.yml`), with no secrets, against the shared fixture. The specs tagged `@slow` wait out real network time (nr-1's Slow 3G load, cl-2's stalled download) and run on pushes to master and manual runs, not on PRs.
 
 ## The partial-clone rule both clients follow
 
