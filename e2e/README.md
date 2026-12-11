@@ -5,7 +5,7 @@
 - `node ../forge-contracts/scripts/seed-offline.mjs [--out <dir>]` runs every seed and verify script against an in-memory chain, with no network. It fails when one writes a document the chain-state rules refuse, or when a rerun writes anything. With `--out`, it saves every document as an rc1 vector for `tools/contract-validate --vectors <dir>`. The `Contracts` workflow runs both.
 - `../forge-web/e2e/`: the Playwright specs, run against a sakura build (`E2E_DEVNET=sakura`, the default) or, with `E2E_NETWORK=testnet`, a testnet build (`forge-web/e2e/network.ts`). The read specs only read the read fixture.
 
-**Run the suites on testnet.** The Testnet Nightly (`.github/workflows/nightly.yml`) runs the CLI suite there, and `Web e2e` (`.github/workflows/web-e2e.yml`) runs the read-only Playwright specs there on every PR that touches the web app; see "Running on testnet" below. The defaults (`E2E_NETWORK=devnet`, `E2E_DEVNET=sakura`, and the CLI suite's sakura config) still name devnet sakura, which went down on 2026-10-24, so set `E2E_NETWORK=testnet` for the Playwright specs and `DASH_FORGE_NETWORK=testnet` for the CLI suite (`cli/run.sh`). The sakura notes below are historical.
+**Run the suites on testnet.** The Testnet Nightly (`.github/workflows/nightly.yml`) runs the CLI suite there (the `core` set Monday to Saturday, the `full` set on Sunday; see below), and `Web e2e` (`.github/workflows/web-e2e.yml`) runs the read-only Playwright specs there on every PR that touches the web app; see "Running on testnet" below. The defaults (`E2E_NETWORK=devnet`, `E2E_DEVNET=sakura`, and the CLI suite's sakura config) still name devnet sakura, which went down on 2026-10-24, so set `E2E_NETWORK=testnet` for the Playwright specs and `DASH_FORGE_NETWORK=testnet` for the CLI suite (`cli/run.sh`). The sakura notes below are historical.
 
 ## Running on testnet
 
@@ -13,6 +13,7 @@ Testnet is a production network: what a run writes there stays. The suites run t
 
 CLI suite (`E2E_LIVE_TARGET=1 DASH_FORGE_NETWORK=testnet bash e2e/cli/run.sh`; `cli/config.sh` holds the rules, `bash e2e/cli/test-config.sh` checks them offline):
 
+- Sets: `run.sh` with no argument, or `run.sh full`, runs every default scenario (about 55 minutes on testnet). `run.sh core` runs the core set, `CORE` in `run.sh`: one or more scenarios per area, about 22 minutes. `run.sh --list core` prints what a selection runs and runs nothing. The Testnet Nightly runs `core` Monday to Saturday and `full` on Sunday; a dispatch picks either.
 - The suite writes repositories, branches and packs to the live testnet registration, which can never be deleted, and release-plan policy QA-14 keeps rule suites off it (they run on scratch registrations; the live set only through `mv-live.mjs --live-target`). `config.sh` therefore refuses `DASH_FORGE_NETWORK=testnet` unless `E2E_LIVE_TARGET=1` says the operator means to write there.
 - The owner role is `OWNER` on every network. `E2E_OWNER_ROLE=DEPLOYER` is refused on testnet: DEPLOYER is the July-era identity whose keys are public, and the name of the real deployer.
 - Identities come from `~/.config/dash-forge/test-identities/testnet-scratch/` (OWNER, COLLAB, CONTRIB; `E2E_IDENTITY_DIR` overrides), minted fresh from the QA funding wallet. The directory `~/.config/dash-forge/test-identities/` itself holds the July-era pool and is refused, and so is any identity whose id is one of its nine (`JULY_POOL_IDS` in `config.sh`, kept in step with `forge-contracts/scripts/lib/target.mjs`).
@@ -112,7 +113,7 @@ The write specs sign as the identities in `E2E_IDENTITY_DIR`: `OWNER`, `MAINTAIN
 
 With `E2E_IDENTITY_DIR` set and those overrides missing, the specs that would write to the shared fixture skip and say why.
 
-The read-only specs run on every PR that touches the web app (`.github/workflows/web-e2e.yml`), with no secrets, against the shared fixture.
+The read-only specs run on every PR that touches the web app (`.github/workflows/web-e2e.yml`), with no secrets, against the shared fixture. The specs tagged `@slow` wait out real network time (nr-1's Slow 3G load, cl-2's stalled download) and run on pushes to master and manual runs, not on PRs.
 
 ## The partial-clone rule both clients follow
 

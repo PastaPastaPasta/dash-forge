@@ -15,7 +15,7 @@ name: Web e2e
 on:
   # No `paths:` filter on pull_request: the Playwright check is REQUIRED by branch protection,
   # and a workflow that a path filter keeps from starting never reports it, which blocks the
-  # merge forever. The `changes` job applies the same path list at job level instead.
+  # merge forever. The job's first step applies the same path list instead.
   pull_request:
   push:
     branches: [master]
@@ -42,16 +42,24 @@ permissions:
   contents: read
 
 jobs:
-  # Decides whether the suite runs. Always runs and always reports. On a pull request it diffs
-  # the merge commit against its first parent (the base tip) and matches the paths that used to
-  # be the workflow-level `pull_request.paths` filter. Any other event (push, workflow_dispatch)
-  # always runs. Fails open: if the diff cannot be computed, run.
-  changes:
-    name: changes (web e2e)
+  # One job, so a pull request waits for one runner, not two in a row. The first step decides
+  # whether the suite runs: on a pull request it diffs the merge commit against its first parent
+  # (the base tip) and matches the paths that used to be the workflow-level `pull_request.paths`
+  # filter; any other event always runs; if the diff cannot be computed, it runs. When nothing
+  # web-relevant changed, the remaining steps are skipped and the job passes, so the required
+  # check still reports.
+  playwright:
+    name: playwright (read-only, testnet)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      web: ${{ steps.filter.outputs.web }}
+    # About 15 minutes of specs, plus setup. Slow runner setup (24 minutes on 2026-10-07) and
+    # quorum-guard holds (up to 6 minutes each, #212) have pushed green-going runs past 60. A hang
+    # still ends here rather than at GitHub's 6-hour default.
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: forge-web
+    env:
+      E2E_NETWORK: testnet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +67,7 @@ jobs:
           persist-credentials: false
       - name: Did this PR touch the web app or what it reads?
         id: filter
+        working-directory: ${{ github.workspace }}
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -82,52 +91,25 @@ jobs:
             echo "web=true" >> "$GITHUB_OUTPUT"
           else
             echo "web=false" >> "$GITHUB_OUTPUT"
-            echo "No web-relevant paths changed; the Playwright job is skipped."
+            echo "No web-relevant paths changed; the Playwright suite is skipped."
           fi
-
-  playwright:
-    name: playwright (read-only, testnet)
-    needs: changes
-    # `!cancelled()` replaces the implicit success() so a FAILED `changes` job runs this job
-    # (and fails it in the first step) instead of skipping it, since a skipped job satisfies a
-    # required check. Not `always()`: that would stop cancel-in-progress from cancelling a
-    # superseded build.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
-    runs-on: ubuntu-latest
-    # The suite takes about 40 minutes against a busy devnet, but slow runner setup (24 minutes on
-    # 2026-10-07) and quorum-guard holds (up to 6 minutes each, #212) have pushed green-going runs
-    # past 60. A hang still ends here rather than at GitHub's 6-hour default.
-    timeout-minutes: 90
-    defaults:
-      run:
-        working-directory: forge-web
-    env:
-      E2E_NETWORK: testnet
-    steps:
-      # A failed `changes` job must not turn into a skipped (= passing) required check.
-      - name: Fail when change detection did not succeed
-        if: needs.changes.result != 'success'
-        working-directory: ${{ github.workspace }}
-        env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-        run: |
-          echo "::error::the changes job ended '$CHANGES_RESULT'; refusing to skip this required check"
-          exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        if: steps.filter.outputs.web == 'true'
         with:
           version: 11
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.filter.outputs.web == 'true'
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: forge-web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+      - if: steps.filter.outputs.web == 'true'
+        run: pnpm install --frozen-lockfile
       - name: Playwright browsers
+        if: steps.filter.outputs.web == 'true'
         run: pnpm exec playwright install --with-deps chromium webkit
       - name: Build for testnet
+        if: steps.filter.outputs.web == 'true'
         env:
           NEXT_PUBLIC_NETWORK: testnet
           NEXT_PUBLIC_FIAT_RATE_URL: /__e2e/fiat-rates.json
@@ -135,11 +117,17 @@ jobs:
       # E2E_SKIP_BUILD serves the `out/` just built instead of building a second time. Both
       # projects run: chromium (every spec) and webkit (sign-in resilience).
       # The "showcase repos" specs read imported mirrors that are not yet created on testnet:
-      # excluded until the mirrors are imported and pinned (then drop the --grep-invert).
+      # excluded until the mirrors are imported and pinned (then drop "showcase repos").
+      # The specs tagged @slow (nr-1 Slow 3G, about 4 minutes; cl-2 stalled download, 1 minute) run on
+      # pushes to master and manual runs, not on pull requests: they wait out real network time. The
+      # download logic under them has unit tests (lib/sdk/wasm-fetch.test.ts: no chunk timeout, a
+      # stall is retried); what the page shows while it loads is checked only here.
       - name: Playwright
+        if: steps.filter.outputs.web == 'true'
         env:
           E2E_SKIP_BUILD: '1'
-        run: pnpm exec playwright test --grep-invert "showcase repos"
+          GREP_INVERT: ${{ github.event_name == 'pull_request' && 'showcase repos|@slow' || 'showcase repos' }}
+        run: pnpm exec playwright test --grep-invert "$GREP_INVERT"
       # The browse budgets on the dash mirror (page-budget.spec.ts bi-1, cb-1..cb-4): the requests
       # and bytes a large repo's code pages cost, which the read fixture is too small to show
       # (QW4-003 regressed with nothing in CI to catch it). The mirror may have no DPNS name, so
@@ -148,7 +136,7 @@ jobs:
       # Not run at all while E2E_SHOWCASE_DASHPAY (a repository variable) is unset: the specs
       # would skip anyway, but the suite's readiness guard first waits up to six minutes.
       - name: Playwright (dash mirror budgets)
-        if: (success() || failure()) && vars.E2E_SHOWCASE_DASHPAY != ''
+        if: (success() || failure()) && steps.filter.outputs.web == 'true' && vars.E2E_SHOWCASE_DASHPAY != ''
         env:
           E2E_SKIP_BUILD: '1'
           E2E_SHOWCASE_DASHPAY: ${{ vars.E2E_SHOWCASE_DASHPAY }}

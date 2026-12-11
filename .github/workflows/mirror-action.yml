@@ -10,17 +10,18 @@ name: Mirror Action
 on:
   workflow_dispatch:
   schedule:
-    # Monday midday: well clear of the Testnet Nightly (06:00), which signs as the same
-    # OWNER identity; two jobs signing at once can collide on identity nonces.
+    # Monday midday. The Testnet Nightly signs as the same OWNER identity, and scheduled runs
+    # often start hours late, so the live job also shares its concurrency group (below).
     - cron: "41 12 * * 1"
   pull_request:
     paths:
       - action/**
       - install.sh
       - .github/workflows/mirror-action.yml
-  # Not on every crate change: each live run signs on testnet as the OWNER fixture (and would
-  # collide with the nightly's nonces); the Testnet Nightly's CLI suite already runs those crates,
-  # the importer included (scenarios 31–34), every day.
+  # Not on every crate change: each live run signs on testnet as the OWNER fixture, and the
+  # Testnet Nightly's CLI suite already runs git-remote-dash and forge-core every day. (Its
+  # importer scenarios, 31–34, run only when named, so this weekly run is the importer's live
+  # check.)
   push:
     branches: [master]
     paths:
@@ -86,6 +87,11 @@ jobs:
     name: live mirror (testnet)
     needs: [static, fixtures]
     if: needs.fixtures.outputs.present == 'true'
+    # The Testnet Nightly's CLI job signs as the same OWNER identity: one at a time, or
+    # a run's writes collide on its nonces ("the second run wrote something").
+    concurrency:
+      group: testnet-owner-fixture
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:

@@ -382,9 +382,11 @@ without `E2E_LIVE_TARGET=1`. Only the read-only Playwright specs are part of the
   they skip. The write specs need a funded identity.
 
 The `Web e2e` workflow runs the read-only Playwright specs against a testnet build on every PR
-and master push that touches the web app. The `Testnet Nightly` workflow seeds the v2 fixture
-they read and runs the CLI suite on testnet. The funded jobs run only when the fixture secrets are
-configured, reporting a clear SKIP when they are not.
+and master push that touches the web app; the two tagged `@slow` (a Slow 3G load and a stalled
+download) run on master pushes and manual runs, not on PRs. The `Testnet Nightly` workflow seeds the v2 fixture they
+read and runs the CLI suite on testnet: its `core` set six nights a week, the `full` set on
+Sunday. The funded jobs run only when the fixture secrets are configured, reporting a clear SKIP
+when they are not.
 
 ## Notes for sandboxed / offline environments
 

@@ -17,9 +17,10 @@ test.beforeEach(quorumGuard)
  *   E2E_DEVNET=sakura E2E_ALL_ENGINES=1 pnpm exec playwright test --project=mobile-webkit   # WebKit
  *   E2E_DEVNET=sakura E2E_ALL_ENGINES=1 pnpm exec playwright test --project=mobile-firefox  # Firefox
  *
- * On iPhone SE (375×667), Pixel 7 and iPad Mini, a representative set of routes, each checked
- * once its real content has landed: nothing wider than the screen, every visible control at
- * least 44×44 CSS px to tap (WCAG 2.5.5; inline links inside prose are exempt, WCAG 2.5.8), and
+ * On iPhone SE (375×667, the narrowest phone; Pixel 7 is wider and adds nothing here) and iPad
+ * Mini, a representative set of routes, each checked once its real content has landed: nothing
+ * wider than the screen, every visible control at least 44×44 CSS px to tap (WCAG 2.5.5; inline
+ * links inside prose are exempt, WCAG 2.5.8), and
  * the repo tabs reachable. The PR page shows a unified diff on a phone even with a saved "split"
  * preference. Signed in with a low balance (E2E_MOBILE_LOW_ID, an identity file minted with
  * < 0.01 DASH), the phone header shows the funds cue and the low-balance banner names the fix.
@@ -118,7 +119,7 @@ async function smallTargets(page: Page): Promise<string[]> {
 
 const overflowX = (page: Page): Promise<number> => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 
-for (const device of Object.keys(DEVICES) as DeviceName[]) {
+for (const device of ['iPhone SE', 'iPad Mini'] as const satisfies readonly DeviceName[]) {
   test.describe(device, () => {
     for (const [label, href, ready] of ROUTES) {
       test(`${label}: fits the screen, every control is 44 px to tap`, async ({ browser, browserName }) => {

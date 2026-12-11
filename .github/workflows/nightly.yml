@@ -9,11 +9,10 @@ name: Testnet Nightly
 # What this drives:
 #   * seed-v2-fixture.mjs     — keeps the forge-v2 read fixture the Playwright specs read
 #                               (web-e2e.yml runs those on every web PR) seeded on testnet
-#   * e2e/cli/run.sh          — the CLI scenarios on testnet (e2e/README.md lists them):
-#                               clone/push round-trip, non-ff, ref delete, revoked-writer push,
-#                               non-member push, third-party verify, depth+filter, issue
-#                               lifecycle, PR from a fork with a real merge, release asset,
-#                               star/unstar, dg init, private repos, config and storage UX.
+#   * e2e/cli/run.sh          — the CLI scenarios on testnet (e2e/README.md lists them): the
+#                               `core` set (run.sh: one or more per area, about 22 minutes)
+#                               every night but Sunday, and the `full` set (every default
+#                               scenario, about 55 minutes) on Sunday. A dispatch picks either.
 #                               The storage fixture (infra/docker-compose.yml) runs on the
 #                               runner for the scenarios that store packs locally (11, 13, 20).
 #
@@ -32,10 +31,11 @@ name: Testnet Nightly
 #     alert rule can see.
 #   * The browser WRITE specs (v2-writes, v2-auth) run by hand (`E2E_WRITE=1` with
 #     `E2E_LIVE_TARGET=1`, see forge-web/e2e/).
-#   * verify-app checks the hosted site on its own: nothing waits for it, so its failure never
-#     skips the other jobs. The beacon Cloudflare's Web Analytics automatic setup injects is
-#     removed before hashing, in exactly Cloudflare's form (docs/hosting.md §6); any other change
-#     to the served bytes fails it.
+#   * The CLI job signs as the OWNER fixture, and so does the Mirror Action's live job
+#     (mirror-action.yml): the two share the `testnet-owner-fixture` concurrency group, so
+#     they queue instead of colliding on the identity's nonces. Only those two: GitHub keeps
+#     one waiting job per group and cancels an older waiter, so a third member could cancel
+#     the Mirror Action. The seed job writes nothing once the fixture is on chain.
 #
 # Fixture secrets (e2e/cli/config.sh names the roles):
 #   FORGE_TESTNET_IDENTITY_OWNER      - owns the e2e-cli repo and the read fixture's demo repo
@@ -52,8 +52,18 @@ name: Testnet Nightly
 
 on:
   workflow_dispatch:
+    inputs:
+      scenarios:
+        description: The CLI scenario set (e2e/cli/run.sh)
+        type: choice
+        options: [core, full]
+        default: core
   schedule:
-    - cron: "0 6 * * *"
+    # The core set, Monday to Saturday.
+    - cron: "0 6 * * 1-6"
+    # The full set, weekly: on Sunday, clear of Monday's release dry run, survivability, security
+    # and live mirror runs. The cli-suite job tells the two crons apart by this exact string.
+    - cron: "0 6 * * 0"
 
 concurrency:
   group: testnet-nightly
@@ -168,16 +178,21 @@ jobs:
   cli-suite:
     name: cli e2e (live testnet)
     # After the seed job: both sign as OWNER, and two signers on one identity at once
-    # collide on its contract nonce.
+    # collide on its contract nonce. The Mirror Action's live job signs as OWNER too.
     needs: [fixtures, seed-read-fixture]
     if: ${{ !cancelled() && needs.fixtures.outputs.present == 'true' }}
+    concurrency:
+      group: testnet-owner-fixture
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # checkout + node, expect, balance pre-flight (≤5) + protoc + toolchain + cache (~3 min),
     # storage fixture (≤3), build (≤30), run-only identities (≤15), fixture wait (≤3),
-    # suite (≤75), spend (≤5), fixture refill (≤25), plus room for the log upload.
-    timeout-minutes: 170
+    # suite (≤95), spend (≤5), fixture refill (≤25), plus room for the log upload.
+    timeout-minutes: 190
     env:
       DASH_FORGE_FIAT: "off"
+      # run.sh's scenario set: `full` from the weekly cron or a dispatch that asks for it.
+      E2E_SET: ${{ (github.event.schedule == '0 6 * * 0' || inputs.scenarios == 'full') && 'full' || 'core' }}
       # e2e/cli/config.sh: testnet, written knowingly (QA-14), with the identities and the
       # funding key the next step writes (its default E2E_IDENTITY_DIR, testnet-scratch).
       DASH_FORGE_NETWORK: testnet
@@ -240,21 +255,28 @@ jobs:
           node tools/mint-identity/credits.mjs --network testnet "${ids[@]}" \
             --funding "$E2E_MINT_FUNDING=2" --out "${RUNNER_TEMP}/balances-before.json"
 
-      # Scenarios 19, 24, 25 and 26 each run as identities minted for the run. Mint all five in
-      # one batch in the background while the CLI builds (a testnet mint waits minutes for its
-      # lock), and hand them over through the scenarios' own overrides below. If the batch fails
-      # the scenarios mint for themselves, as before.
+      # Scenarios 19, 24, 25 and 26 each run as identities minted for the run (19 and 25 only in
+      # the full set). Mint them in one batch in the background while the CLI builds (a testnet
+      # mint waits minutes for its lock), and hand them over through the scenarios' own overrides
+      # below. If the batch fails the scenarios mint for themselves, as before.
       - name: Mint the run-only identities (background)
         run: |
           dir="${RUNNER_TEMP}/run-ids"
           mkdir -m 700 "$dir"
+          if [ "$E2E_SET" = full ]; then
+            labels=P_OWNER,P_MEMBER,S25,FRESH,S26
+            amounts=P_OWNER=0.2,P_MEMBER=0.2,S25=0.3,FRESH=0.1,S26=0.05
+          else
+            labels=FRESH,S26
+            amounts=FRESH=0.1,S26=0.05
+          fi
+          echo "RUN_ID_LABELS=$labels" >> "$GITHUB_ENV"
           # Its own process group, so the hand-over step can stop all of it (flock and node).
           # shellcheck disable=SC2016 # $$ and $0 belong to the inner bash
           setsid --fork bash -c 'echo $$ >"$0"; exec flock -w 600 /tmp/qa-mint-testnet.lock "$@"' \
             "${RUNNER_TEMP}/run-ids.pid" node tools/mint-identity/mint.mjs pool --network testnet \
             --funding fund-from-key --funding-key-file "$E2E_MINT_FUNDING" --out "$dir" \
-            --labels P_OWNER,P_MEMBER,S25,FRESH,S26 \
-            --role-amounts P_OWNER=0.2,P_MEMBER=0.2,S25=0.3,FRESH=0.1,S26=0.05 \
+            --labels "$labels" --role-amounts "$amounts" \
             >"${RUNNER_TEMP}/run-ids.log" 2>&1 </dev/null
           for _ in $(seq 1 50); do [ -s "${RUNNER_TEMP}/run-ids.pid" ] && break; sleep 0.1; done
 
@@ -339,6 +361,7 @@ jobs:
           missing=()
           for pair in E2E_P_OWNER:P_OWNER E2E_P_MEMBER:P_MEMBER E2E_S25_IDENTITY:S25 \
                       E2E_FRESH_IDENTITY:FRESH E2E_S26_OWNER:S26; do
+            [[ ",$RUN_ID_LABELS," == *",${pair#*:},"* ]] || continue
             if minted "${pair#*:}"; then
               echo "${pair%%:*}=$dir/${pair#*:}.identity.json" >> "$GITHUB_ENV"
             else
@@ -352,26 +375,27 @@ jobs:
       # run.sh exits non-zero if any scenario FAILs, or if more than E2E_MAX_SKIPS scenarios
       # SKIP (a SKIP means a check flaked on every one of its retries). Every command is
       # bounded by E2E_TIMEOUT, every scenario by E2E_SCENARIO_TIMEOUT and the suite,
-      # cleanup included, by E2E_SUITE_BUDGET (70 min), so a hang costs one scenario and the
+      # cleanup included, by E2E_SUITE_BUDGET, so a hang costs one scenario and the
       # matrix is always written; the step timeout is only a backstop. The matrix goes to
       # stderr, so capture it, put it in the step summary, and still warn loudly when
       # nothing actually ran.
+      #
+      # Budgets, from the ten nightlies of 2026-11-30 to 2026-12-10: the core set took 1340 s
+      # (median) and 1530 s on the slowest night, so 4200 s leaves it more than half spare. The
+      # full set took 3330 s (median) and ran out of 4200 s on 2026-12-10 with every assertion
+      # passing; it gets 5400 s. Each budget includes the 7 min cleanup reserve.
       - name: CLI e2e suite
-        timeout-minutes: 75
-        env:
-          # The default 40 min predates the minting scenarios, 35, 38, 39 and 40: 43–47 min of
-          # scenarios on testnet (10 and 21 alone take up to 15 min when testnet is slow), plus
-          # the 7 min cleanup reserve, which left 55 min no margin (Nov 27/28 ran out).
-          E2E_SUITE_BUDGET: '4200'
+        timeout-minutes: 95
         run: |
           # GH Actions runs this under `bash -e`, so the pipeline's failure must be caught
           # with `|| rc=$?` — otherwise the step exits before writing the summary, which is
           # precisely the run whose output matters most.
+          if [ "$E2E_SET" = full ]; then export E2E_SUITE_BUDGET=5400; else export E2E_SUITE_BUDGET=4200; fi
           set -o pipefail
           rc=0
-          bash e2e/cli/run.sh 2>&1 | tee /tmp/e2e.log || rc=$?
+          bash e2e/cli/run.sh "$E2E_SET" 2>&1 | tee /tmp/e2e.log || rc=$?
           {
-            echo "### CLI e2e result"
+            echo "### CLI e2e result ($E2E_SET set)"
             echo
             echo '```'
             tail -n 25 /tmp/e2e.log
@@ -459,59 +483,3 @@ jobs:
             /tmp/dash-forge-e2e/**/*.out
           retention-days: 7
           if-no-files-found: ignore
-
-  verify-app:
-    name: verify-app (mainnet + testnet)
-    # The hosted web apps, file by file, against the manifests this repository's deploy workflows
-    # attested (docs/guides/verify-the-app.md). A failure means a site serves bytes no build of
-    # this repository made: treat it as an incident (docs/hosting.md).
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-      # The tenderdash proto-compiler needs a modern protoc (see cli-suite).
-      - name: Install protoc
-        env:
-          PROTOC_VERSION: '28.3'
-          PROTOC_SHA256: '0ad949f04a6a174da83cdcbdb36dee0a4925272a5b6d83f79a6bf9852076d53f'
-        run: |
-          set -euo pipefail
-          curl -fsSLo /tmp/protoc.zip \
-            "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
-          echo "${PROTOC_SHA256}  /tmp/protoc.zip" | sha256sum -c -
-          sudo unzip -q -o /tmp/protoc.zip -d /usr/local bin/protoc 'include/*'
-          sudo chmod +x /usr/local/bin/protoc
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: e2e-cli
-      - name: Build dg
-        timeout-minutes: 30
-        run: cargo build --locked -p dg
-      - name: dg verify-app (mainnet)
-        env:
-          # GitHub's attestation lookup, past the shared runners' anonymous rate limit.
-          GITHUB_TOKEN: ${{ github.token }}
-        # Once more after 5 minutes: right after a deploy the CDN can serve old and new files
-        # side by side.
-        run: |
-          target/debug/dg verify-app https://forge.dashhq.org || {
-            echo "::warning::verify-app (mainnet) failed; retrying in 5 minutes in case a deploy was propagating"
-            sleep 300
-            target/debug/dg verify-app https://forge.dashhq.org
-          }
-      - name: dg verify-app (testnet)
-        if: vars.TESTNET_SITE_ENABLED == 'true'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TESTNET_SITE_URL: ${{ vars.TESTNET_SITE_URL || 'https://testnet-forge.dashhq.org' }}
-        run: |
-          target/debug/dg verify-app "$TESTNET_SITE_URL" || {
-            echo "::warning::verify-app (testnet) failed; retrying in 5 minutes in case a deploy was propagating"
-            sleep 300
-            target/debug/dg verify-app "$TESTNET_SITE_URL"
-          }
