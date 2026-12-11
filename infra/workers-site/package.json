@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pins wrangler for deploy.sh (installed with npm ci --ignore-scripts).",
   "devDependencies": {
-    "wrangler": "4.171.0"
+    "wrangler": "4.171.1"
   }
 }
