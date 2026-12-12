@@ -481,6 +481,16 @@ describe('gatedFetch', () => {
       expect((await pending).headers.get('grpc-status')).toBe('0')
     })
 
+    it('keeps waiting for the slow node when the hedge node answers with its own ResourceExhausted', async () => {
+      const budget = withNodes()
+      const base = slowFrom(NODE, 5000, () => grpcReply({ 'grpc-status': '8', 'grpc-message': 'too many pending waits' }))
+      const pending = gatedFetch(base as unknown as typeof fetch, budget)(METHOD, { method: 'POST' })
+      await vi.advanceTimersByTimeAsync(HEDGE_AFTER_MS)
+      expect(await settled(pending)).toBe(false)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect((await pending).headers.get('grpc-status')).toBe('0')
+    })
+
     it('counts a request the node held until the caller gave up against that node, not a quick cancel', async () => {
       const budget = withNodes()
       const faults: string[] = []

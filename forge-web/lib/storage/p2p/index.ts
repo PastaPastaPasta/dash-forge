@@ -16,6 +16,8 @@ import type { IpfsPeer, PeerStats } from './peer'
 export const IPFS_PEERS: readonly string[] = storageDefaults.ipfsPeers
 export const IPFS_ROUTERS: readonly string[] = storageDefaults.ipfsRouters
 export const IPFS_PROVIDERS: readonly string[] = storageDefaults.ipfsProviders
+/** Gateways asked for single verified blocks when the peers stall ({@link IpfsPeer}). */
+export const IPFS_BLOCK_GATEWAYS: readonly string[] = storageDefaults.ipfsGateways
 
 /** The `onServed` URL a peer read reports, so the trust panel names the source `ipfs peer`. */
 export const PEER_SOURCE = 'ipfs-peer://bitswap'
@@ -88,20 +90,29 @@ export function peerConnected(): boolean {
 }
 
 /**
- * Bytes `[start, end)` of `cid` from IPFS peers only, never a gateway: each block is checked
- * against its CID ({@link ./peer.ts}), so the bytes are the file's whoever sent them, where a
- * gateway's range is anyone's. Fails (rather than waits) past `timeoutMs`; the caller falls back to
+ * Bytes `[start, end)` of `cid` read block by block, from IPFS peers (or a gateway's single raw
+ * blocks when a peer stalls), never a gateway's byte range: each block is checked against its CID
+ * ({@link ./peer.ts}), so the bytes are the file's whoever sent them, where a gateway's range is anyone's. Fails (rather than waits) past `timeoutMs`; the caller falls back to
  * a read it can check whole.
  */
 export async function verifiedPeerRange(cid: string, start: number, end: number, timeoutMs: number): Promise<Uint8Array> {
   if (!peerConnected()) throw new Error('no IPFS peer connected')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const event: ReadEvent = { what: `${cid.slice(-6)} index ${start}-${end}`, start: now() }
+  remember(event)
   try {
     const p = await startedPeer()
     if (p === null) throw new Error('the IPFS peer did not start')
-    return await p.readRange(cid, start, end, { signal: controller.signal, onBlock: () => undefined, onSlow: () => controller.abort() })
+    const bytes = await p.readRange(cid, start, end, { signal: controller.signal, onBlock: () => (event.firstBlock ??= now()), onSlow: () => controller.abort() })
+    event.by = 'peer'
+    return bytes
+  } catch (e) {
+    event.by = 'neither'
+    event.peerError = e instanceof Error ? e.message : String(e)
+    throw e
   } finally {
+    event.end = now()
     clearTimeout(timer)
   }
 }
@@ -124,8 +135,8 @@ export function prefetchPackRoots(cids: readonly string[]): void {
 
 function startedPeer(): Promise<IpfsPeer | null> {
   peer ??= import('./peer')
-    .then(async ({ IpfsPeer }) => {
-      const p = await IpfsPeer.start({ bootstrap: IPFS_PEERS, routers: IPFS_ROUTERS, providers: IPFS_PROVIDERS })
+    .then(async ({ IpfsPeer, idbBlockStore }) => {
+      const p = await IpfsPeer.start({ bootstrap: IPFS_PEERS, routers: IPFS_ROUTERS, providers: IPFS_PROVIDERS, gateways: IPFS_BLOCK_GATEWAYS, store: idbBlockStore() })
       void p.connect()
       resolvedPeer = p
       return p
@@ -191,6 +202,10 @@ export interface ReadEvent {
   peerError?: string
 }
 const log: ReadEvent[] = []
+function remember(event: ReadEvent): void {
+  log.push(event)
+  if (log.length > 100) log.shift()
+}
 const now = (): number => Math.round(globalThis.performance?.now() ?? 0)
 
 if (typeof window !== 'undefined') {
@@ -240,8 +255,7 @@ export function peerFirst<T>(
   totals.reads += 1
   const event: ReadEvent = { what, start: now() }
   const startedAt = Date.now()
-  log.push(event)
-  if (log.length > 100) log.shift()
+  remember(event)
   const peerCtl = new AbortController()
   const gatewayCtl = new AbortController()
   return new Promise<T>((resolve, reject) => {

@@ -16,9 +16,13 @@ import { yamux } from '@chainsafe/libp2p-yamux'
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr'
 import type { Connection, Stream } from '@libp2p/interface'
 import { CID } from 'multiformats/cid'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { isPrivateHost, isPublicHttpsUrl } from '../../net'
-import { blockKey, CODEC_RAW, decodeMessage, encodeWantlist, frame, FrameReader, MH_SHA2_256, type BlockId } from './wire'
+import { blockKey, cidBytes, CODEC_RAW, decodeMessage, encodeWantlist, frame, FrameReader, MH_SHA2_256, type BlockId } from './wire'
 import { NodeCache, readFileRange } from './dag'
+import type { BlockStore } from './block-cache'
+
+export { idbBlockStore } from './block-cache'
 
 const PROTOCOLS = ['/ipfs/bitswap/1.2.0', '/ipfs/bitswap/1.1.0']
 /** Wants outstanding per peer: kubo stalled on a 107-block wantlist sent at once. */
@@ -42,6 +46,21 @@ const LEAF_BYTES_KEPT = 8 * 1024 * 1024
 const PROVIDERS_DIALLED = 3
 /** Roots whose providers, and dial targets whose failure, are remembered at most. */
 const ROOTS_KEPT = 256
+/**
+ * How long a block may go unserved by peers before the gateways are asked for it too, and then
+ * how long each gateway gets before the next joins. A peer that stalls (the dashhq node pauses for
+ * seconds at a time) would otherwise hold every read waiting on it for as long as the stall lasts.
+ */
+const GATEWAY_BLOCK_AFTER_MS = 600
+const GATEWAY_BLOCK_HEDGE_MS = 500
+/** The largest block a gateway may send (bitswap's own limit is 2 MiB per block in practice). */
+const GATEWAY_BLOCK_MAX_BYTES = 4 * 1024 * 1024
+/** How long a gateway that failed a block is left out of the block fallback. */
+const GATEWAY_DOWN_MS = 60_000
+/** One gateway block request may take this long. */
+const GATEWAY_BLOCK_TIMEOUT_MS = 10_000
+/** Block requests in flight at once to one gateway, so a large read that stalls does not fan out per block. */
+const GATEWAY_REQUESTS_IN_FLIGHT = 8
 
 export interface PeerStats {
   /** Verified block bytes received. */
@@ -51,6 +70,11 @@ export interface PeerStats {
   messages: number
   dials: number
   routingLookups: number
+  /** Verified blocks (and their bytes) that a gateway served before any peer did. */
+  gatewayBlocks?: number
+  gatewayBytes?: number
+  /** Blocks read from this browser's block store ({@link PeerOptions.store}). */
+  storedBlocks?: number
   /** When the node started and first connected to a peer (ms since the page started). */
   startedAt?: number
   connectedAt?: number
@@ -67,6 +91,14 @@ export interface PeerOptions {
    * taken in is served by its own node at once, long before routers and gateways find it.
    */
   readonly providers?: readonly string[]
+  /**
+   * HTTPS gateways that serve single blocks by CID (`/ipfs/<cid>?format=raw`, the trustless
+   * gateway's raw block response), asked for a block the peers have not served within
+   * {@link GATEWAY_BLOCK_AFTER_MS}. Each block is hashed against its CID, as a peer's is.
+   */
+  readonly gateways?: readonly string[]
+  /** Verified blocks kept between visits: read before any peer is asked, and every block served is kept. */
+  readonly store?: BlockStore | null
 }
 
 /** One range read: the root its blocks hang from, its cancel, a tick per block, and what to do when the bootstrap peers cannot serve it. */
@@ -85,12 +117,16 @@ interface Read extends ReadOptions {
 
 interface Pending {
   readonly id: BlockId
+  /** Told when the want goes out (it may wait behind the window first). */
+  readonly onSent?: () => void
   resolve: (b: Uint8Array) => void
   reject: (e: Error) => void
   timer?: ReturnType<typeof setTimeout>
 }
 
 class PeerError extends Error {}
+/** A gateway failed in a way that says it is down or misbehaving (not just missing one block). */
+class GatewayDown extends PeerError {}
 /** A peer answered DONT_HAVE. */
 class NotHeldError extends PeerError {}
 
@@ -106,6 +142,8 @@ interface Asking {
   /** The bootstrap peers did not serve it: every read waiting on it is told, and so is each that joins later. */
   slow: boolean
   readonly onSlow: Set<() => void>
+  /** Called when a want for it first goes out to a peer. */
+  sent?: () => void
 }
 
 /** The subset of a libp2p node the peer uses (a fake one in tests). */
@@ -127,11 +165,11 @@ class Link {
   ) {}
 
   /** Block `id` from this peer; `signal` withdraws the want (a CANCEL once it was sent). */
-  get(id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
+  get(id: BlockId, signal: AbortSignal, onSent?: () => void): Promise<Uint8Array> {
     if (this.dead) return Promise.reject(new PeerError(`${this.peer} is gone`))
     if (signal.aborted) return Promise.reject(new PeerError('cancelled'))
     return new Promise((resolve, reject) => {
-      const p: Pending = { id, resolve, reject }
+      const p: Pending = { id, resolve, reject, onSent }
       const key = blockKey(id)
       const onAbort = (): void => {
         const queued = this.queue.indexOf(p)
@@ -208,6 +246,7 @@ class Link {
         }, BLOCK_TIMEOUT_MS)
         this.inflight.set(key, p)
         batch.push(p)
+        p.onSent?.()
       }
       if (batch.length > 0) this.send(batch.map((p) => p.id), [])
     })
@@ -322,6 +361,8 @@ export class IpfsPeer {
   /** The peer that last served a block of each root, asked first for the root's next blocks. */
   private readonly rootServer = new Map<string, string>()
   private lookups = 0
+  /** When each block gateway last failed a block. */
+  private readonly gatewayDownAt = new Map<string, number>()
   private readonly lookupQueue: (() => void)[] = []
 
   private constructor(
@@ -409,7 +450,7 @@ export class IpfsPeer {
     if (asking === undefined) {
       const ctl = new AbortController()
       const a: Asking = { p: Promise.resolve(new Uint8Array(0)), ctl, readers: 0, routing: read.routing !== false, slow: false, onSlow: new Set() }
-      a.p = this.fromPeers(read.root, a, id, ctl.signal)
+      a.p = this.storedOrFetched(read.root, a, id, ctl.signal)
       const forget = (): void => {
         if (this.inflight.get(key) === a) this.inflight.delete(key)
       }
@@ -450,6 +491,206 @@ export class IpfsPeer {
     return data
   }
 
+  /** The block from this browser's store, else from the network (and then kept). */
+  private async storedOrFetched(root: string, asking: Asking, id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
+    const store = this.opts.store
+    if (store == null) return this.fromPeersOrGateways(root, asking, id, signal)
+    const kept = await store.get(id)
+    if (signal.aborted) throw new PeerError('cancelled')
+    if (kept !== undefined) {
+      this.stats.storedBlocks = (this.stats.storedBlocks ?? 0) + 1
+      return kept
+    }
+    const data = await this.fromPeersOrGateways(root, asking, id, signal)
+    void store.put(id, data)
+    return data
+  }
+
+  /**
+   * The block from the peers, or also from the gateways once a want for it has been out to a peer for
+   * {@link GATEWAY_BLOCK_AFTER_MS} (or at once when the peers fail): the first verified copy.
+   */
+  private async fromPeersOrGateways(root: string, asking: Asking, id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
+    const gateways = this.opts.gateways ?? []
+    if (gateways.length === 0) return this.fromPeers(root, asking, id, signal)
+    const done = new AbortController()
+    const stop = (): void => done.abort()
+    if (signal.aborted) done.abort()
+    else signal.addEventListener('abort', stop, { once: true })
+    let go: () => void = () => undefined
+    const due = new Promise<void>((resolve) => (go = resolve))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    asking.sent = () => {
+      asking.sent = undefined
+      timer = setTimeout(go, GATEWAY_BLOCK_AFTER_MS)
+    }
+    const peers = this.fromPeers(root, asking, id, done.signal)
+    peers.catch(go)
+    try {
+      return await Promise.any([
+        peers,
+        abortable(due, done.signal)
+          .then(() => this.fromGateways(gateways, id, done.signal))
+          .then((data) => {
+            if (!done.signal.aborted) {
+              this.stats.gatewayBlocks = (this.stats.gatewayBlocks ?? 0) + 1
+              this.stats.gatewayBytes = (this.stats.gatewayBytes ?? 0) + data.length
+            }
+            return data
+          }),
+      ])
+    } catch (e) {
+      const why = e instanceof AggregateError ? e.errors.map((x: unknown) => (x instanceof Error ? x.message : String(x))).join('; ') : String(e)
+      throw new PeerError(why)
+    } finally {
+      clearTimeout(timer)
+      asking.sent = undefined
+      signal.removeEventListener('abort', stop)
+      done.abort()
+    }
+  }
+
+  /** The block from `gateways`: one at a time, the next joining each {@link GATEWAY_BLOCK_HEDGE_MS} while none is answering, or at once on a failure. */
+  private fromGateways(gateways: readonly string[], id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
+    const live = gateways.filter((g) => !this.gatewayDown(g))
+    if (live.length === 0) return Promise.reject(new PeerError('every gateway failed a block recently'))
+    const cid = CID.decode(cidBytes(id)).toString()
+    return new Promise<Uint8Array>((resolve, reject) => {
+      let next = 0
+      let failed = 0
+      let answering = 0
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const reasons: string[] = []
+      const settle = (): void => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', stop)
+      }
+      const stop = (): void => {
+        settle()
+        reject(new PeerError('cancelled'))
+      }
+      const launch = (): void => {
+        clearTimeout(timer)
+        if (signal.aborted || next >= live.length) return
+        const gateway = live[next++] as string
+        let began = false
+        const begin = (): void => {
+          began = true
+          answering += 1
+        }
+        this.gatewayRequest(gateway, signal, () => this.gatewayBlock(gateway, cid, id, signal, begin)).then(
+          (data) => {
+            settle()
+            resolve(data)
+          },
+          (e: unknown) => {
+            if (began) answering -= 1
+            if (!signal.aborted && e instanceof GatewayDown) this.gatewayDownAt.set(gateway, Date.now())
+            reasons.push(`${gateway}: ${e instanceof Error ? e.message : String(e)}`)
+            if (++failed === live.length) {
+              settle()
+              reject(new PeerError(`no gateway served the block (${reasons.join('; ')})`))
+            } else launch()
+          },
+        )
+        // Armed now, not once a slot frees: a gateway whose slots a stall holds must not hold the next one back.
+        timer = setTimeout(() => (answering > 0 ? undefined : launch()), GATEWAY_BLOCK_HEDGE_MS)
+      }
+      signal.addEventListener('abort', stop, { once: true })
+      launch()
+    })
+  }
+
+  private gatewayDown(gateway: string): boolean {
+    return Date.now() - (this.gatewayDownAt.get(gateway) ?? -Infinity) < GATEWAY_DOWN_MS
+  }
+
+  private readonly gatewaySlots = new Map<string, { inFlight: number; waiting: (() => void)[] }>()
+
+  /** `request` once `gateway` has one of its {@link GATEWAY_REQUESTS_IN_FLIGHT} slots: a gateway that stalls holds only its own. */
+  private async gatewayRequest<T>(gateway: string, signal: AbortSignal, request: () => Promise<T>): Promise<T> {
+    let slots = this.gatewaySlots.get(gateway)
+    if (slots === undefined) {
+      slots = { inFlight: 0, waiting: [] }
+      this.gatewaySlots.set(gateway, slots)
+    }
+    const held = slots
+    if (held.inFlight < GATEWAY_REQUESTS_IN_FLIGHT) held.inFlight += 1
+    else {
+      await new Promise<void>((resolve, reject) => {
+        const take = (): void => {
+          signal.removeEventListener('abort', give)
+          resolve()
+        }
+        const give = (): void => {
+          const at = held.waiting.indexOf(take)
+          if (at >= 0) held.waiting.splice(at, 1)
+          reject(new PeerError('cancelled'))
+        }
+        signal.addEventListener('abort', give, { once: true })
+        held.waiting.push(take)
+      })
+    }
+    try {
+      // Marked down while this waited: fail at once so the next gateway is asked.
+      if (this.gatewayDown(gateway)) throw new PeerError('failed a block moments ago')
+      return await request()
+    } finally {
+      const nextUp = held.waiting.shift()
+      if (nextUp !== undefined) nextUp()
+      else held.inFlight -= 1
+    }
+  }
+
+  private async gatewayBlock(gateway: string, cid: string, id: BlockId, signal: AbortSignal, began: () => void): Promise<Uint8Array> {
+    let resp: Response
+    try {
+      resp = await fetch(`${gateway.replace(/\/+$/, '')}/ipfs/${cid}?format=raw`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(GATEWAY_BLOCK_TIMEOUT_MS)]),
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
+      })
+    } catch (e) {
+      throw signal.aborted ? new PeerError('cancelled') : new GatewayDown(e instanceof Error ? e.message : String(e))
+    }
+    // A gateway that does not hold the block (a 404 from one that serves only what it pins) still serves others.
+    if (resp.status === 429 || resp.status >= 500) throw new GatewayDown(`HTTP ${resp.status}`)
+    if (!resp.ok || resp.body === null) throw new PeerError(`HTTP ${resp.status}`)
+    began()
+    if (Number(resp.headers.get('content-length') ?? 0) > GATEWAY_BLOCK_MAX_BYTES) {
+      void resp.body.cancel()
+      throw new PeerError('block too large')
+    }
+    const reader = resp.body.getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      let read: ReadableStreamReadResult<Uint8Array>
+      try {
+        read = await reader.read()
+      } catch (e) {
+        throw signal.aborted ? new PeerError('cancelled') : new GatewayDown(e instanceof Error ? e.message : String(e))
+      }
+      const { done, value } = read
+      if (done) break
+      size += value.length
+      if (size > GATEWAY_BLOCK_MAX_BYTES) {
+        void reader.cancel()
+        throw new PeerError('block too large')
+      }
+      chunks.push(value)
+    }
+    const data = new Uint8Array(size)
+    let at = 0
+    for (const c of chunks) {
+      data.set(c, at)
+      at += c.length
+    }
+    if (blockKey({ codec: id.codec, digest: sha256(data) }) !== blockKey(id)) throw new GatewayDown('served bytes that do not hash to the CID')
+    return data
+  }
+
   private async fromPeers(root: string, asking: Asking, id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
     const tried = new Set<string>()
     const reasons: string[] = []
@@ -461,7 +702,7 @@ export class IpfsPeer {
         tried.add(link.peer)
         if (signal.aborted) throw new PeerError('cancelled')
         try {
-          const data = await link.get(id, signal)
+          const data = await link.get(id, signal, asking.sent)
           servedBy = link.peer
           this.stats.blocks += 1
           this.stats.bytes += data.length

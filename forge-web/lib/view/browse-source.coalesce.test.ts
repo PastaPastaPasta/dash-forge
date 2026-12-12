@@ -142,19 +142,42 @@ describe('external range coalescing and the hedged whole fetch', () => {
     const pending = loadArtifactBytesProgress(sdk, REPO, manifest()).finally(() => {
       done = true
     })
-    await vi.advanceTimersByTimeAsync(2_000)
+    await vi.advanceTimersByTimeAsync(1_000)
     expect(asked).toEqual(['a.example whole'])
     for (let i = 0; i < 100 && !done; i++) await vi.advanceTimersByTimeAsync(250)
     expect((await pending).length).toBe(bytes.length)
     expect(asked).toEqual(['a.example whole', 'b.example whole'])
   })
 
-  it('reads the exact range when a span comes back short', async () => {
+  it('asks the next gateway for a range once the first has been silent a while', async () => {
+    vi.useFakeTimers()
+    silent.add('a.example')
+    let done = false
+    const pending = artifactRangeFetch(sdk, REPO, manifest())(12, 900).finally(() => {
+      done = true
+    })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(asked).toEqual(['a.example bytes=12-899'])
+    for (let i = 0; i < 100 && !done; i++) await vi.advanceTimersByTimeAsync(100)
+    same(await pending, 12, 900)
+    expect(asked).toEqual(['a.example bytes=12-899', 'b.example bytes=12-899'])
+  })
+
+  it('asks the next gateway when a span comes back short', async () => {
     short.add('a.example')
     const read = artifactRangeFetch(sdk, REPO, manifest())
     const got = await read(0, 256 * 1024)
     same(got, 0, 256 * 1024)
-    expect(asked).toEqual([`a.example bytes=0-${MiB - 1}`, `a.example bytes=0-${256 * 1024 - 1}`])
+    expect(asked).toEqual([`a.example bytes=0-${MiB - 1}`, `b.example bytes=0-${MiB - 1}`])
+  })
+
+  it('reads the exact range when every gateway serves a span short', async () => {
+    short.add('a.example')
+    short.add('b.example')
+    const read = artifactRangeFetch(sdk, REPO, manifest())
+    const got = await read(0, 256 * 1024)
+    same(got, 0, 256 * 1024)
+    expect(asked.slice(-1)).toEqual([`a.example bytes=0-${256 * 1024 - 1}`])
   })
 
   it('does not hedge while the first gateway is streaming', async () => {

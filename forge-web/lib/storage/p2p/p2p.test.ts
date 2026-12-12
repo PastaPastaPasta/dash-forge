@@ -17,6 +17,7 @@ import {
   type BlockId,
 } from './wire'
 import { browserDialable, IpfsPeer, type PeerNode } from './peer'
+import { memoryBlockStore } from './block-cache'
 import { ipfsCidOf, overridePeerReads, peerFirst, peerReadsOn, peerReadStats, resetPeerReads } from '.'
 
 function varint(out: number[], v: number): void {
@@ -607,6 +608,92 @@ describe('IpfsPeer against a kubo stand-in', () => {
     peer.prefetchRoot(root)
     await new Promise((r) => setTimeout(r, 5))
     expect(peer.stats.routingLookups).toBe(0)
+  })
+
+  it('reads blocks kept by an earlier visit without asking a peer, and never uses a kept block that does not hash to its CID', async () => {
+    const store = memoryBlockStore()
+    const first = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], store }, fakeKubo(dag.blocks).node)
+    expect(await first.readRange(root, 100_000, 400_000)).toEqual(pack.slice(100_000, 400_000))
+    expect(store.entries.size).toBe(3)
+    const kubo = fakeKubo(dag.blocks)
+    const again = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], store }, kubo.node)
+    expect(await again.readRange(root, 100_000, 400_000)).toEqual(pack.slice(100_000, 400_000))
+    expect(kubo.state.wants).toHaveLength(0)
+    expect(again.stats.storedBlocks).toBe(3)
+    for (const [key, bytes] of store.entries) store.entries.set(key, bytes.map((b) => b ^ 1))
+    const third = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], store }, kubo.node)
+    expect(await third.readRange(root, 100_000, 400_000)).toEqual(pack.slice(100_000, 400_000))
+    expect(kubo.state.wants).toHaveLength(3)
+  })
+
+  describe('block gateways', () => {
+    const asked: string[] = []
+    const gatewayFetch = (bad: string) =>
+      vi.fn(async (url: string) => {
+        asked.push(url)
+        const m = /^https:\/\/([^/]+)\/ipfs\/([^?]+)\?format=raw$/.exec(url)
+        if (m === null) return new Response(null, { status: 400 })
+        const c = CID.parse(m[2] as string)
+        const data = dag.blocks.get(blockKey({ codec: c.code, digest: c.multihash.digest }))
+        if (data === undefined) return new Response(null, { status: 404 })
+        return new Response((m[1] === bad ? data.map((b) => b ^ 1) : data) as BodyInit)
+      })
+    afterEach(() => {
+      asked.length = 0
+      vi.unstubAllGlobals()
+    })
+
+    it('asks the gateways for blocks a stalled peer has not served, and keeps only bytes that hash to the CID', async () => {
+      const kubo = fakeKubo(dag.blocks)
+      kubo.state.silent = true
+      vi.stubGlobal('fetch', gatewayFetch('a.example'))
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://a.example', 'https://b.example'] }, kubo.node)
+      expect(await peer.readRange(root, 100_000, 400_000)).toEqual(pack.slice(100_000, 400_000))
+      expect(asked.every((u) => u.endsWith('?format=raw'))).toBe(true)
+      expect(asked.some((u) => u.startsWith('https://b.example/'))).toBe(true)
+      expect(peer.stats.gatewayBlocks).toBeGreaterThan(0)
+      // The peer's wants for the blocks a gateway served are withdrawn.
+      expect(kubo.state.cancels.length).toBeGreaterThan(0)
+    })
+
+    it('does not let a gateway that never answers hold more blocks than it has slots for back from the next one', async () => {
+      const many = randomBytes(40 * 1024, 11)
+      const small = buildDag(many, 1024, 174)
+      const kubo = fakeKubo(small.blocks)
+      kubo.state.silent = true
+      const stalled: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          const m = /^https:\/\/([^/]+)\/ipfs\/([^?]+)\?format=raw$/.exec(url)
+          if (m === null) return new Response(null, { status: 400 })
+          if (m[1] === 'stall.example') {
+            stalled.push(url)
+            return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+          }
+          const c = CID.parse(m[2] as string)
+          const data = small.blocks.get(blockKey({ codec: c.code, digest: c.multihash.digest }))
+          return data === undefined ? new Response(null, { status: 404 }) : new Response(data as BodyInit)
+        }),
+      )
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://stall.example', 'https://b.example'] }, kubo.node)
+      const began = Date.now()
+      expect(await peer.readRange(CID.decode(cidBytes(small.root)).toString(), 0, many.length)).toEqual(many)
+      // Well inside the 10 s a stalled request holds its slot.
+      expect(Date.now() - began).toBeLessThan(6000)
+      expect(peer.stats.gatewayBlocks).toBeGreaterThan(8)
+    })
+
+    it('never asks a gateway when the peer serves in time', async () => {
+      const kubo = fakeKubo(dag.blocks)
+      const fetcher = gatewayFetch('')
+      vi.stubGlobal('fetch', fetcher)
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://a.example'] }, kubo.node)
+      expect(await peer.readRange(root, 300_000, 300_010)).toEqual(pack.slice(300_000, 300_010))
+      await new Promise((r) => setTimeout(r, 700))
+      expect(fetcher).not.toHaveBeenCalled()
+      expect(peer.stats.gatewayBlocks ?? 0).toBe(0)
+    })
   })
 
   it('hurries every read waiting on a shared block, and one that joins after', async () => {
