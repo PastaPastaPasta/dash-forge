@@ -163,12 +163,21 @@ describe('external range coalescing and the hedged whole fetch', () => {
     expect(asked).toEqual(['a.example bytes=12-899', 'b.example bytes=12-899'])
   })
 
-  it('reads the exact range when a span comes back short', async () => {
+  it('asks the next gateway when a span comes back short', async () => {
     short.add('a.example')
     const read = artifactRangeFetch(sdk, REPO, manifest())
     const got = await read(0, 256 * 1024)
     same(got, 0, 256 * 1024)
-    expect(asked).toEqual([`a.example bytes=0-${MiB - 1}`, `a.example bytes=0-${256 * 1024 - 1}`])
+    expect(asked).toEqual([`a.example bytes=0-${MiB - 1}`, `b.example bytes=0-${MiB - 1}`])
+  })
+
+  it('reads the exact range when every gateway serves a span short', async () => {
+    short.add('a.example')
+    short.add('b.example')
+    const read = artifactRangeFetch(sdk, REPO, manifest())
+    const got = await read(0, 256 * 1024)
+    same(got, 0, 256 * 1024)
+    expect(asked.slice(-1)).toEqual([`a.example bytes=0-${256 * 1024 - 1}`])
   })
 
   it('does not hedge while the first gateway is streaming', async () => {

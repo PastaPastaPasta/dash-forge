@@ -550,49 +550,58 @@ export class IpfsPeer {
     }
   }
 
-  /** The block from `gateways`: one at a time, the next joining each {@link GATEWAY_BLOCK_HEDGE_MS} while none has begun to answer, or at once on a failure. */
-  private async fromGateways(gateways: readonly string[], id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
+  /** The block from `gateways`: one at a time, the next joining each {@link GATEWAY_BLOCK_HEDGE_MS} while none is answering, or at once on a failure. */
+  private fromGateways(gateways: readonly string[], id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
     const live = gateways.filter((g) => Date.now() - (this.gatewayDownAt.get(g) ?? -Infinity) >= GATEWAY_DOWN_MS)
-    if (live.length === 0) throw new PeerError('every gateway failed a block recently')
-    await this.gatewaySlot(signal)
-    try {
-      const cid = CID.decode(cidBytes(id)).toString()
-      return await new Promise<Uint8Array>((resolve, reject) => {
-        let next = 0
-        let failed = 0
-        let begun = 0
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const reasons: string[] = []
-        const launch = (): void => {
-          clearTimeout(timer)
-          if (signal.aborted || next >= live.length) return
-          const gateway = live[next++] as string
-          this.gatewayBlock(gateway, cid, id, signal, () => (begun += 1)).then(
+    if (live.length === 0) return Promise.reject(new PeerError('every gateway failed a block recently'))
+    const cid = CID.decode(cidBytes(id)).toString()
+    return new Promise<Uint8Array>((resolve, reject) => {
+      let next = 0
+      let failed = 0
+      let answering = 0
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const reasons: string[] = []
+      const launch = (): void => {
+        clearTimeout(timer)
+        if (signal.aborted || next >= live.length) return
+        const gateway = live[next++] as string
+        let began = false
+        const begin = (): void => {
+          began = true
+          answering += 1
+        }
+        this.gatewaySlot(signal)
+          .then(async () => {
+            timer = setTimeout(() => (answering > 0 ? undefined : launch()), GATEWAY_BLOCK_HEDGE_MS)
+            try {
+              return await this.gatewayBlock(gateway, cid, id, signal, begin)
+            } finally {
+              this.gatewayRelease()
+            }
+          })
+          .then(
             (data) => {
               clearTimeout(timer)
               resolve(data)
             },
             (e: unknown) => {
+              if (began) answering -= 1
               if (!signal.aborted && e instanceof GatewayDown) this.gatewayDownAt.set(gateway, Date.now())
               reasons.push(`${gateway}: ${e instanceof Error ? e.message : String(e)}`)
               if (++failed === live.length) reject(new PeerError(`no gateway served the block (${reasons.join('; ')})`))
               else launch()
             },
           )
-          timer = setTimeout(() => (begun > failed ? undefined : launch()), GATEWAY_BLOCK_HEDGE_MS)
-        }
-        signal.addEventListener('abort', () => (clearTimeout(timer), reject(new PeerError('cancelled'))), { once: true })
-        launch()
-      })
-    } finally {
-      this.gatewayRelease()
-    }
+      }
+      signal.addEventListener('abort', () => (clearTimeout(timer), reject(new PeerError('cancelled'))), { once: true })
+      launch()
+    })
   }
 
   private gatewaysInFlight = 0
   private readonly gatewayWaiters: (() => void)[] = []
 
-  /** One of {@link GATEWAY_BLOCKS_IN_FLIGHT} slots (released by {@link gatewayRelease}). */
+  /** One of {@link GATEWAY_BLOCKS_IN_FLIGHT} gateway request slots (released by {@link gatewayRelease}). */
   private gatewaySlot(signal: AbortSignal): Promise<void> {
     if (this.gatewaysInFlight < GATEWAY_BLOCKS_IN_FLIGHT) {
       this.gatewaysInFlight += 1
@@ -643,7 +652,13 @@ export class IpfsPeer {
     const chunks: Uint8Array[] = []
     let size = 0
     for (;;) {
-      const { done, value } = await reader.read()
+      let read: ReadableStreamReadResult<Uint8Array>
+      try {
+        read = await reader.read()
+      } catch (e) {
+        throw signal.aborted ? new PeerError('cancelled') : new GatewayDown(e instanceof Error ? e.message : String(e))
+      }
+      const { done, value } = read
       if (done) break
       size += value.length
       if (size > GATEWAY_BLOCK_MAX_BYTES) {

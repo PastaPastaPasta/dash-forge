@@ -73,7 +73,8 @@ export function idbBlockStore(budget = BLOCK_CACHE_BUDGET_BYTES, name = DB_NAME,
       req.onerror = () => resolve(null)
       req.onblocked = () => resolve(null)
     }))
-  let sinceEvict = 0
+  // Starts due, so each page's first write trims what earlier pages left over budget.
+  let sinceEvict = EVICT_EVERY_BYTES
   const evict = async (d: IDBDatabase): Promise<void> => {
     const tx = d.transaction([BYTES, META], 'readwrite')
     const meta = tx.objectStore(META)

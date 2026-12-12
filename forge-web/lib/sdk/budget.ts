@@ -580,9 +580,9 @@ function isAbort(e: unknown): boolean {
 /** The reads {@link sendHedged} may send twice: proof-verified document queries (idempotent). */
 const HEDGED_PATH = /\/org\.dash\.platform\.dapi\.v0\.Platform\/getDocuments$/
 
-/** A reply the caller can use as is: not a rate limit, not an unavailable node. */
+/** A reply the caller can use as is: not an unavailable node and no `ResourceExhausted` (a rate limit or that node's own limit). */
 function usable(response: Response): boolean {
-  return !nodeUnavailable(response) && rateLimitWaitMs(response) === null
+  return !nodeUnavailable(response) && rateLimitWaitMs(response) === null && response.headers.get('grpc-status') !== '8'
 }
 
 interface Outcome {

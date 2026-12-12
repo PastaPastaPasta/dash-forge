@@ -972,7 +972,12 @@ async function fetchMirrorRange(
           streaming += 1
         },
       })
-      return { url, buf }
+      const want = Math.max(0, end - start)
+      if (buf.length === want) return { url, buf }
+      // Some hosts ignore Range and return the whole body: keep the range (`slice`, not
+      // `subarray`: a span cache must not keep a whole pack alive behind a range).
+      if (buf.length >= end) return { url, buf: buf.slice(start, end) }
+      throw new Error(`returned ${buf.length} bytes for a ${want}-byte range`)
     } catch (e) {
       if (began) streaming -= 1
       if (!winner.signal.aborted) {
@@ -989,9 +994,7 @@ async function fetchMirrorRange(
     if (got !== null) {
       winner.abort()
       onServed?.(got.url, preferredFailures(urls, new Set(manifest.uris), got.url, failed))
-      // Some hosts ignore Range and return the whole body — slice defensively.
-      // (`slice`, not `subarray`: a span cache must not keep a whole pack alive behind a range.)
-      return got.buf.length > end - start ? got.buf.slice(start, end) : got.buf
+      return got.buf
     }
   } finally {
     cancel?.removeEventListener('abort', onCancel)
