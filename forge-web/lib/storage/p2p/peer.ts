@@ -52,6 +52,8 @@ const ROOTS_KEPT = 256
  * seconds at a time) would otherwise hold every read waiting on it for as long as the stall lasts.
  */
 const GATEWAY_BLOCK_AFTER_MS = 600
+/** How long after a gateway served a block the peer was late on that gateways are asked at once (the peer stays in the race). */
+const PEER_LATE_MS = 15_000
 const GATEWAY_BLOCK_HEDGE_MS = 500
 /** The largest block a gateway may send (bitswap's own limit is 2 MiB per block in practice). */
 const GATEWAY_BLOCK_MAX_BYTES = 4 * 1024 * 1024
@@ -363,6 +365,10 @@ export class IpfsPeer {
   private lookups = 0
   /** When each block gateway last failed a block. */
   private readonly gatewayDownAt = new Map<string, number>()
+  /** Until when gateways are asked for a block at once: the peer was late on a recent one. */
+  private peerLateUntil = 0
+  /** The gateway that served the last block, asked first next time (a stalled one is usually the peer's own node). */
+  private lastGateway: string | undefined
   private readonly lookupQueue: (() => void)[] = []
 
   private constructor(
@@ -522,17 +528,21 @@ export class IpfsPeer {
     let timer: ReturnType<typeof setTimeout> | undefined
     asking.sent = () => {
       asking.sent = undefined
-      timer = setTimeout(go, GATEWAY_BLOCK_AFTER_MS)
+      timer = setTimeout(go, Date.now() < this.peerLateUntil ? 0 : GATEWAY_BLOCK_AFTER_MS)
     }
     const peers = this.fromPeers(root, asking, id, done.signal)
     peers.catch(go)
     try {
       return await Promise.any([
-        peers,
+        peers.then((data) => {
+          if (!done.signal.aborted) this.peerLateUntil = 0
+          return data
+        }),
         abortable(due, done.signal)
           .then(() => this.fromGateways(gateways, id, done.signal))
           .then((data) => {
             if (!done.signal.aborted) {
+              this.peerLateUntil = Date.now() + PEER_LATE_MS
               this.stats.gatewayBlocks = (this.stats.gatewayBlocks ?? 0) + 1
               this.stats.gatewayBytes = (this.stats.gatewayBytes ?? 0) + data.length
             }
@@ -552,7 +562,9 @@ export class IpfsPeer {
 
   /** The block from `gateways`: one at a time, the next joining each {@link GATEWAY_BLOCK_HEDGE_MS} while none is answering, or at once on a failure. */
   private fromGateways(gateways: readonly string[], id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
-    const live = gateways.filter((g) => !this.gatewayDown(g))
+    const up = gateways.filter((g) => !this.gatewayDown(g))
+    const last = this.lastGateway
+    const live = last !== undefined && up.includes(last) ? [last, ...up.filter((g) => g !== last)] : up
     if (live.length === 0) return Promise.reject(new PeerError('every gateway failed a block recently'))
     const cid = CID.decode(cidBytes(id)).toString()
     return new Promise<Uint8Array>((resolve, reject) => {
@@ -580,6 +592,7 @@ export class IpfsPeer {
         }
         this.gatewayRequest(gateway, signal, () => this.gatewayBlock(gateway, cid, id, signal, begin)).then(
           (data) => {
+            if (!signal.aborted) this.lastGateway = gateway
             settle()
             resolve(data)
           },

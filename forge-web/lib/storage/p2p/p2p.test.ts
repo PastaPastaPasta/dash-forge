@@ -684,6 +684,37 @@ describe('IpfsPeer against a kubo stand-in', () => {
       expect(peer.stats.gatewayBlocks).toBeGreaterThan(8)
     })
 
+    it('once a gateway served a block the peer was late on, asks the gateway that served first, at once', async () => {
+      const many = randomBytes(40 * 1024, 12)
+      const small = buildDag(many, 1024, 174)
+      const kubo = fakeKubo(small.blocks)
+      kubo.state.silent = true
+      const hosts: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          const m = /^https:\/\/([^/]+)\/ipfs\/([^?]+)\?format=raw$/.exec(url)
+          if (m === null) return new Response(null, { status: 400 })
+          hosts.push(m[1] as string)
+          if (m[1] === 'stall.example') {
+            return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+          }
+          const c = CID.parse(m[2] as string)
+          const data = small.blocks.get(blockKey({ codec: c.code, digest: c.multihash.digest }))
+          return data === undefined ? new Response(null, { status: 404 }) : new Response(data as BodyInit)
+        }),
+      )
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://stall.example', 'https://b.example'] }, kubo.node)
+      const root = CID.decode(cidBytes(small.root)).toString()
+      expect(await peer.readRange(root, 0, 10)).toEqual(many.slice(0, 10))
+      hosts.length = 0
+      const began = Date.now()
+      expect(await peer.readRange(root, 20_000, 20_010)).toEqual(many.slice(20_000, 20_010))
+      expect(Date.now() - began).toBeLessThan(450)
+      expect(hosts[0]).toBe('b.example')
+      expect(hosts).not.toContain('stall.example')
+    })
+
     it('never asks a gateway when the peer serves in time', async () => {
       const kubo = fakeKubo(dag.blocks)
       const fetcher = gatewayFetch('')
