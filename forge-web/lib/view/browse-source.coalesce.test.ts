@@ -142,11 +142,25 @@ describe('external range coalescing and the hedged whole fetch', () => {
     const pending = loadArtifactBytesProgress(sdk, REPO, manifest()).finally(() => {
       done = true
     })
-    await vi.advanceTimersByTimeAsync(2_000)
+    await vi.advanceTimersByTimeAsync(1_000)
     expect(asked).toEqual(['a.example whole'])
     for (let i = 0; i < 100 && !done; i++) await vi.advanceTimersByTimeAsync(250)
     expect((await pending).length).toBe(bytes.length)
     expect(asked).toEqual(['a.example whole', 'b.example whole'])
+  })
+
+  it('asks the next gateway for a range once the first has been silent a while', async () => {
+    vi.useFakeTimers()
+    silent.add('a.example')
+    let done = false
+    const pending = artifactRangeFetch(sdk, REPO, manifest())(12, 900).finally(() => {
+      done = true
+    })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(asked).toEqual(['a.example bytes=12-899'])
+    for (let i = 0; i < 100 && !done; i++) await vi.advanceTimersByTimeAsync(100)
+    same(await pending, 12, 900)
+    expect(asked).toEqual(['a.example bytes=12-899', 'b.example bytes=12-899'])
   })
 
   it('reads the exact range when a span comes back short', async () => {

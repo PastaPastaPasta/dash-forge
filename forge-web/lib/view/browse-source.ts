@@ -937,7 +937,16 @@ async function fetchExactRange(
 /** Maximum bytes buffered for a ranged mirror read (bounds hosts that ignore Range). */
 const MAX_MIRROR_RANGE_BYTES = 64 * 1024 * 1024
 
-/** {@link fetchExactRange} from the HTTP mirrors alone; `cancel` stops it (an IPFS peer served the range). */
+/**
+ * How long a ranged mirror read waits for the first URL's response to begin before starting the
+ * next URL too (never while one is answering). Most ranges are one object, so a duplicate costs
+ * little; a coalesced span is at most 1 MiB. One gateway that stalls
+ * (ipfs.dashhq.org is also the peer, so both stall together) would otherwise hold the page for
+ * the whole {@link EXTERNAL_FETCH_TIMEOUT_MS} before the next was tried.
+ */
+const RANGE_HEDGE_AFTER_MS = 700
+
+/** {@link fetchExactRange} from the HTTP mirrors alone, hedged across them; `cancel` stops it (an IPFS peer served the range). */
 async function fetchMirrorRange(
   manifest: PackManifest,
   start: number,
@@ -950,20 +959,42 @@ async function fetchMirrorRange(
   const failed = [...down]
   const cap = Math.max(Math.max(0, end - start), MAX_MIRROR_RANGE_BYTES)
   const maxBytes = manifest.sizeBytes > 0 ? Math.min(manifest.sizeBytes, cap) : Math.min(Math.max(end, 0), cap)
-  for (const url of live) {
-    if (cancel?.aborted) throw new Error('an IPFS peer served it first')
+  const winner = new AbortController()
+  const onCancel = (): void => winner.abort()
+  cancel?.addEventListener('abort', onCancel)
+  if (cancel?.aborted) winner.abort()
+  let streaming = 0
+  const attempt = async (url: string): Promise<{ url: string; buf: Uint8Array }> => {
+    let began = false
     try {
-      const buf = await fetchBody(url, { headers: { Range: `bytes=${start}-${end - 1}` } }, { cancel, maxBytes })
-      if (!cancel?.aborted) onServed?.(url, preferredFailures(urls, new Set(manifest.uris), url, failed))
+      const buf = await fetchBody(url, { headers: { Range: `bytes=${start}-${end - 1}` } }, { cancel: winner.signal, maxBytes, onResponse: () => {
+          began = true
+          streaming += 1
+        },
+      })
+      return { url, buf }
+    } catch (e) {
+      if (began) streaming -= 1
+      if (!winner.signal.aborted) {
+        if (e instanceof FetchFailure && e.answered) deadUrls.set(url, errorText(e))
+        else if (e instanceof FetchFailure && e.timedOut) timedOutUrls.set(url, { why: errorText(e), at: Date.now() })
+        failed.push(failureAt(url, errorText(e)))
+      }
+      throw e
+    }
+  }
+  try {
+    const got = await raceBounded(live, mirrorRaceWidth, attempt, winner.signal, { ms: RANGE_HEDGE_AFTER_MS, waiting: () => streaming > 0 })
+    if (cancel?.aborted) throw new Error('an IPFS peer served it first')
+    if (got !== null) {
+      winner.abort()
+      onServed?.(got.url, preferredFailures(urls, new Set(manifest.uris), got.url, failed))
       // Some hosts ignore Range and return the whole body — slice defensively.
       // (`slice`, not `subarray`: a span cache must not keep a whole pack alive behind a range.)
-      return buf.length > end - start ? buf.slice(start, end) : buf
-    } catch (e) {
-      if (cancel?.aborted) throw e
-      if (e instanceof FetchFailure && e.answered) deadUrls.set(url, errorText(e))
-      else if (e instanceof FetchFailure && e.timedOut) timedOutUrls.set(url, { why: errorText(e), at: Date.now() })
-      failed.push(failureAt(url, errorText(e)))
+      return got.buf.length > end - start ? got.buf.slice(start, end) : got.buf
     }
+  } finally {
+    cancel?.removeEventListener('abort', onCancel)
   }
   // `host: why` per place, as the whole-body fetch reports it: a reason that also names the
   // Platform chunks tried first must not have every mirror read as that chunk failure.
@@ -1087,7 +1118,7 @@ async function fetchMirrorWhole(
  * (a hedge) while none has begun to answer: the first gateway usually serves, and racing them all from the start downloaded every
  * pack (a 2 MB index on each page load) two or three times over. A failure starts the next at once.
  */
-const HEDGE_AFTER_MS = 2_500
+const HEDGE_AFTER_MS = 1_200
 
 /**
  * Run `attempt` over `items` with at most `width` in flight; resolve with the first success,

@@ -81,12 +81,13 @@ export const DOWN_MS = 15_000
 export const STALL_MS = 5_000
 /**
  * A document read not answering within this long is also sent to another free node, and the
- * first good answer is used (L-15). A read answers in 60–400 ms; the slow tail seen live was
- * one node taking 4–15 s while the others were idle, and the SDK only retries elsewhere after
- * its own 15 s timeout. Every answer is proof-checked by the SDK, so which node served it
- * does not matter.
+ * first good answer is used (L-15). On mainnet (797 reads, 2026-12-12) a read answers in 89 ms at
+ * the median, 450 ms at p90 and 740 ms at p95, and 2.5% take over a second (up to 3 s), so most
+ * bursts of 25 reads have one: the whole burst, and every read waiting on it, waits for that one.
+ * The SDK only retries elsewhere after its own 15 s timeout. Every answer is proof-checked by the
+ * SDK, so which node served it does not matter.
  */
-export const HEDGE_AFTER_MS = 2000
+export const HEDGE_AFTER_MS = 1000
 /** Hedges in flight at once, so a slow network cannot double the load. */
 export const HEDGE_MAX_IN_FLIGHT = 2
 /** Hedges as a share of this tab's gated requests over {@link FAILOVER_WINDOW_MS}, beyond {@link HEDGE_FLOOR}. */
