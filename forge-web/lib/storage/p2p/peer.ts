@@ -59,8 +59,8 @@ const GATEWAY_BLOCK_MAX_BYTES = 4 * 1024 * 1024
 const GATEWAY_DOWN_MS = 60_000
 /** One gateway block request may take this long. */
 const GATEWAY_BLOCK_TIMEOUT_MS = 10_000
-/** Gateway block requests in flight at once, so a large read that stalls does not fan out per block. */
-const GATEWAY_BLOCKS_IN_FLIGHT = 8
+/** Block requests in flight at once to one gateway, so a large read that stalls does not fan out per block. */
+const GATEWAY_REQUESTS_IN_FLIGHT = 8
 
 export interface PeerStats {
   /** Verified block bytes received. */
@@ -552,7 +552,7 @@ export class IpfsPeer {
 
   /** The block from `gateways`: one at a time, the next joining each {@link GATEWAY_BLOCK_HEDGE_MS} while none is answering, or at once on a failure. */
   private fromGateways(gateways: readonly string[], id: BlockId, signal: AbortSignal): Promise<Uint8Array> {
-    const live = gateways.filter((g) => Date.now() - (this.gatewayDownAt.get(g) ?? -Infinity) >= GATEWAY_DOWN_MS)
+    const live = gateways.filter((g) => !this.gatewayDown(g))
     if (live.length === 0) return Promise.reject(new PeerError('every gateway failed a block recently'))
     const cid = CID.decode(cidBytes(id)).toString()
     return new Promise<Uint8Array>((resolve, reject) => {
@@ -561,6 +561,14 @@ export class IpfsPeer {
       let answering = 0
       let timer: ReturnType<typeof setTimeout> | undefined
       const reasons: string[] = []
+      const settle = (): void => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', stop)
+      }
+      const stop = (): void => {
+        settle()
+        reject(new PeerError('cancelled'))
+      }
       const launch = (): void => {
         clearTimeout(timer)
         if (signal.aborted || next >= live.length) return
@@ -570,62 +578,68 @@ export class IpfsPeer {
           began = true
           answering += 1
         }
-        this.gatewaySlot(signal)
-          .then(async () => {
-            timer = setTimeout(() => (answering > 0 ? undefined : launch()), GATEWAY_BLOCK_HEDGE_MS)
-            try {
-              return await this.gatewayBlock(gateway, cid, id, signal, begin)
-            } finally {
-              this.gatewayRelease()
-            }
-          })
-          .then(
-            (data) => {
-              clearTimeout(timer)
-              resolve(data)
-            },
-            (e: unknown) => {
-              if (began) answering -= 1
-              if (!signal.aborted && e instanceof GatewayDown) this.gatewayDownAt.set(gateway, Date.now())
-              reasons.push(`${gateway}: ${e instanceof Error ? e.message : String(e)}`)
-              if (++failed === live.length) reject(new PeerError(`no gateway served the block (${reasons.join('; ')})`))
-              else launch()
-            },
-          )
+        this.gatewayRequest(gateway, signal, () => this.gatewayBlock(gateway, cid, id, signal, begin)).then(
+          (data) => {
+            settle()
+            resolve(data)
+          },
+          (e: unknown) => {
+            if (began) answering -= 1
+            if (!signal.aborted && e instanceof GatewayDown) this.gatewayDownAt.set(gateway, Date.now())
+            reasons.push(`${gateway}: ${e instanceof Error ? e.message : String(e)}`)
+            if (++failed === live.length) {
+              settle()
+              reject(new PeerError(`no gateway served the block (${reasons.join('; ')})`))
+            } else launch()
+          },
+        )
+        // Armed now, not once a slot frees: a gateway whose slots a stall holds must not hold the next one back.
+        timer = setTimeout(() => (answering > 0 ? undefined : launch()), GATEWAY_BLOCK_HEDGE_MS)
       }
-      signal.addEventListener('abort', () => (clearTimeout(timer), reject(new PeerError('cancelled'))), { once: true })
+      signal.addEventListener('abort', stop, { once: true })
       launch()
     })
   }
 
-  private gatewaysInFlight = 0
-  private readonly gatewayWaiters: (() => void)[] = []
-
-  /** One of {@link GATEWAY_BLOCKS_IN_FLIGHT} gateway request slots (released by {@link gatewayRelease}). */
-  private gatewaySlot(signal: AbortSignal): Promise<void> {
-    if (this.gatewaysInFlight < GATEWAY_BLOCKS_IN_FLIGHT) {
-      this.gatewaysInFlight += 1
-      return Promise.resolve()
-    }
-    return new Promise((resolve, reject) => {
-      const take = (): void => {
-        signal.removeEventListener('abort', give)
-        resolve()
-      }
-      const give = (): void => {
-        const at = this.gatewayWaiters.indexOf(take)
-        if (at >= 0) this.gatewayWaiters.splice(at, 1)
-        reject(new PeerError('cancelled'))
-      }
-      signal.addEventListener('abort', give, { once: true })
-      this.gatewayWaiters.push(take)
-    })
+  private gatewayDown(gateway: string): boolean {
+    return Date.now() - (this.gatewayDownAt.get(gateway) ?? -Infinity) < GATEWAY_DOWN_MS
   }
 
-  private gatewayRelease(): void {
-    const next = this.gatewayWaiters.shift()
-    if (next !== undefined) next()
-    else this.gatewaysInFlight -= 1
+  private readonly gatewaySlots = new Map<string, { inFlight: number; waiting: (() => void)[] }>()
+
+  /** `request` once `gateway` has one of its {@link GATEWAY_REQUESTS_IN_FLIGHT} slots: a gateway that stalls holds only its own. */
+  private async gatewayRequest<T>(gateway: string, signal: AbortSignal, request: () => Promise<T>): Promise<T> {
+    let slots = this.gatewaySlots.get(gateway)
+    if (slots === undefined) {
+      slots = { inFlight: 0, waiting: [] }
+      this.gatewaySlots.set(gateway, slots)
+    }
+    const held = slots
+    if (held.inFlight < GATEWAY_REQUESTS_IN_FLIGHT) held.inFlight += 1
+    else {
+      await new Promise<void>((resolve, reject) => {
+        const take = (): void => {
+          signal.removeEventListener('abort', give)
+          resolve()
+        }
+        const give = (): void => {
+          const at = held.waiting.indexOf(take)
+          if (at >= 0) held.waiting.splice(at, 1)
+          reject(new PeerError('cancelled'))
+        }
+        signal.addEventListener('abort', give, { once: true })
+        held.waiting.push(take)
+      })
+    }
+    try {
+      // Marked down while this waited: fail at once so the next gateway is asked.
+      if (this.gatewayDown(gateway)) throw new PeerError('failed a block moments ago')
+      return await request()
+    } finally {
+      const nextUp = held.waiting.shift()
+      if (nextUp !== undefined) nextUp()
+      else held.inFlight -= 1
+    }
   }
 
   private async gatewayBlock(gateway: string, cid: string, id: BlockId, signal: AbortSignal, began: () => void): Promise<Uint8Array> {

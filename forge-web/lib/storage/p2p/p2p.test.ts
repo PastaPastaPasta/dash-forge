@@ -656,6 +656,34 @@ describe('IpfsPeer against a kubo stand-in', () => {
       expect(kubo.state.cancels.length).toBeGreaterThan(0)
     })
 
+    it('does not let a gateway that never answers hold more blocks than it has slots for back from the next one', async () => {
+      const many = randomBytes(40 * 1024, 11)
+      const small = buildDag(many, 1024, 174)
+      const kubo = fakeKubo(small.blocks)
+      kubo.state.silent = true
+      const stalled: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          const m = /^https:\/\/([^/]+)\/ipfs\/([^?]+)\?format=raw$/.exec(url)
+          if (m === null) return new Response(null, { status: 400 })
+          if (m[1] === 'stall.example') {
+            stalled.push(url)
+            return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+          }
+          const c = CID.parse(m[2] as string)
+          const data = small.blocks.get(blockKey({ codec: c.code, digest: c.multihash.digest }))
+          return data === undefined ? new Response(null, { status: 404 }) : new Response(data as BodyInit)
+        }),
+      )
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://stall.example', 'https://b.example'] }, kubo.node)
+      const began = Date.now()
+      expect(await peer.readRange(CID.decode(cidBytes(small.root)).toString(), 0, many.length)).toEqual(many)
+      // Well inside the 10 s a stalled request holds its slot.
+      expect(Date.now() - began).toBeLessThan(6000)
+      expect(peer.stats.gatewayBlocks).toBeGreaterThan(8)
+    })
+
     it('never asks a gateway when the peer serves in time', async () => {
       const kubo = fakeKubo(dag.blocks)
       const fetcher = gatewayFetch('')
