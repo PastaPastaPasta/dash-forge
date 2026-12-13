@@ -22,6 +22,12 @@
  *   does not keep a spinner forever. Other scripts failing do not stop it: a host may inject
  *   its own (an analytics beacon Cloudflare adds at the edge, refused by the page CSP), or a
  *   visitor may block forge.dashhq.org's own beacon, and neither says anything about the app.
+ * - One of the app's own scripts failing before the app is up (a single 503 from the host, seen
+ *   live on forge.dashhq.org) leaves the static page, "Reading from Platform…" and all, up
+ *   forever: React never starts, so no error boundary or retry can run. The page is reloaded
+ *   then, from the error boundaries' budget (`auto-reload.ts`: {@link MAX_AUTO_RELOADS} per
+ *   {@link RELOAD_WINDOW_MS}); once that is spent it says the page did not finish loading, with a
+ *   Reload button. Watched until the app stops it, not only for {@link STOP_AFTER_MS}.
  * - The replayed action runs in an effect, without the user's click: browser APIs that need a
  *   fresh user activation (a popup, the clipboard, a passkey prompt) may refuse it. The sign-in
  *   sheet needs none; it asks for any of those on the user's next click inside it.
@@ -33,11 +39,16 @@
  * allows `'unsafe-inline'`.
  */
 
+import { MAX_AUTO_RELOADS, RELOAD_WINDOW_MS, RELOADS_KEY } from './auto-reload'
+
 /** The window property the inline script keeps its state on. */
 export const PREHYDRATION_KEY = '__forgePrehydration'
 
 /** How long the catcher waits for the app before giving up (and clearing the busy look). */
 export const STOP_AFTER_MS = 12_000
+
+/** How long after one of its scripts failed the page is reloaded. */
+export const RELOAD_AFTER_MS = 500
 
 /** How long a caught tap stays actionable. */
 export const INTENT_TTL_MS = 15_000
@@ -87,20 +98,55 @@ export function prehydrationScript(basePath = process.env.NEXT_PUBLIC_BASE_PATH 
     b.setAttribute('aria-busy','true');
     b.setAttribute('data-prehydrate-pending','');
   }
+  function stopCatching(){
+    clearTimeout(timer);
+    document.removeEventListener('click', onClick, true);
+    clearBusy();
+  }
+  function notLoaded(){
+    var add = function(){
+      if (!document.body || document.getElementById('forge-not-loaded')) return;
+      var d = document.createElement('div');
+      d.id = 'forge-not-loaded';
+      d.setAttribute('role', 'status');
+      d.className = 'fixed bottom-4 left-4 z-[60] flex items-center gap-2 rounded-full border border-caution/40 bg-white px-3 py-1.5 text-dense text-anvil-700 shadow-lg dark:bg-anvil-900 dark:text-anvil-200';
+      d.appendChild(document.createTextNode('This page didn\u2019t finish loading. '));
+      var r = document.createElement('button');
+      r.type = 'button';
+      r.className = 'font-medium underline';
+      r.textContent = 'Reload';
+      r.addEventListener('click', function(){ location.reload(); });
+      d.appendChild(r);
+      document.body.appendChild(d);
+    };
+    if (document.body) add(); else document.addEventListener('DOMContentLoaded', add);
+  }
+  function reloadOrSay(){
+    var now = Date.now(), recent = null;
+    try {
+      recent = JSON.parse(window.sessionStorage.getItem(${JSON.stringify(RELOADS_KEY)}) || '[]').filter(function(t){ return now - t < ${RELOAD_WINDOW_MS}; });
+      if (recent.length < ${MAX_AUTO_RELOADS}) {
+        window.sessionStorage.setItem(${JSON.stringify(RELOADS_KEY)}, JSON.stringify(recent.concat([now])));
+        setTimeout(function(){ location.reload(); }, ${RELOAD_AFTER_MS});
+        return;
+      }
+    } catch (_) {}
+    notLoaded();
+  }
   function onError(e){
     var t = e.target;
     if (!t || t.tagName !== 'SCRIPT') return;
     var src = t.src || '';
-    if (src.indexOf(location.origin + '/') === 0 && /\\/_next\\/static\\//.test(src)) state.stop();
+    if (src.indexOf(location.origin + '/') !== 0 || !/\\/_next\\/static\\//.test(src)) return;
+    state.stop();
+    reloadOrSay();
   }
-  var timer = setTimeout(function(){ state.stop(); }, ${STOP_AFTER_MS});
+  var timer = setTimeout(stopCatching, ${STOP_AFTER_MS});
   document.addEventListener('click', onClick, true);
   window.addEventListener('error', onError, true);
   state.stop = function(){
-    clearTimeout(timer);
-    document.removeEventListener('click', onClick, true);
+    stopCatching();
     window.removeEventListener('error', onError, true);
-    clearBusy();
   };
   window[KEY] = state;
 })();`
