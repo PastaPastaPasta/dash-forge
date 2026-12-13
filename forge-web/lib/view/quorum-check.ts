@@ -21,7 +21,7 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import { z } from 'zod'
 
 import { quorumEndpoint, type NetworkConfig } from '../constants'
-import { recentQuorumAnswer } from '../sdk/quorum-fetch'
+import { independentQuorumRequest, recentQuorumAnswer } from '../sdk/quorum-fetch'
 import { urlHost } from './format'
 
 /** One quorum's threshold public key, both as lowercase hex. */
@@ -304,7 +304,7 @@ async function fetchServiceKeys(endpoint: string, deps: Required<Pick<CrossCheck
       // Not an answer this parses: fetch it.
     }
   }
-  const resp = await deps.fetch(url, { signal: AbortSignal.timeout(deps.timeoutMs) })
+  const resp = await deps.fetch(url, { signal: independentQuorumRequest(AbortSignal.timeout(deps.timeoutMs)) })
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
   return parseQuorumService(await resp.json())
 }

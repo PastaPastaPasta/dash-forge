@@ -3,19 +3,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   BURST,
   CALL_DEADLINE_MS,
+  DEADLINE_GRACE_MS,
   DOWN_MS,
+  FAILOVER_WINDOW_MS,
   HEDGE_AFTER_MS,
   HEDGE_FLOOR,
   HEDGE_GRACE_MS,
   HEDGE_MAX_IN_FLIGHT,
   INTERVAL_MS,
   LOW_WATER,
+  READ_ANSWER_MS,
   RequestBudget,
   SHORT_WAIT_MS,
   STALL_MS,
   anyOf,
   dapiNodeOf,
   gatedFetch,
+  grpcTimeoutMs,
   rateLimitWaitMs,
   type BudgetChannel,
   type BudgetStorage,
@@ -700,6 +704,178 @@ describe('gatedFetch', () => {
       expect(sent.signal.aborted).toBe(false)
       caller.abort()
       expect(sent.signal.aborted).toBe(true)
+    })
+  })
+
+  // Wave 15: on live mainnet two repo pages went quiet 2.4 s in and never rendered. The wasm
+  // transport puts no deadline on an attempt, so a read sent to a node that takes it and never
+  // answers waited forever once the hedge budget was spent.
+  describe('a node that takes a request and never answers', () => {
+    /** A node that never answers; it only stops when the request is aborted. */
+    function silent(...nodes: string[]) {
+      return vi.fn(async (req: Request) => {
+        if (!nodes.includes(new URL(req.url).origin)) return ok()
+        return new Promise<Response>((_, reject) => {
+          req.signal.addEventListener('abort', () => reject(req.signal.reason ?? new DOMException('aborted', 'AbortError')))
+        })
+      })
+    }
+    /** Spend this window's hedges, as a cold page's first slow reads do. */
+    function spendHedges(budget: RequestBudget): void {
+      for (let i = 0; i < HEDGE_FLOOR; i++) {
+        budget.startHedge(NODE)
+        budget.hedgeDone()
+      }
+    }
+    const at = (node: string, method = 'getDocuments'): string => `${node}//org.dash.platform.dapi.v0.Platform/${method}`
+
+    it('answers a read with Unavailable after READ_ANSWER_MS and keeps the node out of rotation', async () => {
+      const budget = withNodes()
+      budget.setNodes([NODE, OTHER, THIRD])
+      spendHedges(budget)
+      budget.noteReply(89)
+      const base = silent(NODE)
+      const gated = gatedFetch(base as unknown as typeof fetch, budget)
+      const pending = gated(METHOD, { method: 'POST', headers: { 'grpc-timeout': '15000000u' } })
+      await vi.advanceTimersByTimeAsync(READ_ANSWER_MS - 1)
+      expect(await settled(pending)).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      const reply = await pending
+      expect(reply.headers.get('grpc-status')).toBe('14')
+      expect((base.mock.calls[0]?.[0] as Request).signal.aborted).toBe(true)
+      expect(budget.isDown(NODE)).toBe(true)
+      // The SDK's next attempt to that node is refused at once, without a request.
+      expect((await gated(METHOD, { method: 'POST' })).headers.get('grpc-status')).toBe('14')
+      expect(base).toHaveBeenCalledTimes(1)
+    })
+
+    it('replays the wave-14 hang: an SDK read rotating over its nodes finishes on the next node', async () => {
+      const budget = withNodes()
+      const nodes = [NODE, OTHER, THIRD]
+      budget.setNodes(nodes)
+      spendHedges(budget)
+      const base = silent(NODE)
+      const gated = gatedFetch(base as unknown as typeof fetch, budget)
+      // The page's earlier reads answered fast (89 ms median on mainnet).
+      expect((await gated(at(THIRD), { method: 'POST' })).headers.get('grpc-status')).toBe('0')
+      // The SDK's attempts: one node after another until a reply that is not a refusal.
+      const read = (async (): Promise<string> => {
+        for (const node of nodes) {
+          const reply = await gated(at(node), { method: 'POST', headers: { 'grpc-timeout': '15000000u' } })
+          if (reply.headers.get('grpc-status') === '0') return node
+        }
+        throw new Error('no node answered')
+      })()
+      await vi.advanceTimersByTimeAsync(READ_ANSWER_MS + 10)
+      expect(await settled(read)).toBe(true)
+      expect(await read).toBe(OTHER)
+    })
+
+    it('cuts off a hedged read when both its node and the hedge stay silent', async () => {
+      const budget = withNodes()
+      budget.noteReply(89)
+      const base = silent(NODE, OTHER, THIRD, FOURTH)
+      const pending = gatedFetch(base as unknown as typeof fetch, budget)(METHOD, { method: 'POST' })
+      await vi.advanceTimersByTimeAsync(HEDGE_AFTER_MS)
+      expect(base).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(READ_ANSWER_MS - HEDGE_AFTER_MS + HEDGE_GRACE_MS)
+      expect(await settled(pending)).toBe(true)
+      expect((await pending).headers.get('grpc-status')).toBe('14')
+      for (const call of base.mock.calls) expect((call[0] as Request).signal.aborted).toBe(true)
+      expect(budget.isDown(NODE)).toBe(true)
+    })
+
+    it('cuts off a body that stops mid-reply at its grpc-timeout plus DEADLINE_GRACE_MS', async () => {
+      const budget = withNodes()
+      const base = vi.fn(async (req: Request) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new Uint8Array([0, 0, 0, 0, 9]))
+            req.signal.addEventListener('abort', () => c.error(req.signal.reason))
+          },
+        })
+        return new Response(body, { status: 200, headers: { 'content-type': 'application/grpc-web+proto' } })
+      })
+      const reply = await gatedFetch(base as unknown as typeof fetch, budget)(METHOD, { method: 'POST', headers: { 'grpc-timeout': '15000000u' } })
+      const reading = reply.arrayBuffer()
+      reading.catch(() => undefined)
+      await vi.advanceTimersByTimeAsync(15_000 + DEADLINE_GRACE_MS - 1)
+      expect(await settled(reading)).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(reading).rejects.toThrow('node did not answer in time')
+    })
+
+    it('on a link that has not proven fast, waits for the grpc-timeout instead of cutting a read at READ_ANSWER_MS', async () => {
+      const budget = withNodes()
+      // A slow link: the last fast reply is older than the window.
+      budget.noteReply(89)
+      await vi.advanceTimersByTimeAsync(FAILOVER_WINDOW_MS + 1)
+      budget.noteReply(6500)
+      spendHedges(budget)
+      const base = silent(NODE)
+      const pending = gatedFetch(base as unknown as typeof fetch, budget)(METHOD, { method: 'POST', headers: { 'grpc-timeout': '15000000u' } })
+      await vi.advanceTimersByTimeAsync(READ_ANSWER_MS * 2)
+      expect(await settled(pending)).toBe(false)
+      await vi.advanceTimersByTimeAsync(15_000 + DEADLINE_GRACE_MS - READ_ANSWER_MS * 2)
+      expect((await pending).headers.get('grpc-status')).toBe('14')
+    })
+
+    it('never fires at once on a grpc-timeout longer than a timer can hold', async () => {
+      const budget = withNodes()
+      const base = silent(NODE)
+      const pending = gatedFetch(base as unknown as typeof fetch, budget)(at(NODE, 'broadcastStateTransition'), { method: 'POST', headers: { 'grpc-timeout': '99999999H' } })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await settled(pending)).toBe(false)
+      expect((base.mock.calls[0]?.[0] as Request).signal.aborted).toBe(false)
+    })
+
+    it('gives a state transition only its own grpc-timeout, and the read cutoff never', async () => {
+      const budget = withNodes()
+      const base = silent(NODE)
+      const broadcast = at(NODE, 'broadcastStateTransition')
+      const pending = gatedFetch(base as unknown as typeof fetch, budget)(broadcast, { method: 'POST', headers: { 'grpc-timeout': '30S' } })
+      await vi.advanceTimersByTimeAsync(30_000 + DEADLINE_GRACE_MS - 1)
+      expect(await settled(pending)).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect((await pending).headers.get('grpc-status')).toBe('14')
+      expect(base).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves a read the SDK gives minutes (a long reply) to its own bound', async () => {
+      const budget = withNodes()
+      spendHedges(budget)
+      const base = silent(NODE)
+      const pending = gatedFetch(base as unknown as typeof fetch, budget)(at(NODE, 'getBlocks'), { method: 'POST', headers: { 'grpc-timeout': '5M' } })
+      await vi.advanceTimersByTimeAsync(READ_ANSWER_MS * 2)
+      expect(await settled(pending)).toBe(false)
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + DEADLINE_GRACE_MS)
+      expect((await pending).headers.get('grpc-status')).toBe('14')
+    })
+
+    it('does not count the caller’s own abort as a node that did not answer', async () => {
+      const budget = withNodes()
+      spendHedges(budget)
+      const base = silent(NODE)
+      const caller = new AbortController()
+      const pending = gatedFetch(base as unknown as typeof fetch, budget)(METHOD, { method: 'POST', signal: caller.signal })
+      pending.catch(() => undefined)
+      await vi.advanceTimersByTimeAsync(1000)
+      caller.abort()
+      await expect(pending).rejects.toThrow()
+      expect(budget.isDown(NODE)).toBe(false)
+    })
+
+    it('reads grpc-timeout in every unit gRPC allows', () => {
+      const h = (v: string): Headers => new Headers({ 'grpc-timeout': v })
+      expect(grpcTimeoutMs(h('15000000u'))).toBe(15_000)
+      expect(grpcTimeoutMs(h('8000m'))).toBe(8000)
+      expect(grpcTimeoutMs(h('30S'))).toBe(30_000)
+      expect(grpcTimeoutMs(h('5M'))).toBe(300_000)
+      expect(grpcTimeoutMs(h('1H'))).toBe(3_600_000)
+      expect(grpcTimeoutMs(h('20000000n'))).toBe(20)
+      expect(grpcTimeoutMs(h('123456789S'))).toBeNull()
+      expect(grpcTimeoutMs(h('15s'))).toBeNull()
+      expect(grpcTimeoutMs(new Headers())).toBeNull()
     })
   })
 

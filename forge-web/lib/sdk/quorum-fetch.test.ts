@@ -1,6 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { isQuorumKeyRequest, QUORUM_CACHE_MAX_AGE_MS, QUORUM_FETCH_TIMEOUT_MS, quorumFetch, recentQuorumAnswer, type QuorumStorage } from './quorum-fetch'
+import {
+  independentQuorumRequest,
+  isQuorumKeyRequest,
+  onQuorumLag,
+  QUORUM_CACHE_MAX_AGE_MS,
+  QUORUM_FETCH_TIMEOUT_MS,
+  QUORUM_LAG_HOLD_MS,
+  QUORUM_REUSE_MS,
+  quorumFetch,
+  quorumLagSince,
+  recentQuorumAnswer,
+  resetQuorumFetchState,
+  type QuorumStorage,
+} from './quorum-fetch'
 
 const BASE = 'https://quorums.testnet.networks.dash.org'
 const LIST = JSON.stringify({ success: true, data: [{ quorum_hash: '00ab', key: '88c1' }] })
@@ -25,6 +38,7 @@ function slowFetch(ms: number | null, body = LIST, status = 200): typeof fetch {
 
 afterEach(() => {
   vi.useRealTimers()
+  resetQuorumFetchState()
 })
 
 describe('isQuorumKeyRequest', () => {
@@ -137,5 +151,124 @@ describe('quorumFetch', () => {
     const init = { method: 'POST', body: 'x' }
     await f('https://68.67.122.3:1443/org.dash.platform.dapi.v0.Platform/getDocuments', init)
     expect(base).toHaveBeenLastCalledWith('https://68.67.122.3:1443/org.dash.platform.dapi.v0.Platform/getDocuments', init)
+  })
+})
+
+// Wave 15: after a quorum rotation the mainnet quorum service (behind a CDN that keeps each list
+// about 30 s, with no Cache-Control) kept answering the old list; wasm-sdk asked for both lists
+// again about once a second (19 pairs in 28 s) and the page showed nothing but a spinner.
+describe('a stale quorum list after a rotation', () => {
+  const STALE = JSON.stringify({ success: true, data: [{ quorum_hash: '00ab', key: '88c1' }] })
+  const CAUGHT_UP = JSON.stringify({ success: true, data: [{ quorum_hash: '00cd', key: '99d2' }, { quorum_hash: '00ab', key: '88c1' }] })
+  let n = 0
+  /** A service of its own per test: the answers this page got are kept per URL. */
+  const service = (): string => `https://quorums-${++n}.example.org`
+  /** The CDN's copy: the same stale list, every time. */
+  function cdn(body: () => string = () => STALE) {
+    return vi.fn(async () => new Response(body(), { status: 200, headers: { 'content-type': 'application/json', 'x-cache': 'Hit from cloudfront' } }))
+  }
+  const deps = { storage: () => memory(), now: () => Date.now() }
+
+  it('answers a list asked for again at once from the answer just received, without a request', async () => {
+    vi.useFakeTimers()
+    const base = service()
+    const net = cdn()
+    const f = quorumFetch(net as unknown as typeof fetch, () => base, deps)
+    expect(await (await f(`${base}/quorums`)).text()).toBe(STALE)
+    await vi.advanceTimersByTimeAsync(1000)
+    const again = await f(`${base}/quorums`)
+    expect(await again.text()).toBe(STALE)
+    expect(again.url).toBe(`${base}/quorums`)
+    expect(net).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(QUORUM_REUSE_MS)
+    await f(`${base}/quorums`)
+    expect(net).toHaveBeenCalledTimes(2)
+  })
+
+  it('says the page waits for the new quorum from the SDK’s first repeat ask, until the list changes', async () => {
+    vi.useFakeTimers()
+    const base = service()
+    let body = STALE
+    const f = quorumFetch(cdn(() => body) as unknown as typeof fetch, () => base, deps)
+    const changes = vi.fn()
+    const off = onQuorumLag(changes)
+    await f(`${base}/quorums`)
+    expect(quorumLagSince()).toBeNull()
+    await vi.advanceTimersByTimeAsync(1000)
+    const since = Date.now()
+    await f(`${base}/quorums`)
+    expect(quorumLagSince()).toBe(since)
+    expect(changes).toHaveBeenCalledTimes(1)
+    // Still asking: still waiting, since the first ask.
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      await f(`${base}/quorums`)
+    }
+    expect(quorumLagSince()).toBe(since)
+    // The service caught up: the status ends with the new list.
+    body = CAUGHT_UP
+    await vi.advanceTimersByTimeAsync(QUORUM_REUSE_MS)
+    expect(await (await f(`${base}/quorums`)).text()).toBe(CAUGHT_UP)
+    expect(quorumLagSince()).toBeNull()
+    expect(changes).toHaveBeenCalledTimes(2)
+    off()
+  })
+
+  it('ends the status QUORUM_LAG_HOLD_MS after the SDK stopped asking', async () => {
+    vi.useFakeTimers()
+    const base = service()
+    const f = quorumFetch(cdn() as unknown as typeof fetch, () => base, deps)
+    await f(`${base}/quorums`)
+    await vi.advanceTimersByTimeAsync(500)
+    await f(`${base}/quorums`)
+    expect(quorumLagSince()).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(QUORUM_LAG_HOLD_MS - 1)
+    expect(quorumLagSince()).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(quorumLagSince()).toBeNull()
+  })
+
+  it('is not set by the app’s own re-read of the list (the quorum cross-check)', async () => {
+    vi.useFakeTimers()
+    const base = service()
+    const f = quorumFetch(cdn() as unknown as typeof fetch, () => base, deps)
+    await f(`${base}/quorums`)
+    await vi.advanceTimersByTimeAsync(2000)
+    await f(`${base}/quorums`, { signal: independentQuorumRequest(new AbortController().signal) })
+    expect(quorumLagSince()).toBeNull()
+  })
+
+  it('is not set by a reconnect or by the other lists', async () => {
+    vi.useFakeTimers()
+    const base = service()
+    const f = quorumFetch(cdn() as unknown as typeof fetch, () => base, deps)
+    await f(`${base}/quorums`)
+    await f(`${base}/previous`)
+    await vi.advanceTimersByTimeAsync(1000)
+    await f(`${base}/previous`)
+    await f(`${base}/masternodes`)
+    expect(quorumLagSince()).toBeNull()
+    // A reconnect comes 15 s or more after the last one.
+    await vi.advanceTimersByTimeAsync(15_000)
+    await f(`${base}/quorums`)
+    expect(quorumLagSince()).toBeNull()
+  })
+
+  it('replays the live loop: 28 s of asks once a second send far fewer requests and show the wait throughout', async () => {
+    vi.useFakeTimers()
+    const base = service()
+    const net = cdn()
+    const f = quorumFetch(net as unknown as typeof fetch, () => base, deps)
+    await f(`${base}/quorums`)
+    await f(`${base}/previous`)
+    const seen: (number | null)[] = []
+    for (let s = 1; s <= 28; s++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      await Promise.all([f(`${base}/quorums`), f(`${base}/previous`)])
+      seen.push(quorumLagSince())
+    }
+    // Live: 19 pairs in 28 s, every one the same copy. Now about one pair every QUORUM_REUSE_MS.
+    expect(net.mock.calls.length).toBeLessThanOrEqual(2 * (1 + Math.ceil(28_000 / QUORUM_REUSE_MS)))
+    expect(seen.every((t) => t !== null && t === seen[0])).toBe(true)
   })
 })
