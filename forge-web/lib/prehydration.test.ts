@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { consumePrehydrationIntent, INTENT_TTL_MS, PREHYDRATION_KEY, prehydrationScript, RELOAD_AFTER_MS, STOP_AFTER_MS, stopPrehydrationCatcher, takeKuboPair } from './prehydration'
 
@@ -54,12 +54,18 @@ describe('what stops the catcher early', () => {
       addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners[type] = fn),
       removeEventListener: (type: string) => void delete listeners[type],
     }
-    const doc = { addEventListener: () => undefined, removeEventListener: () => undefined, querySelectorAll: () => [] }
+    const docListeners: Record<string, unknown> = {}
+    const doc = {
+      addEventListener: (type: string, fn: unknown) => void (docListeners[type] = fn),
+      removeEventListener: (type: string) => void delete docListeners[type],
+      querySelectorAll: () => [],
+    }
     const location = { origin: 'https://forge.example', hash: '' }
     new Function('window', 'document', 'setTimeout', 'clearTimeout', 'location', prehydrationScript())(w, doc, () => 0, () => undefined, location)
     return {
       fire: (src, tag = 'SCRIPT') => listeners['error']?.({ target: { tagName: tag, src } }),
-      stopped: () => listeners['error'] === undefined,
+      // The tap catcher stopped (the load error itself is still watched, for the reload).
+      stopped: () => docListeners['click'] === undefined,
     }
   }
 
@@ -89,6 +95,9 @@ describe('what stops the catcher early', () => {
 // Wave 15: one 503 on one of the page's own scripts (seen live on forge.dashhq.org) left the static
 // "Reading from Platform…" page up forever: React never started, so nothing could retry.
 describe('one of the app’s own scripts failing before the app is up', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
   const OWN = 'https://forge.example/_next/static/chunks/7202-918ece5f09cfc949.js'
   /** The real inline script on a fake window with storage, timers and a body. */
   function page(reloads: number[] = []) {
@@ -112,7 +121,16 @@ describe('one of the app’s own scripts failing before the app is up', () => {
       createElement: el,
       createTextNode: (text: string) => ({ text }),
     }
+    body.children = []
+    ;(body as unknown as { removeChild: (c: unknown) => void }).removeChild = (c) => void body.children.splice(body.children.indexOf(c), 1)
+    const realAppend = body.appendChild
+    body.appendChild = (c) => {
+      ;(c as { parentNode?: unknown }).parentNode = body
+      realAppend(c)
+    }
+    const navigator = { onLine: true }
     const w: Record<string, unknown> = {
+      navigator,
       addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners[type] = fn),
       removeEventListener: (type: string) => void delete listeners[type],
       sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
@@ -130,6 +148,11 @@ describe('one of the app’s own scripts failing before the app is up', () => {
       body,
       store,
       fire: (src: string) => listeners['error']?.({ target: { tagName: 'SCRIPT', src } }),
+      goOffline: () => void (navigator.onLine = false),
+      goOnline: () => {
+        navigator.onLine = true
+        listeners['online']?.({})
+      },
       advance(ms: number) {
         now += ms
         for (const t of timers) if (t.at <= now) {
@@ -145,11 +168,11 @@ describe('one of the app’s own scripts failing before the app is up', () => {
   it('reloads the page, counting the reload in the error boundaries’ budget', () => {
     const p = page()
     p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS - 1)
     expect(p.reload).not.toHaveBeenCalled()
-    p.advance(RELOAD_AFTER_MS)
+    p.advance(1)
     expect(p.reload).toHaveBeenCalledTimes(1)
     expect(JSON.parse(p.store.get('forge.autoReloads') ?? '[]')).toHaveLength(1)
-    vi.restoreAllMocks()
   })
 
   it('still reloads for a script that fails after STOP_AFTER_MS, while the app is not up', () => {
@@ -158,7 +181,6 @@ describe('one of the app’s own scripts failing before the app is up', () => {
     p.fire(OWN)
     p.advance(RELOAD_AFTER_MS)
     expect(p.reload).toHaveBeenCalledTimes(1)
-    vi.restoreAllMocks()
   })
 
   it('once the budget is spent, says the page did not finish loading, with a Reload button', () => {
@@ -172,7 +194,36 @@ describe('one of the app’s own scripts failing before the app is up', () => {
     expect(notice.children[1]?.textContent).toBe('Reload')
     notice.children[1]?.onclick?.()
     expect(p.reload).toHaveBeenCalledTimes(1)
-    vi.restoreAllMocks()
+    // The app came up after all: the notice goes.
+    p.appUp()
+    expect(p.body.children).toHaveLength(0)
+  })
+
+  it('does not reload for a chunk the app can do without: it comes up within RELOAD_AFTER_MS', () => {
+    const p = page()
+    p.fire('https://forge.example/_next/static/chunks/evo-sdk.1b744cb94a395ac3.js')
+    p.advance(RELOAD_AFTER_MS - 1)
+    p.appUp()
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).not.toHaveBeenCalled()
+    expect(p.store.get('forge.autoReloads')).toBe('[]')
+  })
+
+  it('waits for the browser to be back online before reloading', () => {
+    const p = page()
+    p.goOffline()
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS * 3)
+    expect(p.reload).not.toHaveBeenCalled()
+    p.goOnline()
+    expect(p.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads for its own chunk under an IPFS path gateway prefix', () => {
+    const p = page()
+    p.fire('https://forge.example/ipfs/bafy/_next/static/chunks/main-app.js')
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).toHaveBeenCalledTimes(1)
   })
 
   it('does nothing once the app is up, or for scripts that are not the app’s', () => {
@@ -185,7 +236,6 @@ describe('one of the app’s own scripts failing before the app is up', () => {
     p.advance(RELOAD_AFTER_MS)
     expect(p.reload).not.toHaveBeenCalled()
     expect(p.body.children).toHaveLength(0)
-    vi.restoreAllMocks()
   })
 })
 
