@@ -114,6 +114,13 @@ export const HEDGE_GRACE_MS = 500
  */
 export const READ_ANSWER_MS = 6000
 /**
+ * The {@link READ_ANSWER_MS} cutoff applies only while this tab has had a reply this fast within
+ * {@link FAILOVER_WINDOW_MS}: on a link where every request takes seconds (a slow mobile link, a
+ * cold TLS handshake on each node), a quiet node is the link, not the node, and only the
+ * `grpc-timeout` bound below applies.
+ */
+export const FAST_REPLY_MS = 1500
+/**
  * Every DAPI request is also cut off this long after the `grpc-timeout` the SDK sent with it
  * (15 s for page reads, minutes for a stream), body included: the bound native rs-dapi-client
  * puts on each attempt, which the node itself only applies until its reply starts.
@@ -396,6 +403,19 @@ export class RequestBudget implements DapiBudget {
     return other
   }
 
+  /** When this tab last had a reply within {@link FAST_REPLY_MS} of sending. */
+  private fastAt = -Infinity
+
+  /** @internal A reply came `latencyMs` after its request was sent. */
+  noteReply(latencyMs: number, now = Date.now()): void {
+    if (latencyMs <= FAST_REPLY_MS) this.fastAt = now
+  }
+
+  /** @internal Whether this tab's link has proven fast lately ({@link FAST_REPLY_MS}). */
+  linkFast(now = Date.now()): boolean {
+    return now - this.fastAt <= FAILOVER_WINDOW_MS
+  }
+
   /** @internal A hedge from {@link startHedge} settled. */
   hedgeDone(): void {
     this.hedgesInFlight = Math.max(0, this.hedgesInFlight - 1)
@@ -605,6 +625,8 @@ const READ_PATH = /\/org\.dash\.platform\.dapi\.v0\.Platform\/get[A-Za-z]+$/
 
 /** A read sent with a `grpc-timeout` longer than this expects a long reply: no {@link READ_ANSWER_MS} cutoff. */
 const LONG_READ_MS = 60_000
+/** The longest delay `setTimeout` keeps (a longer one fires at once). */
+const MAX_TIMER_MS = 2_147_483_647
 
 const GRPC_TIMEOUT_UNIT_MS: Readonly<Record<string, number>> = { H: 3_600_000, M: 60_000, S: 1000, m: 1, u: 1e-3, n: 1e-6 }
 
@@ -616,20 +638,22 @@ export function grpcTimeoutMs(headers: Headers): number | null {
 
 /**
  * A signal that aborts with a `TimeoutError` when `request`'s node has not answered in time: a
- * Platform read with no reply after {@link READ_ANSWER_MS}, any request (body included) after its
- * `grpc-timeout` plus {@link DEADLINE_GRACE_MS}. `answered()` stops the first clock once the reply
- * has begun. Null when neither applies (no `grpc-timeout` and not a read).
+ * Platform read with no reply after {@link READ_ANSWER_MS} while the link has proven fast
+ * ({@link RequestBudget.linkFast}), any request (body included) after its `grpc-timeout` plus
+ * {@link DEADLINE_GRACE_MS}. `answered()` stops the first clock once the reply has begun. Null
+ * when neither applies (no `grpc-timeout` and not a read).
  */
-function noAnswerDeadline(request: Request): { readonly signal: AbortSignal; readonly answered: () => void } | null {
+function noAnswerDeadline(budget: RequestBudget, request: Request): { readonly signal: AbortSignal; readonly answered: () => void } | null {
   const grpc = grpcTimeoutMs(request.headers)
   // A read the SDK gives minutes (one whose reply runs to megabytes) keeps only its own bound.
   const read = READ_PATH.test(new URL(request.url).pathname) && (grpc === null || grpc <= LONG_READ_MS)
-  if (!read && grpc === null) return null
+  const whole = grpc === null || grpc + DEADLINE_GRACE_MS > MAX_TIMER_MS ? null : grpc + DEADLINE_GRACE_MS
+  if (!read && whole === null) return null
   const controller = new AbortController()
   const cut = (): void => controller.abort(new DOMException(NO_ANSWER, 'TimeoutError'))
-  const first = read ? setTimeout(cut, READ_ANSWER_MS) : undefined
+  const first = read ? setTimeout(() => budget.linkFast() && cut(), READ_ANSWER_MS) : undefined
   // Left to run after the reply: aborting a request whose body was read changes nothing.
-  if (grpc !== null) setTimeout(cut, grpc + DEADLINE_GRACE_MS)
+  if (whole !== null) setTimeout(cut, whole)
   return { signal: controller.signal, answered: () => clearTimeout(first) }
 }
 
@@ -638,18 +662,25 @@ function noAnswerDeadline(request: Request): { readonly signal: AbortSignal; rea
  * deadline ({@link noAnswerDeadline}) on top. The request is built once, with its body as bytes
  * (see {@link gatedFetch}), never copied from another Request.
  */
-function sendBounded(base: typeof fetch, request: Request, signal: AbortSignal, build: (signal: AbortSignal) => Request): Promise<Response> {
-  const deadline = noAnswerDeadline(request)
-  if (deadline === null) return base(build(signal))
-  return base(build(anyOf(signal, deadline.signal))).then(
+function sendBounded(
+  base: typeof fetch,
+  budget: RequestBudget,
+  request: Request,
+  signal: AbortSignal,
+  build: (signal: AbortSignal) => Request,
+): Promise<Response> {
+  const sentAt = Date.now()
+  const deadline = noAnswerDeadline(budget, request)
+  return base(build(deadline === null ? signal : anyOf(signal, deadline.signal))).then(
     (response) => {
-      deadline.answered()
+      deadline?.answered()
+      budget.noteReply(Date.now() - sentAt)
       return response
     },
     (e: unknown) => {
-      deadline.answered()
+      deadline?.answered()
       // Cut off: say so, whatever the fetch rejected with.
-      throw deadline.signal.aborted && !signal.aborted ? deadline.signal.reason : e
+      throw deadline !== null && deadline.signal.aborted && !signal.aborted ? deadline.signal.reason : e
     },
   )
 }
@@ -698,7 +729,7 @@ function delay<T>(ms: number, value: T): { readonly promise: Promise<T>; readonl
 /**
  * A signal that aborts when either does: `AbortSignal.any` where the browser has it (Safari 17.4,
  * Chrome 116, Firefox 124), else a controller that follows both. The fallback's listeners stay on
- * `a` until it aborts or is collected; it only serves hedged document reads on older browsers.
+ * `a` until it aborts or is collected; it only serves DAPI requests on older browsers.
  */
 export function anyOf(a: AbortSignal, b: AbortSignal): AbortSignal {
   if (typeof AbortSignal.any === 'function') return AbortSignal.any([a, b])
@@ -733,7 +764,7 @@ async function sendHedged(
 ): Promise<Answer> {
   const url = new URL(request.url)
   if (!HEDGED_PATH.test(url.pathname)) {
-    return { response: await sendBounded(base, request, request.signal, (signal) => new Request(request, { body, signal })), from: node }
+    return { response: await sendBounded(base, budget, request, request.signal, (signal) => new Request(request, { body, signal })), from: node }
   }
 
   const send = (to: string): { readonly outcome: Promise<Outcome>; readonly controller: AbortController } => {
@@ -749,7 +780,7 @@ async function sendHedged(
             body,
             signal,
           })
-    const outcome = sendBounded(base, request, anyOf(request.signal, controller.signal), build).then(
+    const outcome = sendBounded(base, budget, request, anyOf(request.signal, controller.signal), build).then(
       (response): Outcome => ({ from: to, response }),
       (error: unknown): Outcome => ({ from: to, error }),
     )

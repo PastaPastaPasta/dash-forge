@@ -10,6 +10,7 @@ import {
   quorumFetch,
   quorumLagSince,
   recentQuorumAnswer,
+  resetQuorumFetchState,
   type QuorumStorage,
 } from './quorum-fetch'
 
@@ -36,6 +37,7 @@ function slowFetch(ms: number | null, body = LIST, status = 200): typeof fetch {
 
 afterEach(() => {
   vi.useRealTimers()
+  resetQuorumFetchState()
 })
 
 describe('isQuorumKeyRequest', () => {
@@ -165,11 +167,6 @@ describe('a stale quorum list after a rotation', () => {
     return vi.fn(async () => new Response(body(), { status: 200, headers: { 'content-type': 'application/json', 'x-cache': 'Hit from cloudfront' } }))
   }
   const deps = { storage: () => memory(), now: () => Date.now() }
-
-  afterEach(async () => {
-    // The lag status is the page's: let it lapse so the next test starts without one.
-    await vi.advanceTimersByTimeAsync(QUORUM_LAG_HOLD_MS)
-  })
 
   it('answers a list asked for again at once from the answer just received, without a request', async () => {
     vi.useFakeTimers()

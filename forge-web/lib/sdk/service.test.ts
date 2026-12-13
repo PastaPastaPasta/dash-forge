@@ -1097,3 +1097,29 @@ describe('EvoSdkService: cleanup clears an urgent swap', () => {
     expect(svc.generation).toBe(3)
   })
 })
+
+describe('the SDK asking the quorum service again inside a read (wave 15)', () => {
+  it('shows as a quorum wait from the first repeat ask, and tells subscribers', async () => {
+    vi.useFakeTimers()
+    const { quorumFetch, resetQuorumFetchState, QUORUM_LAG_HOLD_MS } = await import('./quorum-fetch')
+    try {
+      const svc = new EvoSdkService(vi.fn(), manualClock())
+      const changes = vi.fn()
+      svc.subscribe(changes)
+      const base = 'https://quorums.service-test.example.org'
+      const list = JSON.stringify({ success: true, data: [{ quorum_hash: '00ab', key: '88c1' }] })
+      const f = quorumFetch((async () => new Response(list)) as unknown as typeof fetch, () => base, { storage: () => null, now: () => Date.now() })
+      await f(`${base}/quorums`)
+      expect(svc.quorumWaitSince).toBeNull()
+      await vi.advanceTimersByTimeAsync(1000)
+      await f(`${base}/quorums`)
+      expect(svc.quorumWaitSince).toBe(Date.now())
+      expect(changes).toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(QUORUM_LAG_HOLD_MS)
+      expect(svc.quorumWaitSince).toBeNull()
+    } finally {
+      resetQuorumFetchState()
+      vi.useRealTimers()
+    }
+  })
+})

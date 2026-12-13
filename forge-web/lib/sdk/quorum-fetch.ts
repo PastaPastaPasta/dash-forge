@@ -173,6 +173,14 @@ function noteNewList(): void {
   setLag(null)
 }
 
+/** @internal Forget this page's answers and lag status (tests). */
+export function resetQuorumFetchState(): void {
+  fresh.clear()
+  answered.clear()
+  clearTimeout(lagTimer)
+  lagSince = null
+}
+
 const isCurrentList = (url: string): boolean => /\/quorums\/*(?:[?#]|$)/.test(url)
 
 /**
