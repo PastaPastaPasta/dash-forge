@@ -103,6 +103,22 @@ export const HEDGE_FLOOR = 3
  * fail-over is not held up by a hedge that is slow too.
  */
 export const HEDGE_GRACE_MS = 500
+/**
+ * A Platform read (`Platform/get…`) with no reply from its node after this long is cut off and
+ * answered with a refusal, so the SDK sends its next attempt to another node. The wasm transport
+ * puts no deadline of its own on an attempt (rs-dapi-client bounds attempts with
+ * `tokio::time::timeout` off wasm only), so a node that takes the request and never answers held
+ * the read, and the page, forever once the hedge budget was spent: seen live on mainnet
+ * (2026-12-12), two repo pages went quiet 2.4 s in and never rendered. On mainnet a read answers
+ * in 89 ms at the median and none of 797 took over 3 s.
+ */
+export const READ_ANSWER_MS = 6000
+/**
+ * Every DAPI request is also cut off this long after the `grpc-timeout` the SDK sent with it
+ * (15 s for page reads, minutes for a stream), body included: the bound native rs-dapi-client
+ * puts on each attempt, which the node itself only applies until its reply starts.
+ */
+export const DEADLINE_GRACE_MS = 2000
 
 /** The gateway's window: no reset is longer. */
 const MAX_RESET_MS = 60_000
@@ -577,6 +593,67 @@ function isAbort(e: unknown): boolean {
   return e instanceof DOMException && e.name === 'AbortError'
 }
 
+/** The reason a request is cut off with when its node does not answer in time ({@link READ_ANSWER_MS}). */
+const NO_ANSWER = 'node did not answer in time'
+
+function isNoAnswer(e: unknown): boolean {
+  return e instanceof DOMException && e.name === 'TimeoutError' && e.message === NO_ANSWER
+}
+
+/** Platform reads: idempotent queries, safe to cut off and send elsewhere. */
+const READ_PATH = /\/org\.dash\.platform\.dapi\.v0\.Platform\/get[A-Za-z]+$/
+
+/** A read sent with a `grpc-timeout` longer than this expects a long reply: no {@link READ_ANSWER_MS} cutoff. */
+const LONG_READ_MS = 60_000
+
+const GRPC_TIMEOUT_UNIT_MS: Readonly<Record<string, number>> = { H: 3_600_000, M: 60_000, S: 1000, m: 1, u: 1e-3, n: 1e-6 }
+
+/** The `grpc-timeout` header in ms (gRPC over HTTP2: up to 8 digits and a unit), or null. */
+export function grpcTimeoutMs(headers: Headers): number | null {
+  const m = /^(\d{1,8})([HMSmun])$/.exec(headers.get('grpc-timeout')?.trim() ?? '')
+  return m === null ? null : Number(m[1]) * (GRPC_TIMEOUT_UNIT_MS[m[2] as string] as number)
+}
+
+/**
+ * A signal that aborts with a `TimeoutError` when `request`'s node has not answered in time: a
+ * Platform read with no reply after {@link READ_ANSWER_MS}, any request (body included) after its
+ * `grpc-timeout` plus {@link DEADLINE_GRACE_MS}. `answered()` stops the first clock once the reply
+ * has begun. Null when neither applies (no `grpc-timeout` and not a read).
+ */
+function noAnswerDeadline(request: Request): { readonly signal: AbortSignal; readonly answered: () => void } | null {
+  const grpc = grpcTimeoutMs(request.headers)
+  // A read the SDK gives minutes (one whose reply runs to megabytes) keeps only its own bound.
+  const read = READ_PATH.test(new URL(request.url).pathname) && (grpc === null || grpc <= LONG_READ_MS)
+  if (!read && grpc === null) return null
+  const controller = new AbortController()
+  const cut = (): void => controller.abort(new DOMException(NO_ANSWER, 'TimeoutError'))
+  const first = read ? setTimeout(cut, READ_ANSWER_MS) : undefined
+  // Left to run after the reply: aborting a request whose body was read changes nothing.
+  if (grpc !== null) setTimeout(cut, grpc + DEADLINE_GRACE_MS)
+  return { signal: controller.signal, answered: () => clearTimeout(first) }
+}
+
+/**
+ * Send what `build` makes, given the signal it must carry: `signal` with `request`'s answer
+ * deadline ({@link noAnswerDeadline}) on top. The request is built once, with its body as bytes
+ * (see {@link gatedFetch}), never copied from another Request.
+ */
+function sendBounded(base: typeof fetch, request: Request, signal: AbortSignal, build: (signal: AbortSignal) => Request): Promise<Response> {
+  const deadline = noAnswerDeadline(request)
+  if (deadline === null) return base(build(signal))
+  return base(build(anyOf(signal, deadline.signal))).then(
+    (response) => {
+      deadline.answered()
+      return response
+    },
+    (e: unknown) => {
+      deadline.answered()
+      // Cut off: say so, whatever the fetch rejected with.
+      throw deadline.signal.aborted && !signal.aborted ? deadline.signal.reason : e
+    },
+  )
+}
+
 /** The reads {@link sendHedged} may send twice: proof-verified document queries (idempotent). */
 const HEDGED_PATH = /\/org\.dash\.platform\.dapi\.v0\.Platform\/getDocuments$/
 
@@ -655,12 +732,13 @@ async function sendHedged(
   node: string,
 ): Promise<Answer> {
   const url = new URL(request.url)
-  if (!HEDGED_PATH.test(url.pathname)) return { response: await base(new Request(request, { body })), from: node }
+  if (!HEDGED_PATH.test(url.pathname)) {
+    return { response: await sendBounded(base, request, request.signal, (signal) => new Request(request, { body, signal })), from: node }
+  }
 
   const send = (to: string): { readonly outcome: Promise<Outcome>; readonly controller: AbortController } => {
     const controller = new AbortController()
-    const signal = anyOf(request.signal, controller.signal)
-    const sent =
+    const build = (signal: AbortSignal): Request =>
       to === node
         ? new Request(request, { body, signal })
         : new Request(`${to}${url.pathname}${url.search}`, {
@@ -671,7 +749,7 @@ async function sendHedged(
             body,
             signal,
           })
-    const outcome = base(sent).then(
+    const outcome = sendBounded(base, request, anyOf(request.signal, controller.signal), build).then(
       (response): Outcome => ({ from: to, response }),
       (error: unknown): Outcome => ({ from: to, error }),
     )
@@ -763,6 +841,8 @@ export function gatedFetch(base: typeof fetch, budget: RequestBudget): typeof fe
         if (!request.signal.aborted && !isAbort(e)) budget.markDown(node, Date.now() + DOWN_MS)
         // The caller gave up on a request the node held past STALL_MS (the SDK's timeout).
         else if (Date.now() - now >= STALL_MS) budget.noteFault(node)
+        // Cut off unanswered: the SDK moves to its next node at once on an Unavailable.
+        if (isNoAnswer(e) && !request.signal.aborted) return refusal(14, NO_ANSWER)
         throw e
       }
       const after = Date.now()

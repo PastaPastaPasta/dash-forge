@@ -24,7 +24,7 @@ vi.mock('./budget', () => ({
   setDapiNodes: recorded.pinned,
   dapiBudget: { retryAfterMs: () => 0, onNodeFault: (fn: (node: string) => void) => ((recorded.onFault = fn), () => undefined) },
 }))
-vi.mock('./quorum-fetch', () => ({ installQuorumFetch: () => undefined }))
+vi.mock('./quorum-fetch', () => ({ installQuorumFetch: () => undefined, onQuorumLag: () => () => undefined, quorumLagSince: () => null }))
 vi.mock('./wasm-fetch', () => ({ compileWasm: () => Promise.resolve({}), onWasmProgress: () => () => undefined }))
 vi.mock('./contract-seed', () => ({ loadContractSnapshots: recorded.snapshots }))
 vi.mock('../constants', async (importOriginal) => {

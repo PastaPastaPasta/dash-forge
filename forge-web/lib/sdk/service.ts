@@ -46,7 +46,7 @@ import { dapiReadAddresses, NETWORKS, quorumEndpoint, type Network } from '../co
 import { forgeContractIds } from '../deployments'
 import { isOffline } from '../online'
 import { userQuorumUrl } from '../quorum-url'
-import { installQuorumFetch } from './quorum-fetch'
+import { installQuorumFetch, onQuorumLag, quorumLagSince } from './quorum-fetch'
 import { dapiBudget, installDapiFetchGate, setDapiNodes } from './budget'
 import { dropNodeSet, noteNodeFault, originOf, preconnectNodes, readNodeSet } from './node-set'
 import { ContractReadRefusedError, isContractMissingError } from './contract-missing'
@@ -334,6 +334,8 @@ export class EvoSdkService {
   ) {
     this.handle = this.makeHandle()
     onWasmProgress((progress) => this.onProgress(progress))
+    // The SDK met a quorum its list lacks and is asking the quorum service again: say so at once.
+    onQuorumLag(() => this.notify())
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (!visible()) return
@@ -385,10 +387,12 @@ export class EvoSdkService {
   /**
    * While reads are held for a quorum rotation the network's quorum service has not caught up
    * with, when that rotation's first miss was seen; null otherwise. A status, not an error: the
-   * reads go out again by themselves ({@link waitForQuorum}).
+   * reads go out again by themselves ({@link waitForQuorum}). Also while the SDK, inside a read,
+   * is asking the quorum service again for a quorum its list lacks (`quorum-fetch.ts`
+   * `quorumLagSince`), before the read's attempts have all failed.
    */
   get quorumWaitSince(): number | null {
-    return this.quorumWaiters > 0 ? this.quorumWaitStart : null
+    return this.quorumWaiters > 0 ? this.quorumWaitStart : quorumLagSince()
   }
 
   /** Evidence and the original error for this build's missing contracts, or null (see {@link missing}). */
