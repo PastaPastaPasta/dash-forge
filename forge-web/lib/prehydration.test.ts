@@ -100,7 +100,8 @@ describe('one of the app’s own scripts failing before the app is up', () => {
   })
   const OWN = 'https://forge.example/_next/static/chunks/7202-918ece5f09cfc949.js'
   /** The real inline script on a fake window with storage, timers and a body. */
-  function page(reloads: number[] = []) {
+  function page(reloads: number[] = [], opts: { noBody?: boolean; hash?: string } = {}) {
+    const docListeners: Record<string, () => void> = {}
     const listeners: Record<string, (e: unknown) => void> = {}
     const store = new Map<string, string>([['forge.autoReloads', JSON.stringify(reloads)]])
     const timers: { at: number; fn: () => void }[] = []
@@ -113,9 +114,9 @@ describe('one of the app’s own scripts failing before the app is up', () => {
       node.addEventListener = (_t: string, fn: () => void) => void (node.onclick = fn)
       return node
     }
-    const doc = {
-      body,
-      addEventListener: () => undefined,
+    const doc: Record<string, unknown> = {
+      body: opts.noBody ? null : body,
+      addEventListener: (type: string, fn: () => void) => void (docListeners[type] = fn),
       removeEventListener: () => undefined,
       getElementById: (id: string) => body.children.find((c) => (c as { id?: string }).id === id) ?? null,
       createElement: el,
@@ -136,15 +137,22 @@ describe('one of the app’s own scripts failing before the app is up', () => {
       sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
     }
     const reload = vi.fn()
-    const location = { origin: 'https://forge.example', hash: '', reload }
+    const location = { origin: 'https://forge.example', pathname: '/settings/storage/', search: '', hash: opts.hash ?? '', reload }
+    const history = { replaceState: (_s: unknown, _t: string, url: string) => void (location.hash = url.includes('#') ? url.slice(url.indexOf('#')) : '') }
     const setT = (fn: () => void, ms: number) => timers.push({ at: now + ms, fn }) - 1
     const clearT = (id: number) => {
       if (timers[id]) timers[id] = { at: Infinity, fn: () => undefined }
     }
     vi.spyOn(Date, 'now').mockImplementation(() => 1_000_000 + now)
-    new Function('window', 'document', 'setTimeout', 'clearTimeout', 'location', prehydrationScript())(w, doc, setT, clearT, location)
+    new Function('window', 'document', 'setTimeout', 'clearTimeout', 'location', 'history', prehydrationScript())(w, doc, setT, clearT, location, history)
     return {
       reload,
+      location,
+      w,
+      domReady: () => {
+        doc.body = body
+        docListeners['DOMContentLoaded']?.()
+      },
       body,
       store,
       fire: (src: string) => listeners['error']?.({ target: { tagName: 'SCRIPT', src } }),
@@ -224,6 +232,26 @@ describe('one of the app’s own scripts failing before the app is up', () => {
     p.fire('https://forge.example/ipfs/bafy/_next/static/chunks/main-app.js')
     p.advance(RELOAD_AFTER_MS)
     expect(p.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('adds no notice when the app came up before the page body was parsed', () => {
+    const p = page([1_000_000 - 60_000, 1_000_000 - 30_000], { noBody: true })
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS)
+    p.appUp()
+    p.domReady()
+    expect(p.body.children).toHaveLength(0)
+  })
+
+  it('keeps a pending Kubo pairing link across the recovery reload, without storing it', () => {
+    const pair = '#kubo=5001.7KQ2-M9XD-PF4C'
+    const p = page([], { hash: pair })
+    expect(p.location.hash).toBe('')
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).toHaveBeenCalledTimes(1)
+    expect(p.location.hash).toBe(pair)
+    expect([...p.store.values()].join()).not.toContain('kubo')
   })
 
   it('does nothing once the app is up, or for scripts that are not the app’s', () => {

@@ -109,9 +109,14 @@ export function prehydrationScript(basePath = process.env.NEXT_PUBLIC_BASE_PATH 
     document.removeEventListener('click', onClick, true);
     clearBusy();
   }
+  function reload(){
+    var k = window.__forgeKuboPair;
+    if (k) history.replaceState(null, '', location.pathname + location.search + k);
+    location.reload();
+  }
   function notLoaded(){
     var add = function(){
-      if (!document.body || document.getElementById('forge-not-loaded')) return;
+      if (up || !document.body || document.getElementById('forge-not-loaded')) return;
       var d = document.createElement('div');
       d.id = 'forge-not-loaded';
       d.setAttribute('role', 'status');
@@ -121,7 +126,7 @@ export function prehydrationScript(basePath = process.env.NEXT_PUBLIC_BASE_PATH 
       r.type = 'button';
       r.className = 'font-medium underline';
       r.textContent = 'Reload';
-      r.addEventListener('click', function(){ location.reload(); });
+      r.addEventListener('click', reload);
       d.appendChild(r);
       document.body.appendChild(d);
     };
@@ -140,7 +145,7 @@ export function prehydrationScript(basePath = process.env.NEXT_PUBLIC_BASE_PATH 
       recent = JSON.parse(window.sessionStorage.getItem(${JSON.stringify(RELOADS_KEY)}) || '[]').filter(function(t){ return now - t < ${RELOAD_WINDOW_MS}; });
       if (recent.length < ${MAX_AUTO_RELOADS}) {
         window.sessionStorage.setItem(${JSON.stringify(RELOADS_KEY)}, JSON.stringify(recent.concat([now])));
-        location.reload();
+        reload();
         return;
       }
     } catch (_) {}
