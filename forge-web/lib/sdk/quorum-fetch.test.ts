@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  independentQuorumRequest,
   isQuorumKeyRequest,
   onQuorumLag,
   QUORUM_CACHE_MAX_AGE_MS,
@@ -224,6 +225,16 @@ describe('a stale quorum list after a rotation', () => {
     await vi.advanceTimersByTimeAsync(QUORUM_LAG_HOLD_MS - 1)
     expect(quorumLagSince()).not.toBeNull()
     await vi.advanceTimersByTimeAsync(1)
+    expect(quorumLagSince()).toBeNull()
+  })
+
+  it('is not set by the app’s own re-read of the list (the quorum cross-check)', async () => {
+    vi.useFakeTimers()
+    const base = service()
+    const f = quorumFetch(cdn() as unknown as typeof fetch, () => base, deps)
+    await f(`${base}/quorums`)
+    await vi.advanceTimersByTimeAsync(2000)
+    await f(`${base}/quorums`, { signal: independentQuorumRequest(new AbortController().signal) })
     expect(quorumLagSince()).toBeNull()
   })
 

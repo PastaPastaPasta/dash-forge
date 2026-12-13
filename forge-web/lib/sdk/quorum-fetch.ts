@@ -173,6 +173,18 @@ function noteNewList(): void {
   setLag(null)
 }
 
+/** Signals of requests that are not the SDK's: they never count as a repeat ask. */
+const independent = new WeakSet<AbortSignal>()
+
+/**
+ * `signal`, marked as carrying a request of this app's own (the quorum cross-check, the Settings
+ * probe): a re-read of the list by it says nothing about the SDK meeting an unlisted quorum.
+ */
+export function independentQuorumRequest(signal: AbortSignal): AbortSignal {
+  independent.add(signal)
+  return signal
+}
+
 /** @internal Forget this page's answers and lag status (tests). */
 export function resetQuorumFetchState(): void {
   fresh.clear()
@@ -204,7 +216,8 @@ export function quorumFetch(base: typeof fetch, quorumBase: () => string, deps: 
     const storage = deps.storage()
     const asked = deps.now()
     const last = answered.get(url)
-    if (last !== undefined && asked - last >= 0 && asked - last < QUORUM_MISS_WINDOW_MS && isCurrentList(url)) noteMiss(asked)
+    const own = init?.signal != null && independent.has(init.signal)
+    if (!own && last !== undefined && asked - last >= 0 && asked - last < QUORUM_MISS_WINDOW_MS && isCurrentList(url)) noteMiss(asked)
     // Asked again at once: the service (its CDN) would send the same copy.
     const reuse = fresh.get(url)
     if (reuse !== undefined && asked - reuse.at >= 0 && asked - reuse.at < QUORUM_REUSE_MS) return json(reuse.body, url)
