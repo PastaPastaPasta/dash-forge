@@ -175,8 +175,10 @@ test.describe('network resilience', () => {
     page.on('console', (m) => { if (/Quorum not found in cache/.test(m.text())) quorumErrors.push(m.text()) })
     await page.goto(repoUrl(), { waitUntil: 'domcontentloaded' })
     await expect(README(page)).toBeVisible({ timeout: 90_000 })
-    // The first connect's two lists (current + previous) were stale; the reconnect fetched both again.
-    expect(served).toBeGreaterThanOrEqual(4)
+    // The first connect's two lists (current + previous) were stale; the current list was
+    // fetched again (the SDK's own refetch on the miss, or the reconnect). A list asked for again
+    // within QUORUM_REUSE_MS gets the answer just received, so `previous` may not be.
+    expect(served).toBeGreaterThanOrEqual(3)
     await expect(page.getByText(/Quorum not found in cache/)).toHaveCount(0)
     await shot(page, 'nr-4-rotated-quorum-recovered')
     expect(errors).toEqual([])
