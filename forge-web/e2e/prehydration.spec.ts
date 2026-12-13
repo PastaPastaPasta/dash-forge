@@ -181,6 +181,8 @@ test.describe('a tap before hydration', () => {
   })
 
   test('a script that fails to load clears the busy look (not only the timer)', async ({ page }) => {
+    // The reload budget is spent: the page stays, so what is checked is this page's own state.
+    await page.addInitScript(() => sessionStorage.setItem('forge.autoReloads', JSON.stringify([Date.now(), Date.now()])))
     // Hold the chunks, tap, then fail them: the tap is caught first, the error clears it.
     let fail!: () => void
     const failed = new Promise<void>((r) => (fail = r))
@@ -197,6 +199,29 @@ test.describe('a tap before hydration', () => {
     // own busy state (the session check) is what remains.
     await expect(signIn).not.toHaveAttribute('data-prehydrate-pending', '', { timeout: 3_000 })
     expect(await signIn.getAttribute('aria-busy')).toBe('true')
+    // The app never comes up and no reload is left: the page says so instead of spinning.
+    const notice = page.locator('#forge-not-loaded')
+    await expect(notice).toBeVisible({ timeout: 15_000 })
+    await expect(notice).toContainText('This page didn’t finish loading.')
+    await expect(notice.getByRole('button', { name: 'Reload' })).toBeVisible()
+  })
+
+  // Wave 15: one 503 on one startup chunk left a live mainnet page on "Reading from Platform…"
+  // forever (React never started). The page now reloads once, and the reload comes up.
+  test('one startup chunk failing once: the page reloads once and comes up', async ({ page }) => {
+    let failedOnce = false
+    await page.route(/\/_next\/static\/chunks\/main-app-[^/]*\.js(\?|$)/, async (route) => {
+      if (failedOnce) return route.continue()
+      failedOnce = true
+      await route.fulfill({ status: 503, body: 'unavailable' })
+    })
+    let loads = 0
+    page.on('load', () => loads++)
+    await page.goto('/explore/', { waitUntil: 'load' })
+    expect(failedOnce).toBe(true)
+    await expect.poll(() => signInButton(page).evaluate((el) => Object.keys(el).some((k) => k.startsWith('__reactProps'))), { timeout: 60_000 }).toBe(true)
+    expect(loads).toBe(2)
+    await expect(page.locator('#forge-not-loaded')).toHaveCount(0)
   })
 
   test('a link is never caught: it navigates on its own', async ({ page }) => {

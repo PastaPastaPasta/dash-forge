@@ -7,9 +7,9 @@
 
 import { errorMessage } from './utils'
 
-const MAX_AUTO_RELOADS = 2
-const RELOAD_WINDOW_MS = 5 * 60_000
-const RELOADS_KEY = 'forge.autoReloads'
+export const MAX_AUTO_RELOADS = 2
+export const RELOAD_WINDOW_MS = 5 * 60_000
+export const RELOADS_KEY = 'forge.autoReloads'
 
 /** A failure to fetch the app's own code (a webpack chunk). */
 export function isLoadFailure(e: unknown): boolean {

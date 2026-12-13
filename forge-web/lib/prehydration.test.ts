@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { consumePrehydrationIntent, INTENT_TTL_MS, PREHYDRATION_KEY, prehydrationScript, stopPrehydrationCatcher, takeKuboPair } from './prehydration'
+import { consumePrehydrationIntent, INTENT_TTL_MS, PREHYDRATION_KEY, prehydrationScript, RELOAD_AFTER_MS, STOP_AFTER_MS, stopPrehydrationCatcher, takeKuboPair } from './prehydration'
 
 /**
  * A window holding the inline script's state, with the script's own `stop` (the script itself
@@ -54,12 +54,18 @@ describe('what stops the catcher early', () => {
       addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners[type] = fn),
       removeEventListener: (type: string) => void delete listeners[type],
     }
-    const doc = { addEventListener: () => undefined, removeEventListener: () => undefined, querySelectorAll: () => [] }
+    const docListeners: Record<string, unknown> = {}
+    const doc = {
+      addEventListener: (type: string, fn: unknown) => void (docListeners[type] = fn),
+      removeEventListener: (type: string) => void delete docListeners[type],
+      querySelectorAll: () => [],
+    }
     const location = { origin: 'https://forge.example', hash: '' }
     new Function('window', 'document', 'setTimeout', 'clearTimeout', 'location', prehydrationScript())(w, doc, () => 0, () => undefined, location)
     return {
       fire: (src, tag = 'SCRIPT') => listeners['error']?.({ target: { tagName: tag, src } }),
-      stopped: () => listeners['error'] === undefined,
+      // The tap catcher stopped (the load error itself is still watched, for the reload).
+      stopped: () => docListeners['click'] === undefined,
     }
   }
 
@@ -83,6 +89,181 @@ describe('what stops the catcher early', () => {
     expect(c.stopped()).toBe(false)
     c.fire('https://forge.example/ipfs/bafy/_next/static/chunks/main-app.js')
     expect(c.stopped()).toBe(true)
+  })
+})
+
+// Wave 15: one 503 on one of the page's own scripts (seen live on forge.dashhq.org) left the static
+// "Reading from Platform…" page up forever: React never started, so nothing could retry.
+describe('one of the app’s own scripts failing before the app is up', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+  const OWN = 'https://forge.example/_next/static/chunks/7202-918ece5f09cfc949.js'
+  /** The real inline script on a fake window with storage, timers and a body. */
+  function page(reloads: number[] = [], opts: { noBody?: boolean; hash?: string } = {}) {
+    const docListeners: Record<string, () => void> = {}
+    const listeners: Record<string, (e: unknown) => void> = {}
+    const store = new Map<string, string>([['forge.autoReloads', JSON.stringify(reloads)]])
+    const timers: { at: number; fn: () => void }[] = []
+    let now = 0
+    const body: { children: unknown[]; appendChild: (c: unknown) => void } = { children: [], appendChild: (c) => void body.children.push(c) }
+    const el = (tag: string) => {
+      const node: Record<string, unknown> = { tag, children: [] as unknown[], attrs: {} as Record<string, string>, text: '' }
+      node.setAttribute = (k: string, v: string) => void ((node.attrs as Record<string, string>)[k] = v)
+      node.appendChild = (c: unknown) => void (node.children as unknown[]).push(c)
+      node.addEventListener = (_t: string, fn: () => void) => void (node.onclick = fn)
+      return node
+    }
+    const doc: Record<string, unknown> = {
+      body: opts.noBody ? null : body,
+      addEventListener: (type: string, fn: () => void) => void (docListeners[type] = fn),
+      removeEventListener: () => undefined,
+      getElementById: (id: string) => body.children.find((c) => (c as { id?: string }).id === id) ?? null,
+      createElement: el,
+      createTextNode: (text: string) => ({ text }),
+    }
+    body.children = []
+    ;(body as unknown as { removeChild: (c: unknown) => void }).removeChild = (c) => void body.children.splice(body.children.indexOf(c), 1)
+    const realAppend = body.appendChild
+    body.appendChild = (c) => {
+      ;(c as { parentNode?: unknown }).parentNode = body
+      realAppend(c)
+    }
+    const navigator = { onLine: true }
+    const w: Record<string, unknown> = {
+      navigator,
+      addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners[type] = fn),
+      removeEventListener: (type: string) => void delete listeners[type],
+      sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+    }
+    const reload = vi.fn()
+    const location = { origin: 'https://forge.example', pathname: '/settings/storage/', search: '', hash: opts.hash ?? '', reload }
+    const history = { replaceState: (_s: unknown, _t: string, url: string) => void (location.hash = url.includes('#') ? url.slice(url.indexOf('#')) : '') }
+    const setT = (fn: () => void, ms: number) => timers.push({ at: now + ms, fn }) - 1
+    const clearT = (id: number) => {
+      if (timers[id]) timers[id] = { at: Infinity, fn: () => undefined }
+    }
+    vi.spyOn(Date, 'now').mockImplementation(() => 1_000_000 + now)
+    new Function('window', 'document', 'setTimeout', 'clearTimeout', 'location', 'history', prehydrationScript())(w, doc, setT, clearT, location, history)
+    return {
+      reload,
+      location,
+      w,
+      domReady: () => {
+        doc.body = body
+        docListeners['DOMContentLoaded']?.()
+      },
+      body,
+      store,
+      fire: (src: string) => listeners['error']?.({ target: { tagName: 'SCRIPT', src } }),
+      goOffline: () => void (navigator.onLine = false),
+      goOnline: () => {
+        navigator.onLine = true
+        listeners['online']?.({})
+      },
+      advance(ms: number) {
+        now += ms
+        for (const t of timers) if (t.at <= now) {
+          const fn = t.fn
+          t.at = Infinity
+          fn()
+        }
+      },
+      appUp: () => (w[PREHYDRATION_KEY] as { stop: () => void }).stop(),
+    }
+  }
+
+  it('reloads the page, counting the reload in the error boundaries’ budget', () => {
+    const p = page()
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS - 1)
+    expect(p.reload).not.toHaveBeenCalled()
+    p.advance(1)
+    expect(p.reload).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(p.store.get('forge.autoReloads') ?? '[]')).toHaveLength(1)
+  })
+
+  it('still reloads for a script that fails after STOP_AFTER_MS, while the app is not up', () => {
+    const p = page()
+    p.advance(STOP_AFTER_MS + 30_000)
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('once the budget is spent, says the page did not finish loading, with a Reload button', () => {
+    const p = page([1_000_000 - 60_000, 1_000_000 - 30_000])
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).not.toHaveBeenCalled()
+    const notice = p.body.children[0] as { attrs: Record<string, string>; children: { text?: string; textContent?: string; onclick?: () => void }[] }
+    expect(notice.attrs.role).toBe('status')
+    expect(notice.children[0]?.text).toMatch(/didn.t finish loading/)
+    expect(notice.children[1]?.textContent).toBe('Reload')
+    notice.children[1]?.onclick?.()
+    expect(p.reload).toHaveBeenCalledTimes(1)
+    // The app came up after all: the notice goes.
+    p.appUp()
+    expect(p.body.children).toHaveLength(0)
+  })
+
+  it('does not reload for a chunk the app can do without: it comes up within RELOAD_AFTER_MS', () => {
+    const p = page()
+    p.fire('https://forge.example/_next/static/chunks/evo-sdk.1b744cb94a395ac3.js')
+    p.advance(RELOAD_AFTER_MS - 1)
+    p.appUp()
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).not.toHaveBeenCalled()
+    expect(p.store.get('forge.autoReloads')).toBe('[]')
+  })
+
+  it('waits for the browser to be back online before reloading', () => {
+    const p = page()
+    p.goOffline()
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS * 3)
+    expect(p.reload).not.toHaveBeenCalled()
+    p.goOnline()
+    expect(p.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads for its own chunk under an IPFS path gateway prefix', () => {
+    const p = page()
+    p.fire('https://forge.example/ipfs/bafy/_next/static/chunks/main-app.js')
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('adds no notice when the app came up before the page body was parsed', () => {
+    const p = page([1_000_000 - 60_000, 1_000_000 - 30_000], { noBody: true })
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS)
+    p.appUp()
+    p.domReady()
+    expect(p.body.children).toHaveLength(0)
+  })
+
+  it('keeps a pending Kubo pairing link across the recovery reload, without storing it', () => {
+    const pair = '#kubo=5001.7KQ2-M9XD-PF4C'
+    const p = page([], { hash: pair })
+    expect(p.location.hash).toBe('')
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).toHaveBeenCalledTimes(1)
+    expect(p.location.hash).toBe(pair)
+    expect([...p.store.values()].join()).not.toContain('kubo')
+  })
+
+  it('does nothing once the app is up, or for scripts that are not the app’s', () => {
+    const p = page()
+    p.fire('https://static.cloudflareinsights.com/beacon.min.js/v1')
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).not.toHaveBeenCalled()
+    p.appUp()
+    p.fire(OWN)
+    p.advance(RELOAD_AFTER_MS)
+    expect(p.reload).not.toHaveBeenCalled()
+    expect(p.body.children).toHaveLength(0)
   })
 })
 
