@@ -201,8 +201,11 @@ describe('RightsStep', () => {
     expect(done).toHaveBeenCalledWith(null)
   })
 
-  it('offers no other repository for a private source', async () => {
-    await rights(repo({ private: true }))
+  it('offers no other repository for a private source, and its one button agrees', async () => {
+    const done = vi.fn()
+    await rights(repo({ private: true }), done)
+    await act(async () => buttonNamed('I have the right to copy it').click())
+    expect(done).toHaveBeenCalledWith(null)
     expect(host.querySelector('input[name="mirror-runner"]')).toBeNull()
     expect(q('mirror-license')).toBeNull()
   })

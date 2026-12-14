@@ -391,17 +391,17 @@ export function RightsStep({ github, initialRunner, answered = false, onDone }: 
             Do you maintain <span className="font-mono [overflow-wrap:anywhere]">{source}</span>?
           </legend>
           <label className={optionClass(where === 'source')}>
-            <input type="radio" name="mirror-runner" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={where === 'source'} onChange={() => { setWhere('source'); setError(null) }} />
+            <input type="radio" name="mirror-runner" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={where === 'source'} onChange={() => { lookup.current += 1; setChecking(false); setWhere('source'); setError(null) }} />
             <span className="min-w-0 flex-1">
               <span className="font-medium">Yes</span>{' '}
-              <span className="text-anvil-500 dark:text-anvil-400">The GitHub Action runs there, and every push is mirrored.</span>
+              <span className="text-anvil-500 dark:text-anvil-400">The GitHub Action runs there and mirrors every push.</span>
             </span>
           </label>
           <label className={optionClass(where === 'own')}>
-            <input type="radio" name="mirror-runner" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={where === 'own'} onChange={() => { setWhere('own'); setError(null) }} />
+            <input type="radio" name="mirror-runner" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={where === 'own'} onChange={() => { lookup.current += 1; setChecking(false); setWhere('own'); setError(null) }} />
             <span className="min-w-0 flex-1">
               <span className="font-medium">No</span>{' '}
-              <span className="text-anvil-500 dark:text-anvil-400">It runs in a repository of yours and follows {source} every hour.</span>
+              <span className="text-anvil-500 dark:text-anvil-400">The GitHub Action runs in a repository of yours and follows {source} every hour.</span>
             </span>
           </label>
           {where === 'own' ? (

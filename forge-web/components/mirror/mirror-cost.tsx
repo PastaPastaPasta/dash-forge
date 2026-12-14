@@ -212,7 +212,7 @@ export function MirrorCostRail({ state, kind = null, label }: { state: MirrorCos
       {kind
         ? `${prefix} ${formatDashAmount(cost[kind].codeTotal)} DASH with ${label ?? CHOICE_LABELS[kind]}`
         : `${cost.counted ? 'from' : 'at least'} ${formatDashAmount(cost.bucket.codeTotal)} DASH with Pinata or a bucket, ${formatDashAmount(cost.platform.codeTotal)} on Platform`}
-      {cost.counted && records > 0 ? `; issues and PRs add ${state.activity?.commentsAtLeast ? 'at least ' : ''}${formatDashAmount(records)} DASH` : ''}
+      {cost.counted && records > 0 ? `. Issues and PRs add ${state.activity?.commentsAtLeast ? 'at least ' : ''}${formatDashAmount(records)} DASH` : ''}
     </span>
   )
 }
