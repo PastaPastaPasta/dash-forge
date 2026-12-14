@@ -30,7 +30,7 @@ test('x1. explore lists recent repos, trending, most starred and most forked, an
   const { errors } = collectPageErrors(page)
   await page.goto('/explore/', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { name: 'Explore', level: 1 })).toBeVisible()
-  const recent = page.getByTestId('explore-recent-repos')
+  const recent = page.getByTestId('explore-recently-updated').or(page.getByTestId('explore-recent-repos'))
   await expect(recent.locator('a[href*="/repo"]').first()).toBeVisible({ timeout: 60_000 })
   // Trending and Most starred are proved ranked reads (C-1); no "needs an indexer" note.
   await expect(page.getByTestId('trending-note')).toHaveCount(0)
@@ -179,7 +179,7 @@ test('x5. the header fits a 390 px phone', async ({ browser }) => {
   const box = await item.boundingBox()
   const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x ?? 0, y ?? 0)?.closest('a')?.textContent ?? '', [(box?.x ?? 0) + 20, (box?.y ?? 0) + 10])
   expect(hit).toBe(await item.textContent())
-  await page.getByTestId('explore-recent-repos').locator('a[href*="/repo"]').first().waitFor({ timeout: 60_000 })
+  await page.getByTestId('explore-recently-updated').locator('a[href*="/repo"]').first().waitFor({ timeout: 60_000 })
   await page.waitForTimeout(300)
   await shot(page, 'd-header-mobile-390')
   const serious = await runAxe(page, 'header-mobile')

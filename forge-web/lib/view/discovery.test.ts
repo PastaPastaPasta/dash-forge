@@ -8,7 +8,8 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NETWORKS } from '../constants'
-import type { DocumentQuery } from '../sdk'
+import { base58Encode } from '../auth/base58'
+import type { DocumentQuery, PlainDocument } from '../sdk'
 import type { CompositeQuery } from '../sdk/composite'
 import { resetStarShapes } from '../repo/star-shape'
 import { cachedDpnsName, clearDpnsCache } from './dpns'
@@ -27,6 +28,7 @@ import {
   rankedRepos,
   prefixUpperBound,
   recentReposPage,
+  pushesReadFor,
   recentlyActive,
   reposNamed,
   reposWithTopic,
@@ -396,6 +398,7 @@ describe('recentReposPage', () => {
     // A push older than the window is not read.
     expect(page.repos.find((r) => r.slug === 'demo-58')?.pushedAt).toBeNull()
     expect(page.pushesComplete).toBe(true)
+    expect(page.repos.every((r) => r.pushesKnown === true)).toBe(true)
     expect(requests(seen)).toBe(1)
     expect(seen.composites[0]?.subQueries.map((s) => s.documentType)).toEqual(['star', 'issue', 'domain', 'packManifest'])
   })
@@ -772,6 +775,7 @@ describe('the composite refused (an older node)', () => {
     expect(page.repos).toHaveLength(24)
     expect(page.fallback).toBe(true)
     expect(page.repos[0]?.stars).toBeNull()
+    expect(page.repos[0]?.pushesKnown).toBeUndefined()
   })
   it('most starred still ranks, reading the ranked repos with one plain query', async () => {
     const r = await rank(refusing(), 'most-starred', { network: NET })
@@ -795,15 +799,48 @@ describe('recentlyActive', () => {
   it('stops at the limit', () => {
     expect(recentlyActive([[row('a', 1), row('b', 2), row('c', 3)]], 2).map((r) => r.key)).toEqual(['c', 'b'])
   })
-  it('leaves out a repo created inside the push window and never pushed, once the pushes are known', () => {
+  it('leaves out a repo created inside the push window and never pushed, once its pushes are known', () => {
     const now = PUSH_WINDOW_MS * 3
-    const lists = [[row('empty-new', null, now - 1000), row('pushed', now - 5000, now - 9000), row('old-quiet', null, now - PUSH_WINDOW_MS - 1)]]
-    expect(recentlyActive(lists, 12, { now, pushesKnown: true }).map((r) => r.key)).toEqual(['pushed', 'old-quiet'])
-    expect(recentlyActive(lists, 12, { now, pushesKnown: false }).map((r) => r.key)).toEqual(['empty-new', 'pushed', 'old-quiet'])
+    const known = (r: DiscoveredRepo, pushesKnown: boolean): DiscoveredRepo => ({ ...r, pushesKnown })
+    const lists = [[known(row('empty-new', null, now - 1000), true), known(row('pushed', now - 5000, now - 9000), true), known(row('old-quiet', null, now - PUSH_WINDOW_MS - 1), true)]]
+    expect(recentlyActive(lists, 12, { now }).map((r) => r.key)).toEqual(['pushed', 'old-quiet'])
+    // Per repo: one whose lookup was cut short stays, the others' empty ones still go.
+    const mixed = [[known(row('cut-new', null, now - 1000), false), known(row('empty-new', null, now - 2000), true), row('unread-new', null, now - 3000)]]
+    expect(recentlyActive(mixed, 12, { now }).map((r) => r.key)).toEqual(['cut-new', 'unread-new'])
+    expect(recentlyActive(mixed).map((r) => r.key)).toEqual(['cut-new', 'empty-new', 'unread-new'])
   })
   it('keeps a new repo another list saw a push for', () => {
     const now = PUSH_WINDOW_MS * 3
-    expect(recentlyActive([[row('a', null, now - 1000)], [row('a', now - 500, now - 1000)]], 12, { now, pushesKnown: true }).map((r) => r.key)).toEqual(['a'])
+    expect(recentlyActive([[{ ...row('a', null, now - 1000), pushesKnown: true }], [row('a', now - 500, now - 1000)]], 12, { now }).map((r) => r.key)).toEqual(['a'])
+  })
+  it('a repo any list read whole is known', () => {
+    const now = PUSH_WINDOW_MS * 3
+    expect(recentlyActive([[{ ...row('a', null, now - 1000), pushesKnown: false }], [{ ...row('a', null, now - 1000), pushesKnown: true }]], 12, { now })).toEqual([])
+  })
+})
+
+describe('pushesReadFor', () => {
+  const idOf = (first: number, fill = 0): string => base58Encode(Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? first : fill)))
+  const ids = [idOf(0x00, 0xff), idOf(0x01), idOf(0x10), idOf(0xff)]
+  const push = (repoId: string): PlainDocument => ({ repoId, $createdAt: 1 })
+  const full = (last: string): PlainDocument[] => Array.from({ length: 100 }, () => push(last))
+  it('no lookup: nothing is known; a short one: every repo is', () => {
+    expect(pushesReadFor(null, 'desc')(ids[0]!)).toBe(false)
+    expect(pushesReadFor([push(ids[1]!)], 'desc')(ids[3]!)).toBe(true)
+  })
+  it('a full one: only the repos walked past before its last repo', () => {
+    expect(ids.map(pushesReadFor(full(ids[2]!), 'desc'))).toEqual([false, false, false, true])
+    expect(ids.map(pushesReadFor(full(ids[1]!), 'asc'))).toEqual([true, false, false, false])
+  })
+  it('compares identifier bytes, not base58 text', () => {
+    // 0x10… encodes longer than 0x01… and starts with a lower digit, so text order disagrees.
+    const [low, high] = [ids[1]!, ids[2]!]
+    expect(high < low).toBe(true)
+    expect(pushesReadFor(full(low), 'desc')(high)).toBe(true)
+    expect(pushesReadFor(full(high), 'desc')(low)).toBe(false)
+  })
+  it('an id that does not decode is not known', () => {
+    expect(pushesReadFor(full(ids[1]!), 'desc')('not-base58!')).toBe(false)
   })
 })
 

@@ -34,8 +34,8 @@ vi.mock('./discovery', async (orig) => {
 })
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
-import { RECENT_PER_OWNER, capPerOwner, dropTestFixtures, isCurated, isTestFixture, landingRecent, listShowcaseRepos, recentFeed, type ShowcaseEntry } from './showcase'
-import { planRecentPages } from './discovery'
+import { LANDING_CARDS, RECENT_PER_OWNER, capPerOwner, dropTestFixtures, isTestFixture, landingRecent, listShowcaseRepos, recentFeed, type ShowcaseEntry } from './showcase'
+import { planRecentPages, type DiscoveredRepo } from './discovery'
 
 // A network's entries, as SHOWCASE lists them (bonsia's mirrors and demo repo).
 const entries: readonly ShowcaseEntry[] = [
@@ -76,25 +76,6 @@ describe('listShowcaseRepos', () => {
   })
 })
 
-describe('isCurated: the landing feed keeps described, pushed repos (CJ-1)', () => {
-  const repo = (description: string, pushedAt: number | null) =>
-    ({ key: 'k', ownerId: 'o', name: 'n', slug: 'n', description, createdAt: 0, visibility: 'public', pushedAt }) as const
-  it('keeps a repo with a description and a push', () => {
-    expect(isCurated(repo('A tool', 1))).toBe(true)
-  })
-  it('drops one without a description, or with only whitespace', () => {
-    expect(isCurated(repo('', 1))).toBe(false)
-    expect(isCurated(repo('   ', 1))).toBe(false)
-  })
-  it('drops one with no push read', () => {
-    expect(isCurated(repo('A tool', null))).toBe(false)
-  })
-  it('keeps a described one when the push lookup was incomplete, which proves nothing', () => {
-    expect(isCurated(repo('A tool', null), false)).toBe(true)
-    expect(isCurated(repo('', null), false)).toBe(false)
-  })
-})
-
 describe('capPerOwner: the landing feed shows at most two repos per owner (ABU-V-03)', () => {
   const row = (key: string, ownerId: string) => ({ key, ownerId })
   it('is two by default', () => {
@@ -114,28 +95,43 @@ describe('capPerOwner: the landing feed shows at most two repos per owner (ABU-V
   })
 })
 
-describe('landingRecent: curated first, then the per-owner cap', () => {
-  const repo = (key: string, ownerId: string, described: boolean) =>
-    ({ key, ownerId, name: key, slug: key, description: described ? 'A tool' : '', createdAt: 0, visibility: 'public', pushedAt: 1 }) as const
+describe('landingRecent: described first, never a known-empty repo, six at most', () => {
+  const NOW = 100 * 86_400_000
+  const repo = (key: string, ownerId: string, described: boolean, extra: Partial<DiscoveredRepo> = {}): DiscoveredRepo => ({
+    key,
+    ownerId,
+    name: key,
+    slug: key,
+    description: described ? 'A tool' : '',
+    createdAt: 0,
+    visibility: 'public',
+    pushedAt: 1,
+    ...extra,
+  })
   const feed = [repo('a1', 'a', false), repo('a2', 'a', false), repo('a3', 'a', true), repo('b1', 'b', true)]
 
   it('lets an owner’s undescribed repos not take the slots of their described one', () => {
-    const r = landingRecent(feed, { pushesKnown: true, showAll: false })
-    expect(r.shown.map((x) => x.key)).toEqual(['a3', 'b1'])
-    expect(r.notCurated).toBe(2)
-    expect(r.capped).toBe(0)
+    const r = landingRecent(feed, { now: NOW })
+    expect(r.shown.map((x) => x.key)).toEqual(['a1', 'a3', 'b1'])
+    expect(r.described).toBe(2)
   })
 
-  it('"Show all" still holds the cap, and says how many it left out', () => {
-    const r = landingRecent(feed, { pushesKnown: true, showAll: true })
-    expect(r.shown.map((x) => x.key)).toEqual(['a1', 'a2', 'b1'])
-    expect(r.notCurated).toBe(0)
-    expect(r.capped).toBe(1)
+  it('fills the six cards with undescribed repos once the described ones run out, described first', () => {
+    const many = [...Array.from({ length: 5 }, (_, i) => repo(`u${i}`, `u${i}`, false, { createdAt: 50 + i })), repo('d0', 'd0', true, { createdAt: 1 }), repo('d1', 'd1', true, { createdAt: 2 })]
+    const r = landingRecent(many, { now: NOW })
+    expect(r.shown).toHaveLength(LANDING_CARDS)
+    expect(r.shown.map((x) => x.key)).toEqual(['u4', 'u3', 'u2', 'u1', 'd1', 'd0'])
+  })
+
+  it('leaves out a repo created this week that is known never pushed, and keeps one whose pushes were not all read', () => {
+    const fresh = { createdAt: NOW - 1000, pushedAt: null }
+    const r = landingRecent([repo('empty', 'e', true, { ...fresh, pushesKnown: true }), repo('unread', 'u', true, { ...fresh, pushesKnown: false }), repo('old', 'o', true, { pushedAt: null, pushesKnown: true })], { now: NOW })
+    expect(r.shown.map((x) => x.key)).toEqual(['unread', 'old'])
   })
 
   it('leaves out the featured repos before anything else', () => {
-    const r = landingRecent(feed, { exclude: new Set(['a3']), pushesKnown: true, showAll: false })
-    expect(r.shown.map((x) => x.key)).toEqual(['b1'])
+    const r = landingRecent(feed, { exclude: new Set(['a3']), now: NOW })
+    expect(r.shown.map((x) => x.key)).toEqual(['a1', 'a2', 'b1'])
   })
 })
 
@@ -148,25 +144,21 @@ describe('test fixtures stay off the showcase lists (F15)', () => {
     for (const name of ['forge-v2-demo', 'e2ee-chat', 'my-e2e-tests', 'dash']) expect(isTestFixture({ slug: name }), name).toBe(false)
   })
 
-  it('drops them from the landing feed, even with "Show all"', () => {
+  it('drops them from the landing feed', () => {
     const feed = [repo('e2e-cli'), repo('dash'), repo('e2e-cli-fork-e2e-cli')]
     expect(dropTestFixtures(feed).map((r) => r.slug)).toEqual(['dash'])
-    for (const showAll of [false, true]) {
-      const r = landingRecent(feed, { pushesKnown: true, showAll })
-      expect(r.shown.map((x) => x.slug)).toEqual(['dash'])
-      expect(r.notCurated).toBe(0)
-    }
+    expect(landingRecent(feed, { now: 0 }).shown.map((x) => x.slug)).toEqual(['dash'])
   })
 
   it('keeps an owner’s most active repos under the cap, not their newest', () => {
     const own = (slug: string, createdAt: number, pushedAt: number | null) => ({ ...repo(slug, createdAt, pushedAt), ownerId: 'same' })
     const feed = [own('newest', 31, null), own('newer', 21, null), own('old-but-busy', 1, 100)]
-    expect(landingRecent(feed, { pushesKnown: false, showAll: false }).shown.map((x) => x.slug)).toEqual(['old-but-busy', 'newest'])
+    expect(landingRecent(feed, { now: 0 }).shown.map((x) => x.slug)).toEqual(['old-but-busy', 'newest'])
   })
 
   it('orders the landing feed by newest activity: a push, else creation', () => {
     const feed = [repo('new-unpushed', 50, null), repo('old-pushed', 10, 90), repo('old', 5, 20)]
-    expect(landingRecent(feed, { pushesKnown: false, showAll: false }).shown.map((x) => x.slug)).toEqual(['old-pushed', 'new-unpushed', 'old'])
+    expect(landingRecent(feed, { now: 0 }).shown.map((x) => x.slug)).toEqual(['old-pushed', 'new-unpushed', 'old'])
   })
 })
 
@@ -189,7 +181,7 @@ describe('recentFeed: read on while a flood leaves the feed short', () => {
     const r = await recentFeed({} as EvoSDK, { network: 'devnet' })
     expect(feedReads).toEqual([null, { at: 9, seen: [] }])
     expect(r.repos).toHaveLength(48)
-    expect(landingRecent(r.repos, { pushesKnown: true, showAll: false }).shown.length).toBeGreaterThanOrEqual(12)
+    expect(landingRecent(r.repos, { now: 0 }).shown).toHaveLength(LANDING_CARDS)
   })
 
   it('hands each page but the last to onPage as it lands, the rows read so far', async () => {
@@ -223,7 +215,7 @@ describe('recentFeed: read on while a flood leaves the feed short', () => {
     ]
     const r = await recentFeed({} as EvoSDK, { network: 'devnet' })
     expect(feedReads).toHaveLength(5)
-    expect(landingRecent(r.repos, { pushesKnown: true, showAll: false }).shown.map((x) => x.slug)).toContain('r0')
+    expect(landingRecent(r.repos, { now: 0 }).shown.map((x) => x.slug)).toContain('r0')
     feedReads.length = 0
     feedPages = Array.from({ length: 12 }, (_, n) => ({ repos: fixtures(n), next: { at: 20 - n, seen: [] } }))
     const capped = await recentFeed({} as EvoSDK, { network: 'devnet' })
@@ -281,7 +273,7 @@ describe('recentFeed: the pages after the first are read side by side', () => {
       ]),
     ])
     const r = await recentFeed({} as EvoSDK, { network: 'devnet' })
-    expect(landingRecent(r.repos, { pushesKnown: true, showAll: false }).shown.map((x) => x.slug)).toContain('r0')
+    expect(landingRecent(r.repos, { now: 0 }).shown.map((x) => x.slug)).toContain('r0')
     // Page 1, then pages 2–5 read ahead: each start read once, none read again.
     expect(feedReads).toEqual([null, ...starts])
     feedRows = null

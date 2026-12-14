@@ -66,7 +66,7 @@ const MY_REPOS_MAX = 50
 /** The assignment / mention scan looks at this many repos (one feed read each, 3 at a time). */
 const SCAN_REPOS_MAX = 20
 
-/** Explore reads on past test fixtures until "Recent repos" shows this many, at most FILL_PAGES pages in all. */
+/** Explore reads on past test fixtures until it has this many recent repos to show, at most FILL_PAGES pages in all. */
 const FILL_SHOWN = 6
 const FILL_PAGES = 4
 
@@ -135,15 +135,17 @@ export function ExploreClient(): JSX.Element {
   const forkedShown = withoutFixtures(forked)
   // Pushes rode along with the repos already read; rank those by activity (the section says so).
   const pushesComplete = recent.pushesComplete && [starred.data, trending.data, forked.data].every((d) => d?.pushesComplete ?? true)
-  const pushesKnown = !recent.fallback && pushesComplete
   const active = useMemo(
-    () =>
-      recentlyActive([recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))], TOP_N, {
-        now: Date.now(),
-        pushesKnown,
-      }),
-    [recentShown, starred.data, trending.data, forked.data, pushesKnown],
+    () => recentlyActive([recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))], TOP_N, { now: Date.now() }),
+    [recentShown, starred.data, trending.data, forked.data],
   )
+  const activeSection = activeState(recent, [starredShown, trendingShown, forkedShown], active)
+  // "More repos" lists the recent repos Recently active does not, once it has settled, so a card
+  // never shows in both.
+  const moreRepos = useMemo(() => {
+    const above = new Set(active.map((r) => r.key))
+    return recentShown.filter((r) => !above.has(r.key))
+  }, [active, recentShown])
   // Nothing on the network but test fixtures (or nothing at all): say what Forge is and how to start.
   const quiet = recent.settled && !recent.hasMore && recentShown.length === 0
   // A page of nothing but fixtures would leave "Recent repos" a bare "Load more": read on by
@@ -270,10 +272,10 @@ export function ExploreClient(): JSX.Element {
           title="Recently active"
           testId="explore-recently-updated"
           icon={History}
-          state={activeState(recent, [starredShown, trendingShown, forkedShown], active)}
+          state={activeSection}
           skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
           empty="No repos to show yet."
-          note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created.${pushesKnown ? ' New empty repos are left out.' : ''} Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
+          note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created.${recent.fallback ? '' : ' New repos read in full with no push are left out.'} Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
             pushesComplete ? '' : ' Each read looks at the newest 100 pushes of its repos; a push past those 100 is not counted here.'
           }`}
           partial={() =>
@@ -399,20 +401,24 @@ export function ExploreClient(): JSX.Element {
           </div>
         ) : null}
 
+        <span hidden data-testid="explore-recent-read" data-read={recent.repos.length} data-pages={1 + autoFills} data-first={recentRepos.length} data-settled={String(activeSection.data !== null && !reading)} />
         <Section
-          title="Recent repos"
+          title="More repos"
           testId="explore-recent-repos"
           icon={GitBranch}
-          state={pagesState(recent, recentShown)}
+          state={activeSection.data === null ? { ...pagesState(recent), data: null } : pagesState(recent, moreRepos)}
           empty="No repos on this network yet."
           emptyAction={<NewRepoLink />}
+          hideWhenEmpty={!quiet}
+          // A short network's repos all fit Recently active: no skeleton for a section that then hides.
+          hideWhileLoading={recent.settled && !recent.hasMore && recentShown.length <= TOP_N}
           skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton />}
+          note="Newest created first. Repos under Recently active are not repeated here."
         >
           {(d) => (
             <>
-              <span hidden data-testid="explore-recent-read" data-read={recent.repos.length} data-pages={1 + autoFills} />
               <FallbackNote pages={recent} />
-              <PagedGrid repos={d} pages={recent} what="repos" />
+              <PagedGrid repos={d} pages={recent} what="repos" hiddenNote={recentShown.length > 0 ? 'The newest repos are under Recently active above. Load more to see older ones.' : undefined} />
             </>
           )}
           {(d) => d.length === 0 && !recent.hasMore}
@@ -796,12 +802,12 @@ function FallbackNote({ pages }: { pages: RepoPages }): JSX.Element | null {
 }
 
 /** A repo grid with "Load more" while the keyset has a next page (Retry instead after a failure). */
-function PagedGrid({ repos, pages, what }: { repos: readonly DiscoveredRepo[]; pages: RepoPages; what: string }): JSX.Element {
+function PagedGrid({ repos, pages, what, hiddenNote }: { repos: readonly DiscoveredRepo[]; pages: RepoPages; what: string; hiddenNote?: string }): JSX.Element {
   return (
     <div className="space-y-3">
       {repos.length === 0 && pages.hasMore ? (
         <p className="text-dense text-anvil-500 dark:text-anvil-400" data-testid="explore-page-hidden">
-          Nothing read so far is shown here: test repos, and any this site hides, are left out. Load more to keep reading.
+          {hiddenNote ?? 'Nothing read so far is shown here: test repos, and any this site hides, are left out. Load more to keep reading.'}
         </p>
       ) : (
         <RepoGrid repos={repos} />

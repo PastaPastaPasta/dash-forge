@@ -11,7 +11,7 @@
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import type { Network } from '../constants'
-import { discoverReposById, lastActivity, planRecentPages, recentRepoRows, recentReposPage, REPO_PAGE, type DiscoveredRepo, type Keyset, type RepoPage } from './discovery'
+import { discoverReposById, isKnownEmpty, lastActivity, planRecentPages, recentRepoRows, recentReposPage, REPO_PAGE, type DiscoveredRepo, type Keyset, type RepoPage } from './discovery'
 
 export interface ShowcaseEntry {
   readonly owner: string
@@ -68,17 +68,6 @@ export function dropTestFixtures<T extends Pick<DiscoveredRepo, 'slug'>>(repos: 
   return repos.filter((r) => !isTestFixture(r))
 }
 
-/**
- * The landing page's recent feed without the test debris (CJ-1): only repos with a description
- * and a push the page's push lookup saw (one in the last week, which every repo created in that
- * week and ever pushed has). When the lookup was cut short or refused (`pushesKnown` false), a
- * missing push proves nothing, so only the description counts. The rest stay one click away
- * ("Show all recent repos").
- */
-export function isCurated(repo: DiscoveredRepo, pushesKnown = true): boolean {
-  return repo.description.trim() !== '' && (repo.pushedAt != null || !pushesKnown)
-}
-
 /** Most repos of one owner the landing page's recent feed shows (ABU-V-03). */
 export const RECENT_PER_OWNER = 2
 
@@ -95,27 +84,34 @@ export function capPerOwner<T extends { readonly ownerId: string }>(repos: reado
   })
 }
 
+/** How many cards the landing's recent feed shows: two full rows at three columns, three at two. */
+export const LANDING_CARDS = 6
+
 /**
- * The landing page's recent feed: `repos` without the test fixtures and `exclude` (the featured
- * ones, shown above it), then, unless `showAll`, only the curated ones ({@link isCurated}), then at
- * most {@link RECENT_PER_OWNER} per owner, newest activity (a push, else creation) first. The cap comes
- * last, so an owner's undescribed repos do not take the slots of their described ones. `notCurated`: how many "Show all" would add back (the
- * per-owner cap is not counted: it holds there too); `capped`: how many the cap left out.
+ * The landing page's recent feed: `repos` without the test fixtures, `exclude` (the featured ones,
+ * shown above it) and the repos known to be empty ({@link isKnownEmpty}: created this week, never
+ * pushed), at most {@link RECENT_PER_OWNER} per owner, {@link LANDING_CARDS} in all, newest
+ * activity (a push, else creation) first. Repos with a description fill it before those without
+ * (CJ-1), so it is full whenever enough repos exist, never one card beside empty space; the rest
+ * are on Explore. `described`: how many described candidates the per-owner cap leaves.
  */
 export function landingRecent<T extends DiscoveredRepo>(
   repos: readonly T[],
-  opts: { exclude?: ReadonlySet<string>; pushesKnown: boolean; showAll: boolean },
-): { shown: T[]; notCurated: number; capped: number } {
-  const base = dropTestFixtures(repos).filter((r) => !(opts.exclude?.has(r.key) ?? false))
-  const list = opts.showAll ? base : base.filter((r) => isCurated(r, opts.pushesKnown))
-  // Newest activity first, then the cap: an owner keeps their most active repos, not their newest.
-  const shown = capPerOwner([...list].sort((a, b) => lastActivity(b) - lastActivity(a)))
-  return { shown, notCurated: base.length - list.length, capped: list.length - shown.length }
+  opts: { exclude?: ReadonlySet<string>; now: number },
+): { shown: T[]; described: number } {
+  const base = dropTestFixtures(repos).filter((r) => !(opts.exclude?.has(r.key) ?? false) && !isKnownEmpty(r, opts.now))
+  const byActivity = [...base].sort((a, b) => lastActivity(b) - lastActivity(a))
+  const described = byActivity.filter(isDescribed)
+  // The cap comes before the cut: an owner's undescribed repos do not take the slots of their described ones.
+  const picked = new Set(capPerOwner([...described, ...byActivity.filter((r) => !isDescribed(r))]).slice(0, LANDING_CARDS))
+  return { shown: byActivity.filter((r) => picked.has(r)), described: capPerOwner(described).length }
 }
 
-/** Repos the landing feed tries to show before it stops reading older pages. */
-const LANDING_TARGET = 12
-/** Most pages the landing feed reads to reach {@link LANDING_TARGET}. */
+function isDescribed(repo: Pick<DiscoveredRepo, 'description'>): boolean {
+  return repo.description.trim() !== ''
+}
+
+/** Most pages the landing feed reads to reach {@link LANDING_CARDS} described repos. */
 const LANDING_PAGES = 3
 /**
  * Most pages it reads in all: a page of nothing but test fixtures does not count toward
@@ -177,7 +173,7 @@ export async function recentFeed(
     pushesComplete &&= page.pushesComplete
     fallback ||= page.fallback
     after = page.next
-    if (page.next === null || landingRecent(repos, { pushesKnown: pushesComplete && !fallback, showAll: false }).shown.length >= LANDING_TARGET) break
+    if (page.next === null || landingRecent(repos, { now: Date.now() }).described >= LANDING_CARDS) break
     if (i === 0) void readAhead(page.next)
     // What is read so far, while another page is read (the last one is the result).
     if (i + 1 < LANDING_MAX_PAGES && counted < LANDING_PAGES) opts.onPage?.({ repos: [...repos], pushesComplete, fallback, more: true })

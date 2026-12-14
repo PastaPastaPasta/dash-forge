@@ -5,8 +5,8 @@
  * repo" first (CJ-2) and the verification chip beside the calls to action (whether this session's
  * Platform connection actually proof-checks reads). Three "why" tiles back the claim, "How it
  * works" explains identities, credits and test DASH with links to the guides (QW-013), the
- * network's showcase repos come first (QW-045), then the recent repos that have a description
- * and a push (CJ-1; the rest behind "Show all recent repos"), a clear empty/error state otherwise.
+ * network's showcase repos come first (QW-045), then up to six recent repos, described ones
+ * first (CJ-1; the rest on Explore), a clear empty/error state otherwise.
  */
 
 import Link from 'next/link'
@@ -16,7 +16,7 @@ import { FiatNote } from '@/components/ui/fiat-note'
 import { creditsAsDash } from '@/lib/view/format'
 import { AppShell } from '@/components/app-shell'
 import { RepoCard } from '@/components/repo-card'
-import { Button, buttonClass } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { VerificationChip } from '@/components/ui/verification-chip'
 import { CardGridSkeleton, ErrorState, Spinner } from '@/components/ui/states'
 import { ForgeIntro } from '@/components/forge-intro'
@@ -26,7 +26,7 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { useQuorumCheck } from '@/hooks/use-quorum-check'
 import { deriveConnectionTrust, type DiscoveredRepo } from '@/lib/view'
-import { RECENT_PER_OWNER, dropTestFixtures, landingRecent, listShowcaseRepos, recentFeed, showcaseFor, type RecentFeed } from '@/lib/view/showcase'
+import { dropTestFixtures, landingRecent, listShowcaseRepos, recentFeed, showcaseFor, type RecentFeed } from '@/lib/view/showcase'
 import { creditsToDash, typicalIssueCredits } from '@/lib/sdk'
 import { PushCostShort } from '@/components/ui/push-cost-text'
 import { TestCreditsBadge, isTestNetwork } from '@/components/ui/test-credits'
@@ -34,6 +34,7 @@ import { ACTIVE_NETWORK, networkName } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { faucetUrl } from '@/components/top-up-sheet'
 import { verifyGuideUrl } from '@/lib/build-info'
+import { cn } from '@/lib/utils'
 
 export function LandingPage(): JSX.Element {
   const { sdk, ready, connection, network, status: sdkStatus, retry: retrySdk } = useSdk()
@@ -50,12 +51,9 @@ export function LandingPage(): JSX.Element {
   // The recent feed without the featured repos (they are shown above it), once the featured read
   // has settled, so a featured card never shows in the feed and then leaves it.
   const shown = new Set((showcase.data ?? []).map((r) => r.key))
-  // Only described, pushed repos unless the visitor asks for all of them (CJ-1), and at most two
-  // per owner either way (ABU-V-03): one identity creating repos in bulk must not own the front page.
-  const [showAll, setShowAll] = useState(false)
-  // A page whose push lookup was cut short or refused cannot tell "not pushed" from "not read".
-  const listOf = (page: RecentFeed) => landingRecent(page.repos, { exclude: shown, pushesKnown: page.pushesComplete && !page.fallback, showAll })
-  // The page, not just its repos: whether its push lookup was complete decides what "pushed" can mean.
+  // Described repos first (CJ-1), at most two per owner (ABU-V-03): one identity creating repos in
+  // bulk must not own the front page.
+  const listOf = (page: RecentFeed) => landingRecent(page.repos, { exclude: shown, now: Date.now() })
   // The feed may read several pages, one after another: once a page leaves cards to show, they are
   // shown while the rest are read (the spinner stays, the "more" notes wait for the last page).
   const [partialFeed, setPartialFeed] = useState<RecentFeed | null>(null)
@@ -70,13 +68,10 @@ export function LandingPage(): JSX.Element {
   const showcaseSettled = !(featured && showcase.loading)
   const partialShown = feedRun.loading && feedRun.data === null && partialFeed !== null && showcaseSettled && listOf(partialFeed).shown.length > 0
   const feedPage = partialShown ? { ...feedRun, data: partialFeed } : feedRun
-  const feedSettled = !partialShown
   const feed = { ...feedPage, data: feedPage.data?.repos ?? null }
   const settledFeed = showcaseSettled && feedPage.data !== null ? feedPage.data : null
   const listed = settledFeed === null ? null : listOf(settledFeed)
   const recent = listed?.shown ?? null
-  const hidden = listed?.notCurated ?? 0
-  const capped = listed?.capped ?? 0
   // The rows the feed can show at all: the test fixtures never are (landingRecent).
   const realRows = feed.data === null ? null : dropTestFixtures(feed.data)
   const feedNotFeatured = settledFeed === null ? null : dropTestFixtures(settledFeed.repos).filter((r) => !shown.has(r.key))
@@ -157,26 +152,19 @@ export function LandingPage(): JSX.Element {
         ) : feedNotFeatured && feedNotFeatured.length === 0 ? (
           <p className="text-dense text-anvil-500 dark:text-anvil-400">The newest repos are the featured ones above.</p>
         ) : recent ? (
-          <>
-            {recent.length === 0 ? (
-              <ForgeIntro title="No new projects this week yet" testId="landing-intro" />
-            ) : (
-              <RepoGrid repos={recent} />
-            )}
-            {feedSettled && hidden > 0 ? (
-              <Button variant="ghost" size="sm" className="mt-3" onClick={() => setShowAll(true)} data-testid="show-all-recent">
-                Show all recent repos ({hidden} more)
-              </Button>
-            ) : null}
-            {feedSettled && capped > 0 ? (
-              <p className="mt-3 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="recent-owner-cap">
-                At most {RECENT_PER_OWNER} repos per owner are shown here.{' '}
-                <Link href="/explore/" className="hit-area underline">
-                  Explore lists them all.
-                </Link>
-              </p>
-            ) : null}
-          </>
+          recent.length === 0 && feedPage.data?.more ? (
+            <p className="text-dense text-anvil-500 dark:text-anvil-400" data-testid="landing-recent-hidden">
+              None of the newest repos has code yet.{' '}
+              <Link href="/explore/" className="hit-area text-forge-700 underline dark:text-forge-300">
+                Explore
+              </Link>{' '}
+              lists older ones.
+            </p>
+          ) : recent.length === 0 ? (
+            <ForgeIntro title="No projects with code yet: be the first" testId="landing-intro" />
+          ) : (
+            <RepoGrid repos={recent} />
+          )
         ) : sdkStatus.phase === 'error' ? null : (
           <CardGridSkeleton overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />
         )}
@@ -243,12 +231,27 @@ export function LandingPage(): JSX.Element {
   )
 }
 
+/** Columns at the `sm` and `lg` widths, as static class names for Tailwind. */
+const SM_COLS = ['', 'sm:grid-cols-1', 'sm:grid-cols-2'] as const
+const LG_COLS = ['', 'lg:grid-cols-1', 'lg:grid-cols-2', 'lg:grid-cols-3'] as const
+
+/**
+ * The repo cards in full rows: as many columns as there are cards, up to two (`sm`) or three
+ * (`lg`), and the cards past the last full row left out at that width, so no card sits alone
+ * beside empty space. One column on phones shows them all.
+ */
 function RepoGrid({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Element | null {
-  if (repos.length === 0) return null
+  const n = repos.length
+  if (n === 0) return null
+  const sm = Math.min(n, 2)
+  const lg = Math.min(n, 3)
+  const fullRows = (cols: number): number => Math.floor(n / cols) * cols
   return (
-    <div className="grid grid-cols-1 gap-3 sm:auto-rows-fr sm:grid-cols-2 lg:grid-cols-3">
-      {repos.map((r) => (
-        <RepoCard key={r.key} repo={r} />
+    <div className={cn('grid grid-cols-1 gap-3 sm:auto-rows-fr', SM_COLS[sm], LG_COLS[lg])}>
+      {repos.map((r, i) => (
+        <div key={r.key} className={cn(i >= fullRows(sm) && 'sm:max-lg:hidden', i >= fullRows(lg) && 'lg:hidden')}>
+          <RepoCard repo={r} />
+        </div>
       ))}
     </div>
   )
