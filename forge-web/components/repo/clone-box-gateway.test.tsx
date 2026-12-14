@@ -179,6 +179,28 @@ describe('CloneBox with a gateway', () => {
     await click(host.querySelector('[data-testid="gateway-verify"]'))
     expect(host.querySelector('[data-testid="gateway-verdict"]')?.textContent).toContain('Does not match Dash Platform')
   })
+
+  it('verify says plainly that a gateway behind Platform clones an older copy, with the details folded', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.endsWith('/forge-manifest.json')
+          ? Response.json({ repoId: 'R', network: ACTIVE_NETWORK.key, platformHeight: 9, platformTimeMs: 1, fetchedAtMs: 2 })
+          : new Response(`${'001e# service=git-upload-pack\n'}00000000`),
+      ),
+    )
+    await render()
+    await click(moreButton())
+    await click(host.querySelector('[data-testid="gateway-verify"]'))
+    const verdict = host.querySelector('[data-testid="gateway-verdict"]')!
+    expect(verdict.querySelector('p')?.textContent).toBe(
+      'The gateway is behind Dash Platform on 1 of 1 ref, so plain git clones an older copy. Clone with dash:// for the latest.',
+    )
+    const details = host.querySelector<HTMLDetailsElement>('[data-testid="gateway-verdict-details"]')!
+    expect(details.open).toBe(false)
+    expect(details.textContent).toContain('dg verify-mirror')
+    expect(verdict.className).toContain('[overflow-wrap:anywhere]')
+  })
 })
 
 describe('CloneBox without a gateway', () => {
