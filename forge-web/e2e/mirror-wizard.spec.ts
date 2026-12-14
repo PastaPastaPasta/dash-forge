@@ -216,11 +216,12 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await checkGithub(page, `${GH.owner}/${GH.name}`)
   await page.getByTestId('mirror-github-found').getByRole('button', { name: 'Continue' }).click()
 
-  // 2. The right to copy it: one button, the Action in the source repository by default.
+  // 2. The right to copy it: asked whether the source is ours (nothing chosen), then one button.
   const rights = step(page, 'rights')
   await expect(rights).toHaveAttribute('data-state', 'active')
   await expect(rights.getByTestId('mirror-license')).toBeVisible()
-  await expect(rights.getByRole('radio', { checked: true })).toHaveAccessibleName(new RegExp(`In ${GH.owner}/${GH.name}`))
+  await expect(rights.getByRole('radio', { checked: true })).toHaveCount(0)
+  await rights.getByRole('radio', { name: /^Yes/ }).check()
   await shot(page, 'mirror-02b-rights')
   await rights.getByRole('button', { name: 'I have the right to copy it', exact: true }).click()
 

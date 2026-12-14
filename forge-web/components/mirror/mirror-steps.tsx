@@ -335,13 +335,18 @@ function LicenseStatus({ notice }: { notice: LicenseNotice }): JSX.Element {
  * repository of the person's own (they need not maintain the source): the Action there runs on a
  * schedule with `github-repo` set. A private source can only be read from its own Actions.
  */
-export function RightsStep({ github, initialRunner, onDone }: {
+export function RightsStep({ github, initialRunner, answered = false, onDone }: {
   github: GithubRepo
   initialRunner: ActionHome | null
+  /** The step was agreed to before: `initialRunner` null then means the source itself was chosen. */
+  answered?: boolean
   onDone: (runner: ActionHome | null) => void
 }): JSX.Element {
   const elsewhereAllowed = github.private !== true
-  const [where, setWhere] = useState<'source' | 'own'>(initialRunner !== null && elsewhereAllowed ? 'own' : 'source')
+  // Nothing is chosen on a first visit: the page cannot tell who maintains the source.
+  const [where, setWhere] = useState<'source' | 'own' | null>(
+    initialRunner !== null && elsewhereAllowed ? 'own' : answered || !elsewhereAllowed ? 'source' : null,
+  )
   const [text, setText] = useState(initialRunner ? `${initialRunner.owner}/${initialRunner.name}` : '')
   // Asked only when GitHub will not show the repository to this browser.
   const [branch, setBranch] = useState<string | null>(null)
@@ -352,6 +357,10 @@ export function RightsStep({ github, initialRunner, onDone }: {
   useEffect(() => () => void (lookup.current += 1), [])
   const source = `${github.owner}/${github.name}`
   const agree = async (): Promise<void> => {
+    if (where === null) {
+      setError(`Say whether you maintain ${source}.`)
+      return
+    }
     if (where === 'source') return onDone(null)
     let name: GithubName
     try {
@@ -378,19 +387,21 @@ export function RightsStep({ github, initialRunner, onDone }: {
       {elsewhereAllowed ? <LicenseLine repo={github} /> : null}
       {elsewhereAllowed ? (
         <fieldset className="space-y-2" data-testid="mirror-runner">
-          <legend className="mb-1 text-dense">Where the GitHub Action runs</legend>
+          <legend className="mb-1 text-dense">
+            Do you maintain <span className="font-mono [overflow-wrap:anywhere]">{source}</span>?
+          </legend>
           <label className={optionClass(where === 'source')}>
-            <input type="radio" name="mirror-runner" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={where === 'source'} onChange={() => setWhere('source')} />
+            <input type="radio" name="mirror-runner" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={where === 'source'} onChange={() => { setWhere('source'); setError(null) }} />
             <span className="min-w-0 flex-1">
-              <span className="font-medium">In <span className="font-mono [overflow-wrap:anywhere]">{source}</span></span>{' '}
-              <span className="text-anvil-500 dark:text-anvil-400">You maintain it: every push is mirrored.</span>
+              <span className="font-medium">Yes</span>{' '}
+              <span className="text-anvil-500 dark:text-anvil-400">The GitHub Action runs there, and every push is mirrored.</span>
             </span>
           </label>
           <label className={optionClass(where === 'own')}>
-            <input type="radio" name="mirror-runner" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={where === 'own'} onChange={() => setWhere('own')} />
+            <input type="radio" name="mirror-runner" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={where === 'own'} onChange={() => { setWhere('own'); setError(null) }} />
             <span className="min-w-0 flex-1">
-              <span className="font-medium">In a repository of yours</span>{' '}
-              <span className="text-anvil-500 dark:text-anvil-400">It follows {source} every hour.</span>
+              <span className="font-medium">No</span>{' '}
+              <span className="text-anvil-500 dark:text-anvil-400">It runs in a repository of yours and follows {source} every hour.</span>
             </span>
           </label>
           {where === 'own' ? (

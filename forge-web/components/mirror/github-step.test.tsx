@@ -99,6 +99,26 @@ describe('RightsStep', () => {
     expect(q('mirror-license')?.textContent).not.toMatch(/no licence/)
     expect(q('mirror-rights')?.textContent).toBe(RIGHTS_ACKNOWLEDGEMENT)
     expect(host.querySelector('input[type="checkbox"]')).toBeNull()
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[name="mirror-runner"]')[0]!.click())
+    await act(async () => buttonNamed('I have the right to copy it').click())
+    expect(done).toHaveBeenCalledWith(null)
+  })
+
+  it('asks who maintains the source and chooses nothing for the person', async () => {
+    const done = vi.fn()
+    await rights(repo(), done)
+    expect(q('mirror-runner')?.textContent).toContain('Do you maintain alice/project?')
+    expect(q('mirror-runner')?.textContent).not.toContain('You maintain it')
+    expect([...host.querySelectorAll<HTMLInputElement>('input[name="mirror-runner"]')].some((r) => r.checked)).toBe(false)
+    await act(async () => buttonNamed('I have the right to copy it').click())
+    expect(done).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Say whether you maintain alice/project')
+  })
+
+  it('keeps an earlier answer of the source itself', async () => {
+    const done = vi.fn()
+    await act(async () => root.render(<RightsStep github={repo()} initialRunner={null} answered onDone={done} />))
+    expect(host.querySelectorAll<HTMLInputElement>('input[name="mirror-runner"]')[0]!.checked).toBe(true)
     await act(async () => buttonNamed('I have the right to copy it').click())
     expect(done).toHaveBeenCalledWith(null)
   })
