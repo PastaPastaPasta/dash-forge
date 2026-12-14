@@ -843,15 +843,23 @@ export function lastActivity(r: Pick<DiscoveredRepo, 'createdAt' | 'pushedAt'>):
 /**
  * "Recently active": the repos among `lists`, newest activity first ({@link lastActivity}: a push
  * in the window, else creation), each repo once (the copy with the newest push). Pure; the pushes
- * came with the lists' reads.
+ * came with the lists' reads. With `empty` (the push lookups were complete), a repo created inside
+ * the push window with no push in it has never been pushed: it is left out, so the section does not
+ * lead with empty repos ("Recent repos" still lists them).
  */
-export function recentlyActive(lists: readonly (readonly DiscoveredRepo[])[], limit = 12): DiscoveredRepo[] {
+export function recentlyActive(
+  lists: readonly (readonly DiscoveredRepo[])[],
+  limit = 12,
+  empty?: { readonly now: number; readonly pushesKnown: boolean },
+): DiscoveredRepo[] {
   const byId = new Map<string, DiscoveredRepo>()
   for (const r of lists.flat()) {
     const held = byId.get(r.key)
     if (held === undefined || lastActivity(held) < lastActivity(r)) byId.set(r.key, r)
   }
-  return [...byId.values()].sort((a, b) => lastActivity(b) - lastActivity(a)).slice(0, limit)
+  const neverPushed = (r: DiscoveredRepo): boolean =>
+    empty !== undefined && empty.pushesKnown && r.pushedAt == null && empty.now - r.createdAt < PUSH_WINDOW_MS
+  return [...byId.values()].filter((r) => !neverPushed(r)).sort((a, b) => lastActivity(b) - lastActivity(a)).slice(0, limit)
 }
 
 /**
