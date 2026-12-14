@@ -7,8 +7,8 @@ const order = (ctx: Partial<SignInContext>): string[] =>
   )
 
 describe('signInMethods', () => {
-  it('testnet with App Connect v2: the wallet (recommended) and the passkey show; everything else is under Other ways', () => {
-    expect(order({ walletV2: true })).toEqual(['primary:wallet*', 'primary:passkey', 'more:import', 'more:dg', 'more:create', 'advanced:raw-key'])
+  it('testnet with App Connect v2: the wallet (recommended), creating an identity and the passkey show; everything else is under Other ways', () => {
+    expect(order({ walletV2: true })).toEqual(['primary:wallet*', 'primary:create', 'primary:passkey', 'more:import', 'more:dg', 'advanced:raw-key'])
   })
 
   it('without v2, or on a devnet: creating (recommended) shows beside the passkey, the wallet is under Other ways', () => {
@@ -32,8 +32,8 @@ describe('signInMethods', () => {
     expect(order({ network: 'mainnet', walletV2: false })).toEqual(['primary:create*', 'primary:passkey', 'advanced:import', 'more:dg', 'more:wallet', 'advanced:raw-key'])
   })
 
-  it('at most two choices show where the wallet leads (mainnet adds the Get DashPay link)', () => {
-    expect(order({ network: 'testnet', walletV2: true }).filter((m) => m.startsWith('primary:'))).toEqual(['primary:wallet*', 'primary:passkey'])
+  it('where the wallet leads, it and the passkey show, plus the Get DashPay link on mainnet and creating an identity on testnet', () => {
+    expect(order({ network: 'testnet', walletV2: true }).filter((m) => m.startsWith('primary:'))).toEqual(['primary:wallet*', 'primary:create', 'primary:passkey'])
     expect(order({ network: 'mainnet', walletV2: true }).filter((m) => m.startsWith('primary:'))).toEqual(['primary:wallet*', 'primary:get-dashpay', 'primary:passkey'])
   })
 
@@ -75,7 +75,7 @@ describe('signInMethods', () => {
     })
 
     it('testnet', () => {
-      expect(order({ network: 'testnet', ...offered })).toEqual(['primary:wallet*', 'primary:passkey', ...rest, 'more:create', 'advanced:raw-key'])
+      expect(order({ network: 'testnet', ...offered })).toEqual(['primary:wallet*', 'primary:create', 'primary:passkey', ...rest, 'advanced:raw-key'])
       expect(order({ network: 'testnet', ...notOffered })).toEqual(['primary:create*', 'primary:passkey', ...rest, 'advanced:raw-key'])
       expect(order({ network: 'testnet', ...unchecked })).toEqual(['primary:create*', 'primary:passkey', ...rest, 'more:wallet', 'advanced:raw-key'])
     })

@@ -719,8 +719,8 @@ describe('App Connect v2 in the sheet', () => {
     v2Available = true
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
-    expect(shownTiles()).toEqual(['tile-wallet'])
-    expect(tileOrder()).toEqual(['tile-wallet', 'tile-import', 'tile-dg', 'tile-create'])
+    expect(shownTiles()).toEqual(['tile-wallet', 'tile-create'])
+    expect(tileOrder()).toEqual(['tile-wallet', 'tile-create', 'tile-import', 'tile-dg'])
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBeUndefined()
     expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/approve once for all of Forge/)
     expect(q('[data-testid="tile-wallet-badge"]')!.textContent).toBe('Recommended')
@@ -740,26 +740,24 @@ describe('App Connect v2 in the sheet', () => {
     expect(panel.hidden).toBe(true)
     expect(panel.contains(q('[data-testid="signin-help"]'))).toBe(true)
     expect(panel.contains(q('[data-testid="signin-key-limits"]'))).toBe(true)
-    expect(panel.contains(q('[data-testid="tile-create-cost"]'))).toBe(true)
+    expect(panel.contains(q('[data-testid="tile-create-cost"]'))).toBe(false)
     expect(panel.contains(byText('Advanced'))).toBe(true)
     await click(more)
     expect(more.getAttribute('aria-expanded')).toBe('true')
     expect(panel.hidden).toBe(false)
-    expect(shownTiles()).toEqual(['tile-wallet', 'tile-import', 'tile-dg', 'tile-create'])
+    expect(shownTiles()).toEqual(['tile-wallet', 'tile-create', 'tile-import', 'tile-dg'])
   })
 
-  it('on testnet at protocol 15, the wallet leads and creation is under Other ways', async () => {
+  it('on testnet at protocol 15, the wallet leads and creating an identity shows right under it', async () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
     releasedWallet = releasedWalletReads(15, 'testnet')
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
-    expect(shownTiles()).toEqual(['tile-wallet'])
+    expect(shownTiles()).toEqual(['tile-wallet', 'tile-create'])
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBeUndefined()
     expect(q('[data-testid="tile-wallet"]')!.textContent).toContain('DashPay 12.1.0 Android testnet build')
-    await click(q('[data-testid="signin-more"]'))
-    expect(shownTiles()).toContain('tile-create')
     expect(q('[data-testid="tile-wallet"]')!.textContent).not.toMatch(/#591/)
     expect(q('[data-testid="tile-create-cost"]')!.textContent).toMatch(/Testnet · free test credits/)
     // One short line: an issue and a small push. The full push price list shows before each push.
