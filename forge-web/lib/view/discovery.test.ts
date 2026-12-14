@@ -777,6 +777,8 @@ describe('the composite refused (an older node)', () => {
     const r = await rank(refusing(), 'most-starred', { network: NET })
     expect(names(r.repos)).toEqual(['ripgrep', 'jq', 'demo-05'])
     expect(r.repos[0]?.stars).toBeNull()
+    // The plain read has no pushes, so their absence proves nothing.
+    expect(r.pushesComplete).toBe(false)
   })
 })
 

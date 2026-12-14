@@ -789,6 +789,8 @@ async function reposById(
     if (!isRefused(e)) throw e
     const plain = await queryDocumentsWithProof(sdk, { dataContractId: forge.core, documentTypeName: DOC.repo, where: [['$id', 'in', ids]], orderBy: [['$id', 'asc']], limit: ids.length })
     rows = plain.documents.map((d) => fromRepoDoc(toRepoDoc(d)))
+    // The plain read carries no pushes: a missing one proves nothing.
+    pushesComplete = false
   }
   return { byId: new Map(rows.map((r) => [r.key, r])), pushesComplete, ownerStars, forkRows }
 }
@@ -843,9 +845,10 @@ export function lastActivity(r: Pick<DiscoveredRepo, 'createdAt' | 'pushedAt'>):
 /**
  * "Recently active": the repos among `lists`, newest activity first ({@link lastActivity}: a push
  * in the window, else creation), each repo once (the copy with the newest push). Pure; the pushes
- * came with the lists' reads. With `empty` (the push lookups were complete), a repo created inside
- * the push window with no push in it has never been pushed: it is left out, so the section does not
- * lead with empty repos ("Recent repos" still lists them).
+ * came with the lists' reads. When `empty.pushesKnown` (every push lookup was complete), a repo
+ * created inside the push window with no push in it has never been pushed: it is left out, so the
+ * section does not lead with empty repos ("Recent repos" still lists them). `empty.now` must be
+ * read after the lookups were made.
  */
 export function recentlyActive(
   lists: readonly (readonly DiscoveredRepo[])[],

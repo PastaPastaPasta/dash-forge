@@ -134,8 +134,8 @@ export function ExploreClient(): JSX.Element {
   const starredShown = withoutFixtures(starred)
   const forkedShown = withoutFixtures(forked)
   // Pushes rode along with the repos already read; rank those by activity (the section says so).
-  const pushesKnown =
-    !recent.fallback && recent.pushesComplete && [starred.data, trending.data, forked.data].every((d) => d?.pushesComplete ?? true)
+  const pushesComplete = recent.pushesComplete && [starred.data, trending.data, forked.data].every((d) => d?.pushesComplete ?? true)
+  const pushesKnown = !recent.fallback && pushesComplete
   const active = useMemo(
     () =>
       recentlyActive([recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))], TOP_N, {
@@ -273,10 +273,8 @@ export function ExploreClient(): JSX.Element {
           state={activeState(recent, [starredShown, trendingShown, forkedShown], active)}
           skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
           empty="No repos to show yet."
-          note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created; new empty repos are left out. Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
-            recent.pushesComplete && (starred.data?.pushesComplete ?? true) && (trending.data?.pushesComplete ?? true) && (forked.data?.pushesComplete ?? true)
-              ? ''
-              : ' Each read looks at the newest 100 pushes of its repos; a push past those 100 is not counted here.'
+          note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created.${pushesKnown ? ' New empty repos are left out.' : ''} Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
+            pushesComplete ? '' : ' Each read looks at the newest 100 pushes of its repos; a push past those 100 is not counted here.'
           }`}
           partial={() =>
             recent.fallback ? 'This node refused the combined read, so recent repos came without their pushes and are ranked by when they were created.' : null
