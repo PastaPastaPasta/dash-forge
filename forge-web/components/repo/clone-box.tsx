@@ -249,33 +249,42 @@ function GatewayVerdict({ state, url }: { state: VerifyState; url: string }): JS
       : check.verdict === 'stale'
         ? 'text-caution-700 dark:text-caution-400'
         : 'text-danger-700 dark:text-danger-400'
+  const stale = check.refs.filter((r) => r.verdict === 'stale')
+  const of = `${stale.length} of ${plural(check.refs.length, 'ref')}`
   const headline =
     check.verdict === 'match'
       ? `Matches Dash Platform: ${plural(counts('match'), 'ref')} checked.`
       : check.verdict === 'stale'
-        ? `Behind Dash Platform: ${counts('stale')} of ${plural(check.refs.length, 'ref')} not refreshed yet.`
+        ? `${
+            stale.every((r) => r.served === null)
+              ? `The gateway hasn't copied ${of} yet, so plain git misses ${stale.length === 1 ? 'it' : 'them'}.`
+              : `The gateway is behind Dash Platform on ${of}, so plain git clones ${stale.some((r) => r.served === null) ? 'an older or incomplete' : 'an older'} copy.`
+          } Clone with dash:// for the latest.`
         : 'Does not match Dash Platform: clone with dash:// instead.'
   return (
-    <div role="status" className={`${base} ${tone}`} data-testid="gateway-verdict">
-      <p>
-        {headline}
-        {asOf}
-      </p>
-      {check.problems.map((p) => (
-        <p key={p}>{p}</p>
-      ))}
-      {odd.length > 0 ? (
-        <ul className="mt-0.5 font-mono">
-          {odd.map((r) => (
-            <li key={r.name}>
-              {r.verdict} {r.name.replace(/^refs\/(heads|tags)\//, '')} {short(r.served)} (Platform {short(r.proved)}): {r.why}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <p className="text-anvil-500 dark:text-anvil-400">
-        Full check: <span className="font-mono">dg verify-mirror {url} {dgNetworkFlags(ACTIVE_NETWORK)}</span>
-      </p>
+    <div className={`${base} ${tone} [overflow-wrap:anywhere]`} data-testid="gateway-verdict">
+      <div role="status">
+        <p>{headline}</p>
+        {check.problems.map((p) => (
+          <p key={p}>{p}</p>
+        ))}
+      </div>
+      <details className="mt-0.5 text-anvil-500 dark:text-anvil-400" data-testid="gateway-verdict-details">
+        <summary className="w-fit cursor-pointer select-none coarse:inline-flex coarse:min-h-11 coarse:items-center">Details</summary>
+        {asOf ? <p>{asOf.trim()}</p> : null}
+        {odd.length > 0 ? (
+          <ul className="mt-0.5 font-mono">
+            {odd.map((r) => (
+              <li key={r.name}>
+                {r.verdict} {r.name.replace(/^refs\/(heads|tags)\//, '')} {short(r.served)} (Platform {short(r.proved)}): {r.why}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <p>
+          Full check: <span className="font-mono">dg verify-mirror {url} {dgNetworkFlags(ACTIVE_NETWORK)}</span>
+        </p>
+      </details>
     </div>
   )
 }
