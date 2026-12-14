@@ -23,6 +23,7 @@ import {
   forkOwnersByParent,
   keysetPage,
   pageWalk,
+  PUSH_WINDOW_MS,
   rankedRepos,
   prefixUpperBound,
   recentReposPage,
@@ -776,6 +777,8 @@ describe('the composite refused (an older node)', () => {
     const r = await rank(refusing(), 'most-starred', { network: NET })
     expect(names(r.repos)).toEqual(['ripgrep', 'jq', 'demo-05'])
     expect(r.repos[0]?.stars).toBeNull()
+    // The plain read has no pushes, so their absence proves nothing.
+    expect(r.pushesComplete).toBe(false)
   })
 })
 
@@ -791,6 +794,16 @@ describe('recentlyActive', () => {
   })
   it('stops at the limit', () => {
     expect(recentlyActive([[row('a', 1), row('b', 2), row('c', 3)]], 2).map((r) => r.key)).toEqual(['c', 'b'])
+  })
+  it('leaves out a repo created inside the push window and never pushed, once the pushes are known', () => {
+    const now = PUSH_WINDOW_MS * 3
+    const lists = [[row('empty-new', null, now - 1000), row('pushed', now - 5000, now - 9000), row('old-quiet', null, now - PUSH_WINDOW_MS - 1)]]
+    expect(recentlyActive(lists, 12, { now, pushesKnown: true }).map((r) => r.key)).toEqual(['pushed', 'old-quiet'])
+    expect(recentlyActive(lists, 12, { now, pushesKnown: false }).map((r) => r.key)).toEqual(['empty-new', 'pushed', 'old-quiet'])
+  })
+  it('keeps a new repo another list saw a push for', () => {
+    const now = PUSH_WINDOW_MS * 3
+    expect(recentlyActive([[row('a', null, now - 1000)], [row('a', now - 500, now - 1000)]], 12, { now, pushesKnown: true }).map((r) => r.key)).toEqual(['a'])
   })
 })
 
