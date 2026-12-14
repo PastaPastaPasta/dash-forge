@@ -54,6 +54,7 @@ import { mapPooled } from './pool'
 import { seedFromDomains } from './dpns'
 import { seedListedOrgs } from './listed-orgs'
 import { orgsEnabled } from '../org/gate'
+import { decodeIdentifier } from '../auth/base58'
 
 /** forge-org's roster type (`DOC_ORG` in lib/org/platform, kept out of this bundle with its crypto). */
 const ORG_ROSTER = 'org'
@@ -80,11 +81,16 @@ export interface DiscoveredRepo {
    * push lookup read it; null when none was read (none in the window, or past the read's end).
    */
   readonly pushedAt?: number | null
+  /**
+   * Whether the push lookup read every push of this repo in the window, so a null `pushedAt`
+   * means no push in it. Absent where no lookup was made or it was refused.
+   */
+  readonly pushesKnown?: boolean
   /** Profile pages: the viewer's role in a repo it does not own. */
   readonly role?: Role
 }
 
-export function fromRepoDoc(doc: RepoDoc, extra: Partial<Pick<DiscoveredRepo, 'stars' | 'issues' | 'pushedAt'>> = {}): DiscoveredRepo {
+export function fromRepoDoc(doc: RepoDoc, extra: Partial<Pick<DiscoveredRepo, 'stars' | 'issues' | 'pushedAt' | 'pushesKnown'>> = {}): DiscoveredRepo {
   return {
     key: doc.repoId,
     ownerId: doc.ownerId,
@@ -97,6 +103,7 @@ export function fromRepoDoc(doc: RepoDoc, extra: Partial<Pick<DiscoveredRepo, 's
     stars: extra.stars ?? null,
     issues: extra.issues ?? null,
     pushedAt: extra.pushedAt ?? null,
+    ...(extra.pushesKnown === undefined ? {} : { pushesKnown: extra.pushesKnown }),
   }
 }
 
@@ -204,13 +211,15 @@ function repoSubs(forge: ForgeIds, network: Network, source: 'page' | number, pu
       limit: MAX_ROWS,
     })
   }
-  return { subs, pushesAt, orgsAt: null }
+  return { subs, pushesAt, pushesOuter, orgsAt: null }
 }
 
 /** {@link repoSubs}' sub-queries, and where its pushes and its organization lookups are (null: not asked). */
 interface RepoSubs {
   readonly subs: CompositeSub[]
   readonly pushesAt: number | null
+  /** The order the pushes lookup walks its repos in ({@link pushesReadFor}). */
+  readonly pushesOuter: 'asc' | 'desc'
   /** The `org` roster lookup ({@link addOrgLookups}); the organizations' profiles follow it, last. */
   readonly orgsAt: number | null
 }
@@ -273,10 +282,48 @@ function reposOf(res: CompositeResult, repoDocs: readonly PlainDocument[], layou
   seedFromDomains(network, [...new Set(docs.map((d) => d.ownerId))], docsAt(res, 2))
   // A missing id in a proven count is zero; an absent count sub-result is unknown.
   const count = (m: ReadonlyMap<string, number> | null, id: string): number | null => (m === null ? null : m.get(id) ?? 0)
+  const looked = layout.pushesAt !== null && res.subs.length > layout.pushesAt
+  const readAll = pushesReadFor(looked ? pushDocs : null, layout.pushesOuter)
   return {
-    repos: docs.map((doc) => fromRepoDoc(doc, { stars: count(stars, doc.repoId), issues: count(issues, doc.repoId), pushedAt: pushed.get(doc.repoId) ?? null })),
+    repos: docs.map((doc) =>
+      fromRepoDoc(doc, {
+        stars: count(stars, doc.repoId),
+        issues: count(issues, doc.repoId),
+        pushedAt: pushed.get(doc.repoId) ?? null,
+        ...(looked ? { pushesKnown: readAll(doc.repoId) } : {}),
+      }),
+    ),
     // A full lookup may have stopped before some repos' pushes.
-    pushesComplete: layout.pushesAt !== null && res.subs.length > layout.pushesAt && pushDocs.length < MAX_ROWS,
+    pushesComplete: looked && pushDocs.length < MAX_ROWS,
+  }
+}
+
+/** Byte order of two base58 identifiers (Drive orders `repoId` by its 32 bytes). */
+function compareIds(a: string, b: string): number {
+  const x = decodeIdentifier(a)
+  const y = decodeIdentifier(b)
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return (x[i] as number) - (y[i] as number)
+  return 0
+}
+
+/**
+ * Which repos a pushes lookup (`docs`, null: none answered) read every in-window push of. It walks
+ * its repos one after another in `outer` order of `repoId` bytes, each newest first, and stops at
+ * {@link MAX_ROWS} rows. A short answer read them all. A full one may have stopped inside the last
+ * repo it reached (or just after it): the repos it passed before that one were read whole, with
+ * or without a push; that one and those after it were not.
+ */
+export function pushesReadFor(docs: readonly PlainDocument[] | null, outer: 'asc' | 'desc'): (repoId: string) => boolean {
+  if (docs === null) return () => false
+  if (docs.length < MAX_ROWS) return () => true
+  const last = String(docs[docs.length - 1]?.['repoId'] ?? '')
+  const sign = outer === 'asc' ? -1 : 1
+  return (repoId) => {
+    try {
+      return sign * compareIds(repoId, last) > 0
+    } catch {
+      return false
+    }
   }
 }
 
@@ -789,7 +836,7 @@ async function reposById(
     if (!isRefused(e)) throw e
     const plain = await queryDocumentsWithProof(sdk, { dataContractId: forge.core, documentTypeName: DOC.repo, where: [['$id', 'in', ids]], orderBy: [['$id', 'asc']], limit: ids.length })
     rows = plain.documents.map((d) => fromRepoDoc(toRepoDoc(d)))
-    // The plain read carries no pushes: a missing one proves nothing.
+    // The plain read carries no pushes: a missing one proves nothing (no `pushesKnown`).
     pushesComplete = false
   }
   return { byId: new Map(rows.map((r) => [r.key, r])), pushesComplete, ownerStars, forkRows }
@@ -845,24 +892,33 @@ export function lastActivity(r: Pick<DiscoveredRepo, 'createdAt' | 'pushedAt'>):
 /**
  * "Recently active": the repos among `lists`, newest activity first ({@link lastActivity}: a push
  * in the window, else creation), each repo once (the copy with the newest push). Pure; the pushes
- * came with the lists' reads. When `empty.pushesKnown` (every push lookup was complete), a repo
- * created inside the push window with no push in it has never been pushed: it is left out, so the
- * section does not lead with empty repos ("Recent repos" still lists them). `empty.now` must be
- * read after the lookups were made.
+ * came with the lists' reads. With `empty`, a repo created inside the push window that has no push
+ * in it, where some read saw all of its pushes (`pushesKnown`), has never been pushed: it is left
+ * out, so the section does not lead with empty repos. `empty.now` must be read after the lookups
+ * were made.
  */
 export function recentlyActive(
   lists: readonly (readonly DiscoveredRepo[])[],
   limit = 12,
-  empty?: { readonly now: number; readonly pushesKnown: boolean },
+  empty?: { readonly now: number },
 ): DiscoveredRepo[] {
   const byId = new Map<string, DiscoveredRepo>()
+  const known = new Set<string>()
   for (const r of lists.flat()) {
+    if (r.pushesKnown === true) known.add(r.key)
     const held = byId.get(r.key)
     if (held === undefined || lastActivity(held) < lastActivity(r)) byId.set(r.key, r)
   }
-  const neverPushed = (r: DiscoveredRepo): boolean =>
-    empty !== undefined && empty.pushesKnown && r.pushedAt == null && empty.now - r.createdAt < PUSH_WINDOW_MS
-  return [...byId.values()].filter((r) => !neverPushed(r)).sort((a, b) => lastActivity(b) - lastActivity(a)).slice(0, limit)
+  const shown = empty === undefined ? [...byId.values()] : [...byId.values()].filter((r) => !isKnownEmpty(r, empty.now, known.has(r.key)))
+  return shown.sort((a, b) => lastActivity(b) - lastActivity(a)).slice(0, limit)
+}
+
+/**
+ * A repo created inside the push window with no push in it, where its whole push lookup was read
+ * (`known`, default its own `pushesKnown`): it has never been pushed.
+ */
+export function isKnownEmpty(r: DiscoveredRepo, now: number, known = r.pushesKnown === true): boolean {
+  return known && r.pushedAt == null && now - r.createdAt < PUSH_WINDOW_MS
 }
 
 /**

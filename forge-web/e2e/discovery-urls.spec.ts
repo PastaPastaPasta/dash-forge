@@ -99,18 +99,20 @@ test('g2. Explore: most starred (labelled with its bound), recently updated, and
   await expect(updated.getByRole('heading')).toContainText('Recently active')
   await expect(updated.locator('a[href*="/repo"], [data-empty]').first()).toBeVisible({ timeout: 60_000 })
 
+  // "More repos" leaves out the repos Recently active shows, so it can be hidden when those are all.
   const recent = page.getByTestId('explore-recent-repos')
-  await expect(recent.locator('a[href*="/repo"]').first()).toBeVisible({ timeout: 60_000 })
-  const firstPage = await recent.locator('a[href*="/repo"]').count()
-  // A full first page is REPO_PAGE (24, lib/view/discovery.ts) cards, with "Load more" while repos
-  // remain. A network with fewer repos (a scratch registration holds only its own) fills less of
-  // it and offers no more, so what it protects is the page size and the paging, not a fixture size.
-  expect(firstPage).toBeGreaterThan(0)
+  const readMarker = page.getByTestId('explore-recent-read')
+  await expect(readMarker).toHaveAttribute('data-settled', 'true', { timeout: 60_000 })
+  // The first page's repos, read for "Recently released" (one read each): REPO_PAGE (24,
+  // lib/view/discovery.ts) at most. A network with fewer repos (a scratch registration holds only
+  // its own) fills less of it, so what it protects is the page size and the paging, not a fixture size.
+  const firstPage = Number(await readMarker.getAttribute('data-first'))
+  // Zero when the newest page is all test fixtures (testnet's nightly); Recently active above shows repos.
+  expect(firstPage).toBeGreaterThanOrEqual(0)
   expect(firstPage).toBeLessThanOrEqual(24)
   // Test fixtures (`e2e-…`) are left out of the list, so a full page read can show fewer cards:
   // "Load more" is the signal that repos remain, not the card count.
   // Recent reads on by itself past pages of test fixtures, at most 4 page reads, before any click.
-  const readMarker = page.getByTestId('explore-recent-read')
   const autoPages = Number(await readMarker.getAttribute('data-pages'))
   expect(autoPages).toBeLessThanOrEqual(4)
   const more = recent.getByRole('button', { name: 'Load more repos' })
