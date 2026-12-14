@@ -257,7 +257,7 @@ function GatewayVerdict({ state, url }: { state: VerifyState; url: string }): JS
       : check.verdict === 'stale'
         ? `${
             stale.every((r) => r.served === null)
-              ? `The gateway hasn't copied ${of} yet, so plain git misses them.`
+              ? `The gateway hasn't copied ${of} yet, so plain git misses ${stale.length === 1 ? 'it' : 'them'}.`
               : `The gateway is behind Dash Platform on ${of}, so plain git clones ${stale.some((r) => r.served === null) ? 'an older or incomplete' : 'an older'} copy.`
           } Clone with dash:// for the latest.`
         : 'Does not match Dash Platform: clone with dash:// instead.'

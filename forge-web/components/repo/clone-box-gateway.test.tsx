@@ -188,7 +188,7 @@ describe('CloneBox with a gateway', () => {
     await click(moreButton())
     await click(host.querySelector('[data-testid="gateway-verify"]'))
     const verdict = host.querySelector('[data-testid="gateway-verdict"]')!
-    expect(verdict.querySelector('[role="status"] p')?.textContent).toBe("The gateway hasn't copied 1 of 1 ref yet, so plain git misses them. Clone with dash:// for the latest.")
+    expect(verdict.querySelector('[role="status"] p')?.textContent).toBe("The gateway hasn't copied 1 of 1 ref yet, so plain git misses it. Clone with dash:// for the latest.")
     const details = host.querySelector<HTMLDetailsElement>('[data-testid="gateway-verdict-details"]')!
     expect(details.open).toBe(false)
     expect(details.closest('[role="status"]')).toBeNull()
