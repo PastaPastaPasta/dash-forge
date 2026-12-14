@@ -519,7 +519,7 @@ export async function openSignIn(page: Page, ready: Locator): Promise<void> {
   await ready.waitFor({ state: 'visible', timeout: 30_000 })
 }
 
-/** Opens the sign-in sheet's collapsed "Other ways to sign in", where every tile but the wallet and the passkey sits. */
+/** Opens the sign-in sheet's collapsed "Other ways to sign in", where the tiles not shown up front sit. */
 export async function showOtherWays(scope: Page | Locator): Promise<void> {
   const more = scope.getByTestId('signin-more')
   await more.waitFor({ state: 'visible', timeout: 60_000 })

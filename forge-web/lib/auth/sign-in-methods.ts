@@ -13,8 +13,8 @@ import type { Network } from '@/lib/constants'
 export type SignInMethodId = 'resume-create' | 'wallet' | 'get-dashpay' | 'create' | 'passkey' | 'import' | 'dg' | 'raw-key'
 
 /**
- * Where a method sits: shown (`primary`, at most the wallet and the passkey where the wallet leads,
- * plus the Get DashPay link on mainnet),
+ * Where a method sits: shown (`primary`; where the wallet leads, the wallet, the passkey, and the
+ * Get DashPay link on mainnet or creating an identity on testnet),
  * inside the one collapsed "Other ways to sign in" (`more`), or under its Advanced (`advanced`).
  */
 export type SignInGroup = 'primary' | 'more' | 'advanced'
@@ -56,9 +56,10 @@ export function walletLeads(ctx: Pick<SignInContext, 'network' | 'walletV2' | 'r
 }
 
 /**
- * The sheet's methods, in order. Where the wallet leads, it and the passkey are all that shows;
- * everything else waits under "Other ways to sign in". Elsewhere creating an identity is shown
- * beside the passkey, as no released wallet can finish there.
+ * The sheet's methods, in order. Where the wallet leads on mainnet, it and the passkey are all that
+ * shows; everything else waits under "Other ways to sign in". On testnet creating an identity shows
+ * under the wallet too: only a testnet build of DashPay answers there, and the faucet makes
+ * creating one here free. Elsewhere creating an identity leads, as no released wallet can finish there.
  */
 export function signInMethods(ctx: SignInContext): readonly SignInMethod[] {
   const leads = walletLeads(ctx) && ctx.walletAvailable
@@ -69,15 +70,17 @@ export function signInMethods(ctx: SignInContext): readonly SignInMethod[] {
   const wallet = (group: SignInGroup): SignInMethod[] => (ctx.walletAvailable ? [m('wallet', group, leads && !ctx.creating)] : [])
   // Mainnet: typing a recovery phrase into a web page is a developer path, never a suggested one.
   const phrase: SignInGroup = ctx.network === 'mainnet' ? 'advanced' : 'more'
+  const createBesideWallet = leads && ctx.network === 'testnet'
   return [
     ...(ctx.creating ? [m('resume-create', 'primary')] : []),
     ...(leads ? wallet('primary') : [m('create', 'primary', !ctx.creating)]),
     ...(dashpayFirst ? [m('get-dashpay', 'primary')] : []),
+    ...(createBesideWallet ? [m('create', 'primary')] : []),
     m('passkey', 'primary'),
     m('import', phrase),
     m('dg', 'more'),
     ...(leads ? [] : wallet('more')),
-    ...(leads ? [m('create', phrase)] : []),
+    ...(leads && !createBesideWallet ? [m('create', phrase)] : []),
     m('raw-key', 'advanced'),
   ]
 }
