@@ -225,6 +225,11 @@ describe('the merge box through its own merge', () => {
     select.focus()
     const price = (): string => host.querySelector('[data-testid="storage-price"]')?.textContent ?? ''
     const before = price()
+    // One Cost chip: the allowed storage cap is in the total, written beside the checkbox as text.
+    const allowed = (host.querySelector('[data-testid="allow-platform"]') as HTMLInputElement | null)?.checked === true
+    expect(allowed).toBe(true)
+    expect(host.querySelectorAll('[data-testid="cost-preview"]').length).toBe(1)
+    expect(host.textContent).toContain('including the pack\u2019s storage')
     await act(async () => {
       select.value = 'squash'
       select.dispatchEvent(new Event('change', { bubbles: true }))

@@ -78,7 +78,7 @@ import { moderationBlocked } from '@/lib/repo/moderation-fold'
 import { isHiddenByHide } from '@/lib/view/issues-view'
 import type { HideReason } from '@/lib/rules/moderation'
 import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge, verdictSummary } from '@/lib/view/pull-actions'
-import { PullNextStep } from '@/components/repo/pull-next-step'
+import { nextStepTone, PullNextStep } from '@/components/repo/pull-next-step'
 import {
   baseRefReaders,
   openPullsOnBranch,
@@ -317,6 +317,8 @@ export function PullContent({
   const refreshed = useRef(false)
   // Replies posted from the members-only page (a PR this reader cannot open), waited for alike.
   const replies = useRef<string[]>([])
+  // Another tab's change, waited for by the next read only (a newer one replaces it).
+  const otherTab = useRef<((t: PullThread) => boolean) | null>(null)
   const { data, loading, error, reload } = useAsync<PullThread | MembersOnlyTarget | null>(
     async (stop) => {
       current.current.aborted = true
@@ -327,7 +329,9 @@ export function PullContent({
         signal.aborted = true
       })
       const draftPlan = draftGate.plan()
-      const want = [...expectations.current, ...(draftPlan ? [draftPlan.want] : [])]
+      const remote = otherTab.current
+      otherTab.current = null
+      const want = [...expectations.current, ...(draftPlan ? [draftPlan.want] : []), ...(remote ? [remote] : [])]
       const loadOrTarget = () => loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: refreshed.current })
       const opened = await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal)
       // A members-only PR this reader cannot open: its public facts, re-read only for a reply posted from it.
@@ -381,7 +385,7 @@ export function PullContent({
     if (!ready) return
     const reread = (now?: PullStanding): void => {
       refreshed.current = true
-      if (now !== undefined && shownRef.current !== null && now !== shownRef.current) expectations.current.push((t) => standingOf(t.pull.state) === now)
+      otherTab.current = now !== undefined && shownRef.current !== null && now !== shownRef.current ? (t) => standingOf(t.pull.state) === now : null
       reload()
     }
     const stop = onPullChanged((c) => {
@@ -781,7 +785,8 @@ function PullPage({
     codeOwners,
   })
   // The author who cannot merge is told who acts next, in place of the merge box's refusal.
-  const authorNextStep = isAuthor && open && !pull.state.draft && holdings.settled && !actions.canMerge && !archived
+  const authorNextStep =
+    isAuthor && open && !pull.state.draft && pull.stateComplete && !archived && holdings.data !== null && !capabilitiesOf(holdings.data.role).canMerge
   // An interrupted merge: the base moved to a commit that already makes this PR's changes, but no
   // merge was recorded. The merge check (git objects through the comparison's readers, no Platform
   // reads) runs only for a viewer who could record it.
@@ -2184,7 +2189,7 @@ function PullPage({
           ) : null}
           {authorNextStep ? (
             <PullNextStep
-              tone={verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null}
+              tone={nextStepTone(verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null, actions.unmetRules.length)}
               repoName={repo.name}
               branch={pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)}
               fromFork={crossRepo}

@@ -8,10 +8,15 @@
 import { CheckCircle2, Clock, MessageSquareWarning } from 'lucide-react'
 import type { VerdictSummary } from '@/lib/view/pull-actions'
 
+/** "Approved" only when no other branch rule still holds the merge: else it reads as waiting for review. */
+export function nextStepTone(tone: VerdictSummary['tone'] | null, unmetRules: number): VerdictSummary['tone'] | null {
+  return tone === 'approved' && unmetRules > 0 ? 'required' : tone
+}
+
 export function nextStepCopy(tone: VerdictSummary['tone'] | null, repoName: string, branch: string | null, fromFork: boolean): { readonly title: string; readonly body: string } {
   const where = branch === null ? 'its branch' : fromFork ? `${branch} in your fork` : branch
   if (tone === 'changes') {
-    return { title: 'Changes requested', body: `Read the review below, then commit the changes to ${where}. This page then offers to update the pull request.` }
+    return { title: 'Changes requested', body: `Read the requested changes in the conversation, then commit them to ${where}. This page then offers to update the pull request.` }
   }
   if (tone === 'approved') {
     return { title: 'Approved', body: `A maintainer of ${repoName} can merge it now. Nothing else is needed from you unless they ask.` }

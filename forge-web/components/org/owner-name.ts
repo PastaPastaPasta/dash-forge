@@ -19,7 +19,7 @@ export interface OwnerName {
  */
 export function useOwnerName(ownerId: string): OwnerName {
   const dpns = useSettledDpnsName(ownerId)
-  const chosen = orgOwnerName(useOwnerKind(ownerId, { read: dpns === null }).name, ownerId)
+  const chosen = orgOwnerName(useOwnerKind(ownerId, { read: dpns === null && ownerId !== '' }).name, ownerId)
   const orgName = dpns === null ? chosen : null
   return { dpns, orgName, name: dpns ?? orgName }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextStepCopy } from './pull-next-step'
+import { nextStepCopy, nextStepTone } from './pull-next-step'
 
 describe('nextStepCopy', () => {
   it("says a maintainer reviews next while nobody has, naming the repo", () => {
@@ -11,11 +11,17 @@ describe('nextStepCopy', () => {
   })
 
   it('points to the fork branch when changes are requested', () => {
-    expect(nextStepCopy('changes', 'calc', 'fix-1', true).body).toBe('Read the review below, then commit the changes to fix-1 in your fork. This page then offers to update the pull request.')
-    expect(nextStepCopy('changes', 'calc', 'fix-1', false).body).toContain('commit the changes to fix-1.')
+    expect(nextStepCopy('changes', 'calc', 'fix-1', true).body).toBe('Read the requested changes in the conversation, then commit them to fix-1 in your fork. This page then offers to update the pull request.')
+    expect(nextStepCopy('changes', 'calc', 'fix-1', false).body).toContain('commit them to fix-1.')
   })
 
   it('says nothing is needed once approved', () => {
     expect(nextStepCopy('approved', 'calc', 'fix-1', true)).toEqual({ title: 'Approved', body: 'A maintainer of calc can merge it now. Nothing else is needed from you unless they ask.' })
+  })
+
+  it('waits for review, not merge, while another branch rule is unmet', () => {
+    expect(nextStepTone('approved', 1)).toBe('required')
+    expect(nextStepTone('approved', 0)).toBe('approved')
+    expect(nextStepTone('changes', 2)).toBe('changes')
   })
 })
