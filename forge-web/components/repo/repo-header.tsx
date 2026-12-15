@@ -151,7 +151,15 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
   const lookalikes = [
     shownOwner ? { kind: 'owner' as const, name: shownOwner, identity: home.repo.ownerId } : null,
     // Another owner's repo of the very same name is worth a note, unless this one is a fork.
-    { kind: 'repo' as const, name: repoName, identity: home.repo.ownerId, repoId: home.repo.repoId, label: `${ownerLabel(home.repo.ownerId, shownOwner)}/${repoName}`, sameNameCounts: !home.v2.forkOf },
+    {
+      kind: 'repo' as const,
+      name: repoName,
+      identity: home.repo.ownerId,
+      repoId: home.repo.repoId,
+      label: `${ownerLabel(home.repo.ownerId, shownOwner)}/${repoName}`,
+      sameNameCounts: !home.v2.forkOf,
+      ...(home.v2.forkOf ? { forkOf: home.v2.forkOf } : {}),
+    },
   ]
   const tabs = [
     { key: 'code', label: 'Code', path: '/repo', icon: Code2, refAware: true, count: null },

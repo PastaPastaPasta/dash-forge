@@ -24,12 +24,12 @@ import { lookalikeOf, readKnown, rememberNames, type KnownName, type Subject } f
 import { cn } from '@/lib/utils'
 
 function keyOf(n: Subject): string {
-  return `${n.kind}:${n.identity}:${n.repoId ?? ''}:${n.name}`
+  return `${n.kind}:${n.identity}:${n.repoId ?? ''}:${n.name}:${n.forkOf ?? ''}`
 }
 
 function entry(s: Subject, how: KnownName['how'], at: number): KnownName {
-  const { kind, name, identity, repoId, label } = s
-  return { kind, name, identity, ...(repoId === undefined ? {} : { repoId }), ...(label === undefined ? {} : { label }), how, at }
+  const { kind, name, identity, repoId, label, forkOf } = s
+  return { kind, name, identity, ...(repoId === undefined ? {} : { repoId }), ...(label === undefined ? {} : { label }), ...(forkOf === undefined ? {} : { forkOf }), how, at }
 }
 
 /** The first of `subjects` (the owner, then the repo) that looks like a known name, as a note. */
