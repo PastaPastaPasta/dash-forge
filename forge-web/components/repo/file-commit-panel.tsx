@@ -564,7 +564,7 @@ export function FileCommitPanel({
 
       {who === null ? (
         <div>
-          <CommitIdentityPrompt what="commit files" />
+          <CommitIdentityPrompt what="commit files" startOpen />
         </div>
       ) : null}
 
