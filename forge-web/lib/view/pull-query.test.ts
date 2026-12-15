@@ -47,7 +47,7 @@ describe('PR list query (L-44)', () => {
     expect(pullDroppedReason(['is:issue'])).toBe('is:issue is not a filter here — open the Issues tab to search issues.')
     expect(pullSearchText({ ...DEFAULT_PULL_QUERY, state: 'unmerged' })).toBe('is:unmerged')
     expect(emptyPullsBody(false, 'unmerged', 3)).toBe('Every pull request here has been merged.')
-    expect(emptyPullsBody(false, 'unmerged', 0)).toMatch(/^Push a branch/)
+    expect(emptyPullsBody(false, 'unmerged', 0)).toMatch(/^Edit a file or push a branch/)
     // Values are exact: `is:MERGED` is not a state, and is said as not applied, with the PR states.
     expect(parsePullSearch('is:MERGED').state).toBe('open')
     expect(unresolvedPullQualifiers('is:MERGED')).toEqual(['is:MERGED'])
@@ -94,7 +94,7 @@ describe('PR list query (L-44)', () => {
 
   it('never invites the first PR while some are merged or closed', () => {
     expect(emptyPullsBody(false, 'open', 3)).toMatch(/3 pull requests are merged or closed/)
-    expect(emptyPullsBody(false, 'open', 0)).toMatch(/Push a branch/)
+    expect(emptyPullsBody(false, 'open', 0)).toMatch(/push a branch/)
     expect(emptyPullsBody(true, 'open', 3)).toBe('Try fewer filters, or search every state.')
     expect(emptyPullsBody(true, 'all', 3)).toBe('Try fewer filters.')
   })
