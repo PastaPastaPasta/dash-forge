@@ -11,7 +11,7 @@ import type { RepoHome } from '@/lib/view'
 
 const { forksBox, authBox, guardCheck, dialogProps, pushMock } = vi.hoisted(() => ({
   pushMock: vi.fn(),
-  forksBox: { forks: [] as { repoId: string; ownerId: string; name: string }[], pending: false },
+  forksBox: { forks: [] as { repoId: string; ownerId: string; name: string }[], pending: false, fail: false },
   authBox: { identity: 'BOB' as string | null },
   guardCheck: vi.fn(() => true),
   dialogProps: { last: null as null | { then?: (f: { owner: string; name: string }) => string; lead?: string } },
@@ -23,7 +23,7 @@ vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: guardCheck, failed: vi.fn(), disabledReason: null }) }))
 vi.mock('@/lib/repo', async (orig) => ({
   ...(await orig<typeof import('@/lib/repo')>()),
-  findForks: () => (forksBox.pending ? new Promise(() => undefined) : Promise.resolve(forksBox.forks)),
+  findForks: () => (forksBox.fail ? Promise.reject(new Error('node down')) : forksBox.pending ? new Promise(() => undefined) : Promise.resolve(forksBox.forks)),
 }))
 vi.mock('@/components/repo/fork-button', () => ({
   ForkDialog: (props: { then?: (f: { owner: string; name: string }) => string; lead?: string }) => {
@@ -47,6 +47,7 @@ let root: Root
 beforeEach(() => {
   forksBox.forks = []
   forksBox.pending = false
+  forksBox.fail = false
   authBox.identity = 'BOB'
   guardCheck.mockReset().mockReturnValue(true)
   dialogProps.last = null
@@ -93,6 +94,19 @@ describe('ProposeEditButton', () => {
     expect(edit()).not.toBeNull()
     await act(async () => edit()?.click())
     expect((edit() as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('says when the fork lookup failed, and a click tries again', async () => {
+    forksBox.fail = true
+    await render()
+    await act(async () => edit()?.click())
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't look up your fork: node down")
+    expect((edit() as HTMLButtonElement).disabled).toBe(false)
+    expect(host.querySelector('[data-testid="fork-dialog"]')).toBeNull()
+    forksBox.fail = false
+    await act(async () => edit()?.click())
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(host.querySelector('[data-testid="fork-dialog"]')).not.toBeNull()
   })
 
   it('asks a signed-out reader to sign in, opening no dialog', async () => {

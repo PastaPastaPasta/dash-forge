@@ -108,7 +108,7 @@ export function countLines(text: string): number {
 
 /** The file header's buttons and links: one size, readable contrast, a 44 px target on touch. */
 const HEADER_BTN =
-  'inline-flex h-7 items-center gap-1 rounded-md border border-anvil-300 bg-white px-2 text-[12px] font-medium text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 coarse:h-11 coarse:px-3 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50'
+  'inline-flex h-7 items-center gap-1 rounded-md border border-anvil-300 bg-white px-2 text-[12px] font-medium text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 coarse:h-11 coarse:px-3 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50 disabled:cursor-wait disabled:opacity-60'
 
 /** A path that names a directory: the view sends it to the tree route (L-63). */
 class IsDirectory extends Error {}

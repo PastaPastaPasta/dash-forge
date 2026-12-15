@@ -54,13 +54,14 @@ export function ProposeEditButton({ home, path, className }: { home: RepoHome; p
         className={className}
         title={error ?? `Edit ${path} in your fork and propose the change`}
         data-testid="blob-propose-edit"
-        disabled={busy}
+        disabled={busy || sdk === null}
+        aria-busy={busy}
         onClick={() => void edit()}
       >
         <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
       </button>
       {error !== null ? (
-        <span role="alert" className="text-[12px] text-danger-700 dark:text-danger-400">
+        <span role="alert" className="basis-full break-words text-[12px] text-danger-700 dark:text-danger-400">
           {error}
         </span>
       ) : null}
