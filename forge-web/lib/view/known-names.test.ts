@@ -46,6 +46,27 @@ describe('known names (TS-24)', () => {
     expect(lookalikeOf(list, { kind: 'repo', name: 'dashcore', identity: FAKE, repoId: 'r2', sameNameCounts: true })?.repoId).toBe('r1')
   })
 
+  it("does not warn on a parent's page about its own fork, only about other look-alikes", () => {
+    const fork = { ...repo('dashcore', FAKE, 'f1'), forkOf: 'r1' }
+    const parent = { kind: 'repo' as const, name: 'dashcore', identity: REAL, repoId: 'r1', sameNameCounts: true }
+    expect(lookalikeOf([fork], parent)).toBeNull()
+    const impostor = repo('dashcore', 'someone-else', 'r9')
+    expect(lookalikeOf([fork, impostor], parent)?.repoId).toBe('r9')
+    // A fork naming another repo as its parent still counts here, and a parent never hides its fork's look-alikes.
+    expect(lookalikeOf([{ ...fork, forkOf: 'r9' }], parent)?.repoId).toBe('f1')
+    expect(lookalikeOf([repo('dashcore', REAL, 'r1', 'starred')], { kind: 'repo', name: 'dash-core', identity: FAKE, repoId: 'f2', forkOf: 'r1' })?.repoId).toBe('r1')
+  })
+
+  it("keeps a fork's parent once known, and reads it back from storage", () => {
+    const kept = remember(remember([], [{ ...repo('dash', FAKE, 'f'), forkOf: 'r' }]), [{ ...repo('dash', FAKE, 'f'), how: 'starred', at: 3 }])
+    expect(kept[0]).toMatchObject({ repoId: 'f', forkOf: 'r', how: 'starred' })
+    const storage = memoryStorage()
+    rememberNames('testnet', [{ ...repo('dash', FAKE, 'f'), forkOf: 'r' }], false, storage)
+    expect(readKnown('testnet', storage)[0]?.forkOf).toBe('r')
+    storage.setItem('forge.known-names:testnet', JSON.stringify([{ ...repo('dash', FAKE, 'f'), forkOf: 7 }]))
+    expect(readKnown('testnet', storage)).toEqual([])
+  })
+
   it('prefers what the viewer starred or follows over what they visited', () => {
     const list = [owner('dashpay1', 'v', 'visited', 9), owner('dash-pay', 's', 'followed', 1)]
     expect(lookalikeOf(list, { kind: 'owner', name: 'dashpay', identity: FAKE })?.identity).toBe('s')
