@@ -62,7 +62,7 @@ function ForkedFrom({ home }: { home: RepoHome }): JSX.Element {
       <GitFork className="h-3 w-3" aria-hidden /> forked from{' '}
       {parent ? (
         <>
-          <Author identityId={parent.ownerId} link={false} />
+          <Author identityId={parent.ownerId} link={false} nameOnly />
           <span>/</span>
           <Link href={repoHref('/repo', { owner: parent.ownerId, name: parent.name })} className="font-mono hover:text-forge-800 dark:hover:text-forge-400">
             {parent.name}
