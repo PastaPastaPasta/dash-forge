@@ -474,6 +474,11 @@ describe('FileCommitPanel', () => {
     })
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
     expect(q('file-commit-disabled-reason')?.textContent).toBe('Set your commit name and email first.')
+    // The fields are there at once (w18): no warning with a link to find first, nothing to cancel.
+    expect(q('commit-identity-form')).not.toBeNull()
+    expect(q('commit-identity-prompt')).toBeNull()
+    expect(host.querySelector('[data-testid="commit-identity-form"] input')).not.toBe(document.activeElement)
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Cancel' && b.closest('[data-testid="commit-identity-form"]'))).toBe(false)
   })
   it('leaves a fallback-only storage cap out of the total, as the merge panel does', () => {
     platformKind.kind = 'fallback'
