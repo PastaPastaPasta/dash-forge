@@ -5,7 +5,7 @@
  * head lives in), the base branch's tip, and the repo's protected patterns.
  */
 
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 import type { PullView, RepoRef } from '@/lib/repo'
 import { tipOidOf, type RepoHome } from '@/lib/view'
@@ -60,8 +60,17 @@ export function PullMerge({
   // which then reads Merged (and `canMerge` turns false) while the panel still has its last steps
   // to report and the branch to delete. Unmounting it there would drop both silently.
   const [shownBefore, setShownBefore] = useState(canMerge)
-  const shown = mergeBoxShown(canMerge, shownBefore, !pull.state.open && !pull.state.merged)
+  const [ranHere, setRanHere] = useState(false)
+  const shown = mergeBoxShown(canMerge, shownBefore, !pull.state.open && !pull.state.merged, pull.state.merged && !ranHere)
   if (shown && !shownBefore) setShownBefore(true)
+  // A merge run in this box keeps it after the PR reads merged; a merge elsewhere does not.
+  const pageOnRunning = useRef(extras.onRunning)
+  pageOnRunning.current = extras.onRunning
+  const onRunning = useCallback((running: boolean) => {
+    if (running) setRanHere(true)
+    pageOnRunning.current?.(running)
+  }, [])
+  const watched: MergeExtras = { ...extras, onRunning }
   // Only a maintainer or writer resolves the readers the merge needs.
   if (!shown) return null
   // A members-only base is merged with git: the web writes no members-only ref (DESIGN §4.3).
@@ -80,7 +89,7 @@ export function PullMerge({
       </p>
     )
   }
-  return <MergeReaders repo={repo} home={home} pull={pull} isMaintainer={isMaintainer} checkout={checkout} onMerged={onMerged} recheckMembers={recheckMembers} extras={extras} />
+  return <MergeReaders repo={repo} home={home} pull={pull} isMaintainer={isMaintainer} checkout={checkout} onMerged={onMerged} recheckMembers={recheckMembers} extras={watched} />
 }
 
 /** What the PR page adds to the merge panel. */

@@ -662,10 +662,11 @@ export function deleteBranchOffer(i: {
  * shown before in this page view. Once shown it stays: its own merge flips the PR to merged
  * (the viewer can no longer merge it) while it still has its last steps to report and the
  * source branch to delete, and unmounting it then would drop both silently. A PR closed without
- * merging has nothing left for it (w18: a live Merge button stayed under "Closed").
+ * merging has nothing left for it (w18: a live Merge button stayed under "Closed"), nor has a PR
+ * merged while no merge ran in this box (w19: another tab's merge left a live Merge button).
  */
-export function mergeBoxShown(canMerge: boolean, shownBefore: boolean, closedUnmerged = false): boolean {
-  return canMerge || (shownBefore && !closedUnmerged)
+export function mergeBoxShown(canMerge: boolean, shownBefore: boolean, closedUnmerged = false, mergedElsewhere = false): boolean {
+  return canMerge || (shownBefore && !closedUnmerged && !mergedElsewhere)
 }
 
 /**

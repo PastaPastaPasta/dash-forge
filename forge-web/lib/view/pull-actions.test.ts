@@ -520,6 +520,10 @@ describe('the merge box through its own merge', () => {
     expect(mergeBoxShown(false, true, true)).toBe(false)
     expect(mergeBoxShown(false, true, false)).toBe(true)
   })
+  it('goes once the PR reads merged when no merge ran in this box (merged in another tab)', () => {
+    expect(mergeBoxShown(false, true, false, true)).toBe(false)
+    expect(mergeBoxShown(true, true, false, true)).toBe(true)
+  })
 
 })
 
