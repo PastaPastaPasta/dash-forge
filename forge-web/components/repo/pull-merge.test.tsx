@@ -518,7 +518,9 @@ describe('publishing a members-only PR, then the re-read (DESIGN §13 3C)', () =
     // The re-read PR reads merged: the box stays with its run and its result.
     const panel = host.querySelector('[data-testid="merge-panel"]')
     expect(panel?.querySelector('[data-step="event"]')?.getAttribute('data-state')).toBe('done')
-    expect(host.querySelector('[data-testid="merge-result"]')?.textContent).toMatch(/^Published\. The base branch is now at/)
+    expect(host.querySelector('[data-testid="merge-result"]')?.textContent).toMatch(/^Published\. The base branch is now at c+Copy full identifier\.$/)
+    // Done, the steps fold away under the result (w18).
+    expect((host.querySelector('[data-testid="merge-steps-done"]') as HTMLDetailsElement | null)?.open).toBe(false)
     expect(host.querySelector('[data-testid="merge-publish-blocked"]')).toBeNull()
     // The word stays with the result even when a later read has no publish context.
     await act(async () => root.render(<MembersPage dropPublish />))

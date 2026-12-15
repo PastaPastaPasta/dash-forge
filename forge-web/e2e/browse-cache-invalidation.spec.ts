@@ -181,7 +181,7 @@ test('g2. a browser merge, then the Code tab shows the new tip without a reload 
   // The head descends from main: a fast-forward, nothing to upload.
   await expect(page.getByTestId('merge-button-state')).toHaveAttribute('data-state', 'fast-forward', { timeout: 180_000 })
   await page.getByRole('button', { name: 'Merge (fast-forward)' }).click()
-  const steps = page.getByRole('list', { name: 'Merge steps' })
+  const steps = page.getByRole('list', { name: 'Merge steps', includeHidden: true })
   await expect(steps.locator('[data-step="ref"]')).toHaveAttribute('data-state', 'done', { timeout: 300_000 })
   await page.getByTestId('merge-panel').scrollIntoViewIfNeeded()
   await shot(page, 'g4-04-merged')
@@ -223,7 +223,7 @@ test('g3. a merge commit built in the browser (a new pack), then the Code tab re
   await expect(page.getByTestId('merge-button-state')).toHaveAttribute('data-state', 'merge-commit', { timeout: 180_000 })
   await expectPlatformPreAllowed(page.getByTestId('merge-panel'))
   await page.getByRole('button', { name: 'Create merge commit and merge' }).click()
-  const steps = page.getByRole('list', { name: 'Merge steps' })
+  const steps = page.getByRole('list', { name: 'Merge steps', includeHidden: true })
   await expect(steps.locator('[data-step="ref"]')).toHaveAttribute('data-state', 'done', { timeout: 300_000 })
   // Pre-allowed before the merge: the run never stopped to ask.
   await expect(page.getByTestId('storage-question')).toHaveCount(0)

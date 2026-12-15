@@ -239,7 +239,7 @@ test('c7. the owner merges a divergent PR in the browser (merge commit, Platform
   await shot(page, 'c-merge-commit-button')
   await page.getByRole('button', { name: 'Create merge commit and merge' }).click()
 
-  const steps = page.getByRole('list', { name: 'Merge steps' })
+  const steps = page.getByRole('list', { name: 'Merge steps', includeHidden: true })
   await expect(steps.locator('[data-step="event"]')).toHaveAttribute('data-state', 'done', { timeout: 300_000 })
   for (const s of ['fetch', 'merge', 'pack', 'upload', 'manifest', 'index', 'ref']) {
     await expect(steps.locator(`[data-step="${s}"]`)).toHaveAttribute('data-state', 'done')
