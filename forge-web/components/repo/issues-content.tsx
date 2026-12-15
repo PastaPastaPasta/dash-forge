@@ -673,7 +673,6 @@ function ComposeIssueDialog({
             links={links}
             onSubmit={submitFromKeys}
             submitLabel="submit the issue"
-            cost={cost}
           />
         )}
         <SealedLimit repo={repo} kind="issue" text={title.trim() + issueBody} long={longBody} />

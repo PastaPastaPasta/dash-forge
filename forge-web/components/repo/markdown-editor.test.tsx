@@ -12,7 +12,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/components/markdown-view', () => ({ MarkdownView: ({ source }: { source: string }) => <div data-testid="rendered">{source}</div> }))
 
 import { MarkdownEditor } from './markdown-editor'
-import type { CostPreview } from '@/lib/sdk'
 
 let root: Root
 let el: HTMLDivElement
@@ -28,11 +27,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const cost = { credits: 2_000_000, dash: 0.00002 } as unknown as CostPreview
-
 function Harness(props: { onSubmit?: () => void; onCancel?: () => void; initial?: string; changed?: boolean }): JSX.Element {
   const [value, setValue] = useState(props.initial ?? '')
-  return <MarkdownEditor id="f" label="Comment" value={value} onChange={setValue} onSubmit={props.onSubmit} submitLabel="comment" cost={cost} onCancel={props.onCancel} changed={props.changed ?? false} />
+  return <MarkdownEditor id="f" label="Comment" value={value} onChange={setValue} onSubmit={props.onSubmit} submitLabel="comment" onCancel={props.onCancel} changed={props.changed ?? false} />
 }
 
 const field = (): HTMLTextAreaElement => el.querySelector('textarea')!
@@ -43,11 +40,11 @@ const key = (target: Element, init: KeyboardEventInit): void => {
 }
 
 describe('MarkdownEditor', () => {
-  it('submits on Ctrl+Enter and names the cost in the cue', () => {
+  it('submits on Ctrl+Enter, the cue naming no cost (the Cost box by the button does)', () => {
     const submit = vi.fn()
     act(() => root.render(<Harness onSubmit={submit} />))
     const cue = el.querySelector('[data-testid=submit-cue]')!
-    expect(cue.textContent).toMatch(/Ctrl\+Enter to comment · costs ~0\.00002\d* DASH/)
+    expect(cue.textContent).toBe('Ctrl+Enter to comment')
     expect(field().getAttribute('aria-describedby')).toBe('f-cue')
     key(field(), { key: 'Enter', ctrlKey: true })
     expect(submit).toHaveBeenCalledTimes(1)

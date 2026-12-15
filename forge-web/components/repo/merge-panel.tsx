@@ -915,10 +915,19 @@ export function MergePanel({
       {mergeable ? (
         <div className="mt-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-400">
-            <CostPreview cost={cost} />
-            {packsNothing ? <span data-testid="merge-no-storage">nothing new to store: this repo already holds these commits</span> : <span>plus the pack&apos;s storage (below)</span>}
+            {/* One cost, as the file editor shows it: the allowed storage cap is in the total. */}
+            <CostPreview cost={agreedCost} />
+            {packsNothing ? (
+              <span data-testid="merge-no-storage">nothing new to store: this repo already holds these commits</span>
+            ) : agreedCost === cost ? (
+              <span>plus the pack&apos;s storage (below)</span>
+            ) : (
+              <span>including the pack&apos;s storage</span>
+            )}
           </div>
-          {packsNothing ? null : <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} />}
+          {packsNothing ? null : (
+            <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} priceChip={agreedCost === cost} />
+          )}
         </div>
       ) : null}
 

@@ -560,7 +560,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
           <p className="mb-1.5 text-dense font-medium text-anvil-700 dark:text-anvil-200" aria-hidden>
             Description
           </p>
-          <MarkdownEditor id="pr-body" label="Description" value={body} onChange={setBody} placeholder="Markdown supported." onSubmit={submit} submitLabel={asDraft ? 'create the draft' : 'create the pull request'} cost={cost} />
+          <MarkdownEditor id="pr-body" label="Description" value={body} onChange={setBody} placeholder="Markdown supported." onSubmit={submit} submitLabel={asDraft ? 'create the draft' : 'create the pull request'} />
           <BodyCounter repo={home.repo} text={body} field="description" long={longBody} />
           <SealedLimit repo={home.repo} kind="patch" text={title.trim() + body + (input?.baseRefName ?? '') + (input?.sourceRefName ?? '')} long={longBody} />
         </div>
