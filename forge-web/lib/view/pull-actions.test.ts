@@ -487,11 +487,8 @@ describe('"Delete the branch after merging" in the merge box', () => {
     expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: true } })).toEqual({ kind: 'offer' })
     expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: true }, canWrite: false })).toMatchObject({ kind: 'explain' })
   })
-  it("is shown disabled, with why, to a merger who can't write the contributor's fork", () => {
-    expect(deleteBranchOffer({ ...base, canWrite: false })).toEqual({
-      kind: 'explain',
-      reason: "You can't write the contributor's fork; ask them to allow edits by maintainers, or delete it from the fork.",
-    })
+  it("is left out for a merger who can't write the contributor's fork, and explained on this repo's own branch", () => {
+    expect(deleteBranchOffer({ ...base, canWrite: false })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, canWrite: false, source: { visibility: 'public', sameRepo: true } })).toMatchObject({ kind: 'explain', reason: expect.stringMatching(/can't write this branch here/) })
   })
   it('is hidden when it must never be deleted, or while unknown', () => {
@@ -518,6 +515,10 @@ describe('the merge box through its own merge', () => {
     expect(seen).toEqual([true, true, true, true])
     // It never appears for a viewer who could not merge in this page view.
     expect(mergeBoxShown(false, false)).toBe(false)
+  })
+  it('goes once the PR is closed without merging', () => {
+    expect(mergeBoxShown(false, true, true)).toBe(false)
+    expect(mergeBoxShown(false, true, false)).toBe(true)
   })
 
 })

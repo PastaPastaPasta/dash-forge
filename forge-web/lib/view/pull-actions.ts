@@ -628,10 +628,11 @@ export function mergedTitle(pull: number, deletedBranch: boolean, closed: readon
 /**
  * What the merge box shows for "Delete the branch after merging":
  * - `offer`: the checkbox (the merger can write the source branch, and it may be deleted);
- * - `explain`: the checkbox shown disabled, with `reason` (the merger cannot write the source,
- *   typically a contributor's fork: the option exists, they just cannot use it here);
+ * - `explain`: the checkbox shown disabled, with `reason` (the merger cannot write this repo's own
+ *   source branch: it is protected, or they are not a writer);
  * - `hide`: nothing (no source branch, a private fork or an unresolved source, the branch must never be
- *   deleted: the base or default branch, or the default is not read yet).
+ *   deleted: the base or default branch, or the default is not read yet; or a contributor's fork
+ *   the merger can't write (w18): a greyed-out box there is a puzzle with no next step).
  */
 export function deleteBranchOffer(i: {
   readonly refName: string | null
@@ -649,12 +650,8 @@ export function deleteBranchOffer(i: {
   if (i.source.visibility !== 'public' && !(i.source.visibility === 'private' && i.source.sameRepo)) return { kind: 'hide' }
   if (i.source.sameRepo && i.refName === i.baseRefName) return { kind: 'hide' }
   if (!i.canWrite) {
-    return {
-      kind: 'explain',
-      reason: i.source.sameRepo
-        ? "You can't write this branch here (it is protected, or you are not a writer)."
-        : "You can't write the contributor's fork; ask them to allow edits by maintainers, or delete it from the fork.",
-    }
+    if (!i.source.sameRepo) return { kind: 'hide' }
+    return { kind: 'explain', reason: "You can't write this branch here (it is protected, or you are not a writer)." }
   }
   if (deleteBranchProblem({ refName: i.refName, sameRepo: i.source.sameRepo, baseRefName: i.baseRefName, defaultBranch: i.defaultBranch, headOid: i.headOid }) !== null) return { kind: 'hide' }
   return { kind: 'offer' }
@@ -664,10 +661,11 @@ export function deleteBranchOffer(i: {
  * Whether the merge box is on screen, given whether the viewer can merge now and whether it was
  * shown before in this page view. Once shown it stays: its own merge flips the PR to merged
  * (the viewer can no longer merge it) while it still has its last steps to report and the
- * source branch to delete, and unmounting it then would drop both silently.
+ * source branch to delete, and unmounting it then would drop both silently. A PR closed without
+ * merging has nothing left for it (w18: a live Merge button stayed under "Closed").
  */
-export function mergeBoxShown(canMerge: boolean, shownBefore: boolean): boolean {
-  return canMerge || shownBefore
+export function mergeBoxShown(canMerge: boolean, shownBefore: boolean, closedUnmerged = false): boolean {
+  return canMerge || (shownBefore && !closedUnmerged)
 }
 
 /**

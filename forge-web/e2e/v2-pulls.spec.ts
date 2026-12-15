@@ -239,13 +239,14 @@ test('c7. the owner merges a divergent PR in the browser (merge commit, Platform
   await shot(page, 'c-merge-commit-button')
   await page.getByRole('button', { name: 'Create merge commit and merge' }).click()
 
-  const steps = page.getByRole('list', { name: 'Merge steps' })
+  const steps = page.getByRole('list', { name: 'Merge steps', includeHidden: true })
   await expect(steps.locator('[data-step="event"]')).toHaveAttribute('data-state', 'done', { timeout: 300_000 })
   for (const s of ['fetch', 'merge', 'pack', 'upload', 'manifest', 'index', 'ref']) {
     await expect(steps.locator(`[data-step="${s}"]`)).toHaveAttribute('data-state', 'done')
   }
   // Pre-allowed before the merge: the run never stopped to ask.
   await expect(page.getByTestId('storage-question')).toHaveCount(0)
+  await page.getByTestId('merge-steps-done').locator('summary').click()
   await page.getByTestId('merge-panel').scrollIntoViewIfNeeded()
   await shot(page, 'c-merge-steps-done')
 

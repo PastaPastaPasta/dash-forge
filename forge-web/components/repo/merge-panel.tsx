@@ -923,11 +923,22 @@ export function MergePanel({
       ) : null}
 
       {started ? (
-        <ol aria-label="Merge steps" className="mt-3 space-y-1 rounded-md border border-anvil-200 p-3 dark:border-anvil-800">
-          {mergeSteps(bypassed !== null).map(({ id, label }) => (
-            <StepRow key={id} id={id} label={label} state={steps[id] ?? 'todo'} detail={details[id]} question={id === questionStep ? storageQuestion : null} />
-          ))}
-        </ol>
+        newTip && !failure ? (
+          <details className="mt-3 text-dense" data-testid="merge-steps-done">
+            <summary className="cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">Every step done</summary>
+            <ol aria-label="Merge steps" className="mt-2 space-y-1 rounded-md border border-anvil-200 p-3 dark:border-anvil-800">
+              {mergeSteps(bypassed !== null).map(({ id, label }) => (
+                <StepRow key={id} id={id} label={label} state={steps[id] ?? 'todo'} detail={details[id]} question={null} />
+              ))}
+            </ol>
+          </details>
+        ) : (
+          <ol aria-label="Merge steps" className="mt-3 space-y-1 rounded-md border border-anvil-200 p-3 dark:border-anvil-800">
+            {mergeSteps(bypassed !== null).map(({ id, label }) => (
+              <StepRow key={id} id={id} label={label} state={steps[id] ?? 'todo'} detail={details[id]} question={id === questionStep ? storageQuestion : null} />
+            ))}
+          </ol>
+        )
       ) : null}
       {failure ? (
         <p role="alert" className="mt-2 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400">
@@ -941,7 +952,7 @@ export function MergePanel({
       ) : null}
       {newTip ? (
         <p className="mt-2 text-dense text-anvil-700 dark:text-anvil-200" data-testid="merge-result">
-          {published ? 'Published' : 'Merged'}. The base branch is now at <Oid value={newTip} chars={9} />, and the PR will show as merged in a few seconds.
+          {published ? 'Published' : 'Merged'}. The base branch is now at <Oid value={newTip} chars={9} />.
         </p>
       ) : null}
       {publish !== undefined ? (
