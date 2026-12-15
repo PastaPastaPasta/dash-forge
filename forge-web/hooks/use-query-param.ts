@@ -70,6 +70,9 @@ export function addressFromParams(params: { get(name: string): string | null }):
   }
 }
 
+/** On a fork's editor: opened from the parent's Edit, so the commit starts on "propose it to the original". */
+export const PROPOSE_PARAM = 'propose'
+
 /** Build a repo route href, preserving the addressing params (and any pin). */
 export function repoHref(
   path: string,

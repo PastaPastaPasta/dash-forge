@@ -13,14 +13,14 @@ import { findForks } from '@/lib/repo'
 import { errorMessage } from '@/lib/utils'
 import type { RepoHome } from '@/lib/view'
 import { useAuth } from '@/contexts/auth-context'
-import { repoHref } from '@/hooks/use-query-param'
+import { PROPOSE_PARAM, repoHref } from '@/hooks/use-query-param'
 import { useSdk } from '@/hooks/use-sdk'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { ForkDialog } from '@/components/repo/fork-button'
 
-/** The file's editor in `fork` (its default branch). */
+/** The file's editor in `fork` (its default branch), set to propose the commit to the parent. */
 export function forkEditHref(fork: { readonly owner: string; readonly name: string }, path: string): string {
-  return repoHref('/repo/edit', { owner: fork.owner, name: fork.name }, { path })
+  return repoHref('/repo/edit', { owner: fork.owner, name: fork.name }, { path, [PROPOSE_PARAM]: '1' })
 }
 
 export function ProposeEditButton({ home, path, className }: { home: RepoHome; path: string; className: string }): JSX.Element {

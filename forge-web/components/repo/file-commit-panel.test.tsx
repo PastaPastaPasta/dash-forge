@@ -44,8 +44,12 @@ const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privat
     },
   }))
 
+const searchBox = vi.hoisted(() => ({ params: new URLSearchParams() }))
+
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+  useSearchParams: () => searchBox.params,
+  usePathname: () => '/repo/edit/',
 }))
 
 vi.mock('next/link', () => ({
@@ -189,6 +193,7 @@ let host: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  searchBox.params = new URLSearchParams()
   pushMock.mockReset()
   savePrDraftMock.mockReset()
   forgetPrivateHomeMock.mockReset()
@@ -247,8 +252,34 @@ describe('FileCommitPanel', () => {
     )
   })
 
+  it("a fork owner's own edit commits to the fork; the parent's Edit starts on propose (w19)", () => {
+    forkParentBox.parent = { repoId: 'P1', ownerId: 'MAINT', name: 'project' }
+    const panel = (key: string): JSX.Element => (
+      <FileCommitPanel
+        key={key}
+        home={makeHome('public')}
+        addr={addr}
+        access={makeAccess({ canDirect: true, defaultMode: 'direct', suggestedBranch: 'main-patch-1' })}
+        reader={{ readObject: vi.fn() }}
+        defaultSummary="Update a.txt"
+        submitLabel="Commit changes"
+        estimatedBytes={100}
+        draftKey="d-own-fork"
+        buildCommit={vi.fn()}
+        onCommitted={vi.fn()}
+      />
+    )
+    act(() => root.render(panel('own')))
+    expect((q('commit-target-direct') as HTMLInputElement).checked).toBe(true)
+    expect(host.textContent).toContain('propose it to the original project')
+    searchBox.params = new URLSearchParams('propose=1')
+    act(() => root.render(panel('asked')))
+    expect((q('commit-target-propose') as HTMLInputElement).checked).toBe(true)
+  })
+
   it("on a fork, proposes the new branch to the parent's pull request form, not the fork's own (w18)", async () => {
     forkParentBox.parent = { repoId: 'P1', ownerId: 'MAINT', name: 'project' }
+    searchBox.params = new URLSearchParams('propose=1')
     runKeyedBox.impl = async (_runs, _key, baseTip, targetRef) => ({
       commit: { commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack: { bytes: new Uint8Array(12), objectCount: 3, packHash: 'h' }, files: ['a.txt'] },
       run: { baseTip, targetRef, commitOid: 'bb'.repeat(20), done: ['verify', 'upload', 'manifest', 'index', 'ref'] },

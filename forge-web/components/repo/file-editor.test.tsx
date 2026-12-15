@@ -23,6 +23,8 @@ const privateCloseListeners = new Set<() => void>()
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: pushMock, replace: replaceMock }),
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => '/repo/edit/',
 }))
 
 vi.mock('next/link', () => ({
