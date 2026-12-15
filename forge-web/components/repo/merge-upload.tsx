@@ -249,7 +249,7 @@ export function StorageRow({
               />
               Allow storing on Platform, up to
             </label>
-            <span id={priceId}>
+            <span id={priceId} data-testid="storage-price">
               {choice.platformCredits === null ? (
                 <>the pack&apos;s price (sized when the {noun} is checked)</>
               ) : priceChip ? (

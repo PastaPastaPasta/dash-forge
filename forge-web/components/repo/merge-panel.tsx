@@ -474,9 +474,9 @@ export function MergePanel({
   // shown charge leaves it out.
   const bound = sumPreviews([previewCreate('packManifest', {}, EXISTING), ...writes])
   const cost = packsNothing ? showing(bound, sumPreviews(writes)) : bound
-  const agreedCost = !packsNothing && !run.done.includes('pack') && preAgreedCredits !== null && storage?.platform.kind !== 'fallback'
-    ? sumPreviews([previewCredits(preAgreedCredits), cost])
-    : cost
+  // The allowed storage cap is in the total, and the box says so (also once the pack is stored).
+  const capInTotal = !packsNothing && preAgreedCredits !== null && storage?.platform.kind !== 'fallback'
+  const agreedCost = capInTotal && !run.done.includes('pack') ? sumPreviews([previewCredits(preAgreedCredits), cost]) : cost
   // Why a rebase cannot run here: still checking, or where and why it stops (null: it can).
   const rebaseProblem =
     method !== 'rebase'
@@ -915,10 +915,19 @@ export function MergePanel({
       {mergeable ? (
         <div className="mt-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-400">
-            <CostPreview cost={cost} />
-            {packsNothing ? <span data-testid="merge-no-storage">nothing new to store: this repo already holds these commits</span> : <span>plus the pack&apos;s storage (below)</span>}
+            {/* One cost, as the file editor shows it: the allowed storage cap is in the total. */}
+            <CostPreview cost={agreedCost} />
+            {packsNothing ? (
+              <span data-testid="merge-no-storage">nothing new to store: this repo already holds these commits</span>
+            ) : !capInTotal ? (
+              <span>plus the pack&apos;s storage (below)</span>
+            ) : (
+              <span>{run.done.includes('pack') ? 'the pack is stored' : 'including the pack\u2019s storage'}</span>
+            )}
           </div>
-          {packsNothing ? null : <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} />}
+          {packsNothing ? null : (
+            <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} priceChip={!capInTotal} />
+          )}
         </div>
       ) : null}
 

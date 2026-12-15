@@ -908,7 +908,6 @@ function Composer({
         {...(unsent !== undefined ? { onTabChange: (tab: 'write' | 'preview') => unsent.store.write(unsent.key, { tab }) } : {})}
         hint={null}
         submitLabel={reviewing ? 'add to the review' : 'comment'}
-        cost={reviewing ? undefined : cost}
         onSubmit={() => {
           // What the main button would do, and only when it is enabled.
           if (posting || tooLong || body.trim() === '') return

@@ -27,7 +27,7 @@ import { CostPreview } from '@/components/ui/cost-preview'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { useAuth } from '@/contexts/auth-context'
 import { forgetPrivateHome } from '@/hooks/use-private-home'
-import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
+import { PROPOSE_PARAM, repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { useSdk } from '@/hooks/use-sdk'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import {
@@ -134,9 +134,11 @@ export function FileCommitPanel({
   } = useMergeUpload(home.repo)
 
   // A fork's new branch is proposed to the repo it was forked from, as GitHub's fork editor does:
-  // a pull request inside the fork is one its parent's maintainers never see.
+  // a pull request inside the fork is one its parent's maintainers never see. It starts there only
+  // when the parent's Edit opened this editor: a fork owner editing their own fork commits to it.
   const forkParent = useForkParent(home)
-  const defaultMode: CommitMode = forkParent !== null && access.canPropose && !access.isInitial ? 'propose' : access.defaultMode
+  const proposeAsked = useParam(PROPOSE_PARAM) === '1'
+  const defaultMode: CommitMode = forkParent !== null && proposeAsked && access.canPropose && !access.isInitial ? 'propose' : access.defaultMode
 
   const [summary, setSummary] = useState(defaultSummary)
   const [summaryTouched, setSummaryTouched] = useState(false)

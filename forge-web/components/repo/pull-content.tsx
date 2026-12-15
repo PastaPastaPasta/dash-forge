@@ -77,7 +77,8 @@ import { setHidden } from '@/lib/repo/moderation'
 import { moderationBlocked } from '@/lib/repo/moderation-fold'
 import { isHiddenByHide } from '@/lib/view/issues-view'
 import type { HideReason } from '@/lib/rules/moderation'
-import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge } from '@/lib/view/pull-actions'
+import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge, verdictSummary } from '@/lib/view/pull-actions'
+import { nextStepTone, PullNextStep } from '@/components/repo/pull-next-step'
 import {
   baseRefReaders,
   openPullsOnBranch,
@@ -144,6 +145,7 @@ import { foldMirroredReviews, mirroredCommentText, nestThreadReplies } from '@/l
 import { shownHunk } from '@/lib/view/diff-hunk'
 import { BODY_MAX, utf8Length } from '@/lib/view/issue-query'
 import { readUntil, retryWhileMissing } from '@/lib/view/retry'
+import { announcePullChanged, onPullChanged, standingOf, STALE_AFTER_HIDDEN_MS, type PullStanding } from '@/lib/view/pull-changed'
 import { createdDraftGate, draftStillLanding, isJustCreatedPull } from '@/lib/view/created-pull'
 import { forgetShownOwnReviews, ownReviewScope, rememberOwnReview, unshownOwnReviews, type OwnReview } from '@/lib/view/own-reviews'
 import { useSdk } from '@/hooks/use-sdk'
@@ -315,6 +317,8 @@ export function PullContent({
   const refreshed = useRef(false)
   // Replies posted from the members-only page (a PR this reader cannot open), waited for alike.
   const replies = useRef<string[]>([])
+  // Another tab's change, waited for by the next read only (a newer one replaces it).
+  const otherTab = useRef<((t: PullThread) => boolean) | null>(null)
   const { data, loading, error, reload } = useAsync<PullThread | MembersOnlyTarget | null>(
     async (stop) => {
       current.current.aborted = true
@@ -325,7 +329,9 @@ export function PullContent({
         signal.aborted = true
       })
       const draftPlan = draftGate.plan()
-      const want = [...expectations.current, ...(draftPlan ? [draftPlan.want] : [])]
+      const remote = otherTab.current
+      otherTab.current = null
+      const want = [...expectations.current, ...(draftPlan ? [draftPlan.want] : []), ...(remote ? [remote] : [])]
       const loadOrTarget = () => loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: refreshed.current })
       const opened = await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal)
       // A members-only PR this reader cannot open: its public facts, re-read only for a reply posted from it.
@@ -345,6 +351,8 @@ export function PullContent({
       // One read on a cold load; re-reads only while a write this page made has not shown (L-77).
       const t = first === null ? null : await readUntil(load, want, { ...(waitFor.current ?? draftPlan?.wait ?? {}), signal, first })
       if (!signal.aborted && t !== null) {
+        // A write of this page's has shown: the other tabs showing this PR read it again.
+        if (expectations.current.some((w) => w(t))) announcePullChanged({ network, repoId: home.repo.repoId, number, state: standingOf(t.pull.state) })
         expectations.current = expectations.current.filter((w) => !w(t))
         if (expectations.current.length === 0) waitFor.current = null
         // Asked for once: a later read (a comment, a conversion to ready) never waits for it again.
@@ -368,6 +376,35 @@ export function PullContent({
     },
     [reload, draftGate],
   )
+  // Merged, closed or answered in another tab, or while this one was in the background: read it
+  // again, so a stale page never offers a Merge that is already done.
+  const shown = data !== null && !isMembersOnlyTarget(data) ? standingOf(data.pull.state) : null
+  const shownRef = useRef(shown)
+  shownRef.current = shown
+  useEffect(() => {
+    if (!ready) return
+    const reread = (now?: PullStanding): void => {
+      refreshed.current = true
+      otherTab.current = now !== undefined && shownRef.current !== null && now !== shownRef.current ? (t) => standingOf(t.pull.state) === now : null
+      reload()
+    }
+    const stop = onPullChanged((c) => {
+      if (c.network === network && c.repoId === home.repo.repoId && c.number === number) reread(c.state)
+    })
+    let hiddenAt: number | null = null
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now()
+      else if (hiddenAt !== null && Date.now() - hiddenAt >= STALE_AFTER_HIDDEN_MS) {
+        hiddenAt = null
+        reread()
+      } else hiddenAt = null
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [ready, network, home.repo.repoId, number, reload])
   // "Refresh" on the draft-still-landing note: wait for the mark again (bounded).
   const retryDraft = useCallback(() => {
     draftGate.retry()
@@ -747,6 +784,9 @@ function PullPage({
     checks: requiredChecks,
     codeOwners,
   })
+  // The author who cannot merge is told who acts next, in place of the merge box's refusal.
+  const authorNextStep =
+    isAuthor && open && !pull.state.draft && pull.stateComplete && !archived && holdings.data !== null && !capabilitiesOf(holdings.data.role).canMerge
   // An interrupted merge: the base moved to a commit that already makes this PR's changes, but no
   // merge was recorded. The merge check (git objects through the comparison's readers, no Platform
   // reads) runs only for a viewer who could record it.
@@ -2147,6 +2187,14 @@ function PullPage({
               )}
             </>
           ) : null}
+          {authorNextStep ? (
+            <PullNextStep
+              tone={nextStepTone(verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null, actions.unmetRules.length)}
+              repoName={repo.name}
+              branch={pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)}
+              fromFork={crossRepo}
+            />
+          ) : null}
           {/* The merge box: one slot for every tab, so a merge running in it (maybe waiting for a
               storage choice) survives a tab switch and can be finished (mergeBoxSlot). */}
           {mergeSlot === 'none' ? null : (
@@ -2254,7 +2302,7 @@ function PullPage({
                     <PrivateComposeNote reason={composeBlock} />
                   ) : (
                     <>
-                      <MarkdownEditor id="pr-comment" label="Comment" value={comment} onChange={setComment} placeholder="Leave a comment (markdown supported)…" links={links} onSubmit={writeBlocked ? undefined : () => void postComment()} submitLabel="comment" cost={commentCost} />
+                      <MarkdownEditor id="pr-comment" label="Comment" value={comment} onChange={setComment} placeholder="Leave a comment (markdown supported)…" links={links} onSubmit={writeBlocked ? undefined : () => void postComment()} submitLabel="comment" />
                       <SealedLimit repo={repo} kind="comment" text={comment.trim()} long={commentLong} />
                       <BodyCounter repo={repo} text={comment.trim()} field="comment" long={commentLong} members={audience.audience === 'members' ? 'comment' : undefined} />
                       <AudienceWarnings warnings={warnings} />
@@ -2345,7 +2393,7 @@ function PullPage({
                     {`The head commit is already on ${base}: "Mark as merged (done elsewhere)" records that merge. It moves no code, and it is final.`}
                     {actions.unmetRules.length > 0 ? ' The branch rules are not met, so recording it is a bypass, recorded on the PR.' : ''}
                   </p>
-                ) : actions.mergeHint !== null ? (
+                ) : actions.mergeHint !== null && !authorNextStep ? (
                   <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">{actions.mergeHint}</p>
                 ) : null}
                 {reopenBlocked !== null && actions.canCloseReopen ? (

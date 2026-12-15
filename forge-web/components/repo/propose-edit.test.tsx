@@ -75,7 +75,7 @@ describe('ProposeEditButton', () => {
     await render()
     expect(edit()?.tagName).toBe('BUTTON')
     await act(async () => edit()?.click())
-    expect(pushMock).toHaveBeenCalledWith('/repo/edit/?owner=BOB&name=calc-fork&path=src%2Fcalc.js')
+    expect(pushMock).toHaveBeenCalledWith('/repo/edit/?owner=BOB&name=calc-fork&path=src%2Fcalc.js&propose=1')
     expect(host.querySelector('[data-testid="fork-dialog"]')).toBeNull()
   })
 
@@ -83,7 +83,7 @@ describe('ProposeEditButton', () => {
     await render()
     await act(async () => edit()?.click())
     expect(host.querySelector('[data-testid="fork-dialog"]')).not.toBeNull()
-    expect(dialogProps.last?.then?.({ owner: 'BOB', name: 'calc' })).toBe('/repo/edit/?owner=BOB&name=calc&path=src%2Fcalc.js')
+    expect(dialogProps.last?.then?.({ owner: 'BOB', name: 'calc' })).toBe('/repo/edit/?owner=BOB&name=calc&path=src%2Fcalc.js&propose=1')
     expect(dialogProps.last?.lead).toContain('fork it first')
     expect(pushMock).not.toHaveBeenCalled()
   })

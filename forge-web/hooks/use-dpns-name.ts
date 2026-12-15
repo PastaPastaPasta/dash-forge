@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { useSdk } from '@/hooks/use-sdk'
-import { cachedDpnsName, DPNS_FAILURE_TTL_MS, dpnsCacheVersion, dpnsReadFailed, lookupDpnsName, resolveDpnsName, subscribeDpnsCache } from '@/lib/view/dpns'
+import { cachedDpnsName, DPNS_FAILURE_TTL_MS, dpnsCacheVersion, dpnsReadFailed, lookupDpnsName, prefetchDpnsNames, resolveDpnsName, resolveDpnsNames, subscribeDpnsCache } from '@/lib/view/dpns'
 import { isIdentityId } from '@/lib/utils'
 import { resolveOwner } from '@/lib/repo'
 
@@ -109,6 +109,37 @@ export function useDpnsLookup(identityId: string): string | null | undefined {
   }, [sdk, ready, identityId, network])
   if (typeof known === 'string') return known
   return resolved?.id === identityId ? resolved.name : undefined
+}
+
+/**
+ * The DPNS names of `ids` read so far, by id (one batched read for the uncached ones): for a list
+ * that names several identities at once, such as a select's options. An id without a name is left out.
+ */
+export function useDpnsNames(ids: readonly string[]): ReadonlyMap<string, string> {
+  const { sdk, ready, network } = useSdk()
+  const version = useDpnsCacheVersion()
+  const key = [...new Set(ids.filter(isIdentityId))].sort().join(',')
+  const [reads, setReads] = useState(0)
+  useEffect(() => {
+    if (!ready || !sdk || key === '') return
+    let live = true
+    const list = key.split(',')
+    void prefetchDpnsNames(sdk, list, network)
+      .then(() => resolveDpnsNames(sdk, list, network))
+      .then(() => live && setReads((n) => n + 1))
+    return () => {
+      live = false
+    }
+  }, [sdk, ready, network, key])
+  return useMemo(() => {
+    const names = new Map<string, string>()
+    for (const id of key === '' ? [] : key.split(',')) {
+      const name = cachedDpnsName(network, id)
+      if (typeof name === 'string') names.set(id, name)
+    }
+    return names
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` and `reads` say the cache changed
+  }, [network, key, version, reads])
 }
 
 /** Render again whenever the DPNS name cache changes ({@link subscribeDpnsCache}). */

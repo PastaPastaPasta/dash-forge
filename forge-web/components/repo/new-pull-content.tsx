@@ -23,7 +23,8 @@ import { useRouter } from 'next/navigation'
 
 import { DraftMarkError, createPatch, findForks, patchFirsts, postTargetEvent, readRefs, repoKey, type ResolvedRef, type RepoRef } from '@/lib/repo'
 import { ARCHIVED_REASON, branchName, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type RepoHome } from '@/lib/view'
-import { shortIdentity } from '@/lib/view/format'
+import { ownerLabel } from '@/lib/page-title'
+import { useDpnsNames } from '@/hooks/use-dpns-name'
 import { preferring, type PullComparison } from '@/lib/view/pull-diff'
 import { branchRefName, headKeyOf, sortBranches } from '@/lib/view/refs'
 import { CREATED_PLAIN, createdParamFor } from '@/lib/view/created-pull'
@@ -60,7 +61,6 @@ import { CostPreview } from '@/components/ui/cost-preview'
 import { PushBranchHint } from '@/components/repo/push-branch-hint'
 import { pullFormHidden } from '@/lib/view/pull-form'
 import { contributeHref, forkHeadBranch, useForkParent } from '@/components/repo/fork-contribute'
-import { shortId } from '@/lib/utils'
 import { spendAction } from '@/lib/spend-toast'
 
 /**
@@ -207,7 +207,10 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
     { enabled: ready && sdk !== null && parentNamed },
   )
 
+  const ownerNames = useDpnsNames([repo.ownerId, ...(forkParent === null ? [] : [forkParent.ownerId]), ...(forks.data ?? []).map(({ fork }) => fork.ownerId)])
+  const ownerOf = (id: string): string => ownerLabel(id, ownerNames.get(id))
   const options = useMemo<HeadOption[]>(() => {
+    const labelOf = (id: string): string => ownerLabel(id, ownerNames.get(id))
     const opt = (r: RepoRef, b: ResolvedRef, label: string): HeadOption | null => {
       const oid = tipOidOf(b)
       if (oid === null) return null
@@ -215,13 +218,13 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
       return { key: `${r.repoId}:${b.refName}`, repo: r, refName: b.refName, oid, label: membersOnly ? `${label} (members only)` : label, ...(membersOnly ? { audience: 'members' as const } : {}) }
     }
     const own = branches.map((b) => opt(repo, b, short(b.refName)))
-    const fromForks = (forks.data ?? []).flatMap(({ fork, refs }) => refs.map((b) => opt(fork, b, `${forkSourcePrefix({ ownerId: fork.ownerId, ownerLabel: shortId(fork.ownerId), name: fork.name }, repo)}${short(b.refName)}`)))
+    const fromForks = (forks.data ?? []).flatMap(({ fork, refs }) => refs.map((b) => opt(fork, b, `${forkSourcePrefix({ ownerId: fork.ownerId, ownerLabel: labelOf(fork.ownerId), name: fork.name }, repo)}${short(b.refName)}`)))
     const fromParent =
       forkParent === null
         ? []
-        : (parentBranches.data ?? []).map((b) => opt(forkParent, b, `${forkSourcePrefix({ ownerId: forkParent.ownerId, ownerLabel: shortId(forkParent.ownerId), name: forkParent.name }, repo)}${short(b.refName)}`))
+        : (parentBranches.data ?? []).map((b) => opt(forkParent, b, `${forkSourcePrefix({ ownerId: forkParent.ownerId, ownerLabel: labelOf(forkParent.ownerId), name: forkParent.name }, repo)}${short(b.refName)}`))
     return [...own, ...fromForks, ...fromParent].filter((o): o is HeadOption => o !== null)
-  }, [branches, forks.data, repo, forkParent, parentBranches.data])
+  }, [branches, forks.data, repo, forkParent, parentBranches.data, ownerNames])
 
   // No head until one is picked (L-47): guessing one started a merge-base walk over a branch
   // nobody asked about, and prefilled its title.
@@ -238,13 +241,13 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const baseRepos: { readonly repo: RepoRef; readonly label: string }[] =
     forkParent !== null
       ? [
-          { repo: forkParent, label: `${shortIdentity(forkParent.ownerId)}/${forkParent.name} (forked from)` },
-          { repo, label: `${shortIdentity(repo.ownerId)}/${repo.name} (this fork)` },
+          { repo: forkParent, label: `${ownerOf(forkParent.ownerId)}/${forkParent.name} (forked from)` },
+          { repo, label: `${ownerOf(repo.ownerId)}/${repo.name} (this fork)` },
         ]
       : head !== null && head.repo.repoId !== repo.repoId
         ? [
-            { repo, label: `${shortIdentity(repo.ownerId)}/${repo.name} (this repo)` },
-            { repo: head.repo, label: `${shortIdentity(head.repo.ownerId)}/${head.repo.name} (the fork)` },
+            { repo, label: `${ownerOf(repo.ownerId)}/${repo.name} (this repo)` },
+            { repo: head.repo, label: `${ownerOf(head.repo.ownerId)}/${head.repo.name} (the fork)` },
           ]
         : []
   const switchBase = (to: RepoRef): void => {
@@ -557,7 +560,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
           <p className="mb-1.5 text-dense font-medium text-anvil-700 dark:text-anvil-200" aria-hidden>
             Description
           </p>
-          <MarkdownEditor id="pr-body" label="Description" value={body} onChange={setBody} placeholder="Markdown supported." onSubmit={submit} submitLabel={asDraft ? 'create the draft' : 'create the pull request'} cost={cost} />
+          <MarkdownEditor id="pr-body" label="Description" value={body} onChange={setBody} placeholder="Markdown supported." onSubmit={submit} submitLabel={asDraft ? 'create the draft' : 'create the pull request'} />
           <BodyCounter repo={home.repo} text={body} field="description" long={longBody} />
           <SealedLimit repo={home.repo} kind="patch" text={title.trim() + body + (input?.baseRefName ?? '') + (input?.sourceRefName ?? '')} long={longBody} />
         </div>

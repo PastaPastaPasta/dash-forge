@@ -4,8 +4,7 @@
  * The Markdown field of every issue, pull request, comment and review: Write / Preview tabs (the
  * preview renders exactly what will be shown), Cmd/Ctrl+Enter for the composer's main action,
  * Cmd/Ctrl+B, I, E and K to format, Cmd/Ctrl+Shift+P to switch tabs, and Escape to cancel an
- * edit. When the main action is a paid write, the line under the field says so, with its cost,
- * so a keyboard submit is never a surprise.
+ * edit. The composer shows a paid write's cost once, beside its button.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
@@ -14,8 +13,6 @@ import { MarkdownView, type MarkdownLinks, type SuggestionContext } from '@/comp
 import { Textarea } from '@/components/ui/input'
 import { useConfirmAction } from '@/components/ui/confirm-action'
 import { onTabListKeyDown } from '@/components/ui/tablist'
-import type { CostPreview } from '@/lib/sdk'
-import { formatDash } from '@/lib/view/format'
 import { applyFormat, formatForKey, type MarkdownFormat } from '@/lib/view/markdown-format'
 import { cn } from '@/lib/utils'
 import { useMacKeys } from '@/hooks/use-mac-keys'
@@ -111,7 +108,6 @@ export function MarkdownEditor({
   hint = EDITOR_HINT,
   onSubmit,
   submitLabel = 'submit',
-  cost,
   onCancel,
   changed = false,
   initialTab = 'write',
@@ -136,8 +132,6 @@ export function MarkdownEditor({
   onSubmit?: (() => void) | undefined
   /** What that action is called in the shortcut cue ("comment", "save"). */
   submitLabel?: string
-  /** The action's price, when it is a paid write: named in the shortcut cue. */
-  cost?: CostPreview | undefined
   /** Escape in the field (an edit's Cancel). */
   onCancel?: (() => void) | undefined
   /** The text differs from what was there: Escape asks before it discards it. */
@@ -354,7 +348,6 @@ export function MarkdownEditor({
           {onSubmit ? (
             <p id={cueId} data-testid="submit-cue">
               <kbd className={kbd}>{mod}</kbd>+<kbd className={kbd}>Enter</kbd> to {submitLabel}
-              {cost !== undefined && cost.credits > 0 ? <span className="text-dash-600 dark:text-dash-400"> · costs ~{formatDash(cost.dash)} DASH</span> : null}
             </p>
           ) : null}
         </div>

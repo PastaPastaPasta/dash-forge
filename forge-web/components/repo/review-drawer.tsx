@@ -513,7 +513,7 @@ export function ReviewDrawer({
             </>
           ) : (
             <>
-              <MarkdownEditor id="review-summary" label="Review summary" value={summary} onChange={setSummary} placeholder="Leave a summary (optional)" onSubmit={() => { if (progress === null && guard.disabledReason === null && textAudience.blocked === null) submit() }} submitLabel="submit the review" cost={cost ?? undefined} />
+              <MarkdownEditor id="review-summary" label="Review summary" value={summary} onChange={setSummary} placeholder="Leave a summary (optional)" onSubmit={() => { if (progress === null && guard.disabledReason === null && textAudience.blocked === null) submit() }} submitLabel="submit the review" />
               <AudienceWarnings warnings={warnings} />
               {textAudience.choice !== null ? (
                 <div className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-400">

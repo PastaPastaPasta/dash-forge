@@ -223,8 +223,13 @@ describe('the merge box through its own merge', () => {
     const select = host.querySelector('#merge-method') as HTMLSelectElement
     expect(select).not.toBeNull()
     select.focus()
-    const price = (): string => host.querySelector('[data-testid="storage-row"] [data-testid="cost-preview"]')?.textContent ?? ''
+    const price = (): string => host.querySelector('[data-testid="storage-price"]')?.textContent ?? ''
     const before = price()
+    // One Cost chip: the allowed storage cap is in the total, written beside the checkbox as text.
+    const allowed = (host.querySelector('[data-testid="allow-platform"]') as HTMLInputElement | null)?.checked === true
+    expect(allowed).toBe(true)
+    expect(host.querySelectorAll('[data-testid="cost-preview"]').length).toBe(1)
+    expect(host.textContent).toContain('including the pack\u2019s storage')
     await act(async () => {
       select.value = 'squash'
       select.dispatchEvent(new Event('change', { bubbles: true }))
@@ -251,7 +256,7 @@ describe('the merge box through its own merge', () => {
     await act(async () => root.render(<Page onDelete={async () => undefined} />))
     await act(async () => undefined)
     const select = host.querySelector('#merge-method') as HTMLSelectElement
-    const price = (): string => host.querySelector('[data-testid="storage-row"] [data-testid="cost-preview"]')?.textContent ?? ''
+    const price = (): string => host.querySelector('[data-testid="storage-price"]')?.textContent ?? ''
     const before = price()
     expect(before).toMatch(/DASH/)
     const pick = async (v: string): Promise<void> => {
@@ -262,7 +267,7 @@ describe('the merge box through its own merge', () => {
     }
     await pick('squash')
     // Not sized for squash yet: no price rather than the merge's.
-    expect(price()).toBe('')
+    expect(price()).not.toMatch(/DASH/)
     await pick('merge')
     // Back on merge: its own size still stands.
     expect(price()).toBe(before)
