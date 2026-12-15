@@ -246,6 +246,7 @@ test('c7. the owner merges a divergent PR in the browser (merge commit, Platform
   }
   // Pre-allowed before the merge: the run never stopped to ask.
   await expect(page.getByTestId('storage-question')).toHaveCount(0)
+  await page.getByTestId('merge-steps-done').locator('summary').click()
   await page.getByTestId('merge-panel').scrollIntoViewIfNeeded()
   await shot(page, 'c-merge-steps-done')
 

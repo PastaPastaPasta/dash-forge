@@ -924,7 +924,6 @@ export function MergePanel({
 
       {started ? (
         newTip && !failure ? (
-          // Done: the steps fold away under the result line (w18), kept for whoever wants them.
           <details className="mt-3 text-dense" data-testid="merge-steps-done">
             <summary className="cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">Every step done</summary>
             <ol aria-label="Merge steps" className="mt-2 space-y-1 rounded-md border border-anvil-200 p-3 dark:border-anvil-800">

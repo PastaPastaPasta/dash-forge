@@ -516,6 +516,10 @@ describe('the merge box through its own merge', () => {
     // It never appears for a viewer who could not merge in this page view.
     expect(mergeBoxShown(false, false)).toBe(false)
   })
+  it('goes once the PR is closed without merging', () => {
+    expect(mergeBoxShown(false, true, true)).toBe(false)
+    expect(mergeBoxShown(false, true, false)).toBe(true)
+  })
 
 })
 

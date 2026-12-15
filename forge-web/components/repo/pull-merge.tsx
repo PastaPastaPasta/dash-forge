@@ -60,7 +60,7 @@ export function PullMerge({
   // which then reads Merged (and `canMerge` turns false) while the panel still has its last steps
   // to report and the branch to delete. Unmounting it there would drop both silently.
   const [shownBefore, setShownBefore] = useState(canMerge)
-  const shown = mergeBoxShown(canMerge, shownBefore)
+  const shown = mergeBoxShown(canMerge, shownBefore, !pull.state.open && !pull.state.merged)
   if (shown && !shownBefore) setShownBefore(true)
   // Only a maintainer or writer resolves the readers the merge needs.
   if (!shown) return null

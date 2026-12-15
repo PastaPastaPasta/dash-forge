@@ -241,11 +241,12 @@ test('r5. the maintainer re-reviews: resolves, approves; checks gate the merge u
   await page.getByTestId('pr-tab-checks').click()
   await expect(page.getByTestId('check-run')).toHaveAttribute('data-outcome', 'passed')
   await shot(page, 'review-rt-04-checks-pass')
-  // OWNER cannot write the contributor's fork: "Delete the branch" shows disabled, with why.
+  // OWNER cannot write the contributor's fork: no "Delete the branch" box at all (w18), not a
+  // greyed-out one. Judged once the merge box has settled on a button.
   await page.getByTestId('pr-tab-conversation').click()
-  const unavailable = page.getByTestId('delete-branch-unavailable')
-  await expect(unavailable).toContainText(/can't write the contributor's fork; ask them to allow edits by maintainers/, { timeout: 180_000 })
-  await expect(unavailable.getByRole('checkbox')).toBeDisabled()
+  await expect(page.getByTestId('merge-button-state')).toHaveAttribute('data-state', /fast-forward|merge-commit/, { timeout: 180_000 })
+  await expect(page.getByTestId('delete-branch-unavailable')).toHaveCount(0)
+  await expect(page.getByTestId('merge-panel').getByText(/^Delete .* after merging$/)).toHaveCount(0)
   // The contributor allows edits by maintainers (OWNER becomes a writer of the fork): r6 deletes it.
   // RC1 consent (R-06): the member accepts before the owner can add them (--wait rides out a
   // node that has not seen the consent yet).
