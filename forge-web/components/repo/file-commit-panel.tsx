@@ -446,6 +446,7 @@ export function FileCommitPanel({
     navigate,
     router,
     addr,
+    forkParent,
   ])
 
   const buttonText = creatingBranch && proposeLabel ? proposeLabel : submitLabel

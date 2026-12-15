@@ -149,7 +149,9 @@ export function BlobContent({
   const tipOid = selectedTip(selected)
   const editAccess = fileEditAccess({ home, role, selected })
   // A reader who can't push here edits in their fork instead (public, live repos only).
-  const proposeEdit = roleKnown && !capabilitiesOf(role).canPush && home.repo.visibility === 'public' && home.config?.archived !== true
+  // Only on the default branch: a fork made here copies that branch, and its editor opens it.
+  const onDefault = !selected.isTag && selected.pinned === undefined && selected.name === home.defaultBranch
+  const proposeEdit = roleKnown && onDefault && !capabilitiesOf(role).canPush && home.repo.visibility === 'public' && home.config?.archived !== true
   // Blame is offered until the file turns out binary or too large (QW-060); a new file starts over.
   const [canBlame, setCanBlame] = useState(true)
   useEffect(() => setCanBlame(true), [path, tipOid])

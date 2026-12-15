@@ -6,13 +6,13 @@
  */
 
 import { useState } from 'react'
-import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { Pencil } from 'lucide-react'
 
-import { findForks, type RepoRef } from '@/lib/repo'
+import { findForks } from '@/lib/repo'
+import { errorMessage } from '@/lib/utils'
 import type { RepoHome } from '@/lib/view'
 import { useAuth } from '@/contexts/auth-context'
-import { useAsync } from '@/hooks/use-async'
 import { repoHref } from '@/hooks/use-query-param'
 import { useSdk } from '@/hooks/use-sdk'
 import { useWriteGuard } from '@/hooks/use-write-guard'
@@ -23,45 +23,47 @@ export function forkEditHref(fork: { readonly owner: string; readonly name: stri
   return repoHref('/repo/edit', { owner: fork.owner, name: fork.name }, { path })
 }
 
-/** The viewer's forks of `repo`, oldest first: null while read or signed out. */
-function useOwnForks(repo: RepoRef): readonly RepoRef[] | null {
-  const { sdk, ready } = useSdk()
-  const { identity } = useAuth()
-  const { data } = useAsync(() => findForks(sdk!, repo.forge, repo.repoId, identity!), [ready, repo.repoId, identity ?? ''], {
-    enabled: ready && sdk !== null && identity !== null && repo.visibility === 'public',
-  })
-  return identity === null ? null : (data ?? null)
-}
-
-export function ProposeEditButton({ home, path, className }: { home: RepoHome; path: string; className: string }): JSX.Element | null {
+export function ProposeEditButton({ home, path, className }: { home: RepoHome; path: string; className: string }): JSX.Element {
+  const { sdk } = useSdk()
   const { identity } = useAuth()
   const guard = useWriteGuard()
-  const forks = useOwnForks(home.repo)
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
   const [forking, setForking] = useState(false)
-  const title = `Edit ${path} in your fork and propose the change`
-  const fork = forks?.[0]
-  if (fork !== undefined) {
-    return (
-      <Link href={forkEditHref({ owner: fork.ownerId, name: fork.name }, path)} className={className} title={title} data-testid="blob-propose-edit">
-        <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
-      </Link>
-    )
+  const [error, setError] = useState<string | null>(null)
+  // The viewer's forks are read on the click, not on every file view: an existing fork's editor
+  // opens straight away, else the fork dialog does.
+  const edit = async (): Promise<void> => {
+    if (!guard.check(0, 'core', 'edit this file') || identity === null || sdk === null) return
+    setBusy(true)
+    setError(null)
+    try {
+      const fork = (await findForks(sdk, home.repo.forge, home.repo.repoId, identity))[0]
+      if (fork === undefined) setForking(true)
+      else router.push(forkEditHref({ owner: fork.ownerId, name: fork.name }, path))
+    } catch (e) {
+      setError(`Couldn't look up your fork: ${errorMessage(e)}`)
+    } finally {
+      setBusy(false)
+    }
   }
-  // Signed in, the viewer's forks are read first: no fork dialog for someone who has one.
-  if (identity !== null && forks === null) return null
   return (
     <>
       <button
         type="button"
         className={className}
-        title={title}
+        title={error ?? `Edit ${path} in your fork and propose the change`}
         data-testid="blob-propose-edit"
-        onClick={() => {
-          if (guard.check(0, 'core', 'edit this file')) setForking(true)
-        }}
+        disabled={busy}
+        onClick={() => void edit()}
       >
         <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
       </button>
+      {error !== null ? (
+        <span role="alert" className="text-[12px] text-danger-700 dark:text-danger-400">
+          {error}
+        </span>
+      ) : null}
       {forking && identity !== null ? (
         <ForkDialog
           parent={home.repo}

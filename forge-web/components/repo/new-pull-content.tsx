@@ -58,6 +58,7 @@ import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { PushBranchHint } from '@/components/repo/push-branch-hint'
+import { pullFormHidden } from '@/lib/view/pull-form'
 import { contributeHref, forkHeadBranch, useForkParent } from '@/components/repo/fork-contribute'
 import { shortId } from '@/lib/utils'
 import { spendAction } from '@/lib/spend-toast'
@@ -227,12 +228,9 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const head = options.find((o) => o.key === headKey) ?? null
   // No branch but the base to pick (a reader with no fork yet, or a one-branch repo): the hint
   // below is the next step, and a title with nothing to propose would only meet a disabled button.
-  // Without a head named by a link or draft, the form waits for the viewer's forks to be read, so
-  // it never pops in or out under a reader.
+  const hideForm = pullFormHidden({ headKey, base, options: options.map((o) => ({ repoId: o.repo.repoId, refName: o.refName })), repoId: repo.repoId })
   const forksSettled = identity === null || repo.visibility !== 'public' || forks.data !== null || forks.error !== null
-  const decided = ready && forksSettled
-  const onlyBase = options.every((o) => o.repo.repoId === repo.repoId && o.refName === base)
-  const hideForm = headKey === '' && (!decided || onlyBase)
+  const hintForced = hideForm && ready && forksSettled
 
   // "Base repository" (QW3-012), as on GitHub's compare page: a fork's form offers its parent; a
   // parent's form proposing a fork's branch offers that fork. Switching opens the other repo's
@@ -515,7 +513,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         {forks.loading && identity !== null ? <span className="pb-2 text-[12px] text-anvil-600 dark:text-anvil-400">Looking for your forks…</span> : null}
       </div>
 
-      <details className="text-dense" open={hintOpen || (decided && onlyBase && headKey === '')} onToggle={(e) => setHintOpen(e.currentTarget.open)}>
+      <details className="text-dense" open={hintOpen || hintForced} onToggle={(e) => setHintOpen(e.currentTarget.open)}>
         <summary className="hit-area cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">
           Need to push a branch first?
         </summary>
