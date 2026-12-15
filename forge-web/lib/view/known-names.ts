@@ -77,13 +77,14 @@ export function remember(list: readonly KnownName[], entries: readonly KnownName
 /**
  * The known name `subject` could be mistaken for, when it is someone else's: a starred or
  * followed one first, then the most recent. A repo of the same owner never counts, nor, on a
- * repo's own page, a fork that names it as its parent: the fork shares its name by design. The
+ * repo's own page, a fork of the very same name that names it as its parent: a fork keeps its
+ * parent's name by default. A renamed fork whose name only looks like it still counts, and the
  * fork's claim only quiets the repo it names, so a fork cannot hide a look-alike of any other.
  */
 export function lookalikeOf(list: readonly KnownName[], subject: Subject): KnownName | null {
   const c = comparable(subject.name)
   const ownFork = (k: KnownName): boolean => subject.kind === 'repo' && subject.repoId !== undefined && k.forkOf === subject.repoId
-  const hits = list.filter((k) => k.kind === subject.kind && k.identity !== subject.identity && !ownFork(k) && looksLike(c, k.name, subject.kind === 'repo' && subject.sameNameCounts === true))
+  const hits = list.filter((k) => k.kind === subject.kind && k.identity !== subject.identity && looksLike(c, k.name, subject.kind === 'repo' && subject.sameNameCounts === true && !ownFork(k)))
   hits.sort((a, b) => RANK[b.how] - RANK[a.how] || b.at - a.at)
   return hits[0] ?? null
 }

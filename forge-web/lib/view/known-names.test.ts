@@ -55,6 +55,10 @@ describe('known names (TS-24)', () => {
     // A fork naming another repo as its parent still counts here, and a parent never hides its fork's look-alikes.
     expect(lookalikeOf([{ ...fork, forkOf: 'r9' }], parent)?.repoId).toBe('f1')
     expect(lookalikeOf([repo('dashcore', REAL, 'r1', 'starred')], { kind: 'repo', name: 'dash-core', identity: FAKE, repoId: 'f2', forkOf: 'r1' })?.repoId).toBe('r1')
+
+    // A fork renamed to a look-alike of its parent still warns on the parent, visited or starred.
+    expect(lookalikeOf([{ ...repo('dash-core', FAKE, 'f3'), forkOf: 'r1' }], parent)?.repoId).toBe('f3')
+    expect(lookalikeOf([{ ...repo('dashc0re', FAKE, 'f4', 'starred'), forkOf: 'r1' }], parent)?.repoId).toBe('f4')
   })
 
   it("keeps a fork's parent once known, and reads it back from storage", () => {
