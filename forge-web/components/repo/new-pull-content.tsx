@@ -166,7 +166,8 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
 
   // A branch for fewer people than all members is neither the head nor the base of a members-only PR (DESIGN §4.3).
   const branches = useMemo(() => sortBranches(home.branches.filter((b) => tipOidOf(b) !== null && b.narrower === undefined), home.defaultBranch), [home.branches, home.defaultBranch])
-  const [hintOpen, setHintOpen] = useState(() => branches.length <= 1)
+  // Open when there is likely nothing to pick yet; not when a link or draft already names the head.
+  const [hintOpen, setHintOpen] = useState(() => branches.length <= 1 && headKey === '')
   // A fork the link's (or the kept draft's) head names, e.g. a fork's Contribute link: listed even
   // when it is not the viewer's, for as long as this form is open.
   const [namedFork] = useState(() => {
@@ -224,6 +225,14 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   // No head until one is picked (L-47): guessing one started a merge-base walk over a branch
   // nobody asked about, and prefilled its title.
   const head = options.find((o) => o.key === headKey) ?? null
+  // No branch but the base to pick (a reader with no fork yet, or a one-branch repo): the hint
+  // below is the next step, and a title with nothing to propose would only meet a disabled button.
+  // Without a head named by a link or draft, the form waits for the viewer's forks to be read, so
+  // it never pops in or out under a reader.
+  const forksSettled = identity === null || repo.visibility !== 'public' || forks.data !== null || forks.error !== null
+  const decided = ready && forksSettled
+  const onlyBase = options.every((o) => o.repo.repoId === repo.repoId && o.refName === base)
+  const hideForm = headKey === '' && (!decided || onlyBase)
 
   // "Base repository" (QW3-012), as on GitHub's compare page: a fork's form offers its parent; a
   // parent's form proposing a fork's branch offers that fork. Switching opens the other repo's
@@ -506,7 +515,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         {forks.loading && identity !== null ? <span className="pb-2 text-[12px] text-anvil-600 dark:text-anvil-400">Looking for your forks…</span> : null}
       </div>
 
-      <details className="text-dense" open={hintOpen} onToggle={(e) => setHintOpen(e.currentTarget.open)}>
+      <details className="text-dense" open={hintOpen || (decided && onlyBase && headKey === '')} onToggle={(e) => setHintOpen(e.currentTarget.open)}>
         <summary className="hit-area cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">
           Need to push a branch first?
         </summary>
@@ -529,7 +538,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         </p>
       ) : null}
 
-      <div className="space-y-3 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
+      <div className="space-y-3 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" hidden={hideForm} data-testid="pr-form">
         <Field label="Title" htmlFor="pr-title">
           <Input
             id="pr-title"

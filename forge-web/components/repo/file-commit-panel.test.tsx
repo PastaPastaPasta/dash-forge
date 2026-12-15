@@ -21,8 +21,9 @@ type RunKeyedHandler = (
   targetRef: string,
 ) => Promise<{ readonly commit: FileCommit; readonly run: FileCommitRun }>
 
-const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privateCloseListeners, runKeyedBox, prefsBox, platformKind } =
+const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privateCloseListeners, runKeyedBox, prefsBox, platformKind, forkParentBox } =
   vi.hoisted(() => ({
+    forkParentBox: { parent: null as null | { repoId: string; ownerId: string; name: string } },
     prefsBox: { mergeName: 'Alice Example', mergeEmail: 'alice@example.com' },
     platformKind: { kind: 'only' as 'only' | 'fallback' },
     pushMock: vi.fn(),
@@ -81,6 +82,11 @@ vi.mock('@/hooks/use-private-home', () => ({
 
 vi.mock('@/lib/view/pr-draft', () => ({
   savePrDraft: (...args: unknown[]) => savePrDraftMock(...args),
+}))
+
+vi.mock('@/components/repo/fork-contribute', async (orig) => ({
+  ...(await orig<typeof import('@/components/repo/fork-contribute')>()),
+  useForkParent: () => forkParentBox.parent,
 }))
 
 vi.mock('@/lib/spend-toast', () => ({
@@ -188,6 +194,7 @@ beforeEach(() => {
   forgetPrivateHomeMock.mockReset()
   guardCheckMock.mockReset().mockReturnValue(true)
   prefsBox.mergeName = 'Alice Example'
+  forkParentBox.parent = null
   platformKind.kind = 'only'
   prefsBox.mergeEmail = 'alice@example.com'
   privateCloseListeners.clear()
@@ -238,6 +245,41 @@ describe('FileCommitPanel', () => {
     expect(pushMock).toHaveBeenCalledWith(
       '/repo/pulls/new/?owner=alice&name=project&base=refs%2Fheads%2Fmain&head=refs%2Fheads%2Fheads%2Ftopic',
     )
+  })
+
+  it("on a fork, proposes the new branch to the parent's pull request form, not the fork's own (w18)", async () => {
+    forkParentBox.parent = { repoId: 'P1', ownerId: 'MAINT', name: 'project' }
+    runKeyedBox.impl = async (_runs, _key, baseTip, targetRef) => ({
+      commit: { commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack: { bytes: new Uint8Array(12), objectCount: 3, packHash: 'h' }, files: ['a.txt'] },
+      run: { baseTip, targetRef, commitOid: 'bb'.repeat(20), done: ['verify', 'upload', 'manifest', 'index', 'ref'] },
+    })
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ canDirect: true, defaultMode: 'direct', suggestedBranch: 'main-patch-1' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Update a.txt"
+          submitLabel="Commit changes"
+          estimatedBytes={100}
+          draftKey="d-fork"
+          buildCommit={vi.fn()}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+    // A fork's edit starts on "propose", which names the parent.
+    expect((q('commit-target-propose') as HTMLInputElement).checked).toBe(true)
+    expect(host.textContent).toContain('propose it to the original project')
+
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await Promise.resolve()
+    })
+
+    expect(savePrDraftMock).toHaveBeenCalledWith(forkParentBox.parent, expect.objectContaining({ base: '', head: 'R1:refs/heads/main-patch-1' }))
+    expect(pushMock).toHaveBeenCalledWith('/repo/pulls/new/?owner=MAINT&name=project&head=R1%3Amain-patch-1')
   })
 
   it('suppresses private PR draft writes and navigation if private sessions close while commit is in flight', async () => {

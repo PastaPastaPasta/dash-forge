@@ -62,6 +62,8 @@ import { useViewerRole } from '@/hooks/use-repo-chrome'
 import { checkEditableBlob, validateEditPath } from '@/lib/git/file-commit'
 import { fileEditAccess, type FileEditAccess } from '@/components/repo/file-edit-access'
 import { DeleteFileDialog } from '@/components/repo/delete-file-dialog'
+import { ProposeEditButton } from '@/components/repo/propose-edit'
+import { capabilitiesOf } from '@/lib/rules/roles'
 
 interface BlobData {
   readonly oid: string
@@ -142,10 +144,12 @@ export function BlobContent({
   refParam?: string
   reload?: () => void
 }): JSX.Element {
-  const { role } = useViewerRole(home.repo)
+  const { role, known: roleKnown } = useViewerRole(home.repo)
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, refParam)
   const tipOid = selectedTip(selected)
   const editAccess = fileEditAccess({ home, role, selected })
+  // A reader who can't push here edits in their fork instead (public, live repos only).
+  const proposeEdit = roleKnown && !capabilitiesOf(role).canPush && home.repo.visibility === 'public' && home.config?.archived !== true
   // Blame is offered until the file turns out binary or too large (QW-060); a new file starts over.
   const [canBlame, setCanBlame] = useState(true)
   useEffect(() => setCanBlame(true), [path, tipOid])
@@ -188,6 +192,7 @@ export function BlobContent({
                     repo={home.repo}
                     sealedRef={sealedRef}
                     editAccess={editAccess}
+                    proposeEdit={proposeEdit}
                     reload={reload}
                     onBlameable={setCanBlame}
                     onHoldChange={setHold}
@@ -213,6 +218,7 @@ function BlobBody({
   repo,
   sealedRef,
   editAccess,
+  proposeEdit = false,
   reload,
   onBlameable,
   onHoldChange,
@@ -227,6 +233,8 @@ function BlobBody({
   repo: RepoRef
   sealedRef: boolean
   editAccess: FileEditAccess
+  /** Offer Edit in the viewer's fork (they can't push to this repo). */
+  proposeEdit?: boolean
   reload?: () => void
   /** Told whether the file can be blamed, once it is read. */
   onBlameable?: (ok: boolean) => void
@@ -346,6 +354,8 @@ function BlobBody({
             <Link href={editHref} className={HEADER_BTN} data-testid="blob-edit">
               <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
             </Link>
+          ) : proposeEdit && validateEditPath(path) === null && checkEditableBlob(data.mode, data.bytes).ok ? (
+            <ProposeEditButton home={home} path={path} className={HEADER_BTN} />
           ) : null}
           <BlobMoreMenu
             oid={data.oid}

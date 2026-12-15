@@ -101,7 +101,7 @@ describe('PushBranchHint', () => {
     role = known(null)
     render([])
     expect(host.querySelector('[data-testid="push-hint"]')?.getAttribute('data-kind')).toBe('fork-first')
-    expect(host.textContent).toContain('Fork it and push your branch to the fork')
+    expect(host.textContent).toContain('Fork it, edit files in your fork (or push a branch to it)')
     expect(host.querySelector('code')).toBeNull()
     expect(host.querySelector('button')?.textContent).toBe('Fork')
   })

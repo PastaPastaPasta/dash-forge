@@ -14,6 +14,7 @@ import { GitBranch, GitCommit } from 'lucide-react'
 
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { CommitIdentityPrompt, useCommitIdentity } from '@/components/repo/branch-commit-panel'
+import { contributeHref, useForkParent } from '@/components/repo/fork-contribute'
 import {
   validateNewBranchName,
   type CommitMode,
@@ -132,10 +133,15 @@ export function FileCommitPanel({
     ownerStorageUnset,
   } = useMergeUpload(home.repo)
 
+  // A fork's new branch is proposed to the repo it was forked from, as GitHub's fork editor does:
+  // a pull request inside the fork is one its parent's maintainers never see.
+  const forkParent = useForkParent(home)
+  const defaultMode: CommitMode = forkParent !== null && access.canPropose && !access.isInitial ? 'propose' : access.defaultMode
+
   const [summary, setSummary] = useState(defaultSummary)
   const [summaryTouched, setSummaryTouched] = useState(false)
   const [description, setDescription] = useState('')
-  const [mode, setMode] = useState<CommitMode>(access.defaultMode)
+  const [mode, setMode] = useState<CommitMode>(defaultMode)
   const [modeTouched, setModeTouched] = useState(false)
   const [newBranch, setNewBranch] = useState(access.suggestedBranch)
   const [branchTouched, setBranchTouched] = useState(false)
@@ -157,9 +163,9 @@ export function FileCommitPanel({
 
   useEffect(() => {
     if (!modeTouched || (!access.canDirect && mode === 'direct') || (!access.canPropose && mode === 'propose')) {
-      setMode(access.defaultMode)
+      setMode(defaultMode)
     }
-  }, [access.defaultMode, access.canDirect, access.canPropose, mode, modeTouched])
+  }, [defaultMode, access.canDirect, access.canPropose, mode, modeTouched])
 
   useEffect(() => {
     if (!branchTouched) setNewBranch(access.suggestedBranch)
@@ -370,10 +376,11 @@ export function FileCommitPanel({
       }
 
       if (creatingBranch) {
-        savePrDraft(home.repo, {
+        savePrDraft(forkParent ?? home.repo, {
           title: trimmedSummary,
           body: trimmedDesc,
-          base: access.refName,
+          // Into the parent, its form picks the base (its default branch).
+          base: forkParent === null ? access.refName : '',
           head: `${home.repo.repoId}:${targetRef}`,
         })
       }
@@ -388,7 +395,7 @@ export function FileCommitPanel({
 
       if (creatingBranch) {
         const go = navigate ?? router.push
-        go(repoHref('/repo/pulls/new', addr, { base: access.refName, head: targetRef }))
+        go(forkParent !== null ? contributeHref(forkParent, home.repo, targetLabel) : repoHref('/repo/pulls/new', addr, { base: access.refName, head: targetRef }))
       }
     } catch (e) {
       if (sessionClosed()) {
@@ -524,7 +531,9 @@ export function FileCommitPanel({
                   className="mt-0.5 h-4 w-4 accent-forge-700"
                   data-testid="commit-target-propose"
                 />
-                <span>Create a new branch for this commit and start a pull request</span>
+                <span>
+                  {forkParent !== null ? `Create a new branch for this commit and propose it to the original ${forkParent.name}` : 'Create a new branch for this commit and start a pull request'}
+                </span>
               </label>
 
               {access.canDirect && access.policyRequiresReview ? (

@@ -70,6 +70,9 @@ export interface ForkDefaults {
   readonly description: string
 }
 
+/** Where a finished fork goes: its home, or (`then`) a page of the fork, e.g. a file's editor. */
+export type ForkThen = (fork: { readonly owner: string; readonly name: string }) => string
+
 /** `primary` (the default) styles it as the page's main action: for visitors, not for the repo's own members. */
 export function ForkButton({ parent, defaults, primary = true }: { parent: RepoRef; defaults: ForkDefaults; primary?: boolean }): JSX.Element {
   const { identity } = useAuth()
@@ -95,7 +98,22 @@ export function ForkButton({ parent, defaults, primary = true }: { parent: RepoR
   )
 }
 
-function ForkDialog({ parent, defaults, owner, onClose }: { parent: RepoRef; defaults: ForkDefaults; owner: string; onClose: () => void }): JSX.Element {
+export function ForkDialog({
+  parent,
+  defaults,
+  owner,
+  onClose,
+  then,
+  lead,
+}: {
+  parent: RepoRef
+  defaults: ForkDefaults
+  owner: string
+  onClose: () => void
+  then?: ForkThen
+  /** Why this fork is being made, in place of the dialog's usual description. */
+  lead?: string
+}): JSX.Element {
   const { sdk, ready } = useSdk()
   const { signer } = useAuth()
   const guard = useWriteGuard()
@@ -208,7 +226,7 @@ function ForkDialog({ parent, defaults, owner, onClose }: { parent: RepoRef; def
           return r
         },
       )
-      router.push(`/repo/?owner=${encodeURIComponent(owner)}&name=${encodeURIComponent(result.name)}&created=1`)
+      router.push(then ? then({ owner, name: result.name }) : `/repo/?owner=${encodeURIComponent(owner)}&name=${encodeURIComponent(result.name)}&created=1`)
     } catch (e) {
       setError(
         e instanceof IncompleteFork
@@ -231,7 +249,7 @@ function ForkDialog({ parent, defaults, owner, onClose }: { parent: RepoRef; def
       open
       onClose={pending ? () => undefined : onClose}
       title={`Fork ${parent.name}`}
-      description={copyTo ? "A new repository of yours, with its own copy of this one's files." : "A new repository of yours that points at this one's packs."}
+      description={lead ?? (copyTo ? "A new repository of yours, with its own copy of this one's files." : "A new repository of yours that points at this one's packs.")}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={pending}>
