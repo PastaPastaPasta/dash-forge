@@ -362,11 +362,20 @@ export function useCommitIdentity(): { name: string; email: string } | null {
 /**
  * Where a browser commit needs the viewer's name and email and none are set (QW-065): says so, and
  * opens a form right here (kept in this browser, the same setting as Settings → Commit identity),
- * so a batch collected on the page is not lost to a trip to Settings.
+ * so a batch collected on the page is not lost to a trip to Settings. `startOpen` shows the form
+ * at once, as the step it is (a first browser commit, w18): no warning, no link to find first.
  */
-export function CommitIdentityPrompt({ what, lead = 'A browser commit is authored with your name and email' }: { what: string; lead?: string }): JSX.Element {
+export function CommitIdentityPrompt({
+  what,
+  lead = 'A browser commit is authored with your name and email',
+  startOpen = false,
+}: {
+  what: string
+  lead?: string
+  startOpen?: boolean
+}): JSX.Element {
   const [prefs, update] = usePrefs()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(startOpen)
   const [name, setName] = useState(prefs.mergeName)
   const [email, setEmail] = useState(prefs.mergeEmail)
   const id = useId()
@@ -400,10 +409,15 @@ export function CommitIdentityPrompt({ what, lead = 'A browser commit is authore
         setOpen(false)
       }}
     >
+      {startOpen ? (
+        <p id={`${id}-why`} className="text-dense text-anvil-700 dark:text-anvil-200">
+          {lead}. Set them once to {what}.
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-end gap-2">
         <label htmlFor={`${id}-name`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
           Commit name
-          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus />
+          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus={!startOpen} aria-describedby={startOpen ? `${id}-why` : undefined} />
         </label>
         <label htmlFor={`${id}-email`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
           Commit email
@@ -412,9 +426,11 @@ export function CommitIdentityPrompt({ what, lead = 'A browser commit is authore
         <Button type="submit" size="sm" variant="primary" disabled={!valid}>
           Save
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
+        {startOpen ? null : (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+        )}
       </div>
       <p className="text-[11px] text-anvil-500 dark:text-anvil-400">
         Kept in this browser, like git&apos;s user.name and user.email (also in{' '}
