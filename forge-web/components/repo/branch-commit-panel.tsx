@@ -410,14 +410,14 @@ export function CommitIdentityPrompt({
       }}
     >
       {startOpen ? (
-        <p className="text-dense text-anvil-700 dark:text-anvil-200">
+        <p id={`${id}-why`} className="text-dense text-anvil-700 dark:text-anvil-200">
           {lead}. Set them once to {what}.
         </p>
       ) : null}
       <div className="flex flex-wrap items-end gap-2">
         <label htmlFor={`${id}-name`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
           Commit name
-          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus={!startOpen} />
+          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus={!startOpen} aria-describedby={startOpen ? `${id}-why` : undefined} />
         </label>
         <label htmlFor={`${id}-email`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
           Commit email

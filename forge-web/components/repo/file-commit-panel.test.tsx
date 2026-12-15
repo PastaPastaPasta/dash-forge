@@ -477,6 +477,8 @@ describe('FileCommitPanel', () => {
     // The fields are there at once (w18): no warning with a link to find first, nothing to cancel.
     expect(q('commit-identity-form')).not.toBeNull()
     expect(q('commit-identity-prompt')).toBeNull()
+    const nameInput = host.querySelector('[data-testid="commit-identity-form"] input') as HTMLInputElement
+    expect(document.getElementById(nameInput.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/authored with your name and email/)
     expect(host.querySelector('[data-testid="commit-identity-form"] input')).not.toBe(document.activeElement)
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Cancel' && b.closest('[data-testid="commit-identity-form"]'))).toBe(false)
   })
