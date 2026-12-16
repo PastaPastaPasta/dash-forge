@@ -34,8 +34,10 @@ import {
   loadPrefs,
   loadSubs,
   markRead,
+  markThreadSeen,
   pollOnce,
   savePrefs,
+  threadKeyOf,
   visibleItems,
   withoutBanned,
   type InboxItem,
@@ -282,4 +284,33 @@ export function useInboxActions(): {
     ),
     pollNow: useCallback(() => nudge(), []),
   }
+}
+
+/**
+ * An issue or PR page read for the signed-in identity: its thread's notifications up to `seenAt`
+ * (the chain time of the newest document the page's read showed, `threadSeenAt`; null while
+ * loading) are read, here and when a later poll finds them, so the bell drops at once. A newer read
+ * showing more marks again; a hidden tab marks when it is next shown.
+ */
+export function useMarkThreadSeen(repoId: string, kind: 'issue' | 'pull', number: number, seenAt: number | null): void {
+  const { identity } = useAuth()
+  const network = DEFAULT_NETWORK
+  useEffect(() => {
+    if (identity === null || seenAt === null || !Number.isFinite(seenAt) || !Number.isFinite(number)) return
+    const owner = `${network}:${identity}`
+    let done = false
+    const mark = (): void => {
+      if (done || document.visibilityState !== 'visible') return
+      done = true
+      void markThreadSeen(network, identity, threadKeyOf(repoId, kind, number), seenAt)
+        .then(() => reloadLocal(owner, network, identity))
+        .catch(() => {
+          // Tried again when the tab is next shown.
+          done = false
+        })
+    }
+    mark()
+    document.addEventListener('visibilitychange', mark)
+    return () => document.removeEventListener('visibilitychange', mark)
+  }, [identity, network, repoId, kind, number, seenAt])
 }

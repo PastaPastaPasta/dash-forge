@@ -150,6 +150,8 @@ import { createdDraftGate, draftStillLanding, isJustCreatedPull } from '@/lib/vi
 import { forgetShownOwnReviews, ownReviewScope, rememberOwnReview, unshownOwnReviews, type OwnReview } from '@/lib/view/own-reviews'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
+import { useMarkThreadSeen } from '@/hooks/use-inbox'
+import { threadSeenAt } from '@/lib/view/thread-seen'
 import { useHeadProbe } from '@/hooks/use-head-probe'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
@@ -364,6 +366,8 @@ export function PullContent({
     [ready, contentKey(home.repo), number, network],
     { enabled: ready && sdk !== null && Number.isFinite(number) },
   )
+  // Read here: its notifications are read too.
+  useMarkThreadSeen(home.repo.repoId, 'pull', number, useMemo(() => threadSeenAt(data), [data]))
   const refresh = useCallback(
     (want?: (t: PullThread) => boolean, wait?: { attempts: number; delayMs: number; backoff: number; maxDelayMs: number }) => {
       if (want) expectations.current.push(want)

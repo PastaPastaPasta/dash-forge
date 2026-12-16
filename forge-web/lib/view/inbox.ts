@@ -39,7 +39,7 @@ import { z } from 'zod'
 
 import { PACK_KIND, type Network } from '../constants'
 import type { ForgeIds } from '../deployments'
-import { idbBatch, idbDelete, idbEntries, idbGet, idbPut } from '../idb'
+import { idbBatch, idbDelete, idbEntries, idbGet, idbPut, idbUpdate } from '../idb'
 import { DOC, EVENT_KIND_BY_INT } from '../repo/contract'
 import { contractHasIndex, contractHasProperty } from '../repo/contract-shape'
 import type { Event } from '../rules'
@@ -339,6 +339,9 @@ export function planFeeds(
     // A repo whose new issues or PRs are in the inbox, with no thread followed there: its events
     // are read for hides alone ({@link visibleItems}), so a hidden spam issue leaves the inbox.
     if (hideWatch.has(repo.id) && !threadsByRepo.has(repo.id)) feeds.push({ kind: 'state', type: 'event', repo, threads: [] })
+    // A repo I belong to with no thread followed there: its state changes are read for my own
+    // alone, so a PR I merged or an issue I closed reads as seen ({@link ownReadMarks}).
+    if (reason !== 'starred' && reason !== 'watched' && !threadsByRepo.has(repo.id)) feeds.push({ kind: 'state', type: 'transition', repo, threads: [] })
     if (prefs.pushes) feeds.push({ kind: 'push', type: 'refUpdate', repo }, { kind: 'push', type: 'protectedRefUpdate', repo })
     // Only a member writes members-only posts there, so only a member's posts are made public.
     if (!repo.private && reason !== 'starred' && reason !== 'watched') feeds.push({ kind: 'madePublic', repo })
@@ -1186,6 +1189,141 @@ export function itemsToDrop(items: readonly InboxItem[], max = MAX_ITEMS): strin
   return oldestFirst.slice(0, items.length - max).map((i) => i.id)
 }
 
+// ---------------------------------------------------------------------------
+// Read marks: a thread seen (its page read, or my own later action on it) up to a time
+// ---------------------------------------------------------------------------
+
+/** Read marks kept; the oldest go first. */
+export const MAX_READ_MARKS = 500
+
+/**
+ * Read marks by key: a thread's ({@link threadKeyOf}), or `doc:<id>` for an issue or PR document
+ * whose thread is not known yet. Each is when the thread was last seen (ms): its items up to then
+ * are read.
+ */
+export type ReadMarks = ReadonlyMap<string, number>
+
+/** The key of an issue or PR document's read mark, for a thread not known yet. */
+export function docMarkKey(targetId: string): string {
+  return `doc:${targetId}`
+}
+
+/** Whether `item` happened at or before its thread was last seen. */
+export function isMarkedRead(item: InboxItem, marks: ReadMarks): boolean {
+  const byThread = marks.get(threadKey(item))
+  // A new issue or PR item is its document: a mark made before its thread was known.
+  const byDoc = item.kind === 'issue' || item.kind === 'pull' ? marks.get(docMarkKey(item.id)) : undefined
+  const at = Math.max(byThread ?? -Infinity, byDoc ?? -Infinity)
+  return item.at <= at
+}
+
+/**
+ * The threads my own documents in `docs` (feed `f`) show I acted on, and when last: a comment, a
+ * review, a state change (GitHub marks a thread read when you act on it). `threadOf` names the
+ * thread of an issue or PR document by id, when known; otherwise its mark is the document's.
+ */
+export function ownReadMarks(f: Feed, docs: readonly PlainDocument[], me: string, threadOf: (targetId: string) => string | undefined): Map<string, number> {
+  const out = new Map<string, number>()
+  const note = (key: string, at: number): void => {
+    if (at > (out.get(key) ?? -Infinity)) out.set(key, at)
+  }
+  const keyOf = (t: ThreadSub): string => threadKeyOf(t.repo.id, t.kind, t.number)
+  const byId = (threads: readonly ThreadSub[]): Map<string, ThreadSub> => new Map(threads.map((t) => [t.id, t]))
+  const forTarget = (threads: ReadonlyMap<string, ThreadSub>, id: string): string => {
+    const t = threads.get(id)
+    return t ? keyOf(t) : threadOf(id) ?? docMarkKey(id)
+  }
+  switch (f.kind) {
+    case 'comments':
+    case 'reviews':
+      for (const d of parseDocs(baseDoc, docs)) if (d.$ownerId === me) note(keyOf(f.thread), d.$createdAt)
+      break
+    case 'state': {
+      const threads = byId(f.threads)
+      for (const d of parseDocs(eventDoc, docs)) if (d.$ownerId === me) note(forTarget(threads, d.targetId), d.$createdAt)
+      break
+    }
+    case 'myReviews': {
+      const threads = byId(f.threads)
+      for (const d of parseDocs(reviewOnDoc, docs)) if (d.$ownerId === me) note(forTarget(threads, d.patchId), d.$createdAt)
+      break
+    }
+    default:
+      break
+  }
+  return out
+}
+
+/** `marks` plus `more`, each key at its later time; and the keys that moved. */
+export function mergeReadMarks(marks: Map<string, number>, more: ReadMarks): string[] {
+  const moved: string[] = []
+  for (const [k, at] of more) {
+    if (at > (marks.get(k) ?? -Infinity)) {
+      marks.set(k, at)
+      moved.push(k)
+    }
+  }
+  return moved
+}
+
+/** The marks to drop to stay within `max`: the oldest. */
+export function readMarksToDrop(marks: ReadMarks, max = MAX_READ_MARKS): string[] {
+  if (marks.size <= max) return []
+  return [...marks.entries()]
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, marks.size - max)
+    .map(([k]) => k)
+}
+
+export async function loadReadMarks(network: Network, me: string): Promise<Map<string, number>> {
+  const head = `${prefix(network, me)}readAt:`
+  const out = new Map<string, number>()
+  for (const [k, v] of await idbEntries<unknown>('inbox', head)) if (typeof v === 'number' && Number.isFinite(v)) out.set(k.slice(head.length), v)
+  return out
+}
+
+/** Mark read the stored unread items `marks` cover; how many. */
+async function applyReadMarks(network: Network, me: string, marks: ReadMarks, stopped: () => boolean = () => false): Promise<number> {
+  let n = 0
+  for (const item of await loadItems(network, me)) {
+    if (stopped()) break
+    if (!item.read && isMarkedRead(item, marks)) {
+      // The item as stored now: one dropped or cleared meanwhile is not written back.
+      await idbUpdate<InboxItem>('inbox', `${prefix(network, me)}item:${item.id}`, (current) =>
+        stopped() || current === undefined || current.read ? [] : [[`${prefix(network, me)}item:${item.id}`, { ...current, read: true }]],
+      )
+      n++
+    }
+  }
+  return n
+}
+
+/** Store `at` as `key`'s mark unless a later one is stored (one transaction); the mark stored after. */
+async function raiseReadMark(p: string, key: string, at: number, stopped: () => boolean): Promise<number> {
+  let after = at
+  await idbUpdate<unknown>('inbox', `${p}readAt:${key}`, (current) => {
+    const prev = typeof current === 'number' && Number.isFinite(current) ? current : -Infinity
+    after = Math.max(prev, at)
+    // Cleared meanwhile ("Sign out & forget"): nothing is written back.
+    return stopped() || after === prev ? [] : [[`${p}readAt:${key}`, after]]
+  })
+  return after
+}
+
+/**
+ * The thread `key` ({@link threadKeyOf}) was seen at `at` (its page read): its items up to then are
+ * read, now and when a later poll finds them. An earlier time never moves a mark back; the mark
+ * stored is applied either way.
+ */
+export async function markThreadSeen(network: Network, me: string, key: string, at: number): Promise<void> {
+  const p = prefix(network, me)
+  // A clear of this inbox while this runs stops it: no write may bring back what it deleted.
+  const epoch = clears.get(p) ?? 0
+  const stopped = (): boolean => (clears.get(p) ?? 0) !== epoch
+  const mark = await raiseReadMark(p, key, at, stopped)
+  if (!stopped()) await applyReadMarks(network, me, new Map([[key, mark]]), stopped)
+}
+
 /** What one poll did. */
 export interface PollResult {
   readonly added: number
@@ -1248,6 +1386,20 @@ export async function pollOnce(
   roundOffsets.set(p, next)
 
   const existing = new Set(stored.map((i) => i.id))
+  // When I last saw each thread (its page, or my own action on it): what happened before is read.
+  const marks = await loadReadMarks(network, me)
+  const movedMarks = new Set<string>()
+  // An issue or PR document's thread, by its id: the followed threads, and the new-item notifications.
+  const threadOfDoc = new Map<string, string>(subs.threads.map((t) => [t.id, threadKeyOf(t.repo.id, t.kind, t.number)]))
+  for (const i of stored) if ((i.kind === 'issue' || i.kind === 'pull') && i.target) threadOfDoc.set(i.id, threadKey(i))
+  // Stored before the feed's cursor moves past the documents they came from.
+  const noteOwn = async (f: Feed, docs: readonly PlainDocument[]): Promise<void> => {
+    for (const k of mergeReadMarks(marks, ownReadMarks(f, docs, me, (id) => threadOfDoc.get(id)))) {
+      if (stopped()) return
+      marks.set(k, await raiseReadMark(p, k, marks.get(k) ?? -Infinity, stopped))
+      movedMarks.add(k)
+    }
+  }
   let hides = hidesBefore
   let proved: boolean | null = null
   const noteHides = async (f: Feed, docs: readonly PlainDocument[]): Promise<void> => {
@@ -1267,7 +1419,8 @@ export async function pollOnce(
       if (stopped()) return
       if (existing.has(it.id)) continue
       existing.add(it.id)
-      await idbPut('inbox', `${p}item:${it.id}`, it)
+      if ((it.kind === 'issue' || it.kind === 'pull') && it.target) threadOfDoc.set(it.id, threadKey(it))
+      await idbPut('inbox', `${p}item:${it.id}`, !it.read && isMarkedRead(it, marks) ? { ...it, read: true } : it)
       added++
       // A new issue or PR that mentions me: I follow it from then on, as GitHub subscribes a
       // mentioned user (its id is the item's: the issue or patch document).
@@ -1296,7 +1449,10 @@ export async function pollOnce(
     const fk = feedKey(f)
     const key = `${p}cursor:${fk}`
     const start = initialCursor(f, seen[fk] ?? now)
-    const cursor = asCursor(await idbGet<unknown>('inbox', key)) ?? start
+    const kept = asCursor(await idbGet<unknown>('inbox', key))
+    // A repo's state changes read for my own marks alone resume no more than a week back: a cursor
+    // left from when a thread there was followed may be months old, and older marks change nothing.
+    const cursor = kept !== undefined && f.kind === 'state' && f.type === 'transition' && f.threads.length === 0 && kept.at < now - BACKFILL_MS ? { at: now - BACKFILL_MS } : kept ?? start
     // The S2 feed after per-PR review feeds (an earlier build, or a contract without S2): what
     // each PR's feed already read is not stored again, so a pruned notification stays gone.
     const oldReviews = f.kind === 'myReviews' ? await oldReviewCursors(p) : new Map<string, Cursor>()
@@ -1326,6 +1482,7 @@ export async function pollOnce(
               const inWindow = backfillWindow(t, cursor, start.at)
               const docs = (await queryDocumentsWithProof(sdk, q)).documents.filter((d) => inWindow(typeof d['$createdAt'] === 'number' ? d['$createdAt'] : 0))
               await noteHides(f, docs)
+              await noteOwn({ ...f, threads: [t] }, docs)
               await store(toItems({ ...f, threads: [t] }, docs, me, name))
             } catch {
               // Retried next poll; given up after BACKFILL_TRIES (a count below zero).
@@ -1358,6 +1515,7 @@ export async function pollOnce(
     if (stopped()) break
     const unread = oldReviews.size === 0 ? docs : docs.filter((d) => !readByOldFeed(d, oldReviews))
     await noteHides(feed, docs)
+    await noteOwn(feed, docs)
     const found = toItems(feed, unread, me, name)
     await store(found)
     if (stopped()) break
@@ -1380,6 +1538,33 @@ export async function pollOnce(
     for (const id of itemsToDrop(await loadItems(network, me))) await idbDelete('inbox', `${p}item:${id}`)
   }
   if (hides !== hidesBefore && !stopped()) await idbPut('inbox', `${p}hides`, pruneHides(hides))
+  // A mark made on an issue or PR document before its thread was known moves to the thread, so the
+  // thread's other items (comments, state changes) are read up to it too.
+  for (const [k, at] of [...marks]) {
+    const thread = k.startsWith('doc:') ? threadOfDoc.get(k.slice(4)) : undefined
+    if (thread !== undefined && at > (marks.get(thread) ?? -Infinity)) {
+      marks.set(thread, at)
+      movedMarks.add(thread)
+    }
+  }
+  for (const k of movedMarks) {
+    if (stopped()) break
+    // A page that marked the thread meanwhile keeps its later time.
+    await raiseReadMark(p, k, marks.get(k) ?? -Infinity, stopped)
+  }
+  // The marks as stored now (a page may have marked a thread during this poll, after the items
+  // it found were stored unread): every stored item they cover is read. Every poll, so an item
+  // write that failed before is retried.
+  if (!stopped()) await applyReadMarks(network, me, await loadReadMarks(network, me), stopped)
+  // Pruned by the marks as stored now, each deleted only if no page raised it meanwhile.
+  if (marks.size > MAX_READ_MARKS && !stopped()) {
+    const current = await loadReadMarks(network, me)
+    for (const k of readMarksToDrop(current)) {
+      if (stopped()) break
+      const at = current.get(k)
+      await idbUpdate<unknown>('inbox', `${p}readAt:${k}`, (v) => (v === at ? [[`${p}readAt:${k}`, undefined]] : []))
+    }
+  }
   // A thread joined by a mention is followed at once (QW3-050): the stored subscriptions say so
   // now, as the Mentioned filter does, instead of after the next recompute.
   if (joined.length > 0 && !stopped()) {
@@ -1472,9 +1657,14 @@ export interface InboxThread {
   readonly unread: number
 }
 
+/** An issue's or PR's thread key ({@link threadKey}). */
+export function threadKeyOf(repoId: string, kind: 'issue' | 'pull', number: number): string {
+  return `${repoId}:${kind}:${number}`
+}
+
 /** The thread an item belongs to (a repo's being made public is its own, apart from its pushes). */
 export function threadKey(item: InboxItem): string {
-  if (item.target) return `${item.repo.id}:${item.target.kind}:${item.target.number}`
+  if (item.target) return threadKeyOf(item.repo.id, item.target.kind, item.target.number)
   return item.kind === 'repoPublic' ? `${item.repo.id}:repoPublic` : `${item.repo.id}:push`
 }
 
