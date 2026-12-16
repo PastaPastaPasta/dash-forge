@@ -46,6 +46,8 @@ import {
 interface InboxState {
   /** `<network>:<identity>` the state belongs to, or null when signed out. */
   readonly owner: string | null
+  /** This browser's stored items for `owner` have been read (until then, none is known to be unread). */
+  readonly loaded: boolean
   readonly items: readonly InboxItem[]
   readonly subs: Subscriptions | null
   readonly prefs: InboxPrefs | null
@@ -59,6 +61,7 @@ interface InboxState {
 
 const initial: InboxState = {
   owner: null,
+  loaded: false,
   items: [],
   subs: null,
   prefs: null,
@@ -131,7 +134,7 @@ async function reloadLocal(owner: string, network: Network, me: string): Promise
   const items = withoutBanned(visibleItems(stored, hides, subs ?? null), banned.key === `${network}:${me}` ? banned.byRepo : new Map())
   const state = useInboxStore.getState()
   // Prefs are the store's once loaded: a poll finishing mid-toggle must not revert them.
-  if (state.owner === owner) set({ items, subs: subs ?? null, prefs: state.prefs ?? prefs })
+  if (state.owner === owner) set({ loaded: true, items, subs: subs ?? null, prefs: state.prefs ?? prefs })
 }
 
 /**
