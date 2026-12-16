@@ -74,6 +74,8 @@ import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { SupersededWriteError, UnconfirmedWriteError, previewCreate, previewDelete, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
+import { useMarkThreadSeen } from '@/hooks/use-inbox'
+import { threadSeenAt } from '@/lib/view/thread-seen'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
@@ -195,6 +197,8 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
   )
   // The thread this reader can read (null too for a members-only issue it cannot open).
   const data = read === null || isMembersOnlyTarget(read) ? null : read
+  // Read here: its notifications are read too.
+  useMarkThreadSeen(home.repo.repoId, 'issue', number, useMemo(() => threadSeenAt(read), [read]))
   const refresh = useCallback(
     (want?: (t: IssueThread) => boolean) => {
       if (want) expectations.current.push(want)
