@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { idbEntries, idbPut, resetMemoryStores } from '../idb'
 import type { DocumentQuery } from '../sdk'
 import {
+  BACKFILL_MS,
   clearInbox,
   DEFAULT_PREFS,
   docMarkKey,
@@ -211,5 +212,21 @@ describe('a page read during a poll', () => {
     } as unknown as EvoSDK
     await pollOnce(sdk, 'devnet', FORGE, ME, { now })
     expect((await loadItems('devnet', ME)).map((i) => [i.id, i.read])).toEqual([['C-BEFORE', true]])
+  })
+})
+
+describe('my repo state feed with a stale cursor', () => {
+  beforeEach(() => resetMemoryStores())
+  it('resumes no more than a week back', async () => {
+    const now = 100 * BACKFILL_MS
+    await idbPut('inbox', `devnet:${ME}:subs`, subs({ at: now }))
+    // Left from months ago, when a thread there was followed.
+    await idbPut('inbox', `devnet:${ME}:cursor:state:transition:${REPO.id}`, { at: 5 })
+    const queries: DocumentQuery[] = []
+    const base = chainSdk([])
+    const sdk = { documents: { query: (q: DocumentQuery) => (queries.push(q), (base as unknown as { documents: { query: (q: DocumentQuery) => Promise<unknown> } }).documents.query(q)) } } as unknown as EvoSDK
+    await pollOnce(sdk, 'devnet', FORGE, ME, { now })
+    const transition = queries.find((q) => q.documentTypeName === 'transition')
+    expect(transition?.where).toContainEqual(['$createdAt', '>', now - BACKFILL_MS])
   })
 })

@@ -286,45 +286,28 @@ export function useInboxActions(): {
   }
 }
 
-/** When each page read began, by the data it returned ({@link withReadStamp}). */
-const readStarts = new WeakMap<object, number>()
-
 /**
- * `load`, with the time each read began kept beside the data it returns: what that read can show
- * happened before then, so {@link useMarkThreadSeen} reads nothing later than that.
+ * An issue or PR page read for the signed-in identity: its thread's notifications up to `seenAt`
+ * (the chain time of the newest document the page's read showed, `threadSeenAt`; null while
+ * loading) are read, here and when a later poll finds them, so the bell drops at once. A newer read
+ * showing more marks again; a hidden tab marks when it is next shown.
  */
-export function withReadStamp<A extends unknown[], T>(load: (...args: A) => Promise<T>): (...args: A) => Promise<T> {
-  return async (...args) => {
-    const at = Date.now()
-    const out = await load(...args)
-    if (typeof out === 'object' && out !== null) readStarts.set(out, at)
-    return out
-  }
-}
-
-/**
- * An issue or PR page read for the signed-in identity: its thread's notifications up to when the
- * read of `read` (the page's data, loaded through {@link withReadStamp}) began are read, here and
- * when a later poll finds them (the bell drops at once). Each new read marks again; a hidden tab
- * marks when it is next shown.
- */
-export function useMarkThreadSeen(repoId: string, kind: 'issue' | 'pull', number: number, read: unknown): void {
+export function useMarkThreadSeen(repoId: string, kind: 'issue' | 'pull', number: number, seenAt: number | null): void {
   const { identity } = useAuth()
   const network = DEFAULT_NETWORK
   useEffect(() => {
-    const at = typeof read === 'object' && read !== null ? readStarts.get(read) : undefined
-    if (identity === null || at === undefined || !Number.isFinite(number)) return
+    if (identity === null || seenAt === null || !Number.isFinite(seenAt) || !Number.isFinite(number)) return
     const owner = `${network}:${identity}`
     let done = false
     const mark = (): void => {
       if (done || document.visibilityState !== 'visible') return
       done = true
-      void markThreadSeen(network, identity, threadKeyOf(repoId, kind, number), at)
+      void markThreadSeen(network, identity, threadKeyOf(repoId, kind, number), seenAt)
         .then(() => reloadLocal(owner, network, identity))
         .catch(() => undefined)
     }
     mark()
     document.addEventListener('visibilitychange', mark)
     return () => document.removeEventListener('visibilitychange', mark)
-  }, [identity, network, repoId, kind, number, read])
+  }, [identity, network, repoId, kind, number, seenAt])
 }

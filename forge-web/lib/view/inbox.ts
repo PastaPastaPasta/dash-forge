@@ -1438,7 +1438,10 @@ export async function pollOnce(
     const fk = feedKey(f)
     const key = `${p}cursor:${fk}`
     const start = initialCursor(f, seen[fk] ?? now)
-    const cursor = asCursor(await idbGet<unknown>('inbox', key)) ?? start
+    const kept = asCursor(await idbGet<unknown>('inbox', key))
+    // A repo's state changes read for my own marks alone resume no more than a week back: a cursor
+    // left from when a thread there was followed may be months old, and older marks change nothing.
+    const cursor = kept !== undefined && f.kind === 'state' && f.type === 'transition' && f.threads.length === 0 && kept.at < now - BACKFILL_MS ? { at: now - BACKFILL_MS } : kept ?? start
     // The S2 feed after per-PR review feeds (an earlier build, or a contract without S2): what
     // each PR's feed already read is not stored again, so a pruned notification stays gone.
     const oldReviews = f.kind === 'myReviews' ? await oldReviewCursors(p) : new Map<string, Cursor>()
