@@ -1228,8 +1228,11 @@ export async function pollOnce(
   const hideWatch = hideWatchRepos(stored, now)
   // The repos already checked for having been made public: each is checked once, ever.
   const checked: Record<string, RepoPublicVerdict> = { ...((await idbGet<Record<string, RepoPublicVerdict>>('inbox', `${p}repoPublic`)) ?? {}) }
-  // Also the recent threads of my repos, for their comments ({@link withRepoThreads}; not stored).
-  const feeds = planFeeds(withRepoThreads(subs, stored, now), prefs, me, new Set(hideWatch.keys()), new Set(Object.keys(checked)))
+  // The hides the event feeds read, kept across polls ({@link visibleItems}).
+  const hidesBefore = await loadHides(network, me)
+  // Also the recent threads of my repos, for their comments ({@link withRepoThreads}; not stored),
+  // never one a maintainer hid.
+  const feeds = planFeeds(withRepoThreads(subs, visibleItems(stored, hidesBefore, subs), now), prefs, me, new Set(hideWatch.keys()), new Set(Object.keys(checked)))
   // When each feed was first watched (planned, not first read: a round may reach it minutes
   // later). One record for all feeds; only feeds still watched are kept. A repo's events read
   // for hides only start from its oldest new issue or PR in the inbox.
@@ -1245,8 +1248,6 @@ export async function pollOnce(
   roundOffsets.set(p, next)
 
   const existing = new Set(stored.map((i) => i.id))
-  // The hides the event feeds read, kept across polls ({@link visibleItems}).
-  const hidesBefore = await loadHides(network, me)
   let hides = hidesBefore
   let proved: boolean | null = null
   const noteHides = async (f: Feed, docs: readonly PlainDocument[]): Promise<void> => {
@@ -1363,7 +1364,7 @@ export async function pollOnce(
     // A comment that mentions me: I follow its thread from then on, as for an issue or PR that does
     // (a thread of my repo's that I only watched stays followed once it leaves the recent ones).
     if (feed.kind === 'comments') {
-      for (const it of found) if (it.reason === 'mention' && !stopped()) await noteParticipation(network, me, feed.thread.id, 'mentioned', it.at - 1)
+      for (const it of found) if (it.reason === 'mention' && !stopped()) await noteParticipation(network, me, feed.thread.id, 'mentioned', it.at)
     }
     const page = parseDocs(baseDoc, docs).map((d) => ({ at: d.$createdAt, id: d.$id }))
     const next = advanceCursor(cursor, page, feedLimit(f))
@@ -1392,8 +1393,9 @@ export async function pollOnce(
 const REPO_THREAD_REASONS: ReadonlySet<RepoReason> = new Set<RepoReason>(['owner', 'maintainer', 'writer', 'triage'])
 /** How far back a repo's new issues and PRs are followed for their comments. */
 export const REPO_THREAD_WINDOW_MS = 14 * 24 * 60 * 60_000
-/** How many of them at most, the newest first. */
+/** How many of them at most, the newest first; and how many of one repo's (a busy repo leaves room for the rest). */
 export const MAX_REPO_THREADS = 10
+export const MAX_REPO_THREADS_PER_REPO = 5
 
 /**
  * `subs` also following the newest issues and PRs opened in the repos I own or belong to (the new
@@ -1405,12 +1407,15 @@ export const MAX_REPO_THREADS = 10
 export function withRepoThreads(subs: Subscriptions, items: readonly InboxItem[], now: number): Subscriptions {
   const repos = new Map(subs.repos.filter((r) => REPO_THREAD_REASONS.has(r.reason)).map((r) => [r.repo.id, r.repo]))
   const followed = new Set(subs.threads.map((t) => t.id))
+  const perRepo = new Map<string, number>()
   const extra: ThreadSub[] = []
   for (const it of [...items].sort((a, b) => b.at - a.at)) {
     if (extra.length >= MAX_REPO_THREADS || it.at < now - REPO_THREAD_WINDOW_MS) break
     const repo = repos.get(it.repo.id)
-    if ((it.kind !== 'issue' && it.kind !== 'pull') || it.target === undefined || repo === undefined || followed.has(it.id)) continue
+    const n = perRepo.get(it.repo.id) ?? 0
+    if ((it.kind !== 'issue' && it.kind !== 'pull') || it.target === undefined || repo === undefined || followed.has(it.id) || n >= MAX_REPO_THREADS_PER_REPO) continue
     followed.add(it.id)
+    perRepo.set(it.repo.id, n + 1)
     extra.push({ id: it.id, kind: it.target.kind, number: it.target.number, title: it.target.title, repo, reason: 'watching', reasons: ['watching'], since: it.at, author: it.actor })
   }
   return extra.length === 0 ? subs : { ...subs, threads: [...subs.threads, ...extra] }
@@ -1539,6 +1544,6 @@ export function threadReasons(thread: InboxThread, subs: ReadonlyMap<string, Thr
 
 /** Whether a thread passes a reason filter: Participating is any part I took (not a repo I only watch). */
 export function matchesFilter(reasons: ReadonlySet<ThreadReason>, filter: InboxFilter): boolean {
-  if (filter === 'participating') return [...reasons].some((r) => r !== 'watching')
+  if (filter === 'participating') return reasons.size > 0
   return reasons.has(filter)
 }

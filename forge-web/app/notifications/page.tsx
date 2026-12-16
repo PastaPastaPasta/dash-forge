@@ -262,7 +262,7 @@ export default function NotificationsPage(): JSX.Element {
                 <ul className="list-inside list-disc space-y-1 text-anvil-600 dark:text-anvil-300">
                   <li>
                     {plural(counts.member, 'repo')} you own or belong to: new issues and pull
-                    requests{prefs?.pushes ? ', pushes' : ''}, and, where you can write, comments on the {MAX_REPO_THREADS} newest issues and pull requests of the last two weeks.
+                    requests{prefs?.pushes ? ', pushes' : ''}; where you write or triage, also comments and state changes on the {MAX_REPO_THREADS} newest issues and pull requests of the last two weeks.
                   </li>
                   <li>
                     {plural(counts.watched, 'repo')} you watch (on every device): new issues and pull

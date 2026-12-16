@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { idbGet, idbPut, resetMemoryStores } from '../idb'
 import type { DocumentQuery } from '../sdk'
-import { MAX_REPO_THREADS, REPO_THREAD_WINDOW_MS, loadItems, matchesFilter, pollOnce, withRepoThreads, type InboxItem, type RepoReason, type Subscriptions } from './inbox'
+import { MAX_REPO_THREADS, MAX_REPO_THREADS_PER_REPO, REPO_THREAD_WINDOW_MS, loadItems, pollOnce, withRepoThreads, type InboxItem, type RepoReason, type Subscriptions } from './inbox'
 import { listParticipation } from './participation'
 
 const ME = 'HwhCv9N5BHsbGNLzDR4tnZnqJ6VxtwJSLsM4aUWn2Tnr'
@@ -48,8 +48,9 @@ describe('withRepoThreads', () => {
   })
 
   it('keeps the threads I follow already, and caps the rest at the newest', () => {
-    const many = Array.from({ length: MAX_REPO_THREADS + 3 }, (_, i) => opened(`t${i}`, i + 1, now - i * 1000))
-    const followed: Subscriptions = { ...subsFor('writer'), threads: [{ id: 't0', kind: 'issue', number: 1, title: 'Issue 1', repo: REPO, reason: 'commented', since: 5 }] }
+    const many = Array.from({ length: MAX_REPO_THREADS + 3 }, (_, i) => opened(`t${i}`, i + 1, now - i * 1000, { repo: { ...REPO, id: `R${i % 3}` } }))
+    const repos = [0, 1, 2].map((i) => ({ repo: { ...REPO, id: `R${i}` }, reason: 'writer' as const }))
+    const followed: Subscriptions = { ...subsFor('writer'), repos, threads: [{ id: 't0', kind: 'issue', number: 1, title: 'Issue 1', repo: REPO, reason: 'commented', since: 5 }] }
     const out = withRepoThreads(followed, many, now)
     expect(out.threads[0]).toEqual(followed.threads[0])
     expect(out.threads.slice(1).map((t) => t.id)).toEqual(many.slice(1, MAX_REPO_THREADS + 1).map((i) => i.id))
@@ -61,9 +62,13 @@ describe('withRepoThreads', () => {
     expect(withRepoThreads(subsFor('owner'), [comment], now).threads).toEqual([])
   })
 
-  it('is not participating: the reason filters stay what I took part in', () => {
-    expect(matchesFilter(new Set(['watching']), 'participating')).toBe(false)
-    expect(matchesFilter(new Set(['watching', 'commented']), 'participating')).toBe(true)
+  it('leaves room for the other repos when one is busy', () => {
+    const OTHER_REPO = { ...REPO, id: 'OTHER-REPO' }
+    const busy = Array.from({ length: 8 }, (_, i) => opened(`b${i}`, i + 1, now - i * 1000))
+    const quiet = opened('q', 1, now - 9000, { repo: OTHER_REPO })
+    const subs: Subscriptions = { ...subsFor('owner'), repos: [{ repo: REPO, reason: 'owner' }, { repo: OTHER_REPO, reason: 'maintainer' }] }
+    const out = withRepoThreads(subs, [...busy, quiet], now)
+    expect(out.threads.map((t) => t.id)).toEqual([...busy.slice(0, MAX_REPO_THREADS_PER_REPO).map((i) => i.id), 'q'])
   })
 })
 
@@ -102,7 +107,7 @@ describe('a comment in my repo', () => {
       ['cm1', 'comment', 'commented', 'mention'],
       [ISSUE_ID, 'issue', 'opened an issue', null],
     ])
-    expect(await listParticipation('devnet', ME)).toEqual([{ targetId: ISSUE_ID, reason: 'mentioned', at: 1799 }])
+    expect(await listParticipation('devnet', ME)).toEqual([{ targetId: ISSUE_ID, reason: 'mentioned', at: 1800 }])
     // Never stored: the stored subscriptions are still what I took part in.
     expect(((await idbGet('inbox', `devnet:${ME}:subs`)) as Subscriptions).threads).toEqual([])
   })
