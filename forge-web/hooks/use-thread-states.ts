@@ -58,6 +58,12 @@ export function useThreadStates(threads: readonly InboxThread[], subs: Subscript
         )
         .finally(bump)
     }
+    // The earliest state to read again (a failed read, one just after a write, an expiry): one
+    // timer, so it is re-read without waiting for another render.
+    const next = cache.nextExpiry(threads.map((t) => ck(t.key)))
+    if (next === null) return
+    const timer = setTimeout(bump, Math.max(0, next - now) + 1)
+    return () => clearTimeout(timer)
     // `signature` and `subsKey` stand for `threads` and `subs`; `gen` re-reads what a write dropped.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, subsKey, sdk, ready, network, gen])

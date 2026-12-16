@@ -419,8 +419,8 @@ export const EMPTY_LOG: TargetLog = { events: [], authorEvents: [] }
  * and pull indexes' labels and assignees are then unverified).
  */
 const FEED_MAX_PAGES = 30
-/** How long a settled repo feed serves later reads. */
-const FEED_TTL_MS = 30_000
+/** How long a settled repo feed serves later reads (and how long after a write a read may lag it, L-37). */
+export const FEED_TTL_MS = 30_000
 
 /** A cached read: `at` is when it settled (null while in flight). */
 type Cache<T> = Map<string, { at: number | null; promise: Promise<T> }>

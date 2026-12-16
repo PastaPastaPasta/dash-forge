@@ -21,7 +21,7 @@ vi.mock('../repo/transitions', () => ({
   }),
 }))
 
-const { RowStateCache, STATE_RETRY_MS, STATE_TTL_MS, readRowStates, rowStateOf, stateWants } = await import('./thread-state')
+const { RowStateCache, STATE_RECHECK_MS, STATE_RETRY_MS, STATE_TTL_MS, readRowStates, rowStateOf, stateWants } = await import('./thread-state')
 
 const R1 = { id: 'R1', ownerId: 'O', name: 'one', private: false }
 const R2 = { id: 'R2', ownerId: 'O', name: 'two', private: true }
@@ -141,5 +141,19 @@ describe('RowStateCache', () => {
     expect(c.get(K)).toBeUndefined()
     c.settle(K, 'R1', 11, 7, 'done')
     expect(c.get(K)).toBe('done')
+  })
+
+  it('reads a state again soon when it was read just after a write, and says when', () => {
+    const c = new RowStateCache()
+    c.dropRepo('R1', 1_000)
+    c.settle(K, 'R1', 10, 2_000, 'open')
+    expect(c.nextExpiry([K, 'testnet:R9:pull:1'])).toBe(2_000 + STATE_RECHECK_MS)
+    expect(c.wants(K, 10, 2_000 + STATE_RECHECK_MS - 1)).toBe(false)
+    expect(c.wants(K, 10, 2_000 + STATE_RECHECK_MS)).toBe(true)
+    // Long after the write: the full TTL.
+    c.settle(K, 'R1', 10, 100_000, 'done')
+    expect(c.nextExpiry([K])).toBe(100_000 + STATE_TTL_MS)
+    c.begin([K])
+    expect(c.nextExpiry([K])).toBeNull()
   })
 })

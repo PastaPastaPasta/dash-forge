@@ -131,7 +131,7 @@ export default function NotificationsPage(): JSX.Element {
         <NeedsSignature />
 
         {/* One row on a phone, scrolled sideways, so the list starts on the first screen. */}
-        <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0" data-testid="inbox-filters">
+        <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:p-0" data-testid="inbox-filters">
           <div role="group" aria-label="Show" className="inline-flex shrink-0 rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
             {(['unread', 'all'] as const).map((f) => (
               <button

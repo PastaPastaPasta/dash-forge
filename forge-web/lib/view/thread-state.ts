@@ -12,6 +12,7 @@ import type { ForgeIds } from '../deployments'
 import { DOC, type RepoRef } from '../repo/contract'
 import { repoSource } from '../repo/source'
 import { readThreadStates } from '../repo/transitions'
+import { FEED_TTL_MS } from '../repo/issues'
 import { statusOfCode } from '../rules/transition'
 import { queryDocumentsWithProof } from '../sdk'
 import { pullState, type PullWorkState } from '../design/state'
@@ -108,12 +109,19 @@ export async function readRowStates(sdk: EvoSDK, forge: ForgeIds, { repo, wants 
 export const STATE_TTL_MS = 5 * 60_000
 /** How long a thread whose state could not be read waits before it is tried again. */
 export const STATE_RETRY_MS = 60_000
+/**
+ * How soon a state read just after a write to its repo is read again: the node that answered may
+ * not have the write's block yet (L-37), and my own change never becomes an inbox item.
+ */
+export const STATE_RECHECK_MS = 10_000
 
 interface Known {
   readonly state: RowState | null
   /** The thread's newest item when the read began: a newer one (a merge, a reopen) reads it again. */
   readonly newest: number
   readonly readAt: number
+  /** When it wants a read again. */
+  readonly expires: number
 }
 
 /**
@@ -132,7 +140,17 @@ export class RowStateCache {
     if (this.inFlight.has(key)) return false
     const k = this.known.get(key)
     if (k === undefined) return true
-    return k.newest < newest || now - k.readAt >= (k.state === null ? STATE_RETRY_MS : STATE_TTL_MS)
+    return k.newest < newest || now >= k.expires
+  }
+
+  /** The earliest time one of `keys` (cached) wants a read again; null if none is cached. */
+  nextExpiry(keys: readonly string[]): number | null {
+    let next: number | null = null
+    for (const key of keys) {
+      const k = this.known.get(key)
+      if (k !== undefined && !this.inFlight.has(key) && (next === null || k.expires < next)) next = k.expires
+    }
+    return next
   }
 
   begin(keys: readonly string[]): void {
@@ -142,14 +160,16 @@ export class RowStateCache {
   /**
    * A read of `repoId`'s thread `key`, begun at `readAt` with its newest item at `newest`, came
    * back (`state` null: no answer). A later read already kept wins, and a read begun before a
-   * write to the repo is not kept.
+   * write to the repo is not kept; one begun soon after it is read again soon ({@link STATE_RECHECK_MS}).
    */
   settle(key: string, repoId: string, newest: number, readAt: number, state: RowState | null): void {
     this.inFlight.delete(key)
     const prev = this.known.get(key)
     if (prev !== undefined && (prev.newest > newest || prev.readAt > readAt)) return
-    if (readAt < (this.droppedAt.get(repoId) ?? -Infinity)) return
-    this.known.set(key, { state, newest, readAt })
+    const dropped = this.droppedAt.get(repoId) ?? -Infinity
+    if (readAt < dropped) return
+    const ttl = state === null ? STATE_RETRY_MS : readAt - dropped < FEED_TTL_MS ? STATE_RECHECK_MS : STATE_TTL_MS
+    this.known.set(key, { state, newest, readAt, expires: readAt + ttl })
   }
 
   get(key: string): RowState | undefined {

@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
-import { describe, expect, it } from 'vitest'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import type { InboxThread } from '@/lib/view/inbox'
 import type { RowState } from '@/lib/view/thread-state'
 import { ThreadIcon } from './thread-icon'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const roots: Root[] = []
+afterEach(() => {
+  for (const r of roots.splice(0)) act(() => r.unmount())
+})
 
 const repo = { id: 'R', ownerId: 'O', name: 'r', private: false }
 const thread = (kind: 'issue' | 'pull'): InboxThread => {
@@ -16,7 +23,9 @@ const thread = (kind: 'issue' | 'pull'): InboxThread => {
 
 function render(t: InboxThread, state: RowState | undefined): HTMLElement {
   const el = document.createElement('div')
-  act(() => createRoot(el).render(<ThreadIcon thread={t} state={state} />))
+  const root = createRoot(el)
+  roots.push(root)
+  act(() => root.render(<ThreadIcon thread={t} state={state} />))
   return el
 }
 
