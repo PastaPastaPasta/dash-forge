@@ -1384,8 +1384,13 @@ export async function pollOnce(
   // An issue or PR document's thread, by its id: the followed threads, and the new-item notifications.
   const threadOfDoc = new Map<string, string>(subs.threads.map((t) => [t.id, threadKeyOf(t.repo.id, t.kind, t.number)]))
   for (const i of stored) if ((i.kind === 'issue' || i.kind === 'pull') && i.target) threadOfDoc.set(i.id, threadKey(i))
-  const noteOwn = (f: Feed, docs: readonly PlainDocument[]): void => {
-    for (const k of mergeReadMarks(marks, ownReadMarks(f, docs, me, (id) => threadOfDoc.get(id)))) movedMarks.add(k)
+  // Stored before the feed's cursor moves past the documents they came from.
+  const noteOwn = async (f: Feed, docs: readonly PlainDocument[]): Promise<void> => {
+    for (const k of mergeReadMarks(marks, ownReadMarks(f, docs, me, (id) => threadOfDoc.get(id)))) {
+      if (stopped()) return
+      marks.set(k, await raiseReadMark(p, k, marks.get(k) ?? -Infinity, stopped))
+      movedMarks.add(k)
+    }
   }
   // The hides the event feeds read, kept across polls ({@link visibleItems}).
   const hidesBefore = await loadHides(network, me)
@@ -1471,7 +1476,7 @@ export async function pollOnce(
               const inWindow = backfillWindow(t, cursor, start.at)
               const docs = (await queryDocumentsWithProof(sdk, q)).documents.filter((d) => inWindow(typeof d['$createdAt'] === 'number' ? d['$createdAt'] : 0))
               await noteHides(f, docs)
-              noteOwn({ ...f, threads: [t] }, docs)
+              await noteOwn({ ...f, threads: [t] }, docs)
               await store(toItems({ ...f, threads: [t] }, docs, me, name))
             } catch {
               // Retried next poll; given up after BACKFILL_TRIES (a count below zero).
@@ -1504,7 +1509,7 @@ export async function pollOnce(
     if (stopped()) break
     const unread = oldReviews.size === 0 ? docs : docs.filter((d) => !readByOldFeed(d, oldReviews))
     await noteHides(feed, docs)
-    noteOwn(feed, docs)
+    await noteOwn(feed, docs)
     await store(toItems(feed, unread, me, name))
     if (stopped()) break
     const page = parseDocs(baseDoc, docs).map((d) => ({ at: d.$createdAt, id: d.$id }))
@@ -1536,8 +1541,9 @@ export async function pollOnce(
     await raiseReadMark(p, k, marks.get(k) ?? -Infinity, stopped)
   }
   // The marks as stored now (a page may have marked a thread during this poll, after the items
-  // it found were stored unread): every stored item they cover is read.
-  if ((added > 0 || movedMarks.size > 0) && !stopped()) await applyReadMarks(network, me, await loadReadMarks(network, me), stopped)
+  // it found were stored unread): every stored item they cover is read. Every poll, so an item
+  // write that failed before is retried.
+  if (!stopped()) await applyReadMarks(network, me, await loadReadMarks(network, me), stopped)
   // Pruned by the marks as stored now, each deleted only if no page raised it meanwhile.
   if (marks.size > MAX_READ_MARKS && !stopped()) {
     const current = await loadReadMarks(network, me)

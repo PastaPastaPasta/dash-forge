@@ -27,7 +27,10 @@ export function threadSeenAt(read: Read | null | undefined): number | null {
     for (const c of read.comments) see(c.createdAt)
     for (const r of read.reviews) see(r.createdAt)
   }
-  if ('placeholder' in read) see(read.placeholder.createdAt)
+  if ('placeholder' in read) {
+    see(read.placeholder.createdAt)
+    see(read.stateAt)
+  }
   for (const t of read.timeline ?? []) {
     see(t.at)
     if (t.kind === 'review') for (const c of t.comments) see(c.createdAt)

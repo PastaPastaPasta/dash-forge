@@ -304,7 +304,10 @@ export function useMarkThreadSeen(repoId: string, kind: 'issue' | 'pull', number
       done = true
       void markThreadSeen(network, identity, threadKeyOf(repoId, kind, number), seenAt)
         .then(() => reloadLocal(owner, network, identity))
-        .catch(() => undefined)
+        .catch(() => {
+          // Tried again when the tab is next shown.
+          done = false
+        })
     }
     mark()
     document.addEventListener('visibilitychange', mark)

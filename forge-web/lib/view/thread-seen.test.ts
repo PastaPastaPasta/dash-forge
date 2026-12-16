@@ -33,6 +33,7 @@ describe('threadSeenAt', () => {
     expect(threadSeenAt(pull)).toBe(3_500)
     const target = { placeholder: { createdAt: 900 }, number: 3, open: true, merged: false, comments: 1, timeline: [{ kind: 'comment', at: 1_200, comment: { createdAt: 1_200 } }] } as unknown as MembersOnlyTarget
     expect(threadSeenAt(target)).toBe(1_200)
+    expect(threadSeenAt({ ...target, open: false, stateAt: 1_700 })).toBe(1_700)
   })
 
   it('is null while nothing is read', () => {
