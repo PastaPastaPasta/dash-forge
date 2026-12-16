@@ -31,6 +31,7 @@ vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: s
 vi.mock('@/components/ui/network-badge', () => ({ isForgeDeployed: () => true, NotDeployedState: () => null }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'ME', locked: false }) }))
 vi.mock('@/hooks/use-inbox', () => ({ useInboxStore: () => store, useInboxActions: () => actions }))
+vi.mock('@/hooks/use-thread-states', () => ({ useThreadStates: () => new Map([['R1:issue:1', 'done']]) }))
 
 const { default: NotificationsPage } = await import('./page')
 
@@ -108,5 +109,18 @@ describe('NotificationsPage', () => {
     expect(host.querySelector('[data-testid="inbox-list"]')).not.toBeNull()
     act(() => alert?.querySelector('button')?.click())
     expect(actions.pollNow).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws a read state on its row, and the new chip on the All tab only', () => {
+    act(() => root.render(<NotificationsPage />))
+    const rows = () => [...host.querySelectorAll('[data-testid="inbox-thread"]')]
+    const closed = rows().find((r) => r.textContent?.includes('Issue #1'))!
+    expect(closed.querySelector('[data-testid="thread-state"]')?.getAttribute('data-state')).toBe('done')
+    expect(closed.textContent).toContain('Closed issue')
+    expect(rows().find((r) => r.textContent?.includes('Issue #2'))!.querySelector('[data-testid="thread-state"]')).toBeNull()
+    expect(host.querySelector('[data-testid="inbox-new"]')).toBeNull()
+    const all = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Show"] button')].find((b) => b.textContent?.startsWith('All'))!
+    act(() => all.click())
+    expect(rows().every((r) => r.querySelector('[data-testid="inbox-new"]') !== null)).toBe(true)
   })
 })
