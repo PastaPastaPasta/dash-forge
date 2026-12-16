@@ -1,69 +1,75 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { NETWORKS } from '@/lib/constants'
 import { useSdk } from '@/hooks/use-sdk'
+import { onRepoInvalidated } from '@/lib/repo/issues'
 import type { InboxThread, Subscriptions } from '@/lib/view/inbox'
-import { readRowStates, stateWants, type RowState } from '@/lib/view/thread-state'
+import { RowStateCache, readRowStates, stateWants, type RowState } from '@/lib/view/thread-state'
 
-/** How long a read state stands with nothing new in its thread. */
-const STATE_TTL_MS = 5 * 60_000
-
-interface Known {
-  readonly state: RowState
-  /** The thread's newest item when it was read: a newer one (a merge, a reopen) reads it again. */
-  readonly newest: number
-  readonly readAt: number
+/** For the tab's life: the home and the inbox share it. */
+const cache = new RowStateCache()
+let generation = 0
+const listeners = new Set<() => void>()
+const bump = (): void => {
+  generation++
+  for (const l of listeners) l()
+}
+const subscribe = (l: () => void): (() => void) => {
+  listeners.add(l)
+  return () => listeners.delete(l)
 }
 
-/** By `network:threadKey`, for the tab's life: the home and the inbox share it. */
-const known = new Map<string, Known>()
+// My own close, merge or reopen is no inbox item: a write to the repo reads its rows again.
+onRepoInvalidated((repo) => {
+  if (cache.dropRepo(repo.repoId, Date.now())) bump()
+})
 
 /**
  * The current state of each issue and PR thread in `threads`, by thread key: what is known at
- * once, the rest as its repo's read lands. A thread not read (yet, or a failed read) is absent:
- * its row keeps the plain icon.
+ * once, the rest as its repo's read lands. A thread not read (yet, or unreadable) is absent: its
+ * row keeps the plain icon.
  */
 export function useThreadStates(threads: readonly InboxThread[], subs: Subscriptions | null): ReadonlyMap<string, RowState> {
   const { sdk, ready, network } = useSdk()
-  const [version, setVersion] = useState(0)
+  const gen = useSyncExternalStore(subscribe, () => generation, () => 0)
   const newestOf = (t: InboxThread): number => t.items[0]?.at ?? 0
   const signature = threads.map((t) => `${t.key}@${newestOf(t)}`).join(',')
+  // Subscriptions only name thread ids: a new object with the same threads reads nothing again.
+  const subsKey = subs?.threads.map((t) => t.id).join(',') ?? ''
 
   useEffect(() => {
     const forge = NETWORKS[network].v2
     if (!ready || sdk === null || forge === null) return
-    let cancelled = false
     const now = Date.now()
     const newest = new Map(threads.map((t) => [t.key, newestOf(t)]))
-    const fresh = (key: string): boolean => {
-      const k = known.get(`${network}:${key}`)
-      return k !== undefined && k.newest >= (newest.get(key) ?? 0) && now - k.readAt < STATE_TTL_MS
-    }
-    const repos = stateWants(threads, subs, fresh)
-    for (const r of repos) {
+    const ck = (key: string): string => `${network}:${key}`
+    for (const r of stateWants(threads, subs, (key) => !cache.wants(ck(key), newest.get(key) ?? 0, now))) {
+      const keys = r.wants.map((w) => w.key)
+      cache.begin(keys.map(ck))
       readRowStates(sdk, forge, r)
-        .then((states) => {
-          for (const [key, state] of states) known.set(`${network}:${key}`, { state, newest: newest.get(key) ?? 0, readAt: now })
-          if (!cancelled && states.size > 0) setVersion((v) => v + 1)
-        })
-        .catch(() => {})
+        .then(
+          (states) => {
+            for (const k of keys) cache.settle(ck(k), r.repo.id, newest.get(k) ?? 0, now, states.get(k) ?? null)
+          },
+          () => {
+            for (const k of keys) cache.settle(ck(k), r.repo.id, newest.get(k) ?? 0, now, null)
+          },
+        )
+        .finally(bump)
     }
-    return () => {
-      cancelled = true
-    }
-    // `signature` stands for `threads` (a new item, or another thread); subs only add ids.
+    // `signature` and `subsKey` stand for `threads` and `subs`; `gen` re-reads what a write dropped.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, subs, sdk, ready, network])
+  }, [signature, subsKey, sdk, ready, network, gen])
 
   return useMemo(() => {
     const out = new Map<string, RowState>()
     for (const t of threads) {
-      const k = known.get(`${network}:${t.key}`)
-      if (k !== undefined) out.set(t.key, k.state)
+      const s = cache.get(`${network}:${t.key}`)
+      if (s !== undefined) out.set(t.key, s)
     }
     return out
-    // `version` marks a read landing in the module cache.
+    // `gen` marks a read landing in the module cache.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threads, network, version])
+  }, [signature, network, gen])
 }

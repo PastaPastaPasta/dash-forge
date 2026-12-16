@@ -354,7 +354,7 @@ function ThreadRow({
             </span>
           ) : null}
           {unread && newChip ? (
-            <span className="ml-1.5 whitespace-nowrap rounded bg-forge-700 px-1 align-middle text-[10px] font-semibold uppercase text-white">
+            <span className="ml-1.5 whitespace-nowrap rounded bg-forge-700 px-1 align-middle text-[10px] font-semibold uppercase text-white" data-testid="inbox-new">
               {thread.unread > 1 ? `${thread.unread} new` : 'new'}
             </span>
           ) : null}

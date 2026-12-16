@@ -1,7 +1,27 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import type { ForgeIds } from '../deployments'
+import type { DocumentQuery } from '../sdk'
 import type { InboxItem, InboxThread, Subscriptions } from './inbox'
-import { rowStateOf, stateWants } from './thread-state'
+
+const { queries, sums } = vi.hoisted(() => ({ queries: [] as DocumentQuery[], sums: [] as string[][] }))
+vi.mock('../sdk', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  queryDocumentsWithProof: vi.fn(async (_sdk: unknown, q: DocumentQuery) => {
+    queries.push(q)
+    const nums = (q.where?.find((w) => w[0] === 'number')?.[2] ?? []) as number[]
+    // Number 99 has no document.
+    return { documents: nums.filter((n) => n !== 99).map((n) => ({ $id: `${q.documentTypeName}-${n}`, $ownerId: 'A', $createdAt: 1, number: n })) }
+  }),
+}))
+vi.mock('../repo/transitions', () => ({
+  readThreadStates: vi.fn(async (_sdk: unknown, _ref: unknown, ids: string[]) => {
+    sums.push(ids)
+    return new Map(ids.map((id) => [id, { code: id === 'patch-5' ? 2 : 0, locked: false }]))
+  }),
+}))
+
+const { RowStateCache, STATE_RETRY_MS, STATE_TTL_MS, readRowStates, rowStateOf, stateWants } = await import('./thread-state')
 
 const R1 = { id: 'R1', ownerId: 'O', name: 'one', private: false }
 const R2 = { id: 'R2', ownerId: 'O', name: 'two', private: true }
@@ -62,5 +82,64 @@ describe('stateWants', () => {
   it('leaves out the threads already known, and a repo with none left', () => {
     expect(stateWants(threads, null, (k) => k.startsWith('R1:')).map((r) => r.repo.id)).toEqual(['R2'])
     expect(stateWants(threads, null)[0]!.wants[1]).toEqual({ key: 'R1:issue:7', kind: 'issue', number: 7 })
+  })
+})
+
+describe('readRowStates', () => {
+  it('resolves the ids it lacks by number, then reads every state in one sum', async () => {
+    const forge = { core: 'CORE', collab: 'COLLAB', community: 'COMMUNITY', meta: 'META' } as unknown as ForgeIds
+    const out = await readRowStates({} as never, forge, {
+      repo: R1,
+      wants: [
+        { key: 'R1:pull:4', kind: 'pull', number: 4, id: 'P4' },
+        { key: 'R1:pull:5', kind: 'pull', number: 5 },
+        { key: 'R1:issue:99', kind: 'issue', number: 99 },
+      ],
+    })
+    expect(queries.map((q) => q.documentTypeName).sort()).toEqual(['issue', 'patch'])
+    expect(queries.find((q) => q.documentTypeName === 'patch')!.where).toEqual([
+      ['repoId', '==', 'R1'],
+      ['number', 'in', [5]],
+    ])
+    expect(sums).toEqual([['P4', 'patch-5']])
+    // The issue whose number has no document is left out.
+    expect([...out]).toEqual([
+      ['R1:pull:4', 'open'],
+      ['R1:pull:5', 'done'],
+    ])
+  })
+})
+
+describe('RowStateCache', () => {
+  const K = 'testnet:R1:pull:4'
+
+  it('reads a thread once, again after a newer item or the TTL, and an unreadable one after the retry wait', () => {
+    const c = new RowStateCache()
+    expect(c.wants(K, 10, 0)).toBe(true)
+    c.begin([K])
+    expect(c.wants(K, 10, 0)).toBe(false)
+    c.settle(K, 'R1', 10, 0, 'open')
+    expect(c.get(K)).toBe('open')
+    expect(c.wants(K, 10, 1)).toBe(false)
+    expect(c.wants(K, 11, 1)).toBe(true)
+    expect(c.wants(K, 10, STATE_TTL_MS)).toBe(true)
+    c.settle('testnet:R1:pull:5', 'R1', 10, 0, null)
+    expect(c.get('testnet:R1:pull:5')).toBeUndefined()
+    expect(c.wants('testnet:R1:pull:5', 10, STATE_RETRY_MS - 1)).toBe(false)
+    expect(c.wants('testnet:R1:pull:5', 10, STATE_RETRY_MS)).toBe(true)
+  })
+
+  it('keeps the later read, and drops a repo on a write, ignoring reads begun before it', () => {
+    const c = new RowStateCache()
+    c.settle(K, 'R1', 11, 5, 'done')
+    c.settle(K, 'R1', 10, 4, 'open')
+    expect(c.get(K)).toBe('done')
+    expect(c.dropRepo('R2', 6)).toBe(false)
+    expect(c.dropRepo('R1', 6)).toBe(true)
+    expect(c.get(K)).toBeUndefined()
+    c.settle(K, 'R1', 11, 5, 'open')
+    expect(c.get(K)).toBeUndefined()
+    c.settle(K, 'R1', 11, 7, 'done')
+    expect(c.get(K)).toBe('done')
   })
 })

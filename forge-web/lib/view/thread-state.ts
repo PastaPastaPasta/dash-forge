@@ -103,3 +103,66 @@ export async function readRowStates(sdk: EvoSDK, forge: ForgeIds, { repo, wants 
   }
   return out
 }
+
+/** How long a read state stands with nothing new in its thread (a write of mine drops it at once). */
+export const STATE_TTL_MS = 5 * 60_000
+/** How long a thread whose state could not be read waits before it is tried again. */
+export const STATE_RETRY_MS = 60_000
+
+interface Known {
+  readonly state: RowState | null
+  /** The thread's newest item when the read began: a newer one (a merge, a reopen) reads it again. */
+  readonly newest: number
+  readonly readAt: number
+}
+
+/**
+ * The row states read this session, by `network:threadKey`: which threads still want a read,
+ * which reads are in flight, and what came back (null: unreadable, retried after
+ * {@link STATE_RETRY_MS}).
+ */
+export class RowStateCache {
+  private readonly known = new Map<string, Known>()
+  private readonly inFlight = new Set<string>()
+  /** When each repo's states were last dropped: a read begun before then is stale. */
+  private readonly droppedAt = new Map<string, number>()
+
+  /** Whether `key` wants a read: never read, or read before its newest item, or expired. */
+  wants(key: string, newest: number, now: number): boolean {
+    if (this.inFlight.has(key)) return false
+    const k = this.known.get(key)
+    if (k === undefined) return true
+    return k.newest < newest || now - k.readAt >= (k.state === null ? STATE_RETRY_MS : STATE_TTL_MS)
+  }
+
+  begin(keys: readonly string[]): void {
+    for (const k of keys) this.inFlight.add(k)
+  }
+
+  /**
+   * A read of `repoId`'s thread `key`, begun at `readAt` with its newest item at `newest`, came
+   * back (`state` null: no answer). A later read already kept wins, and a read begun before a
+   * write to the repo is not kept.
+   */
+  settle(key: string, repoId: string, newest: number, readAt: number, state: RowState | null): void {
+    this.inFlight.delete(key)
+    const prev = this.known.get(key)
+    if (prev !== undefined && (prev.newest > newest || prev.readAt > readAt)) return
+    if (readAt < (this.droppedAt.get(repoId) ?? -Infinity)) return
+    this.known.set(key, { state, newest, readAt })
+  }
+
+  get(key: string): RowState | undefined {
+    return this.known.get(key)?.state ?? undefined
+  }
+
+  /** Forget every state of `repoId`'s threads (a write there may have changed them); whether any was kept. */
+  dropRepo(repoId: string, now: number): boolean {
+    this.droppedAt.set(repoId, now)
+    let dropped = false
+    for (const k of this.known.keys()) {
+      if (k.includes(`:${repoId}:`)) dropped = this.known.delete(k) || dropped
+    }
+    return dropped
+  }
+}
