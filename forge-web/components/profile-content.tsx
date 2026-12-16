@@ -240,7 +240,7 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
                     {fields.displayName}
                   </span>
                 ) : null}
-                {/* The whole name, wrapped: the identity id is under Identity below, beside the look-alike check. */}
+                {/* The whole name, wrapped: the identity id is in the Identity row below. */}
                 <IdentityPill identityId={identityId} name={data.name ?? (isSelf ? ownName : null) ?? undefined} nameOnly wrap className="text-prose" />
               </span>
             </h1>
