@@ -143,6 +143,12 @@
     }
   }
 
+  /* A browser that signed in before: the landing stays hidden until the app knows whether to show
+     the signed-in home instead (lib/view/home.ts returningHomeScript, components/home-page.tsx). */
+  html[data-returning] [data-landing] {
+    visibility: hidden;
+  }
+
   /* Visible focus ring on every interactive element (the `--focus` token). */
   :focus-visible {
     @apply outline-none ring-2 ring-focus ring-offset-2;
