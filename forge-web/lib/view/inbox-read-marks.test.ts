@@ -172,3 +172,27 @@ describe('marks, stored', () => {
     expect((await loadReadMarks('devnet', ME)).get(KEY)).toBe(5_000)
   })
 })
+
+describe('a page read during a poll', () => {
+  beforeEach(() => resetMemoryStores())
+  it('reads what the poll stored before it saw the mark', async () => {
+    const now = 10_000
+    await idbPut('inbox', `devnet:${ME}:subs`, subs({ at: now, threads: [thread({ reason: 'commented' })] }))
+    const base = chainSdk([{ type: 'comment', $id: 'C-BEFORE', $ownerId: OTHER, $createdAt: 4_000, targetId: PR, repoId: REPO.id }])
+    // The page marks the thread once the poll has loaded its marks (at its first feed query).
+    let marked = false
+    const sdk = {
+      documents: {
+        query: async (q: DocumentQuery) => {
+          if (!marked) {
+            marked = true
+            await markThreadSeen('devnet', ME, KEY, 5_000)
+          }
+          return (base as unknown as { documents: { query: (q: DocumentQuery) => Promise<unknown> } }).documents.query(q)
+        },
+      },
+    } as unknown as EvoSDK
+    await pollOnce(sdk, 'devnet', FORGE, ME, { now })
+    expect((await loadItems('devnet', ME)).map((i) => [i.id, i.read])).toEqual([['C-BEFORE', true]])
+  })
+})

@@ -1510,18 +1510,15 @@ export async function pollOnce(
       movedMarks.add(thread)
     }
   }
-  if (movedMarks.size > 0 && !stopped()) {
-    const moved = new Map<string, number>()
-    for (const k of movedMarks) {
-      // A page that marked the thread meanwhile keeps its later time.
-      const now = await idbGet<unknown>('inbox', `${p}readAt:${k}`)
-      const at = Math.max(marks.get(k) ?? -Infinity, typeof now === 'number' ? now : -Infinity)
-      if (stopped()) break
-      await idbPut('inbox', `${p}readAt:${k}`, at)
-      moved.set(k, at)
-    }
-    if (!stopped()) await applyReadMarks(network, me, moved, stopped)
+  for (const k of movedMarks) {
+    // A page that marked the thread meanwhile keeps its later time.
+    const now = await idbGet<unknown>('inbox', `${p}readAt:${k}`)
+    if (stopped()) break
+    await idbPut('inbox', `${p}readAt:${k}`, Math.max(marks.get(k) ?? -Infinity, typeof now === 'number' ? now : -Infinity))
   }
+  // The marks as stored now (a page may have marked a thread during this poll, after the items
+  // it found were stored unread): every stored item they cover is read.
+  if ((added > 0 || movedMarks.size > 0) && !stopped()) await applyReadMarks(network, me, await loadReadMarks(network, me), stopped)
   const dropMarks = readMarksToDrop(marks)
   if (dropMarks.length > 0 && !stopped()) await idbBatch('inbox', dropMarks.map((k) => [`${p}readAt:${k}`, undefined] as const))
   // A thread joined by a mention is followed at once (QW3-050): the stored subscriptions say so
