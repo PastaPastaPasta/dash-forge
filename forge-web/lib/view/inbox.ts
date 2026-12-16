@@ -39,7 +39,7 @@ import { z } from 'zod'
 
 import { PACK_KIND, type Network } from '../constants'
 import type { ForgeIds } from '../deployments'
-import { idbBatch, idbDelete, idbEntries, idbGet, idbPut } from '../idb'
+import { idbBatch, idbDelete, idbEntries, idbGet, idbPut, idbUpdate } from '../idb'
 import { DOC, EVENT_KIND_BY_INT } from '../repo/contract'
 import { contractHasIndex, contractHasProperty } from '../repo/contract-shape'
 import type { Event } from '../rules'
@@ -1284,23 +1284,40 @@ async function applyReadMarks(network: Network, me: string, marks: ReadMarks, st
   for (const item of await loadItems(network, me)) {
     if (stopped()) break
     if (!item.read && isMarkedRead(item, marks)) {
-      await idbPut('inbox', `${prefix(network, me)}item:${item.id}`, { ...item, read: true })
+      // The item as stored now: one dropped or cleared meanwhile is not written back.
+      await idbUpdate<InboxItem>('inbox', `${prefix(network, me)}item:${item.id}`, (current) =>
+        stopped() || current === undefined || current.read ? [] : [[`${prefix(network, me)}item:${item.id}`, { ...current, read: true }]],
+      )
       n++
     }
   }
   return n
 }
 
+/** Store `at` as `key`'s mark unless a later one is stored (one transaction); the mark stored after. */
+async function raiseReadMark(p: string, key: string, at: number, stopped: () => boolean): Promise<number> {
+  let after = at
+  await idbUpdate<unknown>('inbox', `${p}readAt:${key}`, (current) => {
+    const prev = typeof current === 'number' && Number.isFinite(current) ? current : -Infinity
+    after = Math.max(prev, at)
+    // Cleared meanwhile ("Sign out & forget"): nothing is written back.
+    return stopped() || after === prev ? [] : [[`${p}readAt:${key}`, after]]
+  })
+  return after
+}
+
 /**
  * The thread `key` ({@link threadKeyOf}) was seen at `at` (its page read): its items up to then are
- * read, now and when a later poll finds them. An earlier time never moves a mark back.
+ * read, now and when a later poll finds them. An earlier time never moves a mark back; the mark
+ * stored is applied either way.
  */
 export async function markThreadSeen(network: Network, me: string, key: string, at: number): Promise<void> {
-  const k = `${prefix(network, me)}readAt:${key}`
-  const prev = await idbGet<unknown>('inbox', k)
-  if (typeof prev === 'number' && prev >= at) return
-  await idbPut('inbox', k, at)
-  await applyReadMarks(network, me, new Map([[key, at]]))
+  const p = prefix(network, me)
+  // A clear of this inbox while this runs stops it: no write may bring back what it deleted.
+  const epoch = clears.get(p) ?? 0
+  const stopped = (): boolean => (clears.get(p) ?? 0) !== epoch
+  const mark = await raiseReadMark(p, key, at, stopped)
+  if (!stopped()) await applyReadMarks(network, me, new Map([[key, mark]]), stopped)
 }
 
 /** What one poll did. */
@@ -1511,16 +1528,22 @@ export async function pollOnce(
     }
   }
   for (const k of movedMarks) {
-    // A page that marked the thread meanwhile keeps its later time.
-    const now = await idbGet<unknown>('inbox', `${p}readAt:${k}`)
     if (stopped()) break
-    await idbPut('inbox', `${p}readAt:${k}`, Math.max(marks.get(k) ?? -Infinity, typeof now === 'number' ? now : -Infinity))
+    // A page that marked the thread meanwhile keeps its later time.
+    await raiseReadMark(p, k, marks.get(k) ?? -Infinity, stopped)
   }
   // The marks as stored now (a page may have marked a thread during this poll, after the items
   // it found were stored unread): every stored item they cover is read.
   if ((added > 0 || movedMarks.size > 0) && !stopped()) await applyReadMarks(network, me, await loadReadMarks(network, me), stopped)
-  const dropMarks = readMarksToDrop(marks)
-  if (dropMarks.length > 0 && !stopped()) await idbBatch('inbox', dropMarks.map((k) => [`${p}readAt:${k}`, undefined] as const))
+  // Pruned by the marks as stored now, each deleted only if no page raised it meanwhile.
+  if (marks.size > MAX_READ_MARKS && !stopped()) {
+    const current = await loadReadMarks(network, me)
+    for (const k of readMarksToDrop(current)) {
+      if (stopped()) break
+      const at = current.get(k)
+      await idbUpdate<unknown>('inbox', `${p}readAt:${k}`, (v) => (v === at ? [[`${p}readAt:${k}`, undefined]] : []))
+    }
+  }
   // A thread joined by a mention is followed at once (QW3-050): the stored subscriptions say so
   // now, as the Mentioned filter does, instead of after the next recompute.
   if (joined.length > 0 && !stopped()) {

@@ -283,18 +283,34 @@ export function useInboxActions(): {
   }
 }
 
+/** When each page read began, by the data it returned ({@link withReadStamp}). */
+const readStarts = new WeakMap<object, number>()
+
+/**
+ * `load`, with the time each read began kept beside the data it returns: what that read can show
+ * happened before then, so {@link useMarkThreadSeen} reads nothing later than that.
+ */
+export function withReadStamp<A extends unknown[], T>(load: (...args: A) => Promise<T>): (...args: A) => Promise<T> {
+  return async (...args) => {
+    const at = Date.now()
+    const out = await load(...args)
+    if (typeof out === 'object' && out !== null) readStarts.set(out, at)
+    return out
+  }
+}
+
 /**
  * An issue or PR page read for the signed-in identity: its thread's notifications up to when the
- * page's data was read are read, here and when a later poll finds them (the bell drops at once).
- * `read` is the page's data (null while loading): each new read marks again. A hidden tab marks
- * when it is next shown, from the time of that read.
+ * read of `read` (the page's data, loaded through {@link withReadStamp}) began are read, here and
+ * when a later poll finds them (the bell drops at once). Each new read marks again; a hidden tab
+ * marks when it is next shown.
  */
 export function useMarkThreadSeen(repoId: string, kind: 'issue' | 'pull', number: number, read: unknown): void {
   const { identity } = useAuth()
   const network = DEFAULT_NETWORK
   useEffect(() => {
-    if (identity === null || read === null || read === undefined || !Number.isFinite(number)) return
-    const at = Date.now()
+    const at = typeof read === 'object' && read !== null ? readStarts.get(read) : undefined
+    if (identity === null || at === undefined || !Number.isFinite(number)) return
     const owner = `${network}:${identity}`
     let done = false
     const mark = (): void => {

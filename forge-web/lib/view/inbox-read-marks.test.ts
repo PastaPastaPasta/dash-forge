@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { idbEntries, idbPut, resetMemoryStores } from '../idb'
 import type { DocumentQuery } from '../sdk'
 import {
+  clearInbox,
   DEFAULT_PREFS,
   docMarkKey,
   feedKey,
@@ -143,6 +144,22 @@ describe('marks, stored', () => {
     expect((await loadReadMarks('devnet', ME)).get(KEY)).toBe(600)
     // Kept apart from the feeds' first-watched record (`seen`) and every other key.
     expect((await idbEntries('inbox', `devnet:${ME}:readAt:`)).map(([k]) => k)).toEqual([`devnet:${ME}:readAt:${KEY}`])
+  })
+
+  it('an older page read still applies the later mark stored', async () => {
+    await markThreadSeen('devnet', ME, KEY, 600)
+    // An item stored unread under that mark (a write that failed, say) is repaired by any later call.
+    await put(item({ id: 'STUCK', at: 500 }))
+    await markThreadSeen('devnet', ME, KEY, 100)
+    expect((await loadItems('devnet', ME)).map((i) => i.read)).toEqual([true])
+  })
+
+  it('a clear of the inbox while a page marks leaves nothing behind', async () => {
+    await put(item({ id: 'OLD', at: 500 }))
+    const marking = markThreadSeen('devnet', ME, KEY, 600)
+    await clearInbox('devnet', ME)
+    await marking
+    expect(await idbEntries('inbox', `devnet:${ME}:`)).toEqual([])
   })
 
   it('a later poll stores what happened before the page was read as read', async () => {

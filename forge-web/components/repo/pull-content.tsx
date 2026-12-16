@@ -150,7 +150,7 @@ import { createdDraftGate, draftStillLanding, isJustCreatedPull } from '@/lib/vi
 import { forgetShownOwnReviews, ownReviewScope, rememberOwnReview, unshownOwnReviews, type OwnReview } from '@/lib/view/own-reviews'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
-import { useMarkThreadSeen } from '@/hooks/use-inbox'
+import { useMarkThreadSeen, withReadStamp } from '@/hooks/use-inbox'
 import { useHeadProbe } from '@/hooks/use-head-probe'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
@@ -321,7 +321,7 @@ export function PullContent({
   // Another tab's change, waited for by the next read only (a newer one replaces it).
   const otherTab = useRef<((t: PullThread) => boolean) | null>(null)
   const { data, loading, error, reload } = useAsync<PullThread | MembersOnlyTarget | null>(
-    async (stop) => {
+    withReadStamp(async (stop: AbortSignal) => {
       current.current.aborted = true
       const signal = { aborted: false }
       current.current = signal
@@ -361,7 +361,7 @@ export function PullContent({
         if (draftPlan) setDraftLanding(draftGate.done(t))
       }
       return t
-    },
+    }),
     [ready, contentKey(home.repo), number, network],
     { enabled: ready && sdk !== null && Number.isFinite(number) },
   )

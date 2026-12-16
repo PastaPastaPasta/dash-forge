@@ -74,7 +74,7 @@ import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { SupersededWriteError, UnconfirmedWriteError, previewCreate, previewDelete, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
-import { useMarkThreadSeen } from '@/hooks/use-inbox'
+import { useMarkThreadSeen, withReadStamp } from '@/hooks/use-inbox'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
@@ -169,7 +169,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
   // Replies posted from the members-only page (a thread this reader cannot open), waited for alike.
   const replies = useRef<string[]>([])
   const { data: read, loading, error, reload } = useAsync<IssueThread | MembersOnlyTarget | null>(
-    async (stop) => {
+    withReadStamp(async (stop: AbortSignal) => {
       current.current.aborted = true
       const own = { aborted: false }
       current.current = own
@@ -190,7 +190,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
       const t = await readUntil(reread, want, { signal, first })
       if (!signal.aborted && t !== null) expectations.current = expectations.current.filter((w) => !w(t))
       return t
-    },
+    }),
     [ready, contentKey(home.repo), number, network],
     { enabled: ready && sdk !== null && Number.isFinite(number) },
   )
