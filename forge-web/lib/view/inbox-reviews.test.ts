@@ -349,16 +349,26 @@ describe('thread cursor pruning (wave 21)', () => {
     expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${W}`)).toEqual({ at: 1400 })
   })
 
-  it('with S2, an idle review cursor stays until the S2 feed is past it', async () => {
+  it('with S2, an idle review cursor stays until the S2 feed has caught up since it went idle', async () => {
     const t = 10 * STALE_CURSOR_MS
     await idbPut('inbox', `devnet:${ME}:subs`, { ...subsWith([myPr()], { toAuthor: true, author: false }), at: t })
     await idbPut('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`, { at: t - 5 })
     await idbPut('inbox', `devnet:${ME}:idleCursors`, { [`reviews:${OLD_PR_ID}`]: 0 })
     await idbPut('inbox', `devnet:${ME}:cursor:myReviews`, { at: t - 10 })
-    await pollOnce(chainSdk([]), 'devnet', FORGE, ME, { now: t + 1 })
+    // The S2 read fails: it has not caught up, so the old cursor still says what was read.
+    const failing = chainSdk([])
+    const docs = failing.documents as unknown as { query: (q: DocumentQuery) => Promise<unknown> }
+    const query = docs.query
+    docs.query = async (q) => {
+      if (isReviewQuery(q)) throw new Error('unreachable')
+      return query(q)
+    }
+    await pollOnce(failing, 'devnet', FORGE, ME, { now: t + 1 })
     expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toEqual({ at: t - 5 })
-    await idbPut('inbox', `devnet:${ME}:cursor:myReviews`, { at: t })
+    // It reads a short page (caught up, though its cursor never moves): the cursor goes.
     await pollOnce(chainSdk([]), 'devnet', FORGE, ME, { now: t + 2 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:myReviews`)).toEqual({ at: t - 10 })
     expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toBeUndefined()
+    expect(await idbGet('inbox', `devnet:${ME}:idleCursors`)).toEqual({})
   })
 })

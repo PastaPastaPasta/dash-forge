@@ -495,50 +495,65 @@ const THREAD_CURSOR_KINDS = ['comments', 'reviews'] as const
  * `idle` says since when (a poll's `now`) each cursor no feed follows has been so. A cursor planned
  * again leaves the record; one idle {@link STALE_CURSOR_MS} goes, and past {@link MAX_STALE_CURSORS}
  * so do the longest idle, never one idle under a week (a thread back within it resumes where it
- * was). `keep`: cursors never deleted here (the S2 feed has not read past them yet).
+ * was). `keep`: cursors never deleted here, given since when they are idle.
  */
 export function staleThreadCursors(
   cursors: ReadonlyMap<string, Cursor>,
   planned: ReadonlySet<string>,
   idle: Readonly<Record<string, number>>,
   now: number,
-  keep: (fk: string, c: Cursor) => boolean = () => false,
+  keep: (fk: string, c: Cursor, idleSince: number) => boolean = () => false,
 ): { readonly drop: string[]; readonly idle: Record<string, number> } {
   const since = [...cursors.keys()].filter((k) => !planned.has(k)).map((k) => [k, idle[k] ?? now] as const)
   const ranked = [...since].sort((x, y) => y[1] - x[1])
   const drop = ranked
-    .filter(([k, at], i) => !keep(k, cursors.get(k)!) && (at <= now - STALE_CURSOR_MS || (i >= MAX_STALE_CURSORS && at <= now - BACKFILL_MS)))
+    .filter(([k, at], i) => !keep(k, cursors.get(k)!, at) && (at <= now - STALE_CURSOR_MS || (i >= MAX_STALE_CURSORS && at <= now - BACKFILL_MS)))
     .map(([k]) => k)
   const gone = new Set(drop)
   return { drop, idle: Object.fromEntries(since.filter(([k]) => !gone.has(k))) }
 }
 
+/** When the S2 feed last read a short page: it had then read every review on my PRs so far. */
+const S2_CAUGHT_UP = 's2CaughtUp'
+
 /**
- * Deletes the stale thread cursors ({@link staleThreadCursors}) under `prefix`, keeping any a read
- * moved meanwhile. `s2`: the S2 feed's cursor, when it is read: it takes over a review cursor of a
- * PR I opened, so a review cursor stays until that feed is past it.
+ * Deletes the stale thread cursors ({@link staleThreadCursors}) under `prefix` and keeps the idle
+ * record, in one transaction with every cursor read (a tab's read meanwhile, or another tab's
+ * prune, is never overwritten). `s2`: the S2 feed is read. It takes over a review cursor of a PR I
+ * opened, so an idle review cursor stays until that feed is past it, or has caught up since the
+ * cursor went idle (it then read every review the cursor had).
  */
-async function pruneThreadCursors(prefix: string, planned: ReadonlySet<string>, s2: Cursor | null, now: number, stopped: () => boolean): Promise<void> {
-  const cursors = new Map<string, Cursor>()
+async function pruneThreadCursors(prefix: string, planned: ReadonlySet<string>, s2: boolean, now: number, stopped: () => boolean): Promise<void> {
+  const fks: string[] = []
   for (const kind of THREAD_CURSOR_KINDS) {
-    const head = `${prefix}cursor:${kind}:`
-    for (const [k, v] of await idbEntries<unknown>('inbox', head)) {
-      const c = asCursor(v)
-      if (c !== undefined) cursors.set(k.slice(prefix.length + 'cursor:'.length), c)
-    }
+    for (const [k] of await idbEntries<unknown>('inbox', `${prefix}cursor:${kind}:`)) fks.push(k.slice(prefix.length + 'cursor:'.length))
   }
-  const idleKey = `${prefix}idleCursors`
-  const before = (await idbGet<Record<string, number>>('inbox', idleKey)) ?? {}
-  const keep = (fk: string, c: Cursor): boolean => s2 !== null && fk.startsWith('reviews:') && !(s2.at > c.at || (s2.at === c.at && s2.afterId === undefined))
-  const { drop, idle } = staleThreadCursors(cursors, planned, before, now, keep)
   if (stopped()) return
-  await idbPut('inbox', idleKey, idle)
-  for (const fk of drop) {
-    if (stopped()) return
-    const key = `${prefix}cursor:${fk}`
-    const at = cursors.get(fk)!.at
-    await idbUpdate<unknown>('inbox', key, (v) => (asCursor(v)?.at === at ? [[key, undefined]] : []))
-  }
+  const idleKey = `${prefix}idleCursors`
+  const keys = fks.map((fk) => `${prefix}cursor:${fk}`)
+  await idbUpdate<Record<string, number>>(
+    'inbox',
+    idleKey,
+    (current, also) => {
+      const [s2Cursor, caughtUp, ...rest] = also
+      const cursors = new Map<string, Cursor>()
+      fks.forEach((fk, i) => {
+        const c = asCursor(rest[i])
+        if (c !== undefined) cursors.set(fk, c)
+      })
+      const past = asCursor(s2Cursor)
+      const keep = (fk: string, c: Cursor, idleSince: number): boolean =>
+        s2 &&
+        fk.startsWith('reviews:') &&
+        !(past !== undefined && (past.at > c.at || (past.at === c.at && past.afterId === undefined))) &&
+        !(typeof caughtUp === 'number' && caughtUp >= idleSince)
+      const before = current ?? {}
+      const { drop, idle } = staleThreadCursors(cursors, planned, before, now, keep)
+      const same = Object.keys(idle).length === Object.keys(before).length && Object.entries(idle).every(([k, v]) => before[k] === v)
+      return [...drop.map((fk) => [`${prefix}cursor:${fk}`, undefined] as const), ...(same ? [] : [[idleKey, idle] as const])]
+    },
+    [`${prefix}cursor:myReviews`, `${prefix}${S2_CAUGHT_UP}`, ...keys],
+  )
 }
 
 /**
@@ -1592,6 +1607,7 @@ export async function pollOnce(
     const page = parseDocs(baseDoc, docs).map((d) => ({ at: d.$createdAt, id: d.$id }))
     const next = advanceCursor(cursor, page, feedLimit(f))
     await idbPut('inbox', key, next)
+    if (f.kind === 'myReviews' && docs.length < feedLimit(f) && !stopped()) await idbPut('inbox', `${p}${S2_CAUGHT_UP}`, now)
     // The per-PR review cursors an earlier read left on PRs this feed reads (mine): dropped once it
     // is wholly past them all (not inside the block of the last one). A PR I only follow keeps its
     // cursor for when its own feed is planned again; idle ones are pruned with the others.
@@ -1606,10 +1622,7 @@ export async function pollOnce(
     for (const id of itemsToDrop(await loadItems(network, me))) await idbDelete('inbox', `${p}item:${id}`)
   }
   // Only against a whole subscription set: a thread a failed source left out is still followed.
-  if (subs.incomplete === undefined && !stopped()) {
-    const s2 = feeds.some((f) => f.kind === 'myReviews') ? asCursor(await idbGet<unknown>('inbox', `${p}cursor:myReviews`)) ?? { at: -Infinity } : null
-    await pruneThreadCursors(p, new Set(Object.keys(seen)), s2, now, stopped)
-  }
+  if (subs.incomplete === undefined && !stopped()) await pruneThreadCursors(p, new Set(Object.keys(seen)), feeds.some((f) => f.kind === 'myReviews'), now, stopped)
   if (hides !== hidesBefore && !stopped()) await idbPut('inbox', `${p}hides`, pruneHides(hides))
   // A mark made on an issue or PR document before its thread was known moves to the thread, so the
   // thread's other items (comments, state changes) are read up to it too.
