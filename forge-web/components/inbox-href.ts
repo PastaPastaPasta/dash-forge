@@ -1,5 +1,18 @@
+import { Bell, CircleDot, GitCommit, GitPullRequest, Globe, MessageSquare, ShieldCheck, Tag } from 'lucide-react'
 import { repoHref } from '@/hooks/use-query-param'
 import type { InboxItem } from '@/lib/view/inbox'
+
+/** An inbox row's icon, by what it is about. */
+export const INBOX_ICON: Readonly<Record<InboxItem['kind'], typeof Bell>> = {
+  issue: CircleDot,
+  pull: GitPullRequest,
+  comment: MessageSquare,
+  state: Tag,
+  review: ShieldCheck,
+  push: GitCommit,
+  madePublic: Globe,
+  repoPublic: Globe,
+}
 
 /** Where an inbox item leads: its issue or PR, a repo made public to its home, pushes to the commits. */
 export function inboxHref(item: InboxItem): string {

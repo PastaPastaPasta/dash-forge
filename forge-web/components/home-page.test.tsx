@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { InboxItem } from '@/lib/view/inbox'
 
-const { auth, store, actions, repos } = vi.hoisted(() => ({
+const { auth, store, actions, repos, sdkState } = vi.hoisted(() => ({
   auth: { identity: 'ME' as string | null, lockedIdentity: null as string | null, resuming: false, vaultsLoaded: true, vaultsError: null as string | null },
-  store: { items: [] as InboxItem[], polling: false, lastPoll: 1_700_000_000_000 as number | null, error: null as string | null },
+  store: { items: [] as InboxItem[], loaded: true, polling: false, lastPoll: 1_700_000_000_000 as number | null, error: null as string | null },
   actions: { markRead: vi.fn(async () => undefined), pollNow: vi.fn() },
   repos: { owned: [] as unknown[], member: [] as unknown[] },
+  sdkState: { sdk: {} as object | null, ready: true, network: 'testnet', status: { phase: 'ready' } as { phase: string }, retry: () => undefined },
 }))
 
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
@@ -21,7 +22,8 @@ vi.mock('@/components/ui/network-badge', () => ({ isForgeDeployed: () => true })
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
 vi.mock('@/hooks/use-inbox', () => ({ useInboxStore: () => store, useInboxActions: () => actions }))
 vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => 'maint.dash' }))
-vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }) }))
+vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => sdkState }))
+vi.mock('@/components/ui/platform-status', () => ({ UnreachableBanner: () => <div data-testid="unreachable" />, DownloadProgressBar: () => null }))
 vi.mock('@/lib/view', async (importOriginal) => ({ ...(await importOriginal<object>()), listReposByOwner: vi.fn(async () => repos) }))
 
 const { HomePage } = await import('./home-page')
@@ -46,7 +48,8 @@ let root: Root
 
 beforeEach(() => {
   Object.assign(auth, { identity: 'ME', lockedIdentity: null, resuming: false, vaultsLoaded: true, vaultsError: null })
-  Object.assign(store, { items: [], polling: false, lastPoll: 1_700_000_000_000, error: null })
+  Object.assign(sdkState, { sdk: {}, ready: true, status: { phase: 'ready' } })
+  Object.assign(store, { items: [], loaded: true, polling: false, lastPoll: 1_700_000_000_000, error: null })
   repos.owned = [{ key: 'K1', ownerId: 'ME', name: 'mine', slug: 'mine', description: '', createdAt: 1, visibility: 'public', pushedAt: null }]
   repos.member = []
   actions.markRead.mockClear()
@@ -96,7 +99,7 @@ describe('HomePage', () => {
     store.items = [item('a', 11, false, 'mention'), item('b', 9, true)]
     await render()
     expect(q('landing')).toBeNull()
-    expect(host.querySelector('h1')?.textContent).toBe('Welcome back, maint.dash')
+    expect(host.querySelector('h1')?.textContent).toBe('Welcome, maint.dash')
     const needs = q('home-needs-you')
     expect(needs?.textContent).toContain('#11')
     expect(needs?.textContent).toContain('mention')
@@ -124,10 +127,24 @@ describe('HomePage', () => {
     expect(host.textContent).toContain('Checking for activity')
   })
 
-  it('points a user with no repo at mirroring one', async () => {
+  it('points a user with no repo at creating or mirroring one', async () => {
     repos.owned = []
     await render()
-    expect(q('home-no-repos')?.querySelector('a')?.getAttribute('href')).toBe('/mirror/')
+    expect([...(q('home-no-repos')?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))).toEqual(['/new/', '/mirror/'])
+  })
+
+  it("is not all caught up before this browser's stored notifications are read", async () => {
+    store.loaded = false
+    await render()
+    expect(q('home-caught-up')).toBeNull()
+    expect(q('home-primary')).toBeNull()
+    expect(host.textContent).toContain('Checking for activity')
+  })
+
+  it('says Platform is unreachable instead of loading the repos forever', async () => {
+    Object.assign(sdkState, { sdk: null, ready: false, status: { phase: 'error' } })
+    await render()
+    expect(q('unreachable')).not.toBeNull()
   })
 
   it("gives a locked session its home, leaving the header's Unlock as the one action", async () => {
@@ -135,6 +152,7 @@ describe('HomePage', () => {
     await render()
     expect(q('home')).not.toBeNull()
     expect(q('home-primary')).toBeNull()
+    expect(q('home-all-mine')).toBeNull()
     expect(host.textContent).toContain('Unlock to check')
   })
 })

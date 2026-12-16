@@ -292,8 +292,9 @@ test.describe('signed in with a low balance', () => {
       await page.keyboard.press('Escape')
       await banner.getByRole('button', { name: 'Dismiss for this session' }).click()
       await expect(banner).toHaveCount(0)
-      // Navigate in the app.
-      await page.getByRole('link', { name: 'Explore' }).last().click()
+      // Navigate in the app (signed in, / is the home: Explore is in the phone's drawer).
+      await page.getByTestId('nav-drawer-toggle').click()
+      await page.getByTestId('nav-drawer').getByRole('link', { name: 'Explore' }).click()
       await expect(page.getByRole('heading', { name: 'Explore' })).toBeVisible()
       await expect(pill).toBeVisible()
       await expect(page.getByTestId('low-funds-banner')).toHaveCount(0)

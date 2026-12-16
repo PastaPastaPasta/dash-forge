@@ -14,7 +14,6 @@ import { BookOpen, Coins, Compass, CopyPlus, ExternalLink, KeyRound, Lock, Shiel
 import { useState, type ReactNode } from 'react'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { creditsAsDash } from '@/lib/view/format'
-import { AppShell } from '@/components/app-shell'
 import { RepoCard } from '@/components/repo-card'
 import { buttonClass } from '@/components/ui/button'
 import { VerificationChip } from '@/components/ui/verification-chip'
@@ -35,15 +34,6 @@ import { DOCS } from '@/lib/docs-links'
 import { faucetUrl } from '@/components/top-up-sheet'
 import { verifyGuideUrl } from '@/lib/build-info'
 import { cn } from '@/lib/utils'
-
-/** The landing as a signed-out visitor sees it, inside the page's shell ({@link LandingContent}). */
-export function LandingPage(): JSX.Element {
-  return (
-    <AppShell wide>
-      <LandingContent />
-    </AppShell>
-  )
-}
 
 /**
  * The landing's body. `data-landing`: hidden before the first paint in a browser that signed in
