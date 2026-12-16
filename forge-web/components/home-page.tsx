@@ -15,7 +15,8 @@ import { useEffect, useMemo } from 'react'
 import { Bell, CheckCheck, Lock, Plus } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Author } from '@/components/author'
-import { INBOX_ICON, inboxHref } from '@/components/inbox-href'
+import { inboxHref } from '@/components/inbox-href'
+import { ThreadIcon } from '@/components/thread-icon'
 import { LandingContent } from '@/components/landing-page'
 import { Button, buttonClass } from '@/components/ui/button'
 import { ListSkeleton, Spinner } from '@/components/ui/states'
@@ -28,9 +29,11 @@ import { useDpnsName } from '@/hooks/use-dpns-name'
 import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
 import { repoHref } from '@/hooks/use-query-param'
 import { useSdk } from '@/hooks/use-sdk'
+import { useThreadStates } from '@/hooks/use-thread-states'
 import { listReposByOwner, plural, timeAgo, type DiscoveredRepo } from '@/lib/view'
 import { HOME_REPOS, RETURNING_ATTR, homeAction, homeRepos, homeThreads } from '@/lib/view/home'
 import { groupThreads, type InboxItem, type InboxThread, type ItemReason } from '@/lib/view/inbox'
+import type { RowState } from '@/lib/view/thread-state'
 import { cn } from '@/lib/utils'
 
 export function HomePage(): JSX.Element {
@@ -87,9 +90,10 @@ const REASON: Readonly<Partial<Record<ItemReason, string>>> = {
 }
 
 function Activity({ locked }: { locked: boolean }): JSX.Element {
-  const { items, loaded, polling, lastPoll, error } = useInboxStore()
+  const { items, subs, loaded, polling, lastPoll, error } = useInboxStore()
   const { markRead, pollNow } = useInboxActions()
   const { unread, unreadTotal, recent } = homeThreads(useMemo(() => groupThreads(items), [items]))
+  const states = useThreadStates([...unread, ...recent], subs)
   const onRead = (t: InboxThread): void => {
     const ids = t.items.filter((i) => !i.read).map((i) => i.id)
     if (ids.length > 0) void markRead(ids)
@@ -113,7 +117,7 @@ function Activity({ locked }: { locked: boolean }): JSX.Element {
         <CheckCheck className="h-4 w-4 text-forge-600 dark:text-forge-400" aria-hidden /> You&apos;re all caught up.
       </p>
     )
-  else body = <ThreadList threads={unread} onRead={onRead} testId="home-needs-you" />
+  else body = <ThreadList threads={unread} states={states} onRead={onRead} testId="home-needs-you" />
 
   return (
     <>
@@ -135,23 +139,22 @@ function Activity({ locked }: { locked: boolean }): JSX.Element {
           <h2 id="home-recent" className="text-lg">
             Recent activity
           </h2>
-          <ThreadList threads={recent} testId="home-recent" />
+          <ThreadList threads={recent} states={states} testId="home-recent" />
         </section>
       ) : null}
     </>
   )
 }
 
-function ThreadList({ threads, onRead, testId }: { threads: readonly InboxThread[]; onRead?: (t: InboxThread) => void; testId: string }): JSX.Element {
+function ThreadList({ threads, states, onRead, testId }: { threads: readonly InboxThread[]; states: ReadonlyMap<string, RowState>; onRead?: (t: InboxThread) => void; testId: string }): JSX.Element {
   return (
     <ul className="divide-y divide-anvil-200 overflow-hidden rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid={testId}>
       {threads.map((t) => {
         const latest = t.items[0] as InboxItem
-        const Icon = INBOX_ICON[t.target?.kind ?? latest.kind]
         const why = t.items.map((i) => (i.reason ? REASON[i.reason] : undefined)).find((r) => r !== undefined)
         return (
           <li key={t.key} className="relative flex items-start gap-3 px-3 py-2.5 sm:px-4" data-testid="home-thread">
-            <Icon className="mt-0.5 h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
+            <ThreadIcon thread={t} state={states.get(t.key)} />
             <div className="min-w-0 flex-1">
               <Link
                 href={inboxHref(latest)}

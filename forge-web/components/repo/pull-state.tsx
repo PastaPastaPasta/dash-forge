@@ -6,6 +6,10 @@ const LABEL: Readonly<Record<PullWorkState, string>> = { open: 'Open', draft: 'D
 
 /** A pull request's state as a list row shows it: its label, icon and colour class (from {@link pullState}). */
 export function pullStateView(state: Parameters<typeof pullState>[0]): { state: PullWorkState; label: string; Icon: (typeof ICON)[PullWorkState]; klass: string } {
-  const s = pullState(state)
+  return pullWorkStateView(pullState(state))
+}
+
+/** {@link pullStateView} of a state already worked out. */
+export function pullWorkStateView(s: PullWorkState): { state: PullWorkState; label: string; Icon: (typeof ICON)[PullWorkState]; klass: string } {
   return { state: s, label: LABEL[s], Icon: ICON[s], klass: STATE_TEXT[s] }
 }

@@ -20,7 +20,10 @@ import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge
 import { useAuth } from '@/contexts/auth-context'
 import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
 import { NOTIFY_URL } from '@/lib/notify/config'
-import { INBOX_ICON, inboxHref } from '@/components/inbox-href'
+import { inboxHref } from '@/components/inbox-href'
+import { ThreadIcon } from '@/components/thread-icon'
+import { useThreadStates } from '@/hooks/use-thread-states'
+import type { RowState } from '@/lib/view/thread-state'
 import {
   inboxEmpty,
   INBOX_FILTERS,
@@ -73,6 +76,7 @@ export default function NotificationsPage(): JSX.Element {
   )
   const shown = filter === 'unread' ? byReason.filter((t) => t.thread.unread > 0) : byReason
   const unread = byReason.filter((t) => t.thread.unread > 0).length
+  const states = useThreadStates(shown.map((t) => t.thread), subs)
   const visibleUnreadIds = useMemo(
     () => byReason.flatMap((t) => t.thread.items.filter((i) => !i.read).map((i) => i.id)),
     [byReason],
@@ -126,21 +130,22 @@ export default function NotificationsPage(): JSX.Element {
 
         <NeedsSignature />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="Show" className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+        {/* One row on a phone, scrolled sideways, so the list starts on the first screen. */}
+        <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0" data-testid="inbox-filters">
+          <div role="group" aria-label="Show" className="inline-flex shrink-0 rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
             {(['unread', 'all'] as const).map((f) => (
               <button
                 key={f}
                 type="button"
                 aria-pressed={filter === f}
                 onClick={() => setFilter(f)}
-                className={cn('rounded px-3 py-1 text-dense font-medium coarse:min-h-11', filter === f ? 'bg-forge-500/15 text-forge-800 dark:text-forge-300' : 'text-anvil-600 dark:text-anvil-300')}
+                className={cn('whitespace-nowrap rounded px-3 py-1 text-dense font-medium coarse:min-h-11', filter === f ? 'bg-forge-500/15 text-forge-800 dark:text-forge-300' : 'text-anvil-600 dark:text-anvil-300')}
               >
                 {f === 'unread' ? `Unread (${unread})` : `All (${byReason.length})`}
               </button>
             ))}
           </div>
-          <div role="group" aria-label="Reason" className="flex flex-wrap gap-1.5" data-testid="inbox-reasons">
+          <div role="group" aria-label="Reason" className="flex shrink-0 gap-1.5 sm:flex-wrap" data-testid="inbox-reasons">
             {INBOX_FILTERS.map((r) => {
               const count = threads.filter((t) => matchesFilter(t.reasons, r.id) && t.thread.unread > 0).length
               return (
@@ -151,7 +156,7 @@ export default function NotificationsPage(): JSX.Element {
                   onClick={() => setReason(reason === r.id ? null : r.id)}
                   data-reason={r.id}
                   className={cn(
-                    'rounded-full border px-3 py-1 text-dense coarse:min-h-11',
+                    'shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-dense coarse:min-h-11',
                     reason === r.id
                       ? 'border-forge-500 bg-forge-500/15 font-medium text-forge-800 dark:text-forge-300'
                       : 'border-anvil-200 text-anvil-600 hover:border-anvil-300 dark:border-anvil-750 dark:text-anvil-300 dark:hover:border-anvil-600',
@@ -202,6 +207,8 @@ export default function NotificationsPage(): JSX.Element {
               <ThreadRow
                 key={t.key}
                 thread={t}
+                state={states.get(t.key)}
+                newChip={filter === 'all'}
                 reason={REASON_ORDER.find((r) => reasons.has(r)) ?? null}
                 onRead={() => {
                   const ids = t.items.filter((i) => !i.read).map((i) => i.id)
@@ -306,14 +313,26 @@ export default function NotificationsPage(): JSX.Element {
   )
 }
 
-function ThreadRow({ thread, reason, onRead }: { thread: InboxThread; reason: ThreadReason | null; onRead: () => void }): JSX.Element {
+function ThreadRow({
+  thread,
+  state,
+  newChip,
+  reason,
+  onRead,
+}: {
+  thread: InboxThread
+  state: RowState | undefined
+  /** The "new" chip: on the All tab only (every Unread row is new, and tinted). */
+  newChip: boolean
+  reason: ThreadReason | null
+  onRead: () => void
+}): JSX.Element {
   const latest = thread.items[0] as InboxItem
-  const Icon = INBOX_ICON[thread.target?.kind ?? latest.kind]
   const more = thread.items.length - 1
   const unread = thread.unread > 0
   return (
     <li className={cn('flex items-start gap-3 px-3 py-2.5 sm:px-4', unread ? 'bg-forge-500/5' : 'bg-transparent')} data-read={!unread} data-testid="inbox-thread" data-events={thread.items.length}>
-      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
+      <ThreadIcon thread={thread} state={state} />
       {/* Touch: the thread link covers its whole text column (the meta line holds no links). */}
       <div className="relative min-w-0 flex-1">
         <Link href={inboxHref(latest)} onClick={onRead} className="block text-dense hover:underline coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-2.5 coarse:after:content-['']">
@@ -334,7 +353,7 @@ function ThreadRow({ thread, reason, onRead }: { thread: InboxThread; reason: Th
               {REASON_LABEL[reason]}
             </span>
           ) : null}
-          {unread ? (
+          {unread && newChip ? (
             <span className="ml-1.5 whitespace-nowrap rounded bg-forge-700 px-1 align-middle text-[10px] font-semibold uppercase text-white">
               {thread.unread > 1 ? `${thread.unread} new` : 'new'}
             </span>
