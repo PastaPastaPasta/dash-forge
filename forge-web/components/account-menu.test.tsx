@@ -10,6 +10,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
+const dpns = vi.hoisted(() => ({ name: null as string | null }))
 const session = vi.hoisted(() => ({
   storage: 'vault' as 'vault' | 'session',
   forget: vi.fn(async () => undefined),
@@ -20,7 +21,7 @@ vi.mock('@/lib/constants', async (orig) => {
   const real = await orig<typeof import('@/lib/constants')>()
   return { ...real, ACTIVE_NETWORK: { ...real.ACTIVE_NETWORK, network: 'testnet' } }
 })
-vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => null }))
+vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => dpns.name }))
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: ID,
@@ -39,6 +40,7 @@ const { AccountMenu } = await import('./app-header')
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
+  dpns.name = null
   session.storage = 'vault'
   session.forget.mockClear()
   session.logout.mockClear()
@@ -96,4 +98,13 @@ it('a pasted key: one Sign out that drops it, no Lock', async () => {
   await act(async () => signOut().click())
   expect(session.logout).toHaveBeenCalled()
   expect(session.forget).not.toHaveBeenCalled()
+})
+
+it('shows your own name alone, the full id in its title; the short id until a name is known', async () => {
+  await act(async () => root.render(<AccountMenu identity={ID} balance="2644496260" pasted={false} onLogout={session.logout} />))
+  expect(host.querySelector('[data-testid="identity-id"]')).not.toBeNull()
+  dpns.name = 'w18contrib.dash'
+  await act(async () => root.render(<AccountMenu identity={ID} balance="2644496261" pasted={false} onLogout={session.logout} />))
+  expect(host.querySelector('[data-testid="identity-id"]')).toBeNull()
+  expect(host.querySelector('[data-name]')?.getAttribute('title')).toBe(`w18contrib.dash · ${ID}`)
 })

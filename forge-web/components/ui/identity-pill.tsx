@@ -23,23 +23,26 @@ export interface IdentityPillProps {
   chosenName?: boolean
   /** A narrow list: once a name shows, no short id; the full id is in the name's title. */
   nameOnly?: boolean
+  /** The name wraps onto more lines instead of being cut off (a page's own heading, not a list row). */
+  wrap?: boolean
   className?: string
 }
 
-export function IdentityPill({ identityId, name, chosenName = false, nameOnly = false, className }: IdentityPillProps): JSX.Element {
+export function IdentityPill({ identityId, name, chosenName = false, nameOnly = false, wrap = false, className }: IdentityPillProps): JSX.Element {
   return (
     <span
       className={cn(
         // One line, never a 2-4-line pill on a phone: the name ellipsizes, the id and the
-        // avatar keep their width (L-58). The full name is in the title.
-        'inline-flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-full py-0.5 pl-0.5 pr-2 text-dense',
+        // avatar keep their width (L-58). The full name is in the title. `wrap`: a heading's whole name.
+        'inline-flex min-w-0 max-w-full items-center gap-1.5 py-0.5 pl-0.5 pr-2 text-dense',
+        wrap ? 'whitespace-normal rounded-2xl' : 'whitespace-nowrap rounded-full',
         'bg-anvil-100 text-anvil-700 dark:bg-anvil-800 dark:text-anvil-200',
         className,
       )}
     >
       <Identicon seed={identityId} size={20} />
       {name ? (
-        <span className={cn('min-w-0 truncate font-medium', chosenName ? 'text-anvil-800 dark:text-anvil-100' : 'text-dash-600 dark:text-dash-400')} title={nameOnly ? `${name} · ${identityId}` : name} data-name={chosenName ? 'chosen' : 'dpns'}>
+        <span className={cn('min-w-0 font-medium', wrap ? '[overflow-wrap:anywhere]' : 'truncate', chosenName ? 'text-anvil-800 dark:text-anvil-100' : 'text-dash-600 dark:text-dash-400')} title={nameOnly ? `${name} · ${identityId}` : name} data-name={chosenName ? 'chosen' : 'dpns'}>
           {name}
         </span>
       ) : null}
