@@ -365,6 +365,11 @@ describe('thread cursor pruning (wave 21)', () => {
     }
     await pollOnce(failing, 'devnet', FORGE, ME, { now: t + 1 })
     expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toEqual({ at: t - 5 })
+    // Caught up only before the cursor went idle: that read may predate what the cursor read.
+    await idbPut('inbox', `devnet:${ME}:idleCursors`, { [`reviews:${OLD_PR_ID}`]: 10 })
+    await idbPut('inbox', `devnet:${ME}:s2CaughtUp`, 9)
+    await pollOnce(failing, 'devnet', FORGE, ME, { now: t + 1 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toEqual({ at: t - 5 })
     // It reads a short page (caught up, though its cursor never moves): the cursor goes.
     await pollOnce(chainSdk([]), 'devnet', FORGE, ME, { now: t + 2 })
     expect(await idbGet('inbox', `devnet:${ME}:cursor:myReviews`)).toEqual({ at: t - 10 })
