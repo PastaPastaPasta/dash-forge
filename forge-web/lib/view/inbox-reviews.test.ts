@@ -197,13 +197,16 @@ describe('the S2 feed', () => {
     await pollOnce(sdk, 'devnet', FORGE, ME, { now: 2000 })
     // v1 was within what #2's own feed read: not stored again (a pruned one stays gone).
     expect((await loadItems('devnet', ME)).map((i) => i.id)).toEqual(['v2'])
-    // The old cursors stay until the S2 feed is past them all (1700), then go.
-    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${PR_ID}`)).toEqual({ at: 1550 })
+    // A cursor of a PR of mine goes once the S2 feed is past it (1600 > 1550); OLD_PR_ID's (1700)
+    // is not past yet.
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${PR_ID}`)).toBeUndefined()
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toEqual({ at: 1700 })
     const later = chainSdk([review('v1', PR_ID, 1500), review('v2', PR_ID, 1600), review('v3', PR_ID, 1800)])
     await pollOnce(later, 'devnet', FORGE, ME, { now: 3000 })
     expect((await loadItems('devnet', ME)).map((i) => i.id).sort()).toEqual(['v2', 'v3'])
     expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${PR_ID}`)).toBeUndefined()
-    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toBeUndefined()
+    // A PR the S2 page never named is not known to be mine: its cursor waits to age out.
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toEqual({ at: 1700 })
   })
 })
 
@@ -287,30 +290,75 @@ describe('reviews on PRs I follow but did not open (wave 21)', () => {
 
 describe('thread cursor pruning (wave 21)', () => {
   const now = 100 * STALE_CURSOR_MS
+  const DAY = 24 * 60 * 60_000
 
-  it('drops only the cursors of threads no longer followed that went quiet', () => {
+  it('counts idle time from when a cursor stopped being followed, not from its last document', () => {
     const cursors = new Map([
       ['comments:live', { at: 1 }],
-      ['comments:old', { at: now - STALE_CURSOR_MS - 1 }],
-      ['reviews:recent', { at: now - 1000 }],
+      ['comments:quiet', { at: 1 }],
+      ['comments:long-idle', { at: 1 }],
     ])
-    expect(staleThreadCursors(cursors, new Set(['comments:live']), now)).toEqual(['comments:old'])
+    const r = staleThreadCursors(cursors, new Set(['comments:live']), { 'comments:long-idle': now - STALE_CURSOR_MS, 'comments:live': 5 }, now)
+    expect(r.drop).toEqual(['comments:long-idle'])
+    // A cursor just unplanned starts its idle time now; a planned one leaves the record.
+    expect(r.idle).toEqual({ 'comments:quiet': now })
   })
 
-  it('keeps at most MAX_STALE_CURSORS recent ones, the newest', () => {
-    const cursors = new Map(Array.from({ length: MAX_STALE_CURSORS + 2 }, (_, i) => [`comments:t${i}`, { at: now - i }] as const))
-    expect(staleThreadCursors(cursors, new Set(), now)).toEqual([`comments:t${MAX_STALE_CURSORS}`, `comments:t${MAX_STALE_CURSORS + 1}`])
+  it('past MAX_STALE_CURSORS drops the longest idle, never one idle under a week', () => {
+    const n = MAX_STALE_CURSORS + 3
+    const cursors = new Map(Array.from({ length: n }, (_, i) => [`comments:t${i}`, { at: 1 }] as const))
+    const idle = Object.fromEntries(Array.from({ length: n }, (_, i) => [`comments:t${i}`, i < n - 1 ? now - i : now - 8 * DAY]))
+    expect(staleThreadCursors(cursors, new Set(), idle, now).drop).toEqual([`comments:t${n - 1}`])
   })
 
-  it('a poll deletes a stale comment cursor and keeps the followed ones', async () => {
+  it('keeps what `keep` names however long idle', () => {
+    const cursors = new Map([['reviews:x', { at: 5 }]])
+    expect(staleThreadCursors(cursors, new Set(), { 'reviews:x': 0 }, now, () => true).drop).toEqual([])
+  })
+
+  it('a poll deletes a cursor idle 30 days and keeps the followed and recently idle ones', async () => {
     const t = 10 * STALE_CURSOR_MS
     await idbPut('inbox', `devnet:${ME}:subs`, { ...subsWith([myPr({ reason: 'commented' })]), at: t })
     await idbPut('inbox', `devnet:${ME}:cursor:comments:${PR_ID}`, { at: 1 })
     await idbPut('inbox', `devnet:${ME}:cursor:comments:${OLD_PR_ID}`, { at: 1 })
-    await idbPut('inbox', `devnet:${ME}:cursor:comments:GONE-RECENT`, { at: t - 1000 })
+    await idbPut('inbox', `devnet:${ME}:cursor:comments:QUIET`, { at: 1 })
+    await idbPut('inbox', `devnet:${ME}:idleCursors`, { [`comments:${OLD_PR_ID}`]: t - STALE_CURSOR_MS })
     await pollOnce(chainSdk([]), 'devnet', FORGE, ME, { now: t + 1 })
     expect(await idbGet('inbox', `devnet:${ME}:cursor:comments:${PR_ID}`)).toBeDefined()
     expect(await idbGet('inbox', `devnet:${ME}:cursor:comments:${OLD_PR_ID}`)).toBeUndefined()
-    expect(await idbGet('inbox', `devnet:${ME}:cursor:comments:GONE-RECENT`)).toEqual({ at: t - 1000 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:comments:QUIET`)).toEqual({ at: 1 })
+    expect(await idbGet('inbox', `devnet:${ME}:idleCursors`)).toEqual({ 'comments:QUIET': t + 1 })
+  })
+
+  it('prunes nothing against an incomplete subscription set', async () => {
+    const t = 10 * STALE_CURSOR_MS
+    await idbPut('inbox', `devnet:${ME}:subs`, { ...subsWith([]), at: t, incomplete: ['comments you wrote'] })
+    await idbPut('inbox', `devnet:${ME}:cursor:comments:${OLD_PR_ID}`, { at: 1 })
+    await idbPut('inbox', `devnet:${ME}:idleCursors`, { [`comments:${OLD_PR_ID}`]: 0 })
+    await pollOnce(chainSdk([]), 'devnet', FORGE, ME, { now: t + 1 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:comments:${OLD_PR_ID}`)).toEqual({ at: 1 })
+  })
+
+  it("with S2, a watched PR's review cursor survives being unplanned and is never taken over", async () => {
+    const W = 'Bq5yLx3kzN2VYn8uEj1QJb7aSpP6HcT4wRfDmZ9oGeKt'
+    await idbPut('inbox', `devnet:${ME}:subs`, subsWith([myPr()], { toAuthor: true, author: false }))
+    await idbPut('inbox', `devnet:${ME}:cursor:reviews:${W}`, { at: 1400 })
+    const mine = { type: 'review', $id: 'v9', $ownerId: OTHER, $createdAt: 1600, patchId: PR_ID, 'patchId.$ownerId': ME, verdict: 1 }
+    await pollOnce(chainSdk([mine]), 'devnet', FORGE, ME, { now: 2000 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:myReviews`)).toEqual({ at: 1600 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${W}`)).toEqual({ at: 1400 })
+  })
+
+  it('with S2, an idle review cursor stays until the S2 feed is past it', async () => {
+    const t = 10 * STALE_CURSOR_MS
+    await idbPut('inbox', `devnet:${ME}:subs`, { ...subsWith([myPr()], { toAuthor: true, author: false }), at: t })
+    await idbPut('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`, { at: t - 5 })
+    await idbPut('inbox', `devnet:${ME}:idleCursors`, { [`reviews:${OLD_PR_ID}`]: 0 })
+    await idbPut('inbox', `devnet:${ME}:cursor:myReviews`, { at: t - 10 })
+    await pollOnce(chainSdk([]), 'devnet', FORGE, ME, { now: t + 1 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toEqual({ at: t - 5 })
+    await idbPut('inbox', `devnet:${ME}:cursor:myReviews`, { at: t })
+    await pollOnce(chainSdk([]), 'devnet', FORGE, ME, { now: t + 2 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${OLD_PR_ID}`)).toBeUndefined()
   })
 })
