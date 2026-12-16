@@ -25,6 +25,7 @@ import {
   inboxEmpty,
   INBOX_FILTERS,
   MAX_REPOS,
+  MAX_REPO_THREADS,
   MAX_THREADS,
   groupThreads,
   inboxReachNote,
@@ -48,6 +49,7 @@ const REASON_LABEL: Readonly<Record<ThreadReason, string>> = {
   'review-requested': 'review requested',
   reviewed: 'reviewed',
   mentioned: 'mention',
+  watching: 'your repo',
 }
 /** The one reason a row shows: the most specific. */
 const REASON_ORDER: readonly ThreadReason[] = ['review-requested', 'assigned', 'mentioned', 'author', 'reviewed', 'commented']
@@ -260,7 +262,7 @@ export default function NotificationsPage(): JSX.Element {
                 <ul className="list-inside list-disc space-y-1 text-anvil-600 dark:text-anvil-300">
                   <li>
                     {plural(counts.member, 'repo')} you own or belong to: new issues and pull
-                    requests{prefs?.pushes ? ', pushes' : ''}.
+                    requests{prefs?.pushes ? ', pushes' : ''}, and, where you can write, comments on the {MAX_REPO_THREADS} newest issues and pull requests of the last two weeks.
                   </li>
                   <li>
                     {plural(counts.watched, 'repo')} you watch (on every device): new issues and pull

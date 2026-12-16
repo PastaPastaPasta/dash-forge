@@ -168,8 +168,12 @@ export interface RepoSub {
   readonly reason: RepoReason
 }
 
-/** Why I follow a thread: I opened it, commented, was assigned, was asked to review, reviewed, or was mentioned. */
-export type ThreadReason = 'author' | 'commented' | 'assigned' | 'review-requested' | 'reviewed' | 'mentioned'
+/**
+ * Why I follow a thread: I opened it, commented, was assigned, was asked to review, reviewed, or
+ * was mentioned; or (`watching`, never stored) it is a recent thread in a repo I belong to
+ * ({@link withRepoThreads}).
+ */
+export type ThreadReason = 'author' | 'commented' | 'assigned' | 'review-requested' | 'reviewed' | 'mentioned' | 'watching'
 
 export interface ThreadSub {
   readonly id: string
@@ -1224,7 +1228,8 @@ export async function pollOnce(
   const hideWatch = hideWatchRepos(stored, now)
   // The repos already checked for having been made public: each is checked once, ever.
   const checked: Record<string, RepoPublicVerdict> = { ...((await idbGet<Record<string, RepoPublicVerdict>>('inbox', `${p}repoPublic`)) ?? {}) }
-  const feeds = planFeeds(subs, prefs, me, new Set(hideWatch.keys()), new Set(Object.keys(checked)))
+  // Also the recent threads of my repos, for their comments ({@link withRepoThreads}; not stored).
+  const feeds = planFeeds(withRepoThreads(subs, stored, now), prefs, me, new Set(hideWatch.keys()), new Set(Object.keys(checked)))
   // When each feed was first watched (planned, not first read: a round may reach it minutes
   // later). One record for all feeds; only feeds still watched are kept. A repo's events read
   // for hides only start from its oldest new issue or PR in the inbox.
@@ -1352,8 +1357,14 @@ export async function pollOnce(
     if (stopped()) break
     const unread = oldReviews.size === 0 ? docs : docs.filter((d) => !readByOldFeed(d, oldReviews))
     await noteHides(feed, docs)
-    await store(toItems(feed, unread, me, name))
+    const found = toItems(feed, unread, me, name)
+    await store(found)
     if (stopped()) break
+    // A comment that mentions me: I follow its thread from then on, as for an issue or PR that does
+    // (a thread of my repo's that I only watched stays followed once it leaves the recent ones).
+    if (feed.kind === 'comments') {
+      for (const it of found) if (it.reason === 'mention' && !stopped()) await noteParticipation(network, me, feed.thread.id, 'mentioned', it.at - 1)
+    }
     const page = parseDocs(baseDoc, docs).map((d) => ({ at: d.$createdAt, id: d.$id }))
     const next = advanceCursor(cursor, page, feedLimit(f))
     await idbPut('inbox', key, next)
@@ -1375,6 +1386,34 @@ export async function pollOnce(
     await idbPut('inbox', `${p}subs`, subs)
   }
   return { added, feedsRead: round.length - failed, feedsTotal: feeds.length, failed: failed + backfillsFailed, subs }
+}
+
+/** The roles whose repos' recent threads I follow ({@link withRepoThreads}): a member who acts on them. */
+const REPO_THREAD_REASONS: ReadonlySet<RepoReason> = new Set<RepoReason>(['owner', 'maintainer', 'writer', 'triage'])
+/** How far back a repo's new issues and PRs are followed for their comments. */
+export const REPO_THREAD_WINDOW_MS = 14 * 24 * 60 * 60_000
+/** How many of them at most, the newest first. */
+export const MAX_REPO_THREADS = 10
+
+/**
+ * `subs` also following the newest issues and PRs opened in the repos I own or belong to (the new
+ * issue and PR notifications in `items`), for their comments and state changes, as GitHub's
+ * watching does for a repo's members: someone's comment there, a mention of me in it, reaches me
+ * though I never took part. Computed for each poll, never stored: the stored subscriptions and
+ * the reason filters stay what I took part in.
+ */
+export function withRepoThreads(subs: Subscriptions, items: readonly InboxItem[], now: number): Subscriptions {
+  const repos = new Map(subs.repos.filter((r) => REPO_THREAD_REASONS.has(r.reason)).map((r) => [r.repo.id, r.repo]))
+  const followed = new Set(subs.threads.map((t) => t.id))
+  const extra: ThreadSub[] = []
+  for (const it of [...items].sort((a, b) => b.at - a.at)) {
+    if (extra.length >= MAX_REPO_THREADS || it.at < now - REPO_THREAD_WINDOW_MS) break
+    const repo = repos.get(it.repo.id)
+    if ((it.kind !== 'issue' && it.kind !== 'pull') || it.target === undefined || repo === undefined || followed.has(it.id)) continue
+    followed.add(it.id)
+    extra.push({ id: it.id, kind: it.target.kind, number: it.target.number, title: it.target.title, repo, reason: 'watching', reasons: ['watching'], since: it.at, author: it.actor })
+  }
+  return extra.length === 0 ? subs : { ...subs, threads: [...subs.threads, ...extra] }
 }
 
 /**
@@ -1500,6 +1539,6 @@ export function threadReasons(thread: InboxThread, subs: ReadonlyMap<string, Thr
 
 /** Whether a thread passes a reason filter: Participating is any part I took (not a repo I only watch). */
 export function matchesFilter(reasons: ReadonlySet<ThreadReason>, filter: InboxFilter): boolean {
-  if (filter === 'participating') return reasons.size > 0
+  if (filter === 'participating') return [...reasons].some((r) => r !== 'watching')
   return reasons.has(filter)
 }
