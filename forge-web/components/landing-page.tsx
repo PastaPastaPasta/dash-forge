@@ -36,7 +36,20 @@ import { faucetUrl } from '@/components/top-up-sheet'
 import { verifyGuideUrl } from '@/lib/build-info'
 import { cn } from '@/lib/utils'
 
+/** The landing as a signed-out visitor sees it, inside the page's shell ({@link LandingContent}). */
 export function LandingPage(): JSX.Element {
+  return (
+    <AppShell wide>
+      <LandingContent />
+    </AppShell>
+  )
+}
+
+/**
+ * The landing's body. `data-landing`: hidden before the first paint in a browser that signed in
+ * before, until the app knows whether to show the home instead (`components/home-page.tsx`).
+ */
+export function LandingContent(): JSX.Element {
   const { sdk, ready, connection, network, status: sdkStatus, retry: retrySdk } = useSdk()
   // Not while Platform is unreachable: a comparison run then only reports that it could not run.
   const quorum = useQuorumCheck(network, connection === 'trusted')
@@ -79,7 +92,7 @@ export function LandingPage(): JSX.Element {
   const testNetwork = isTestNetwork()
 
   return (
-    <AppShell wide>
+    <div data-landing="">
       {/* Hero */}
       <section className="mx-auto max-w-3xl pb-2 pt-6 text-center sm:pt-10">
         <h1 className="text-3xl leading-tight tracking-tight sm:text-5xl">
@@ -227,7 +240,7 @@ export function LandingPage(): JSX.Element {
           </ol>
         </details>
       </section>
-    </AppShell>
+    </div>
   )
 }
 

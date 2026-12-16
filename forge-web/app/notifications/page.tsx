@@ -20,7 +20,7 @@ import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge
 import { useAuth } from '@/contexts/auth-context'
 import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
 import { NOTIFY_URL } from '@/lib/notify/config'
-import { repoHref } from '@/hooks/use-query-param'
+import { inboxHref } from '@/components/inbox-href'
 import {
   inboxEmpty,
   INBOX_FILTERS,
@@ -61,14 +61,6 @@ const ICON: Readonly<Record<InboxItem['kind'], typeof Bell>> = {
   push: GitCommit,
   madePublic: Globe,
   repoPublic: Globe,
-}
-
-function hrefOf(item: InboxItem): string {
-  const addr = { owner: item.repo.ownerId, name: item.repo.name, repoId: item.repo.id }
-  // A repo made public: its home, where its code now shows.
-  if (item.kind === 'repoPublic') return repoHref('/repo', addr)
-  if (!item.target) return repoHref('/repo/commits', addr)
-  return repoHref(item.target.kind === 'issue' ? '/repo/issue' : '/repo/pull', addr, { number: String(item.target.number) })
 }
 
 export default function NotificationsPage(): JSX.Element {
@@ -333,7 +325,7 @@ function ThreadRow({ thread, reason, onRead }: { thread: InboxThread; reason: Th
       <Icon className="mt-0.5 h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
       {/* Touch: the thread link covers its whole text column (the meta line holds no links). */}
       <div className="relative min-w-0 flex-1">
-        <Link href={hrefOf(latest)} onClick={onRead} className="block text-dense hover:underline coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-2.5 coarse:after:content-['']">
+        <Link href={inboxHref(latest)} onClick={onRead} className="block text-dense hover:underline coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-2.5 coarse:after:content-['']">
           <span className="font-mono text-anvil-500 dark:text-anvil-400">{thread.repo.name}</span>
           {thread.target ? (
             <>
