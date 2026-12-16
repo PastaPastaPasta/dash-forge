@@ -303,8 +303,9 @@ export function feedKey(f: Feed): string {
 const REPO_PUBLIC_REASONS: ReadonlySet<RepoReason> = new Set<RepoReason>(['maintainer', 'writer', 'triage', 'reader'])
 
 /**
- * Every feed a subscription set implies, threads first (they are the most personal). The reviews
- * on my PRs (`me`) are one feed where forge-collab has S2 `toAuthor`, else one per PR I opened.
+ * Every feed a subscription set implies, threads first (they are the most personal). Each
+ * followed PR's reviews are its own feed, but the reviews on my PRs (`me`) are one feed where
+ * forge-collab has S2 `toAuthor`.
  * `hideWatch`: the watched repos whose events are read for hides only ({@link hideWatchRepos}).
  * `repoPublicChecked`: the repos already checked for having been made public (never again).
  */
@@ -319,7 +320,9 @@ export function planFeeds(
   const reviewsOnMine = subs.reviewIndexes?.toAuthor === true && me !== undefined
   for (const t of subs.threads) {
     feeds.push({ kind: 'comments', thread: t })
-    if (!reviewsOnMine && t.kind === 'pull' && t.reason === 'author') feeds.push({ kind: 'reviews', thread: t })
+    // Every followed PR's reviews, as its comments: a review that mentions me on a PR I watch or
+    // took part in reaches me. The S2 feed already reads those on the PRs I opened.
+    if (t.kind === 'pull' && !(reviewsOnMine && has(t, 'author'))) feeds.push({ kind: 'reviews', thread: t })
   }
   if (reviewsOnMine) feeds.push({ kind: 'myReviews', owner: me, threads: subs.threads.filter((t) => t.kind === 'pull') })
   const threadsByRepo = new Map<string, ThreadSub[]>()
@@ -466,15 +469,58 @@ export function backfillWindow(thread: ThreadSub, cursor: Cursor, floor: number)
   return (at) => at > from && at <= cursor.at
 }
 
-/** What the per-PR review feeds read before the S2 feed took over: PR id → its cursor. */
-async function oldReviewCursors(prefix: string): Promise<Map<string, Cursor>> {
+/**
+ * What the per-PR review feeds read before the S2 feed took over: PR id → its cursor. `live`: the
+ * PRs whose own review feed is still read (PRs I follow but did not open), never taken over.
+ */
+async function oldReviewCursors(prefix: string, live: ReadonlySet<string>): Promise<Map<string, Cursor>> {
   const out = new Map<string, Cursor>()
   const head = `${prefix}cursor:reviews:`
   for (const [k, v] of await idbEntries<unknown>('inbox', head)) {
     const c = asCursor(v)
-    if (c !== undefined) out.set(k.slice(head.length), c)
+    const id = k.slice(head.length)
+    if (c !== undefined && !live.has(id)) out.set(id, c)
   }
   return out
+}
+
+/** How long a thread's comment or review cursor is kept once the thread is no longer followed. */
+export const STALE_CURSOR_MS = 30 * 24 * 60 * 60_000
+/** Cursors of threads no longer followed kept at most, the most recent first. */
+export const MAX_STALE_CURSORS = 200
+const THREAD_CURSOR_KINDS = ['comments', 'reviews'] as const
+
+/**
+ * The thread cursors (`comments:<id>`, `reviews:<id>`) to delete: of the threads no feed follows
+ * now (`planned`), those whose cursor is older than {@link STALE_CURSOR_MS} and, past
+ * {@link MAX_STALE_CURSORS}, the oldest. A thread followed again later starts from then (its
+ * cursor is planned anew), as a new one does; a recent one keeps where it was.
+ */
+export function staleThreadCursors(cursors: ReadonlyMap<string, Cursor>, planned: ReadonlySet<string>, now: number): string[] {
+  const idle = [...cursors].filter(([k]) => !planned.has(k)).sort((a, b) => b[1].at - a[1].at)
+  return idle.filter(([, c], i) => i >= MAX_STALE_CURSORS || c.at < now - STALE_CURSOR_MS).map(([k]) => k)
+}
+
+/**
+ * Deletes the stale thread cursors ({@link staleThreadCursors}) under `prefix`, keeping any a read
+ * moved meanwhile. `takeover`: the S2 feed is read, which drops the review cursors itself once past
+ * them; until then they say which reviews on my PRs were read, so they are left alone.
+ */
+async function pruneThreadCursors(prefix: string, planned: ReadonlySet<string>, takeover: boolean, now: number, stopped: () => boolean): Promise<void> {
+  const cursors = new Map<string, Cursor>()
+  for (const kind of takeover ? (['comments'] as const) : THREAD_CURSOR_KINDS) {
+    const head = `${prefix}cursor:${kind}:`
+    for (const [k, v] of await idbEntries<unknown>('inbox', head)) {
+      const c = asCursor(v)
+      if (c !== undefined) cursors.set(k.slice(prefix.length + 'cursor:'.length), c)
+    }
+  }
+  for (const fk of staleThreadCursors(cursors, planned, now)) {
+    if (stopped()) return
+    const key = `${prefix}cursor:${fk}`
+    const at = cursors.get(fk)!.at
+    await idbUpdate<unknown>('inbox', key, (v) => (asCursor(v)?.at === at ? [[key, undefined]] : []))
+  }
 }
 
 /**
@@ -1382,6 +1428,7 @@ export async function pollOnce(
   }
   if (stopped()) return { added: 0, feedsRead: 0, feedsTotal: feeds.length, failed: 0, subs }
   await idbPut('inbox', `${p}seen`, seen)
+  const liveReviewFeeds = new Set(feeds.flatMap((f) => (f.kind === 'reviews' ? [f.thread.id] : [])))
   const { round, next } = pickRound(feeds, roundOffsets.get(p) ?? 0)
   roundOffsets.set(p, next)
 
@@ -1455,7 +1502,7 @@ export async function pollOnce(
     const cursor = kept !== undefined && f.kind === 'state' && f.type === 'transition' && f.threads.length === 0 && kept.at < now - BACKFILL_MS ? { at: now - BACKFILL_MS } : kept ?? start
     // The S2 feed after per-PR review feeds (an earlier build, or a contract without S2): what
     // each PR's feed already read is not stored again, so a pruned notification stays gone.
-    const oldReviews = f.kind === 'myReviews' ? await oldReviewCursors(p) : new Map<string, Cursor>()
+    const oldReviews = f.kind === 'myReviews' ? await oldReviewCursors(p, liveReviewFeeds) : new Map<string, Cursor>()
     // A repo's state feed is shared by its threads: a thread that joined it after the cursor
     // moved past its events is read once from its own history (L-17).
     if (f.kind === 'state') {
@@ -1537,6 +1584,8 @@ export async function pollOnce(
   if (added > 0 && !stopped()) {
     for (const id of itemsToDrop(await loadItems(network, me))) await idbDelete('inbox', `${p}item:${id}`)
   }
+  // Where the S2 feed is read, it takes over (and drops) the per-PR review cursors left from before.
+  if (!stopped()) await pruneThreadCursors(p, new Set(Object.keys(seen)), feeds.some((f) => f.kind === 'myReviews'), now, stopped)
   if (hides !== hidesBefore && !stopped()) await idbPut('inbox', `${p}hides`, pruneHides(hides))
   // A mark made on an issue or PR document before its thread was known moves to the thread, so the
   // thread's other items (comments, state changes) are read up to it too.

@@ -20,6 +20,9 @@ import {
   planFeeds,
   pollOnce,
   reviewIndexes,
+  MAX_STALE_CURSORS,
+  STALE_CURSOR_MS,
+  staleThreadCursors,
   toItems,
   withReviewedThreads,
   type Feed,
@@ -102,6 +105,8 @@ describe('planFeeds with S2', () => {
   it('reads the reviews on my PRs as one feed, past the thread cap', () => {
     const feeds = planFeeds(subsWith([myPr(), comment], { toAuthor: true, author: false }), DEFAULT_PREFS, ME)
     expect(feeds.map(feedKey)).not.toContain(`reviews:${PR_ID}`)
+    // A PR I only commented on keeps its own review feed: the S2 feed reads only mine.
+    expect(feeds.map(feedKey)).toContain('reviews:C')
     const mine = feeds.find((f) => f.kind === 'myReviews')
     expect(mine).toMatchObject({ kind: 'myReviews', owner: ME })
     expect(mine && mine.kind === 'myReviews' ? mine.threads.map((t) => t.id) : []).toEqual([PR_ID, 'C'])
@@ -254,5 +259,58 @@ describe('computeSubscriptions with S3 (QW2-009)', () => {
     expect(sdk.queries.some(isReviewQuery)).toBe(false)
     expect(subs.threads).toEqual([])
     expect(subs.reviewIndexes).toEqual(NO_REVIEW_INDEXES)
+  })
+})
+
+describe('reviews on PRs I follow but did not open (wave 21)', () => {
+  const WATCHED_ID = 'Bq5yLx3kzN2VYn8uEj1QJb7aSpP6HcT4wRfDmZ9oGeKt'
+  const watched = myPr({ id: WATCHED_ID, number: 9, reason: 'watching', reasons: ['watching'], author: OTHER, since: 100 })
+  const mention = (id: string, at: number): Record<string, unknown> => ({ type: 'review', $id: id, $ownerId: OTHER, $createdAt: at, patchId: WATCHED_ID, verdict: 3, body: `@${ME} can you look?` })
+
+  it('a review that mentions me on a watched PR is a mention', () => {
+    expect(toItems({ kind: 'reviews', thread: watched }, [mention('m1', 500)] as never, ME)).toEqual([
+      expect.objectContaining({ id: 'm1', kind: 'review', reason: 'mention', target: { kind: 'pull', number: 9, title: 'Fix' } }),
+    ])
+  })
+
+  it("a poll with S2 reads the watched PR's own review feed and never takes its cursor over", async () => {
+    await idbPut('inbox', `devnet:${ME}:subs`, subsWith([myPr(), myPr({ id: WATCHED_ID, number: 9, reason: 'commented', author: OTHER, since: 100 })], { toAuthor: true, author: false }))
+    await idbPut('inbox', `devnet:${ME}:seen`, { [`reviews:${WATCHED_ID}`]: 100 })
+    const sdk = chainSdk([mention('m1', 1500)])
+    await pollOnce(sdk, 'devnet', FORGE, ME, { now: 2000 })
+    expect((await loadItems('devnet', ME)).map((i) => [i.id, i.reason])).toEqual([['m1', 'mention']])
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${WATCHED_ID}`)).toEqual({ at: 1500 })
+    await pollOnce(chainSdk([mention('m1', 1500)]), 'devnet', FORGE, ME, { now: 3000 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:reviews:${WATCHED_ID}`)).toEqual({ at: 1500 })
+  })
+})
+
+describe('thread cursor pruning (wave 21)', () => {
+  const now = 100 * STALE_CURSOR_MS
+
+  it('drops only the cursors of threads no longer followed that went quiet', () => {
+    const cursors = new Map([
+      ['comments:live', { at: 1 }],
+      ['comments:old', { at: now - STALE_CURSOR_MS - 1 }],
+      ['reviews:recent', { at: now - 1000 }],
+    ])
+    expect(staleThreadCursors(cursors, new Set(['comments:live']), now)).toEqual(['comments:old'])
+  })
+
+  it('keeps at most MAX_STALE_CURSORS recent ones, the newest', () => {
+    const cursors = new Map(Array.from({ length: MAX_STALE_CURSORS + 2 }, (_, i) => [`comments:t${i}`, { at: now - i }] as const))
+    expect(staleThreadCursors(cursors, new Set(), now)).toEqual([`comments:t${MAX_STALE_CURSORS}`, `comments:t${MAX_STALE_CURSORS + 1}`])
+  })
+
+  it('a poll deletes a stale comment cursor and keeps the followed ones', async () => {
+    const t = 10 * STALE_CURSOR_MS
+    await idbPut('inbox', `devnet:${ME}:subs`, { ...subsWith([myPr({ reason: 'commented' })]), at: t })
+    await idbPut('inbox', `devnet:${ME}:cursor:comments:${PR_ID}`, { at: 1 })
+    await idbPut('inbox', `devnet:${ME}:cursor:comments:${OLD_PR_ID}`, { at: 1 })
+    await idbPut('inbox', `devnet:${ME}:cursor:comments:GONE-RECENT`, { at: t - 1000 })
+    await pollOnce(chainSdk([]), 'devnet', FORGE, ME, { now: t + 1 })
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:comments:${PR_ID}`)).toBeDefined()
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:comments:${OLD_PR_ID}`)).toBeUndefined()
+    expect(await idbGet('inbox', `devnet:${ME}:cursor:comments:GONE-RECENT`)).toEqual({ at: t - 1000 })
   })
 })
