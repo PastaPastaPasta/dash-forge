@@ -133,6 +133,7 @@ export {
   REACH_MAX_COMMITS,
   reachBase,
   reachKey,
+  runCommitReach,
   settleCommitReach,
   subscribeCommitReach,
   type CommitReach,

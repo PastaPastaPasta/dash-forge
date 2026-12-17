@@ -12,47 +12,49 @@ import type { BrowseReader } from '@/lib/browse'
 import { repoKey } from '@/lib/repo'
 import {
   commitReach,
-  findInHistory,
   holdCommitReach,
   pinnedAt,
   reachBase,
   reachKey,
+  runCommitReach,
   selectRef,
-  settleCommitReach,
   subscribeCommitReach,
   type PinnedReach,
   type RepoHome,
   type ReachBase,
-  type ReachResult,
 } from '@/lib/view'
 
-/** The walk a page with `pinned` in its URL runs, or null: no pinned commit, a ref's own tip, or no default branch. */
-function reachFor(home: RepoHome, pinned: string | undefined): { key: string; base: ReachBase } | null {
+/**
+ * The view of the commit page with `pinned` in its URL, or null: no pinned commit, a ref's own
+ * tip, or no default branch.
+ */
+function reachFor(home: RepoHome, pinned: string | undefined): { view: string; base: ReachBase } | null {
   if (pinned === undefined || pinnedAt(pinned, home.branches, home.tags, home.defaultBranch) !== undefined) return null
   const base = reachBase(home.branches, home.defaultBranch)
-  return base === null ? null : { key: reachKey(repoKey(home.repo), pinned, base), base }
+  return base === null ? null : { view: reachKey(repoKey(home.repo), pinned, base), base }
 }
 
 const NO_SUBSCRIPTION = (): (() => void) => () => undefined
 
-/** The card's view of the walk for `pinned`: undefined when none runs or ran on this page. */
+/** The card's view of the walk for `pinned`: undefined when no commit page holds it open. */
 export function useCommitReach(home: RepoHome, pinned: string | undefined): PinnedReach | undefined {
   const reach = reachFor(home, pinned)
-  const key = reach?.key
+  const view = reach?.view
   const result = useSyncExternalStore(
-    key === undefined ? NO_SUBSCRIPTION : subscribeCommitReach,
-    () => (key === undefined ? undefined : commitReach(key)),
+    view === undefined ? NO_SUBSCRIPTION : subscribeCommitReach,
+    () => (view === undefined ? undefined : commitReach(view)),
     () => undefined,
   )
   return reach === null || result === undefined ? undefined : { name: reach.base.name, state: reach.base.state, result }
 }
 
 /**
- * Run the walk for the commit page at `oid` (its URL param): held open (`checking`) while the
- * page is `loading` the commit and while the walk from the default branch's tips to `full`, the
- * commit read, runs. Neither loading nor read (an error): nothing is held, and the card says what
- * it said before. One hold covers both phases, so the card never shows the state in between. A
- * finished walk is kept for the session.
+ * Run the walk for the commit page at `oid` (its URL param): the page's view is held open
+ * (`checking`) while it is `loading` the commit, and once it read it, bound to `full`, the
+ * commit's full id, and the walk from the default branch's tips to it. Neither loading nor read
+ * (an error, such as an ambiguous short id): nothing is held, and the card says what it said
+ * before. One hold covers both phases, so the card never shows the state in between. A finished
+ * walk is kept for the session; leaving the page stops one still running.
  */
 export function useCommitReachCheck(
   reader: BrowseReader | null,
@@ -61,30 +63,18 @@ export function useCommitReachCheck(
   { loading, full }: { readonly loading: boolean; readonly full?: string },
 ): void {
   const reach = reachFor(home, selectRef(home.branches, home.tags, home.defaultBranch, oid).pinned)
-  const key = reach?.key
+  const view = reach?.view
   const tips = reach?.base.tips
+  const walk = reach !== null && full !== undefined ? reachKey(repoKey(home.repo), full, reach.base) : undefined
   const active = loading || full !== undefined
   useLayoutEffect(() => {
-    if (key === undefined || !active || isSettled(key)) return
-    return holdCommitReach(key)
-  }, [key, active])
+    if (view === undefined || !active) return
+    return holdCommitReach(view, walk ?? null)
+  }, [view, walk, active])
   useEffect(() => {
-    if (key === undefined || tips === undefined || reader === null || full === undefined || isSettled(key)) return
-    let stopped = false
-    findInHistory(reader, full, tips, { stopped: () => stopped })
-      .catch((): ReachResult => ({ state: 'not-found', checked: 0, reason: 'unread' }))
-      .then((result) => {
-        if (!stopped) settleCommitReach(key, result)
-      })
-    return () => {
-      stopped = true
-    }
-    // `tips` is part of `key`.
+    if (walk === undefined || tips === undefined || reader === null || full === undefined) return
+    return runCommitReach(walk, reader, full, tips)
+    // `tips` is part of `walk`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, reader, full])
-}
-
-function isSettled(key: string): boolean {
-  const r = commitReach(key)
-  return r !== undefined && r.state !== 'checking'
+  }, [walk, reader, full])
 }
