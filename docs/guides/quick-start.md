@@ -39,7 +39,7 @@ This one line installs the latest release's checksum-verified binaries into `~/.
 curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh
 ```
 
-The latest release, v0.3.2, works on mainnet and testnet, with testnet as its default network.
+The latest release, v0.4.0, works on mainnet and testnet, with mainnet as its default network (v0.3.2 and earlier default to testnet).
 
 [INSTALL.md](../INSTALL.md) covers what the script checks (the SHA-256, and the build attestation when `gh` is installed), manual downloads, Windows (WSL), `cargo binstall`, and pinning a version.
 
@@ -134,7 +134,7 @@ With a sealed key file, each command that signs asks for the passphrase once:
 - A plain `git push` asks on the terminal, once per push.
 - Without a terminal (a GUI git client, a cron job) the push stops with [`E303`](../errors.md#e303) before anything is written. Its message names the ways out: run it in a terminal, keep the key in the OS keychain, or set `DASH_FORGE_PASSPHRASE` (or a [`dfk1:` key](identity-and-keys.md)) for scripts.
 
-**Which network?** `dg` checks `--network` first, then the clone's local or worktree `dash.network` for commands that use the current repository, then `config.toml`, `DASH_FORGE_NETWORK` and the network recorded in your key. Plain `git clone` and `git push` check `DASH_FORGE_NETWORK` first, then `dash.network` at any git config scope, then `config.toml`. A global `dash.network` applies only to plain git. `dg` warns when a higher setting overrides the network in the environment. When nothing names a network, a `dg` newer than v0.3.2 uses mainnet and v0.3.2 uses testnet. When `dg` runs git for you, it passes its chosen network to git.
+**Which network?** `dg` checks `--network` first, then the clone's local or worktree `dash.network` for commands that use the current repository, then `config.toml`, `DASH_FORGE_NETWORK` and the network recorded in your key. Plain `git clone` and `git push` check `DASH_FORGE_NETWORK` first, then `dash.network` at any git config scope, then `config.toml`. A global `dash.network` applies only to plain git. `dg` warns when a higher setting overrides the network in the environment. When nothing names a network, `dg` v0.4.0 and later use mainnet; v0.3.2 and earlier use testnet. When `dg` runs git for you, it passes its chosen network to git.
 
 Inside a clone, commands that leave out the repository use the clone's (`dg issue list`, `dg pr view 3`, `dg issue label 3 add bug`, `dg release download v1.0`), as `gh` does; `-R <owner>/<name>` names another one. In a clone of a fork, `dg pr create` opens the PR in the fork's parent.
 
@@ -325,7 +325,7 @@ It **refuses** a branch or tag that adds one of these, with [E807](../errors.md#
 - an AWS access key ID together with its secret
 - a GitHub or GitLab token whose built-in checksum is valid
 
-The v0.3.2 helper warns about WIF keys and has no specific check for Forge keys or recovery phrases. To refuse the three formats below, use a `git-remote-dash` newer than v0.3.2 ([build from source](#build-from-source) until the next release).
+The v0.3.2 helper warns about WIF keys and has no specific check for Forge keys or recovery phrases. To refuse the three formats below, use `git-remote-dash` v0.4.0 or later.
 
 - a Dash Forge secret key (`dfk1:`, `dfrk1:`, or `fue1:`)
 - a Dash or Bitcoin private key in WIF form whose checksum is valid

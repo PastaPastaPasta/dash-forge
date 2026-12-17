@@ -12,10 +12,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PLATFORM_STORAGE, type GithubRepo, type UsableMirrorStorage } from '@/lib/mirror/wizard'
 
 const COMMIT = 'a'.repeat(40)
-vi.mock('@/lib/mirror/wizard', async (orig) => ({
-  ...(await orig<typeof import('@/lib/mirror/wizard')>()),
-  latestCommit: async () => COMMIT,
-}))
+const unreleased = vi.hoisted(() => ({ on: false }))
+vi.mock('@/lib/mirror/wizard', async (orig) => {
+  const real = await orig<typeof import('@/lib/mirror/wizard')>()
+  return {
+    ...real,
+    latestCommit: async () => COMMIT,
+    get PRIVATE_MIRROR_RELEASE() {
+      return unreleased.on ? null : real.PRIVATE_MIRROR_RELEASE
+    },
+    get PINATA_RELEASE() {
+      return unreleased.on ? null : real.PINATA_RELEASE
+    },
+  }
+})
 
 const { WorkflowStep } = await import('./mirror-steps')
 const { staticMirrorCost } = await import('./mirror-cost')
@@ -43,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  unreleased.on = false
 })
 
 async function render(storage: UsableMirrorStorage = S3): Promise<void> {
@@ -74,10 +85,19 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(yaml()).not.toContain('pull_request_target')
   })
 
-  it('keeps a Pinata mirror on this commit: no release knows ipfs-pinata yet', async () => {
-    await render({ ok: true, kind: 'ipfs', inputs: [['storage-kind', 'ipfs-pinata']], secrets: [{ name: 'PINATA_JWT', what: 'the Pinata JWT' }] })
+  const PINATA: UsableMirrorStorage = { ok: true, kind: 'ipfs', inputs: [['storage-kind', 'ipfs-pinata']], secrets: [{ name: 'PINATA_JWT', what: 'the Pinata JWT' }] }
+
+  it('offers the release that knows ipfs-pinata for a Pinata mirror', async () => {
+    await render(PINATA)
     expect(yaml()).toContain("storage-kind: 'ipfs-pinata'")
-    expect(host.textContent).toContain('Pinata storage needs a release newer than v0.3.2')
+    expect(host.textContent).toContain('action@v0.4.0')
+    expect(host.textContent).not.toContain('Keep this commit')
+  })
+
+  it('keeps a Pinata mirror on this commit while no release knows ipfs-pinata', async () => {
+    unreleased.on = true
+    await render(PINATA)
+    expect(host.textContent).toContain('Pinata storage needs a release newer than v0.4.0')
     expect(host.textContent).not.toContain('prebuilt binaries')
   })
 
@@ -116,8 +136,8 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(host.textContent).toContain('DASH_FORGE_REPO_KEY')
     expect(host.textContent).toContain('Scoped to this repository only')
     expect(yaml()).toContain('DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}')
-    expect(host.textContent).toContain('private mirrors need a release newer than v0.3.2')
-    expect(host.textContent).not.toContain('prebuilt binaries')
+    expect(host.textContent).toContain('action@v0.4.0')
+    expect(host.textContent).not.toContain('Keep this commit')
     expect(host.textContent).toContain('A starting guess: GitHub won’t tell this browser a private repo’s size')
     expect(host.textContent).toContain('cap_exceeded')
   })
@@ -136,7 +156,7 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull()
   })
 
-  it('puts the dg export behind a disclosure, with the gh secret and cleanup lines', async () => {
+  async function renderPrivateNoKey(): Promise<HTMLDetailsElement> {
     await act(async () => {
       root.render(
         <WorkflowStep identity="IdentityAAA" github={{ ...GITHUB, private: true }} mirrorCost={staticMirrorCost(0)} repoName="project" privateRepo repoKeyResult={{ status: 'none' }} storage={S3} profile={null} secret={null} runnerKey={null} onDone={() => undefined} />,
@@ -145,11 +165,28 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0))
     })
-    const details = host.querySelector<HTMLDetailsElement>('details[data-testid="mirror-repokey-dg"]')!
+    return host.querySelector<HTMLDetailsElement>('details[data-testid="mirror-repokey-dg"]')!
+  }
+
+  it('puts the dg export behind a disclosure, with the released dg, the gh secret and cleanup lines', async () => {
+    const details = await renderPrivateNoKey()
     expect(details).not.toBeNull()
     expect(details.open).toBe(false)
+    expect(details.textContent).toContain('Needs dg v0.4.0 or later.')
+    expect(details.textContent).not.toContain('cargo install')
+    expect(details.textContent).not.toContain('~/.cargo/bin/dg')
+    expect(details.textContent).toContain('dg repo keys export IdentityAAA/project --reveal-secrets -o repo.dfrk1')
+    expect(details.textContent).toContain('gh secret set DASH_FORGE_REPO_KEY --repo alice/project < repo.dfrk1')
+    expect(details.textContent).toContain('rm repo.dfrk1')
+  })
+
+  it('builds dg from source for the export while no release has private mirrors', async () => {
+    unreleased.on = true
+    const details = await renderPrivateNoKey()
+    expect(host.textContent).toContain('private mirrors need a release newer than v0.4.0')
+    expect(host.textContent).not.toContain('prebuilt binaries')
+    expect(details.open).toBe(false)
     expect(details.textContent).toContain('dg built from source')
-    expect(details.textContent).not.toContain('newer than v0.3.2')
     expect(details.textContent).toContain(`cargo install --locked --git https://github.com/PastaPastaPasta/dash-forge --rev ${COMMIT} dg`)
     expect(details.textContent).toContain('Rust 1.98+ and protoc 25+')
     expect(details.querySelector('a[href*="/docs/building"]')).not.toBeNull()
@@ -172,7 +209,7 @@ describe('WorkflowStep defaults (QW4-045)', () => {
 
   it('keeps the prebuilt-binaries hint for a public mirror', async () => {
     await render()
-    expect(host.textContent).toContain('action@v0.3.2')
+    expect(host.textContent).toContain('action@v0.4.0')
     expect(host.textContent).not.toContain('A starting guess')
   })
 })
