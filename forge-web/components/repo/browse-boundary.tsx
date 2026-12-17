@@ -128,6 +128,7 @@ export function BrowseBoundary({
   addr,
   unreachable,
   loading,
+  whileLoading,
   hold = false,
   children,
 }: {
@@ -141,6 +142,8 @@ export function BrowseBoundary({
   unreachable?: (card: JSX.Element) => JSX.Element
   /** What shows while the browse context resolves, instead of the spinner. */
   loading?: ReactNode
+  /** Mounted beside the loading state only (no layout): work the page holds open until it can read. */
+  whileLoading?: ReactNode
   /**
    * Keep the view already shown mounted on its reader while true (an editor with unsaved text or
    * a commit running): a write of this tab re-resolving the repo must not remount it.
@@ -197,7 +200,12 @@ export function BrowseBoundary({
 
   switch (state.kind) {
     case 'loading':
-      return loading ? <>{loading}</> : <BrowseLoading repoKey={key} label={state.label} />
+      return (
+        <>
+          {loading ?? <BrowseLoading repoKey={key} label={state.label} />}
+          {whileLoading}
+        </>
+      )
     case 'error':
       if (state.cause instanceof StorageUnreachableError) {
         const card = <StorageUnreachableCard repo={repo} addr={addr} packs={state.cause.packs} retry={state.retry} />

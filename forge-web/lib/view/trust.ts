@@ -29,6 +29,7 @@ import { viewSources, type ContentChecks } from './content-checks'
 import { ROTATION_REASON, type QuorumCrossCheck } from './quorum-check'
 import { plural, shortOid, timeAgo, urlHost } from './format'
 import { readGateways } from './storage-status'
+import type { CommitReach } from './commit-reach'
 
 export type TrustState = 'verified' | 'partial' | 'unverified' | 'pending' | 'failed'
 
@@ -69,6 +70,8 @@ export interface TipLink extends TrustLink {
   readonly name: string
   /** The signed update(s) at the tip: one when resolved, every candidate when diverged. */
   readonly heads: readonly RefHead[]
+  /** For a commit opened by its id that a ref vouches for: how the ref reaches it, said before the ref's own sentence. */
+  readonly lead?: string
 }
 
 /** What a repo seals: everything (`private`), or only the items marked Members (`members-only`). */
@@ -128,9 +131,11 @@ export interface TrustInputs {
   /**
    * Its folded state, `missing` when the selected name matches no ref, or a commit pinned by
    * id (a permalink). A pinned commit that is a ref's proven tip carries that ref (`at`): the
-   * ref vouches for it as it would on the branch's own page ({@link pinnedAt}).
+   * ref vouches for it as it would on the branch's own page ({@link pinnedAt}). Otherwise it may
+   * carry a walk of a ref's history (`reach`, {@link findInHistory}): found there, the ref
+   * vouches for it too, since every commit on the way was read by its id and hash-checked.
    */
-  readonly tip: RefState | 'missing' | { readonly pinned: string; readonly at?: { readonly name: string; readonly state: RefState } }
+  readonly tip: RefState | 'missing' | PinnedTip
   readonly checks: ContentChecks
   /** The repo config's backend label: what the owner declared, not what served bytes. */
   readonly configuredBackend: string
@@ -142,6 +147,20 @@ export interface TrustInputs {
   readonly sealed?: Sealed
   /** Whether the Forge contracts exist on this network; default: the network's deployment. */
   readonly deployed?: boolean
+}
+
+/** The ref a pinned commit was looked for in, and what the walk of its history found. */
+export interface PinnedReach {
+  readonly name: string
+  readonly state: RefState
+  readonly result: CommitReach
+}
+
+/** A commit opened by its id: {@link TrustInputs.tip}. */
+export interface PinnedTip {
+  readonly pinned: string
+  readonly at?: { readonly name: string; readonly state: RefState }
+  readonly reach?: PinnedReach
 }
 
 /**
@@ -246,9 +265,9 @@ function deriveTip(input: TrustInputs): TipLink {
   const tip = deriveTipNow(input)
   // The tip's proof was checked against quorum keys a second source disputes (chain data
   // Failed): that proof shows nothing, so the tip is not verified, even in part (QW-009).
-  // A commit pinned by id relies on no ref, so its row stands; one vouched for by a ref's tip
-  // does rely on that ref's proof.
-  const pinned = input.tip !== 'missing' && 'pinned' in input.tip && input.tip.at === undefined
+  // A commit pinned by id relies on no ref, so its row stands; one vouched for by a ref's tip,
+  // or found in a ref's history, does rely on that ref's proof.
+  const pinned = input.tip !== 'missing' && 'pinned' in input.tip && input.tip.at === undefined && input.tip.reach?.result.state !== 'found'
   if (input.quorum?.state === 'mismatch' && !pinned && (tip.state === 'verified' || tip.state === 'partial')) {
     return {
       ...tip,
@@ -269,19 +288,9 @@ function deriveTipNow(input: TrustInputs): TipLink {
     // The permalink of a ref's tip (`y` on a branch page): that ref's proof vouches for it
     // (QW3-043: "Partly verified" for the proven tip of master). Folded like the ref itself.
     if (at !== undefined && at.state.state === 'resolved' && at.state.oid === tip.pinned) {
-      const ref = deriveTipNow({ ...input, refName: at.name, tip: at.state })
-      return {
-        ...ref,
-        name: shortOid(tip.pinned),
-        detail: `Commit \`${shortOid(tip.pinned)}\`, opened by its id, is the tip of \`${at.name}\`. ${ref.detail}`,
-      }
+      return vouched(input, at, `Commit \`${shortOid(tip.pinned)}\`, opened by its id, is the tip of \`${at.name}\`.`)
     }
-    return {
-      name: shortOid(tip.pinned),
-      heads: [],
-      state: 'partial',
-      detail: `Commit \`${shortOid(tip.pinned)}\`, opened by its id. Its files are verified, but no branch or tag was checked to point at it.`,
-    }
+    return derivePinned(input, tip.pinned, tip.reach)
   }
   const heads: readonly RefHead[] =
     tip === 'missing' || tip.state === 'unborn'
@@ -331,6 +340,46 @@ function deriveTipNow(input: TrustInputs): TipLink {
     case 'resolved':
       return { ...base, state: 'verified', detail: signed(heads[0] as RefHead), note }
   }
+}
+
+/** A pinned commit's row as the ref that vouches for it, `lead` saying how it does. */
+function vouched(input: TrustInputs, ref: { readonly name: string; readonly state: RefState }, lead: string, note?: string): TipLink {
+  const link = deriveTipNow({ ...input, refName: ref.name, tip: ref.state })
+  const joined = [link.note, note].filter((n) => n !== undefined).join(' ')
+  return { ...link, lead, detail: `${lead} ${link.detail}`, ...(joined !== '' ? { note: joined } : {}) }
+}
+
+/** A commit opened by its id that is no ref's proven tip: found in a ref's history, or not (yet). */
+function derivePinned(input: TrustInputs, pinned: string, reach: PinnedReach | undefined): TipLink {
+  const short = shortOid(pinned)
+  const opened = `Commit \`${short}\`, opened by its id.`
+  const result = reach?.result
+  if (reach !== undefined && result?.state === 'found') {
+    const where = result.back === 0 ? `a tip of \`${reach.name}\`` : `in the history of \`${reach.name}\` (${plural(result.back, 'commit')} back)`
+    return vouched(
+      input,
+      reach,
+      `Commit \`${short}\`, opened by its id, is ${where}.`,
+      'Each commit between the tip and this one matched its git hash when read, so the tip\'s proof covers this one too.',
+    )
+  }
+  const base = { name: short, heads: [] }
+  if (reach !== undefined && result?.state === 'checking') {
+    return { ...base, state: 'pending', checking: true, detail: `${opened} Looking for it in the history of \`${reach.name}\`…` }
+  }
+  const unverifiedRef = 'Its files are verified, but no branch or tag was checked to point at it.'
+  if (reach === undefined || result === undefined || result.state !== 'not-found') {
+    return { ...base, state: 'partial', detail: `${opened} ${unverifiedRef}` }
+  }
+  const name = `\`${reach.name}\``
+  const walked = plural(result.checked, 'commit')
+  const note =
+    result.reason === 'end'
+      ? `It is not in the history of ${name} (${walked}, all checked).`
+      : result.reason === 'cap'
+        ? `It is not among the ${walked} nearest the tip of ${name}; older history was not walked.`
+        : `It is not among the ${walked} of ${name}'s history that could be read.`
+  return { ...base, state: 'partial', detail: `${opened} ${unverifiedRef}`, note }
 }
 
 function deriveContent(checks: ContentChecks): TrustLink {
@@ -490,14 +539,23 @@ export function derivePrivacy(network: Network, sealed: Sealed | undefined, depl
   return null
 }
 
-/** The headline: "Checking…" while the chain check runs, else the worst row. */
-function overallOf(chain: TrustLink, rows: readonly TrustLink[]): TrustState {
+/**
+ * The headline: "Checking…" while the chain check runs, or while the tip's runs and no other row
+ * says worse than Verified (a green headline waits for it); else the worst row.
+ */
+function overallOf(chain: TrustLink, tip: TrustLink, rows: readonly TrustLink[]): TrustState {
   if (chain.checking) return 'pending'
-  return worstOf(rows.map((r) => r.state))
+  const worst = worstOf(rows.map((r) => r.state))
+  return tip.checking && SEVERITY[worst] <= SEVERITY.verified ? 'pending' : worst
 }
 
-function summaryOf(overall: TrustState, chain: TrustLink, checks: ContentChecks): string {
-  if (chain.checking) return 'Checking…'
+/** Whether the headline reads "Checking…": a check it waits for is still running. */
+export function isChecking(report: { readonly overall: TrustState; readonly chain: TrustLink; readonly tip: TrustLink }): boolean {
+  return report.overall === 'pending' && (report.chain.checking === true || report.tip.checking === true)
+}
+
+function summaryOf(overall: TrustState, chain: TrustLink, tip: TrustLink, checks: ContentChecks): string {
+  if (isChecking({ overall, chain, tip })) return 'Checking…'
   const parts = [TRUST_LABEL[overall]]
   if (chain.state === 'verified' || chain.state === 'partial') parts.push('refs by proof')
   // A tally of this tab's reads, not a property of the repo: it grows as the viewer browses (L-81).
@@ -517,7 +575,7 @@ export function deriveTrust(input: TrustInputs): TrustReport {
   const content = deriveContent(input.checks)
   const source = deriveSource(input, content)
   const privacy = derivePrivacy(input.network, input.sealed, input.deployed ?? NETWORKS[input.network].v2 !== null)
-  const overall = overallOf(chain, [chain, tip, content, source])
+  const overall = overallOf(chain, tip, [chain, tip, content, source])
   return {
     network: input.network,
     networkLabel: NETWORKS[input.network].key,
@@ -534,7 +592,7 @@ export function deriveTrust(input: TrustInputs): TrustReport {
         ? `${TRUST_LABEL[overall]} · Not re-checked · Platform unreachable`
         : input.connection === 'clock'
           ? `${TRUST_LABEL[overall]} · Device clock is off`
-          : summaryOf(overall, chain, input.checks),
+          : summaryOf(overall, chain, tip, input.checks),
   }
 }
 
