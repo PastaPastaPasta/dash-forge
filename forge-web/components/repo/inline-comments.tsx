@@ -232,6 +232,7 @@ export function InlineCommentsProvider({
   const commentedPaths = useMemo(() => {
     const at = new Set<string>()
     for (const threads of placed.current.values()) for (const t of threads) at.add(t.root.anchor.path)
+    for (const t of placed.fileLevel) at.add(t.root.anchor.path)
     for (const c of pending?.comments ?? []) at.add(c.anchor.path)
     return at
   }, [placed, pending?.comments])

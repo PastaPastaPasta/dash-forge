@@ -421,4 +421,16 @@ describe('which files have comments (large diffs held back)', () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="line-2"]')!.click())
     expect(commented(FILE)).toBe(true)
   })
+
+  it('names a path with a file-level thread (no line)', () => {
+    let commented: (path: string) => boolean = () => false
+    act(() =>
+      root.render(
+        <InlineCommentsProvider repo={repo} pullId="P" headOid={HEAD} comments={[{ ...suggestion, id: 'c2', anchor: { ...anchor, line: null, side: null } } as CommentView]} changedPaths={new Set([FILE])} onPosted={() => undefined}>
+          <Probe seen={(c) => (commented = c)} />
+        </InlineCommentsProvider>,
+      ),
+    )
+    expect(commented(FILE)).toBe(true)
+  })
 })
