@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { checkLabelInput, contrastRatio, LABEL_COLORS, labelTextColor, newestLabels } from './labels'
+import { checkLabelInput, contrastRatio, LABEL_COLORS, labelTextColor, newestLabels, offeredStandardLabels, STANDARD_LABELS, standardLabelsToDefine } from './labels'
 
 describe('label definitions', () => {
   it('keeps the newest definition per name, sorted by name', () => {
@@ -52,5 +52,27 @@ describe('label definitions', () => {
     for (const fill of LABEL_COLORS) expect(contrastRatio(fill, labelTextColor(fill) ?? ''), fill).toBeGreaterThanOrEqual(4.5)
     // Light fills keep the theme's ink rather than jumping to black.
     expect(labelTextColor('#ffffff')).toBe('#1f2328')
+  })
+})
+
+describe('standard labels', () => {
+  it('are valid definitions, each readable on its colour', () => {
+    expect(STANDARD_LABELS.map((l) => l.name)).toEqual(['bug', 'documentation', 'enhancement', 'good first issue', 'help wanted', 'question'])
+    for (const l of STANDARD_LABELS) {
+      expect(() => checkLabelInput(l), l.name).not.toThrow()
+      expect(contrastRatio(l.color, labelTextColor(l.color) ?? ''), l.name).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('are offered only in a public repo with no label definitions (a retired one counts)', () => {
+    const retired = { ...STANDARD_LABELS[0]!, retired: true, createdAt: 1, id: 'x' }
+    expect(offeredStandardLabels([], 'public')).toBe(STANDARD_LABELS)
+    expect(offeredStandardLabels([], 'private')).toEqual([])
+    expect(offeredStandardLabels([retired], 'public')).toEqual([])
+  })
+
+  it('are defined only when used, in the order used', () => {
+    expect(standardLabelsToDefine(['question', 'triage', 'bug'], STANDARD_LABELS).map((l) => l.name)).toEqual(['question', 'bug'])
+    expect(standardLabelsToDefine(['bug'], [])).toEqual([])
   })
 })

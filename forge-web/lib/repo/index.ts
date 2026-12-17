@@ -174,9 +174,12 @@ export {
   LABEL_COLORS,
   LABEL_LIMITS,
   newestLabels,
+  offeredStandardLabels,
   planLabelDelete,
   readLabelDocs,
   readLabels,
+  standardLabelsToDefine,
+  STANDARD_LABELS,
   toLabelDef,
   type LabelDef,
 } from './labels'

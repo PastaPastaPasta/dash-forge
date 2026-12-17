@@ -44,7 +44,7 @@ import {
   utf8Length,
   type IssueListQuery,
 } from '@/lib/view/issue-query'
-import { createIssue, issueFirsts, queryIssues, readLabels, contentKey, repoContractIds, repoKey, rowFiltersOf, setLabel, type IssueListPage, type IssueSelection } from '@/lib/repo'
+import { createIssue, defineLabel, issueFirsts, offeredStandardLabels, queryIssues, readLabels, contentKey, repoContractIds, repoKey, rowFiltersOf, setLabel, standardLabelsToDefine, type IssueListPage, type IssueSelection, type LabelDef } from '@/lib/repo'
 import { SupersededWriteError, UnconfirmedWriteError, previewCreate, sumPreviews } from '@/lib/sdk'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { AudienceChip, AudienceWarnings, useAudienceWarnings, useComposerAudience, useMembersTexts, useQuoteGate } from '@/components/repo/audience'
@@ -113,6 +113,7 @@ import { capabilitiesOf, whoCan } from '@/lib/rules/roles'
 import { newIssueDraftKey, useDraftState } from '@/lib/view/draft-text'
 import { membersChoiceOffered, quotesMembersText } from '@/lib/view/audience'
 import { PinnedBadge } from '@/components/repo/pinned-badge'
+import { IssueLabelsField } from '@/components/repo/issue-labels-field'
 
 /** The Issues list's search grammar (`lib/view/issue-query`). */
 const ISSUE_GRAMMAR: ListGrammar<IssueListQuery> = { text: searchText, parse: parseSearchText, unresolved: unresolvedQualifiers, submitBase: searchSubmitBase }
@@ -493,9 +494,17 @@ function ComposeIssueDialog({
     }
     if (!pending) keep(title.trim() === '' && body.trim() === '' ? null : { title, body })
   }, [open, title, body]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The repo's labels, read only when a template asks for some and the author may apply them.
+  // Those who can label pick labels for a public repo's issue (a private repo's stay as they were).
+  const labelsPickable = canLabel && repo.visibility === 'public'
+  const [picked, setPicked] = useState<string[]>([])
+  // The repo's labels, read when the author may apply them: to pick from, or for a template's.
   const wantsLabels = open && canLabel && (template?.labels.length ?? 0) > 0
-  const labelDefs = useAsync(() => readLabels(sdk!, repo), [repoKey(repo), wantsLabels ? 1 : 0], { enabled: wantsLabels && sdk !== null })
+  const readsLabels = wantsLabels || (open && labelsPickable)
+  const labelDefs = useAsync(() => readLabels(sdk!, repo), [repoKey(repo), readsLabels ? 1 : 0], { enabled: readsLabels && sdk !== null })
+  const standardLabels = useMemo(() => (labelDefs.data === null ? [] : offeredStandardLabels(labelDefs.data, repo.visibility)), [labelDefs.data, repo.visibility])
+  const labelChoices = standardLabels.length > 0 ? standardLabels : (labelDefs.data ?? []).filter((l) => !l.retired)
+  // Picks kept from an earlier opening count once the labels are read again, and only those still offered.
+  const pickedNow = labelsPickable ? picked.filter((n) => labelChoices.some((l) => l.name === n)) : []
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -514,18 +523,24 @@ function ComposeIssueDialog({
   const needsTemplate = chooser !== null && !chooser.blankIssuesEnabled && template === null
   // Until the default branch is read (a list page's early home), whether it does is not known yet.
   const templatesPending = home.refsPending === true
-  // The template's labels the repo defines (as GitHub applies them), applied with the issue when
-  // the author may label: each is one more event.
+  // The template's labels the repo defines (as GitHub applies them), or a standard one it is
+  // offered, applied with the issue when the author may label: each is one more event.
   const labelsToApply = useMemo(() => {
     if (!wantsLabels || labelDefs.data === null) return []
-    const defined = new Map(labelDefs.data.filter((l) => !l.retired).map((l) => [l.name.toLowerCase(), l.name]))
+    const defined = new Map([...labelDefs.data.filter((l) => !l.retired), ...standardLabels].map((l) => [l.name.toLowerCase(), l.name]))
     return [...new Set((template?.labels ?? []).flatMap((n) => defined.get(n.toLowerCase()) ?? []))]
-  }, [wantsLabels, labelDefs.data, template])
-  // Submit waits for them, so a member's issue never opens without its template's labels.
-  const labelsLoading = wantsLabels && labelDefs.data === null && labelDefs.error === null
+  }, [wantsLabels, labelDefs.data, standardLabels, template])
+  // Submit waits for them, so a member's issue never opens without its template's or picked labels.
+  const labelsLoading = (wantsLabels || (labelsPickable && picked.length > 0)) && labelDefs.data === null && labelDefs.error === null
   // A message to specific people takes no labels yet (a value on one is refused): none are applied.
-  const labelsWith = audience.audience === 'specificPeople' ? [] : labelsToApply
-  const cost = sumPreviews([composeCost(repo, 'issue', { title: title.trim(), body: issueBody }, first, audience.audience, audience.preview?.recipients?.length), ...labelsWith.map(() => previewCreate('event'))])
+  const labelsWith = audience.audience === 'specificPeople' ? [] : [...new Set([...labelsToApply, ...pickedNow])]
+  // A standard label is defined before it is applied, so only the ones used are paid for.
+  const labelsDefined = standardLabelsToDefine(labelsWith, standardLabels)
+  const cost = sumPreviews([
+    composeCost(repo, 'issue', { title: title.trim(), body: issueBody }, first, audience.audience, audience.preview?.recipients?.length),
+    ...labelsDefined.map((d) => previewCreate('label', { name: d.name, color: d.color, description: d.description })),
+    ...labelsWith.map(() => previewCreate('event')),
+  ])
   const bodyBytes = utf8Length(issueBody)
   // Who can't read a members-only issue it names (product H8): @mentions outside the members.
   const warnings = useAudienceWarnings(audience, `${title}\n${issueBody}`, null)
@@ -548,18 +563,32 @@ function ComposeIssueDialog({
     setAnswersByFile((prev) => ({ ...prev, [template.file]: { ...(prev[template.file] ?? initialFormValues(form)), [key]: v } }))
   }
 
-  /** Apply the template's labels. The issue is open whatever happens here. */
-  const applyLabels = async (issue: { readonly documentId: string; readonly number: number }, labels: readonly string[]): Promise<void> => {
+  /**
+   * Apply the picked and the template's labels, defining each standard one first. The issue is
+   * open whatever happens here.
+   */
+  const applyLabels = async (issue: { readonly documentId: string; readonly number: number }, labels: readonly string[], define: readonly LabelDef[]): Promise<void> => {
     if (!sdk || !signer || labels.length === 0) return
     let failed = 0
-    for (const label of labels) {
+    // An unconfirmed write was sent: counted as done.
+    const attempt = async (write: () => Promise<unknown>): Promise<boolean> => {
       try {
-        await setLabel(sdk, signer, repo, { target: { id: issue.documentId, number: issue.number }, label, add: true, intent: `${draft.intent}:label:${label}` })
+        await write()
+        return true
       } catch (e) {
-        if (!(e instanceof UnconfirmedWriteError)) failed++
+        if (e instanceof UnconfirmedWriteError) return true
+        failed++
+        return false
       }
     }
-    if (failed > 0) toast({ title: `The template's labels were not all applied`, tone: 'warn', detail: 'Add them from the issue’s Labels menu.' })
+    const notDefined = new Set<string>()
+    for (const d of define) {
+      if (!(await attempt(() => defineLabel(sdk, signer, repo, { name: d.name, color: d.color, description: d.description, intent: `${draft.intent}:def:${d.name}` })))) notDefined.add(d.name)
+    }
+    for (const label of labels.filter((l) => !notDefined.has(l))) {
+      await attempt(() => setLabel(sdk, signer, repo, { target: { id: issue.documentId, number: issue.number }, label, add: true, intent: `${draft.intent}:label:${label}` }))
+    }
+    if (failed > 0) toast({ title: 'The labels were not all applied', tone: 'warn', detail: 'Add them from the issue’s Labels menu.' })
   }
 
   const submit = (): void => {
@@ -596,11 +625,12 @@ function ComposeIssueDialog({
         },
         (taken, next) => setNote(`Someone claimed #${taken} a moment ago; retrying as #${next}.`),
       )
-      await applyLabels(created, labelsWith)
+      await applyLabels(created, labelsWith, labelsDefined)
       holdKept(false, null)
       setTitle('')
       setBody('')
       setTemplate(null)
+      setPicked([])
       setAnswersByFile({})
       draft.renew()
       audience.reset()
@@ -613,6 +643,7 @@ function ComposeIssueDialog({
         setTitle('')
         setBody('')
         setTemplate(null)
+        setPicked([])
         setAnswersByFile({})
         draft.renew()
         onClose()
@@ -679,6 +710,16 @@ function ComposeIssueDialog({
         <BodyCounter repo={repo} text={issueBody} field="description" long={longBody} />
         <AudienceWarnings warnings={warnings} />
         {needsTemplate ? <p className="text-[12px] text-anvil-600 dark:text-anvil-400">This repository asks for a template: pick one above.</p> : null}
+        {open && labelsPickable && audience.audience !== 'specificPeople' ? (
+          <IssueLabelsField
+            choices={labelChoices}
+            suggested={standardLabels.length > 0}
+            picked={labelDefs.data === null ? picked : pickedNow}
+            onChange={setPicked}
+            loading={labelDefs.data === null && labelDefs.error === null}
+            failed={labelDefs.error !== null}
+          />
+        ) : null}
         {template !== null && template.labels.length > 0 ? (
           <p className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="template-labels">
             {canLabel

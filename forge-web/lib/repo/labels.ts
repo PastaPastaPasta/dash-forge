@@ -207,3 +207,32 @@ export function labelTextColor(color: string): string | null {
   if (white >= AA) return '#ffffff'
   return ratio(fill, 0) >= white ? '#000000' : '#ffffff'
 }
+
+/**
+ * The labels a new repo is offered while it defines none (GitHub's defaults, colours and
+ * descriptions). Nothing is written until one is used: picking one defines it, then applies it.
+ */
+export const STANDARD_LABELS: readonly LabelDef[] = [
+  { name: 'bug', color: '#d73a4a', description: 'Something isn’t working' },
+  { name: 'documentation', color: '#0075ca', description: 'Improvements or additions to documentation' },
+  { name: 'enhancement', color: '#a2eeef', description: 'New feature or request' },
+  { name: 'good first issue', color: '#7057ff', description: 'Good for newcomers' },
+  { name: 'help wanted', color: '#008672', description: 'Extra attention is needed' },
+  { name: 'question', color: '#d876e3', description: 'Further information is requested' },
+].map((l) => ({ ...l, retired: false, createdAt: 0, id: '' }))
+
+/**
+ * The standard labels to offer: all of them in a public repo with no label definitions (a
+ * retired one counts as a definition), none otherwise. A private repo's new plaintext
+ * definitions are out of scope (`docs/security/private-repos.md` §13).
+ */
+export function offeredStandardLabels(defs: readonly LabelDef[], visibility: RepoRef['visibility']): readonly LabelDef[] {
+  return visibility === 'public' && defs.length === 0 ? STANDARD_LABELS : NO_LABELS
+}
+
+const NO_LABELS: readonly LabelDef[] = []
+
+/** The offered standard labels among `names` (each defined before it is applied), in `names`' order. */
+export function standardLabelsToDefine(names: readonly string[], offered: readonly LabelDef[]): LabelDef[] {
+  return names.flatMap((n) => offered.find((s) => s.name === n) ?? [])
+}
