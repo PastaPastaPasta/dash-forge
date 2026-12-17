@@ -15,8 +15,9 @@
  * A public repo turns members-only content on at creation unless its creator unticks "Turn on
  * members-only content now" (DESIGN §11 Q3): a fourth step, the owner's key and the settings-free
  * anchor (`enableMembersContent`), priced like the Turn on sheet. It needs the encryption key in
- * this browser; without one the box is off and says how to set one up. If the step fails the repo
- * stands without it, and the repo page offers to turn it on.
+ * this browser; without one the box is off and says how to set one up. A tab that holds only the
+ * signing key (after a reload) unlocks inside the confirmation, as other writes do. If the step
+ * fails the repo stands without it, and the repo page offers to turn it on.
  *
  * On a network without forge-v2 the page shows "not deployed".
  */
@@ -182,26 +183,20 @@ export default function NewRepoPage(): JSX.Element {
   // box off and says how to set one up).
   const withMembers = !isPrivate && !forOrg && membersOnly && !keyMissing
   const usesKey = isPrivate || withMembers
-  // A reloaded tab holds the signing key only: the encryption key needs an unlock here first.
-  const needsUnlock = usesKey && !noKey && unlockScope === 'signing'
-  // A public create waits only for an unlock: a key read that is slow or fails never holds it up
+  // A public create never waits on the key: a key read that is slow or fails never holds it up
   // (turning members-only content on then fails on its own, and the repo page offers it again).
-  const privateBlocked = !usesKey
+  const privateBlocked = !isPrivate
     ? null
-    : needsUnlock
-      ? isPrivate
-        ? 'Unlock this tab to use your encryption key.'
-        : 'Unlock this tab to use your encryption key, or untick members-only content.'
-      : !isPrivate
-        ? null
-        : ops.error !== null
-          ? `Couldn't read your encryption key: ${ops.error}`
-          : noKey
-            ? 'Add your encryption key to this browser first (under Private, above).'
-            : ops.data == null
-              ? 'Checking your encryption key…'
-              : null
+    : ops.error !== null
+      ? `Couldn't read your encryption key: ${ops.error}`
+      : noKey
+        ? 'Add your encryption key to this browser first (under Private, above).'
+        : ops.data == null
+          ? 'Checking your encryption key…'
+          : null
   const [confirm, setConfirm] = useState<CreateRepoInput | null>(null)
+  // A reloaded tab holds the signing key only: a create that uses the encryption key unlocks in its confirmation first.
+  const unlockFirst = confirm !== null && (confirm.visibility === 'private' || confirm.membersOnly === true) && !keyMissing && unlockScope === 'signing'
   const [progress, setProgress] = useState<Partial<Record<CreateRepoStep, StepState>> | null>(null)
   const [pending, setPending] = useState<RepoCreationJournal[]>([])
 
@@ -246,7 +241,7 @@ export default function NewRepoPage(): JSX.Element {
   // Members-only content is an advanced option, collapsed, unless it holds up the create.
   const membersDetailsRef = useRef<HTMLDetailsElement>(null)
   const membersPending = withMembers && !ops.settled
-  const membersNeedAttention = !membersPending && withMembers && (needsUnlock || ops.error !== null)
+  const membersNeedAttention = !membersPending && withMembers && ops.error !== null
   useEffect(() => {
     if (membersNeedAttention && membersDetailsRef.current) membersDetailsRef.current.open = true
   }, [membersNeedAttention])
@@ -480,11 +475,7 @@ export default function NewRepoPage(): JSX.Element {
                       'Off: can be turned on later in Settings.'
                     )}
                   </p>
-                  {withMembers && needsUnlock ? (
-                    <div className="mt-2">
-                      <UnlockMore title="Unlock to turn on members-only content" testId="new-members-unlock" />
-                    </div>
-                  ) : withMembers && ops.error !== null ? (
+                  {withMembers && ops.error !== null ? (
                     <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400" data-testid="members-key-error">
                       Couldn&apos;t read your encryption key: {ops.error}
                     </p>
@@ -510,9 +501,7 @@ export default function NewRepoPage(): JSX.Element {
                 </p>
               </details>
               {description.trim() ? <p className="text-caution-700 dark:text-caution-400">{PUBLIC_DESCRIPTION_NOTE}</p> : null}
-              {needsUnlock ? (
-                <UnlockMore title="Unlock to create a private repo" testId="new-private-unlock" />
-              ) : ops.error !== null ? (
+              {ops.error !== null ? (
                 <p className="text-danger-700 dark:text-danger-400" data-testid="private-key-error">
                   Couldn&apos;t read your encryption key: {ops.error}
                 </p>
@@ -673,6 +662,7 @@ export default function NewRepoPage(): JSX.Element {
         {...(forOrg
           ? { toast: org.solo ? { ...namedAction('Repository created'), running: 'Creating the repository…' } : namedAction('Repository request sent to co-signers') }
           : { successNote: 'Created — opening your repo', toast: { running: 'Creating the repository…', done: 'Repository created', failed: 'Repository creation stopped part-way' } })}
+        blocked={unlockFirst ? <UnlockMore title={confirm?.visibility === 'private' ? 'Unlock to create a private repo' : 'Unlock to turn on members-only content'} testId="new-unlock" forgot={false} /> : undefined}
         request={forOrg && !org.solo}
         orgPays={forOrg}
         onConfirm={(intent) => (confirm ? create(confirm, intent) : Promise.resolve())}

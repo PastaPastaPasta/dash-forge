@@ -163,15 +163,15 @@ test('p4. the locked OWNER of a private repo is offered Unlock, not "You\'re not
   if (await page.getByRole('banner').getByTestId(SESSION_UNLOCK).isVisible()) await unlockFromHeader(page)
   await page.locator('#repo-name').fill(name)
   await page.getByTestId('visibility-private').click()
-  // This tab resumed after a reload (p3): the encryption key asks for an inline unlock first.
-  const newUnlock = page.getByTestId('new-private-unlock')
+  await page.getByRole('button', { name: /^create repository$/i }).click()
+  // This tab resumed after a reload (p3): the confirmation asks to unlock the encryption key first.
+  const newUnlock = page.getByRole('dialog').getByTestId('new-unlock')
   if (await newUnlock.isVisible({ timeout: 5_000 }).catch(() => false)) {
     await shot(page, 'session-p4-new-private-asks-unlock')
     await newUnlock.getByLabel('Passphrase').fill(PASSPHRASE)
     await newUnlock.getByRole('button', { name: /^unlock$/i }).click()
     await expect(newUnlock).toHaveCount(0, { timeout: 60_000 })
   }
-  await page.getByRole('button', { name: /^create repository$/i }).click()
   await page.getByRole('button', { name: /sign & create/i }).click()
   // The page drops `created=1` from the bar once it has read it: match the route, not the param.
   await page.waitForURL(/\/repo\/\?/, { timeout: 300_000 })
