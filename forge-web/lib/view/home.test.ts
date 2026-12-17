@@ -37,7 +37,7 @@ describe('homeRepos', () => {
 describe('homeThreads', () => {
   it('splits unread from read and counts every unread thread past the cap', () => {
     const threads = [thread('1', 1), thread('2', 0), thread('3', 2), thread('4', 1), thread('5', 0)]
-    const r = homeThreads(threads, new Map(), 2)
+    const r = homeThreads(threads, undefined, 2)
     expect(r.unread.map((t) => t.key)).toEqual(['1', '3'])
     expect(r.unreadTotal).toBe(3)
     expect(r.needsTotal).toBe(3)
@@ -52,13 +52,15 @@ describe('homeThreads', () => {
       ['4', 'open' as const],
       ['5', 'closed' as const],
     ])
-    const r = homeThreads(threads, states)
+    const r = homeThreads(threads, { states, read: new Set(['1', '3', '4', '5']) })
     expect(r.unread.map((t) => t.key)).toEqual(['4', '6'])
     expect(r.needsTotal).toBe(2)
     expect(r.unreadTotal).toBe(5)
     expect(r.recent.map((t) => t.key)).toEqual(['1', '2', '3', '5'])
     // A draft still needs me; a pushes thread has no state and stays.
-    expect(homeThreads([thread('7', 1, 'pull')], new Map([['7', 'draft' as const]])).unread).toHaveLength(1)
+    expect(homeThreads([thread('7', 1, 'pull')], { states: new Map([['7', 'draft' as const]]), read: new Set(['7']) }).unread).toHaveLength(1)
+    // A state read before the thread's newest item (a reopen) is not trusted to move it.
+    expect(homeThreads([thread('8', 1, 'pull')], { states: new Map([['8', 'done' as const]]), read: new Set() }).unread).toHaveLength(1)
   })
 })
 
@@ -69,10 +71,24 @@ describe('homeStateThreads / homeStatesPending', () => {
   })
 
   it('waits only on unread issue and PR threads whose state has not come back', () => {
+    const none = (read: string[] = []): { states: Map<string, 'open' | 'done'>; read: Set<string> } => ({ states: new Map(), read: new Set(read) })
     const threads = [thread('1', 0, 'issue'), thread('2', 1, 'pull'), thread('3', 1)]
-    expect(homeStatesPending(threads, new Set())).toBe(true)
-    expect(homeStatesPending(threads, new Set(['2']))).toBe(false)
-    expect(homeStatesPending([thread('1', 0, 'issue'), thread('3', 1)], new Set())).toBe(false)
+    expect(homeStatesPending(threads, none())).toBe(true)
+    expect(homeStatesPending(threads, none(['2']))).toBe(false)
+    expect(homeStatesPending([thread('1', 0, 'issue'), thread('3', 1)], none())).toBe(false)
+  })
+
+  it('stops waiting once the first lists are known open, whatever comes after them', () => {
+    const threads = [thread('1', 1, 'pull'), thread('2', 1, 'pull'), thread('3', 1, 'pull'), thread('4', 1, 'issue')]
+    const states = new Map([
+      ['1', 'done' as const],
+      ['2', 'open' as const],
+      ['3', 'open' as const],
+    ])
+    expect(homeStatesPending(threads, { states, read: new Set(['1', '2', '3']) }, 2)).toBe(false)
+    // A finished one does not fill the list: the next is still waited on.
+    expect(homeStatesPending(threads, { states, read: new Set(['1', '2']) }, 2)).toBe(true)
+    expect(homeStatesPending(threads, { states, read: new Set(['2']) }, 2)).toBe(true)
   })
 })
 

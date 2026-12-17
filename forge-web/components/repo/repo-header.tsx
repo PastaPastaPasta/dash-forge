@@ -136,16 +136,12 @@ export function ArchivedBanner({ addr, maintainer }: { addr: RepoAddress; mainta
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-caution/40 bg-caution/5 px-3 py-1.5 text-dense text-caution-700 dark:text-caution-400" data-testid="repo-archived">
       <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span>This repo is archived: it is read-only.</span>
       {maintainer ? (
-        <>
-          <span>This repo is archived: no new issues, pull requests, releases or pushes.</span>
-          <Link href={`${repoHref('/repo/settings', addr)}#${REPO_DANGER_ANCHOR}`} className="hit-area font-medium underline" data-testid="repo-unarchive-link">
-            Unarchive in Settings
-          </Link>
-        </>
-      ) : (
-        <span>A maintainer has marked this repo archived.</span>
-      )}
+        <Link href={`${repoHref('/repo/settings', addr)}#${REPO_DANGER_ANCHOR}`} className="hit-area font-medium underline" data-testid="repo-unarchive-link">
+          Unarchive in Settings
+        </Link>
+      ) : null}
     </div>
   )
 }

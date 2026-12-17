@@ -34,7 +34,7 @@ export function useThreadStates(threads: readonly InboxThread[], subs: Subscript
   return useThreadStatesRead(threads, subs).states
 }
 
-/** {@link useThreadStates}, and the keys whose read came back (`read`, with a state or none). */
+/** {@link useThreadStates}, and the keys whose read came back since their newest item (`read`, with a state or none). */
 export function useThreadStatesRead(
   threads: readonly InboxThread[],
   subs: Subscriptions | null,
@@ -81,7 +81,7 @@ export function useThreadStatesRead(
     const read = new Set<string>()
     for (const t of threads) {
       const ck = `${network}:${t.key}`
-      if (cache.has(ck)) read.add(t.key)
+      if (cache.covers(ck, newestOf(t))) read.add(t.key)
       const s = cache.get(ck)
       if (s !== undefined) states.set(t.key, s)
     }

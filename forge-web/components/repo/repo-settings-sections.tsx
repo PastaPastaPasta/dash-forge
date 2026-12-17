@@ -1110,7 +1110,7 @@ export function DangerZone({ home, maintainer, owner = false, onSaved }: { home:
                 title: archived ? 'Unarchive this repository' : 'Archive this repository',
                 description: archived
                   ? 'Issues, pull requests, releases and pushes work again. Nothing else changes.'
-                  : "No one can open issues or pull requests, publish releases or push until it's unarchived. Nothing is deleted, and you can unarchive it here any time.",
+                  : "Forge apps stop new issues, pull requests, releases and pushes until it's unarchived. Nothing is deleted, and you can unarchive it here any time.",
                 change: { archived: !archived },
                 confirmLabel: archived ? 'Sign & unarchive' : 'Sign & archive',
               })

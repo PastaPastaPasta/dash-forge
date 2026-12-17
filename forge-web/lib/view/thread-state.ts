@@ -172,9 +172,10 @@ export class RowStateCache {
     this.known.set(key, { state, newest, readAt, expires: readAt + ttl })
   }
 
-  /** Whether a read of `key` came back, with a state or none. */
-  has(key: string): boolean {
-    return this.known.has(key)
+  /** Whether a read of `key` came back (with a state or none) since its newest item at `newest`. */
+  covers(key: string, newest: number): boolean {
+    const k = this.known.get(key)
+    return k !== undefined && k.newest >= newest
   }
 
   get(key: string): RowState | undefined {

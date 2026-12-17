@@ -168,6 +168,61 @@ describe('HomePage', () => {
     }
   })
 
+  it('starts the wait only once the first activity is known', async () => {
+    vi.useFakeTimers()
+    try {
+      store.lastPoll = null
+      rows.readAll = false
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(HOME_STATE_HOLD_MS * 2)
+      })
+      store.items = [item('a', 11, false)]
+      store.lastPoll = 1_700_000_000_000
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      expect(q('home-needs-you')).toBeNull()
+      expect(host.textContent).toContain('Checking for activity')
+      await act(async () => {
+        vi.advanceTimersByTime(HOME_STATE_HOLD_MS)
+      })
+      expect(q('home-needs-you')?.textContent).toContain('#11')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts the wait at unlock, not while locked', async () => {
+    vi.useFakeTimers()
+    try {
+      Object.assign(auth, { identity: null, lockedIdentity: 'ME' })
+      store.items = [item('a', 11, false)]
+      rows.readAll = false
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(HOME_STATE_HOLD_MS * 2)
+      })
+      Object.assign(auth, { identity: 'ME', lockedIdentity: null })
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      expect(q('home-needs-you')).toBeNull()
+      expect(host.textContent).toContain('Checking for activity')
+      rows.readAll = true
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      expect(q('home-needs-you')?.textContent).toContain('#11')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows the lists as soon as the states are read', async () => {
     store.items = [item('a', 11, false)]
     rows.readAll = false

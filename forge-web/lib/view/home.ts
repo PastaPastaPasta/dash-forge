@@ -47,9 +47,21 @@ export function homeRepos(owned: readonly DiscoveredRepo[], member: readonly Dis
     .slice(0, max)
 }
 
-/** Whether a thread's issue or PR is merged or closed: nothing in it waits on me any more. */
-export function threadFinished(t: InboxThread, states: ReadonlyMap<string, RowState>): boolean {
-  const s = t.target === undefined ? undefined : states.get(t.key)
+/**
+ * What the home knows of its threads' states: `states` for the icons, and `read`, the threads
+ * whose state was read since their newest item (with a state or none).
+ */
+export interface HomeStates {
+  readonly states: ReadonlyMap<string, RowState>
+  readonly read: ReadonlySet<string>
+}
+
+const NONE: HomeStates = { states: new Map(), read: new Set() }
+
+/** Whether a thread's issue or PR is merged or closed as of its newest item: nothing in it waits on me any more. */
+export function threadFinished(t: InboxThread, { states, read }: HomeStates): boolean {
+  if (t.target === undefined || !read.has(t.key)) return false
+  const s = states.get(t.key)
   return s === 'done' || s === 'closed'
 }
 
@@ -60,15 +72,15 @@ export function threadFinished(t: InboxThread, states: ReadonlyMap<string, RowSt
  */
 export function homeThreads(
   threads: readonly InboxThread[],
-  states: ReadonlyMap<string, RowState> = new Map(),
+  known: HomeStates = NONE,
   max = HOME_THREADS,
 ): { readonly unread: InboxThread[]; readonly unreadTotal: number; readonly needsTotal: number; readonly recent: InboxThread[] } {
-  const needs = threads.filter((t) => t.unread > 0 && !threadFinished(t, states))
+  const needs = threads.filter((t) => t.unread > 0 && !threadFinished(t, known))
   return {
     unread: needs.slice(0, max),
     unreadTotal: threads.filter((t) => t.unread > 0).length,
     needsTotal: needs.length,
-    recent: threads.filter((t) => t.unread === 0 || threadFinished(t, states)).slice(0, max),
+    recent: threads.filter((t) => t.unread === 0 || threadFinished(t, known)).slice(0, max),
   }
 }
 
@@ -77,9 +89,18 @@ export function homeStateThreads(threads: readonly InboxThread[], max = HOME_THR
   return [...threads.filter((t) => t.unread > 0), ...threads.filter((t) => t.unread === 0).slice(0, max)]
 }
 
-/** Whether an unread issue or PR thread's state is still unknown, so it may yet leave "Needs you". */
-export function homeStatesPending(threads: readonly InboxThread[], read: ReadonlySet<string>): boolean {
-  return threads.some((t) => t.unread > 0 && t.target !== undefined && !read.has(t.key))
+/**
+ * Whether "Needs you" may still change once more states are read: an unread issue or PR thread's
+ * state is unknown before the first `max` unread threads known to be open.
+ */
+export function homeStatesPending(threads: readonly InboxThread[], known: HomeStates, max = HOME_THREADS): boolean {
+  let open = 0
+  for (const t of threads) {
+    if (t.unread === 0) continue
+    if (t.target !== undefined && !known.read.has(t.key)) return true
+    if (!threadFinished(t, known) && ++open >= max) return false
+  }
+  return false
 }
 
 /** How long the home's first lists wait at most for those states, so rows don't move after they show. */

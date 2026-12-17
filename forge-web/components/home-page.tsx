@@ -74,7 +74,7 @@ function SignedInHome({ me, locked }: { me: string; locked: boolean }): JSX.Elem
       </header>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">
-          <Activity locked={locked} />
+          <Activity key={me} locked={locked} />
         </div>
         <YourRepos me={me} locked={locked} />
       </div>
@@ -93,9 +93,10 @@ function Activity({ locked }: { locked: boolean }): JSX.Element {
   const { items, subs, loaded, polling, lastPoll, error } = useInboxStore()
   const { markRead, pollNow } = useInboxActions()
   const threads = useMemo(() => groupThreads(items), [items])
-  const { states, read } = useThreadStatesRead(homeStateThreads(threads), subs)
-  const { unread, unreadTotal, needsTotal, recent } = homeThreads(threads, states)
-  const holding = useFirstListHold(loaded && (items.length > 0 || lastPoll !== null), homeStatesPending(threads, read))
+  const known = useThreadStatesRead(homeStateThreads(threads), subs)
+  const { states } = known
+  const { unread, unreadTotal, needsTotal, recent } = homeThreads(threads, known)
+  const holding = useFirstListHold(!locked && loaded && (items.length > 0 || lastPoll !== null), homeStatesPending(threads, known))
   const onRead = (t: InboxThread): void => {
     const ids = t.items.filter((i) => !i.read).map((i) => i.id)
     if (ids.length > 0) void markRead(ids)
