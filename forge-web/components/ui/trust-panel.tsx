@@ -16,7 +16,7 @@ import { Ticked } from '@/components/ui/ticked'
 import { useEffect, useId, useState } from 'react'
 import { ChevronDown, Loader2, Lock } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { shortOid, timeAgo, TRUST_ROW_TITLE, type PrivacyNote, type TrustLink, type TrustReport } from '@/lib/view'
+import { isChecking, shortOid, timeAgo, TRUST_ROW_TITLE, type PrivacyNote, type TrustLink, type TrustReport } from '@/lib/view'
 import { Author } from '@/components/author'
 import { TRUST_META } from './verification-chip'
 
@@ -74,6 +74,11 @@ function TipSentence({ report }: { report: TrustReport }): JSX.Element {
     const h = heads[0]!
     return (
       <>
+        {tip.lead ? (
+          <>
+            <Ticked className="font-mono text-anvil-800 dark:text-anvil-100" text={tip.lead} />{' '}
+          </>
+        ) : null}
         <code className="font-mono text-anvil-800 dark:text-anvil-100">{name}</code> ={' '}
         <code className="font-mono text-anvil-800 dark:text-anvil-100">{shortOid(h.oid)}</code>, the latest signed update by{' '}
         <Author identityId={h.author} link={false} className="align-middle" />, {timeAgo(h.createdAt)}.
@@ -99,7 +104,7 @@ export function TrustPanel({ report, className }: { report: TrustReport; classNa
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   const meta = TRUST_META[report.overall]
-  const checking = report.chain.checking === true
+  const checking = isChecking(report)
   const statusLabel = checking ? 'Checking…' : meta.label
   const degraded = !checking && report.overall !== 'verified' && report.overall !== 'pending'
   const failed = report.overall === 'failed'

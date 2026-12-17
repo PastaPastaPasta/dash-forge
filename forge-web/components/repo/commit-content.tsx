@@ -30,6 +30,7 @@ import { DiffView } from '@/components/repo/diff-view'
 import { ChecksTab } from '@/components/repo/pull-tabs'
 import { SignatureBadge } from '@/components/repo/signature-badge'
 import { useCommitSignatures } from '@/hooks/use-commit-signatures'
+import { useCommitReachCheck } from '@/hooks/use-commit-reach'
 import { ReadErrorState } from '@/components/repo/resolved-tip'
 import { Oid } from '@/components/ui/oid'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
@@ -41,10 +42,21 @@ import { cn } from '@/lib/utils'
 export function CommitContent({ home, addr, oid }: { home: RepoHome; addr: RepoAddress; oid: string }): JSX.Element {
   if (!oid) return <EmptyState icon={GitCommit} title="No commit addressed" body="Add &oid= to the URL." />
   return (
-    <BrowseBoundary repo={home.repo} addr={addr} unreachable={(card) => <CodeUnreadable oid={oid} repo={home.repo} notice={card} />}>
-      {(reader, retry) => <Body reader={reader} retry={retry} oid={oid} addr={addr} repo={home.repo} description={home.description} />}
+    <BrowseBoundary
+      repo={home.repo}
+      addr={addr}
+      unreachable={(card) => <CodeUnreadable oid={oid} repo={home.repo} notice={card} />}
+      whileLoading={<ReachHold home={home} oid={oid} />}
+    >
+      {(reader, retry) => <Body reader={reader} retry={retry} oid={oid} addr={addr} home={home} />}
     </BrowseBoundary>
   )
+}
+
+/** The Verification card says Checking… while the repo's reader resolves, not Partly verified for a moment. */
+function ReachHold({ home, oid }: { home: RepoHome; oid: string }): null {
+  useCommitReachCheck(null, home, oid, { loading: true })
+  return null
 }
 
 /** A full commit id (SHA-1 or SHA-256 hex): what check runs are recorded under. */
@@ -77,9 +89,12 @@ function CodeUnreadable({ oid, repo, notice }: { oid: string; repo: RepoRef; not
   )
 }
 
-function Body({ reader, retry, oid, addr, repo, description }: { reader: BrowseReader; retry: () => void; oid: string; addr: RepoAddress; repo: RepoRef; description: string }): JSX.Element {
-  const links = useRepoLinks(addr, description)
+function Body({ reader, retry, oid, addr, home }: { reader: BrowseReader; retry: () => void; oid: string; addr: RepoAddress; home: RepoHome }): JSX.Element {
+  const repo = home.repo
+  const links = useRepoLinks(addr, home.description)
   const { data, loading, error, cause } = useAsync(() => loadCommitChanges(reader, oid), [oid])
+  // Whether the commit is in the default branch's proven history, for the Verification card.
+  useCommitReachCheck(reader, home, oid, { loading, ...(data && !error ? { full: data.oid } : {}) })
   const sides = useMemo<DiffSides>(() => ({ base: reader, head: reader }), [reader])
   // The commit's Verified / Unverified badge (P1-7), when it is signed.
   const signable = useMemo(() => (data ? [{ oid: data.oid, ...(data.commit.signed ? { signed: data.commit.signed } : {}) }] : []), [data])

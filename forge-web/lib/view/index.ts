@@ -108,10 +108,13 @@ export {
   deriveConnectionTrust,
   deriveTrust,
   failedRows,
+  isChecking,
   TRUST_LABEL,
   TRUST_ROW_TITLE,
   worstOf,
   type ConnectionTrust,
+  type PinnedReach,
+  type PinnedTip,
   type PrivacyNote,
   type Sealed,
   type TipLink,
@@ -122,6 +125,20 @@ export {
   type TrustRow,
   type TrustState,
 } from './trust'
+export {
+  commitReach,
+  findInHistory,
+  holdCommitReach,
+  REACH_BUDGET_MS,
+  REACH_MAX_COMMITS,
+  reachBase,
+  reachKey,
+  settleCommitReach,
+  subscribeCommitReach,
+  type CommitReach,
+  type ReachBase,
+  type ReachResult,
+} from './commit-reach'
 export { QUORUM_CHECK_MAX_AGE_MS, crossCheckQuorumKeysCached, lastQuorumCheck, probeQuorumService, QuorumProbeError, quorumCheckDueInMs, type QuorumCrossCheck } from './quorum-check'
 export {
   describeUnavailable,

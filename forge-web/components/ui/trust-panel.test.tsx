@@ -97,3 +97,20 @@ describe('TrustPanel chip and degraded states', () => {
     expect(host.querySelector('[data-testid="verification-card"]')?.innerHTML).toContain('border-caution')
   })
 })
+
+describe('TrustPanel tip row for a commit opened by its id', () => {
+  const main = { state: 'resolved', oid: '8f3e2a1'.padEnd(40, '0'), author: 'a'.repeat(44), createdAt: Date.now() } as const
+  const quorum = { state: 'agreed', primary: 'q', secondary: 'd', overlap: 1 } as const
+
+  it('says how the branch reaches it before the branch\'s signed update', () => {
+    show({ quorum, refName: 'cdcdcdc', tip: { pinned: 'cd'.repeat(20), reach: { name: 'main', state: main, result: { state: 'found', back: 3 } } } })
+    expect(host.querySelector('[data-testid="verification-card"]')!.getAttribute('data-state')).toBe('verified')
+    expect(host.textContent).toContain('Commit cdcdcdc, opened by its id, is in the history of main (3 commits back). main = 8f3e2a1, the latest signed update by')
+  })
+
+  it('shows the neutral Checking… chip, not the amber banner, while the walk runs', () => {
+    show({ quorum, refName: 'cdcdcdc', tip: { pinned: 'cd'.repeat(20), reach: { name: 'main', state: main, result: { state: 'checking' } } } })
+    expect(host.querySelector('[data-testid="verification-chip"]')!.textContent).toContain('Checking…')
+    expect(host.querySelector('.border-caution\\/50')).toBeNull()
+  })
+})
