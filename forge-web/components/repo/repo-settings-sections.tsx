@@ -1109,8 +1109,8 @@ export function DangerZone({ home, maintainer, owner = false, onSaved }: { home:
               cfg.ask({
                 title: archived ? 'Unarchive this repository' : 'Archive this repository',
                 description: archived
-                  ? 'Appends a config with archived = false. Everything else carries over.'
-                  : 'Appends a config with archived = true. Everything else carries over; unarchive any time. Forge apps enforce it; Dash Platform does not.',
+                  ? 'Issues, pull requests, releases and pushes work again. Nothing else changes.'
+                  : "No one can open issues or pull requests, publish releases or push until it's unarchived. Nothing is deleted, and you can unarchive it here any time.",
                 change: { archived: !archived },
                 confirmLabel: archived ? 'Sign & unarchive' : 'Sign & archive',
               })
