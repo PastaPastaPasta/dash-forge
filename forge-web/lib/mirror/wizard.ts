@@ -414,8 +414,7 @@ export function sameGithubName(a: GithubName, b: GithubName): boolean {
 
 /**
  * The newest Dash Forge release: its Action and binaries can be pinned instead of a commit. Kept
- * equal to `action/action.yml`'s `version` default (wizard.test.ts checks it); a release past
- * v0.3.2 has private mirrors, so bump {@link PRIVATE_MIRROR_RELEASE} with it.
+ * equal to `action/action.yml`'s `version` default (wizard.test.ts checks it).
  */
 export const LATEST_RELEASE = 'v0.4.0'
 
