@@ -89,6 +89,63 @@ export interface FileCommitPanelProps {
   readonly navigate?: (href: string) => void
 }
 
+/** The author and message of {@link useTrialPack}'s build: the real ones are priced on top of it. */
+const TRIAL_WHO = { name: 'x', email: 'x' }
+
+/** How long the edits rest before the trial build runs again. */
+export const TRIAL_PACK_DELAY_MS = 300
+
+/** The pack `buildCommit` makes with a placeholder author and message (null: it refused the edits). */
+async function trialSize(
+  buildCommit: (who: { name: string; email: string }, message: string) => Promise<FileCommit>,
+): Promise<TrialPack['size']> {
+  try {
+    const built = await buildCommit(TRIAL_WHO, 'x')
+    return { bytes: built.pack.bytes.length, objectCount: built.pack.objectCount }
+  } catch {
+    return null
+  }
+}
+
+/** The size of a trial build, for the edits `build` makes (null size: the build refused them). */
+export interface TrialPack {
+  readonly size: { readonly bytes: number; readonly objectCount: number } | null
+  /** False until the trial for the current edits has run: the price may still grow. */
+  readonly settled: boolean
+  /** Runs the trial for the current edits now and keeps it (the price shown then follows it). */
+  readonly measure: () => Promise<TrialPack['size']>
+}
+
+/**
+ * The size of the pack these edits make, from a trial build (`buildCommit` with a placeholder author
+ * and message): the rewritten folder trees count too, so the Platform price agreed up front covers the
+ * pack and its browse index, and the run never stops to ask again. Not settled until the trial for
+ * the current `buildCommit` has run; a size whose build refused the edits is null.
+ */
+export function useTrialPack(
+  buildCommit: (who: { name: string; email: string }, message: string) => Promise<FileCommit>,
+): TrialPack {
+  const [done, setDone] = useState<{ readonly build: typeof buildCommit; readonly size: TrialPack['size'] } | null>(null)
+  useEffect(() => {
+    let live = true
+    const timer = setTimeout(() => {
+      void trialSize(buildCommit).then((size) => {
+        if (live) setDone({ build: buildCommit, size })
+      })
+    }, TRIAL_PACK_DELAY_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [buildCommit])
+  const measure = useCallback(async () => {
+    const size = await trialSize(buildCommit)
+    setDone({ build: buildCommit, size })
+    return size
+  }, [buildCommit])
+  return done?.build === buildCommit ? { size: done.size, settled: true, measure } : { size: null, settled: false, measure }
+}
+
 const EMPTY_READER: ObjectReader = {
   readObject: async () => {
     throw new Error('empty repository has no base objects')
@@ -236,13 +293,23 @@ export function FileCommitPanel({
   const writesCost = savedDone?.includes('manifest') === true ? refUpdateCost : manifestAndRefCost
   const uploadPaid = savedDone?.includes('upload') === true
 
-  const packEstimate = useMemo(() => {
-    const commitBytesLen = new TextEncoder().encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 256
-    return {
-      bytes: Math.max(estimatedBytes, 128) + commitBytesLen,
-      objectCount: Math.max(estimatedObjects, 2),
-    }
-  }, [estimatedBytes, estimatedObjects, trimmedSummary, trimmedDesc])
+  const trial = useTrialPack(buildCommit)
+  const who = identity.current
+  const estimateFor = useCallback(
+    (size: TrialPack['size']) => {
+      // The author and committer lines each carry the name and email; 256 covers the rest of the header.
+      const enc = new TextEncoder()
+      const raw = enc.encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 2 * enc.encode(`${who.name}${who.email}`).length + 256
+      // zlib's worst case for incompressible text: 5 bytes per 16 KiB stored block, plus its header and checksum.
+      const commitBytesLen = raw + 5 * Math.ceil(raw / 16_383) + 11
+      return {
+        bytes: Math.max(estimatedBytes, 128, size?.bytes ?? 0) + commitBytesLen,
+        objectCount: Math.max(estimatedObjects, 2, size?.objectCount ?? 0),
+      }
+    },
+    [estimatedBytes, estimatedObjects, trimmedSummary, trimmedDesc, who.name, who.email],
+  )
+  const packEstimate = useMemo(() => estimateFor(trial.size), [estimateFor, trial.size])
 
   const choice = choiceFor(packEstimate)
   const allowPlatform = allowTouched ?? choice?.allowByDefault ?? false
@@ -294,6 +361,16 @@ export function FileCommitPanel({
 
     runningRef.current = true
     setBusy(true)
+    // Clicked before the trial of these edits ran: measure them now. Over the amount shown, stop
+    // here: the amount shown grows to the measured one, and the next click agrees to it.
+    if (preAgreedCredits !== null && !trial.settled) {
+      const fresh = choiceFor(estimateFor(await trial.measure()))?.platformCredits ?? null
+      if (sessionClosed() || (fresh !== null && fresh > preAgreedCredits)) {
+        runningRef.current = false
+        setBusy(false)
+        return
+      }
+    }
     setError(null)
     setFailedActionKey(null)
     setStarted(true)
@@ -421,6 +498,9 @@ export function FileCommitPanel({
     }
   }, [
     disabled,
+    trial,
+    choiceFor,
+    estimateFor,
     summaryProblem,
     branchProblem,
     identity,

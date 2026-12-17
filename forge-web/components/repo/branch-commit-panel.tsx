@@ -379,6 +379,8 @@ export function useCommitIdentityFields(): {
   readonly fields: JSX.Element | null
   readonly take: () => { name: string; email: string } | null
   readonly keep: (who: { name: string; email: string }) => void
+  /** The identity a commit made now would carry, as saved or typed so far (for pricing). */
+  readonly current: { readonly name: string; readonly email: string }
 } {
   const [prefs, update] = usePrefs()
   const saved = mergeIdentityValid(prefs) ? { name: prefs.mergeName.trim(), email: prefs.mergeEmail.trim() } : null
@@ -479,7 +481,7 @@ export function useCommitIdentityFields(): {
         </p>
       </div>
     )
-  return { fields, take, keep }
+  return { fields, take, keep, current: saved ?? { name, email } }
 }
 
 /**
