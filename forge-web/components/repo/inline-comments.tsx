@@ -228,6 +228,14 @@ export function InlineCommentsProvider({
     }
     return m
   }, [pending?.comments])
+  // Paths with a current thread or a pending comment: their diffs are never held back behind "Load diff".
+  const commentedPaths = useMemo(() => {
+    const at = new Set<string>()
+    for (const threads of placed.current.values()) for (const t of threads) at.add(t.root.anchor.path)
+    for (const t of placed.fileLevel) at.add(t.root.anchor.path)
+    for (const c of pending?.comments ?? []) at.add(c.anchor.path)
+    return at
+  }, [placed, pending?.comments])
   // Current threads whose line is not on screen right now: listed above the diff, never lost.
   const unshown = [...placed.current.entries()]
     .filter(([key]) => {
@@ -271,6 +279,7 @@ export function InlineCommentsProvider({
         return ranges.has(lineKey(path, side, line)) ? 'range' : null
       },
       report,
+      commented: (path) => commentedPaths.has(path) || (selection !== null && selection.path === path),
       render: (path, side, line) => {
         const key = lineKey(path, side, line)
         const threads = placed.current.get(key) ?? []
@@ -308,7 +317,7 @@ export function InlineCommentsProvider({
     }),
     // threadProps is rebuilt from the listed values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [placed, selection, ranges, pendingAt, pending, repo, pullId, headOid, onPosted, report, writeBlock, actions, suggestions, unsent],
+    [placed, selection, ranges, pendingAt, pending, repo, pullId, headOid, onPosted, report, writeBlock, actions, suggestions, unsent, commentedPaths],
   )
 
   return (
