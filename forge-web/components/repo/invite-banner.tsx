@@ -13,7 +13,7 @@
  * this repo, and lets the owner add them again later.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useCopy } from '@/hooks/use-copy'
 import { RowMenu } from '@/components/ui/row-menu'
 import Link from 'next/link'
@@ -313,7 +313,7 @@ export function Invitations({
       {pending.length > 0 ? (
         <div className="mt-3" data-testid="pending-invites">
           <h5 className="mb-1 text-[12px] font-medium text-anvil-600 dark:text-anvil-300">Ready to add</h5>
-          <p className="mb-1 text-[12px] text-anvil-500 dark:text-anvil-400">They accepted an invitation to this repo. Pick the role to add them with.</p>
+          <p className="mb-1 text-[12px] text-anvil-500 dark:text-anvil-400">They agreed to join this repo. Pick the role to add them with.</p>
           <ul aria-label="Ready to add">
             {pending.map((id) => (
               <PendingInvite key={id} id={id} visibility={repo.visibility} disabled={disabled} focused={id === focus} onPick={onPick} />
@@ -345,6 +345,7 @@ function PendingInvite({
   onPick: (identity: string, role: Role) => void
 }): JSX.Element {
   const ref = useRef<HTMLLIElement>(null)
+  const nameId = useId()
   useEffect(() => {
     if (focused) ref.current?.scrollIntoView?.({ block: 'center' })
   }, [focused])
@@ -356,10 +357,13 @@ function PendingInvite({
       data-identity={id}
       data-focused={focused ? 'true' : undefined}
     >
-      <Author identityId={id} link={false} />
+      <span id={nameId} className="min-w-0">
+        <Author identityId={id} link={false} />
+      </span>
       <div className="ml-auto">
         <RowMenu
           label="Add as"
+          describedBy={nameId}
           text={
             <>
               Add as…
@@ -393,7 +397,9 @@ export function useInviteAccepted(repo: RepoRef, identity: string | null): { rea
   if (identity === null) return { accepted: null, checking: false, error: null, recheck: state.reload }
   if (own) return { accepted: true, checking: false, error: null, recheck: state.reload }
   const checking = !state.settled || state.loading
-  return { accepted: !checking && state.error === null ? state.data : null, checking, error: checking ? null : state.error, recheck: state.reload }
+  // Check again on someone known not to have accepted keeps that answer while it reads: the form keeps its invite action.
+  const known = state.settled && state.error === null ? state.data : null
+  return { accepted: checking ? (known === false ? false : null) : known, checking, error: checking ? null : state.error, recheck: state.reload }
 }
 
 /**

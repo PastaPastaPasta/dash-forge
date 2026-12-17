@@ -1,13 +1,15 @@
 /**
- * Invitations accepted and not acted on yet, for the owner's signed-in home (wave 22): adding a
- * member takes their own `consent` first, and the owner had no way to learn it had arrived but to
- * open Settings → Members. Reads only: each of the owner's most recent repos' consents (cached a
+ * Consents not acted on yet, for the owner's signed-in home (wave 22): adding a member takes their
+ * own `consent` first, and the owner had no way to learn it had arrived but to open Settings →
+ * Members. Nothing on chain records an invitation, and anyone may consent, so a row says they are
+ * ready to join, never that they answered the owner. Reads only: each of the owner's most recent repos' consents (cached a
  * few minutes), and its members (the shared membership cache) only when a consent is new to it.
  *
  * What the owner handled here (dismissed on the home, or removed the member in Settings) is kept
  * in the inbox's IndexedDB store, per network and identity like the rest of the inbox, so "Sign
  * out & forget key" clears it too. A consent made after that mark (they withdrew and accepted
- * again) shows again.
+ * again) shows again. A removal made elsewhere (dg, another browser) leaves no mark here: their
+ * standing consent shows again until it is older than {@link INVITE_WINDOW_MS}.
  */
 
 import type { EvoSDK } from '@dashevo/evo-sdk'

@@ -403,6 +403,20 @@ describe('useInviteAccepted: Add knows before it prices anything (QW4-036)', () 
     expect(q('consent-missing')).toBeNull()
   })
 
+  it('keeps "not accepted" while Check again reads, so the form keeps its invite action', async () => {
+    consentReads = [null]
+    act(() => root.render(<Probe id={INVITEE} />))
+    await flush(3000)
+    expect(accepted()).toBe('false')
+    await act(async () => (q('consent-missing')!.querySelector('button') as HTMLButtonElement).click())
+    await flush(100)
+    expect(accepted()).toBe('false')
+    expect((q('consent-missing')!.querySelector('button') as HTMLButtonElement).disabled).toBe(true)
+    await flush(3000)
+    expect(accepted()).toBe('false')
+    expect((q('consent-missing')!.querySelector('button') as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('finds an accept a lagging node missed on its first read', async () => {
     consentReads = [null, 'consent1']
     act(() => root.render(<Probe id={INVITEE} />))

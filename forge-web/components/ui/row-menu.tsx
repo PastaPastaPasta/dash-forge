@@ -27,6 +27,7 @@ export function RowMenu({
   expanded,
   text,
   triggerClassName,
+  describedBy,
 }: {
   label: string
   items: readonly RowMenuItem[]
@@ -36,6 +37,8 @@ export function RowMenu({
   /** A labelled button in place of the "…" (its words are its name; `label` names the menu). */
   text?: ReactNode
   triggerClassName?: string
+  /** What the trigger acts on (a row's name), when its words don't say. */
+  describedBy?: string
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -69,6 +72,7 @@ export function RowMenu({
         type="button"
         aria-label={text === undefined ? label : undefined}
         title={text === undefined ? label : undefined}
+        aria-describedby={describedBy}
         aria-haspopup="menu"
         aria-expanded={open || expanded === true}
         disabled={disabled}

@@ -193,9 +193,9 @@ function ThreadList({ threads, states, onRead, testId }: { threads: readonly Inb
 }
 
 /**
- * Who accepted an invitation to one of my repos and is not a member yet: adding them is mine to
- * do (consensus needs their consent first, and they gave it). The action opens Settings → Members
- * with their row in view, where I pick the role.
+ * Who agreed to join one of my repos (their `consent`: an accepted invite link, or anyone's own
+ * ask, as nothing records an invitation) and is not a member yet: adding them is mine to do. The
+ * action opens Settings → Members with their row in view, where I pick the role.
  */
 function InviteList({ rows, onDismiss }: { rows: readonly PendingInviteRow[]; onDismiss: (row: PendingInviteRow) => void }): JSX.Element {
   return (
@@ -203,8 +203,8 @@ function InviteList({ rows, onDismiss }: { rows: readonly PendingInviteRow[]; on
       {rows.map((row) => (
         <li key={`${row.repo.key}:${row.identity}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:px-4" data-testid="home-invite">
           <UserPlus className="h-4 w-4 shrink-0 text-forge-700 dark:text-forge-400" aria-hidden />
-          <p className="min-w-0 flex-1 break-words text-dense text-anvil-700 dark:text-anvil-200">
-            <Author identityId={row.identity} link={false} className="align-middle" /> accepted your invitation to{' '}
+          <p id={`invite-${row.repo.key}-${row.identity}`} className="min-w-0 flex-1 break-words text-dense text-anvil-700 dark:text-anvil-200">
+            <Author identityId={row.identity} link={false} className="align-middle" /> is ready to join{' '}
             <span className="font-mono text-anvil-900 dark:text-anvil-50">{row.repo.name}</span>
             <span className="ml-1.5 text-[12px] text-anvil-500 dark:text-anvil-400">{timeAgo(row.at)}</span>
           </p>
@@ -212,6 +212,7 @@ function InviteList({ rows, onDismiss }: { rows: readonly PendingInviteRow[]; on
             <Link
               href={`${repoHref('/repo/settings', { owner: row.repo.ownerId, name: row.repo.slug, repoId: row.repo.key }, { [INVITEE_PARAM]: row.identity })}#collaborators`}
               className={buttonClass({ variant: 'outline', size: 'sm' })}
+              aria-describedby={`invite-${row.repo.key}-${row.identity}`}
               data-testid="home-invite-add"
             >
               Add as member
@@ -220,6 +221,7 @@ function InviteList({ rows, onDismiss }: { rows: readonly PendingInviteRow[]; on
               type="button"
               onClick={() => onDismiss(row)}
               aria-label="Dismiss"
+              aria-describedby={`invite-${row.repo.key}-${row.identity}`}
               title="Dismiss. They stay under Settings → Members."
               className="inline-flex h-7 w-7 items-center justify-center rounded-md text-anvil-500 hover:bg-anvil-100 hover:text-anvil-800 coarse:h-11 coarse:w-11 dark:text-anvil-400 dark:hover:bg-anvil-800 dark:hover:text-anvil-100"
               data-testid="home-invite-dismiss"

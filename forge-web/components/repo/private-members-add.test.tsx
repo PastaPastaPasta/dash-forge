@@ -12,10 +12,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RepoHome } from '@/lib/view'
 import type { PrivateSession } from '@/lib/repo/private-session'
 
-const { keyOk, accepted, planRotation } = vi.hoisted(() => ({ keyOk: { value: true }, accepted: { value: true }, planRotation: vi.fn() }))
+const { keyOk, accepted, planRotation, removePrivateMember } = vi.hoisted(() => ({ keyOk: { value: true }, accepted: { value: true }, planRotation: vi.fn(), removePrivateMember: vi.fn(async () => undefined) }))
 vi.mock('@/lib/repo/private-members', async (orig) => ({
   ...(await orig<typeof import('@/lib/repo/private-members')>()),
   planRotation,
+  removePrivateMember,
   hasUsableEncryptionKey: async () => keyOk.value,
 }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet' }) }))
@@ -44,6 +45,7 @@ vi.mock('@/hooks/use-environments', () => ({
 }))
 
 import { base58Encode } from '@/lib/auth/base58'
+import { loadInviteMarks } from '@/lib/view/home-invites'
 import { PrivateMembers } from './private-members'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -140,6 +142,17 @@ describe('private member removal', () => {
     expect(dialog.querySelector('[data-testid="removal-vanishing"]')?.textContent).toContain('becomes unreadable')
     expect(dialog.textContent).toContain("1 remaining member has no encryption key and won't get the new key")
     expect([...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Sign & remove')?.disabled).toBe(false)
+  })
+
+  it("marks their standing consent handled, so the home doesn't list them as ready to join", async () => {
+    planRotation.mockReturnValue({ unreachable: [], recipients: [{ done: false }], bots: [] })
+    const dialog = await openRemoval()
+    await act(async () => {
+      ;[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Sign & remove')!.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(removePrivateMember).toHaveBeenCalled()
+    expect(Object.keys(await loadInviteMarks('devnet', OWNER))).toEqual([`R:${INVITEE}`])
   })
 
   it('shows a failed plan in the dialog and blocks signing without quoting a price', async () => {

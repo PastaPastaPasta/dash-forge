@@ -33,7 +33,8 @@ export function usePendingInvites(me: string, owned: readonly DiscoveredRepo[] |
   const dismiss = useCallback(
     (row: PendingInviteRow) => {
       setHidden((h) => new Set(h).add(`${row.repo.key}:${row.identity}`))
-      void markInviteHandled(network, me, row.repo.key, row.identity)
+      // Never before the consent itself, whatever this browser's clock says (it is compared with chain time).
+      void markInviteHandled(network, me, row.repo.key, row.identity, Math.max(Date.now(), row.at))
     },
     [network, me],
   )

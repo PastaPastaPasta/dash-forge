@@ -256,6 +256,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       if (action.kind === 'grant') consent.recheck()
       return
     }
+    // Their consent stands after a removal: the home stops listing it as someone ready to join.
+    if (action.kind === 'revoke' && identity !== null) void markInviteHandled(network, identity, repo.repoId, action.member)
     if (action.kind === 'change') {
       setChanging(null)
     } else if (action.kind === 'grant') {
@@ -281,8 +283,6 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
     if (done.role === 'maintainer' && (done.kind === 'revoke' || (done.kind === 'change' && done.to !== 'maintainer'))) {
       setRotate(await share.afterRemoval(done.member).catch(() => false))
     }
-    // Their consent stands after a removal: the home stops listing it as a new acceptance.
-    if (done.kind === 'revoke' && identity !== null) void markInviteHandled(network, identity, repo.repoId, done.member)
     members.reload()
   }
   const maintainer = viewerRole === 'maintainer'

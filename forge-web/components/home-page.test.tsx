@@ -183,7 +183,7 @@ describe('HomePage: invitations accepted in my repos', () => {
     chain.members = { K1: ['BOB'] }
     await render()
     expect(rows()).toHaveLength(1)
-    expect(rows()[0]?.textContent).toMatch(/^ALICE accepted your invitation to mine1h ago/)
+    expect(rows()[0]?.textContent).toMatch(/^ALICE is ready to join mine1h ago/)
     const add = rows()[0]?.querySelector('[data-testid="home-invite-add"]')
     expect(add?.textContent).toBe('Add as member')
     const href = new URL(add?.getAttribute('href') ?? '', 'https://forge.example')
@@ -202,7 +202,7 @@ describe('HomePage: invitations accepted in my repos', () => {
     chain.consents = { M1: [accepted('ALICE')], K0: [accepted('CAROL')], K11: [accepted('DAVE')] }
     await render()
     expect(chain.consentReads).toBe(8)
-    expect(rows().map((r) => r.textContent)).toEqual([expect.stringContaining('DAVE accepted your invitation to r11')])
+    expect(rows().map((r) => r.textContent)).toEqual([expect.stringContaining('DAVE is ready to join r11')])
   })
 
   it('leaves out an acceptance older than a month', async () => {
