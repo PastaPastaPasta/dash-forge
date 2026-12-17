@@ -9,6 +9,7 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
 
 import type { BrowseReader } from '@/lib/browse'
+import { useSdk } from '@/hooks/use-sdk'
 import { repoKey } from '@/lib/repo'
 import {
   commitReach,
@@ -28,17 +29,19 @@ import {
  * The view of the commit page with `pinned` in its URL, or null: no pinned commit, a ref's own
  * tip, or no default branch.
  */
-function reachFor(home: RepoHome, pinned: string | undefined): { view: string; base: ReachBase } | null {
+function reachFor(home: RepoHome, pinned: string | undefined, network: string): { view: string; base: ReachBase; repo: string } | null {
   if (pinned === undefined || pinnedAt(pinned, home.branches, home.tags, home.defaultBranch) !== undefined) return null
   const base = reachBase(home.branches, home.defaultBranch)
-  return base === null ? null : { view: reachKey(repoKey(home.repo), pinned, base), base }
+  const repo = `${network}|${repoKey(home.repo)}`
+  return base === null ? null : { view: reachKey(repo, pinned, base), base, repo }
 }
 
 const NO_SUBSCRIPTION = (): (() => void) => () => undefined
 
 /** The card's view of the walk for `pinned`: undefined when no commit page holds it open. */
 export function useCommitReach(home: RepoHome, pinned: string | undefined): PinnedReach | undefined {
-  const reach = reachFor(home, pinned)
+  const { network } = useSdk()
+  const reach = reachFor(home, pinned, network)
   const view = reach?.view
   const result = useSyncExternalStore(
     view === undefined ? NO_SUBSCRIPTION : subscribeCommitReach,
@@ -62,10 +65,14 @@ export function useCommitReachCheck(
   oid: string,
   { loading, full }: { readonly loading: boolean; readonly full?: string },
 ): void {
-  const reach = reachFor(home, selectRef(home.branches, home.tags, home.defaultBranch, oid).pinned)
+  const { network } = useSdk()
+  const pinned = selectRef(home.branches, home.tags, home.defaultBranch, oid).pinned
+  const reach = reachFor(home, pinned, network)
+  // Only the commit the URL names: an annotated tag's id peels to a commit, which vouches for the commit, not the tag.
+  full = full !== undefined && pinned !== undefined && full.toLowerCase().startsWith(pinned.toLowerCase()) ? full : undefined
   const view = reach?.view
   const tips = reach?.base.tips
-  const walk = reach !== null && full !== undefined ? reachKey(repoKey(home.repo), full, reach.base) : undefined
+  const walk = reach !== null && full !== undefined ? reachKey(reach.repo, full, reach.base) : undefined
   const active = loading || full !== undefined
   useLayoutEffect(() => {
     if (view === undefined || !active) return

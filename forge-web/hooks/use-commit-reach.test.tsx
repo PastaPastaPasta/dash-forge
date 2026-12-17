@@ -29,7 +29,7 @@ const off = s.commit(t, [r], 'off')
 
 const main: ResolvedRef = { refName: 'refs/heads/main', refNameHash: '', state: { state: 'resolved', oid: tip, author: 'x', createdAt: 1 } }
 const home = { repo: { repoId: 'repo' }, defaultBranch: 'main', branches: [main], tags: [] } as unknown as RepoHome
-const SHORT = 'abcd123'
+let SHORT = ''
 
 let root: Root
 let el: HTMLDivElement
@@ -52,6 +52,7 @@ async function settle(): Promise<void> {
 }
 
 beforeEach(() => {
+  SHORT = a.slice(0, 7)
   el = document.createElement('div')
   root = createRoot(el)
   card = undefined
@@ -71,10 +72,24 @@ describe('useCommitReach', () => {
 
     await render({ reader, loading: true })
     expect(card?.result).toEqual({ state: 'checking' })
+    // A commit the URL's id does not name (another commit, or the commit an annotated tag peels to): no walk is shown.
     await render({ reader, loading: false, full: off })
-    expect(card?.result.state).not.toBe('found')
+    await settle()
+    expect(card).toBeUndefined()
+  })
+
+  it('a URL naming a commit that is not in the history settles not found', async () => {
+    SHORT = off.slice(0, 7)
+    await render({ reader: s.reader(), loading: false, full: off })
     await settle()
     expect(card?.result).toEqual({ state: 'not-found', checked: 3, reason: 'end' })
+  })
+
+  it("never vouches for an annotated tag by the commit it peels to", async () => {
+    SHORT = 'f'.repeat(40)
+    await render({ reader: s.reader(), loading: false, full: a })
+    await settle()
+    expect(card).toBeUndefined()
   })
 
   it('shows no walk while the short id is ambiguous', async () => {
@@ -97,6 +112,7 @@ describe('useCommitReach', () => {
         return new Promise((resolve, reject) => waiting.push(() => s.reader().readObject(oid, opts).then(resolve, reject)))
       },
     }
+    SHORT = r.slice(0, 7)
     await render({ reader: gated, loading: false, full: r })
     await settle()
     expect(reads).toEqual([tip])
