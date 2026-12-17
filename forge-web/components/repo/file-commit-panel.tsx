@@ -95,34 +95,48 @@ const TRIAL_WHO = { name: 'x', email: 'x' }
 /** How long the edits rest before the trial build runs again. */
 export const TRIAL_PACK_DELAY_MS = 300
 
+/** The pack `buildCommit` makes with a placeholder author and message (null: it refused the edits). */
+async function trialSize(
+  buildCommit: (who: { name: string; email: string }, message: string) => Promise<FileCommit>,
+): Promise<TrialPack['size']> {
+  try {
+    const built = await buildCommit(TRIAL_WHO, 'x')
+    return { bytes: built.pack.bytes.length, objectCount: built.pack.objectCount }
+  } catch {
+    return null
+  }
+}
+
+/** The size of a trial build, for the edits `build` makes (null size: the build refused them). */
+export interface TrialPack {
+  readonly size: { readonly bytes: number; readonly objectCount: number } | null
+  /** False until the trial for the current edits has run: the price may still grow. */
+  readonly settled: boolean
+}
+
 /**
  * The size of the pack these edits make, from a trial build (`buildCommit` with a placeholder author
  * and message): the rewritten folder trees count too, so the Platform price agreed up front covers the
- * pack and its browse index, and the run never stops to ask again. Null until built, or when the build
- * refuses the edits.
+ * pack and its browse index, and the run never stops to ask again. Not settled until the trial for
+ * the current `buildCommit` has run; a size whose build refused the edits is null.
  */
 export function useTrialPack(
   buildCommit: (who: { name: string; email: string }, message: string) => Promise<FileCommit>,
-): { readonly bytes: number; readonly objectCount: number } | null {
-  const [size, setSize] = useState<{ readonly bytes: number; readonly objectCount: number } | null>(null)
+): TrialPack {
+  const [done, setDone] = useState<{ readonly build: typeof buildCommit; readonly size: TrialPack['size'] } | null>(null)
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
-      Promise.resolve().then(() => buildCommit(TRIAL_WHO, 'x')).then(
-        (built) => {
-          if (live) setSize({ bytes: built.pack.bytes.length, objectCount: built.pack.objectCount })
-        },
-        () => {
-          if (live) setSize(null)
-        },
-      )
+      void trialSize(buildCommit).then((size) => {
+        if (live) setDone({ build: buildCommit, size })
+      })
     }, TRIAL_PACK_DELAY_MS)
     return () => {
       live = false
       clearTimeout(timer)
     }
   }, [buildCommit])
-  return size
+  return done?.build === buildCommit ? { size: done.size, settled: true } : { size: null, settled: false }
 }
 
 const EMPTY_READER: ObjectReader = {
@@ -273,13 +287,20 @@ export function FileCommitPanel({
   const uploadPaid = savedDone?.includes('upload') === true
 
   const trial = useTrialPack(buildCommit)
-  const packEstimate = useMemo(() => {
-    const commitBytesLen = new TextEncoder().encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 256
-    return {
-      bytes: Math.max(estimatedBytes, 128, trial?.bytes ?? 0) + commitBytesLen,
-      objectCount: Math.max(estimatedObjects, 2, trial?.objectCount ?? 0),
-    }
-  }, [estimatedBytes, estimatedObjects, trimmedSummary, trimmedDesc, trial])
+  const who = identity.current
+  const estimateFor = useCallback(
+    (size: TrialPack['size']) => {
+      // The author and committer lines each carry the name and email; 256 covers the rest of the header.
+      const enc = new TextEncoder()
+      const commitBytesLen = enc.encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 2 * enc.encode(`${who.name}${who.email}`).length + 256
+      return {
+        bytes: Math.max(estimatedBytes, 128, size?.bytes ?? 0) + commitBytesLen,
+        objectCount: Math.max(estimatedObjects, 2, size?.objectCount ?? 0),
+      }
+    },
+    [estimatedBytes, estimatedObjects, trimmedSummary, trimmedDesc, who.name, who.email],
+  )
+  const packEstimate = useMemo(() => estimateFor(trial.size), [estimateFor, trial.size])
 
   const choice = choiceFor(packEstimate)
   const allowPlatform = allowTouched ?? choice?.allowByDefault ?? false
@@ -355,7 +376,13 @@ export function FileCommitPanel({
       setDetails({})
     }
 
-    begin(preAgreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
+    // Clicked before the trial of these edits ran: price from one now, so the run never asks again.
+    let agreed = preAgreedCredits
+    if (agreed !== null && !trial.settled) {
+      const fresh = choiceFor(estimateFor(await trialSize(buildCommit)))
+      agreed = fresh !== null && fresh.platform.kind !== 'never' ? fresh.platformCredits : null
+    }
+    begin(agreed, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
     const targetLabel = creatingBranch ? trimmedBranch : access.shortBranch
 
     try {
@@ -458,6 +485,9 @@ export function FileCommitPanel({
     }
   }, [
     disabled,
+    trial.settled,
+    choiceFor,
+    estimateFor,
     summaryProblem,
     branchProblem,
     identity,

@@ -47,6 +47,7 @@ const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privat
     },
   }))
 
+const beginSpy = vi.hoisted(() => vi.fn())
 const estimates = vi.hoisted(() => [] as ({ bytes: number; objectCount: number } | null)[])
 
 const searchBox = vi.hoisted(() => ({ params: new URLSearchParams() }))
@@ -113,7 +114,7 @@ vi.mock('@/components/repo/merge-upload', () => ({
     }),
     question: null,
     questionStep: 'upload' as const,
-    begin: vi.fn(),
+    begin: beginSpy,
     storageNeedsUnlock: false,
     storageError: null,
     ownerStorageUnset: false,
@@ -345,7 +346,6 @@ describe('FileCommitPanel', () => {
         />,
       )
     })
-
     act(() => {
       q('file-commit-submit')?.click()
     })
@@ -407,7 +407,6 @@ describe('FileCommitPanel', () => {
         />,
       )
     })
-
     act(() => {
       q('file-commit-submit')?.click()
     })
@@ -756,10 +755,60 @@ describe('FileCommitPanel', () => {
         await vi.advanceTimersByTimeAsync(400)
       })
       expect(buildCommit).toHaveBeenCalledTimes(1)
-      expect(estimates.at(-1)?.bytes).toBeGreaterThan(5000)
+      const short = estimates.at(-1)!.bytes
+      expect(short).toBeGreaterThan(5000)
       expect(estimates.at(-1)?.objectCount).toBe(6)
+      prefsBox.mergeName = 'N'.repeat(200)
+      act(() => {
+        root.render(
+          <FileCommitPanel
+            home={makeHome('public')}
+            addr={addr}
+            access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+            reader={{ readObject: vi.fn() }}
+            defaultSummary="Update a/b/c.txt"
+            submitLabel="Commit changes"
+            estimatedBytes={10}
+            estimatedObjects={5}
+            draftKey="d8"
+            buildCommit={buildCommit}
+            onCommitted={vi.fn()}
+          />,
+        )
+      })
+      expect(estimates.at(-1)!.bytes - short).toBe(2 * (200 - 'Alice Example'.length))
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('a Commit clicked before the trial ran prices from a trial of its own (w23)', async () => {
+    const pack = { bytes: new Uint8Array(9000), objectCount: 7, packHash: 'h' }
+    const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack, files: ['a/b/c.txt'] }))
+    runKeyedBox.impl = vi.fn(() => new Promise(() => undefined)) as unknown as RunKeyedHandler
+    beginSpy.mockReset()
+    estimates.length = 0
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Update a/b/c.txt"
+          submitLabel="Commit changes"
+          estimatedBytes={10}
+          draftKey="d9"
+          buildCommit={buildCommit}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(beginSpy).toHaveBeenCalledTimes(1)
+    expect(estimates.some((e) => (e?.bytes ?? 0) > 9000 && e?.objectCount === 7)).toBe(true)
   })
 })
