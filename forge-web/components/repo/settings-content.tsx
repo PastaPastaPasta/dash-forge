@@ -26,7 +26,9 @@ import { ConsentMissingError, changeMemberRole, findConsent, grantMember, invali
 import { addMemberCost, keyedRoleChangeCost, planRotation, removalCost, removalEffect, roleChangeCost } from '@/lib/repo/private-members'
 import { usePrivateWrite } from '@/hooks/use-private-write'
 import { ResolvedPerson } from '@/components/repo/resolved-person'
-import { ConsentCheck, INVITE_PARAM, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
+import { AcceptSelfLink, ConsentCheck, CopyInviteButton, INVITE_PARAM, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
+import { INVITEE_PARAM, markInviteHandled } from '@/lib/view/home-invites'
+import { useDpnsName } from '@/hooks/use-dpns-name'
 import { MembersContentSetting, RemovalReads, useMembersKeyBlock } from '@/components/repo/audience'
 import type { Membership, Role as MemberRole } from '@/lib/rules/v2'
 import { NetworkBadge } from '@/components/ui/network-badge'
@@ -185,6 +187,13 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
     setMemberId(addSelf)
   }, [addSelf, identity])
   const consent = useInviteAccepted(repo, isOwner && repo.visibility !== 'private' ? typed : null)
+  // Where the signed-in member typed in accepts their own invitation (an org member adding themselves).
+  const acceptHref = typed !== null && typed === identity ? `${repoHref('/repo/settings', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role, [ADD_SELF_PARAM]: typed })}#collaborators` : undefined
+  // The home's "accepted your invitation" opens Members on that person's row.
+  const invitee = useParam(INVITEE_PARAM)
+  // The confirm names the member as the page does: their DPNS name once read, else the short id.
+  const actionName = useDpnsName(action?.member ?? '')
+  const who = (member: string): string => (member === action?.member && actionName ? actionName : shortId(member))
   // A key-aware change needs this tab's encryption key: offer the unlock instead of failing on it.
   const keyBlock = useMembersKeyBlock(keyed && action !== null, network)
   // Environments (DESIGN §4.5, D34): every member change saves the ones whose people it changes
@@ -247,6 +256,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       if (action.kind === 'grant') consent.recheck()
       return
     }
+    // Their consent stands after a removal: the home stops listing it as someone ready to join.
+    if (action.kind === 'revoke' && identity !== null) void markInviteHandled(network, identity, repo.repoId, action.member)
     if (action.kind === 'change') {
       setChanging(null)
     } else if (action.kind === 'grant') {
@@ -314,7 +325,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       >
         <MembersContentSetting home={home} maintainer={maintainer} />
         {home.private?.access === 'member' ? (
-          <PrivateMembers home={home} session={home.private.session} />
+          <PrivateMembers home={home} session={home.private.session} invitee={invitee} />
         ) : (
         <>
         {members.loading ? (
@@ -398,7 +409,9 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                 </Field>
               </div>
               <RolePicker value={role} onChange={setRole} visibility={repo.visibility} bots={bots} />
-              {memberId.trim() !== '' ? (
+              {memberId.trim() !== '' && typed !== null && consent.accepted === false ? (
+                acceptHref !== undefined ? <AcceptSelfLink href={acceptHref} /> : <CopyInviteButton repo={repo} role={role} />
+              ) : memberId.trim() !== '' ? (
                 <Button
                   variant="primary"
                   disabled={typed === null || !mayAdd(consent) || blockedByGuard}
@@ -413,19 +426,14 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
             <RoleSummary role={role} />
             {idError ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">{idError}</p> : null}
             <ResolvedPerson person={person} />
-            {awaiting !== typed ? <ConsentCheck
-                identity={typed}
-                check={consent}
-                {...(typed !== null && typed === identity
-                  ? { acceptHref: `${repoHref('/repo/settings', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role, [ADD_SELF_PARAM]: typed })}#collaborators` }
-                  : {})}
-              /> : null}
+            {awaiting !== typed ? <ConsentCheck identity={typed} check={consent} {...(acceptHref !== undefined ? { acceptHref } : {})} /> : null}
             <Invitations
               repo={repo}
               members={members.data === null ? null : memberRows.map((m) => m.identity)}
               awaiting={awaiting}
               disabled={blockedByGuard}
               role={role}
+              focus={invitee}
               onPick={(id, r) => {
                 if (orgOwned || guard.check(previewCreate(memberDocOf(r)))) setAction({ kind: 'grant', member: id, role: r })
               }}
@@ -463,15 +471,15 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
           toast={action === null ? undefined : orgOwned && !org.solo ? namedAction('Access change sent to co-signers') : namedAction(membershipTitle(action.kind, action.kind === 'change' ? action.to : action.role))}
           description={
             orgOwned && org.record
-              ? `${action?.kind === 'grant' ? `Gives ${shortId(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${shortId(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${shortId(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''}${org.solo ? `. ${org.record.label} makes the change now and pays the fee.` : ` ${onceSigned(org.record)}`}`
+              ? `${action?.kind === 'grant' ? `Gives ${who(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${who(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${who(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''}${org.solo ? `. ${org.record.label} makes the change now and pays the fee.` : ` ${onceSigned(org.record)}`}`
               : action?.kind === 'grant'
               ? action.role === 'bot'
-                ? addBotText(shortId(action.member))
-                : `Gives ${shortId(action.member)} ${ROLE_LABEL[action.role]} access.${keyed ? ' They get the key to members-only content too, so they can read it.' : ''}`
+                ? addBotText(who(action.member))
+                : `Gives ${who(action.member)} ${ROLE_LABEL[action.role]} access.${keyed ? ' They get the key to members-only content too, so they can read it.' : ''}`
               : action?.kind === 'change'
-                ? `Changes ${shortId(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}. They don't need to accept again.${keyed ? changeKeyText(action.role, action.to) : ''}`
+                ? `Changes ${who(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}. They don't need to accept again.${keyed ? changeKeyText(action.role, action.to) : ''}`
                 : action?.kind === 'revoke' && action.role === 'bot'
-                  ? `Removes ${shortId(action.member)}, a bot. ${keyed ? `The key to members-only content doesn't change, and nobody can read ${shortId(action.member)}'s members-only posts any more.` : 'Its past posts stay.'}`
+                  ? `Removes ${who(action.member)}, a bot. ${keyed ? `The key to members-only content doesn't change, and nobody can read ${who(action.member)}'s members-only posts any more.` : 'Its past posts stay.'}`
                   : keyed
                     ? 'Removes them from this repo and changes the key to its members-only content.'
                     : 'Removes them from this repo. Their past pushes and comments stay. Anything new they try is refused.'

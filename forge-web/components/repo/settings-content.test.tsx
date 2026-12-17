@@ -29,9 +29,17 @@ vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, netwo
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ disabledReason: null, check: () => true }) }))
 const role: { value: 'maintainer' | 'writer' | null } = { value: 'maintainer' }
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role: role.value, known: true }) }))
+const memberList = vi.hoisted(() => ({ value: [{ identity: 'owner', role: 'maintainer' }] as { identity: string; role: string; createdAt?: number }[] }))
+const revokeMember = vi.hoisted(() => vi.fn(async () => undefined))
 vi.mock('@/lib/repo', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/repo')>()),
-  readMembershipsCached: async () => [{ identity: 'owner', role: 'maintainer' }],
+  readMembershipsCached: async () => memberList.value,
+  revokeMember,
+}))
+vi.mock('@/hooks/use-environments', () => ({
+  useEnvironments: () => ({ state: { data: { book: { manifests: [] } }, error: null } }),
+  useEnvWriter: () => null,
+  useRepoPeople: () => null,
 }))
 vi.mock('@/components/repo/repo-settings-sections', () => ({
   Card: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -51,9 +59,34 @@ vi.mock('@/components/storage/repo-storage-policy', () => ({
 }))
 /** Whether the identity typed into Add a member accepted (null: still checking). */
 const consent: { accepted: boolean | null; error: string | null } = { accepted: true, error: null }
+/** An invitee who accepted, as the pending row's "Add as… Write" picks them; the props the page last gave Invitations. */
+const PICKED = 'E6XMocAqKbmKBSVYNJ3ofRm3ZvjEDGDhqTfm7FwmPH7Z'
+const invitations = vi.hoisted(() => ({ focus: undefined as string | undefined }))
+const dpnsNames = vi.hoisted(() => ({ value: {} as Record<string, string> }))
+vi.mock('@/hooks/use-dpns-name', async (orig) => ({
+  ...(await orig<typeof import('@/hooks/use-dpns-name')>()),
+  useDpnsName: (id: string) => dpnsNames.value[id],
+}))
 vi.mock('@/components/repo/invite-banner', () => ({
   mayAdd: (c: { accepted: boolean | null; error: string | null }) => c.accepted === true || (c.accepted === null && c.error !== null),
-  Invitations: () => null,
+  Invitations: ({ focus, onPick }: { focus?: string; onPick: (id: string, role: 'writer') => void }) => {
+    invitations.focus = focus
+    return (
+      <button type="button" data-testid="pick" onClick={() => onPick(PICKED, 'writer')}>
+        pick
+      </button>
+    )
+  },
+  CopyInviteButton: ({ role }: { role: string }) => (
+    <button type="button" data-testid="copy-invite" data-role={role}>
+      Copy invite link
+    </button>
+  ),
+  AcceptSelfLink: ({ href }: { href: string }) => (
+    <a data-testid="accept-self" href={href}>
+      Accept the invitation
+    </a>
+  ),
   useInviteAccepted: (_repo: unknown, id: string | null) => ({ accepted: id === null ? null : consent.accepted, checking: false, error: id === null ? null : consent.error, recheck: () => undefined }),
   INVITE_PARAM: 'invite',
   ConsentCheck: ({ identity, check, acceptHref }: { identity: string | null; check: { accepted: boolean | null }; acceptHref?: string }) =>
@@ -98,6 +131,7 @@ vi.mock('@/components/ui/backend-badge', () => ({ BackendBadge: () => null }))
 vi.mock('@/components/repo/private-repo-state', () => ({ PrivateRepoState: ({ access }: { access: string }) => <div data-testid="private-repo" data-access={access} /> }))
 
 import { SettingsContent } from './settings-content'
+import { loadInviteMarks } from '@/lib/view/home-invites'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -123,6 +157,9 @@ beforeEach(() => {
   consent.error = null
   query.params = {}
   orgRecord.value = null
+  invitations.focus = undefined
+  dpnsNames.value = {}
+  memberList.value = [{ identity: 'owner', role: 'maintainer' }]
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -334,11 +371,12 @@ describe('Add a member checks the acceptance before pricing the add (QW4-036)', 
     })
   }
 
-  it("keeps Add off and says why when they haven't accepted", async () => {
+  it("offers the invite link, not a disabled Add, when they haven't accepted", async () => {
     consent.accepted = false
     await render(repoHome('public'))
     await type(ID)
-    expect(add().disabled).toBe(true)
+    expect(add()).toBeUndefined()
+    expect(host.querySelector('[data-testid="copy-invite"]')?.getAttribute('data-role')).toBe('writer')
     expect(host.querySelector('[data-testid="consent-missing"]')).not.toBeNull()
   })
 
@@ -554,7 +592,55 @@ describe('Add a member on a repo an organization owns: an org member adding them
     expect(url.searchParams.get('invite')).toBe('maintainer')
     expect(url.searchParams.get('add')).toBe(ME)
     expect(url.hash).toBe('#collaborators')
+    // Accepting is their action, in Add's place.
+    expect(host.querySelector('[data-testid="accept-self"]')?.getAttribute('href')).toBe(note?.getAttribute('data-accept-href'))
+    expect([...host.querySelectorAll('button')].find((b) => b.textContent === 'Add')).toBeUndefined()
     await type(OTHER)
     expect(host.querySelector('[data-testid="consent-missing"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="accept-self"]')).toBeNull()
+    expect(host.querySelector('[data-testid="copy-invite"]')).not.toBeNull()
+  })
+})
+
+describe('a pending invitation on Settings → Members', () => {
+  it('brings the invitee the home linked to into view', async () => {
+    query.params = { invitee: PICKED }
+    await render(repoHome('public'))
+    expect(invitations.focus).toBe(PICKED)
+  })
+
+  it('names them in the add confirm by their DPNS name, not a short id', async () => {
+    dpnsNames.value = { [PICKED]: 'w18contrib.dash' }
+    await render(repoHome('public'))
+    await act(async () => (host.querySelector('[data-testid="pick"]') as HTMLButtonElement).click())
+    expect(document.body.textContent).toContain('Gives w18contrib.dash Write access.')
+    expect(document.body.textContent).not.toContain('E6XMocA')
+  })
+
+  it('keeps the short id while no name is known', async () => {
+    await render(repoHome('public'))
+    await act(async () => (host.querySelector('[data-testid="pick"]') as HTMLButtonElement).click())
+    expect(document.body.textContent).toContain('Gives E6XMocA…mPH7Z Write access.')
+  })
+})
+
+describe('removing a member', () => {
+  it("marks their standing consent handled, so the home doesn't list them as ready to join", async () => {
+    memberList.value = [
+      { identity: 'owner', role: 'maintainer' },
+      { identity: PICKED, role: 'writer', createdAt: 1 },
+    ]
+    await render(repoHome('public'))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    await act(async () => (host.querySelector(`[aria-label="Actions for E6XMocA…mPH7Z"]`) as HTMLButtonElement).click())
+    await act(async () => ([...host.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === 'Remove from repo') as HTMLButtonElement).click())
+    await act(async () => {
+      ;([...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === 'Sign & remove') as HTMLButtonElement).click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(revokeMember).toHaveBeenCalled()
+    expect(Object.keys(await loadInviteMarks('devnet', 'owner'))).toEqual([`R:${PICKED}`])
   })
 })

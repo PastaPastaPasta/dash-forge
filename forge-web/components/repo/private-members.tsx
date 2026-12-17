@@ -22,7 +22,9 @@ import { KeyRound } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import { plural, timeAgo } from '@/lib/view'
 import { ConsentMissingError, repoContractIds } from '@/lib/repo'
-import { ConsentCheck, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
+import { ConsentCheck, CopyInviteButton, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
+import { markInviteHandled } from '@/lib/view/home-invites'
+import { useDpnsName } from '@/hooks/use-dpns-name'
 import { ROLE_LABEL, addBotText, holdsMembersKey, membershipTitle } from '@/lib/rules/roles'
 import { namedAction } from '@/lib/spend-toast'
 import { noEncryptionKeyMessage } from '@/lib/auth/encryption-key'
@@ -109,8 +111,8 @@ function stepText(s: RotationStep): string {
   }
 }
 
-export function PrivateMembers({ home, session }: { home: RepoHome; session: PrivateSession }): JSX.Element {
-  const { sdk, ready } = useSdk(repoContractIds(home.repo))
+export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome; session: PrivateSession; invitee?: string }): JSX.Element {
+  const { sdk, ready, network } = useSdk(repoContractIds(home.repo))
   const { identity } = useAuth()
   const guard = useWriteGuard()
   const write = usePrivateWrite(home.repo)
@@ -146,6 +148,9 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
   const noKey = keyCheck.data === false
   // Whether they accepted, read before Add prices anything (QW4-036), as their key is.
   const consent = useInviteAccepted(repo, isOwner && trimmed !== '' && idError === null ? trimmed : null)
+  // The confirms name the member as the page does: their DPNS name once read, else the short id.
+  const addingName = useDpnsName(adding ? trimmed : '')
+  const removingName = useDpnsName(removing?.member ?? '')
   // "Add as …" on an accepted invitation (QW-075): as on a public repo, it opens the confirm, once
   // the form has checked the identity's encryption key (the add hands them the repo key). If they
   // have none, the form says so and nothing opens. Their acceptance is not read again: the
@@ -235,6 +240,9 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
               </Field>
             </div>
             <RolePicker value={role} onChange={setRole} visibility="private" bots={bots} />
+            {trimmed !== '' && idError === null && consent.accepted === false ? (
+              <CopyInviteButton repo={repo} role={role} />
+            ) : (
             <Button
               variant="primary"
               disabled={trimmed === '' || idError !== null || keyCheck.data !== true || !mayAdd(consent) || guard.disabledReason !== null || locked || cannotRead}
@@ -244,6 +252,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
             >
               Add
             </Button>
+            )}
           </div>
           <RoleSummary role={role} />
           {idError ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">{idError}</p> : null}
@@ -264,6 +273,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
             awaiting={awaiting}
             disabled={locked}
             role={role}
+            focus={invitee}
             onPick={(id, r) => {
               // The add runs through the form: it checks their encryption key and hands them the key.
               setMemberId(id)
@@ -283,8 +293,8 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
         toast={namedAction(membershipTitle('grant', role))}
         description={
           role === 'bot'
-            ? addBotText(shortId(trimmed))
-            : `Gives ${shortId(trimmed)} ${ROLE_LABEL[role]} access and shares the repo's key with them.${role === 'reader' ? ' With Read access they can read the repo and its history, open issues and pull requests, and comment, but not push or approve.' : ''}`
+            ? addBotText(addingName ?? shortId(trimmed))
+            : `Gives ${addingName ?? shortId(trimmed)} ${ROLE_LABEL[role]} access and shares the repo's key with them.${role === 'reader' ? ' With Read access they can read the repo and its history, open issues and pull requests, and comment, but not push or approve.' : ''}`
         }
         cost={envFlow.cost(addMemberCost(role))}
         confirmLabel={envFlow.confirmLabel('Sign & add', 'add')}
@@ -324,7 +334,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
             ? ''
             : removalText(
                 removalEffect(session.members, removing.member, removing.role),
-                shortId(removing.member),
+                removingName ?? shortId(removing.member),
                 removing.role,
                 session.members.find((m) => m.identity === removing.member && m.role !== removing.role)?.role ?? null,
               )
@@ -351,6 +361,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
             await envFlow.run(async () => {
               await removePrivateMember(context, leaving.member, leaving.role, intent, (s) => setSteps((prev) => [...prev, stepText(s)]))
             })
+            if (identity !== null) void markInviteHandled(network, identity, repo.repoId, leaving.member)
           } finally {
             write.done()
           }

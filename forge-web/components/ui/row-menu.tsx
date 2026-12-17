@@ -6,7 +6,7 @@
  * confirm.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { useDismiss } from '@/components/repo/target-rail'
 import { cn } from '@/lib/utils'
@@ -25,12 +25,20 @@ export function RowMenu({
   items,
   disabled = false,
   expanded,
+  text,
+  triggerClassName,
+  describedBy,
 }: {
   label: string
   items: readonly RowMenuItem[]
   disabled?: boolean
   /** Whether what the menu opened (a role picker under the row) is open. */
   expanded?: boolean
+  /** A labelled button in place of the "…" (its words are its name; `label` names the menu). */
+  text?: ReactNode
+  triggerClassName?: string
+  /** What the trigger acts on (a row's name), when its words don't say. */
+  describedBy?: string
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -62,16 +70,20 @@ export function RowMenu({
       <button
         ref={trigger}
         type="button"
-        aria-label={label}
-        title={label}
+        aria-label={text === undefined ? label : undefined}
+        title={text === undefined ? label : undefined}
+        aria-describedby={describedBy}
         aria-haspopup="menu"
         aria-expanded={open || expanded === true}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         data-testid="row-menu"
-        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-anvil-500 hover:bg-anvil-100 hover:text-anvil-800 disabled:opacity-50 coarse:h-11 coarse:w-11 dark:text-anvil-400 dark:hover:bg-anvil-800 dark:hover:text-anvil-100"
+        className={
+          triggerClassName ??
+          'inline-flex h-7 w-7 items-center justify-center rounded-md text-anvil-500 hover:bg-anvil-100 hover:text-anvil-800 disabled:opacity-50 coarse:h-11 coarse:w-11 dark:text-anvil-400 dark:hover:bg-anvil-800 dark:hover:text-anvil-100'
+        }
       >
-        <MoreHorizontal className="h-4 w-4" aria-hidden />
+        {text ?? <MoreHorizontal className="h-4 w-4" aria-hidden />}
       </button>
       {open ? (
         <div

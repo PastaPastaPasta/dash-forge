@@ -2,8 +2,8 @@
 /**
  * The New repository form's "Turn on members-only content now" (DESIGN §11 Q3, §10 "Creating a
  * repo"): ticked by default for a public repo with its measured cost; unticking creates without
- * it; no encryption key in this browser turns it off with the way to set one up; a locked tab asks
- * for an unlock (or untick) before Create; a create whose members-only step failed opens the repo
+ * it; no encryption key in this browser turns it off with the way to set one up; a locked tab keeps
+ * Create usable and unlocks inside the confirmation; a create whose members-only step failed opens the repo
  * with the notice that offers to turn it on.
  */
 
@@ -25,11 +25,12 @@ vi.mock('@/components/encryption-key-panel', () => ({
 }))
 vi.mock('@/components/ui/cost-preview', () => ({ CostPreview: ({ cost }: { cost: { credits: number } }) => <div data-testid="cost">{cost.credits}</div> }))
 vi.mock('@/components/confirm-dialog', () => ({
-  ConfirmDialog: ({ open, description, onConfirm }: { open: boolean; description: string; onConfirm: () => Promise<void> }) =>
+  ConfirmDialog: ({ open, description, blocked, confirmLabel, onConfirm }: { open: boolean; description: string; blocked?: React.ReactNode; confirmLabel: string; onConfirm: () => Promise<void> }) =>
     open ? (
       <div data-testid="confirm">
         <p>{description}</p>
-        <button type="button" data-testid="sign" onClick={() => void onConfirm()}>
+        {blocked}
+        <button type="button" data-testid="sign" aria-label={confirmLabel} disabled={blocked != null} onClick={() => void onConfirm()}>
           Sign
         </button>
       </div>
@@ -57,10 +58,11 @@ const toast = vi.fn()
 vi.mock('@/hooks/use-toasts', () => ({ toast: (t: unknown) => toast(t) }))
 vi.mock('@/lib/auth/vault', () => ({ onEncryptionKeyChange: () => () => undefined, onSyncKeyChange: () => () => undefined, onVaultLock: () => () => undefined, heldSyncKeyId: async () => null, withSyncKey: async () => null }))
 const createRepo = vi.fn()
+let pending: unknown[] = []
 vi.mock('@/lib/repo', async (orig) => ({
   ...(await orig<typeof import('@/lib/repo')>()),
   createRepo: (...args: unknown[]) => createRepo(...args),
-  pendingRepoCreations: async () => [],
+  pendingRepoCreations: async () => pending,
   repoCreationFirsts: async () => ({ first: {}, rest: {} }),
 }))
 
@@ -77,6 +79,7 @@ beforeEach(() => {
   root = createRoot(host)
   held = ops
   unlockScope = 'full'
+  pending = []
   push.mockReset()
   toast.mockReset()
   createRepo.mockReset()
@@ -166,18 +169,91 @@ describe('/new: members-only content at creation', () => {
     expect(createButton().disabled).toBe(false)
   })
 
-  it('a locked tab asks for an unlock before Create; unticking lets the create go ahead', async () => {
+  it('a locked tab keeps Create usable: the confirmation unlocks first, then signs with members-only content on', async () => {
     unlockScope = 'signing'
     await render()
-    expect(q('new-members-unlock')).not.toBeNull()
-    // It holds up the create, so it opens by itself.
-    expect((q('new-members-details') as HTMLDetailsElement).open).toBe(true)
-    expect(createButton().disabled).toBe(true)
-    act(() => box().click())
+    expect(box().checked).toBe(true)
+    expect(q('new-members-details')?.querySelector('summary')?.textContent).toBe('Members-only content (on)')
+    expect((q('new-members-details') as HTMLDetailsElement).open).toBe(false)
+    expect(q('new-members-unlock')).toBeNull()
+    expect(q('new-unlock')).toBeNull()
     expect(createButton().disabled).toBe(false)
+    expect(q('new-repo-blocked')).toBeNull()
+    act(() => createButton().click())
+    await flush()
+    expect(q('confirm')?.textContent).toContain('Members-only content will be on')
+    expect(q('new-unlock')?.textContent).toBe('Unlock to turn on members-only content')
+    const sign = q('sign') as HTMLButtonElement
+    expect(sign.getAttribute('aria-label')).toBe('Sign & create')
+    expect(sign.disabled).toBe(true)
+    unlockScope = 'full'
+    act(() => root.render(<NewRepoPage />))
+    await flush()
+    expect(q('new-unlock')).toBeNull()
+    expect((q('sign') as HTMLButtonElement).disabled).toBe(false)
+    act(() => q('sign')!.click())
+    await flush()
+    expect(createRepo.mock.calls[0]?.[3]).toMatchObject({ name: 'demo', membersOnly: true })
   })
 
-  it('a locked tab that turns out to hold no encryption key: the box it opened while checking closes again', async () => {
+  it('a locked tab with members-only content unticked creates without asking for an unlock', async () => {
+    unlockScope = 'signing'
+    await render()
+    act(() => box().click())
+    act(() => createButton().click())
+    await flush()
+    expect(q('new-unlock')).toBeNull()
+    act(() => q('sign')!.click())
+    await flush()
+    expect((createRepo.mock.calls[0]?.[3] as Record<string, unknown>)['membersOnly']).toBeUndefined()
+  })
+
+  it('a locked tab keeps a private create usable: the confirmation unlocks first', async () => {
+    unlockScope = 'signing'
+    await render()
+    act(() => q('visibility-private')!.click())
+    await flush()
+    expect(q('new-private-unlock')).toBeNull()
+    expect(createButton().disabled).toBe(false)
+    act(() => createButton().click())
+    await flush()
+    expect(q('new-unlock')?.textContent).toBe('Unlock to create a private repo')
+    expect((q('sign') as HTMLButtonElement).disabled).toBe(true)
+    unlockScope = 'full'
+    act(() => root.render(<NewRepoPage />))
+    await flush()
+    expect((q('sign') as HTMLButtonElement).disabled).toBe(false)
+    act(() => q('sign')!.click())
+    await flush()
+    expect(createRepo.mock.calls[0]?.[3]).toMatchObject({ name: 'demo', visibility: 'private' })
+  })
+
+  it('a locked tab finishing an unfinished private creation unlocks in the confirmation first', async () => {
+    unlockScope = 'signing'
+    pending = [{ input: { name: 'half', visibility: 'private' }, done: ['repo'] }]
+    await render()
+    const finish = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Finish creating half') as HTMLButtonElement
+    act(() => finish.click())
+    await flush()
+    expect(q('new-unlock')?.textContent).toBe('Unlock to create a private repo')
+    expect((q('sign') as HTMLButtonElement).disabled).toBe(true)
+    unlockScope = 'full'
+    act(() => root.render(<NewRepoPage />))
+    await flush()
+    act(() => q('sign')!.click())
+    await flush()
+    expect(createRepo.mock.calls[0]?.[3]).toEqual({ name: 'half', visibility: 'private' })
+  })
+
+  it('an unlocked tab asks for no unlock in the confirmation', async () => {
+    await render()
+    act(() => createButton().click())
+    await flush()
+    expect(q('new-unlock')).toBeNull()
+    expect((q('sign') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('a locked tab that turns out to hold no encryption key: the box stays closed and says so', async () => {
     unlockScope = 'signing'
     held = null
     await render()
@@ -212,9 +288,10 @@ describe('/new: members-only content at creation', () => {
     expect(label.textContent).toBe('(on)')
   })
 
-  it('a locked tab: unticking inside the box it opened keeps it open', async () => {
-    unlockScope = 'signing'
+  it('a key read that fails opens the box to say so, and unticking inside it keeps it open', async () => {
+    held = new Error('forge-collab could not be read')
     await render()
+    expect((q('new-members-details') as HTMLDetailsElement).open).toBe(true)
     act(() => box().click())
     expect((q('new-members-details') as HTMLDetailsElement).open).toBe(true)
   })

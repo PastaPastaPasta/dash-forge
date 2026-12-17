@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { InboxItem } from '@/lib/view/inbox'
 
-const { auth, store, actions, repos, sdkState, rows } = vi.hoisted(() => ({
+const { auth, store, actions, repos, sdkState, chain, rows } = vi.hoisted(() => ({
   rows: { states: new Map<string, string>(), readAll: true },
+  chain: { consents: {} as Record<string, { identity: string; createdAt: number }[]>, members: {} as Record<string, string[]>, consentReads: 0 },
   auth: { identity: 'ME' as string | null, lockedIdentity: null as string | null, resuming: false, vaultsLoaded: true, vaultsError: null as string | null },
   store: { items: [] as InboxItem[], loaded: true, polling: false, lastPoll: 1_700_000_000_000 as number | null, error: null as string | null },
   actions: { markRead: vi.fn(async () => undefined), pollNow: vi.fn() },
@@ -29,9 +30,19 @@ vi.mock('@/hooks/use-thread-states', () => ({
 }))
 vi.mock('@/components/ui/platform-status', () => ({ UnreachableBanner: () => <div data-testid="unreachable" />, DownloadProgressBar: () => null }))
 vi.mock('@/lib/view', async (importOriginal) => ({ ...(await importOriginal<object>()), listReposByOwner: vi.fn(async () => repos) }))
+vi.mock('@/lib/repo', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  readConsentRows: async (_sdk: unknown, repo: { repoId: string }) => {
+    chain.consentReads++
+    return chain.consents[repo.repoId] ?? []
+  },
+  readMembershipsCached: async (_sdk: unknown, repo: { repoId: string }) => (chain.members[repo.repoId] ?? []).map((identity) => ({ identity, role: 'writer', createdAt: 1 })),
+}))
 
 const { HomePage } = await import('./home-page')
 const { HOME_STATE_HOLD_MS } = await import('@/lib/view/home')
+const { resetInviteCache, loadInviteMarks } = await import('@/lib/view/home-invites')
+const { resetMemoryStores } = await import('@/lib/idb')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -57,6 +68,9 @@ beforeEach(() => {
   Object.assign(store, { items: [], loaded: true, polling: false, lastPoll: 1_700_000_000_000, error: null })
   repos.owned = [{ key: 'K1', ownerId: 'ME', name: 'mine', slug: 'mine', description: '', createdAt: 1, visibility: 'public', pushedAt: null }]
   repos.member = []
+  Object.assign(chain, { consents: {}, members: {}, consentReads: 0 })
+  resetInviteCache()
+  resetMemoryStores()
   actions.markRead.mockClear()
   rows.states = new Map()
   rows.readAll = true
@@ -274,5 +288,75 @@ describe('HomePage', () => {
     expect(q('home-primary')).toBeNull()
     expect(q('home-all-mine')).toBeNull()
     expect(host.textContent).toContain('Unlock to check')
+  })
+})
+
+describe('HomePage: invitations accepted in my repos', () => {
+  const HOUR = 3_600_000
+  const accepted = (identity: string, ago = HOUR) => ({ identity, createdAt: Date.now() - ago })
+  const rows = (): Element[] => [...host.querySelectorAll('[data-testid="home-invite"]')]
+
+  it('lists who accepted and is not a member yet, with one action to Settings → Members on their row', async () => {
+    store.items = [item('b', 9, true)]
+    chain.consents = { K1: [accepted('ALICE'), accepted('BOB', 2 * HOUR), accepted('ME')] }
+    chain.members = { K1: ['BOB'] }
+    await render()
+    expect(rows()).toHaveLength(1)
+    expect(rows()[0]?.textContent).toMatch(/^ALICE is ready to join mine1h ago/)
+    const add = rows()[0]?.querySelector('[data-testid="home-invite-add"]')
+    expect(add?.textContent).toBe('Add as member')
+    const href = new URL(add?.getAttribute('href') ?? '', 'https://forge.example')
+    expect(href.pathname).toBe('/repo/settings/')
+    expect(href.searchParams.get('owner')).toBe('ME')
+    expect(href.searchParams.get('name')).toBe('mine')
+    expect(href.searchParams.get('invitee')).toBe('ALICE')
+    expect(href.hash).toBe('#collaborators')
+    // Something to do: not "all caught up" beside it.
+    expect(q('home-caught-up')).toBeNull()
+  })
+
+  it('reads only repos I own, the most recent ones, and members only where a consent is new', async () => {
+    repos.owned = Array.from({ length: 12 }, (_, i) => ({ key: `K${i}`, ownerId: 'ME', name: `r${i}`, slug: `r${i}`, description: '', createdAt: i, visibility: 'public', pushedAt: null }))
+    repos.member = [{ key: 'M1', ownerId: 'OTHER', name: 'theirs', slug: 'theirs', description: '', createdAt: 99, visibility: 'public', pushedAt: null, role: 'maintainer' }]
+    chain.consents = { M1: [accepted('ALICE')], K0: [accepted('CAROL')], K11: [accepted('DAVE')] }
+    await render()
+    expect(chain.consentReads).toBe(8)
+    expect(rows().map((r) => r.textContent)).toEqual([expect.stringContaining('DAVE is ready to join r11')])
+  })
+
+  it('leaves out an acceptance older than a month', async () => {
+    chain.consents = { K1: [accepted('ALICE', 31 * 24 * HOUR)] }
+    await render()
+    expect(rows()).toHaveLength(0)
+  })
+
+  it('Dismiss hides it for good in this browser, until they accept again', async () => {
+    chain.consents = { K1: [accepted('ALICE', 2 * HOUR)] }
+    await render()
+    await act(async () => (host.querySelector('[data-testid="home-invite-dismiss"]') as HTMLButtonElement).click())
+    expect(rows()).toHaveLength(0)
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(Object.keys(await loadInviteMarks('testnet', 'ME'))).toEqual(['K1:ALICE'])
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render()
+    expect(rows()).toHaveLength(0)
+    // Withdrawn and accepted again (a new consent, made after the dismiss): news again.
+    resetInviteCache()
+    chain.consents = { K1: [accepted('ALICE', -60_000)] }
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render()
+    expect(rows()).toHaveLength(1)
+  })
+
+  it('shows nothing to a locked session', async () => {
+    Object.assign(auth, { identity: null, lockedIdentity: 'ME' })
+    chain.consents = { K1: [accepted('ALICE')] }
+    await render()
+    expect(rows()).toHaveLength(0)
+    expect(chain.consentReads).toBe(0)
   })
 })

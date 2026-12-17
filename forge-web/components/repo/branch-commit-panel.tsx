@@ -15,6 +15,7 @@
 
 import { Ticked } from '@/components/ui/ticked'
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { GitCommit } from 'lucide-react'
 
@@ -359,23 +360,142 @@ export function useCommitIdentity(): { name: string; email: string } | null {
   return mergeIdentityValid(prefs) ? { name: prefs.mergeName.trim(), email: prefs.mergeEmail.trim() } : null
 }
 
+/** What is wrong with a commit name or email, as `mergeIdentityValid` judges them; null when usable. */
+function commitNameProblem(name: string): string | null {
+  return name.trim() === '' ? 'Enter your commit name.' : /[<>\n]/.test(name) ? "A commit name can't contain < or >." : null
+}
+function commitEmailProblem(email: string): string | null {
+  return email.trim() === '' ? 'Enter your commit email.' : mergeIdentityValid({ mergeName: 'x', mergeEmail: email }) ? null : 'Enter an email like alice@example.com.'
+}
+
+/**
+ * A first browser commit's name and email (w18, w22): the fields sit in the commit panel as a step
+ * of it, with no Save of their own. As Commit is clicked, `take()` returns the identity saved in
+ * this browser, or the typed one once it is usable (else says what is wrong at the field and
+ * focuses it); `keep()` then saves a typed one as Settings → Commit identity does. `fields` is null
+ * once an identity is saved.
+ */
+export function useCommitIdentityFields(): {
+  readonly fields: JSX.Element | null
+  readonly take: () => { name: string; email: string } | null
+  readonly keep: (who: { name: string; email: string }) => void
+} {
+  const [prefs, update] = usePrefs()
+  const saved = mergeIdentityValid(prefs) ? { name: prefs.mergeName.trim(), email: prefs.mergeEmail.trim() } : null
+  const [name, setName] = useState(prefs.mergeName)
+  const [email, setEmail] = useState(prefs.mergeEmail)
+  const [typed, setTyped] = useState(false)
+  useEffect(() => {
+    if (typed) return
+    setName(prefs.mergeName)
+    setEmail(prefs.mergeEmail)
+  }, [typed, prefs.mergeName, prefs.mergeEmail])
+  const [tried, setTried] = useState(false)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const emailRef = useRef<HTMLInputElement>(null)
+  const id = useId()
+  const nameProblem = tried ? commitNameProblem(name) : null
+  const emailProblem = tried ? commitEmailProblem(email) : null
+  const take = (): { name: string; email: string } | null => {
+    if (saved !== null) return saved
+    // Rendered before the focus moves, so the field is announced with its problem.
+    flushSync(() => setTried(true))
+    if (commitNameProblem(name) !== null) {
+      nameRef.current?.focus()
+      return null
+    }
+    if (commitEmailProblem(email) !== null) {
+      emailRef.current?.focus()
+      return null
+    }
+    return { name: name.trim(), email: email.trim() }
+  }
+  const keep = (who: { name: string; email: string }): void => {
+    if (saved === null) update({ mergeName: who.name, mergeEmail: who.email })
+  }
+  const fields =
+    saved !== null ? null : (
+      <div className="w-full space-y-2 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="commit-identity-fields">
+        <p id={`${id}-why`} className="text-dense text-anvil-700 dark:text-anvil-200">
+          A browser commit is authored with your name and email.
+        </p>
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="grid gap-1 text-[12px]">
+            <label htmlFor={`${id}-name`} className="grid gap-1 text-anvil-600 dark:text-anvil-300">
+              Commit name
+              <Input
+                id={`${id}-name`}
+                ref={nameRef}
+                value={name}
+                onChange={(e) => {
+                  setTyped(true)
+                  setName(e.target.value)
+                }}
+                placeholder="Alice Example"
+                className="h-8 w-48"
+                aria-invalid={nameProblem !== null || undefined}
+                aria-describedby={nameProblem !== null ? `${id}-why ${id}-name-problem` : `${id}-why`}
+                data-testid="commit-identity-name"
+              />
+            </label>
+            {nameProblem !== null ? (
+              <span id={`${id}-name-problem`} className="text-danger-700 dark:text-danger-400" data-testid="commit-identity-name-problem">
+                {nameProblem}
+              </span>
+            ) : null}
+          </div>
+          <div className="grid gap-1 text-[12px]">
+            <label htmlFor={`${id}-email`} className="grid gap-1 text-anvil-600 dark:text-anvil-300">
+              Commit email
+              <Input
+                id={`${id}-email`}
+                ref={emailRef}
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setTyped(true)
+                  setEmail(e.target.value)
+                }}
+                placeholder="alice@example.com"
+                className="h-8 w-56"
+                aria-invalid={emailProblem !== null || undefined}
+                aria-describedby={emailProblem !== null ? `${id}-why ${id}-email-problem` : `${id}-why`}
+                data-testid="commit-identity-email"
+              />
+            </label>
+            {emailProblem !== null ? (
+              <span id={`${id}-email-problem`} className="text-danger-700 dark:text-danger-400" data-testid="commit-identity-email-problem">
+                {emailProblem}
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <p className="text-[11px] text-anvil-500 dark:text-anvil-400">
+          Kept in this browser when you commit, like git&apos;s user.name and user.email (also in{' '}
+          <Link href="/settings/" className="underline">
+            Settings
+          </Link>{' '}
+          → Commit identity).
+        </p>
+      </div>
+    )
+  return { fields, take, keep }
+}
+
 /**
  * Where a browser commit needs the viewer's name and email and none are set (QW-065): says so, and
  * opens a form right here (kept in this browser, the same setting as Settings → Commit identity),
- * so a batch collected on the page is not lost to a trip to Settings. `startOpen` shows the form
- * at once, as the step it is (a first browser commit, w18): no warning, no link to find first.
+ * so a batch collected on the page is not lost to a trip to Settings.
  */
 export function CommitIdentityPrompt({
   what,
   lead = 'A browser commit is authored with your name and email',
-  startOpen = false,
 }: {
   what: string
   lead?: string
-  startOpen?: boolean
 }): JSX.Element {
   const [prefs, update] = usePrefs()
-  const [open, setOpen] = useState(startOpen)
+  const [open, setOpen] = useState(false)
   const [name, setName] = useState(prefs.mergeName)
   const [email, setEmail] = useState(prefs.mergeEmail)
   const id = useId()
@@ -409,15 +529,10 @@ export function CommitIdentityPrompt({
         setOpen(false)
       }}
     >
-      {startOpen ? (
-        <p id={`${id}-why`} className="text-dense text-anvil-700 dark:text-anvil-200">
-          {lead}. Set them once to {what}.
-        </p>
-      ) : null}
       <div className="flex flex-wrap items-end gap-2">
         <label htmlFor={`${id}-name`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
           Commit name
-          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus={!startOpen} aria-describedby={startOpen ? `${id}-why` : undefined} />
+          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus />
         </label>
         <label htmlFor={`${id}-email`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
           Commit email
@@ -426,11 +541,9 @@ export function CommitIdentityPrompt({
         <Button type="submit" size="sm" variant="primary" disabled={!valid}>
           Save
         </Button>
-        {startOpen ? null : (
-          <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-        )}
+        <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
       </div>
       <p className="text-[11px] text-anvil-500 dark:text-anvil-400">
         Kept in this browser, like git&apos;s user.name and user.email (also in{' '}

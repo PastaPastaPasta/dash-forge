@@ -2,7 +2,8 @@
 /**
  * FileCommitPanel tests: full ref names passed to PR composer (`heads/topic`), suppressing
  * private completion callbacks if the vault locks mid-commit, Retry visibility & remaining-cost
- * check when a manifest has already landed vs changed submission inputs.
+ * check when a manifest has already landed vs changed submission inputs; a first commit's name and
+ * email, kept as Commit is clicked (no separate Save).
  */
 
 import { act } from 'react'
@@ -19,10 +20,12 @@ type RunKeyedHandler = (
   draftKey: string,
   baseTip: string,
   targetRef: string,
+  build?: () => Promise<FileCommit>,
 ) => Promise<{ readonly commit: FileCommit; readonly run: FileCommitRun }>
 
-const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privateCloseListeners, runKeyedBox, prefsBox, platformKind, forkParentBox } =
+const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privateCloseListeners, runKeyedBox, prefsBox, prefsUpdate, platformKind, forkParentBox } =
   vi.hoisted(() => ({
+    prefsUpdate: vi.fn(),
     forkParentBox: { parent: null as null | { repoId: string; ownerId: string; name: string } },
     prefsBox: { mergeName: 'Alice Example', mergeEmail: 'alice@example.com' },
     platformKind: { kind: 'only' as 'only' | 'fallback' },
@@ -77,7 +80,7 @@ vi.mock('@/hooks/use-write-guard', () => ({
 }))
 
 vi.mock('@/hooks/use-prefs', () => ({
-  usePrefs: () => [{ ...prefsBox, palette: 'standard' }, vi.fn()],
+  usePrefs: () => [{ ...prefsBox, palette: 'standard' }, prefsUpdate],
 }))
 
 vi.mock('@/hooks/use-private-home', () => ({
@@ -135,7 +138,8 @@ vi.mock('@/lib/git/commit-runner', async (orig) => {
       draftKey: string,
       baseTip: string,
       targetRef: string,
-    ) => runKeyedBox.impl(runs, draftKey, baseTip, targetRef),
+      build: () => Promise<FileCommit>,
+    ) => runKeyedBox.impl(runs, draftKey, baseTip, targetRef, build),
   }
 })
 
@@ -198,6 +202,7 @@ beforeEach(() => {
   savePrDraftMock.mockReset()
   forgetPrivateHomeMock.mockReset()
   guardCheckMock.mockReset().mockReturnValue(true)
+  prefsUpdate.mockReset()
   prefsBox.mergeName = 'Alice Example'
   forkParentBox.parent = null
   platformKind.kind = 'only'
@@ -526,9 +531,130 @@ describe('FileCommitPanel', () => {
     act(() => expectedRoot.unmount())
   })
 
-  it('says next to a disabled button that the commit name and email are missing', () => {
-    prefsBox.mergeName = ''
-    prefsBox.mergeEmail = ''
+  describe('a first commit with no name and email saved (w22)', () => {
+    const renderFirst = (buildCommit = vi.fn()): void => {
+      prefsBox.mergeName = ''
+      prefsBox.mergeEmail = ''
+      act(() => {
+        root.render(
+          <FileCommitPanel
+            home={makeHome('public')}
+            addr={addr}
+            access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+            reader={{ readObject: vi.fn() }}
+            defaultSummary="Update a.txt"
+            submitLabel="Commit changes"
+            estimatedBytes={100}
+            draftKey="d5"
+            buildCommit={buildCommit}
+            onCommitted={vi.fn()}
+          />,
+        )
+      })
+    }
+    const field = (which: 'name' | 'email'): HTMLInputElement => q(`commit-identity-${which}`) as HTMLInputElement
+    const click = async (): Promise<void> => {
+      await act(async () => {
+        q('file-commit-submit')?.click()
+        await Promise.resolve()
+      })
+    }
+
+    it('asks for them in the panel with Commit enabled and no separate Save', () => {
+      runKeyedBox.impl = vi.fn()
+      renderFirst()
+      expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(false)
+      expect(q('file-commit-disabled-reason')).toBeNull()
+      expect(q('commit-identity-fields')).not.toBeNull()
+      expect(q('commit-identity-fields')?.textContent).not.toMatch(/Set them once/)
+      expect(q('commit-identity-prompt')).toBeNull()
+      expect(document.getElementById(field('name').getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/authored with your name and email/)
+      expect(field('name')).not.toBe(document.activeElement)
+      expect([...q('commit-identity-fields')!.querySelectorAll('button')]).toHaveLength(0)
+      expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Save')).toBe(false)
+    })
+
+    it('Commit with an empty name says so at the name field and focuses it, without committing or saving', async () => {
+      runKeyedBox.impl = vi.fn()
+      renderFirst()
+      await click()
+      expect(q('commit-identity-name-problem')?.textContent).toBe('Enter your commit name.')
+      expect(field('name').getAttribute('aria-invalid')).toBe('true')
+      expect(field('name')).toBe(document.activeElement)
+      expect(q('commit-identity-email-problem')?.textContent).toBe('Enter your commit email.')
+      expect(runKeyedBox.impl).not.toHaveBeenCalled()
+      expect(guardCheckMock).not.toHaveBeenCalled()
+      expect(prefsUpdate).not.toHaveBeenCalled()
+      act(() => setNativeValue(field('name'), 'Alice Example'))
+      expect(q('commit-identity-name-problem')).toBeNull()
+    })
+
+    it('Commit with an invalid email says so at the email field and focuses it', async () => {
+      runKeyedBox.impl = vi.fn()
+      renderFirst()
+      act(() => setNativeValue(field('name'), 'Alice Example'))
+      act(() => setNativeValue(field('email'), 'alice'))
+      await click()
+      expect(q('commit-identity-name-problem')).toBeNull()
+      expect(q('commit-identity-email-problem')?.textContent).toBe('Enter an email like alice@example.com.')
+      expect(field('email')).toBe(document.activeElement)
+      expect(runKeyedBox.impl).not.toHaveBeenCalled()
+      expect(prefsUpdate).not.toHaveBeenCalled()
+    })
+
+    it('Commit with < or > in the name says so at the name field', async () => {
+      runKeyedBox.impl = vi.fn()
+      renderFirst()
+      act(() => setNativeValue(field('name'), 'Alice <a>'))
+      act(() => setNativeValue(field('email'), 'alice@example.com'))
+      await click()
+      expect(q('commit-identity-name-problem')?.textContent).toBe("A commit name can't contain < or >.")
+      expect(field('name')).toBe(document.activeElement)
+      expect(runKeyedBox.impl).not.toHaveBeenCalled()
+    })
+
+    it('keeps nothing when the write guard stops the commit (an unlock or top-up first)', async () => {
+      runKeyedBox.impl = vi.fn()
+      guardCheckMock.mockReturnValue(false)
+      renderFirst()
+      act(() => setNativeValue(field('name'), 'Alice Example'))
+      act(() => setNativeValue(field('email'), 'alice@example.com'))
+      await click()
+      expect(guardCheckMock).toHaveBeenCalled()
+      expect(prefsUpdate).not.toHaveBeenCalled()
+      expect(q('commit-identity-fields')).not.toBeNull()
+    })
+
+    it('Commit with both set keeps them as Settings → Commit identity does and authors the commit with them', async () => {
+      const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20) }) as unknown as FileCommit)
+      runKeyedBox.impl = async (_runs, _key, baseTip, targetRef, build) => {
+        await build?.()
+        return {
+          commit: { commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack: { bytes: new Uint8Array(12), objectCount: 3, packHash: 'h' }, files: ['a.txt'] },
+          run: { baseTip, targetRef, commitOid: 'bb'.repeat(20), done: ['verify', 'upload', 'manifest', 'index', 'ref'] },
+        }
+      }
+      prefsUpdate.mockImplementation((patch: Partial<typeof prefsBox>) => Object.assign(prefsBox, patch))
+      renderFirst(buildCommit)
+      act(() => setNativeValue(field('name'), '  Alice Example '))
+      act(() => setNativeValue(field('email'), ' alice@example.com'))
+      await click()
+      expect(prefsUpdate).toHaveBeenCalledWith({ mergeName: 'Alice Example', mergeEmail: 'alice@example.com' })
+      expect(buildCommit).toHaveBeenCalledWith({ name: 'Alice Example', email: 'alice@example.com' }, 'Update a.txt')
+      // Saved: the fields give way, as after Save.
+      expect(q('commit-identity-fields')).toBeNull()
+    })
+  })
+
+  it('with a name and email saved, shows no identity fields and commits with the saved ones', async () => {
+    const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20) }) as unknown as FileCommit)
+    runKeyedBox.impl = async (_runs, _key, baseTip, targetRef, build) => {
+      await build?.()
+      return {
+        commit: { commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack: { bytes: new Uint8Array(12), objectCount: 3, packHash: 'h' }, files: ['a.txt'] },
+        run: { baseTip, targetRef, commitOid: 'bb'.repeat(20), done: ['verify', 'upload', 'manifest', 'index', 'ref'] },
+      }
+    }
     act(() => {
       root.render(
         <FileCommitPanel
@@ -539,22 +665,21 @@ describe('FileCommitPanel', () => {
           defaultSummary="Update a.txt"
           submitLabel="Commit changes"
           estimatedBytes={100}
-          draftKey="d5"
-          buildCommit={vi.fn()}
+          draftKey="d8"
+          buildCommit={buildCommit}
           onCommitted={vi.fn()}
         />,
       )
     })
-    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
-    expect(q('file-commit-disabled-reason')?.textContent).toBe('Set your commit name and email first.')
-    // The fields are there at once (w18): no warning with a link to find first, nothing to cancel.
-    expect(q('commit-identity-form')).not.toBeNull()
-    expect(q('commit-identity-prompt')).toBeNull()
-    const nameInput = host.querySelector('[data-testid="commit-identity-form"] input') as HTMLInputElement
-    expect(document.getElementById(nameInput.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/authored with your name and email/)
-    expect(host.querySelector('[data-testid="commit-identity-form"] input')).not.toBe(document.activeElement)
-    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Cancel' && b.closest('[data-testid="commit-identity-form"]'))).toBe(false)
+    expect(q('commit-identity-fields')).toBeNull()
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await Promise.resolve()
+    })
+    expect(prefsUpdate).not.toHaveBeenCalled()
+    expect(buildCommit).toHaveBeenCalledWith({ name: 'Alice Example', email: 'alice@example.com' }, 'Update a.txt')
   })
+
   it('leaves a fallback-only storage cap out of the total, as the merge panel does', () => {
     platformKind.kind = 'fallback'
     act(() => {
