@@ -417,16 +417,16 @@ export function sameGithubName(a: GithubName, b: GithubName): boolean {
  * equal to `action/action.yml`'s `version` default (wizard.test.ts checks it); a release past
  * v0.3.2 has private mirrors, so bump {@link PRIVATE_MIRROR_RELEASE} with it.
  */
-export const LATEST_RELEASE = 'v0.3.2'
+export const LATEST_RELEASE = 'v0.4.0'
 
 /**
  * The first release whose Action and dg have private mirrors (`DASH_FORGE_REPO_KEY`,
  * `dg repo keys export`), or null while none does: until then a private mirror builds from a commit.
  */
-export const PRIVATE_MIRROR_RELEASE: string | null = null
+export const PRIVATE_MIRROR_RELEASE: string | null = 'v0.4.0'
 
 /** The first release whose Action knows `storage-kind: ipfs-pinata`, or null while none does. */
-export const PINATA_RELEASE: string | null = null
+export const PINATA_RELEASE: string | null = 'v0.4.0'
 
 /**
  * The Action's `sync`. A private repository's releases are sealed, and a release with files
