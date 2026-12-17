@@ -89,6 +89,42 @@ export interface FileCommitPanelProps {
   readonly navigate?: (href: string) => void
 }
 
+/** The author and message of {@link useTrialPack}'s build: the real ones are priced on top of it. */
+const TRIAL_WHO = { name: 'x', email: 'x' }
+
+/** How long the edits rest before the trial build runs again. */
+export const TRIAL_PACK_DELAY_MS = 300
+
+/**
+ * The size of the pack these edits make, from a trial build (`buildCommit` with a placeholder author
+ * and message): the rewritten folder trees count too, so the Platform price agreed up front covers the
+ * pack and its browse index, and the run never stops to ask again. Null until built, or when the build
+ * refuses the edits.
+ */
+export function useTrialPack(
+  buildCommit: (who: { name: string; email: string }, message: string) => Promise<FileCommit>,
+): { readonly bytes: number; readonly objectCount: number } | null {
+  const [size, setSize] = useState<{ readonly bytes: number; readonly objectCount: number } | null>(null)
+  useEffect(() => {
+    let live = true
+    const timer = setTimeout(() => {
+      Promise.resolve().then(() => buildCommit(TRIAL_WHO, 'x')).then(
+        (built) => {
+          if (live) setSize({ bytes: built.pack.bytes.length, objectCount: built.pack.objectCount })
+        },
+        () => {
+          if (live) setSize(null)
+        },
+      )
+    }, TRIAL_PACK_DELAY_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [buildCommit])
+  return size
+}
+
 const EMPTY_READER: ObjectReader = {
   readObject: async () => {
     throw new Error('empty repository has no base objects')
@@ -236,13 +272,14 @@ export function FileCommitPanel({
   const writesCost = savedDone?.includes('manifest') === true ? refUpdateCost : manifestAndRefCost
   const uploadPaid = savedDone?.includes('upload') === true
 
+  const trial = useTrialPack(buildCommit)
   const packEstimate = useMemo(() => {
     const commitBytesLen = new TextEncoder().encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 256
     return {
-      bytes: Math.max(estimatedBytes, 128) + commitBytesLen,
-      objectCount: Math.max(estimatedObjects, 2),
+      bytes: Math.max(estimatedBytes, 128, trial?.bytes ?? 0) + commitBytesLen,
+      objectCount: Math.max(estimatedObjects, 2, trial?.objectCount ?? 0),
     }
-  }, [estimatedBytes, estimatedObjects, trimmedSummary, trimmedDesc])
+  }, [estimatedBytes, estimatedObjects, trimmedSummary, trimmedDesc, trial])
 
   const choice = choiceFor(packEstimate)
   const allowPlatform = allowTouched ?? choice?.allowByDefault ?? false

@@ -47,6 +47,8 @@ const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privat
     },
   }))
 
+const estimates = vi.hoisted(() => [] as ({ bytes: number; objectCount: number } | null)[])
+
 const searchBox = vi.hoisted(() => ({ params: new URLSearchParams() }))
 
 vi.mock('next/navigation', () => ({
@@ -103,7 +105,7 @@ vi.mock('@/lib/spend-toast', () => ({
 vi.mock('@/components/repo/merge-upload', () => ({
   useMergeUpload: () => ({
     upload: vi.fn(async () => ({ storage: 1 as const, chunkCount: 0, uris: ['https://example.test/p'] })),
-    choiceFor: () => ({
+    choiceFor: (estimate: { bytes: number; objectCount: number } | null) => (estimates.push(estimate), {
       label: 'Dash Platform',
       platform: { kind: platformKind.kind, reason: 'Default' },
       platformCredits: 1000,
@@ -724,5 +726,40 @@ describe('FileCommitPanel', () => {
       )
     })
     expect(q('file-commit-disabled-reason')?.textContent).toBe('Loading the branch…')
+  })
+
+  it('prices storage from a trial build, so the rewritten folders are inside the agreed amount (w23)', async () => {
+    vi.useFakeTimers()
+    try {
+      const pack = { bytes: new Uint8Array(5000), objectCount: 6, packHash: 'h' }
+      const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack, files: ['a/b/c.txt'] }))
+      estimates.length = 0
+      act(() => {
+        root.render(
+          <FileCommitPanel
+            home={makeHome('public')}
+            addr={addr}
+            access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+            reader={{ readObject: vi.fn() }}
+            defaultSummary="Update a/b/c.txt"
+            submitLabel="Commit changes"
+            estimatedBytes={10}
+            estimatedObjects={5}
+            draftKey="d8"
+            buildCommit={buildCommit}
+            onCommitted={vi.fn()}
+          />,
+        )
+      })
+      expect(estimates.at(-1)?.bytes).toBeLessThan(5000)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400)
+      })
+      expect(buildCommit).toHaveBeenCalledTimes(1)
+      expect(estimates.at(-1)?.bytes).toBeGreaterThan(5000)
+      expect(estimates.at(-1)?.objectCount).toBe(6)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
