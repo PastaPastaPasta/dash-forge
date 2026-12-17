@@ -142,9 +142,14 @@ export function ExploreClient(): JSX.Element {
   const active = useMemo(() => recentlyActive(activityLists, TOP_N, { now: Date.now() }), [activityLists])
   // The recent repos not known to be empty (pushes counted as known when any list read them whole, as Recently active does).
   const recentWithPushes = useMemo(() => {
-    const known = new Set(activityLists.flat().filter((r) => r.pushesKnown === true).map((r) => r.key))
+    const known = new Set<string>()
+    const pushedAt = new Map<string, number>()
+    for (const r of activityLists.flat()) {
+      if (r.pushesKnown === true) known.add(r.key)
+      if (r.pushedAt != null) pushedAt.set(r.key, Math.max(pushedAt.get(r.key) ?? 0, r.pushedAt))
+    }
     const now = Date.now()
-    return recentShown.filter((r) => !isKnownEmpty(r, now, known.has(r.key)))
+    return recentShown.filter((r) => !isKnownEmpty({ ...r, pushedAt: pushedAt.get(r.key) ?? r.pushedAt }, now, known.has(r.key)))
   }, [activityLists, recentShown])
   const activeSection = activeState(recent, [starredShown, trendingShown, forkedShown], active)
   // "More repos" lists the recent repos Recently active does not, once it has settled, so a card
