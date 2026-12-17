@@ -31,6 +31,14 @@ onRepoInvalidated((repo) => {
  * row keeps the plain icon.
  */
 export function useThreadStates(threads: readonly InboxThread[], subs: Subscriptions | null): ReadonlyMap<string, RowState> {
+  return useThreadStatesRead(threads, subs).states
+}
+
+/** {@link useThreadStates}, and the keys whose read came back since their newest item (`read`, with a state or none). */
+export function useThreadStatesRead(
+  threads: readonly InboxThread[],
+  subs: Subscriptions | null,
+): { readonly states: ReadonlyMap<string, RowState>; readonly read: ReadonlySet<string> } {
   const { sdk, ready, network } = useSdk()
   const gen = useSyncExternalStore(subscribe, () => generation, () => 0)
   const newestOf = (t: InboxThread): number => t.items[0]?.at ?? 0
@@ -69,12 +77,15 @@ export function useThreadStates(threads: readonly InboxThread[], subs: Subscript
   }, [signature, subsKey, sdk, ready, network, gen])
 
   return useMemo(() => {
-    const out = new Map<string, RowState>()
+    const states = new Map<string, RowState>()
+    const read = new Set<string>()
     for (const t of threads) {
-      const s = cache.get(`${network}:${t.key}`)
-      if (s !== undefined) out.set(t.key, s)
+      const ck = `${network}:${t.key}`
+      if (cache.covers(ck, newestOf(t))) read.add(t.key)
+      const s = cache.get(ck)
+      if (s !== undefined) states.set(t.key, s)
     }
-    return out
+    return { states, read }
     // `gen` marks a read landing in the module cache.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, network, gen])

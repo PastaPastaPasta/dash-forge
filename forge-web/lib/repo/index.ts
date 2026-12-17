@@ -317,6 +317,8 @@ export {
   pendingRepoCreations,
   type ReleaseInput,
   readConsents,
+  readConsentRows,
+  type ConsentRow,
   revokeMember,
   setLock,
   setTargetState,

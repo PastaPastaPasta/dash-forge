@@ -13,10 +13,12 @@
  * this repo, and lets the owner add them again later.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { useCopy } from '@/hooks/use-copy'
+import { RowMenu } from '@/components/ui/row-menu'
 import Link from 'next/link'
 import { useSearchParams } from '@/hooks/use-route'
-import { UserPlus } from 'lucide-react'
+import { Check, ChevronDown, Copy, UserPlus } from 'lucide-react'
 import { CONSENT_LAG_RETRIES, acceptInvite, findConsent, readConsents, readMembershipsCached, repoContractIds, type RepoRef } from '@/lib/repo'
 import type { Role } from '@/lib/rules/v2'
 import { ROLE_LABEL, ROLE_SUMMARY, grantableRoles } from '@/lib/rules/roles'
@@ -32,9 +34,9 @@ import { useUiStore } from '@/hooks/use-ui-store'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Author } from '@/components/author'
 import { OwnerAuthor } from '@/components/org/owner-author'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { shortId } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 /** The query parameter an invite link carries: the role the owner means to add them as (`1`: unstated). */
 export const INVITE_PARAM = 'invite'
@@ -55,6 +57,23 @@ export function invitedRole(param: string | null, visibility: 'public' | 'privat
  */
 export function suggestedRoleWords(role: Role | null): string {
   return role === null ? '' : ` (the invite suggests ${ROLE_LABEL[role]} access)`
+}
+
+/** The repo's invite link, suggesting `role` (empty outside a browser). */
+export function inviteUrl(repo: RepoRef, role: Role): string {
+  if (typeof window === 'undefined') return ''
+  return new URL(withBasePath(repoHref('/repo', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role })), window.location.origin).toString()
+}
+
+/** The add form's action for someone who hasn't accepted yet: copy the invite link to send them. */
+export function CopyInviteButton({ repo, role }: { repo: RepoRef; role: Role }): JSX.Element {
+  const [copied, copy] = useCopy(() => inviteUrl(repo, role))
+  return (
+    <Button variant="primary" onClick={() => void copy()} data-testid="copy-invite">
+      {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
+      {copied ? 'Copied' : 'Copy invite link'}
+    </Button>
+  )
 }
 
 /** How soon the owner's Settings re-reads the pending invitations while the page is visible. */
@@ -197,6 +216,7 @@ export function Invitations({
   disabled,
   role,
   onPick,
+  focus = '',
 }: {
   repo: RepoRef
   /**
@@ -213,6 +233,8 @@ export function Invitations({
    */
   role: Role
   onPick: (identity: string, role: Role) => void
+  /** The invitee the page was opened for (the home's "accepted your invitation"): their row is brought into view. */
+  focus?: string
 }): JSX.Element {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   // Every consent this page has read, per network and repo: a re-read that reaches a node without
@@ -273,16 +295,13 @@ export function Invitations({
     }
   }, [polling, reload, known])
   const pending = members === null ? [] : (consents.data ?? []).filter((id) => id !== repo.ownerId && !members.includes(id))
-  const link =
-    typeof window === 'undefined'
-      ? ''
-      : new URL(withBasePath(repoHref('/repo', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role })), window.location.origin).toString()
+  const link = inviteUrl(repo, role)
   return (
     <>
       {awaiting !== null ? (
         <p role="status" data-testid="invite-pending" className="mt-2 text-[12px] text-anvil-700 dark:text-anvil-200">
-          <Author identityId={awaiting} link={false} /> hasn&apos;t accepted yet, so nothing was signed. Send them the invite link below; once they
-          accept, they show under Pending invitations and you can add them.
+          <Author identityId={awaiting} link={false} /> hasn&apos;t accepted yet, so nothing was signed. Send them the invite link; once they
+          accept, they show under Ready to add.
         </p>
       ) : null}
       {link !== '' ? (
@@ -293,10 +312,11 @@ export function Invitations({
       ) : null}
       {pending.length > 0 ? (
         <div className="mt-3" data-testid="pending-invites">
-          <h5 className="mb-1 text-[12px] font-medium text-anvil-600 dark:text-anvil-300">Pending invitations (accepted, not added yet)</h5>
-          <ul aria-label="Pending invitations">
+          <h5 className="mb-1 text-[12px] font-medium text-anvil-600 dark:text-anvil-300">Ready to add</h5>
+          <p className="mb-1 text-[12px] text-anvil-500 dark:text-anvil-400">They agreed to join this repo. Pick the role to add them with.</p>
+          <ul aria-label="Ready to add">
             {pending.map((id) => (
-              <PendingInvite key={id} id={id} visibility={repo.visibility} disabled={disabled} onPick={onPick} />
+              <PendingInvite key={id} id={id} visibility={repo.visibility} disabled={disabled} focused={id === focus} onPick={onPick} />
             ))}
           </ul>
         </div>
@@ -307,50 +327,53 @@ export function Invitations({
 }
 
 /**
- * One pending invitation: who accepted, a role picker of its own and Add (QW4-034). An accept
- * records consent only, never the role the invite link suggested, so no role is preselected: a
- * click can't grant a broader role than the owner meant.
+ * One pending invitation: who accepted, and "Add as…" listing the roles, each opening the add's
+ * confirm (QW4-034). An accept records consent only, never the role the invite link suggested,
+ * so no role is preselected: a click can't grant a broader role than the owner meant.
  */
 function PendingInvite({
   id,
   visibility,
   disabled,
+  focused,
   onPick,
 }: {
   id: string
   visibility: 'public' | 'private'
   disabled: boolean
+  focused: boolean
   onPick: (identity: string, role: Role) => void
 }): JSX.Element {
-  const [role, setRole] = useState<Role | null>(null)
-  const selectId = `pending-role-${id}`
+  const ref = useRef<HTMLLIElement>(null)
+  const nameId = useId()
+  useEffect(() => {
+    if (focused) ref.current?.scrollIntoView?.({ block: 'center' })
+  }, [focused])
   return (
-    <li className="flex flex-wrap items-center gap-2 py-1" data-testid="pending-invite" data-identity={id}>
-      <Author identityId={id} link={false} />
-      <div className="ml-auto flex items-center gap-2">
-        <label htmlFor={selectId} className="sr-only">
-          Role for {shortId(id)}
-        </label>
-        <select
-          id={selectId}
-          data-testid="pending-role"
-          className="rounded-md border border-anvil-300 bg-white px-2 py-1 text-dense coarse:h-11 coarse:text-base dark:border-anvil-700 dark:bg-anvil-950"
-          value={role ?? ''}
+    <li
+      ref={ref}
+      className={cn('flex flex-wrap items-center gap-2 py-1', focused && '-mx-2 rounded-md bg-forge-500/10 px-2')}
+      data-testid="pending-invite"
+      data-identity={id}
+      data-focused={focused ? 'true' : undefined}
+    >
+      <span id={nameId} className="min-w-0">
+        <Author identityId={id} link={false} />
+      </span>
+      <div className="ml-auto">
+        <RowMenu
+          label="Add as"
+          describedBy={nameId}
+          text={
+            <>
+              Add as…
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+            </>
+          }
+          triggerClassName={buttonClass({ variant: 'outline', size: 'sm' })}
           disabled={disabled}
-          onChange={(e) => setRole(grantableRoles(visibility).find((r) => r === e.target.value) ?? null)}
-        >
-          <option value="" disabled>
-            Choose a role
-          </option>
-          {grantableRoles(visibility).map((r) => (
-            <option key={r} value={r}>
-              {ROLE_LABEL[r]}
-            </option>
-          ))}
-        </select>
-        <Button size="sm" variant="outline" disabled={disabled || role === null} onClick={() => role !== null && onPick(id, role)}>
-          {role === null ? 'Add' : `Add with ${ROLE_LABEL[role]} access`}
-        </Button>
+          items={grantableRoles(visibility).map((r) => ({ label: ROLE_LABEL[r], onSelect: () => onPick(id, r) }))}
+        />
       </div>
     </li>
   )
@@ -374,7 +397,9 @@ export function useInviteAccepted(repo: RepoRef, identity: string | null): { rea
   if (identity === null) return { accepted: null, checking: false, error: null, recheck: state.reload }
   if (own) return { accepted: true, checking: false, error: null, recheck: state.reload }
   const checking = !state.settled || state.loading
-  return { accepted: !checking && state.error === null ? state.data : null, checking, error: checking ? null : state.error, recheck: state.reload }
+  // Check again on someone known not to have accepted keeps that answer while it reads: the form keeps its invite action.
+  const known = state.settled && state.error === null ? state.data : null
+  return { accepted: checking ? (known === false ? false : null) : known, checking, error: checking ? null : state.error, recheck: state.reload }
 }
 
 /**
@@ -419,11 +444,7 @@ export function ConsentCheck({
   if (acceptHref !== undefined) {
     return (
       <p role="status" className="mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="consent-missing-self">
-        You need to accept the invitation before you can be added.{' '}
-        <Link href={acceptHref} className="font-medium underline">
-          Accept it
-        </Link>
-        , then{' '}
+        You need to accept the invitation before you can be added. Once you have,{' '}
         <button type="button" className="underline" disabled={check.checking} onClick={check.recheck}>
           check again
         </button>
@@ -433,12 +454,21 @@ export function ConsentCheck({
   }
   return (
     <p role="status" className="mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="consent-missing">
-      <Author identityId={identity} link={false} /> hasn&apos;t accepted your invitation yet, so they can&apos;t be added. Send them the invite link
-      below; once they accept, they show under Pending invitations.{' '}
+      <Author identityId={identity} link={false} /> hasn&apos;t accepted your invitation yet. Send them the invite link; you can add them once
+      they accept.{' '}
       <button type="button" className="underline" disabled={check.checking} onClick={check.recheck}>
         Check again
       </button>
     </p>
+  )
+}
+
+/** The add form's action for the signed-in member who hasn't accepted their own invitation yet. */
+export function AcceptSelfLink({ href }: { href: string }): JSX.Element {
+  return (
+    <Link href={href} className={buttonClass({ variant: 'primary' })} data-testid="accept-self">
+      Accept the invitation
+    </Link>
   )
 }
 

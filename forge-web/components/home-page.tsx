@@ -11,8 +11,8 @@
  */
 
 import Link from 'next/link'
-import { useEffect, useMemo } from 'react'
-import { Bell, CheckCheck, Lock, Plus } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Bell, CheckCheck, Lock, Plus, UserPlus, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Author } from '@/components/author'
 import { inboxHref } from '@/components/inbox-href'
@@ -24,14 +24,16 @@ import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform
 import { WithAge } from '@/components/ui/with-age'
 import { isForgeDeployed } from '@/components/ui/network-badge'
 import { useAuth } from '@/contexts/auth-context'
-import { useAsync } from '@/hooks/use-async'
+import { useAsync, type AsyncState } from '@/hooks/use-async'
 import { useDpnsName } from '@/hooks/use-dpns-name'
 import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
+import { usePendingInvites } from '@/hooks/use-pending-invites'
 import { repoHref } from '@/hooks/use-query-param'
 import { useSdk } from '@/hooks/use-sdk'
-import { useThreadStates } from '@/hooks/use-thread-states'
+import { useThreadStatesRead } from '@/hooks/use-thread-states'
 import { listReposByOwner, plural, timeAgo, type DiscoveredRepo } from '@/lib/view'
-import { HOME_REPOS, RETURNING_ATTR, homeAction, homeRepos, homeThreads } from '@/lib/view/home'
+import { INVITEE_PARAM, type PendingInviteRow } from '@/lib/view/home-invites'
+import { HOME_REPOS, HOME_STATE_HOLD_MS, RETURNING_ATTR, homeAction, homeRepos, homeStateThreads, homeStatesPending, homeThreads } from '@/lib/view/home'
 import { groupThreads, type InboxItem, type InboxThread, type ItemReason } from '@/lib/view/inbox'
 import type { RowState } from '@/lib/view/thread-state'
 import { cn } from '@/lib/utils'
@@ -53,6 +55,8 @@ function SignedInHome({ me, locked }: { me: string; locked: boolean }): JSX.Elem
   const { unreadTotal } = homeThreads(useMemo(() => groupThreads(items), [items]))
   const action = homeAction(unreadTotal)
   const primary = buttonClass({ variant: 'primary' })
+  const { sdk, ready, network } = useSdk()
+  const mine = useAsync(() => listReposByOwner(sdk!, me, { network, counts: true }), [me, network], { enabled: ready && sdk !== null })
   return (
     <div className="space-y-6 pt-2" data-testid="home">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -74,9 +78,9 @@ function SignedInHome({ me, locked }: { me: string; locked: boolean }): JSX.Elem
       </header>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">
-          <Activity locked={locked} />
+          <Activity key={me} me={me} owned={mine.data?.owned ?? null} locked={locked} />
         </div>
-        <YourRepos me={me} locked={locked} />
+        <YourRepos me={me} mine={mine} locked={locked} />
       </div>
     </div>
   )
@@ -89,16 +93,20 @@ const REASON: Readonly<Partial<Record<ItemReason, string>>> = {
   mention: 'mention',
 }
 
-function Activity({ locked }: { locked: boolean }): JSX.Element {
+function Activity({ me, owned, locked }: { me: string; owned: readonly DiscoveredRepo[] | null; locked: boolean }): JSX.Element {
   const { items, subs, loaded, polling, lastPoll, error } = useInboxStore()
+  const invites = usePendingInvites(me, owned, !locked)
   const { markRead, pollNow } = useInboxActions()
-  const { unread, unreadTotal, recent } = homeThreads(useMemo(() => groupThreads(items), [items]))
-  const states = useThreadStates([...unread, ...recent], subs)
+  const threads = useMemo(() => groupThreads(items), [items])
+  const known = useThreadStatesRead(homeStateThreads(threads), subs)
+  const { states } = known
+  const { unread, unreadTotal, needsTotal, recent } = homeThreads(threads, known)
+  const holding = useFirstListHold(!locked && loaded && (items.length > 0 || lastPoll !== null), homeStatesPending(threads, known))
   const onRead = (t: InboxThread): void => {
     const ids = t.items.filter((i) => !i.read).map((i) => i.id)
     if (ids.length > 0) void markRead(ids)
   }
-  let body: JSX.Element
+  let body: JSX.Element | null
   if (locked) body = <p className="text-dense text-anvil-600 dark:text-anvil-300">Unlock to check what&apos;s new in your repos and threads.</p>
   else if (items.length === 0 && error !== null)
     body = (
@@ -110,11 +118,14 @@ function Activity({ locked }: { locked: boolean }): JSX.Element {
       </p>
     )
   // Not "all caught up" before this browser's stored items are read, nor before a first check.
-  else if (!loaded || (items.length === 0 && lastPoll === null)) body = <Spinner label="Checking for activity" />
+  // Nor before the unread threads' states are read (a short while at most): a merged or closed one moves to Recent.
+  else if (!loaded || (items.length === 0 && lastPoll === null) || holding) body = <Spinner label="Checking for activity" />
+  // An accepted invitation is something to do: not "all caught up" beside it.
+  else if (unread.length === 0 && invites.rows.length > 0) body = null
   else if (unread.length === 0)
     body = (
       <p className="flex items-center gap-2 text-dense text-anvil-600 dark:text-anvil-300" data-testid="home-caught-up">
-        <CheckCheck className="h-4 w-4 text-forge-600 dark:text-forge-400" aria-hidden /> You&apos;re all caught up.
+        <CheckCheck className="h-4 w-4 text-forge-600 dark:text-forge-400" aria-hidden /> {unreadTotal > 0 ? 'Nothing needs you right now.' : <>You&apos;re all caught up.</>}
       </p>
     )
   else body = <ThreadList threads={unread} states={states} onRead={onRead} testId="home-needs-you" />
@@ -128,22 +139,42 @@ function Activity({ locked }: { locked: boolean }): JSX.Element {
           </h2>
           {locked ? null : (
             <Link href="/notifications/" className="hit-area text-dense text-forge-700 underline dark:text-forge-300">
-              {unreadTotal > unread.length ? `All notifications (${unreadTotal - unread.length} more)` : 'All notifications'}
+              {needsTotal > unread.length ? `All notifications (${needsTotal - unread.length} more)` : 'All notifications'}
             </Link>
           )}
         </div>
         {body}
+        {invites.rows.length > 0 ? <InviteList rows={invites.rows} onDismiss={invites.dismiss} /> : null}
       </section>
-      {!locked && recent.length > 0 ? (
+      {!locked && !holding && recent.length > 0 ? (
         <section aria-labelledby="home-recent" className="space-y-3">
           <h2 id="home-recent" className="text-lg">
             Recent activity
           </h2>
-          <ThreadList threads={recent} states={states} testId="home-recent" />
+          <ThreadList threads={recent} states={states} onRead={onRead} testId="home-recent" />
         </section>
       ) : null}
     </>
   )
+}
+
+/**
+ * Whether the first lists wait for the unread threads' states (`pending`), from when the activity
+ * is `ready` until they are read or {@link HOME_STATE_HOLD_MS} pass. Once the lists show, a thread
+ * arriving later never hides them again.
+ */
+function useFirstListHold(ready: boolean, pending: boolean): boolean {
+  const [over, setOver] = useState(false)
+  useEffect(() => {
+    if (over || !ready) return
+    if (!pending) {
+      setOver(true)
+      return
+    }
+    const timer = setTimeout(() => setOver(true), HOME_STATE_HOLD_MS)
+    return () => clearTimeout(timer)
+  }, [over, ready, pending])
+  return !over && pending
 }
 
 function ThreadList({ threads, states, onRead, testId }: { threads: readonly InboxThread[]; states: ReadonlyMap<string, RowState>; onRead?: (t: InboxThread) => void; testId: string }): JSX.Element {
@@ -184,9 +215,51 @@ function ThreadList({ threads, states, onRead, testId }: { threads: readonly Inb
   )
 }
 
-function YourRepos({ me, locked }: { me: string; locked: boolean }): JSX.Element {
-  const { sdk, ready, network, status, retry } = useSdk()
-  const mine = useAsync(() => listReposByOwner(sdk!, me, { network, counts: true }), [me, network], { enabled: ready && sdk !== null })
+/**
+ * Who agreed to join one of my repos (their `consent`: an accepted invite link, or anyone's own
+ * ask, as nothing records an invitation) and is not a member yet: adding them is mine to do. The
+ * action opens Settings → Members with their row in view, where I pick the role.
+ */
+function InviteList({ rows, onDismiss }: { rows: readonly PendingInviteRow[]; onDismiss: (row: PendingInviteRow) => void }): JSX.Element {
+  return (
+    <ul className="divide-y divide-anvil-200 overflow-hidden rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="home-invites">
+      {rows.map((row) => (
+        <li key={`${row.repo.key}:${row.identity}`} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:px-4" data-testid="home-invite">
+          <UserPlus className="h-4 w-4 shrink-0 text-forge-700 dark:text-forge-400" aria-hidden />
+          <p id={`invite-${row.repo.key}-${row.identity}`} className="min-w-0 flex-1 break-words text-dense text-anvil-700 dark:text-anvil-200">
+            <Author identityId={row.identity} link={false} className="align-middle" /> is ready to join{' '}
+            <span className="font-mono text-anvil-900 dark:text-anvil-50">{row.repo.name}</span>
+            <span className="ml-1.5 text-[12px] text-anvil-500 dark:text-anvil-400">{timeAgo(row.at)}</span>
+          </p>
+          <div className="flex shrink-0 items-center gap-1">
+            <Link
+              href={`${repoHref('/repo/settings', { owner: row.repo.ownerId, name: row.repo.slug, repoId: row.repo.key }, { [INVITEE_PARAM]: row.identity })}#collaborators`}
+              className={buttonClass({ variant: 'outline', size: 'sm' })}
+              aria-describedby={`invite-${row.repo.key}-${row.identity}`}
+              data-testid="home-invite-add"
+            >
+              Add as member
+            </Link>
+            <button
+              type="button"
+              onClick={() => onDismiss(row)}
+              aria-label="Dismiss"
+              aria-describedby={`invite-${row.repo.key}-${row.identity}`}
+              title="Dismiss. They stay under Settings → Members."
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-anvil-500 hover:bg-anvil-100 hover:text-anvil-800 coarse:h-11 coarse:w-11 dark:text-anvil-400 dark:hover:bg-anvil-800 dark:hover:text-anvil-100"
+              data-testid="home-invite-dismiss"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function YourRepos({ me, mine, locked }: { me: string; mine: AsyncState<{ owned: DiscoveredRepo[]; member: DiscoveredRepo[] }>; locked: boolean }): JSX.Element {
+  const { status, retry } = useSdk()
   const repos = mine.data ? homeRepos(mine.data.owned, mine.data.member) : null
   const total = mine.data ? mine.data.owned.length + mine.data.member.length : 0
   return (

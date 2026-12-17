@@ -44,11 +44,12 @@ const url = (path: string, extra = ''): string => `/repo${path}/?owner=${OWNER}&
 /**
  * A page load keeps only the spend-capped signing key (session persistence): this tab's
  * encryption key opens again with the passphrase, in whichever inline prompt the page shows
- * (the repo's "Unlock to view this private repo", Settings' encryption panel, New repo's).
+ * (the repo's "Unlock to view this private repo", Settings' encryption panel, New repo's
+ * confirmation).
  * Waits for that prompt or for `ready` (what the page shows when no unlock is needed).
  */
 async function unlockEncryption(page: Page, ready: Locator): Promise<void> {
-  const prompt = page.locator('[data-testid=private-unlock], [data-testid=encryption-unlock], [data-testid=new-private-unlock]').first()
+  const prompt = page.locator('[data-testid=private-unlock], [data-testid=encryption-unlock], [data-testid=new-private-unlock], [data-testid=new-unlock]').first()
   await expect(prompt.or(ready).first()).toBeVisible({ timeout: 120_000 })
   if (!(await prompt.isVisible())) return
   await prompt.getByLabel('Passphrase').fill(PASSPHRASE)
@@ -160,6 +161,7 @@ test('1. OWNER creates a private repo in the browser: four facts, key and sealed
   await shot(page, '01-new-private')
   await page.getByRole('button', { name: /^create repository$/i }).click()
   await expect(page.getByRole('dialog')).toContainText(/members keep whatever they could already read/i)
+  await unlockEncryption(page, page.getByRole('dialog').getByRole('button', { name: /sign & create/i }))
   await shot(page, '02-create-confirm')
   await page.getByRole('button', { name: /sign & create/i }).click()
   // The page drops `created=1` from the bar once it has read it: match the route, not the param.

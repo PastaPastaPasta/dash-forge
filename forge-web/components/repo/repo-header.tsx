@@ -36,6 +36,7 @@ import { MovedBanner } from '@/components/repo/moved-banner'
 import { SealOffBanner } from '@/components/repo/seal-off-banner'
 import { useDeferredSecurityPolicy } from '@/components/repo/security-policy'
 import { useDismiss } from '@/components/repo/target-rail'
+import { REPO_DANGER_ANCHOR } from '@/lib/settings-links'
 
 /**
  * How many of the repo's open issues and PRs are members-only (and, apart, sent to specific
@@ -129,6 +130,21 @@ export const VIEWS_WITH_OWN_H1 = [
   '/repo/activity',
 ]
 
+
+/** An archived repo's notice; a maintainer, who can undo it, gets the way back to Settings. */
+export function ArchivedBanner({ addr, maintainer }: { addr: RepoAddress; maintainer: boolean }): JSX.Element {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-caution/40 bg-caution/5 px-3 py-1.5 text-dense text-caution-700 dark:text-caution-400" data-testid="repo-archived">
+      <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span>This repo is archived: it is read-only.</span>
+      {maintainer ? (
+        <Link href={`${repoHref('/repo/settings', addr)}#${REPO_DANGER_ANCHOR}`} className="hit-area font-medium underline" data-testid="repo-unarchive-link">
+          Unarchive in Settings
+        </Link>
+      ) : null}
+    </div>
+  )
+}
 
 export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; addr: RepoAddress; hasBody?: boolean }): JSX.Element {
   const pathname = bareRoute(usePathname())
@@ -229,11 +245,7 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
       <MovedBanner home={home} />
       <SealOffBanner home={home} />
 
-      {home.config?.archived ? (
-        <div className="mt-3 flex items-center gap-2 rounded-md border border-caution/40 bg-caution/5 px-3 py-1.5 text-dense text-caution-700 dark:text-caution-400">
-          <Archive className="h-3.5 w-3.5" aria-hidden /> A maintainer has marked this repo archived.
-        </div>
-      ) : null}
+      {home.config?.archived ? <ArchivedBanner addr={addr} maintainer={role === 'maintainer'} /> : null}
 
       {/* Nav: on a phone the tabs scroll sideways, with a fade on the side that has more. */}
       <TabStrip activeKey={pathname} label="Repository" className="mt-4">
