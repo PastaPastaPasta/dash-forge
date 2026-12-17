@@ -21,7 +21,8 @@ import { errorMessage } from '@/lib/utils'
 import { BRANCH_PREFIX, branchNameProblem, createBranch, deleteBranch, deleteBranchBlock, refWriteBlock, shortRef } from '@/lib/repo/ref-admin'
 import { capabilitiesOf } from '@/lib/rules/roles'
 import { collisionReason, refCollision, type Role } from '@/lib/rules/v2'
-import { EXISTING, newIntent, previewCreate } from '@/lib/sdk'
+import { EXISTING, newIntent, previewCreate, shownCredits } from '@/lib/sdk'
+import { priceLabel } from '@/lib/view/format'
 import { namedAction, spendAction } from '@/lib/spend-toast'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
@@ -325,13 +326,14 @@ export function RestoreBranchButton({ home, admin, refName, tip, onRestored }: {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [intent] = useState(newIntent)
+  const cost = useMemo(() => previewCreate('refUpdate', {}, EXISTING), [])
   if (!admin.canPush) return null
   const name = shortRef(refName)
   // A branch pushed since may now hold the name as a folder (`feature/x`) or in other letter case.
   const collision = refCollision(home.branches.filter(isLive).map((b) => b.refName), refName)
   const block = admin.blocked ?? (collision === null ? null : collisionReason(name, shortRef(collision))) ?? refWriteBlock(admin.role, refName, admin.patterns, 'restore it')
   const restore = async (): Promise<void> => {
-    if (pending || !sdk || !signer || !guard.check(previewCreate('refUpdate', {}, EXISTING), 'core', 'restore a branch')) return
+    if (pending || !sdk || !signer || !guard.check(cost, 'core', 'restore a branch')) return
     setPending(true)
     setError(null)
     try {
@@ -353,7 +355,7 @@ export function RestoreBranchButton({ home, admin, refName, tip, onRestored }: {
         </span>
       ) : null}
       <Button variant="outline" size="sm" onClick={restore} loading={pending} disabled={block !== null} title={block ?? `Restore ${name} at ${tip.slice(0, 7)}`} data-testid="restore-branch">
-        <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restore
+        <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restore · {priceLabel(shownCredits(cost), false)} DASH
       </Button>
     </span>
   )

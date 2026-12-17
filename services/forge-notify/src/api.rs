@@ -486,19 +486,23 @@ async fn test_send(app: &App, id: &str) -> Result<Json<Value>> {
     let d = &app.dispatcher;
     let mut mailed = false;
     if let (true, Some(m), Some(sealed)) = (s.mail_ok(), &d.mailer, &s.email_sealed) {
-        let to = app.vault.open_string(&email_context(id), sealed)?;
-        let mail = Mail {
-            to: to.to_string(),
-            subject: "Dash Forge: a test notification".into(),
-            text: format!(
-                "This is a test from {}. Notifications for your identity reach this address.\n\n\
-                 -- \nStop all email from this service: {}\n",
-                app.settings.operator,
-                d.unsubscribe_url(&s)
-            ),
-            unsubscribe: Some(d.unsubscribe_url(&s)),
-        };
-        mailed = d.send_mail(m.as_ref(), &s, &mail).await?;
+        if app.store.take_quota("global", d.daily_budget)? {
+            let to = app.vault.open_string(&email_context(id), sealed)?;
+            let mail = Mail {
+                to: to.to_string(),
+                subject: "Dash Forge: a test notification".into(),
+                text: format!(
+                    "This is a test from {}. Notifications for your identity reach this address.\n\n\
+                     -- \nStop all email from this service: {}\n",
+                    app.settings.operator,
+                    d.unsubscribe_url(&s)
+                ),
+                unsubscribe: Some(d.unsubscribe_url(&s)),
+            };
+            mailed = d.send_mail(m.as_ref(), &s, &mail).await?;
+        } else {
+            tracing::warn!("the daily send budget is used up; test mail skipped");
+        }
     }
     let mut pushed = 0;
     if let Some(p) = &d.pusher {
@@ -510,9 +514,26 @@ async fn test_send(app: &App, id: &str) -> Result<Json<Value>> {
         };
         for row in app.store.pushes(id)? {
             let plain = app.vault.open(&push_context(id), &row.sealed)?;
-            if let Ok(t) = serde_json::from_slice::<PushTarget>(&plain) {
-                if p.push(&t, &message).await == crate::push::PushOutcome::Sent {
-                    pushed += 1;
+            let Ok(t) = serde_json::from_slice::<PushTarget>(&plain) else {
+                continue;
+            };
+            if let Err(e) = check_target(&t, &app.settings.push_hosts, app.settings.insecure_local)
+            {
+                tracing::warn!(error = %e, "skipping stored push subscription outside allowlist");
+                continue;
+            }
+            if !app.store.take_quota("global", d.daily_budget)? {
+                tracing::warn!("the daily send budget is used up; test push skipped");
+                break;
+            }
+            match p.push(&t, &message).await {
+                crate::push::PushOutcome::Sent => pushed += 1,
+                crate::push::PushOutcome::Gone => {
+                    tracing::info!("a push subscription is gone; removed");
+                    app.store.drop_push(row.id)?;
+                }
+                crate::push::PushOutcome::Failed(why) => {
+                    tracing::warn!(error = %why, "test push failed");
                 }
             }
         }

@@ -276,6 +276,13 @@ pub struct Effective {
     pub unusable: BTreeMap<String, String>,
 }
 
+impl Effective {
+    /// Whether `name` came from a repository owner's share ([`Origin::Shared`]).
+    pub fn is_shared(&self, name: &str) -> bool {
+        self.origin.get(name) == Some(&Origin::Shared)
+    }
+}
+
 fn same_profile(local: &Profile, synced: &Value) -> bool {
     storage::profile_to_synced(local).is_ok_and(|l| storage::same_profile_value(&l, synced))
 }
@@ -434,9 +441,23 @@ pub fn upload_plan(
     out
 }
 
+/// Rough per-write budget for small encrypted settings, shares and grants, matching the
+/// web cost preview's default document base (50M credits) and 6% headroom.
+pub const WRITE_ESTIMATE_CREDITS: u64 = 53_000_000;
+
+impl SlotDoc {
+    /// Estimate for writing this settings document, including its serialized entries.
+    pub fn estimated_write_credits(&self) -> Option<u64> {
+        let bytes = self.to_json().ok()?.len() as u64;
+        Some(WRITE_ESTIMATE_CREDITS + bytes * crate::cost::STORAGE_CREDIT_PER_BYTE)
+    }
+}
+
 /// What a first sync did.
 #[derive(Debug, Default)]
 pub struct FirstSync {
+    /// Estimated cost of a settings write when the final upload plan included changes.
+    pub estimated_credits: Option<u64>,
     /// Profiles uploaded, as `(local name, synced name)`.
     pub uploaded: Vec<(String, String)>,
     /// Profiles left on this computer only, with why.
@@ -493,6 +514,10 @@ pub async fn first_sync(
         ));
     }
     Ok(FirstSync {
+        estimated_credits: plan
+            .changes
+            .as_ref()
+            .and_then(|_| back.estimated_write_credits()),
         recorded: plan.skipped.is_empty(),
         uploaded: plan.uploaded,
         skipped: plan.skipped,
@@ -600,7 +625,9 @@ impl ShareContent {
     /// The shared profiles under `share.<owner8>.<name>` names (a name that would not be a valid
     /// profile name is left out), and the policy over those names, so they never collide with the
     /// maintainer's own. The owner's word does not reach the maintainer's own network: a shared
-    /// profile never records a non-public address (`allow_private_uri` is off).
+    /// profile never records a non-public address (`allow_private_uri` is off), and every URL it
+    /// can contact must pass [`Profile::validate_shared`] (public `https://` only — loopback,
+    /// RFC 1918, link-local, `.local`/`.internal` and plain HTTP endpoints are rejected).
     pub fn as_profiles(
         &self,
         owner_id: &str,
@@ -613,6 +640,7 @@ impl ShareContent {
             .filter_map(|(n, v)| {
                 let mut p = storage::profile_from_synced(v).ok()??;
                 p.forbid_private_uri();
+                p.validate_shared().ok()?;
                 Some((rename(n)?, p))
             })
             .collect::<BTreeMap<_, _>>();

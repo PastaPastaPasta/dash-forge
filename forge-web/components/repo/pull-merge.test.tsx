@@ -200,7 +200,7 @@ describe('the merge box through its own merge', () => {
     // The merge is not checked again against the base it just moved (it would report conflicts).
     expect(checks).toHaveBeenCalledTimes(1)
     expect(host.querySelector('[data-testid="conflict-paths"]')).toBeNull()
-    expect(host.textContent).not.toMatch(/Can't merge in the browser/)
+    expect(host.textContent).not.toMatch(/Merge with dg pr merge/)
     // Nothing is left to merge: the header says Merged, with no method menu, button or cost.
     expect(host.querySelector('[data-testid="merge-done"]')?.textContent).toBe('Merged')
     expect(host.querySelector('#merge-method')).toBeNull()
@@ -223,8 +223,13 @@ describe('the merge box through its own merge', () => {
     const select = host.querySelector('#merge-method') as HTMLSelectElement
     expect(select).not.toBeNull()
     select.focus()
-    const price = (): string => host.querySelector('[data-testid="storage-row"] [data-testid="cost-preview"]')?.textContent ?? ''
+    const price = (): string => host.querySelector('[data-testid="storage-price"]')?.textContent ?? ''
     const before = price()
+    // One Cost chip: the allowed storage cap is in the total, written beside the checkbox as text.
+    const allowed = (host.querySelector('[data-testid="allow-platform"]') as HTMLInputElement | null)?.checked === true
+    expect(allowed).toBe(true)
+    expect(host.querySelectorAll('[data-testid="cost-preview"]').length).toBe(1)
+    expect(host.textContent).toContain('including the pack\u2019s storage')
     await act(async () => {
       select.value = 'squash'
       select.dispatchEvent(new Event('change', { bubbles: true }))
@@ -251,7 +256,7 @@ describe('the merge box through its own merge', () => {
     await act(async () => root.render(<Page onDelete={async () => undefined} />))
     await act(async () => undefined)
     const select = host.querySelector('#merge-method') as HTMLSelectElement
-    const price = (): string => host.querySelector('[data-testid="storage-row"] [data-testid="cost-preview"]')?.textContent ?? ''
+    const price = (): string => host.querySelector('[data-testid="storage-price"]')?.textContent ?? ''
     const before = price()
     expect(before).toMatch(/DASH/)
     const pick = async (v: string): Promise<void> => {
@@ -262,7 +267,7 @@ describe('the merge box through its own merge', () => {
     }
     await pick('squash')
     // Not sized for squash yet: no price rather than the merge's.
-    expect(price()).toBe('')
+    expect(price()).not.toMatch(/DASH/)
     await pick('merge')
     // Back on merge: its own size still stands.
     expect(price()).toBe(before)
@@ -518,7 +523,9 @@ describe('publishing a members-only PR, then the re-read (DESIGN §13 3C)', () =
     // The re-read PR reads merged: the box stays with its run and its result.
     const panel = host.querySelector('[data-testid="merge-panel"]')
     expect(panel?.querySelector('[data-step="event"]')?.getAttribute('data-state')).toBe('done')
-    expect(host.querySelector('[data-testid="merge-result"]')?.textContent).toMatch(/^Published\. The base branch is now at/)
+    expect(host.querySelector('[data-testid="merge-result"]')?.textContent).toMatch(/^Published\. The base branch is now at c+Copy full identifier\.$/)
+    // Done, the steps fold away under the result (w18).
+    expect((host.querySelector('[data-testid="merge-steps-done"]') as HTMLDetailsElement | null)?.open).toBe(false)
     expect(host.querySelector('[data-testid="merge-publish-blocked"]')).toBeNull()
     // The word stays with the result even when a later read has no publish context.
     await act(async () => root.render(<MembersPage dropPublish />))
@@ -526,5 +533,55 @@ describe('publishing a members-only PR, then the re-read (DESIGN §13 3C)', () =
     // Nothing more to start: no merge or publish button, and no second run.
     expect(host.querySelector('[data-testid="merge-submit"]')).toBeNull()
     expect(stepsRun).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a same-repo fast-forward stores nothing (live QA wave 6)', () => {
+  const render = async (sourceId: string): Promise<void> => {
+    checks.mockReset()
+    checks.mockImplementation(async () => ({ check: 'fast-forward', conflictPaths: [], packEstimate: { bytes: 900, objectCount: 3 } }))
+    await act(async () =>
+      root.render(
+        <PullMerge
+          recheckMembers={async () => null}
+          repo={repo}
+          home={homeAt(BASE)}
+          pull={{ ...pullOf(false), sourceId } as PullView}
+          canMerge
+          isMaintainer
+          checkout="dg pr checkout …"
+          onMerged={() => undefined}
+          extras={{ deleteBranch: null, allowedMethods: 0 }}
+        />,
+      ),
+    )
+    await act(async () => undefined)
+  }
+  const shown = (): string => host.querySelector('[data-testid="merge-panel"] [data-testid="cost-preview"]')?.textContent ?? ''
+
+  it('shows no storage line and prices only the ref update and the merge record', async () => {
+    await render('R')
+    expect(host.querySelector('[data-testid="storage-row"]')).toBeNull()
+    expect(host.querySelector('[data-testid="merge-no-storage"]')?.textContent).toMatch(/nothing new to store/)
+    const { EXISTING, creditsToDash, previewCreate, shownCredits, sumPreviews } = await import('@/lib/sdk')
+    const { formatDash } = await import('@/lib/view/format')
+    const charged = shownCredits(sumPreviews([previewCreate('refUpdate', {}, EXISTING), previewCreate('event')]))
+    expect(shown()).toContain(`~${formatDash(creditsToDash(charged))} DASH`)
+  })
+
+  it('keeps the storage line for a fork, and for a merge commit, which stores a pack', async () => {
+    await render('FORK')
+    expect(host.querySelector('[data-testid="storage-row"]')).not.toBeNull()
+    act(() => root.unmount())
+    root = createRoot(host)
+    await render('R')
+    const select = host.querySelector('#merge-method') as HTMLSelectElement
+    await act(async () => {
+      select.value = 'no-ff'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => undefined)
+    expect(host.querySelector('[data-testid="storage-row"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="merge-no-storage"]')).toBeNull()
   })
 })

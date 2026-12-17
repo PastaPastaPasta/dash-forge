@@ -111,6 +111,7 @@ struct Pinned {
     failed: Vec<String>,
     dry_run: bool,
     planned: usize,
+    on_platform: usize,
     estimate: u64,
     price: crate::fmt::Price,
 }
@@ -120,6 +121,7 @@ impl Pinned {
         json!({
             "status": if self.dry_run { "planned" } else if self.failed.is_empty() { "pinned" } else { "partial" },
             "packsPlanned": self.planned,
+            "packsOnPlatform": self.on_platform,
             "estimate": cost_json(self.estimate, self.price),
             "repo": self.display,
             "repoId": self.repo_id,
@@ -289,9 +291,12 @@ async fn pin_one(
         .map(|m| m.pack_hash)
         .collect();
     let all = forge_core::own_copy::pin_groups(&manifests, &roles);
-    let (already, todo): (Vec<_>, Vec<_>) = all
+    let (already, open): (Vec<_>, Vec<_>) = all
         .into_iter()
         .partition(|copies| mine.contains(&hex::encode(copies[0].pack_hash)));
+    let (on_platform, todo): (Vec<_>, Vec<_>) = open
+        .into_iter()
+        .partition(|copies| forge_core::own_copy::held_on_platform(copies, &roles));
     let bytes: u64 = todo.iter().map(|c| c[0].size_bytes).sum();
     let estimate = MIRROR_CREDITS * todo.len() as u64;
     let price = ctx.fiat_price();
@@ -308,12 +313,26 @@ async fn pin_one(
         failed: Vec::new(),
         dry_run,
         planned: todo.len(),
+        on_platform: on_platform.len(),
         estimate,
         price,
     };
-    if !ctx.json && (!unattended || !todo.is_empty()) {
+    if !ctx.json && !unattended && todo.is_empty() && !on_platform.is_empty() && already.is_empty()
+    {
         println!(
-            "Pin {} on {storage}: {} ({}) to copy, {} already pinned · {}",
+            "{} is kept on Dash Platform, which stores its packs permanently: nothing to pin.",
+            safe(&display)
+        );
+        return Ok(out);
+    }
+    if !ctx.json && (!unattended || !todo.is_empty()) {
+        let platform = if on_platform.is_empty() {
+            String::new()
+        } else {
+            format!(", {} on Platform (permanent)", on_platform.len())
+        };
+        println!(
+            "Pin {} on {storage}: {} ({}) to copy, {} already pinned{platform} · {}",
             safe(&display),
             plural(todo.len(), "pack"),
             human_bytes(bytes),

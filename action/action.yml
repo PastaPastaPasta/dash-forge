@@ -8,7 +8,7 @@
 # from that tag. Between releases master still pins the latest release, so a workflow on
 # master's scripts that needs master's binaries sets `install: 'source'`.
 #
-# The network defaults to testnet. Forge is registered on testnet and mainnet
+# The network defaults to mainnet. Forge is registered on mainnet and testnet
 # (forge-contracts/deployments/); mainnet needs binaries built after its registration.
 name: Dash Forge mirror
 description: Mirror a GitHub repository into Dash Forge (Dash Platform), idempotently and under a per-run cost cap.
@@ -22,8 +22,8 @@ inputs:
     description: "Destination Forge repository: dash://<owner>/<name>, <owner>/<name>, or a bare name (the signer's own; created if missing)."
     required: true
   network:
-    description: "mainnet, testnet or devnet. The default is testnet. Mainnet needs v0.3.0 or later (this version's default is v0.4.0); v0.2.0 knows testnet only."
-    default: testnet
+    description: "mainnet, testnet or devnet. The default is mainnet. Mainnet needs v0.3.0 or later (this version's default is v0.4.0); v0.2.0 knows testnet only."
+    default: mainnet
   devnet-name:
     description: "Devnet name, required when network is devnet and ignored otherwise."
     default: ""
@@ -31,7 +31,7 @@ inputs:
     description: "Comma list of code,issues,prs,releases,labels."
     default: code,releases
   storage-kind:
-    description: "Where pack bytes go: platform, s3 or ipfs-pinning."
+    description: "Where pack bytes go: platform, s3, ipfs-pinning or ipfs-pinata (Pinata, no IPFS node; needs the PINATA_JWT secret)."
     default: platform
   s3-endpoint:
     description: "s3: API endpoint (https://<account>.r2.cloudflarestorage.com)."
@@ -58,7 +58,7 @@ inputs:
     description: "ipfs-pinning: kubo RPC API the job runs (a service container, for example)."
     default: http://127.0.0.1:5001
   replicas:
-    description: "Storage confirmations a push needs (s3 / ipfs-pinning)."
+    description: "Storage confirmations a push needs (s3 / ipfs-pinning / ipfs-pinata)."
     default: "1"
   cost-cap:
     description: "Hard cap in DASH for one run. The run is refused before writing if the estimate is above it, and stops if spending reaches it."
@@ -84,6 +84,12 @@ inputs:
   install:
     description: "true: install release `version`, or build the Action's own source (the ref in uses:) when `version` is empty. source: always build the Action's own source. false: use dg, git-remote-dash and forge-import already on PATH."
     default: "true"
+  attestation:
+    description: "Build provenance attestation check when installing a release: require (default; needs gh), auto (check when gh is logged in), or skip (SHA256SUMS only). Set auto on self-hosted runners without gh or GHES."
+    default: "require"
+  allow-private-endpoints:
+    description: "true: allow s3-endpoint, s3-public-url, pinning-endpoint and ipfs-api on private IPs or single-label service-container hostnames (for self-hosted MinIO, Garage, RustFS or kubo). Cloud metadata IPs remain refused."
+    default: "false"
   build-cache:
     description: "A source build reuses compiled dependencies from actions/cache, trusted like any other cache of this repository. false: compile everything every run."
     default: "true"
@@ -128,6 +134,8 @@ runs:
         INPUT_GITHUB_REPO: ${{ inputs.github-repo }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_INSTALL: ${{ inputs.install }}
+        INPUT_ATTESTATION: ${{ inputs.attestation }}
+        INPUT_ALLOW_PRIVATE_ENDPOINTS: ${{ inputs.allow-private-endpoints }}
         INPUT_BUILD_CACHE: ${{ inputs.build-cache }}
         INPUT_STATE_CACHE: ${{ inputs.state-cache }}
         INPUT_FAIL_ON_PARTIAL: ${{ inputs.fail-on-partial }}
@@ -165,18 +173,19 @@ runs:
         DASH_FORGE_VERSION: ${{ inputs.version }}
         DASH_FORGE_INSTALL_DIR: ${{ steps.paths.outputs.bin }}
         DASH_FORGE_BINARIES: dg git-remote-dash forge-import
-        DASH_FORGE_ATTESTATION: auto
+        DASH_FORGE_ATTESTATION: ${{ inputs.attestation }}
         GH_TOKEN: ${{ github.token }}
       # install.sh ships with this action (same ref): it checks the archive's sha256
-      # against SHA256SUMS and, with gh logged in, the build provenance attestation.
+      # against SHA256SUMS and verifies the build provenance attestation with gh.
       run: |
         sh "$GITHUB_ACTION_PATH/../install.sh" || {
-          echo "::error title=Dash Forge install::Dash Forge v${DASH_FORGE_VERSION#v} could not be installed (the log above says why). If that release is not published, set install: 'source' to build from the Action's own source."
+          echo "::error title=Dash Forge install::Dash Forge v${DASH_FORGE_VERSION#v} could not be installed (the log above says why). If attestation verification failed on a self-hosted or GHES runner without gh, set attestation: 'auto'; if the release is not published, set install: 'source'."
           exit 1
         }
 
     # A source build. The compiled dependencies are cached across runs (build-cache), keyed by
-    # Cargo.lock and the pinned toolchain, so only the first run compiles everything.
+    # exact Cargo.lock and pinned toolchain (no broad prefix restore-keys), so only the first
+    # run compiles everything.
     - name: Restore the Dash Forge build cache
       id: build-cache
       if: steps.install.outputs.method == 'source' && inputs.build-cache == 'true'
@@ -188,8 +197,6 @@ runs:
           ~/.cargo/git/db/
           ${{ runner.temp }}/dash-forge-build
         key: ${{ steps.install.outputs.cache-key }}
-        restore-keys: |
-          dash-forge-build@${{ runner.os }}-${{ runner.arch }}@
 
     - name: Build Dash Forge from the Action's source
       if: steps.install.outputs.method == 'source'

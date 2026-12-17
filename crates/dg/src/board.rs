@@ -791,18 +791,22 @@ fn view_query(view: Option<&BoardView>, archived: bool) -> String {
 }
 
 /// The repository ids the `repo:` names of query `q` resolve to (§4.4, [`repo_names_of`]):
-/// `owner/name` (the owner an identity id or a DPNS name) or a bare name of `home`'s owner, as
-/// the web resolves them. A name that names no repository is left out (the query reports it).
+/// `owner/name` (the owner an identity id, a DPNS name or the name of an organization `viewer`
+/// knows) or a bare name of `home`'s owner, as the web resolves them. A name that names no
+/// repository is left out (the query reports it).
 async fn resolve_repo_names(
     client: &forge_core::platform::PlatformClient,
     home: &RepoRef,
+    viewer: Option<&str>,
     q: &str,
 ) -> Result<HashMap<String, String>> {
     use forge_core::Error;
     let mut out = HashMap::new();
     for name in repo_names_of(q) {
         let found = match name.split_once('/') {
-            Some((owner, repo)) => forge_core::resolve::resolve_named(client, owner, repo).await,
+            Some((owner, repo)) => {
+                forge_core::resolve::resolve_named_for(client, owner, viewer, repo).await
+            }
             None => forge_core::resolve::resolve_named(client, home.owner_id(), &name).await,
         };
         match found {
@@ -1117,7 +1121,7 @@ async fn show(
         None => None,
         Some(name) => Some(find_view(&spec, name)?),
     };
-    let repos = resolve_repo_names(&r.client, &r.repo, &q).await?;
+    let repos = resolve_repo_names(&r.client, &r.repo, r.viewer(), &q).await?;
     let shown = shown(&snap, &spec, chosen.as_ref(), archived, r.viewer(), &repos);
     ctx.emit(view_json(&snap, &shown), || {
         print_board(&snap, &spec, &shown);

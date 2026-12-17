@@ -283,11 +283,11 @@ export async function letterWriter(auth: WriteAuth, repo: RepoRef, ask: LetterAs
   const candidates = letterCandidates(input)
   if (!Array.isArray(candidates)) throw refused(candidates)
   const keysOf = new Map<string, EncKeyLike | null>(
-    await Promise.all(candidates.map(async (id) => [id, usableEncryptionKey((await reads.identityKeys(id)) ?? [], repo.forge.core)] as const)),
+    await Promise.all(candidates.map(async (id) => [id, usableEncryptionKey((await reads.identityKeys(id)) ?? [], repo.forge.core, repo.forge.user)] as const)),
   )
   // The writer's own slot: the newest usable key of theirs this browser holds.
   const held = new Set(await reads.heldKeyIds())
-  const mine = usableEncryptionKey(((await reads.identityKeys(viewer)) ?? []).filter((k) => held.has(k.keyId)), repo.forge.core)
+  const mine = usableEncryptionKey(((await reads.identityKeys(viewer)) ?? []).filter((k) => held.has(k.keyId)), repo.forge.core, repo.forge.user)
   if (mine === null) throw new LetterRefusedError('Add your encryption key to this browser (Settings → Private repos) to send to specific people. Nothing was written.')
   keysOf.set(viewer, mine)
   const plan = letterPlan({ ...input, keyless: candidates.filter((id) => keysOf.get(id) == null) })
@@ -352,7 +352,7 @@ export async function editLetterWriter(auth: WriteAuth, repo: RepoRef, letter: P
     reads.memberships(),
     ...letter.recipients.map(async (id, i) => {
       const all = (await reads.identityKeys(id)) ?? []
-      return usableEncryptionKey(i === 0 ? all.filter((k) => held.has(k.keyId)) : all, repo.forge.core)
+      return usableEncryptionKey(i === 0 ? all.filter((k) => held.has(k.keyId)) : all, repo.forge.core, repo.forge.user)
     }),
   ])
   const gone = letter.recipients.filter((_, i) => i > 0 && keys[i] == null)

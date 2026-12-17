@@ -106,7 +106,7 @@ export const ROLE_TEXT: Readonly<Record<KeyRole, string>> = {
   master: 'Master key. Adds and disables keys; never used to sign here.',
   forge: 'Forge key with a budget and an expiry: a browser, dg or a CI runner.',
   'forge-contract': 'Key for one Forge contract (a wallet sign-in, a CI runner or a code-only CI key).',
-  signing: 'Signing key with no contract limits: your wallet and other apps may sign with it.',
+  signing: 'Key without contract limits. Your wallet and other apps may sign with it.',
   encryption: 'Encryption key for private repos.',
   transfer: 'Transfer key. Moves credits out of the identity.',
   other: 'Key for another app or contract.',

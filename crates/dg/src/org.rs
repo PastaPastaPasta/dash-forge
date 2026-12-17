@@ -251,19 +251,26 @@ pub async fn run(ctx: &Ctx, cmd: &OrgCommand) -> Result<()> {
             phrase,
         } => connect(ctx, group, relay.as_deref(), phrase).await,
         OrgCommand::List { refresh } => {
-            let found = match ctx.connect().await {
-                Ok(c) => known_all(ctx, &c, *refresh).await,
-                Err(e) => Known {
-                    orgs: connected(ctx),
-                    problems: vec![format!(
-                        "Couldn't check Platform for your organizations: {}",
-                        line(&e.to_string())
-                    )],
-                    ..Known::default()
-                },
+            let (mut found, client) = match ctx.connect().await {
+                Ok(c) => (known_all(ctx, &c, *refresh).await, Some(c)),
+                Err(e) => (
+                    Known {
+                        orgs: connected(ctx),
+                        problems: vec![format!(
+                            "Couldn't check Platform for your organizations: {}",
+                            line(&e.to_string())
+                        )],
+                        ..Known::default()
+                    },
+                    None,
+                ),
+            };
+            let unchecked = match &client {
+                Some(c) => refresh_signers(ctx, c, &mut found).await,
+                None => found.orgs.iter().map(|r| r.org_id.clone()).collect(),
             };
             found.note(ctx);
-            list(ctx, &found.orgs, &found.stale, &found.problems);
+            list(ctx, &found.orgs, &found.stale, &found.problems, &unchecked);
             Ok(())
         }
         OrgCommand::Requests { org } => requests(ctx, org.as_deref()).await,
@@ -318,17 +325,11 @@ pub fn require_enabled(ctx: &Ctx) -> Result<()> {
 // --- the local record ------------------------------------------------------------------------
 
 fn store_path() -> Result<PathBuf> {
-    Ok(crate::config::config_dir()?.join("orgs.json"))
+    Ok(crate::config::config_dir()?.join(core_org::local::FILE))
 }
 
 fn load_all_from(path: &Path) -> Result<Vec<OrgRecord>> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("reading {}", path.display()))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
-    }
+    core_org::local::load(path).with_context(|| format!("reading {}", path.display()))
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -346,23 +347,13 @@ fn save_all_to(path: &Path, list: &[OrgRecord]) -> Result<()> {
 
 /// The organizations connected on this computer for `ctx`'s network.
 pub fn connected(ctx: &Ctx) -> Vec<OrgRecord> {
-    let all = store_path()
-        .and_then(|p| load_all_from(&p))
-        .unwrap_or_default();
-    visible(all, &ctx.network_label(), ctx.identity_id().as_deref())
+    records_on(&ctx.network_label(), ctx.identity_id().as_deref())
 }
 
-/// The records `me` sees on `network`: those connected here, and those found through `me`; one
-/// per organization, a connected one first.
-fn visible(all: Vec<OrgRecord>, network: &str, me: Option<&str>) -> Vec<OrgRecord> {
-    let mut out: Vec<OrgRecord> = all
-        .into_iter()
-        .filter(|r| r.network == network && (r.via.is_none() || r.via.as_deref() == me))
-        .collect();
-    out.sort_by_key(|r| r.via.is_some());
-    let mut seen = std::collections::BTreeSet::new();
-    out.retain(|r| seen.insert(r.org_id.clone()));
-    out
+/// The organizations `me` sees on `network` in `orgs.json`, read without a [`Ctx`]: those
+/// connected here, and those found through `me`.
+pub fn records_on(network: &str, me: Option<&str>) -> Vec<OrgRecord> {
+    core_org::local::records_on(network, me)
 }
 
 fn remember(record: &OrgRecord) -> Result<()> {
@@ -375,6 +366,22 @@ fn remember(record: &OrgRecord) -> Result<()> {
         Some(i) => record.clone_into(&mut all[i]),
         None => all.push(record.clone()),
     }
+    save_all_to(&path, &all)
+}
+
+/// Save `record`'s threshold and members over its entry in `orgs.json`, leaving the rest of the
+/// entry as it is there now (another dg may have changed it meanwhile).
+fn remember_signers(record: &OrgRecord) -> Result<()> {
+    let path = store_path()?;
+    let mut all = load_all_from(&path)?;
+    let Some(r) = all
+        .iter_mut()
+        .find(|r| r.network == record.network && r.org_id == record.org_id && r.via == record.via)
+    else {
+        return Ok(());
+    };
+    r.threshold = record.threshold;
+    r.members.clone_from(&record.members);
     save_all_to(&path, &all)
 }
 
@@ -685,6 +692,63 @@ async fn known_all(ctx: &Ctx, client: &PlatformClient, refresh: bool) -> Known {
     known
 }
 
+/// Read each organization's signers from Platform as they are now (an organization connected as 1
+/// of 1 may since have grown), a few at a time, keeping what changed in `orgs.json`. Nothing is
+/// written to Platform. One whose current key no longer holds this member's moves to
+/// `found.stale` (connect again).
+/// Returns the ids whose read failed: they keep the counts this computer last saw.
+async fn refresh_signers(ctx: &Ctx, client: &PlatformClient, found: &mut Known) -> Vec<String> {
+    use core_org::session::{current_record, Signers};
+    use futures::stream::{self, StreamExt as _};
+    let Ok(contract) = org_contract(ctx) else {
+        return found.orgs.iter().map(|r| r.org_id.clone()).collect();
+    };
+    let dir = crate::config::config_dir().ok();
+    let now: Vec<_> = stream::iter(&found.orgs)
+        .map(|record| {
+            let ceremony = dir
+                .as_deref()
+                .map(|d| load_ceremony_in(d, record))
+                .unwrap_or_default();
+            tokio::time::timeout(
+                SIGNERS_WAIT,
+                current_record(client, &contract, record, ceremony),
+            )
+        })
+        .buffered(SIGNERS_WINDOW)
+        .collect()
+        .await;
+    let mut unchecked = Vec::new();
+    let mut kept = Vec::new();
+    for (record, read) in std::mem::take(&mut found.orgs).into_iter().zip(now) {
+        match read {
+            Ok(Ok(Signers::Current(now))) => {
+                if *now != record {
+                    let _ = remember_signers(&now);
+                }
+                kept.push(*now);
+            }
+            Ok(Ok(Signers::NotInKey)) => {
+                if !found.stale.contains(&record.org_id) {
+                    found.stale.push(record.org_id);
+                }
+            }
+            _ => {
+                unchecked.push(record.org_id.clone());
+                kept.push(record);
+            }
+        }
+    }
+    found.orgs = kept;
+    unchecked
+}
+
+/// How many organizations `dg org list` reads at once.
+const SIGNERS_WINDOW: usize = 4;
+
+/// How long `dg org list` waits for one organization's signers.
+const SIGNERS_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Read `record`'s organization from Platform, and name the members its record only numbers
 /// (the network part of that runs until the relay has answered once: what it found is kept
 /// beside the record).
@@ -741,7 +805,9 @@ fn pick<'a>(orgs: &'a [OrgRecord], which: &str) -> Option<&'a OrgRecord> {
     if let Some(r) = orgs.iter().find(|r| r.org_id == which) {
         return Some(r);
     }
-    let mut named = orgs.iter().filter(|r| r.label.eq_ignore_ascii_case(which));
+    let mut named = orgs
+        .iter()
+        .filter(|r| forge_core::resolve::org_label_matches(&r.label, which));
     let first = named.next()?;
     named.next().is_none().then_some(first)
 }
@@ -904,9 +970,17 @@ const NO_ORGS: [&str; 2] = [
 /// `dg org show`'s pointer, printed only while a request is open as `dg org requests` counts them.
 const OPEN_REQUESTS_HINT: &str = "`dg org requests` shows its open requests.";
 
-fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
+/// The organizations' lines. `unchecked`: those whose signers could not be read from Platform
+/// now, shown as this computer last saw them.
+fn list(
+    ctx: &Ctx,
+    orgs: &[OrgRecord],
+    stale: &[String],
+    problems: &[String],
+    unchecked: &[String],
+) {
     ctx.emit(
-        json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems }),
+        json!({ "network": ctx.network_label(), "orgs": orgs, "connectAgain": stale, "problems": problems, "unchecked": unchecked }),
         || {
             for o in stale {
                 println!("{o}  your key is not in its current key: connect again with `dg org connect <group id>` (`dg org list --refresh` looks again)");
@@ -917,16 +991,27 @@ fn list(ctx: &Ctx, orgs: &[OrgRecord], stale: &[String], problems: &[String]) {
                 }
             }
             for r in orgs {
-                println!(
-                    "{}  {} of {}  {}",
-                    line(&r.label),
-                    r.threshold,
-                    r.members.len(),
-                    r.org_id
-                );
+                println!("{}", org_line(r, unchecked.contains(&r.org_id)));
             }
         },
     );
+}
+
+/// An organization's line in `dg org list`: its name, N of M and id; `unchecked` when the counts
+/// are this computer's last read, not Platform's now.
+fn org_line(r: &OrgRecord, unchecked: bool) -> String {
+    format!(
+        "{}  {} of {}{}  {}",
+        line(&r.label),
+        r.threshold,
+        r.members.len(),
+        if unchecked {
+            " (may be out of date)"
+        } else {
+            ""
+        },
+        r.org_id
+    )
 }
 
 /// One request's row: who signed, its status (with Platform's view and the review when
@@ -1038,7 +1123,7 @@ async fn requests(ctx: &Ctx, which: Option<&str>) -> Result<()> {
         None => all,
     };
     if orgs.is_empty() {
-        list(ctx, &orgs, &[], &[]);
+        list(ctx, &orgs, &[], &[], &[]);
         return Ok(());
     }
     let forge = ctx.target.require_v2()?.clone();
@@ -1353,9 +1438,20 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
             &format!("Sign {}?", line(&title_of(&req))),
         )?;
     }
-    let signed = org
-        .sign(&client, &forge, &engine, &seed, &keys, &req)
-        .await?;
+    let signed = match org.sign(&client, &forge, &engine, &seed, &keys, &req).await {
+        Ok(s) => s,
+        Err(e) => {
+            // Signed, but putting it on Platform failed: `dg org finish` does that part again.
+            let all_in = org.find(&req.id).is_ok_and(|r| {
+                let (c, t) = org.progress(&r);
+                c >= t
+            });
+            if all_in && !ctx.json {
+                eprintln!("{}", finish_hint(&req.id));
+            }
+            return Err(e.into());
+        }
+    };
     let req = org.find(&req.id)?;
     let (collected, threshold) = org.progress(&req);
     let done = signed.finished.is_some_and(|f| f.done);
@@ -1366,29 +1462,42 @@ async fn sign(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
     } else {
         "signed"
     };
-    ctx.emit(
-        json!({
-            "status": status,
-            "org": org.record.label,
-            "id": req.id,
-            "collected": collected,
-            "threshold": threshold,
-            "broadcast": signed.finished.map_or(0, |f| f.broadcast),
-        }),
-        || {
-            if done {
-                println!(
-                    "Signed. That was the last signature: {} is on Platform.",
-                    title_of(&req)
-                );
-            } else if signed.posted == 0 {
-                println!("You already signed this request: {collected} of {threshold} collected.");
-            } else {
-                println!("Signed: {collected} of {threshold} collected.");
+    let mut value = json!({
+        "status": status,
+        "org": org.record.label,
+        "id": req.id,
+        "collected": collected,
+        "threshold": threshold,
+        "broadcast": signed.finished.map_or(0, |f| f.broadcast),
+    });
+    let made = if done {
+        report_created(ctx, &org, &req, &forge, &mut value)
+    } else {
+        Vec::new()
+    };
+    ctx.emit(value, || {
+        if done {
+            println!(
+                "Signed. That was the last signature: {} is on Platform.",
+                title_of(&req)
+            );
+            for l in &made {
+                println!("{l}");
             }
-        },
-    );
+            return;
+        }
+        if signed.posted == 0 {
+            println!("You already signed this request: {collected} of {threshold} collected.");
+        } else {
+            println!("Signed: {collected} of {threshold} collected.");
+        }
+    });
     Ok(())
+}
+
+/// When every signature is in but putting the request on Platform failed.
+fn finish_hint(id: &str) -> String {
+    format!("Every signature is in, but the request is not on Platform yet. Once the problem below is fixed, put it there: dg org finish {id}")
 }
 
 async fn decline(ctx: &Ctx, id: &str, reason: &str, phrase: &PhraseArgs) -> Result<()> {
@@ -1446,17 +1555,21 @@ async fn finish(ctx: &Ctx, id: &str, phrase: &PhraseArgs) -> Result<()> {
         );
         return Err(err.into());
     }
-    ctx.emit(
-        json!({
-            "status": "done",
-            "org": org.record.label,
-            "id": req.id,
-            "broadcast": finished.broadcast,
-            "collected": collected,
-            "threshold": threshold,
-        }),
-        || println!("Done: {} is on Platform.", title_of(&req)),
-    );
+    let mut value = json!({
+        "status": "done",
+        "org": org.record.label,
+        "id": req.id,
+        "broadcast": finished.broadcast,
+        "collected": collected,
+        "threshold": threshold,
+    });
+    let made = report_created(ctx, &org, &req, &forge, &mut value);
+    ctx.emit(value, || {
+        println!("Done: {} is on Platform.", title_of(&req));
+        for l in &made {
+            println!("{l}");
+        }
+    });
     Ok(())
 }
 
@@ -1645,6 +1758,79 @@ fn request_url(
     ))
 }
 
+/// The repository a request creates, read from its forge-core `repo` create: `(owner id, name,
+/// repo id)`. `None` for a request that creates none.
+fn created_repo(
+    org: &Org,
+    req: &Request,
+    forge: &forge_core::network::ForgeIds,
+) -> Option<(String, String, String)> {
+    req.proposals
+        .iter()
+        .filter_map(|p| org.decoded(p))
+        .find(|w| {
+            w.contract_id == forge.core
+                && w.document_type == forge_core::resolve::DOC_REPO
+                && w.action == "create"
+        })
+        .and_then(|w| {
+            let name = w.properties.get("name")?.as_str()?.to_string();
+            Some((w.owner_id, name, w.document_id))
+        })
+}
+
+/// What a finished repository create reports, as `dg repo create` does: its id, `dash://` remote
+/// and web page (an organization's repositories are public).
+pub(crate) fn created_json(
+    network: &forge_core::network::Network,
+    owner: &str,
+    name: &str,
+    id: &str,
+) -> Value {
+    json!({
+        "repoId": id,
+        "ownerId": owner,
+        "name": name,
+        "remoteUrl": format!("dash://{owner}/{name}"),
+        "webUrl": forge_core::user_error::repo_link(
+            network,
+            owner,
+            name,
+            forge_core::rules::v2::Visibility::Public,
+        ),
+    })
+}
+
+/// The human lines of [`created_json`].
+fn created_lines(created: &Value) -> Vec<String> {
+    [("remote", "remoteUrl"), ("web", "webUrl")]
+        .into_iter()
+        .filter_map(|(label, key)| {
+            let url = created.get(key)?.as_str()?;
+            Some(format!("  {:<8}{}", format!("{label}:"), line(url)))
+        })
+        .collect()
+}
+
+/// Merge what a finished request made (see [`created_repo`]) into `value`, and return the lines
+/// that say so.
+fn report_created(
+    ctx: &Ctx,
+    org: &Org,
+    req: &Request,
+    forge: &forge_core::network::ForgeIds,
+    value: &mut Value,
+) -> Vec<String> {
+    let Some((owner, name, id)) = created_repo(org, req, forge) else {
+        return Vec::new();
+    };
+    let created = created_json(ctx.network(), &owner, &name, &id);
+    if let (Some(v), Some(c)) = (value.as_object_mut(), created.as_object()) {
+        v.extend(c.clone());
+    }
+    created_lines(&created)
+}
+
 enum Kind {
     RunnerAdd,
     RunnerRemove,
@@ -1821,6 +2007,7 @@ async fn act_alone(
         sign_and_broadcast(client, w, &share).await?;
     }
     let mut maintainer = false;
+    let mut made = Vec::new();
     if let Some(repo_id) = new_repo {
         let mut handle = None;
         for _ in 0..10 {
@@ -1843,12 +2030,20 @@ async fn act_alone(
             sign_and_broadcast(client, w, &share).await?;
         }
         maintainer = true;
+        let created = created_json(ctx.network(), handle.owner_id(), handle.name(), &repo_id);
+        made = created_lines(&created);
+        if let (Some(v), Some(c)) = (extra.as_object_mut(), created.as_object()) {
+            v.extend(c.clone());
+        }
     }
     extra["status"] = json!("done");
     extra["org"] = json!(org.record.label);
     extra["maintainer"] = json!(maintainer);
     ctx.emit(extra, || {
         println!("Done: {}.", line(&planned.title));
+        for l in &made {
+            println!("{l}");
+        }
         if maintainer {
             println!("You maintain it, so you push with your own identity.");
         }
@@ -1947,9 +2142,14 @@ pub async fn request_repo_create(
             "--push can't be used with --owner: the repository exists once enough members sign the request",
         ));
     }
-    if o.storage.is_some() || o.replicas.is_some() || o.remote.is_some() {
+    if o.remote.is_some() {
         return Err(crate::errors::usage(
-            "--storage, --replicas and --remote can't be used with --owner yet",
+            "--remote only applies with --push, which can't be used with --owner",
+        ));
+    }
+    if o.replicas.is_some() && o.storage.is_none() {
+        return Err(crate::errors::usage(
+            "--replicas needs --storage with --owner: name the profiles the repository advertises",
         ));
     }
     if o.private {
@@ -1959,6 +2159,7 @@ pub async fn request_repo_create(
         )
         .into());
     }
+    let storage = crate::publish::owner_storage(o)?;
     let client = ctx.connect().await?;
     ctx.know_identity()?;
     let orgs = known(ctx, &client).await;
@@ -1979,11 +2180,19 @@ pub async fn request_repo_create(
         description: o.description.clone(),
         default_branch: o.default_branch.clone().unwrap_or_else(|| "main".into()),
         protect: !o.no_protect,
+        backend_mode: storage.as_ref().map_or(0, crate::publish::Storage::mode),
+        backend_uris: storage
+            .as_ref()
+            .map(crate::publish::Storage::uris)
+            .unwrap_or_default(),
         ..forge_core::create::CreateRepoOpts::public(name)
     };
     let label = record.label.clone();
-    let extra =
+    let mut extra =
         json!({ "ownerId": record.org_id, "name": forge_core::resolve::repo_slug(&opts.name)? });
+    if let Some(storage) = &storage {
+        extra["storage"] = storage.json();
+    }
     request_action(
         ctx,
         &client,
@@ -2011,7 +2220,9 @@ pub async fn route_member_change(
     }
     let client = ctx.connect().await?;
     let repo_ref = crate::common::RepoRef::parse(repo)?;
-    let Ok(handle) = crate::common::resolve_for(&client, None, &repo_ref).await else {
+    let me = ctx.identity_id();
+    let Ok(handle) = crate::common::resolve_viewing(&client, None, me.as_deref(), &repo_ref).await
+    else {
         return Ok(None);
     };
     let Some(record) = owning_org(ctx, &client, &handle, ACCESS_REQUEST).await? else {
@@ -2115,6 +2326,7 @@ pub async fn waiting_count(ctx: &Ctx) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forge_core::org::local::visible;
 
     fn record(network: &str, id: &str, label: &str) -> OrgRecord {
         OrgRecord {
@@ -2129,6 +2341,25 @@ mod tests {
             dismissed: Vec::new(),
             via: None,
         }
+    }
+
+    /// `dg org list` shows the counts Platform gave now; when that read failed, the last ones
+    /// seen here, marked.
+    #[test]
+    fn an_org_line_marks_counts_it_could_not_read_now() {
+        let mut r = record("testnet", "Org1", "Rewalk 1206");
+        r.members = (1..=2)
+            .map(|index| core_org::MemberRecord {
+                index,
+                name: format!("member {index}"),
+                auth_pub: format!("{index:064}"),
+            })
+            .collect();
+        assert_eq!(org_line(&r, false), "Rewalk 1206  2 of 2  Org1");
+        assert_eq!(
+            org_line(&r, true),
+            "Rewalk 1206  2 of 2 (may be out of date)  Org1"
+        );
     }
 
     #[test]
@@ -2148,11 +2379,72 @@ mod tests {
         );
     }
 
+    /// A finished repository create says where the repository is, as `dg repo create` does.
+    #[test]
+    fn a_created_repository_reports_its_remote_and_web_page() {
+        use forge_core::network::Network;
+        let c = created_json(&Network::Testnet, "Org1", "orgrepo", "Repo1");
+        assert_eq!(c["repoId"], "Repo1");
+        assert_eq!(c["remoteUrl"], "dash://Org1/orgrepo");
+        let web = c["webUrl"].as_str().unwrap();
+        assert!(
+            web.starts_with("https://testnet-forge.dashhq.org/"),
+            "{web}"
+        );
+        assert_eq!(
+            created_lines(&c),
+            vec![
+                "  remote: dash://Org1/orgrepo".to_string(),
+                format!("  web:    {web}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_signed_request_not_all_on_platform_says_to_finish_it() {
+        assert_eq!(
+            finish_hint("r1"),
+            "Every signature is in, but the request is not on Platform yet. Once the problem below is fixed, put it there: dg org finish r1"
+        );
+    }
+
     #[test]
     fn no_key_home_says_to_turn_on_settings_sync() {
-        let e = grow::no_key_home();
+        use crate::sync::SyncState;
+        let e = grow::no_key_home(&SyncState::Off, "testnet");
         assert_eq!(e.code, codes::USAGE);
-        assert!(e.fix[0].starts_with("turn on settings sync first: `dg storage sync add-key`"));
+        assert!(e.message.starts_with("settings sync is off"), "{e:?}");
+        assert_eq!(
+            e.fix[0],
+            "turn on settings sync, then run this command again: `dg storage sync add-key`"
+        );
+        assert!(!e.fix.join(" ").contains("24-word"), "{e:?}");
+        // Only a sync that is off is turned on with add-key.
+        let locked = grow::no_key_home(&SyncState::Locked, "testnet");
+        assert!(
+            locked.fix[0].contains("DASH_FORGE_PASSPHRASE"),
+            "{locked:?}"
+        );
+        let none = grow::no_key_home(&SyncState::Unavailable, "devnet-sakura");
+        assert!(none
+            .message
+            .starts_with("devnet-sakura has no settings sync"));
+        for e in [locked, none] {
+            assert!(!e.fix.join(" ").contains("add-key"), "{e:?}");
+            assert_eq!(e.code, codes::USAGE);
+        }
+    }
+
+    #[test]
+    fn the_invite_says_to_turn_on_sync_before_joining() {
+        assert_eq!(
+            grow::invite_lines("bob", "Org1", "c0ffee"),
+            [
+                "Send this to bob:".to_string(),
+                "  Turn on settings sync first, if it is off: dg storage sync add-key".into(),
+                "  Then join: dg org join Org1 c0ffee".into(),
+            ]
+        );
     }
 
     #[test]
@@ -2254,6 +2546,11 @@ mod tests {
         assert_eq!(pick(&testnet, "ACME"), Some(&a));
         assert_eq!(pick(&testnet, "A"), Some(&a));
         assert_eq!(pick(&testnet, "nope"), None);
+        let spaced = [record("testnet", "S", " Acme Corp ")];
+        assert_eq!(
+            pick(&spaced, "acme corp").map(|r| r.org_id.as_str()),
+            Some("S")
+        );
     }
 
     #[test]

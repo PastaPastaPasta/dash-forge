@@ -7,6 +7,7 @@
  * fails offers a real Retry, which resumes the same commit, and never on a PR head that moved.
  */
 
+import { previewCredits, sumPreviews } from '@/lib/sdk'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PullView, RepoRef } from '@/lib/repo'
 import type { BranchCommit } from '@/lib/merge/branch-commit'
 import type { ObjectReader } from '@/lib/view'
-import { useBranchCommit, type BranchRunAt } from './branch-commit-panel'
+import { branchCommitCost, useBranchCommit, type BranchRunAt } from './branch-commit-panel'
 
 // The tab's storage settings: sealed until `unlockMore`, then read (the upload appears).
 const store: { sealed: boolean; reading: boolean; error: string | null } = { sealed: true, reading: false, error: null }
@@ -30,13 +31,15 @@ vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, netwo
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ signer: { identityId: 'me' }, identity: 'me', isLoading: false, vaults: [{ identityId: 'me', methods: ['passphrase'] }], controller: { unlockMore } }),
 }))
-vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
+const checkFunds = vi.fn(() => true)
+const begin = vi.fn<(_cap: number | null, check: (credits: number) => boolean) => void>()
+vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: checkFunds, failed: (e: unknown) => String(e), disabledReason: null }) }))
 vi.mock('@/components/repo/merge-upload', () => ({
   useMergeUpload: () => ({
     upload: store.sealed || store.reading || store.error !== null ? null : uploadFn,
     question: null,
     questionStep: 'upload',
-    begin: () => undefined,
+    begin,
     choiceFor: () => null,
     storageNeedsUnlock: store.sealed,
     storageError: store.error,
@@ -114,6 +117,16 @@ async function start(at: BranchRunAt): Promise<void> {
 }
 
 describe('a branch commit in a tab resumed after a reload', () => {
+  it('includes the remaining writes when checking a Platform upload', async () => {
+    store.sealed = false
+    act(render)
+    await start('batch')
+    const [, canStore] = begin.mock.lastCall!
+    checkFunds.mockReturnValueOnce(false)
+    expect(canStore(12345)).toBe(false)
+    expect(checkFunds).toHaveBeenLastCalledWith(sumPreviews([previewCredits(12345), branchCommitCost(true)]), 'core')
+  })
+
   it('asks for the unlock where it was started instead of failing the upload', async () => {
     await start('batch')
     expect(build).not.toHaveBeenCalled()

@@ -516,7 +516,7 @@ describe('burn and contiguity review', () => {
     const before = await aliceSession()
     expect(before.resolution.burned.has(1)).toBe(true)
     expect(before.resolution.writeEpoch).toBeNull()
-    expect(planRepair(before, b58(ALICE), FORGE.core)?.burned).toBe(true)
+    expect(planRepair(before, b58(ALICE), FORGE)?.burned).toBe(true)
     await runRepair(ctx, 'finish')
     const s = await aliceSession()
     expect(s.resolution.currentEpoch).toBe(2)

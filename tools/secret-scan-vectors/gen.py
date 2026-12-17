@@ -92,6 +92,21 @@ DASH_CORE_WIFS = [
 ]
 
 
+# Fake Dash Forge inline keys (split so no complete key appears in repository bytes).
+FAKE_ID = '8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB'
+FAKE_HEX = 'a1b2c3d4' * 8
+DFK1_PIECES = ['df', 'k1:testnet:', FAKE_ID, ':1:', DASH_CORE_WIFS[3]]
+DFRK1_PIECES = ['df', 'rk1:', FAKE_ID, ':0:', FAKE_HEX]
+FUE1_PIECES = ['fu', 'e1:mainnet:', FAKE_ID, ':4:', FAKE_HEX]
+
+# Public BIP-39 test vectors (split so no complete mnemonic appears in repository bytes).
+MNEMONIC_12 = ['abandon ' * 6, 'abandon ' * 5 + 'about']
+MNEMONIC_24 = ['abandon ' * 12, 'abandon ' * 11 + 'art']
+MNEMONIC_BAD = ['abandon ' * 6, 'abandon ' * 5 + 'ability']
+
+CERT_BLOCK = '-----BEGIN CERTIFICATE-----\n' + PEM_LINE + '\n-----END CERTIFICATE-----\n'
+
+
 def wif_entry(w):
     return ['    ["', w, '", "", {"isPrivkey": true}],\n']
 
@@ -136,6 +151,8 @@ VECTORS = [
      ['{"private_key": "'] + PEM_BEGIN + ['\\n' + PEM_LINE + '\\n' + PEM_LINE + '\\n'] + PEM_END + ['\\n"}\n'], {}),
     ('pem_after_stray_begin_refused', 'A stray BEGIN marker before a real key does not hide it.',
      'docs/keys.md', PEM_BEGIN + [' starts a key.\n'] + PEM, {}),
+    ('pem_after_many_certificates_refused', 'Over 64 public certificates before a private key do not blind the PEM scanner.',
+     'deploy/bundle.pem', [CERT_BLOCK * 70] + PEM, {}),
     ('pem_public_key_passes', 'A public key is not a secret.',
      'keys/id.pub', ['-----BEGIN PUB', 'LIC KEY-----\n' + PEM_LINE + '\n' + PEM_LINE + '\n-----END PUB', 'LIC KEY-----\n'], {}),
     ('aws_pair_refused', 'An AWS access key id with its secret refuses.',
@@ -161,13 +178,31 @@ VECTORS = [
      'ci/deploy.yml', ['  token: '] + split(GL_TOKEN) + ['\n'], {}),
     ('gitlab_legacy_warns', 'A legacy glpat- token has no checksum: warns.',
      'ci/deploy.yml', ['  token: '] + split(GL_LEGACY) + ['\n'], {}),
-    ('dash_core_wif_vectors_warn', "Dash Core's WIF test vectors warn, never refuse.",
+    ('dash_core_wif_vectors_warn', "Dash Core's WIF test vectors under test/ warn, never refuse.",
      'src/test/data/key_io_valid.json',
      ['[\n'] + [p for w in DASH_CORE_WIFS for p in wif_entry(w)] + [']\n'], {}),
-    ('wif_outside_tests_warns', 'A WIF outside a test folder still only warns.',
+    ('wif_outside_tests_refused', 'A checksum-valid WIF outside a test folder refuses.',
      'contrib/seed.py', ['KEY = "', DASH_CORE_WIFS[1], '"\n'], {}),
     ('wif_bad_checksum_passes', 'Base58 of the right length with a bad checksum: no finding.',
      'contrib/seed.py', ['KEY = "', DASH_CORE_WIFS[1][:-1] + 'v', '"\n'], {}),
+    ('forge_key_dfk1_refused', 'A dfk1: runner key refuses as a single forge_key finding (not a duplicate WIF).',
+     'scripts/ci.sh', ['KEY='] + DFK1_PIECES + ['\n'], {}),
+    ('forge_key_dfrk1_refused', 'A dfrk1: repo epoch key refuses.',
+     'scripts/ci.sh', ['REPO_KEY='] + DFRK1_PIECES + ['\n'], {}),
+    ('forge_key_fue1_refused', 'A fue1: user sync key refuses.',
+     'scripts/sync.sh', ['SYNC_KEY='] + FUE1_PIECES + ['\n'], {}),
+    ('forge_key_placeholder_passes', 'Documentation placeholders for Dash Forge keys do not match.',
+     'docs/auth.md', ['Use df', 'k1:<network>:<identityId>:<keyId>:<wif> or fu', 'e1:<network>:<id>:<keyId>:<hex>.\n'], {}),
+    ('mnemonic_12_refused', 'A 12-word BIP-39 recovery phrase with a valid checksum refuses.',
+     'notes/backup.txt', ['seed: '] + MNEMONIC_12 + ['\n'], {}),
+    ('mnemonic_24_refused', 'A 24-word BIP-39 recovery phrase reports one refusing finding.',
+     'notes/backup.txt', ['seed: '] + MNEMONIC_24 + ['\n'], {}),
+    ('mnemonic_bad_checksum_passes', 'Twelve BIP-39 words whose checksum fails do not match.',
+     'notes/words.txt', ['words: '] + MNEMONIC_BAD + ['\n'], {}),
+    ('mnemonic_under_test_warns', 'A BIP-39 recovery phrase under test/ warns instead of refusing.',
+     'test/wallet.json', ['{"mnemonic":"'] + MNEMONIC_12 + ['"}\n'], {}),
+    ('wif_colocated_test_warns', 'A WIF in a colocated *.test.ts file warns as a test path.',
+     'src/wallet.test.ts', [f'const KEY = "{DASH_CORE_WIFS[1]}"\n'], {}),
     ('secret_assignment_warns', 'A random-looking value for a secret-named setting warns.',
      'src/settings.py', ['DEBUG = False\nAPI_TOKEN = "q8Zr2LxP0vNw7TkB4mYcHs9D"\n'], {}),
     ('secret_assignment_placeholder_passes', 'A placeholder value is not a finding.',

@@ -22,6 +22,14 @@
  *   does not keep a spinner forever. Other scripts failing do not stop it: a host may inject
  *   its own (an analytics beacon Cloudflare adds at the edge, refused by the page CSP), or a
  *   visitor may block forge.dashhq.org's own beacon, and neither says anything about the app.
+ * - One of the app's own scripts failing before the app is up (a single 503 from the host, seen
+ *   live on forge.dashhq.org) leaves the static page, "Reading from Platform…" and all, up
+ *   forever: React never starts, so no error boundary or retry can run. When the app is still
+ *   not up {@link RELOAD_AFTER_MS} later, the page is reloaded (once the browser is online), from
+ *   the error boundaries' budget (`auto-reload.ts`: {@link MAX_AUTO_RELOADS} per
+ *   {@link RELOAD_WINDOW_MS}); once that is spent it says the page did not finish loading, with a
+ *   Reload button, which the app coming up after all removes. Watched until the app stops it,
+ *   not only for {@link STOP_AFTER_MS}.
  * - The replayed action runs in an effect, without the user's click: browser APIs that need a
  *   fresh user activation (a popup, the clipboard, a passkey prompt) may refuse it. The sign-in
  *   sheet needs none; it asks for any of those on the user's next click inside it.
@@ -33,11 +41,20 @@
  * allows `'unsafe-inline'`.
  */
 
+import { MAX_AUTO_RELOADS, RELOAD_WINDOW_MS, RELOADS_KEY } from './auto-reload'
+
 /** The window property the inline script keeps its state on. */
 export const PREHYDRATION_KEY = '__forgePrehydration'
 
 /** How long the catcher waits for the app before giving up (and clearing the busy look). */
 export const STOP_AFTER_MS = 12_000
+
+/**
+ * How long after one of its scripts failed the page waits for the app to come up before it is
+ * reloaded: a chunk the app can do without (the SDK, imported at module scope and retried by the
+ * app itself) fails before hydration too, and the page then comes up on its own.
+ */
+export const RELOAD_AFTER_MS = 4000
 
 /** How long a caught tap stays actionable. */
 export const INTENT_TTL_MS = 15_000
@@ -51,12 +68,18 @@ interface PrehydrationState {
   stop: () => void
 }
 
+const IPFS_BASE_PATH = /^\/ip[fn]s\/[^/]+/
+
 /** The inline <head> script (a string: it runs before any bundle loads). */
 export function prehydrationScript(basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''): string {
   return `(function(){
-  if(location.hash.indexOf('#kubo=')===0&&(location.pathname===${JSON.stringify(basePath + '/settings/storage')}||location.pathname===${JSON.stringify(basePath + '/settings/storage/')})){
-    Object.defineProperty(window,'__forgeKuboPair',{value:location.hash,configurable:true});
-    history.replaceState(null,'',location.pathname+location.search);
+  if(location.hash.indexOf('#kubo=')===0){
+    var p=location.pathname||'';
+    var b=${JSON.stringify(basePath)}||((/^\\/ip[fn]s\\/[^/]+/.exec(p)||[''])[0]);
+    if(p===b+'/settings/storage'||p===b+'/settings/storage/'){
+      Object.defineProperty(window,'__forgeKuboPair',{value:location.hash,configurable:true});
+      history.replaceState(null,'',p+location.search);
+    }
   }
   var KEY=${JSON.stringify(PREHYDRATION_KEY)};
   if (window[KEY]) return;
@@ -81,20 +104,72 @@ export function prehydrationScript(basePath = process.env.NEXT_PUBLIC_BASE_PATH 
     b.setAttribute('aria-busy','true');
     b.setAttribute('data-prehydrate-pending','');
   }
+  function stopCatching(){
+    clearTimeout(timer);
+    document.removeEventListener('click', onClick, true);
+    clearBusy();
+  }
+  function reload(){
+    var k = window.__forgeKuboPair;
+    if (k) history.replaceState(null, '', location.pathname + location.search + k);
+    location.reload();
+  }
+  function notLoaded(){
+    var add = function(){
+      if (up || !document.body || document.getElementById('forge-not-loaded')) return;
+      var d = document.createElement('div');
+      d.id = 'forge-not-loaded';
+      d.setAttribute('role', 'status');
+      d.className = 'fixed bottom-4 left-4 z-[60] flex items-center gap-2 rounded-full border border-caution/40 bg-white px-3 py-1.5 text-dense text-anvil-700 shadow-lg dark:bg-anvil-900 dark:text-anvil-200';
+      d.appendChild(document.createTextNode('This page didn\u2019t finish loading. '));
+      var r = document.createElement('button');
+      r.type = 'button';
+      r.className = 'font-medium underline';
+      r.textContent = 'Reload';
+      r.addEventListener('click', reload);
+      d.appendChild(r);
+      document.body.appendChild(d);
+    };
+    if (document.body) add(); else document.addEventListener('DOMContentLoaded', add);
+  }
+  var up = false, failed = false;
+  function reloadOrSay(){
+    if (up) return;
+    if (window.navigator && window.navigator.onLine === false) {
+      var back = function(){ window.removeEventListener('online', back); reloadOrSay(); };
+      window.addEventListener('online', back);
+      return;
+    }
+    var now = Date.now(), recent = null;
+    try {
+      recent = JSON.parse(window.sessionStorage.getItem(${JSON.stringify(RELOADS_KEY)}) || '[]').filter(function(t){ return now - t < ${RELOAD_WINDOW_MS}; });
+      if (recent.length < ${MAX_AUTO_RELOADS}) {
+        window.sessionStorage.setItem(${JSON.stringify(RELOADS_KEY)}, JSON.stringify(recent.concat([now])));
+        reload();
+        return;
+      }
+    } catch (_) {}
+    notLoaded();
+  }
   function onError(e){
     var t = e.target;
     if (!t || t.tagName !== 'SCRIPT') return;
     var src = t.src || '';
-    if (src.indexOf(location.origin + '/') === 0 && /\\/_next\\/static\\//.test(src)) state.stop();
+    if (src.indexOf(location.origin + '/') !== 0 || !/\\/_next\\/static\\//.test(src)) return;
+    stopCatching();
+    if (failed) return;
+    failed = true;
+    setTimeout(reloadOrSay, ${RELOAD_AFTER_MS});
   }
-  var timer = setTimeout(function(){ state.stop(); }, ${STOP_AFTER_MS});
+  var timer = setTimeout(stopCatching, ${STOP_AFTER_MS});
   document.addEventListener('click', onClick, true);
   window.addEventListener('error', onError, true);
   state.stop = function(){
-    clearTimeout(timer);
-    document.removeEventListener('click', onClick, true);
+    up = true;
+    stopCatching();
     window.removeEventListener('error', onError, true);
-    clearBusy();
+    var n = document.getElementById && document.getElementById('forge-not-loaded');
+    if (n && n.parentNode) n.parentNode.removeChild(n);
   };
   window[KEY] = state;
 })();`
@@ -131,7 +206,8 @@ export function consumeKuboPair(win: Window & { __forgeKuboPair?: string } = win
 /** Take a pairing link on Storage, preferring a new URL over a stale initial-load stash. */
 export function takeKuboPair(win: Window & { __forgeKuboPair?: string } = window, basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''): string | null {
   const { pathname, search, hash } = win.location
-  const storage = `${basePath}/settings/storage`
+  const base = basePath || (IPFS_BASE_PATH.exec(pathname)?.[0] ?? '')
+  const storage = `${base}/settings/storage`
   if (pathname !== storage && pathname !== `${storage}/`) return null
   const pending = consumeKuboPair(win)
   if (!hash.startsWith('#kubo=')) return pending

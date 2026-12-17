@@ -569,10 +569,11 @@ fn parse_log(out: &[u8]) -> Vec<Introduced> {
         if let Some(header) = tok.strip_prefix('\x01') {
             let mut parts = header.split(' ');
             let h = parts.next().unwrap_or_default().to_string();
+            // An unparseable committer time fails closed (treated as new, never old history).
             let t = parts
                 .next()
                 .and_then(|t| t.trim().parse().ok())
-                .unwrap_or(0);
+                .unwrap_or(u64::MAX);
             commit = Some((h, t));
             continue;
         }
@@ -1184,5 +1185,10 @@ mod tests {
                 ("x/.env", a.as_str(), c.as_str())
             ]
         );
+        // Unparseable committer timestamp fails closed as u64::MAX (never downgraded to history).
+        let bad_ts = format!("\x01{c} not-a-number\0\n:000000 100644 {z} {a} A\0x/.env\0");
+        let parsed = parse_log(bad_ts.as_bytes());
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].commits[0].1, u64::MAX);
     }
 }

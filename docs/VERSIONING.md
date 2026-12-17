@@ -52,4 +52,4 @@ A release works on the networks that have a live deployment in that directory at
 2. After it merges, a maintainer pushes a signed tag `v<version>` on the merge commit on `master`.
 3. `release.yml` builds every target from scratch, writes `SHA256SUMS`, attests the files, publishes the GitHub release with the web app's IPFS build, and pushes the `forge-relay` and `forge-gateway` images. Publishing and each image push wait for a maintainer's approval in the protected `release` environment. It refuses to publish if the tag does not match the `Cargo.toml` version or the commit is not on `master`.
 
-[INSTALL.md](INSTALL.md#for-maintainers-cutting-a-release) has the details, including the protected `release` environment and recording the web app's build on Forge.
+[Cutting a release](releases/README.md) has the details, including the protected `release` environment and recording the web app's build on Forge.

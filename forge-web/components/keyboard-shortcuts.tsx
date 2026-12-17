@@ -27,7 +27,7 @@ function sections(mod: string): readonly { readonly title: string; readonly item
     {
       title: 'Anywhere',
       items: [
-        { keys: ['/'], what: 'Jump to a repo, a profile, or an issue or PR number (on code pages: search the code)' },
+        { keys: ['/'], what: 'Search this repo’s code when its search field is visible. Otherwise, focus the jump box.' },
         { keys: ['?'], what: 'Show these shortcuts' },
       ],
     },

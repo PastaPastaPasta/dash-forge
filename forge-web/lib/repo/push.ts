@@ -287,6 +287,7 @@ export async function putPlatformChunks(
   packHashHex: string,
   /** `written`: chunks this call itself created (0 on the first report, before any write). */
   onProgress?: (done: number, total: number, written: number) => void,
+  beforeWrite?: (remainingBytes: number) => void | Promise<void>,
 ): Promise<{ locator: string; chunkCount: number }> {
   // Refused before anything is signed when the signer's role cannot push.
   const claim = await roleClaim(sdk, auth, repo, DOC.chunk, {})
@@ -294,11 +295,15 @@ export async function putPlatformChunks(
   const have = await storedSeqs(sdk, repo, auth.identityId, packHashHex, chunks.length)
   const R = decodeIdentifier(repo.repoId)
   const hash = hexToBytes(packHashHex)
-  let done = have.size
+  const missing = chunks.filter((chunk) => !have.has(chunk.seq))
+  if (beforeWrite && missing.length > 0) {
+    const remainingBytes = missing.reduce((sum, { seq }) => sum + Math.min(CHUNK_PAYLOAD_MAX, bytes.length - seq * CHUNK_PAYLOAD_MAX), 0)
+    await beforeWrite(remainingBytes)
+  }
+  let done = chunks.length - missing.length
   let written = 0
   onProgress?.(done, chunks.length, written)
-  for (const chunk of chunks) {
-    if (have.has(chunk.seq)) continue
+  for (const chunk of missing) {
     const data: Record<string, unknown> = { repoId: R, packHash: hash, seq: chunk.seq, ...claim }
     chunk.fields.forEach((f, i) => {
       data[`d${i}`] = new Uint8Array(f)

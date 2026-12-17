@@ -385,6 +385,99 @@ pub async fn ceremony_from_relay(relay_url: &str, room: &str) -> Result<Vec<Valu
         .collect())
 }
 
+/// An organization connected here, as Platform has it now ([`current_record`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Signers {
+    /// The record with the organization's current threshold and members.
+    Current(Box<OrgRecord>),
+    /// The record's member key is not in the organization's current key: connect again.
+    NotInKey,
+}
+
+/// `record` with the threshold and members its organization signs with on Platform now: its
+/// published roster when that is still the identity's key (two reads), else the newest complete
+/// key ceremony the identity holds, as [`discover`] finds it (`ceremony`: the transcript kept on
+/// this computer, for an organization made on a relay). Reads only.
+pub async fn current_record(
+    client: &PlatformClient,
+    org_contract: &str,
+    record: &OrgRecord,
+    ceremony: Vec<Value>,
+) -> Result<Signers> {
+    let contract = client.fetch_contract(org_contract).await?;
+    let identity = client.fetch_identity(&record.org_id).await?;
+    if let Some(r) = read_roster(client, &contract, &identity).await? {
+        return Ok(roster_signers(record, &r));
+    }
+    let log = OrgLog::read(
+        client,
+        org_contract,
+        &record.org_id,
+        &record.room,
+        &[],
+        ceremony,
+    )
+    .await?;
+    let c = log.current().ok_or(OrgError::NotReady)?;
+    if c.config.index_of(&record.auth_pub).is_none() {
+        return Ok(Signers::NotInKey);
+    }
+    // participants are in index order from 1 (a config is refused otherwise)
+    let signers = c
+        .config
+        .participants
+        .iter()
+        .map(|p| (p.auth_pub.as_str(), Some(p.name.as_str())));
+    Ok(Signers::Current(Box::new(with_signers(
+        record,
+        c.config.threshold,
+        signers,
+    ))))
+}
+
+/// What the published roster `r` says of `record`'s organization.
+pub fn roster_signers(record: &OrgRecord, r: &Roster) -> Signers {
+    if r.room != record.room || !r.members.contains(&record.auth_pub) {
+        return Signers::NotInKey;
+    }
+    let signers = r.members.iter().map(|a| (a.as_str(), None));
+    Signers::Current(Box::new(with_signers(record, r.threshold, signers)))
+}
+
+/// `record` signed by `threshold` of `signers` (member key, and name when known, by index from
+/// 1). A member the record already names keeps that name; another takes the name given, else a
+/// number.
+pub fn with_signers<'a>(
+    record: &OrgRecord,
+    threshold: usize,
+    signers: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) -> OrgRecord {
+    let members = signers
+        .into_iter()
+        .enumerate()
+        .map(|(i, (auth, name))| {
+            let index = u32::try_from(i + 1).unwrap_or(u32::MAX);
+            let kept = record
+                .members
+                .iter()
+                .find(|m| m.auth_pub == auth && !is_numbered(m))
+                .map(|m| m.name.clone());
+            MemberRecord {
+                index,
+                name: kept
+                    .or_else(|| name.filter(|n| !n.is_empty()).map(str::to_string))
+                    .unwrap_or_else(|| transport::numbered_name(index)),
+                auth_pub: auth.to_string(),
+            }
+        })
+        .collect();
+    OrgRecord {
+        threshold,
+        members,
+        ..record.clone()
+    }
+}
+
 /// The organization's published roster, when its key is still the identity's enabled group key
 /// (§10.1: otherwise it is stale and ignored).
 pub async fn read_roster(
@@ -2027,4 +2120,94 @@ pub(super) async fn confirm(client: &PlatformClient, d: &DecodedWrite) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod current_record_tests {
+    use super::{roster_signers, with_signers, MemberRecord, OrgRecord, Roster, Signers};
+
+    fn record() -> OrgRecord {
+        OrgRecord {
+            network: "testnet".into(),
+            org_id: "Org1".into(),
+            room: "room".into(),
+            relay: String::new(),
+            auth_pub: "aa".repeat(32),
+            label: "Rewalk 1206".into(),
+            threshold: 1,
+            members: vec![MemberRecord {
+                index: 1,
+                name: "alice".into(),
+                auth_pub: "aa".repeat(32),
+            }],
+            dismissed: vec!["req1".into()],
+            via: None,
+        }
+    }
+
+    /// An organization connected as 1 of 1 that grew to 2 of 2: the roster Platform returns
+    /// (an `org` document's properties) gives the new count; the name the record had is kept and
+    /// the new member is numbered; what else the record holds is unchanged.
+    #[test]
+    fn a_grown_organization_takes_the_roster_platform_returns() {
+        let published = Roster {
+            room: "room".into(),
+            relay: None,
+            cid: "11".repeat(32),
+            key_id: 3,
+            group_key: "22".repeat(48),
+            threshold: 2,
+            members: vec!["aa".repeat(32), "bb".repeat(32)],
+            pub_shares: vec!["33".repeat(48), "44".repeat(48)],
+        };
+        let read = Roster::from_props(&published.props()).expect("a well-formed roster");
+        let Signers::Current(r) = roster_signers(&record(), &read) else {
+            panic!("the member is in the roster")
+        };
+        assert_eq!((r.threshold, r.members.len()), (2, 2));
+        assert_eq!(r.members[0].name, "alice");
+        assert_eq!(r.members[1].name, "member 2");
+        assert_eq!(r.members[1].auth_pub, "bb".repeat(32));
+        assert_eq!(r.dismissed, vec!["req1".to_string()]);
+        assert_eq!(
+            (r.label.as_str(), r.org_id.as_str()),
+            ("Rewalk 1206", "Org1")
+        );
+    }
+
+    /// A roster that no longer holds this member's key, or names another group, says connect
+    /// again rather than showing someone else's counts.
+    #[test]
+    fn a_roster_without_this_member_says_connect_again() {
+        let roster = |room: &str, members: Vec<String>| Roster {
+            room: room.into(),
+            relay: None,
+            cid: "11".repeat(32),
+            key_id: 3,
+            group_key: "22".repeat(48),
+            threshold: 2,
+            members,
+            pub_shares: vec!["33".repeat(48), "44".repeat(48)],
+        };
+        let dropped = roster("room", vec!["bb".repeat(32), "cc".repeat(32)]);
+        assert_eq!(roster_signers(&record(), &dropped), Signers::NotInKey);
+        let elsewhere = roster("other", vec!["aa".repeat(32), "bb".repeat(32)]);
+        assert_eq!(roster_signers(&record(), &elsewhere), Signers::NotInKey);
+    }
+
+    /// From a key ceremony, its participants' names name the members the record numbered.
+    #[test]
+    fn a_ceremony_names_the_members_the_record_numbered() {
+        let mut numbered = record();
+        numbered.members[0].name = "member 1".into();
+        let bb = "bb".repeat(32);
+        let aa = "aa".repeat(32);
+        let r = with_signers(
+            &numbered,
+            2,
+            [(aa.as_str(), Some("alice")), (bb.as_str(), Some("bob"))],
+        );
+        let names: Vec<&str> = r.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["alice", "bob"]);
+    }
 }

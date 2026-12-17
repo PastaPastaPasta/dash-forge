@@ -3,8 +3,9 @@
  * §5.1–§5.2; `ux-dx-spec.md` §2.3).
  *
  * - Which key counts: an identity's usable encryption key is enabled, purpose ENCRYPTION, type
- *   ECDSA_SECP256K1, and unbound or bound to forge-core. Writers wrap to the recipient's
- *   highest-id usable key and record its id ({@link usableEncryptionKey}).
+ *   ECDSA_SECP256K1, and unbound or bound to forge-core; for an identity with none, the forge-user
+ *   key a wallet sign-in delivers. Writers wrap to the recipient's usable key and record its id
+ *   ({@link usableEncryptionKey}).
  * - Getting it into the vault: from an identity file (its ENCRYPTION key, or derived from its
  *   mnemonic), a recovery phrase, or a pasted WIF/hex key (a key a wallet's older code sealed
  *   at sign-in stays in the vault). Every route checks that the public key
@@ -47,7 +48,8 @@ import {
 } from '../private'
 import { authSdk, sleep } from '../sdk/facade'
 import { timed } from '../step-timing'
-import { deriveAt, deriveMasterKey, identityKeyPath, isValidMnemonic, invalidMnemonicMessage, normalizeMnemonic, wasmNetwork } from './hd'
+import { decodeIdentifier } from './base58'
+import { deriveAppEncryptionKey, deriveAt, deriveMasterKey, identityKeyPath, isValidMnemonic, invalidMnemonicMessage, normalizeMnemonic, wasmNetwork } from './hd'
 import { parsePrivateKey } from './wif'
 import { WrongMasterKeyError, assertMasterKeyOf, sendIdentityUpdate } from './limited-key'
 import { shortId } from '../utils'
@@ -82,18 +84,53 @@ export interface EncKeyLike {
   readonly data: string
 }
 
-/** Whether `k` is a usable ENCRYPTION key for forge-core `coreId` (enabled, secp256k1, unbound or bound there). */
-export function isUsableEncryptionKey(k: EncKeyLike, coreId: string): boolean {
-  if (k.purposeNumber !== PURPOSE_ENCRYPTION || k.keyTypeNumber !== KEY_TYPE_ECDSA_SECP256K1) return false
-  if (k.disabledAt !== undefined) return false
-  const bounds = k.contractBounds?.toJSON()
-  return bounds === undefined || (bounds.$type !== 'contractGroup' && bounds.id === coreId)
+/** The contracts an identity's encryption key may be bound to: forge-core, and forge-user where it is registered. */
+export interface EncKeyContracts {
+  readonly core: string
+  readonly user?: string
 }
 
-/** The identity's highest-id usable ENCRYPTION key, or null (§5.2: writers use this one). */
-export function usableEncryptionKey<K extends EncKeyLike>(keys: readonly K[], coreId: string): K | null {
+/** Whether `k` is enabled, purpose ENCRYPTION and type ECDSA_SECP256K1. */
+function isLiveEncryptionKey(k: EncKeyLike): boolean {
+  return k.purposeNumber === PURPOSE_ENCRYPTION && k.keyTypeNumber === KEY_TYPE_ECDSA_SECP256K1 && k.disabledAt === undefined
+}
+
+/**
+ * How {@link usableEncryptionKey} ranks `k`: 2 for a primary key (unbound, or bound to `coreId`),
+ * 1 for the forge-user key `userId` every wallet sign-in delivers (DESIGN D27), 0 for neither.
+ */
+function encryptionKeyRank(k: EncKeyLike, coreId: string, userId: string | undefined): 0 | 1 | 2 {
+  if (!isLiveEncryptionKey(k)) return 0
+  const bounds = k.contractBounds?.toJSON()
+  if (bounds === undefined) return 2
+  if (bounds.$type === 'contractGroup') return 0
+  if (bounds.id === coreId) return 2
+  return userId !== undefined && bounds.id === userId ? 1 : 0
+}
+
+/**
+ * Whether `k` is a usable ENCRYPTION key for forge-core `coreId` (enabled, secp256k1, unbound or
+ * bound there), or the forge-user key `userId` a wallet sign-in delivers.
+ */
+export function isUsableEncryptionKey(k: EncKeyLike, coreId: string, userId?: string): boolean {
+  return encryptionKeyRank(k, coreId, userId) > 0
+}
+
+/**
+ * The key writers wrap to (§5.2), or null: the identity's highest-id primary key, else its
+ * highest-id forge-user key. An identity that has a primary key never has its forge-user key
+ * picked, so it reads exactly as before.
+ */
+export function usableEncryptionKey<K extends EncKeyLike>(keys: readonly K[], coreId: string, userId?: string): K | null {
   let best: K | null = null
-  for (const k of keys) if (isUsableEncryptionKey(k, coreId) && (best === null || k.keyId > best.keyId)) best = k
+  let bestRank = 0
+  for (const k of keys) {
+    const rank = encryptionKeyRank(k, coreId, userId)
+    if (rank > bestRank || (rank > 0 && rank === bestRank && best !== null && k.keyId > best.keyId)) {
+      best = k
+      bestRank = rank
+    }
+  }
   return best
 }
 
@@ -146,7 +183,7 @@ async function publicKeyHex(secret: Uint8Array, network: Network): Promise<strin
  * Check `secret` against the identity's keys and seal it into the vault: it must be the private
  * half of an enabled ENCRYPTION key on the identity. Returns that key's id. `secret` is wiped.
  */
-export async function adoptEncryptionKey(sdk: EvoSDK, network: Network, identityId: string, coreId: string, secret: Uint8Array): Promise<number> {
+export async function adoptEncryptionKey(sdk: EvoSDK, network: Network, identityId: string, coreId: string, secret: Uint8Array, userId?: string): Promise<number> {
   try {
     if (secret.length !== 32) throw new Error('an encryption private key is 32 bytes')
     const pub = await publicKeyHex(secret, network)
@@ -155,7 +192,7 @@ export async function adoptEncryptionKey(sdk: EvoSDK, network: Network, identity
       (k) => k.purposeNumber === PURPOSE_ENCRYPTION && k.keyTypeNumber === KEY_TYPE_ECDSA_SECP256K1 && k.disabledAt === undefined && k.data.toLowerCase() === pub,
     )
     if (match === undefined) throw new Error("that key is not an enabled encryption key of this identity")
-    if (!isUsableEncryptionKey(match, coreId)) throw new Error('that encryption key is bound to another contract, so it cannot be used for Forge private repos')
+    if (!isUsableEncryptionKey(match, coreId, userId)) throw new Error('that encryption key is bound to another contract, so it cannot be used for Forge private repos')
     await timed(PRIVATE_REPOS_FLOW, 'seal into the vault', () => storeEncryptionKey(network, identityId, match.keyId, secret))
     return match.keyId
   } finally {
@@ -279,8 +316,9 @@ async function deriveSecret(mnemonic: string, network: Network, keyId: number, i
 /**
  * Import the identity's encryption key from `material` (an identity file) or a recovery phrase:
  * the file's own ENCRYPTION keys first, else each usable ENCRYPTION key id derived from the
- * mnemonic. Stores the first that matches the identity. Returns its key id, or null when the
- * identity has no usable ENCRYPTION key the material can open.
+ * mnemonic, else (given `userId`) its forge-user key at each rotation the wallets derive it at.
+ * Stores the first that matches the identity. Returns its key id, or null when the identity has
+ * no usable ENCRYPTION key the material can open.
  */
 export async function importEncryptionKey(
   sdk: EvoSDK,
@@ -288,24 +326,36 @@ export async function importEncryptionKey(
   identityId: string,
   coreId: string,
   source: EncryptionMaterial | { readonly mnemonic: string; readonly identityIndex?: number },
+  userId?: string,
 ): Promise<number | null> {
-  const candidates = (await timed(PRIVATE_REPOS_FLOW, 'read identity keys', () => requireIdentityKeys(sdk, identityId)))
-    .filter((k) => isUsableEncryptionKey(k, coreId))
-    .sort((a, b) => b.keyId - a.keyId)
-  if (candidates.length === 0) return null
+  const keys = await timed(PRIVATE_REPOS_FLOW, 'read identity keys', () => requireIdentityKeys(sdk, identityId))
+  const byId = (a: EncKeyLike, b: EncKeyLike) => b.keyId - a.keyId
+  const primary = keys.filter((k) => isUsableEncryptionKey(k, coreId)).sort(byId)
+  // The wallet's key counts only for an identity with no key of its own (§5.2).
+  const fromWallet = primary.length === 0 ? keys.filter((k) => isUsableEncryptionKey(k, coreId, userId)).sort(byId) : []
+  if (primary.length === 0 && fromWallet.length === 0) return null
+  const adopt = (secret: Uint8Array) => adoptEncryptionKey(sdk, network, identityId, coreId, secret, userId)
   const fileKeys = 'keys' in source ? source.keys : new Map<number, Uint8Array>()
-  for (const k of candidates) {
+  for (const k of [...primary, ...fromWallet]) {
     const fromFile = fileKeys.get(k.keyId)
-    if (fromFile !== undefined && (await publicKeyHex(fromFile, network)) === k.data.toLowerCase()) {
-      return adoptEncryptionKey(sdk, network, identityId, coreId, new Uint8Array(fromFile))
-    }
+    if (fromFile !== undefined && (await publicKeyHex(fromFile, network)) === k.data.toLowerCase()) return adopt(new Uint8Array(fromFile))
   }
   const mnemonic = source.mnemonic
   if (mnemonic === null) return null
   if (!(await isValidMnemonic(mnemonic))) throw new Error(await invalidMnemonicMessage(mnemonic))
-  for (const k of candidates) {
+  for (const k of primary) {
     const secret = await timed(PRIVATE_REPOS_FLOW, `derive key ${k.keyId} from the phrase`, () => deriveSecret(normalizeMnemonic(mnemonic), network, k.keyId, source.identityIndex ?? 0))
-    if ((await publicKeyHex(secret, network)) === k.data.toLowerCase()) return adoptEncryptionKey(sdk, network, identityId, coreId, secret)
+    if ((await publicKeyHex(secret, network)) === k.data.toLowerCase()) return adopt(secret)
+    secret.fill(0)
+  }
+  if (userId === undefined || fromWallet.length === 0) return null
+  // Every rotation the wallets or a sync-key move may have used: as many as forge-user keys ever added, plus slack.
+  const rotations = Math.max(keys.filter((k) => k.contractBounds?.toJSON().id === userId).length + 2, 4)
+  const id = decodeIdentifier(identityId)
+  const contract = decodeIdentifier(userId)
+  for (const rotation of ['legacy' as const, ...Array.from({ length: rotations + 1 }, (_, i) => i)]) {
+    const { secret, pub } = await deriveAppEncryptionKey(normalizeMnemonic(mnemonic), network, id, contract, rotation)
+    if (fromWallet.some((k) => k.data.toLowerCase() === bytesToHex(pub))) return adopt(secret)
     secret.fill(0)
   }
   return null
@@ -336,15 +386,16 @@ export async function registerEncryptionKey(
   identityId: string,
   coreId: string,
   source: { readonly mnemonic: string; readonly identityIndex?: number },
+  userId?: string,
 ): Promise<{ readonly keyId: number; readonly registered: boolean }> {
   if (!(await isValidMnemonic(source.mnemonic))) throw new Error(await invalidMnemonicMessage(source.mnemonic))
   // The new key must land in the vault: never pay for a key this browser cannot keep.
   if (unlockedSecret(network, identityId) === null) throw new VaultLockedError('unlock this browser first')
   // A reloaded tab holds the signing key only: the new key could not be stored with the vault.
   if (unlockScope(network, identityId) === 'signing') throw new VaultLockedError('unlock this tab first: a new encryption key is stored with the rest of the vault')
-  const existing = usableEncryptionKey(await requireIdentityKeys(sdk, identityId), coreId)
+  const existing = usableEncryptionKey(await requireIdentityKeys(sdk, identityId), coreId, userId)
   if (existing !== null) {
-    const imported = await importEncryptionKey(sdk, network, identityId, coreId, source)
+    const imported = await importEncryptionKey(sdk, network, identityId, coreId, source, userId)
     if (imported !== null) return { keyId: imported, registered: false }
     throw new EncryptionKeyExistsError(existing.keyId)
   }

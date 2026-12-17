@@ -1,3 +1,4 @@
+import { isPublicHttpsUrl } from '../net'
 import { RELAY_ORIGIN } from './gate'
 import { ROOM_PATTERN } from './util'
 
@@ -34,7 +35,7 @@ export function parseInvite(text: string): Invite | null {
   } catch {
     return null
   }
-  if (url.protocol !== 'https:') return null
+  if (!isPublicHttpsUrl(t) || !isPublicHttpsUrl(url.origin)) return null
   const hash = new URLSearchParams(url.hash.slice(1))
   const room = hash.get('room') ?? url.searchParams.get('room')
   if (room === null || !ROOM_PATTERN.test(room)) return null

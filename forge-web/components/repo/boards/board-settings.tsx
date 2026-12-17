@@ -31,6 +31,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, ChevronRight, GripVertical, KanbanSquare, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import {
+  DOC,
   LABEL_COLORS,
   boardWriteGeneration,
   canEditBoards,
@@ -80,11 +81,13 @@ import {
   type SourceKind,
   type ViewLayout,
 } from '@/lib/rules/boards'
+import { writeContractKind } from '@/lib/layout'
 import { priceBoardWrites } from '@/lib/sdk'
 import { listReposByOwner } from '@/lib/view/discovery'
 import { useAsync } from '@/hooks/use-async'
 import { useBoardsDeployed } from '@/hooks/use-board'
 import { useSdk } from '@/hooks/use-sdk'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useAuth } from '@/contexts/auth-context'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
 import type { RepoAddress } from '@/hooks/use-query-param'
@@ -301,6 +304,8 @@ function SettingsEditor({ home, addr, board, used, sdk, editor, reload }: { home
   const repo = home.repo
   const router = useRouter()
   const { signer } = useAuth()
+  const guard = useWriteGuard()
+  const boardContract = writeContractKind(repo.forge, DOC.board)
   const [name, setName] = useState(board.name)
   const [spec, setSpec] = useState<BoardSpec>(board.spec)
   const [action, setAction] = useState<'save' | BoardState | null>(null)
@@ -316,6 +321,10 @@ function SettingsEditor({ home, addr, board, used, sdk, editor, reload }: { home
   const bytes = specBytes(clean)
   const own = signer !== null && ownRevision(board, signer.identityId) !== null
   const cost = priceBoardWrites(own ? 0 : 1, own ? 1 : 0, { type: 'board', sealed: board.sealed, bytes: boardTextBytes({ name, spec: clean }) })
+  const askAction = (next: 'save' | BoardState): void => {
+    const label = next === 'save' ? 'save board settings' : next === 'closed' ? 'close this board' : next === 'open' ? 'reopen this board' : 'delete this board'
+    if (guard.check(cost, boardContract, label)) setAction(next)
+  }
 
   const run = async (intent: string): Promise<void> => {
     if (sdk === null || signer === null || action === null) throw new Error('Sign in to change this board.')
@@ -348,7 +357,7 @@ function SettingsEditor({ home, addr, board, used, sdk, editor, reload }: { home
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-anvil-200 bg-anvil-50 px-3 py-2 text-dense dark:border-anvil-800 dark:bg-anvil-900">
           <span className="text-anvil-700 dark:text-anvil-200">This board is closed. Reopen it to change it.</span>
           {editor ? (
-            <Button size="sm" variant="outline" onClick={() => setAction('open')}>
+            <Button size="sm" variant="outline" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={() => askAction('open')}>
               <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Reopen
             </Button>
           ) : null}
@@ -417,7 +426,7 @@ function SettingsEditor({ home, addr, board, used, sdk, editor, reload }: { home
               Discard
             </Button>
           ) : null}
-          <Button size="sm" variant="primary" disabled={!changed || problem !== null} onClick={() => setAction('save')} data-testid="settings-save">
+          <Button size="sm" variant="primary" disabled={!changed || problem !== null || guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={() => askAction('save')} data-testid="settings-save">
             Save changes
           </Button>
         </div>
@@ -428,13 +437,13 @@ function SettingsEditor({ home, addr, board, used, sdk, editor, reload }: { home
           <div className={cn(card, 'divide-y divide-anvil-100 dark:divide-anvil-850')}>
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <p className="text-dense text-anvil-700 dark:text-anvil-200">{open ? 'A closed board is read-only and moves to Closed.' : 'Reopen the board so members can change it again.'}</p>
-              <Button size="sm" variant="outline" onClick={() => setAction(open ? 'closed' : 'open')}>
+              <Button size="sm" variant="outline" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={() => askAction(open ? 'closed' : 'open')}>
                 {open ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> : <RotateCcw className="h-3.5 w-3.5" aria-hidden />} {open ? 'Close board' : 'Reopen board'}
               </Button>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <p className="text-dense text-anvil-700 dark:text-anvil-200">Delete the board for everyone. Its issues and pull requests stay.</p>
-              <Button size="sm" variant="danger" onClick={() => setAction('deleted')} data-testid="delete-board">
+              <Button size="sm" variant="danger" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={() => askAction('deleted')} data-testid="delete-board">
                 <Trash2 className="h-3.5 w-3.5" aria-hidden /> Delete board
               </Button>
             </div>

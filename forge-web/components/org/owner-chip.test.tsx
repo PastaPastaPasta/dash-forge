@@ -62,12 +62,12 @@ it("useOwnerKind names the organization: a connected record's label, else its pr
   }
   s.kind = org(true)
   act(() => root.render(<Probe />))
-  expect(seen).toMatchObject({ text: 'Organization · 2 of 3', name: 'Acme', forgeMade: true, connected: false })
+  expect(seen).toMatchObject({ text: 'Organization · 2 of 3 signers needed', name: 'Acme', forgeMade: true, connected: false })
 
   const record: OrgRecord = { network: 'testnet', orgId: ORG, room: ORG, relay: 'https://multisig.dashhq.org', authPub: 'a'.repeat(64), label: 'Acme Inc', threshold: 1, members: [{ index: 1, name: 'me', authPub: 'a'.repeat(64) }] }
   s.records = [record]
   act(() => root.render(<Probe key="connected" />))
-  expect(seen).toMatchObject({ text: 'Organization · 1 of 1', name: 'Acme Inc', forgeMade: true, connected: true })
+  expect(seen).toMatchObject({ text: 'Organization · 1 signer', name: 'Acme Inc', forgeMade: true, connected: true })
 })
 
 it("orgOwnerName: the organization's name for the repo's owner pill, never its id again", () => {

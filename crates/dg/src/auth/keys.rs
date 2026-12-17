@@ -729,8 +729,9 @@ async fn disable(ctx: &Ctx, id: u32, master: Option<&std::path::Path>, force: bo
     }
     let full = master_identity(ctx, master, &current.identity_id)?;
     ctx.confirm_or_cancel(&format!(
-        "Disable key #{id} of {}? (one identity update)",
-        current.identity_id
+        "Disable key #{id} of {} for {}?",
+        current.identity_id,
+        super::disable_cost(ctx, 1)
     ))?;
     let before = client.get_balance(&full.identity_id).await.unwrap_or(0);
     super::disable_key(&client, &full, id).await?;
@@ -1017,10 +1018,10 @@ async fn disable_all_limited(ctx: &Ctx, master: Option<&std::path::Path>) -> Res
     }
     let full = master_identity(ctx, master, &current.identity_id)?;
     ctx.confirm_or_cancel(&format!(
-        "Disable {} key{} of {}? {SIGN_IN_AGAIN_NOTE}",
-        targets.len(),
-        if targets.len() == 1 { "" } else { "s" },
-        current.identity_id
+        "Disable {} of {} for {}? {SIGN_IN_AGAIN_NOTE}",
+        crate::fmt::plural(targets.len(), "key"),
+        current.identity_id,
+        super::disable_cost(ctx, targets.len())
     ))?;
     let before = client.get_balance(&full.identity_id).await.unwrap_or(0);
     let done = disable_in_updates(ctx, &client, &full, &targets).await?;

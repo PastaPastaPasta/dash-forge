@@ -32,6 +32,7 @@ import {
 import { webhookSealer } from '@/lib/auth/encryption-key'
 import { decodeIdentifier } from '@/lib/auth'
 import { retryWhileMissing } from '@/lib/view/retry'
+import { PRIVATE_REPOS_SETTINGS } from '@/lib/settings-links'
 import { useAuth } from '@/contexts/auth-context'
 import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
@@ -189,7 +190,7 @@ export function WebhookSettings({ home, maintainer }: { home: RepoHome; maintain
           sealer.data?.kind === 'no-key' ? (
             <p className="text-[12px] text-anvil-600 dark:text-anvil-300" data-testid="webhooks-no-key">
               Adding a webhook here (or removing one another maintainer also wrote) needs your encryption key in this browser:{' '}
-              <Link href="/settings/#enc-key-title" className="hit-area text-forge-700 underline dark:text-forge-400">
+              <Link href={PRIVATE_REPOS_SETTINGS} className="hit-area text-forge-700 underline dark:text-forge-400">
                 Settings → Members-only and private content
               </Link>
               . Or use <span className="font-mono">dg webhook add</span> with an identity file that holds it.
@@ -197,7 +198,7 @@ export function WebhookSettings({ home, maintainer }: { home: RepoHome; maintain
           ) : sealer.data?.kind === 'unusable' ? (
             <p className="text-[12px] text-caution-700 dark:text-caution-400">
               The encryption key in this browser is no longer an enabled key of your identity. Add or replace it in{' '}
-              <Link href="/settings/#enc-key-title" className="hit-area text-forge-700 underline dark:text-forge-400">
+              <Link href={PRIVATE_REPOS_SETTINGS} className="hit-area text-forge-700 underline dark:text-forge-400">
                 Settings → Members-only and private content
               </Link>
               .

@@ -18,9 +18,10 @@ import type { BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
 import type { RepoRef } from '@/lib/repo'
 import { highlightBlob, lineHash, selectedTip, selectLine, selectRef, timeAgo } from '@/lib/view'
+import { isSealedSelectedRef, isSealedView, sealMembersOids } from '@/lib/view/private-nav'
 import { ROW_PX, scrollToRow, useRowWindow } from '@/hooks/use-row-window'
 import { BLAME_MAX_COMMITS, BLAME_MAX_VERSIONS, BlameRefusedError, BlameStoppedError, blameFile, type BlameCursor, type BlameProgress, type BlameResult } from '@/lib/view/blame'
-import { BlobToolbar, useLineSelection } from '@/components/repo/blob-content'
+import { BlobToolbar, useLineGutterNav, useLineSelection } from '@/components/repo/blob-content'
 import { permalinkPath, pinnedHref, usePermalinkKey } from '@/components/repo/permalink'
 import { formatDate, plural } from '@/lib/view/format'
 import { historyOf } from '@/lib/view/history-source'
@@ -64,13 +65,24 @@ export function BlameContent({
       <BrowseBoundary repo={home.repo} addr={addr}>
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading the file’s history">
-            {(tip) => (
-              <>
-                {/* `t`: another file at this ref (QW2-043). */}
-                <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
-                <BlameBody key={`${tip.oid}\0${path}`} reader={reader} tipOid={tip.oid} path={path} addr={addr} privateRepo={home.repo.visibility === 'private'} repo={home.repo} />
-              </>
-            )}
+            {(tip) => {
+              if (isSealedSelectedRef(addr, selected) && reader.isMembersOnlyObject(tip.oid)) sealMembersOids(addr, [tip.oid])
+              return (
+                <>
+                  {/* `t`: another file at this ref (QW2-043). */}
+                  <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
+                  <BlameBody
+                    key={`${tip.oid}\0${path}`}
+                    reader={reader}
+                    tipOid={tip.oid}
+                    path={path}
+                    addr={addr}
+                    privateRepo={isSealedView(addr, home.repo.visibility, selected)}
+                    repo={home.repo}
+                  />
+                </>
+              )
+            }}
           </ResolvedTip>
         )}
       </BrowseBoundary>
@@ -166,6 +178,13 @@ export function BlameBody({
     if (run.error instanceof BlameRefusedError) return <EmptyState icon={FileText} title="Can't blame this file" body={run.error.message} />
     // Retry runs the same job again: a failed continuation keeps the walk it was continuing.
     return <ReadErrorState cause={run.error} retry={() => setJob((j) => ({ ...j }))} addr={addr} repo={repo} />
+  }
+  const blameResult = run.kind === 'done' ? run.result : run.kind === 'cancelled' ? run.partial : run.shown
+  if (privateRepo && blameResult !== null) {
+    sealMembersOids(
+      addr,
+      [...blameResult.commits.keys()].filter((o) => reader.isMembersOnlyObject(o)),
+    )
   }
   if (run.kind === 'cancelled' && run.partial !== null) {
     // Cancel keeps what was worked out (L-23): the table, marked stopped, and a way to run again (a
@@ -355,9 +374,13 @@ export function BlameTable({
   const tableRef = useRef<HTMLTableElement>(null)
   const { from, to } = useRowWindow(tableRef, lines.length)
   // The `#L` selection, kept as the file view keeps it: from the URL (scrolled to), or a click.
+  const onHashLineRef = useRef<(n: number) => void>(() => undefined)
   const [range, select] = useLineSelection(lines.length, (r) => {
+    onHashLineRef.current(r.start)
     requestAnimationFrame(() => scrollToRow(tableRef.current, r.start))
   })
+  const { tabStop, onFocusLine, onLineKeyDown } = useLineGutterNav(tableRef, lines.length, from, to, range, select)
+  onHashLineRef.current = onFocusLine
   const href = permalink === null || range === null ? permalink : `${permalink}#${lineHash(range)}`
   // Up/Down (Home/End) move between the hunks' commit links.
   const onCommitKey = (e: React.KeyboardEvent<HTMLTableElement>): void => {
@@ -435,12 +458,17 @@ export function BlameTable({
         <td className="select-none whitespace-nowrap px-3 py-0 text-right align-top text-anvil-500 dark:text-anvil-400">
           <a
             href={`#L${i + 1}`}
-            // Not a tab stop per line, and one per code line (e2e/mobile.spec.ts exempts it).
-            tabIndex={-1}
+            data-line-number={i + 1}
+            aria-label={`Line ${i + 1}`}
+            // One roving Tab stop for the line gutter, and one per code line (e2e/mobile.spec.ts exempts it).
+            tabIndex={i + 1 === tabStop ? 0 : -1}
             data-tap-exempt="code-line"
+            onFocus={() => onFocusLine(i + 1)}
+            onKeyDown={(e) => onLineKeyDown(e, i + 1)}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey) return
               e.preventDefault()
+              onFocusLine(i + 1)
               select(selectLine(range, i + 1, e.shiftKey))
             }}
             className="hover:text-anvil-800 dark:hover:text-anvil-100"

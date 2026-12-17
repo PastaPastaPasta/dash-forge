@@ -106,4 +106,24 @@ describe('one passkey prompt with a pending renewal (D-016)', () => {
     expect((await unlockWithPasskey(NET, ID)).keyId).toBe(5)
     expect(auth.prompts).toBe(1)
   })
+
+  it('auto-evicts cached PRF outputs after 60 s even without locking', async () => {
+    vi.useFakeTimers()
+    try {
+      const pk = passkey(1, 10)
+      await storeInVault(NET, { identityId: ID, keyId: 5, wif: wifOf(5) }, { passkey: pk })
+      lockVault()
+      await unlockWithPasskey(NET, ID)
+      expect(auth.prompts).toBe(1)
+      // Within 60 s, cached PRF avoids a second prompt.
+      await unlockWithPasskey(NET, ID)
+      expect(auth.prompts).toBe(1)
+      // Past 60 s, the auto-eviction timer wipes the cached PRF so a fresh prompt is required.
+      await vi.advanceTimersByTimeAsync(60_001)
+      await unlockWithPasskey(NET, ID)
+      expect(auth.prompts).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

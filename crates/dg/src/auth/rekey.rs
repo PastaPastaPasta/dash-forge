@@ -119,7 +119,7 @@ pub(super) async fn rotate_encryption(
     //    holding every encryption key: an old one opens the current epoch, the new one is the
     //    highest enabled key, so the new epoch is wrapped to it (self first).
     let signing = client.fetch_signer(&current).await?;
-    let work = holding_every_encryption_key(&current, &master, &signing, &forge.core, ctx);
+    let work = holding_every_encryption_key(&current, &master, &signing, &forge, ctx);
     let signer = PrivateSigner {
         client: &client,
         identity: &signing,
@@ -180,19 +180,27 @@ async fn plan(
     keep_old: bool,
 ) -> Result<Plan> {
     let id = identity.id();
-    let mut old_ids: Vec<u32> = identity
-        .public_keys()
-        .into_iter()
-        .filter(|k| k.is_usable_encryption_key(&forge.core))
+    let keys = identity.public_keys();
+    let mut old_ids: Vec<u32> = keys
+        .iter()
+        .filter(|k| k.is_usable_encryption_key(&forge.core, None))
         .map(|k| k.id)
         .collect();
     old_ids.sort_unstable();
     if old_ids.is_empty() {
+        let wallet_key = keys
+            .iter()
+            .any(|k| k.is_usable_encryption_key(&forge.core, forge.user.as_deref()));
+        let cause = if wallet_key {
+            format!("identity {id} has no encryption key of its own; your wallet's sync key moves with `dg storage sync move-key`")
+        } else {
+            format!("identity {id} has no enabled ENCRYPTION key")
+        };
         return Err(UserError::new(
             codes::NO_ENCRYPTION_KEY,
             "there is no encryption key to replace",
         )
-        .cause(format!("identity {id} has no enabled ENCRYPTION key"))
+        .cause(cause)
         .fix("add one: `dg auth keys add --encryption`")
         .into());
     }
@@ -232,14 +240,20 @@ fn holding_every_encryption_key(
     current: &BridgeIdentity,
     master: &BridgeIdentity,
     identity: &LoadedIdentity,
-    core: &str,
+    forge: &forge_core::network::ForgeIds,
     ctx: &Ctx,
 ) -> BridgeIdentity {
     let on_chain = identity.public_keys();
     let mut keys = std::collections::BTreeMap::new();
     for source in [master, current] {
-        for k in EncryptionKeys::held(source, &on_chain, core, ctx.network())
-            .to_identity_keys(ctx.network())
+        for k in EncryptionKeys::held(
+            source,
+            &on_chain,
+            &forge.core,
+            forge.user.as_deref(),
+            ctx.network(),
+        )
+        .to_identity_keys(ctx.network())
         {
             keys.entry(k.id).or_insert(k);
         }

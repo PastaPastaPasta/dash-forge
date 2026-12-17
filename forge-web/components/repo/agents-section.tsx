@@ -36,9 +36,10 @@ import {
 } from '@/lib/repo/bot-access'
 import { checkAsk, isTask, refusalWords, TASK_MAX, type AgentRequest, type AskRefusal } from '@/lib/rules/agent-request'
 import { RoleOracle, type Membership, type Role } from '@/lib/rules/v2'
-import { previewCredits } from '@/lib/sdk'
+import { previewCreate, previewCredits } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useAuth } from '@/contexts/auth-context'
 import { Author } from '@/components/author'
 import { BetaBadge } from '@/components/ui/beta-badge'
@@ -77,6 +78,7 @@ export function AgentsSection({
   const repo = home.repo
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   const { identity, signer } = useAuth()
+  const guard = useWriteGuard()
   const session = membersSession(repo)
   const notices = useAsync(() => readAccessNoticesCached(sdk!, repo), [ready, network, repo.repoId, session?.id ?? ''], { enabled: ready && sdk !== null })
   const role = useAsync<Role | null>(() => askerRole(sdk!, repo, identity!, network), [ready, network, repo.repoId, identity ?? ''], {
@@ -91,11 +93,15 @@ export function AgentsSection({
   // dialog checks again on fresh reads before anything is signed).
   const viewerRole = identity !== null && signer !== null && role.settled && role.error === null ? role.data : undefined
   const canAsk = (n: AccessNotice): boolean => viewerRole !== undefined && checkAsk(n, viewerRole, target.number, membersOnly, now) === null
+  const startAsk = (entry: NoticeEntry): void => {
+    const contracts = membersOnly ? (['core', 'community'] as const) : ('community' as const)
+    if (guard.check(previewCreate('event'), contracts, 'ask a bot')) setAsking(entry)
+  }
   return (
     <SidebarSection title="Agents" icon={Bot} badge={<BetaBadge feature="agents" />}>
       <ul className="space-y-2" data-testid="agents">
         {bots.map((e) => (
-          <AgentRow key={e.id} entry={e} canAsk={canAsk(e.notice)} onAsk={() => setAsking(e)} />
+          <AgentRow key={e.id} entry={e} canAsk={canAsk(e.notice)} disabledReason={guard.disabledReason} onAsk={() => startAsk(e)} />
         ))}
       </ul>
       {asking !== null && sdk !== null && signer !== null ? (
@@ -118,14 +124,14 @@ export function AgentsSection({
   )
 }
 
-function AgentRow({ entry, canAsk, onAsk }: { entry: NoticeEntry; canAsk: boolean; onAsk: () => void }): JSX.Element {
+function AgentRow({ entry, canAsk, disabledReason, onAsk }: { entry: NoticeEntry; canAsk: boolean; disabledReason: string | null; onAsk: () => void }): JSX.Element {
   const bot = botIdOf(entry.notice)
   const handle = useHandle(bot)
   return (
     <li className="flex flex-wrap items-center justify-between gap-2" data-testid="agent-row">
       <Author identityId={bot} link={false} />
       {canAsk ? (
-        <Button size="sm" onClick={onAsk} data-testid="agent-ask">
+        <Button size="sm" disabled={disabledReason !== null} title={disabledReason ?? undefined} onClick={onAsk} data-testid="agent-ask">
           Ask {handle}
         </Button>
       ) : null}

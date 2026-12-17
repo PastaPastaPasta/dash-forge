@@ -7,13 +7,22 @@
  * vault seals with. A passkey is enrolled on demand, so the ceremony runs only when asked for.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Fingerprint } from 'lucide-react'
-import { enrollPasskey, MIN_PASSPHRASE, passkeysAvailable, type Protection } from '@/lib/auth'
+import { enrollPasskey, MIN_PASSPHRASE, passkeyUserName, passkeysAvailable, type Protection } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { cn, errorMessage } from '@/lib/utils'
 import { clockSkewErrorCopy } from '@/lib/sdk/clock-skew'
+
+export const PROTECT_KEY_TITLE = "Protect this browser's key"
+
+/** Why a browser-only key needs a passkey or password: the same words wherever it is asked for. */
+export const PROTECT_KEY_WHY = 'Private repos, storage settings and wallet sign-ins need a passkey or passphrase on this key.'
+
+/** At sign-in, where it may wait: public repos work without it, and it is asked for when first needed. */
+export const PROTECT_KEY_LATER = `${PROTECT_KEY_WHY} Public repos work without it; you'll be asked when it's needed.`
 
 /**
  * `preferPasskey`: the key has no budget or expiry, so it is never kept by this browser alone: a
@@ -24,9 +33,10 @@ import { clockSkewErrorCopy } from '@/lib/sdk/clock-skew'
  * that had a passkey or passphrase, or protecting a browser-only key): nothing chosen is a problem.
  * `onSubmit`: what Enter in a passphrase field does (QW3-027: the sheet's button sits outside
  * this form, and a form of two password fields with no submit button ignores Enter).
+ * `passkeyName`: what a passkey made here is saved under ({@link passkeyUserName}).
  */
 export function useProtection(
-  opts: { readonly preferPasskey?: boolean; readonly onSubmit?: () => void; readonly passwordOnly?: boolean; readonly allowDevice?: boolean } = {},
+  opts: { readonly preferPasskey?: boolean; readonly onSubmit?: () => void; readonly passwordOnly?: boolean; readonly allowDevice?: boolean; readonly passkeyName?: string } = {},
 ): {
   readonly fields: JSX.Element
   /** The protection, or null with `problem` set when not ready. */
@@ -56,7 +66,7 @@ export function useProtection(
     setEnrolling(true)
     setPasskeyError(null)
     try {
-      const p = await enrollPasskey(`Dash Forge (${new Date().toISOString().slice(0, 10)})`)
+      const p = await enrollPasskey(opts.passkeyName ?? passkeyUserName(null))
       if (p === null) setPasskeyError("This passkey can't protect keys here (no PRF support). Use a passphrase.")
       else {
         passkeyRef.current = p
@@ -127,7 +137,12 @@ export function useProtection(
         submitRef.current?.()
       }}
     >
-      {opts.passwordOnly ? null : <p className="text-dense font-medium">{unlimited ? 'Protect this browser\'s key' : 'Lock this browser\'s key (optional)'}</p>}
+      {opts.passwordOnly ? null : <p className="text-dense font-medium">{PROTECT_KEY_TITLE}</p>}
+      {opts.passwordOnly || unlimited ? null : (
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="protect-why">
+          {PROTECT_KEY_LATER}
+        </p>
+      )}
       {preferPasskey && !passkey ? (
         <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="prefer-passkey">
           This key has no spending limit: use a passkey.
@@ -136,7 +151,7 @@ export function useProtection(
       {canPasskey ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant={passkeyVariant} size="sm" onClick={enroll} loading={enrolling} disabled={passkey !== null}>
-            <Fingerprint className="h-3.5 w-3.5" aria-hidden /> {passkey ? 'Passkey added' : 'Add a passkey'}
+            <Fingerprint className="h-3.5 w-3.5" aria-hidden /> {passkey ? 'Passkey ready' : 'Protect with a passkey'}
           </Button>
           <span className="text-[12px] text-anvil-500 dark:text-anvil-400">Touch ID, Windows Hello or a security key</span>
         </div>
@@ -146,7 +161,7 @@ export function useProtection(
         passwordFields
       ) : (
         <details className="text-dense" data-testid="protect-password" open={unlimited && !canPasskey ? true : undefined}>
-          <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">{canPasskey ? 'Use a password instead' : 'Add a password'}</summary>
+          <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">{canPasskey ? 'Use a passphrase instead' : 'Add a passphrase'}</summary>
           {passwordFields}
         </details>
       )}
@@ -168,7 +183,7 @@ export function ErrorBox({ error, className }: { error: string | null; className
           <span className="font-medium">{clock.title}.</span> {clock.body}
         </>
       ) : (
-        error
+        <Ticked text={error} />
       )}
     </div>
   )

@@ -26,6 +26,7 @@
  * object ids.
  */
 
+import { hexToBytes } from '@noble/hashes/utils.js'
 import { ObjectLocator, type GitObject, type ObjectIndex, type PackSource } from '../browse'
 import type { IndexedObject } from '../browse/indexer'
 import { offsetKey, type LocatorEntry } from '../browse/locator'
@@ -267,6 +268,19 @@ export class MembersIndex implements ObjectIndex {
 
   preload(): Promise<void> {
     return this.pub.preload()
+  }
+
+  /**
+   * Whether `oidHex` lives only in the members-only overlay (present in `members.locator` and not
+   * in the public index when loaded in memory): true for commits/tags pushed in members-only
+   * packs, false for public commits on `main` and shared public ancestors.
+   */
+  isMembersOnly(oidHex: string): boolean {
+    if (!/^[0-9a-f]{40}$/i.test(oidHex)) return false
+    const raw = hexToBytes(oidHex.toLowerCase())
+    if (this.members.locator.lookup(raw) === null) return false
+    const pub = this.pub.peek(raw)
+    return pub === null || pub === undefined
   }
 }
 

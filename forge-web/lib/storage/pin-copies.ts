@@ -153,15 +153,37 @@ export interface PinStatus {
   readonly missing: readonly RepoPack[]
   /** Packs with no record that are too large for a browser. */
   readonly tooLarge: readonly RepoPack[]
+  /** Packs with no record that a member keeps on Platform: permanent, so a pin skips them. */
+  readonly onPlatform: readonly RepoPack[]
+}
+
+/**
+ * Whether a maintainer or writer keeps `pack` on Platform (a copy with `storage` 0): chunks are
+ * immutable and cannot be deleted, so a pin would pay for a record that adds nothing. Parity:
+ * forge-core `own_copy::held_on_platform`.
+ */
+function keptOnPlatform(pack: RepoPack): boolean {
+  return (pack.source.copies ?? []).some((c) => c.storage === 0 && c.chunkCount > 0 && (c.ownerRole === 'maintainer' || c.ownerRole === 'writer'))
+}
+
+/** Whether a pin of these packs would keep anything: some pack is not kept on Platform. */
+export function needsPin(packs: readonly RepoPack[]): boolean {
+  return packs.some((p) => !keptOnPlatform(p))
 }
 
 export function pinStatus(packs: readonly RepoPack[], mine: readonly OwnMirror[]): PinStatus {
   const have = new Set(mine.map((m) => m.packHash.toLowerCase()))
-  const open = packs.filter((p) => !have.has(p.packHash))
-  return { packs, mine, missing: open.filter((p) => p.sizeBytes <= COPY_MAX_BYTES), tooLarge: open.filter((p) => p.sizeBytes > COPY_MAX_BYTES) }
+  const unrecorded = packs.filter((p) => !have.has(p.packHash))
+  const open = unrecorded.filter((p) => !keptOnPlatform(p))
+  return {
+    packs, mine,
+    missing: open.filter((p) => p.sizeBytes <= COPY_MAX_BYTES),
+    tooLarge: open.filter((p) => p.sizeBytes > COPY_MAX_BYTES),
+    onPlatform: unrecorded.filter(keptOnPlatform),
+  }
 }
 
-/** "Pin", "Pinned", or "Update pin (N new)", counting every pack without a record (any size). */
+/** "Pin", "Pinned", or "Update pin (N new)", counting every pack without a record (any size) that is not kept on Platform. */
 export function pinLabel(status: PinStatus | null): string {
   if (status === null || status.mine.length === 0) return 'Pin'
   const open = status.missing.length + status.tooLarge.length

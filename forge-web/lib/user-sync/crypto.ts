@@ -46,20 +46,35 @@ function ab(b: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 export async function hkdf32(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', ab(ikm), 'HKDF', false, ['deriveBits'])
-  const bits = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: ab(salt), info: ab(info) }, key, 256)
-  return new Uint8Array(bits)
+  const ikmCopy = ab(ikm)
+  try {
+    const key = await crypto.subtle.importKey('raw', ikmCopy, 'HKDF', false, ['deriveBits'])
+    const bits = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: ab(salt), info: ab(info) }, key, 256)
+    return new Uint8Array(bits)
+  } finally {
+    ikmCopy.fill(0)
+  }
 }
 
 async function aes(key: Uint8Array, usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
   if (key.length !== 32) throw new Error('an AES-256 key is 32 bytes')
-  return crypto.subtle.importKey('raw', ab(key), { name: 'AES-GCM' }, false, [usage])
+  const keyCopy = ab(key)
+  try {
+    return await crypto.subtle.importKey('raw', keyCopy, { name: 'AES-GCM' }, false, [usage])
+  } finally {
+    keyCopy.fill(0)
+  }
 }
 
 export async function sealGcm(key: Uint8Array, nonce: Uint8Array, plain: Uint8Array, aad: Uint8Array): Promise<Uint8Array> {
   if (nonce.length !== NONCE_BYTES) throw new Error('a nonce is 12 bytes')
   const k = await aes(key, 'encrypt')
-  return new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: ab(nonce), additionalData: ab(aad), tagLength: 128 }, k, ab(plain)))
+  const plainCopy = ab(plain)
+  try {
+    return new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: ab(nonce), additionalData: ab(aad), tagLength: 128 }, k, plainCopy))
+  } finally {
+    plainCopy.fill(0)
+  }
 }
 
 /** Thrown for any ciphertext that does not open (wrong key, AAD, or tampered). */
@@ -258,7 +273,12 @@ export async function openShare(rsk: Uint8Array, p: { readonly network: string; 
 
 /** secp256k1 ECDH: the x coordinate of `priv · pub`. */
 export function ecdhX(priv: Uint8Array, pub: Uint8Array): Uint8Array {
-  return secp.getSharedSecret(priv, pub, true).slice(1)
+  const full = secp.getSharedSecret(priv, pub, true)
+  try {
+    return full.slice(1)
+  } finally {
+    full.fill(0)
+  }
 }
 
 export interface GrantParams {
@@ -283,12 +303,13 @@ export function grantWrapKey(shared: Uint8Array, p: GrantParams): Promise<Uint8A
 export async function wrapGrant(ownerE: Uint8Array, memberPub: Uint8Array, p: GrantParams, rsk: Uint8Array, nonce: Uint8Array = randomNonce()): Promise<Uint8Array> {
   if (rsk.length !== 32) throw new Error('a repo storage key is 32 bytes')
   const shared = ecdhX(ownerE, memberPub)
-  const w = await grantWrapKey(shared, p)
+  let w: Uint8Array | null = null
   try {
+    w = await grantWrapKey(shared, p)
     return concat(nonce, await sealGcm(w, nonce, rsk, id32(p.ownerId)))
   } finally {
     shared.fill(0)
-    w.fill(0)
+    w?.fill(0)
   }
 }
 
@@ -296,13 +317,14 @@ export async function wrapGrant(ownerE: Uint8Array, memberPub: Uint8Array, p: Gr
 export async function unwrapGrant(memberE: Uint8Array, ownerPub: Uint8Array, p: GrantParams, wrapped: Uint8Array): Promise<Uint8Array> {
   if (wrapped.length !== WRAPPED_BYTES) throw new SyncDecryptError('the storage grant')
   const shared = ecdhX(memberE, ownerPub)
-  const w = await grantWrapKey(shared, p)
+  let w: Uint8Array | null = null
   try {
+    w = await grantWrapKey(shared, p)
     const rsk = await openGcm(w, wrapped.subarray(0, NONCE_BYTES), wrapped.subarray(NONCE_BYTES), id32(p.ownerId), 'the storage grant')
     if (rsk.length !== 32) throw new SyncDecryptError('the storage grant')
     return rsk
   } finally {
     shared.fill(0)
-    w.fill(0)
+    w?.fill(0)
   }
 }

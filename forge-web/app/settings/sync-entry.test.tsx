@@ -56,7 +56,7 @@ const sections = (): string[] => [...host.querySelectorAll('nav[aria-label="Acco
 
 it('Settings lists Sync where settings sync is deployed, opening the sync note on Storage', () => {
   act(() => root.render(<SettingsPage />))
-  expect(sections()).toEqual(['Public profile', 'Storage', 'Sync', 'Notifications'])
+  expect(sections()).toEqual(['Public profile', 'Storage', 'Devices & keys', 'Sync', 'Notifications'])
   const sync = host.querySelector('[data-testid="settings-sync-link"]') as HTMLAnchorElement
   expect(sync.getAttribute('href')).toMatch(/^\/settings\/storage\/?#sync$/)
   expect(sync.hasAttribute('aria-current')).toBe(false)
@@ -65,6 +65,6 @@ it('Settings lists Sync where settings sync is deployed, opening the sync note o
 it('no Sync entry where forge-user is not deployed', () => {
   net.user = undefined
   act(() => root.render(<SettingsPage />))
-  expect(sections()).toEqual(['Public profile', 'Storage', 'Notifications'])
+  expect(sections()).toEqual(['Public profile', 'Storage', 'Devices & keys', 'Notifications'])
   expect(host.querySelector('[data-testid="settings-sync-link"]')).toBeNull()
 })

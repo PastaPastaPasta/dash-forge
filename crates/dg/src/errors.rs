@@ -154,6 +154,9 @@ pub fn context_for(cmd: &Command) -> (Option<&'static str>, Option<&str>) {
         Command::Repo(Rp::Keys(crate::RepoKeysCommand::Rotate { repo })) => {
             ("key not rotated", Some(repo))
         }
+        Command::Repo(Rp::Keys(crate::RepoKeysCommand::Export { repo, .. })) => {
+            ("key not exported", Some(repo))
+        }
         Command::Repo(Rp::Members(crate::RepoMembersCommand::Enable { repo })) => {
             ("members-only content not turned on", Some(repo))
         }
@@ -226,9 +229,9 @@ pub fn context_for(cmd: &Command) -> (Option<&'static str>, Option<&str>) {
         Command::Pr(P::Create(args)) => ("pull request not created", Some(&args.repo)),
         Command::Pr(P::Close { repo, .. }) => ("pull request not closed", Some(repo)),
         Command::Pr(P::Reopen { repo, .. }) => ("pull request not reopened", Some(repo)),
+        Command::Pr(P::List(a)) => ("could not read the pull request", Some(&a.repo)),
         Command::Pr(
-            P::List { repo, .. }
-            | P::View { repo, .. }
+            P::View { repo, .. }
             | P::Diff { repo, .. }
             | P::Checkout { repo, .. }
             | P::Verify { repo, .. }

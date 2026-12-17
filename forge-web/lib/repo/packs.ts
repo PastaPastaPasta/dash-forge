@@ -13,7 +13,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import { bytesToHex } from '@noble/hashes/utils.js'
 
 import { DEFAULT_NETWORK, PACK_KIND, STORAGE, type Network, type PackKind } from '../constants'
-import { repoTimelines } from './chrome'
+import { repoChromeTimelines } from './chrome'
 import { queryAllDocuments, queryDocumentsWithProof, sumDocumentsGrouped, uintOfGroupKey, type PlainDocument } from '../sdk'
 import { planningSuperseded, v2PackList, type PackCopyRow, type Role } from '../rules/v2'
 import { DOC, str, stringArray, type RepoRef } from './contract'
@@ -241,7 +241,7 @@ export async function readRepoPackManifests(sdk: EvoSDK, repo: RepoRef): Promise
 
 /**
  * {@link readRepoPackManifests} for a browse context: a public repo's manifests come from the
- * repo chrome store ({@link repoTimelines}: the home's own read when it is a few seconds old, else
+ * repo chrome store ({@link repoChromeTimelines}: the home's own read when it is a few seconds old, else
  * one request for what is new), and the membership from the cache that read seeded. `after`: a
  * re-resolve of a pack list read by then (after a miss or a push): only a read issued after it
  * answers (the home's revalidation of a moment ago, else a new one), never the read it checks.
@@ -251,11 +251,12 @@ export async function readBrowseManifests(
   repo: RepoRef,
   { after, network = DEFAULT_NETWORK }: { readonly after?: number; readonly network?: Network } = {},
 ): Promise<PackManifest[]> {
-  const timelines = await repoTimelines(sdk, repo, { network, ...(after === undefined ? {} : { issuedAfter: after }) })
+  // The pack list alone: the index starts on it, not after the ref timelines.
+  const timelines = await repoChromeTimelines(sdk, repo, { network, ...(after === undefined ? {} : { issuedAfter: after }) })
   if (timelines === null) return readRepoPackManifests(sdk, repo)
-  const oracle = await readRoleOracle(sdk, repo, network)
+  const [rows, oracle] = await Promise.all([timelines.packs(), readRoleOracle(sdk, repo, network)])
   // Newest first, as `readPackManifests` answers (the store holds them oldest first).
-  return [...timelines.packManifest].reverse().map((d) => {
+  return [...rows].reverse().map((d) => {
     const m = toManifest(d)
     return { ...m, ownerRole: oracle.currentRole(m.uploader) }
   })

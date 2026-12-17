@@ -17,9 +17,10 @@ test.beforeEach(quorumGuard)
  *   E2E_DEVNET=sakura E2E_ALL_ENGINES=1 pnpm exec playwright test --project=mobile-webkit   # WebKit
  *   E2E_DEVNET=sakura E2E_ALL_ENGINES=1 pnpm exec playwright test --project=mobile-firefox  # Firefox
  *
- * On iPhone SE (375×667), Pixel 7 and iPad Mini, a representative set of routes, each checked
- * once its real content has landed: nothing wider than the screen, every visible control at
- * least 44×44 CSS px to tap (WCAG 2.5.5; inline links inside prose are exempt, WCAG 2.5.8), and
+ * On iPhone SE (375×667, the narrowest phone; Pixel 7 is wider and adds nothing here) and iPad
+ * Mini, a representative set of routes, each checked once its real content has landed: nothing
+ * wider than the screen, every visible control at least 44×44 CSS px to tap (WCAG 2.5.5; inline
+ * links inside prose are exempt, WCAG 2.5.8), and
  * the repo tabs reachable. The PR page shows a unified diff on a phone even with a saved "split"
  * preference. Signed in with a low balance (E2E_MOBILE_LOW_ID, an identity file minted with
  * < 0.01 DASH), the phone header shows the funds cue and the low-balance banner names the fix.
@@ -118,7 +119,7 @@ async function smallTargets(page: Page): Promise<string[]> {
 
 const overflowX = (page: Page): Promise<number> => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 
-for (const device of Object.keys(DEVICES) as DeviceName[]) {
+for (const device of ['iPhone SE', 'iPad Mini'] as const satisfies readonly DeviceName[]) {
   test.describe(device, () => {
     for (const [label, href, ready] of ROUTES) {
       test(`${label}: fits the screen, every control is 44 px to tap`, async ({ browser, browserName }) => {
@@ -275,14 +276,25 @@ test.describe('signed in with a low balance', () => {
       await expect(banner.getByRole('button', { name: 'Top up' })).toBeVisible()
       expect(await overflowX(page)).toBeLessThanOrEqual(1)
 
+      for (const width of [360, 390]) {
+        await page.setViewportSize({ width, height: 844 })
+        expect(await overflowX(page)).toBeLessThanOrEqual(1)
+        const nav = await page.getByTestId('nav-drawer-toggle').boundingBox()
+        const jump = await page.locator('#jump-compact').boundingBox()
+        const account = await page.getByRole('button', { name: 'Account menu' }).boundingBox()
+        expect(nav!.x).toBe(jump!.x)
+        expect(account!.x + account!.width).toBeLessThanOrEqual(width - jump!.x)
+      }
+
       // The cue opens the top-up sheet; the banner, dismissed, stays gone for the session.
       await pill.click()
-      await expect(page.getByRole('dialog', { name: 'Top up credits' })).toBeVisible()
+      await expect(page.getByRole('dialog', { name: 'Top up your balance' })).toBeVisible()
       await page.keyboard.press('Escape')
       await banner.getByRole('button', { name: 'Dismiss for this session' }).click()
       await expect(banner).toHaveCount(0)
-      // Navigate in the app.
-      await page.getByRole('link', { name: 'Explore' }).last().click()
+      // Navigate in the app (signed in, / is the home: Explore is in the phone's drawer).
+      await page.getByTestId('nav-drawer-toggle').click()
+      await page.getByTestId('nav-drawer').getByRole('link', { name: 'Explore' }).click()
       await expect(page.getByRole('heading', { name: 'Explore' })).toBeVisible()
       await expect(pill).toBeVisible()
       await expect(page.getByTestId('low-funds-banner')).toHaveCount(0)

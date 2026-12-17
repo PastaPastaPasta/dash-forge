@@ -3,8 +3,7 @@
 /**
  * Repo Settings → Storage for browser pushes: which of the viewer's own storage profiles this
  * repo's browser pushes (merges, fork updates, release assets) use, overriding the default
- * from `/settings/storage`. Local to this browser: the credentials are, so the choice is too
- * (the CLI keeps its equivalent in git config, `dash.storage`).
+ * from `/settings/storage`. The CLI keeps its equivalent in git config, `dash.storage`.
  */
 
 import { useState } from 'react'
@@ -60,7 +59,7 @@ export function RepoStoragePolicy({
   if (!config) {
     return (
       <p className="text-dense text-anvil-500 dark:text-anvil-400">
-        Sign in to choose where your browser pushes to this repo go. Settings stay in this browser.
+        Sign in to choose where your browser pushes to this repo go.
       </p>
     )
   }
@@ -90,7 +89,7 @@ export function RepoStoragePolicy({
         <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
         <span>
           Where your browser pushes to this repo store packs.{' '}
-          {override ? 'This repo has its own choice.' : effective ? 'Using your default.' : 'No default is set.'} Only you see this: it lives in this browser with your storage keys.
+          {override ? 'This repo has its own choice.' : effective ? 'Using your default.' : 'No default is set.'}
         </span>
       </p>
       <fieldset className="flex flex-wrap gap-3">

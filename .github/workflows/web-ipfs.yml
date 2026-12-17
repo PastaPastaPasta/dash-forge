@@ -20,22 +20,22 @@ name: Web app IPFS build
 # never pinned anywhere by this workflow: users pin the build themselves.
 
 on:
+  # Pull requests only, not the push to master as well: the PR already built its merge commit on
+  # both architectures, and release.yml calls this workflow on every release run (weekly on
+  # master, and on each tag).
   pull_request:
     paths:
       - 'forge-web/**'
       # Bundled into the web app: the /docs hub renders docs/ at build time (forge-web/lib/docs).
+      # Not the docs the hub never renders (lib/docs/catalog.ts lists the ones it does).
       - 'docs/**'
+      - '!docs/schemas/**'
+      - '!docs/design/**'
+      - '!docs/research/**'
+      - '!docs/qa/**'
+      - '!docs/archive/**'
       # Bundled into the web app: the per-network contract ids (lib/deployments.ts) and the
       # storage defaults (lib/constants.ts).
-      - 'forge-contracts/deployments/**'
-      - 'forge-contracts/config/**'
-      - '.github/workflows/web-ipfs.yml'
-  push:
-    branches: [master]
-    paths:
-      - 'forge-web/**'
-      # Bundled into the web app: the /docs hub renders docs/ at build time (forge-web/lib/docs).
-      - 'docs/**'
       - 'forge-contracts/deployments/**'
       - 'forge-contracts/config/**'
       - '.github/workflows/web-ipfs.yml'
@@ -45,8 +45,8 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR supersedes the older build. Pushes to master and calls from
-# release.yml (whose github.workflow is "Release") get their own groups and are never cancelled.
+# A newer push to the same PR supersedes the older build. Calls from release.yml (whose
+# github.workflow is "Release") get their own group and are never cancelled.
 concurrency:
   group: web-ipfs-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

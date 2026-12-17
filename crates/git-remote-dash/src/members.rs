@@ -811,8 +811,8 @@ pub fn ledger_unreadable() -> UserError {
     .note(NOTE_NOTHING_SIGNED)
 }
 
-pub fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
-    if n == 1 {
+pub fn plural<'a, N: Copy + From<u8> + PartialEq>(n: N, one: &'a str, many: &'a str) -> &'a str {
+    if n == N::from(1) {
         one
     } else {
         many

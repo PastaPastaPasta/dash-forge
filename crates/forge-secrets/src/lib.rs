@@ -16,12 +16,14 @@
 //! |---|---|---|
 //! | `env_file` | refuse | A file named `.env`, or `.env.<anything>` not ending in one of [`ENV_TEMPLATE_SUFFIXES`] (`.env.local` included), in any folder, names compared case-insensitively, that sets at least one variable to a non-empty value (`NAME=value`, `export NAME=value` or `NAME: value`; a leading UTF-8 BOM is ignored). A file that was not read counts as setting one. |
 //! | `envrc` | warn | A file named `.envrc` (direnv, case-insensitive) that sets a variable to a non-empty value. |
-//! | `private_key` | refuse | A PEM block `-----BEGIN <label>-----` … `-----END <label>-----` whose label is `PGP PRIVATE KEY BLOCK` or ends in `PRIVATE KEY` (RSA, EC, DSA, OPENSSH, ENCRYPTED, plain), with at least [`PEM_MIN_BODY`] base64 characters between the markers. `\n` escapes count as line breaks; header lines (with a `:`) are skipped. A mention of the marker alone is not a key. A block whose body is not a key does not hide a later `BEGIN` inside it. At most [`PEM_MAX_MARKERS`] `BEGIN` markers per file are examined. |
+//! | `private_key` | refuse | A PEM block `-----BEGIN <label>-----` … `-----END <label>-----` whose label is `PGP PRIVATE KEY BLOCK` or ends in `PRIVATE KEY` (RSA, EC, DSA, OPENSSH, ENCRYPTED, plain), with at least [`PEM_MIN_BODY`] base64 characters between the markers. `\n` escapes count as line breaks; header lines (with a `:`) are skipped. A mention of the marker alone is not a key. A block whose body is not a key does not hide a later `BEGIN` inside it. At most [`PEM_MAX_MARKERS`] private-key `BEGIN` markers per file are examined (non-private markers such as certificates do not count toward the cap). |
 //! | `aws_key_pair` | refuse | An AWS access key id (`AKIA`, `ASIA`, `ABIA`, `ACCA` or `A3T?`, then 16 of `A-Z2-7`) **and**, in the same file, a 40-character secret (`A-Za-z0-9/+`, with an upper-case letter, a lower-case letter and a digit or `/`/`+`, not all hex). Either containing `EXAMPLE` (AWS's documentation pair) does not count. An id alone is not a finding. |
 //! | `github_token` | refuse | `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and 36 alphanumerics whose last 6 are the CRC32 checksum of the 30 before them, in base62 ([`github_checksum_ok`]). |
 //! | `gitlab_token` | refuse | A GitLab routable token ([`GITLAB_PREFIXES`], a base64url payload of 27–300 characters, `.`, an optional 2-character version and `.`, the 2-character payload length and a 7-character CRC32, all base36) whose length and checksum agree ([`gitlab_checksum_ok`]). |
 //! | `unverified_token` | warn | A GitHub or GitLab prefix whose checksum does not match, a fine-grained `github_pat_` token, or a legacy 20-character `glpat-` token (neither has a published checksum). |
-//! | `wif` | warn | A 51- or 52-character base58 word that decodes, with a valid double-SHA-256 checksum, to a private key with a Dash or Bitcoin WIF version byte ([`WIF_VERSIONS`]). |
+//! | `forge_key` | refuse | A Dash Forge inline secret key: `dfk1:<network>:<id>:<keyId>:<wif>` (with a valid WIF checksum), `dfrk1:<repoId>:<epoch>:<64-hex>`, or `fue1:<network>:<id>:<keyId>:<64-hex>`. |
+//! | `wif` | refuse | A 51- or 52-character base58 word that decodes, with a valid double-SHA-256 checksum, to a private key with a Dash or Bitcoin WIF version byte ([`WIF_VERSIONS`]). |
+//! | `mnemonic` | refuse | A 12- or 24-word lowercase single-line space-separated English BIP-39 recovery phrase whose SHA-256 checksum matches (multi-line, numbered, or capitalized phrases are not matched). |
 //! | `secret_assignment` | warn | One line `name = value` (also `:`, `:=`, `=>`, `export name=`, quoted), whose name contains one of [`SECRET_NAME_WORDS`] and whose value is [`ASSIGNMENT_MIN_LEN`]–[`ASSIGNMENT_MAX_LEN`] characters of `A-Za-z0-9+/=_-.~` with a Shannon entropy of at least [`ASSIGNMENT_MIN_ENTROPY`] bits per character and none of [`PLACEHOLDER_WORDS`]. Not reported on a line that already has another finding. |
 //!
 //! A file larger than [`MAX_SCAN_BYTES`], or with a NUL byte in its first [`BINARY_SNIFF_BYTES`]
@@ -31,8 +33,8 @@
 //! # From a finding to a verdict
 //!
 //! [`verdict`] turns a refusing content rule (`private_key`, `aws_key_pair`, `github_token`,
-//! `gitlab_token`) into a warning when the file is under a test folder ([`TEST_DIRS`], any
-//! folder of the path). The `env_file` name rule is never downgraded by a test folder: a real
+//! `gitlab_token`, `forge_key`, `wif`, `mnemonic`) into a warning when the file is under a test folder ([`TEST_DIRS`], any
+//! folder of the path) or names a colocated test file (`*.test.*`, `*.spec.*`, `*_test.*`, `*_tests.*`, `test.*`, `tests.*`). The `env_file` name rule is never downgraded by a test path: a real
 //! `tests/.env` is refused. Any refusal becomes a warning when the finding is in **history**
 //! (the caller decides what history is: the push helper uses commits from before the
 //! repository's import point). Warning rules stay warnings. [`decide`] then applies an allow
@@ -60,6 +62,7 @@
 #![forbid(unsafe_code)]
 
 mod allow;
+mod bip39;
 mod content;
 mod glob;
 mod util;
@@ -87,8 +90,11 @@ pub const ALLOW_FILE: &str = ".forge/secret-scan-allow";
 pub const ALLOW_PUSH_OPTION: &str = "allow-secret";
 /// Fewest base64 characters in a PEM body for it to be a key.
 pub const PEM_MIN_BODY: usize = 64;
-/// `-----BEGIN ` markers examined per file at most (a file of thousands of markers stays cheap).
+/// Private-key `-----BEGIN ` markers examined per file at most (non-private markers such as
+/// certificates do not count toward this cap).
 pub const PEM_MAX_MARKERS: usize = 64;
+/// Dash Forge inline secret key prefixes (`dfk1:`, `dfrk1:`, `fue1:`).
+pub const FORGE_KEY_PREFIXES: &[&str] = &["dfk1:", "dfrk1:", "fue1:"];
 /// WIF version bytes: Bitcoin mainnet (0x80), Dash mainnet (0xCC), testnet and regtest (0xEF).
 pub const WIF_VERSIONS: &[u8] = &[0x80, 0xCC, 0xEF];
 /// GitHub token prefixes whose last six characters are a CRC32 checksum.
@@ -154,15 +160,19 @@ pub enum Rule {
     GitlabToken,
     /// A GitHub or GitLab token prefix without a checksum that verifies.
     UnverifiedToken,
+    /// A Dash Forge inline secret key (`dfk1:`, `dfrk1:`, `fue1:`).
+    ForgeKey,
     /// A Dash or Bitcoin WIF private key.
     Wif,
+    /// A 12- or 24-word BIP-39 recovery phrase with a valid checksum.
+    Mnemonic,
     /// A random-looking value assigned to a secret-named setting.
     SecretAssignment,
 }
 
 impl Rule {
     /// Every rule, in report order.
-    pub const ALL: [Rule; 9] = [
+    pub const ALL: [Rule; 11] = [
         Rule::EnvFile,
         Rule::Envrc,
         Rule::PrivateKey,
@@ -170,7 +180,9 @@ impl Rule {
         Rule::GithubToken,
         Rule::GitlabToken,
         Rule::UnverifiedToken,
+        Rule::ForgeKey,
         Rule::Wif,
+        Rule::Mnemonic,
         Rule::SecretAssignment,
     ];
 
@@ -184,7 +196,9 @@ impl Rule {
             Rule::GithubToken => "github_token",
             Rule::GitlabToken => "gitlab_token",
             Rule::UnverifiedToken => "unverified_token",
+            Rule::ForgeKey => "forge_key",
             Rule::Wif => "wif",
+            Rule::Mnemonic => "mnemonic",
             Rule::SecretAssignment => "secret_assignment",
         }
     }
@@ -203,6 +217,9 @@ impl Rule {
                 | Rule::AwsKeyPair
                 | Rule::GithubToken
                 | Rule::GitlabToken
+                | Rule::ForgeKey
+                | Rule::Wif
+                | Rule::Mnemonic
         )
     }
 
@@ -217,7 +234,9 @@ impl Rule {
             Rule::GithubToken => "holds a GitHub token",
             Rule::GitlabToken => "holds a GitLab token",
             Rule::UnverifiedToken => "holds what looks like a GitHub or GitLab token",
+            Rule::ForgeKey => "holds a Dash Forge secret key",
             Rule::Wif => "holds what looks like a Dash or Bitcoin private key",
+            Rule::Mnemonic => "holds a BIP-39 recovery phrase",
             Rule::SecretAssignment => "sets a secret-named value to a random-looking string",
         }
     }
@@ -325,10 +344,30 @@ pub fn decide(finding: &Finding, history: bool, allow: &AllowList) -> Option<Ver
     Some(v)
 }
 
-/// Whether any folder of `path` is one of [`TEST_DIRS`].
+/// Whether `path` is under a test folder ([`TEST_DIRS`]) or names a colocated test file
+/// (`*.test.*`, `*.spec.*`, `*_test.*`, `*_tests.*`, `test.*`, `tests.*`).
 pub fn is_test_path(path: &str) -> bool {
-    path.rsplit_once('/')
+    if path
+        .rsplit_once('/')
         .is_some_and(|(dirs, _)| dirs.split('/').any(|d| TEST_DIRS.contains(&d)))
+    {
+        return true;
+    }
+    let name = base_name(path).to_ascii_lowercase();
+    if let Some((stem, ext)) = name.rsplit_once('.') {
+        if !stem.is_empty()
+            && !stem.starts_with('.')
+            && !ext.is_empty()
+            && (stem == "test"
+                || stem == "tests"
+                || stem.ends_with("_test")
+                || stem.ends_with("_tests")
+                || matches!(stem.rsplit_once('.'), Some((_, "test" | "spec"))))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The file name of `path` (its last `/`-separated part).

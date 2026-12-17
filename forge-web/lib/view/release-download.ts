@@ -60,21 +60,39 @@ export interface DownloadProgress {
   readonly total: number | null
 }
 
+/** Hard ceiling on an in-browser release-asset read when no published size is recorded (512 MiB). */
+export const MAX_RELEASE_ASSET_BYTES = 512 * 1024 * 1024
+
 async function readHashed(
   url: string,
   asset: Pick<ReleaseAssetView, 'sha256' | 'size'>,
   onProgress: (p: DownloadProgress) => void,
   fetchImpl: typeof fetch,
   signal?: AbortSignal,
+  maxBytes: number = MAX_RELEASE_ASSET_BYTES,
 ): Promise<Uint8Array> {
-  const resp = await fetchImpl(url, { signal })
+  const limit = asset.size !== null ? asset.size : maxBytes
+  // `browserFetchUrls` excludes GitHub/GitLab (no CORS), so only direct CORS-enabled storage
+  // hosts reach here and refusing redirects prevents SSRF / loopback probing via 3xx hops.
+  const resp = await fetchImpl(url, {
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'error',
+    signal,
+  })
   if (!resp.ok) throw new Error(`${urlHost(url)}: HTTP ${resp.status}`)
   const hash = sha256.create()
   const parts: Uint8Array[] = []
   let total = 0
   const take = (chunk: Uint8Array): void => {
     total += chunk.length
-    if (asset.size !== null && total > asset.size) throw new Error(`${urlHost(url)}: more bytes than the published size`)
+    if (total > limit) {
+      throw new Error(
+        asset.size !== null
+          ? `${urlHost(url)}: more bytes than the published size`
+          : `${urlHost(url)}: asset exceeds the 512 MiB in-browser download limit`,
+      )
+    }
     hash.update(chunk)
     parts.push(chunk)
     onProgress({ bytes: total, total: asset.size })
@@ -82,10 +100,15 @@ async function readHashed(
   if (resp.body === null) take(new Uint8Array(await resp.arrayBuffer()))
   else {
     const reader = resp.body.getReader()
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      take(value)
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        take(value)
+      }
+    } catch (e) {
+      await reader.cancel().catch(() => undefined)
+      throw e
     }
   }
   const got = bytesToHex(hash.digest())
@@ -98,6 +121,8 @@ interface DownloadOptions {
   readonly fetch?: typeof fetch
   readonly signal?: AbortSignal
   readonly gateways?: readonly string[]
+  /** Hard ceiling when the asset has no recorded size (defaults to {@link MAX_RELEASE_ASSET_BYTES}). */
+  readonly maxBytes?: number
 }
 
 /**
@@ -133,7 +158,7 @@ async function readFirstHashed(
   const reasons: string[] = []
   for (const url of urls) {
     try {
-      return await readHashed(url, object, onProgress, fetchImpl, opts.signal)
+      return await readHashed(url, object, onProgress, fetchImpl, opts.signal, opts.maxBytes)
     } catch (e) {
       if (opts.signal?.aborted) throw e
       if (e instanceof AssetHashMismatchError) mismatch ??= e
@@ -344,7 +369,14 @@ export async function readSealedAssetHeader(asset: ReleaseAsset, opts: DownloadO
   const reasons: string[] = []
   for (const url of browserFetchUrls(asset, opts.gateways)) {
     try {
-      const resp = await fetchImpl(url, { headers: { Range: `bytes=0-${HEADER_LEN - 1}` }, credentials: 'omit', cache: 'no-store', signal: opts.signal })
+      const resp = await fetchImpl(url, {
+        headers: { Range: `bytes=0-${HEADER_LEN - 1}` },
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: opts.signal,
+      })
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const head = await firstBytes(resp, HEADER_LEN)
       if (head.length === HEADER_LEN) return head

@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { idbEntries, idbPut, resetMemoryStores } from '../idb'
 import { clearLedger, readBaseline, readLedger, recordSpend } from '../spend'
-import { clearInbox } from '../view/inbox'
+import { clearInbox, readLastPoll, writeLastPoll } from '../view/inbox'
 import { AuthController } from './controller'
 import { forgetLastIdentity, lockedIdentityOf, readLastIdentity, rememberLastIdentity } from './last-identity'
 import { putMarker, readMarkers, readPending, writePending } from './passkey-vault/markers'
@@ -63,8 +63,12 @@ describe('forgetting an identity here', () => {
     await idbPut('inbox', `devnet:${A}:seen`, {})
     await idbPut('inbox', `devnet:${A}:item:1`, { id: '1' })
     await idbPut('inbox', `devnet:${B}:subs`, { repos: [] })
+    writeLastPoll('devnet', A, 1)
+    writeLastPoll('devnet', B, 2)
     await clearInbox('devnet', A)
     expect((await idbEntries('inbox')).map(([k]) => k)).toEqual([`devnet:${B}:subs`])
+    expect(readLastPoll('devnet', A)).toBeNull()
+    expect(readLastPoll('devnet', B)).toBe(2)
   })
 
   it("clears this device's passkey markers and unfinished enrolment, and leaves other identities' alone", async () => {

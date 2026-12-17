@@ -70,6 +70,7 @@ vi.mock('@/lib/view', () => ({
     return { repo: { repoId: 'R', name: 'demo', visibility: 'public', forge: {} }, branches: [], tags: [] }
   },
   invalidateBrowseContext: (key: string) => void state.invalidated.push(key),
+  isPublicRef: () => true,
   loadBrowseContextCached: async () => null,
   loadPrivateHome: async () => null,
   withLetterReader: (h: unknown) => h,
@@ -78,7 +79,7 @@ vi.mock('@/lib/view', () => ({
 }))
 vi.mock('@/lib/view/own-ref-moves', () => ({ awaitingOwnRefMoves: () => false, forgetOwnRefMoves: () => undefined, showsOwnRefMoves: () => true }))
 vi.mock('@/lib/view/retry', () => ({ retryUntil: (load: () => Promise<unknown>) => load(), retryWhileMissing: (load: () => Promise<unknown>) => load() }))
-vi.mock('@/lib/view/private-nav', () => ({ forgetPrivateNav: () => undefined, sealRepoUrls: () => undefined }))
+vi.mock('@/lib/view/private-nav', () => ({ forgetPrivateNav: () => undefined, sealRepoUrls: () => undefined, sealMembersRefs: () => undefined }))
 
 import { usePrivateHome } from './use-private-home'
 import { useRepoHome, type HomeReloadOptions } from './use-repo'

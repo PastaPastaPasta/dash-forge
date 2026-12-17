@@ -125,7 +125,63 @@ impl WakeFile {
     }
 }
 
-/// The on-disk TOML shape (all optional; CLI flags override). Unknown keys are ignored.
+/// Known top-level keys of [`FileConfig`] (kebab-case). Keep in sync with [`FileConfig`].
+const KNOWN_TOP_LEVEL_KEYS: &[&str] = &[
+    "network",
+    "devnet-name",
+    "dapi-addresses",
+    "quorum-url",
+    "identity",
+    "poll-interval-secs",
+    "refresh-cycles",
+    "repos",
+    "allow-private",
+    "lookback",
+    "web-base-url",
+    "use-platform-webhooks",
+    "listen",
+    "state-dir",
+    "retry-schedule-secs",
+    "webhook",
+    "wake",
+    "sink",
+    "watch",
+];
+
+/// Known keys inside each `[[webhook]]` table ([`StaticWebhook`]).
+const KNOWN_WEBHOOK_KEYS: &[&str] = &["repo", "url", "events", "secret", "hook_id"];
+
+/// Return unknown top-level and `[[webhook]]` key names in a parsed TOML config so mistyped keys
+/// (such as `poll-interval` instead of `poll-interval-secs`) can be logged without ever echoing
+/// values that may contain secrets.
+fn unknown_config_keys(raw: &str) -> Vec<String> {
+    let Ok(toml::Value::Table(root)) = toml::from_str::<toml::Value>(raw) else {
+        return Vec::new();
+    };
+    let mut unknown = std::collections::BTreeSet::new();
+    for (k, v) in &root {
+        if !KNOWN_TOP_LEVEL_KEYS.contains(&k.as_str()) {
+            unknown.insert(k.clone());
+        }
+        if k == "webhook" {
+            if let Some(items) = v.as_array() {
+                for item in items {
+                    if let Some(tbl) = item.as_table() {
+                        for wk in tbl.keys() {
+                            if !KNOWN_WEBHOOK_KEYS.contains(&wk.as_str()) {
+                                unknown.insert(format!("webhook.{wk}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    unknown.into_iter().collect()
+}
+
+/// The on-disk TOML shape (all optional; CLI flags override). Unknown keys are ignored with a
+/// warning at load time so typos such as `poll-interval` instead of `poll-interval-secs` surface.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct FileConfig {
@@ -236,7 +292,16 @@ impl RelayConfig {
                 let raw = std::fs::read_to_string(path).map_err(|e| {
                     RelayError::Io(format!("reading config {}: {e}", path.display()))
                 })?;
-                parse_toml(path, &raw)?
+                let parsed: FileConfig = parse_toml(path, &raw)?;
+                let unknown = unknown_config_keys(&raw);
+                if !unknown.is_empty() {
+                    tracing::warn!(
+                        path = %path.display(),
+                        keys = %unknown.join(", "),
+                        "ignoring unknown key(s) in relay config; check for typos"
+                    );
+                }
+                parsed
             }
             Some(path) => {
                 return Err(RelayError::Config(format!(
@@ -460,6 +525,27 @@ secret = "s3cr3t"
         let dumped = format!("{cfg:?}");
         assert!(!dumped.contains("s3cr3t"), "{dumped}");
         assert!(!dumped.contains("token=t"), "{dumped}");
+        assert_eq!(unknown_config_keys(src), vec!["unknown-key".to_string()]);
+    }
+
+    #[test]
+    fn unknown_config_keys_flags_typos_without_values() {
+        let src = r#"
+poll-interval = 10
+network = "testnet"
+
+[[webhook]]
+repo = "owner/ccc"
+url = "http://127.0.0.1:9000/hook"
+secret = "top-secret-value"
+hook-id = "typo-kebab"
+"#;
+        let keys = unknown_config_keys(src);
+        assert_eq!(
+            keys,
+            vec!["poll-interval".to_string(), "webhook.hook-id".to_string()]
+        );
+        assert!(keys.iter().all(|k| !k.contains("top-secret-value")));
     }
 
     #[test]

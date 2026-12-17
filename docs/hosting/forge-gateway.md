@@ -98,7 +98,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 
 The compose file binds the gateway to `127.0.0.1:8080` on the host. Put TLS in front of it ([DNS and TLS](#dns-and-tls)); never expose it as plain HTTP.
 
-Set `GATEWAY_WEB_URL` to the web app of the gateway's network: `https://forge.dashhq.org` for mainnet, `https://testnet-forge.dashhq.org` for testnet. Its default is the mainnet site, while the default network is testnet.
+Set `GATEWAY_WEB_URL` to the web app of the gateway's network: `https://forge.dashhq.org` for mainnet, `https://testnet-forge.dashhq.org` for testnet. Both default to mainnet.
 
 Without Docker: `cargo build --release -p forge-gateway -p git-remote-dash`, put both binaries on `PATH` (or set `GATEWAY_HELPER_DIR`), install `git` and a font (`fonts-dejavu-core`), and run `forge-gateway` with the variables below.
 
@@ -112,7 +112,7 @@ Every setting is a flag (`forge-gateway --help`) and an environment variable. Em
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DASH_FORGE_NETWORK` | `testnet` | `testnet`, `mainnet` or `devnet` (or `devnet-<name>`). |
+| `DASH_FORGE_NETWORK` | `mainnet` | `mainnet`, `testnet` or `devnet` (or `devnet-<name>`). |
 | `DASH_FORGE_DEVNET_NAME` | none | The devnet's name, with `DASH_FORGE_NETWORK=devnet`. |
 | `DASH_FORGE_DAPI_ADDRESSES` | the deployment file's | DAPI nodes, comma-separated. |
 | `DASH_FORGE_QUORUM_URL` | the network's | Where quorum keys come from (the trust anchor every proof is checked against; see [verify-forge](../guides/verify-forge.md#the-one-trusted-input-quorum-keys)). |
@@ -135,7 +135,7 @@ Every setting is a flag (`forge-gateway --help`) and an environment variable. Em
 | `GATEWAY_WARM_HOURS` | `24` | A mirror served within this window is polled; older ones refresh on their next request. The time of the last serve survives a restart (a `forge-gateway-served` file in the mirror); a refresh alone never makes a mirror warm. |
 | `GATEWAY_WAKE_URL` | none | A forge-relay whose `[wake]` stream announces pushes. |
 | `GATEWAY_WAKE_SECRET_FILE` | none | That relay's `[wake]` secret, in a file. |
-| `GATEWAY_TRUST_PROXY` | `none` (compose: `cloudflare`) | Which header names the client for rate limits: `none` (the TCP peer), `cloudflare` (`CF-Connecting-IP`), `x-forwarded-for` (its last entry). Set it only behind that proxy, or clients can pick their own address. With `cloudflare` the gateway warns at startup, and once an hour when a request arrives without `CF-Connecting-IP` (counted in `forge_gateway_proxy_header_missing_total`): that is a gateway that is not behind Cloudflare. |
+| `GATEWAY_TRUST_PROXY` | `none` | Which header names the client for rate limits: `none` (the TCP peer), `cloudflare` (`CF-Connecting-IP`; set in `.env` when deployed exclusively behind Cloudflare), `x-forwarded-for` (its last entry). Set it only behind that proxy, or clients can pick their own address. With `cloudflare` the gateway warns at startup, and once an hour when a request arrives without `CF-Connecting-IP` (counted in `forge_gateway_proxy_header_missing_total`): that is a gateway that is not behind Cloudflare. |
 | `GATEWAY_RATE_PER_MIN` | `240` | Requests per minute per client, every route but the probes. |
 | `GATEWAY_CLONES_PER_MIN` | `30` | Clones and fetches per minute per client. |
 | `GATEWAY_CLONES_PER_CLIENT` | `2` | Concurrent clones per client. |

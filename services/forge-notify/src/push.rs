@@ -8,16 +8,20 @@
 //! The payload is end-to-end encrypted to the browser: the push service sees only its size.
 
 use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde::{Deserialize, Serialize};
 use web_push_native::jwt_simple::algorithms::ES256KeyPair;
 use web_push_native::p256::elliptic_curve::sec1::ToEncodedPoint as _;
 use web_push_native::{Auth, WebPushBuilder};
 
+use crate::config::normalize_push_host;
 use crate::error::{NotifyError, Result};
 
 /// What a browser's `PushSubscription` gives.
@@ -67,8 +71,8 @@ pub trait Pusher: Send + Sync {
     fn public_key(&self) -> String;
 }
 
-/// Check a subscription: an https endpoint on an allowed host (or, in local mode, http to a
-/// loopback host), and keys of the right sizes.
+/// Check a subscription: an https endpoint on an allowed host (or, in local mode, http(s) to a
+/// loopback host), no trailing-dot hostname or non-public IP literal, and keys of the right sizes.
 pub fn check_target(t: &PushTarget, hosts: &[String], insecure_local: bool) -> Result<()> {
     if t.endpoint.len() > 1024 {
         return Err(NotifyError::BadRequest(
@@ -78,10 +82,30 @@ pub fn check_target(t: &PushTarget, hosts: &[String], insecure_local: bool) -> R
     let u = url::Url::parse(&t.endpoint)
         .map_err(|_| NotifyError::BadRequest("the push endpoint is not a URL".into()))?;
     let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
-    let local = insecure_local && forge_relay::sinks::is_loopback_host(&host);
-    let allowed = hosts
-        .iter()
-        .any(|h| host == *h || host.ends_with(&format!(".{h}")));
+    if host.is_empty() || host.ends_with('.') {
+        return Err(NotifyError::BadRequest(
+            "the push endpoint is not on a known push service".into(),
+        ));
+    }
+    let local = insecure_local
+        && matches!(u.scheme(), "http" | "https")
+        && forge_relay::sinks::is_loopback_host(&host);
+    if !local {
+        if let Some(ip) = match u.host() {
+            Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
+            Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
+            _ => None,
+        } {
+            if forge_relay::ssrf::ip_is_non_public(ip) {
+                return Err(NotifyError::BadRequest(
+                    "the push endpoint is not on a known push service".into(),
+                ));
+            }
+        }
+    }
+    let allowed = hosts.iter().any(|raw| {
+        normalize_push_host(raw).is_some_and(|h| host == h || host.ends_with(&format!(".{h}")))
+    });
     if !(local || (u.scheme() == "https" && allowed && u.port().is_none())) {
         return Err(NotifyError::BadRequest(
             "the push endpoint is not on a known push service".into(),
@@ -106,6 +130,60 @@ pub fn check_target(t: &PushTarget, hosts: &[String], insecure_local: bool) -> R
     Ok(())
 }
 
+/// DNS resolver that refuses any non-public IP address (loopback, RFC1918, link-local, metadata,
+/// ULA, IPv4-embedded IPv6, etc.), blocking DNS-rebinding and internal-DNS SSRF on Web Push.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PublicOnlyResolver;
+
+impl Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            if addrs.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AddrNotAvailable,
+                    format!("no addresses for {host}"),
+                )
+                .into());
+            }
+            if let Some(bad) = addrs
+                .iter()
+                .find(|a| forge_relay::ssrf::ip_is_non_public(a.ip()))
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("refusing non-public address {} for {host}", bad.ip()),
+                )
+                .into());
+            }
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
+/// Build the HTTP client for Web Push: no redirects, no environment proxies, 15 s timeout, and
+/// [`PublicOnlyResolver`] unless `insecure_local` is enabled for local tests.
+pub fn push_http_client(insecure_local: bool) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(Duration::from_secs(15))
+        .user_agent(concat!(
+            "forge-notify/",
+            env!("CARGO_PKG_VERSION"),
+            " (web-push)"
+        ));
+    if !insecure_local {
+        builder = builder.dns_resolver(Arc::new(PublicOnlyResolver));
+    }
+    builder
+        .build()
+        .expect("a reqwest client with static settings builds")
+}
+
 /// Web Push over HTTPS with a VAPID key.
 pub struct WebPusher {
     key: ES256KeyPair,
@@ -115,8 +193,18 @@ pub struct WebPusher {
 }
 
 impl WebPusher {
-    /// A pusher for a base64url P-256 private key (32 bytes) and a `mailto:`/`https:` subject.
+    /// A pusher for a base64url P-256 private key (32 bytes) and a `mailto:`/`https:` subject,
+    /// enforcing public-IP DNS resolution and no proxy.
     pub fn new(private_b64url: &str, subject: &str) -> Result<Self> {
+        Self::with_insecure_local(private_b64url, subject, false)
+    }
+
+    /// [`Self::new`], allowing loopback/private resolution only when `insecure_local` is true.
+    pub fn with_insecure_local(
+        private_b64url: &str,
+        subject: &str,
+        insecure_local: bool,
+    ) -> Result<Self> {
         let raw = zeroize::Zeroizing::new(
             URL_SAFE_NO_PAD
                 .decode(private_b64url.trim().trim_end_matches('='))
@@ -135,7 +223,7 @@ impl WebPusher {
             key,
             public,
             subject: subject.to_string(),
-            http: forge_relay::sinks::send::http_client(),
+            http: push_http_client(insecure_local),
         })
     }
 
@@ -286,6 +374,72 @@ mod tests {
         let mut bad = target("https://fcm.googleapis.com/x");
         bad.auth = URL_SAFE_NO_PAD.encode([1u8; 8]);
         assert!(check_target(&bad, &hosts, false).is_err());
+
+        // Trailing-dot hostnames and empty/dot-only allowlist entries must never match.
+        let dirty_hosts = vec!["fcm.googleapis.com".into(), String::new(), ".".into()];
+        assert!(check_target(&target("https://internal./x"), &dirty_hosts, false).is_err());
+        assert!(check_target(
+            &target("https://fcm.googleapis.com./x"),
+            &dirty_hosts,
+            false
+        )
+        .is_err());
+        assert!(check_target(&target("ftp://127.0.0.1/x"), &hosts, true).is_err());
+        // Private IP literal rejected even if listed in hosts.
+        assert!(check_target(
+            &target("https://169.254.169.254/latest"),
+            &["169.254.169.254".into()],
+            false
+        )
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn public_only_resolver_blocks_loopback_unless_insecure_local() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let hit = Arc::new(AtomicBool::new(false));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hit_flag = Arc::clone(&hit);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                hit_flag.store(true, Ordering::SeqCst);
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let msg = PushMessage {
+            title: "t".into(),
+            body: "b".into(),
+            url: "https://forge.test".into(),
+            tag: "tag".into(),
+        };
+        let t = target(&format!("http://localhost:{port}/push"));
+        let strict =
+            WebPusher::new(&WebPusher::generate_private_key(), "mailto:ops@example.org").unwrap();
+        assert!(
+            matches!(strict.push(&t, &msg).await, PushOutcome::Failed(_)),
+            "strict WebPusher must refuse loopback resolution via PublicOnlyResolver"
+        );
+        assert!(
+            !hit.load(Ordering::SeqCst),
+            "local server must never be contacted when insecure_local is false"
+        );
+
+        let local = WebPusher::with_insecure_local(
+            &WebPusher::generate_private_key(),
+            "mailto:ops@example.org",
+            true,
+        )
+        .unwrap();
+        assert_eq!(local.push(&t, &msg).await, PushOutcome::Sent);
+        assert!(hit.load(Ordering::SeqCst));
     }
 
     #[test]

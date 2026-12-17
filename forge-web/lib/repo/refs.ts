@@ -126,12 +126,17 @@ function refHashHexOf(doc: PlainDocument, documentTypeName: string): string {
   return hex
 }
 
-/** One ref's updates of one type (an equality read — single-branch, so cursor-safe). */
+/**
+ * One ref's updates of one type (an equality read — single-branch, so cursor-safe). `firstPage`:
+ * its first page, already read on the same `(repoId, refNameHash, $createdAt)` index (a keyset
+ * scan's page that this ref filled), continued instead of read again.
+ */
 export function readOneRef(
   sdk: EvoSDK,
   repo: RepoRef,
   documentTypeName: string,
   refNameHashB64: string,
+  firstPage?: readonly PlainDocument[],
 ): Promise<PlainDocument[]> {
   return queryAllDocuments(
     sdk,
@@ -139,6 +144,7 @@ export function readOneRef(
       where: [['refNameHash', '==', refNameHashB64]],
       orderBy: [['$createdAt', 'asc']],
     }),
+    firstPage === undefined ? {} : { firstPage },
   )
 }
 
@@ -242,6 +248,9 @@ export async function keysetScan(
 ): Promise<PlainDocument[] | null> {
   const source = repoSource(repo)
   const rows: PlainDocument[] = []
+  // Refs that filled a page, read on beside the rest of the scan.
+  const alone: Promise<PlainDocument[]>[] = []
+  const done = async (more: readonly PlainDocument[] = []): Promise<PlainDocument[]> => dedupeById([...rows, ...(await Promise.all(alone)).flat(), ...more])
   const whole = after === null && upToHex === null
   for (let round = 0; round < MAX_KEYSET_ROUNDS; round++) {
     const floorHex = after?.hex
@@ -264,19 +273,23 @@ export async function keysetScan(
     if (upToHex !== null && hashes.some((h) => h > upToHex)) {
       // The page reaches the next range: what is at or below the ceiling is complete.
       rows.push(...page.filter((_, i) => (hashes[i] as string) <= upToHex))
-      return dedupeById(rows)
+      return done()
     }
     if (page.length < PAGE) {
       rows.push(...page)
-      return dedupeById(rows)
+      return done()
     }
     const last = hashes[hashes.length - 1] as string
     const cut = hashes.indexOf(last)
     let next: HashKey
     if (cut === 0) {
-      // One ref filled the page: read it on its own, then move past it.
+      // One ref filled the page: read it on from this page (the same index, so the same order)
+      // while the scan moves past it.
       const b64 = (page[0] as PlainDocument)['refNameHash'] as string
-      rows.push(...(await readOneRef(sdk, repo, documentTypeName, b64)))
+      const read = readOneRef(sdk, repo, documentTypeName, b64, page)
+      // A scan that ends early (null, or a throw) drops it.
+      read.catch(() => undefined)
+      alone.push(read)
       next = { hex: last, b64 }
     } else {
       // Every ref before the last is whole; the last may be cut off and is re-read next page.
@@ -297,7 +310,7 @@ export async function keysetScan(
         starts.map((start, i) => keysetScan(sdk, repo, documentTypeName, start, ceilings[i] ?? null)),
       )
       if (parts.some((p) => p === null)) return null
-      return dedupeById([...rows, ...parts.flatMap((p) => p as PlainDocument[])])
+      return done(parts.flatMap((p) => p as PlainDocument[]))
     }
   }
   throw new IncompleteReadError(

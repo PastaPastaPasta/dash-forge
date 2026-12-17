@@ -91,7 +91,7 @@ export function upstreamAliasPath(owner: string, name: string, rest = ''): strin
 
 export type ShortTarget =
   | { readonly kind: 'home' }
-  | { readonly kind: 'tree' | 'blob' | 'blame'; readonly ref: string; readonly path?: string }
+  | { readonly kind: 'tree' | 'blob' | 'blame' | 'edit' | 'new'; readonly ref: string; readonly path?: string }
   | { readonly kind: 'commits'; readonly ref?: string; readonly path?: string }
   | { readonly kind: 'issues' | 'pulls' | 'releases' }
   | { readonly kind: 'issue'; readonly number: number }
@@ -119,7 +119,9 @@ export function shortRepoPath(repo: { readonly owner: string; readonly name: str
       return base
     case 'tree':
     case 'blob':
-    case 'blame': {
+    case 'blame':
+    case 'edit':
+    case 'new': {
       const path = target.path ? pathSegs(target.path) : ''
       return `${base}/${target.kind}/${seg(target.ref)}${path ? `/${path}` : ''}`
     }
@@ -160,6 +162,8 @@ export function shortRepoPath(repo: { readonly owner: string; readonly name: str
  */
 const OWNER_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9.-]*$/
 const NAME_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+/** A path of one segment that opens a profile: an identity id, a DPNS label or a `.dash` name. Any other dotted name is a missing file and stays a 404. */
+const PROFILE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9-]*(\.dash)?$/i
 
 /**
  * Whether this build hands out short URLs. Not the IPFS variant (`pnpm build:ipfs`): a short URL
@@ -186,6 +190,24 @@ export function hasShortUrl(repo: { readonly owner: string; readonly name: strin
 
 /** The base path this build is served under (`NEXT_PUBLIC_BASE_PATH`, e.g. `/dash-forge`). */
 export const BASE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH ?? '').replace(/\/+$/, '')
+
+const IPFS_BASE_PREFIX = /^\/ip[fn]s\/[^/]+/
+
+/**
+ * The base path this page runs under: the build's {@link BASE_PATH} (which the IPFS build
+ * resolves at run time), or an `/ipfs/<cid>` / `/ipns/<name>` path-gateway prefix in `pathname`.
+ */
+export function runtimeBasePath(pathname?: string): string {
+  if (BASE_PATH !== '') return BASE_PATH
+  const p = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '')
+  return IPFS_BASE_PREFIX.exec(p)?.[0] ?? ''
+}
+
+/** Prefix an in-app route (`/repo/?...`) with {@link runtimeBasePath}. */
+export function withBasePath(path: string, pathname?: string): string {
+  const base = runtimeBasePath(pathname)
+  return base === '' ? path : `${base}${path.startsWith('/') ? path : `/${path}`}`
+}
 
 /** Whether `s` is an identity id (32 bytes of base58), as the repo pages read an owner. */
 function isIdentifier(s: string): boolean {
@@ -269,6 +291,8 @@ function canonicalPath(repo: { readonly owner: string; readonly name: string; re
     case 'tree':
     case 'blob':
     case 'blame':
+    case 'edit':
+    case 'new':
     case 'commits':
       return route(`/${target.kind}`, { ref: target.ref, path: target.path })
     case 'issues':
@@ -308,9 +332,14 @@ export const SHORT_URL_EXPAND_SOURCE = `function (pathname, base, reserved) {
     p = p.slice(base.length);
   }
   var parts = p.split('/').filter(function (s) { return s !== ''; });
-  if (parts.length < 2) return null;
+  if (!parts.length) return null;
   var dec = function (s) { try { return decodeURIComponent(s); } catch (e) { return null; } };
-  var owner = dec(parts[0]), name = dec(parts[1]);
+  var owner = dec(parts[0]);
+  if (parts.length === 1) {
+    return owner !== null && reserved.indexOf(owner.toLowerCase()) < 0 && ${PROFILE_SEGMENT}.test(owner)
+      ? base + '/u/?name=' + encodeURIComponent(owner) : null;
+  }
+  var name = dec(parts[1]);
   if (owner === null || name === null) return null;
   // \`/github.com/<owner>/<repo>[/<rest>]\` (or \`/gh/…\`): the page that finds that repo's Forge mirror.
   var host = owner.toLowerCase();
@@ -342,8 +371,11 @@ export const SHORT_URL_EXPAND_SOURCE = `function (pathname, base, reserved) {
   if (kind === 'releases' && arg === 'tag' && tail.length === 1) return q('/repo/release/', ['tag', tail[0]]);
   // HEAD (the default branch in a GitHub URL) is the default ref: no ref param.
   var ref = arg === 'HEAD' ? '' : arg;
-  if ((kind === 'tree' || kind === 'blob' || kind === 'blame') && rest.length >= 2) {
+  if ((kind === 'tree' || kind === 'blob' || kind === 'blame' || kind === 'new') && rest.length >= 2) {
     return q('/repo/' + kind + '/', ['ref', ref, 'path', tail.join('/')]);
+  }
+  if (kind === 'edit' && tail.length > 0) {
+    return q('/repo/edit/', ['ref', ref, 'path', tail.join('/')]);
   }
   if (kind === 'commits' && tail.length > 0) return q('/repo/commits/', ['ref', ref, 'path', tail.join('/')]);
   // GitHub's compare: \`<base>...<head>\` (or \`..\`), or \`<head>\` against the default branch. A ref
@@ -414,7 +446,7 @@ export function expandShortPath(pathname: string, base: string, reserved: readon
     p = p.slice(base.length)
   }
   const parts = p.split('/').filter((s) => s !== '')
-  if (parts.length < 2) return null
+  if (parts.length === 0) return null
   const dec = (s: string): string | null => {
     try {
       return decodeURIComponent(s)
@@ -423,6 +455,10 @@ export function expandShortPath(pathname: string, base: string, reserved: readon
     }
   }
   const owner = dec(parts[0]!)
+  if (parts.length === 1) {
+    return owner !== null && !reserved.includes(owner.toLowerCase()) && PROFILE_SEGMENT.test(owner)
+      ? `${base}/u/?name=${encodeURIComponent(owner)}` : null
+  }
   let name = dec(parts[1]!)
   if (owner === null || name === null) return null
   const host = owner.toLowerCase()
@@ -456,7 +492,8 @@ export function expandShortPath(pathname: string, base: string, reserved: readon
   if (rest.length === 0) return q('/repo/', [])
   if (kind === 'releases' && arg === 'tag' && tail.length === 1) return q('/repo/release/', ['tag', tail[0]!])
   const ref = arg === 'HEAD' ? '' : arg
-  if ((kind === 'tree' || kind === 'blob' || kind === 'blame') && rest.length >= 2) return q(`/repo/${kind}/`, ['ref', ref, 'path', tail.join('/')])
+  if ((kind === 'tree' || kind === 'blob' || kind === 'blame' || kind === 'new') && rest.length >= 2) return q(`/repo/${kind}/`, ['ref', ref, 'path', tail.join('/')])
+  if (kind === 'edit' && tail.length > 0) return q('/repo/edit/', ['ref', ref, 'path', tail.join('/')])
   if (kind === 'commits' && tail.length > 0) return q('/repo/commits/', ['ref', ref, 'path', tail.join('/')])
   if (kind === 'compare' && rest.length >= 2) {
     const spec = [arg, ...tail].join('/')
@@ -516,8 +553,11 @@ function targetOf(route: string, q: URLSearchParams): { readonly target: ShortTa
     case '/repo/tree':
     case '/repo/blob':
     case '/repo/blame':
+    case '/repo/new':
       // No ref is the default branch: GitHub's `HEAD`, which the shim reads as no ref.
-      return { target: { kind: route.slice('/repo/'.length) as 'tree' | 'blob' | 'blame', ref: ref || 'HEAD', path }, carries: ['ref', 'path'] }
+      return { target: { kind: route.slice('/repo/'.length) as 'tree' | 'blob' | 'blame' | 'new', ref: ref || 'HEAD', path }, carries: ['ref', 'path'] }
+    case '/repo/edit':
+      return path ? { target: { kind: 'edit', ref: ref || 'HEAD', path }, carries: ['ref', 'path'] } : null
     case '/repo/commits':
       return { target: { kind: 'commits', ref: ref || undefined, path }, carries: ['ref', 'path'] }
     case '/repo/issues':

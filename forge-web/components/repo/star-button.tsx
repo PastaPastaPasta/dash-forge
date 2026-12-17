@@ -30,7 +30,7 @@ import { Button } from '@/components/ui/button'
 import { beatAllowed, starBeatFirsts, starFirsts, starRelation, type RepoRef } from '@/lib/repo'
 import { starTerms } from '@/lib/repo/star-shape'
 import { trendingPref } from '@/lib/repo/trending'
-import { firstWriteRead, previewCreate, previewCredits, previewDelete, sumPreviews } from '@/lib/sdk'
+import { creditsToDash, firstWriteRead, previewCreate, previewCredits, previewDelete, sumPreviews } from '@/lib/sdk'
 import { LAST_STAR_DELETE_CREDITS } from '@/lib/sdk/cost'
 import { priceLabel, refundLabel } from '@/lib/view/format'
 import { FiatNote } from '@/components/ui/fiat-note'
@@ -128,7 +128,7 @@ export function StarButton({
           <span className="font-mono text-anvil-500 dark:text-anvil-400" data-testid="star-cost">
             {starred ? refundLabel('unstar', refund.credits) : `${priceLabel(cost.credits, upperBound)} DASH`}
           </span>
-          <FiatNote dash={Math.abs(starred ? refund.dash : cost.dash)} kind={!starred && upperBound ? 'bound' : 'estimate'} />
+          <FiatNote dash={Math.abs(starred ? refund.dash : creditsToDash(cost.credits))} kind={!starred && upperBound ? 'bound' : 'estimate'} />
         </span>
       ) : null}
     </span>

@@ -177,6 +177,10 @@ export class WalkIndex implements ObjectIndex {
     return this.inner.inMemory
   }
 
+  isMembersOnly(oidHex: string): boolean {
+    return this.inner.isMembersOnly?.(oidHex) ?? false
+  }
+
   /** Whether the entry at `(packRef, offset)` was learned (a run already scanned from there). */
   knows(packRef: number, offset: number): boolean {
     return this.byAddress.has(offsetKey(packRef, offset))

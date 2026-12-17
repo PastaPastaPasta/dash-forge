@@ -33,6 +33,7 @@ import { PushCostShort } from '@/components/ui/push-cost-text'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore, type LoginView } from '@/hooks/use-ui-store'
+import { usePasskeyName } from '@/hooks/use-passkey-name'
 import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
@@ -55,6 +56,7 @@ import { BROWSER_KEY_DEFAULTS, lifetimeLabel, limitsFor, masterMaterialFromFile,
 import { AlreadyStoredError, UnlockNeededError } from '@/lib/auth/controller'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Spinner } from '@/components/ui/states'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { signInMethods, walletLeads, type SignInGroup, type SignInMethod } from '@/lib/auth/sign-in-methods'
 import { appConnectSupport } from '@/lib/auth/app-connect-v2'
 import { ENCRYPTION_KEY_BLAST_RADIUS } from '@/lib/auth/encryption-key'
@@ -66,7 +68,7 @@ import { withTimeout } from '@/lib/timeout'
 import { KEY_ADD_FLOOR_CREDITS, KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, typicalIssueCredits } from '@/lib/sdk'
 import { writesPausedReason } from '@/lib/devnet-notice'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
-import { cn, errorMessage, shortId } from '@/lib/utils'
+import { cn, errorMessage, isIdentityId, shortId } from '@/lib/utils'
 import type { UnlockMethod } from '@/lib/auth/vault'
 
 type View = 'choose' | 'unlock' | 'advanced' | 'welcome' | 'get-dashpay' | LoginView
@@ -76,7 +78,8 @@ export function LoginModal(): JSX.Element {
   const requested = useUiStore((s) => s.loginView)
   const intent = useUiStore((s) => s.loginIntent)
   const close = useUiStore((s) => s.closeLogin)
-  const { vaults, vaultsLoaded, vaultsError, reloadVaults, limitedKeys, origin } = useAuth()
+  const { vaults, vaultsLoaded, vaultsError, reloadVaults, limitedKeys, origin, identity, unlockScope } = useAuth()
+  const lockBeforeReplace = useUiStore((s) => s.lockBeforeReplace)
   const [view, setView] = useState<View | null>(null)
   const [unlockFor, setUnlockFor] = useState<string | null>(null)
   // The locked key a dg handoff replaces (Unlock → "Replace this key with dg").
@@ -135,8 +138,11 @@ export function LoginModal(): JSX.Element {
     <Dialog open={open} onClose={close} title={title} description={description} className="max-w-lg">
       {intent && view !== 'welcome' ? (
         <p data-testid="signin-intent" className="mb-3 rounded-md bg-anvil-100 px-3 py-2 text-dense text-anvil-700 dark:bg-anvil-800 dark:text-anvil-200">
+          {intent.about ? <span className="mb-1 block" data-testid="signin-intent-about">{intent.about}</span> : null}
           {intent.privateRepo
-            ? 'Private repos are encrypted for their members. Import your identity with "Read and write members-only and private content" ticked: this browser then keeps your encryption key and opens the private repos you are a member of. Reading costs nothing.'
+            ? ACTIVE_NETWORK.network === 'mainnet'
+              ? 'Made your identity in DashPay? Sign in with your wallet and protect this browser. If your identity has its own Forge encryption key, import it in Settings. Reading private repos you belong to is free.'
+              : 'Under Other ways to sign in, use your identity file or dg with your encryption key. Reading private repos you belong to is free.'
             : intent.credits !== undefined
               ? <>Once you&apos;re signed in, this costs at most about {creditsAsDash(intent.credits)} DASH<FiatNote dash={creditsToDash(intent.credits)} kind="bound" />, paid from your identity&apos;s balance (often less: the exact price shows before you confirm).{isTestNetwork() ? <> On {networkName()} that is free test DASH.</> : null}</>
               : "Once you're signed in, you see what it costs and confirm before anything is signed."}
@@ -160,6 +166,9 @@ export function LoginModal(): JSX.Element {
           onDone={close}
           onOther={() => setView('choose')}
           onRenew={(v) => {
+            // This tab holds only the signing key of the key being replaced: the replacement must not
+            // ask for the very unlock that is lost (the tab is locked only when it is submitted).
+            if (v !== undefined && v.identityId === identity && unlockScope === 'signing') lockBeforeReplace()
             // A key that came from dg is replaced with dg: the recovery phrase is not asked for.
             setDgReplace(v?.fromDg === true ? { identityId: v.identityId, keyId: v.keyId } : null)
             setView(v?.fromDg === true ? 'dg' : 'import')
@@ -197,10 +206,10 @@ export function LoginModal(): JSX.Element {
       ) : null}
       {view === 'welcome' && created ? <WelcomeView created={created} onDone={close} /> : null}
       {view === 'get-dashpay' ? <GetDashPayView onHaveIt={() => setView('wallet')} /> : null}
-      {view === 'wallet' ? <WalletConnectFlow onDone={close} onUnlock={() => setView('unlock')} onGetDashPay={ACTIVE_NETWORK.network === 'mainnet' ? () => setView('get-dashpay') : undefined} /> : null}
+      {view === 'wallet' ? <WalletConnectFlow onDone={close} onUnlock={toUnlock} onGetDashPay={ACTIVE_NETWORK.network === 'mainnet' ? () => setView('get-dashpay') : undefined} /> : null}
       {view === 'wallet-renew' || view === 'wallet-replace' ? (
         <>
-          <WalletConnectFlow mode={view === 'wallet-renew' ? 'renew' : 'login'} onDone={close} onUnlock={() => setView('unlock')} />
+          <WalletConnectFlow mode={view === 'wallet-renew' ? 'renew' : 'login'} onDone={close} onUnlock={toUnlock} />
           <div className={cn('mt-3 border-t border-anvil-200 pt-3 dark:border-anvil-800', ACTIVE_NETWORK.network === 'mainnet' && 'hidden')}>
             <button type="button" data-testid="renew-with-file-instead" onClick={() => setView('renew')} className="hit-area text-[12px] text-anvil-500 underline hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100">
               {view === 'wallet-renew' ? 'Renew with identity file or recovery phrase instead' : 'Use your identity file or recovery phrase instead'}
@@ -321,12 +330,12 @@ function ChooseView({ onPick, onDone }: { onPick: (v: View) => void; onDone: () 
             body={
               walletFirst
                 ? network === 'testnet'
-                  ? "DashPay on your phone (its testnet build): scan a QR code (or tap a link on the phone) and approve once for all of Forge. Your recovery phrase stays on the phone."
+                  ? "Use the DashPay 12.1.0 Android testnet build. Scan the QR code or open the link on your phone and approve once for all of Forge."
                   : 'DashPay (Dash Wallet) on your phone: scan a QR code (or tap a link on the phone) and approve once for all of Forge.'
                 : network === 'devnet'
                   ? `Test wallets only on ${ACTIVE_NETWORK.key}: released Dash Wallet apps carry no devnet's settings.`
                   : walletV2 && !releasedWallet
-                    ? `Released DashPay builds can't sign in on ${networkName()} since its latest Platform upgrade. Use another way until a DashPay update ships.`
+                    ? `Wallet sign-in is unverified on ${networkName()} since its latest Platform upgrade. Choose another way.`
                     : "Wallet sign-in isn't available here right now. Use another way."
             }
             muted={!walletFirst}
@@ -451,7 +460,7 @@ const GLOSSARY: readonly (readonly [string, string])[] = [
   ['Recovery phrase', 'Those 12 words. Write them on paper and keep them offline: anyone who has them controls the identity.'],
   ['Master key', 'The all-powerful key your 12 words make. Forge uses it once, to set up this browser’s key, and never stores it.'],
   ['This browser’s key', `A key just for Forge, kept in this browser. It can spend at most ${BROWSER_KEY_DEFAULTS.budgetDash} DASH and expires (after ${BROWSER_KEY_DEFAULTS.days} days by default), so a lost or shared computer can’t empty your identity.`],
-  ['Passkey', 'Your device’s fingerprint, face or PIN unlock. Here it locks this browser’s key. Your fingerprint or face never leaves the device.'],
+  ['Passkey', 'Use your fingerprint, face or PIN to unlock this browser’s key. To sign in elsewhere, add a separate passkey under Settings → Devices & keys → Passkeys for other devices.'],
   ['Credits', 'What writes cost, paid from your identity’s balance; every write shows its price first. Reading and cloning are free.'],
 ]
 
@@ -504,8 +513,14 @@ function WelcomeView({ created, onDone }: { created: CreatedIdentity; onDone: ()
   return (
     <div className="space-y-3" data-testid="signup-welcome">
       <p className="text-dense">
-        Signed in as <span className="font-mono">{shortId(created.identityId)}</span>.
+        Signed in as <span className="font-mono">{created.username?.error === null ? created.username.name : shortId(created.identityId)}</span>.
       </p>
+      {created.username && created.username.error !== null ? (
+        <p role="alert" data-testid="welcome-username-failed" className="text-[12px] text-caution-700 dark:text-caution-400">
+          <span className="font-mono">{created.username.name}</span> wasn&apos;t registered ({created.username.error}). A passkey made
+          at sign-up keeps that name. Choose a username again from your profile or Settings.
+        </p>
+      ) : null}
       <ul className="space-y-2">
         {steps.map(({ href, icon: Icon, title, body, testId }) => (
           <li key={href}>
@@ -875,12 +890,13 @@ function RenewView({ onDone, onStored }: { onDone: () => void; onStored: (identi
   ] as const
   return (
     <div className="space-y-3">
-      <div role="tablist" aria-label="Renew with" className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+      <div role="tablist" aria-label="Renew with" className="inline-flex flex-wrap rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750" onKeyDown={onTabListKeyDown}>
         {options.map(([m, label]) => (
           <button
             key={m}
             role="tab"
             aria-selected={how === m}
+            tabIndex={how === m ? 0 : -1}
             type="button"
             data-testid={`renew-with-${m}`}
             onClick={() => setHow(m)}
@@ -896,8 +912,9 @@ function RenewView({ onDone, onStored }: { onDone: () => void; onStored: (identi
 }
 
 function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; onStored: (identityId: string) => void; renew?: boolean }): JSX.Element {
-  const { importIdentity, isLoading, step, vaults, identity, controller, unlockScope, storage, keyId } = useAuth()
+  const { importIdentity, isLoading, step, vaults, identity, controller, unlockScope, storage, keyId, logout } = useAuth()
   const wantsPrivate = useUiStore((s) => s.loginIntent?.privateRepo === true)
+  const lockFirst = useUiStore((s) => s.loginLockFirst)
   const [mode, setMode] = useState<'file' | 'mnemonic'>('file')
   // The identity file holds every private key: a ref (not React state), dropped on unmount
   // and after use; state only records that one was chosen.
@@ -940,13 +957,14 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
   // weakens a key that had a passkey or passphrase.
   const heldMethods = vaults.find((v) => v.identityId === identity && v.staged !== true)?.methods ?? []
   const allowDevice = !enablePrivate && !(renew && heldMethods.some((m) => m !== 'device'))
-  const { fields, protection, problem } = useProtection({ onSubmit: () => submitRef.current(), allowDevice })
+  // A renewal is of the signed-in identity, whatever is chosen (another file is refused below).
+  const who = renew && identity !== null ? identity : mode === 'file' ? fileIdentity : identityId.trim()
+  const passkeyName = usePasskeyName(isIdentityId(who) ? who : null)
+  const { fields, protection, problem } = useProtection({ onSubmit: () => submitRef.current(), allowDevice, passkeyName })
   // The identity the words found, which this browser already holds a key for: filled into the ID
   // field, and cleared with it when the words change (other words, another identity).
   const [foundId, setFoundId] = useState<string | null>(null)
   const foundStored = foundId !== null && identityId === foundId
-  // A renewal is of the signed-in identity, whatever is chosen (another file is refused below).
-  const who = renew && identity !== null ? identity : mode === 'file' ? fileIdentity : identityId.trim()
   const previous = who === '' ? undefined : vaults.find((v) => v.identityId === who)
   // Only a staged key (a sign-in that did not finish, D-016): it may never have reached Platform,
   // so it is no key to "replace" or to disable (QW3-007).
@@ -997,7 +1015,7 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
   }
 
   const ready = protection !== null && !isLoading && !otherFile && (mode === 'file' ? fileChosen : mnemonic.trim() !== '')
-  const submit = async (): Promise<void> => {
+  const submit = async (locked = false): Promise<void> => {
     if (!protection || isLoading || otherFile) return
     setError(null)
     try {
@@ -1024,6 +1042,11 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
       // A reloaded tab holds the signing key only: a renewal must carry over (or disable) every
       // key and setting this vault holds, so unlock it here first, then carry on.
       if (e instanceof UnlockNeededError) {
+        // Opened from "Lost the passkey?": the unlock it asks for is the one that is lost.
+        if (lockFirst && !locked) {
+          logout()
+          return submit(true)
+        }
         setUnlockFirst(true)
         return
       }
@@ -1031,21 +1054,29 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
     }
   }
   const [unlockFirst, setUnlockFirst] = useState(false)
+  // Below the button, often past a phone's fold: brought into view, or the click seems to do nothing.
+  const unlockFirstRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!unlockFirst) return
+    unlockFirstRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    unlockFirstRef.current?.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true })
+  }, [unlockFirst])
   submitRef.current = () => {
     if (ready) void submit()
   }
 
   return (
     <div className="space-y-3">
-      <div role="tablist" className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+      <div role="tablist" aria-label="Import method" className="inline-flex flex-wrap rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750" onKeyDown={onTabListKeyDown}>
         {(['file', 'mnemonic'] as const).map((m) => (
           <button
             key={m}
             role="tab"
             aria-selected={mode === m}
+            tabIndex={mode === m ? 0 : -1}
             type="button"
             onClick={() => setMode(m)}
-            className={cn('rounded px-3 py-1.5 text-dense font-medium', mode === m ? 'bg-forge-500/15 text-forge-800 dark:text-forge-400' : 'text-anvil-500 dark:text-anvil-400')}
+            className={cn('rounded px-3 py-1.5 text-dense font-medium coarse:min-h-11', mode === m ? 'bg-forge-500/15 text-forge-800 dark:text-forge-400' : 'text-anvil-500 dark:text-anvil-400')}
           >
             {m === 'file' ? 'Identity file' : 'Recovery phrase'}
           </button>
@@ -1173,20 +1204,36 @@ function ImportView({ onDone, onStored, renew = false }: { onDone: () => void; o
       <div ref={errorRef} hidden={error === null}>
         <ErrorBox error={error} className="mt-0" />
       </div>
-      <Button variant="primary" className="w-full" onClick={submit} loading={isLoading} disabled={!ready}>
+      <Button variant="primary" className="w-full" onClick={() => void submit()} loading={isLoading} disabled={!ready}>
         {isLoading && step ? `${step}…` : renew ? <>Renew this browser&apos;s key</> : alreadyStored ? <>Replace this browser&apos;s key</> : <>Create this browser&apos;s key</>}
       </Button>
       {problem && (fileChosen || mnemonic !== '') ? <p className="text-[12px] text-anvil-500 dark:text-anvil-400">{problem}</p> : null}
       {unlockFirst ? (
-        <UnlockMore
-          forgot={false}
-          title="Unlock this tab to renew its key"
-          testId="renew-unlock"
-          then={() => {
-            setUnlockFirst(false)
-            void submit()
-          }}
-        />
+        <div ref={unlockFirstRef} className="space-y-2">
+          <UnlockMore
+            forgot={false}
+            title="Unlock this tab to renew its key"
+            testId="renew-unlock"
+            then={() => {
+              setUnlockFirst(false)
+              void submit()
+            }}
+          />
+          <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="renew-unlock-lost">
+            Can&apos;t unlock it?{' '}
+            <button
+              type="button"
+              onClick={() => {
+                logout()
+                setUnlockFirst(false)
+              }}
+              className="hit-area text-forge-700 underline dark:text-forge-400"
+            >
+              Lock this browser, then replace the key
+            </button>{' '}
+            Storage settings saved with the old key are not carried over.
+          </p>
+        </div>
       ) : null}
     </div>
   )

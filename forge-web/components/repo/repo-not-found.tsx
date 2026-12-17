@@ -26,7 +26,7 @@ import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { CheckCircle2, GitBranch, Star } from 'lucide-react'
 import { Author } from '@/components/author'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
 import { useAsync } from '@/hooks/use-async'
 import { isIdentityId } from '@/lib/utils'
@@ -160,13 +160,13 @@ export function RepoNotFound({ addr }: { addr: RepoAddress }): JSX.Element {
         body={`No repo ${addr.owner}/${addr.name} exists on this network.`}
         action={
           <span className="flex flex-wrap items-center justify-center gap-2.5">
-            <Link href={`/explore/?q=${encodeURIComponent(name)}`}>
-              <Button variant="primary">Search repos for “{name}”</Button>
+            <Link href={`/explore/?q=${encodeURIComponent(name)}`} className={buttonClass({ variant: 'primary' })}>
+              Search repos for “{name}”
             </Link>
             {other !== null ? (
               // A link from the other network's site lands here with the same address: its repo is there.
-              <a href={`${other.url}${repoHref('/repo', addr)}`} data-testid="repo-other-network">
-                <Button variant="outline">Look on {other.key}</Button>
+              <a href={`${other.url}${repoHref('/repo', addr)}`} className={buttonClass({ variant: 'outline' })} data-testid="repo-other-network">
+                Look on {other.key}
               </a>
             ) : null}
           </span>

@@ -699,9 +699,15 @@ fn open_queue(cfg: &RelayConfig, hooks_possible: bool) -> Result<RetryQueue> {
 
 /// `owner/name` or a repo id → the forge-v2 repo.
 async fn resolve_repo(client: &PlatformClient, r: &str) -> Result<RepoRef> {
-    Ok(match r.split_once('/') {
-        Some((owner, name)) => forge_core::resolve::resolve_named(client, owner, name).await?,
-        None => forge_core::resolve::resolve_id(client, r).await?,
+    let res = match r.split_once('/') {
+        Some((owner, name)) => forge_core::resolve::resolve_named(client, owner, name).await,
+        None => forge_core::resolve::resolve_id(client, r).await,
+    };
+    res.map_err(|e| match e {
+        forge_core::Error::NotFound => {
+            RelayError::Config(format!("repository {r:?} not found on Platform"))
+        }
+        other => RelayError::Core(other),
     })
 }
 

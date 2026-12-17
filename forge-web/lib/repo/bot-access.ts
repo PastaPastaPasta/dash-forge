@@ -32,7 +32,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import * as secp from '@noble/secp256k1'
 
 import { base58Encode, decodeIdentifier } from '../auth/base58'
-import { encryptionKeyState, fetchIdentityKeys, isUsableEncryptionKey, usableEncryptionKey } from '../auth/encryption-key'
+import { encryptionKeyState, fetchIdentityKeys, usableEncryptionKey } from '../auth/encryption-key'
 import { VaultLockedError, storedEncryptionKeyIds, withEncryptionKeys } from '../auth/vault'
 import { PACK_KIND, type Network } from '../constants'
 import {
@@ -223,7 +223,7 @@ export function invalidateAccessNotices(repo: Pick<RepoRef, 'repoId'>): void {
 
 /** `id`'s usable encryption key (its newest public key), or null. */
 async function encryptionKeyOf(sdk: EvoSDK, repo: RepoRef, id: string): Promise<Uint8Array | null> {
-  const k = usableEncryptionKey((await fetchIdentityKeys(sdk, id)) ?? [], repo.forge.core)
+  const k = usableEncryptionKey((await fetchIdentityKeys(sdk, id)) ?? [], repo.forge.core, repo.forge.user)
   return k === null ? null : hexToBytes(k.data)
 }
 
@@ -247,8 +247,8 @@ async function botKey(sdk: EvoSDK, repo: RepoRef, bot: string, name: string): Pr
 /** The signer's newest usable encryption key this browser holds (the env saver's rule), or the refusal. */
 async function senderKey(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef): Promise<{ readonly keyId: number; readonly data: string }> {
   const held = await storedEncryptionKeyIds(auth.network, auth.identityId)
-  const own = ((await fetchIdentityKeys(sdk, auth.identityId)) ?? []).filter((k) => held.includes(k.keyId) && isUsableEncryptionKey(k, repo.forge.core)).sort((a, b) => b.keyId - a.keyId)[0]
-  if (own === undefined) {
+  const own = usableEncryptionKey(((await fetchIdentityKeys(sdk, auth.identityId)) ?? []).filter((k) => held.includes(k.keyId)), repo.forge.core, repo.forge.user)
+  if (own === null) {
     throw new BotAccessError("This browser doesn't hold a usable encryption key of yours, so it can't send anything members-only to the bot. Nothing was signed.", 'add it under Settings → Members-only and private content')
   }
   return own

@@ -27,12 +27,14 @@ export interface KnownName {
   readonly repoId?: string
   /** How a repo is named on the page: `dashpay/dash`. */
   readonly label?: string
+  /** A fork's parent repo document id: the parent's page does not warn about its own forks. */
+  readonly forkOf?: string
   readonly how: Acquaintance
   readonly at: number
 }
 
 /** What a page asks about: a name and whose it is. */
-export type Subject = Pick<KnownName, 'kind' | 'name' | 'identity' | 'repoId' | 'label'> & {
+export type Subject = Pick<KnownName, 'kind' | 'name' | 'identity' | 'repoId' | 'label' | 'forkOf'> & {
   /** A repo that is not a fork: another owner's repo of the very same name is worth a note. */
   readonly sameNameCounts?: boolean
 }
@@ -62,19 +64,27 @@ export function remember(list: readonly KnownName[], entries: readonly KnownName
     if (unset && old?.how !== entry.how) continue
     const how = unset ? 'visited' : old !== undefined && RANK[old.how] > RANK[entry.how] ? old.how : entry.how
     const label = entry.label ?? old?.label
+    const forkOf = entry.forkOf ?? old?.forkOf
     const { kind, name, identity, repoId, at } = entry
-    next = [{ kind, name, identity, ...(repoId === undefined ? {} : { repoId }), ...(label === undefined ? {} : { label }), how, at }, ...next.filter((k) => !sameThing(k, entry))]
+    next = [
+      { kind, name, identity, ...(repoId === undefined ? {} : { repoId }), ...(label === undefined ? {} : { label }), ...(forkOf === undefined ? {} : { forkOf }), how, at },
+      ...next.filter((k) => !sameThing(k, entry)),
+    ]
   }
   return bounded(next)
 }
 
 /**
  * The known name `subject` could be mistaken for, when it is someone else's: a starred or
- * followed one first, then the most recent. A repo of the same owner never counts.
+ * followed one first, then the most recent. A repo of the same owner never counts, nor, on a
+ * repo's own page, a fork of the very same name that names it as its parent: a fork keeps its
+ * parent's name by default. A renamed fork whose name only looks like it still counts, and the
+ * fork's claim only quiets the repo it names, so a fork cannot hide a look-alike of any other.
  */
 export function lookalikeOf(list: readonly KnownName[], subject: Subject): KnownName | null {
   const c = comparable(subject.name)
-  const hits = list.filter((k) => k.kind === subject.kind && k.identity !== subject.identity && looksLike(c, k.name, subject.kind === 'repo' && subject.sameNameCounts === true))
+  const ownFork = (k: KnownName): boolean => subject.kind === 'repo' && subject.repoId !== undefined && k.forkOf === subject.repoId
+  const hits = list.filter((k) => k.kind === subject.kind && k.identity !== subject.identity && looksLike(c, k.name, subject.kind === 'repo' && subject.sameNameCounts === true && !ownFork(k)))
   hits.sort((a, b) => RANK[b.how] - RANK[a.how] || b.at - a.at)
   return hits[0] ?? null
 }
@@ -84,7 +94,14 @@ const HOWS: readonly string[] = ['visited', 'starred', 'followed']
 function isKnownName(k: unknown): k is KnownName {
   if (typeof k !== 'object' || k === null) return false
   const r = k as Record<string, unknown>
-  return (r['kind'] === 'owner' || r['kind'] === 'repo') && typeof r['name'] === 'string' && typeof r['identity'] === 'string' && HOWS.includes(r['how'] as string) && typeof r['at'] === 'number'
+  return (
+    (r['kind'] === 'owner' || r['kind'] === 'repo') &&
+    typeof r['name'] === 'string' &&
+    typeof r['identity'] === 'string' &&
+    HOWS.includes(r['how'] as string) &&
+    typeof r['at'] === 'number' &&
+    (r['forkOf'] === undefined || typeof r['forkOf'] === 'string')
+  )
 }
 
 const keyOf = (network: string): string => `forge.known-names:${network}`

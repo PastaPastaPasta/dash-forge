@@ -6,7 +6,7 @@
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { ExternalLink } from 'lucide-react'
 import { buttonClass } from '@/components/ui/button'
-import { faucetFillUrl, faucetHost } from '@/lib/faucets'
+import { FAUCET_REQUEST_DASH, faucetFillUrl, faucetHost } from '@/lib/faucets'
 
 const LINK = 'text-forge-700 underline dark:text-forge-400'
 
@@ -32,8 +32,11 @@ export function FaucetLinks({ urls, suffix = '' }: { urls: readonly string[]; su
   )
 }
 
-/** The one-tap funding button: `url`'s faucet opened with `address` and `amountDash` filled in. */
-export function FaucetButton({ url, address, amountDash }: { url: string; address: string; amountDash: number }): JSX.Element {
+/**
+ * The one-tap funding button: `url`'s faucet opened with `address` and `amountDash` filled in
+ * ({@link FAUCET_REQUEST_DASH}, enough for a new identity's whole walk, unless given).
+ */
+export function FaucetButton({ url, address, amountDash = FAUCET_REQUEST_DASH }: { url: string; address: string; amountDash?: number }): JSX.Element {
   return (
     <div className="space-y-1" data-testid="faucet-button">
       <a
@@ -45,7 +48,7 @@ export function FaucetButton({ url, address, amountDash }: { url: string; addres
         Get free test DASH <ExternalLink className="h-3.5 w-3.5" aria-hidden />
         <span className="sr-only"> (opens {faucetHost(url)} in a new tab)</span>
       </a>
-      <p className="text-center text-[12px] text-anvil-500 dark:text-anvil-400">Opens {faucetHost(url)} with your deposit address filled in.</p>
+      <p className="text-center text-[12px] text-anvil-500 dark:text-anvil-400">Opens {faucetHost(url)} with your deposit address and {amountDash} test DASH filled in.</p>
     </div>
   )
 }

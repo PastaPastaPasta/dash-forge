@@ -63,6 +63,7 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { useAuth } from '@/contexts/auth-context'
 import { useDpnsName } from '@/hooks/use-dpns-name'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { BetaBadge } from '@/components/ui/beta-badge'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
@@ -89,12 +90,14 @@ export function BotPushSection({
   branches = [],
   me,
   closed = false,
+  disabledReason = null,
   onAction,
 }: {
   access: BotPushAccess
   branches?: readonly GrantableBranch[]
   me: string | null
   closed?: boolean
+  disabledReason?: string | null
   onAction?: (a: PushAction) => void
 }): JSX.Element | null {
   const handle = useHandle(access.bot)
@@ -104,6 +107,7 @@ export function BotPushSection({
   const mine = me !== null && access.grants.some((g) => g.granter === me && g.until > access.now)
   // push access is for a Bot member: someone without that row is offered none
   const canGive = access.botRowAt !== null && !closed
+  const disabled = disabledReason !== null
   if (line === null && s.notes.length === 0 && (onAction === undefined || (!canGive && !mine))) return null
   return (
     <div className="space-y-1" data-testid="bot-push">
@@ -116,32 +120,32 @@ export function BotPushSection({
         </div>
       ) : null}
       {s.notes.map((n) => (
-        <PushNoteLine key={`${n.kind}:${n.grant.id}`} note={n} bot={handle} {...(onAction && !closed ? { onAction } : {})} />
+        <PushNoteLine key={`${n.kind}:${n.grant.id}`} note={n} bot={handle} disabledReason={disabledReason} {...(onAction && !closed ? { onAction } : {})} />
       ))}
       {onAction ? (
         <div className="flex flex-wrap gap-2 pt-1">
           {canGive ? (
-            <Button size="sm" onClick={() => onAction({ kind: 'give', bot: access.bot })} data-testid="bot-push-give">
+            <Button size="sm" disabled={disabled} title={disabledReason ?? undefined} onClick={() => onAction({ kind: 'give', bot: access.bot })} data-testid="bot-push-give">
               Give push access
             </Button>
           ) : null}
           {!closed && s.renewable && s.notes.every((n) => n.kind !== 'renewDue' && n.kind !== 'expired' && n.kind !== 'stale') && s.live.length > 0 ? (
-            <Button size="sm" variant="ghost" onClick={() => onAction({ kind: 'renew', bot: access.bot })} data-testid="bot-push-renew">
+            <Button size="sm" variant="ghost" disabled={disabled} title={disabledReason ?? undefined} onClick={() => onAction({ kind: 'renew', bot: access.bot })} data-testid="bot-push-renew">
               Renew
             </Button>
           ) : null}
           {!isSuspended && s.live.length > 0 ? (
-            <Button size="sm" variant="danger" onClick={() => onAction({ kind: 'suspend', bot: access.bot, granters: s.granters })} data-testid="bot-push-suspend">
+            <Button size="sm" variant="danger" disabled={disabled} title={disabledReason ?? undefined} onClick={() => onAction({ kind: 'suspend', bot: access.bot, granters: s.granters })} data-testid="bot-push-suspend">
               Suspend pushes
             </Button>
           ) : null}
           {isSuspended && s.live.length > 0 ? (
-            <Button size="sm" onClick={() => onAction({ kind: 'resume', bot: access.bot })} data-testid="bot-push-resume">
+            <Button size="sm" disabled={disabled} title={disabledReason ?? undefined} onClick={() => onAction({ kind: 'resume', bot: access.bot })} data-testid="bot-push-resume">
               Resume pushes
             </Button>
           ) : null}
           {mine ? (
-            <Button size="sm" variant="danger" onClick={() => onAction({ kind: 'removeMine', bot: access.bot })} data-testid="bot-push-remove-mine">
+            <Button size="sm" variant="danger" disabled={disabled} title={disabledReason ?? undefined} onClick={() => onAction({ kind: 'removeMine', bot: access.bot })} data-testid="bot-push-remove-mine">
               Remove my push access
             </Button>
           ) : null}
@@ -152,32 +156,32 @@ export function BotPushSection({
 }
 
 /** One note (DESIGN §10's words) and, for a maintainer, what fixes it: Renew, or Give access again. */
-function PushNoteLine({ note, bot, onAction }: { note: PushNote; bot: string; onAction?: (a: PushAction) => void }): JSX.Element {
+function PushNoteLine({ note, bot, disabledReason = null, onAction }: { note: PushNote; bot: string; disabledReason?: string | null; onAction?: (a: PushAction) => void }): JSX.Element {
   const granter = useHandle(note.grant.granter)
   return (
     <p className="flex flex-wrap items-center gap-x-2 text-caution-700 dark:text-caution-400" data-testid="bot-push-note" data-kind={note.kind}>
       <span>{pushNoteWords(note, bot, granter)}</span>
-      {onAction === undefined ? null : <PushNoteFix note={note} onAction={onAction} />}
+      {onAction === undefined ? null : <PushNoteFix note={note} disabledReason={disabledReason} onAction={onAction} />}
     </p>
   )
 }
 
 /** The button that fixes `note`: Renew for an ending, ended or stale grant, Give access again for a gone granter. */
-function PushNoteFix({ note, onAction }: { note: PushNote; onAction: (a: PushAction) => void }): JSX.Element | null {
-  const className = 'hit-area font-medium text-forge-700 hover:underline dark:text-forge-400'
+function PushNoteFix({ note, disabledReason = null, onAction }: { note: PushNote; disabledReason?: string | null; onAction: (a: PushAction) => void }): JSX.Element | null {
+  const className = 'hit-area font-medium text-forge-700 hover:underline disabled:opacity-50 dark:text-forge-400'
   switch (note.kind) {
     case 'renewDue':
     case 'expired':
     case 'stale':
       return (
-        <button type="button" className={className} onClick={() => onAction({ kind: 'renew', bot: note.grant.bot })} data-testid="bot-push-note-renew">
+        <button type="button" className={className} disabled={disabledReason !== null} title={disabledReason ?? undefined} onClick={() => onAction({ kind: 'renew', bot: note.grant.bot })} data-testid="bot-push-note-renew">
           Renew
         </button>
       )
     case 'granterGone': {
       const preset = note.grant.prefix !== undefined ? shortPrefix(note.grant.prefix) : undefined
       return (
-        <button type="button" className={className} onClick={() => onAction({ kind: 'give', bot: note.grant.bot, ...(preset !== undefined ? { preset } : {}) })} data-testid="bot-push-note-give">
+        <button type="button" className={className} disabled={disabledReason !== null} title={disabledReason ?? undefined} onClick={() => onAction({ kind: 'give', bot: note.grant.bot, ...(preset !== undefined ? { preset } : {}) })} data-testid="bot-push-note-give">
           Give access again
         </button>
       )
@@ -273,6 +277,7 @@ function GiveDialog({ home, display, bot, preset, onClose, onSaved }: { home: Re
   const repo = home.repo
   const { sdk, ready } = useSdk(repoContractIds(repo))
   const { signer } = useAuth()
+  const guard = useWriteGuard()
   const handle = useHandle(bot)
   const named = useDpnsName(bot) !== undefined
   const now = useMemo(() => Date.now(), [])
@@ -305,8 +310,9 @@ function GiveDialog({ home, display, bot, preset, onClose, onSaved }: { home: Re
   // an ended access is refused at signing ("change its access first"): say it before
   const current = read.data?.access.notice ?? null
   const ended = current !== null && !noticeLiveAt(current.notice, now)
-  const problem = giveProblem({ closed, display, handle, readError: read.error, ended, built, end })
+  const problem = giveProblem({ closed, display, handle, readError: read.error, ended, built, end }) ?? guard.disabledReason
   const requests = 'error' in built ? [] : built.requests
+  const cost = pushChangeCost(requests.length)
   const resumes = read.data === null ? null : suspendedBy(read.data.access)
   const unprotected = !matchesProtected(`refs/heads/${home.defaultBranch}`, home.config?.protectedPatterns ?? []) && requests.some((r) => coversBranch(r, home.defaultBranch))
   const policy: PushPolicy = { fastForwardOnly: !force, deleteOwnOnly: !force, openPrNotPush: openPr }
@@ -322,12 +328,13 @@ function GiveDialog({ home, display, bot, preset, onClose, onSaved }: { home: Re
       onClose={onClose}
       title={`Let ${handle} push?`}
       description={WHO_STOPS}
-      cost={closed || read.data !== null || read.error !== null ? pushChangeCost(requests.length) : 'pending'}
+      cost={closed || read.data !== null || read.error !== null ? cost : 'pending'}
       confirmLabel="Give push access"
       {...(problem !== null ? { blocked: <p className="text-dense text-danger-700 dark:text-danger-400" data-testid="push-problem">{problem}</p> } : {})}
       onConfirm={async (intent) => {
         if (problem !== null || typeof end !== 'number') throw new Error(problem ?? 'Give a date like 2026-11-30.')
         if (sdk === null || signer === null) throw new Error('Sign in to change what a bot may do.')
+        if (!guard.check(cost, 'core', 'give push access')) throw new Error(guard.disabledReason ?? 'Finish the step that opened, then try again.')
         await givePush(sdk, signer, repo, { bot, name: handle, display }, { requests, until: end, policy }, intent)
         onSaved()
       }}
@@ -447,6 +454,7 @@ function RenewDialog({ home, display, bot, onClose, onSaved }: { home: RepoHome;
   const repo = home.repo
   const { sdk, ready } = useSdk(repoContractIds(repo))
   const { signer, identity } = useAuth()
+  const guard = useWriteGuard()
   const handle = useHandle(bot)
   const now = useMemo(() => Date.now(), [])
   const [day, setDay] = useState(() => dayIn(now + 30 * DAY_MS))
@@ -465,19 +473,21 @@ function RenewDialog({ home, display, bot, onClose, onSaved }: { home: RepoHome;
   const end = endOf(day, now)
   const plan = read.data?.plan ?? []
   const deletes = plan.reduce((n, t) => n + t.old.filter((g) => g.granter === identity).length, 0)
-  const problem = renewProblem({ closed, display, handle, readError: read.error, refused: read.data === null ? undefined : read.data.refused, planned: plan.length, end })
+  const cost = pushChangeCost(plan.length, deletes)
+  const problem = renewProblem({ closed, display, handle, readError: read.error, refused: read.data === null ? undefined : read.data.refused, planned: plan.length, end }) ?? guard.disabledReason
   return (
     <ConfirmDialog
       open
       onClose={onClose}
       title={`Renew ${handle}'s push access?`}
       description="Each branch it may push to gets a new end date. The older access you gave it is removed."
-      cost={closed || read.data !== null ? pushChangeCost(plan.length, deletes) : 'pending'}
+      cost={closed || read.data !== null ? cost : 'pending'}
       confirmLabel="Renew"
       {...(problem !== null ? { blocked: <p className="text-dense text-danger-700 dark:text-danger-400" data-testid="push-problem">{problem}</p> } : {})}
       onConfirm={async (intent) => {
         if (typeof end !== 'number') throw new Error(end.error)
         if (sdk === null || signer === null) throw new Error('Sign in to change what a bot may do.')
+        if (!guard.check(cost, 'core', 'renew push access')) throw new Error(guard.disabledReason ?? 'Finish the step that opened, then try again.')
         await renewPush(sdk, signer, repo, { bot, name: handle, display }, end, intent)
         onSaved()
       }}
@@ -535,14 +545,17 @@ function NoticeChangeDialog({
   const repo = home.repo
   const { sdk } = useSdk(repoContractIds(repo))
   const { signer } = useAuth()
+  const guard = useWriteGuard()
   const handle = useHandle(action.bot)
   const about = { bot: action.bot, name: handle, display }
   const noticeCost = previewCredits(noticeCredits(repo.visibility === 'private'))
-  const run = async (write: (s: NonNullable<typeof sdk>, a: NonNullable<typeof signer>) => Promise<void>): Promise<void> => {
+  const run = async (need: ReturnType<typeof previewCredits>, label: string, write: (s: NonNullable<typeof sdk>, a: NonNullable<typeof signer>) => Promise<void>): Promise<void> => {
     if (sdk === null || signer === null) throw new Error('Sign in to change what a bot may do.')
+    if (!guard.check(need, 'core', label)) throw new Error(guard.disabledReason ?? 'Finish the step that opened, then try again.')
     await write(sdk, signer)
     onSaved()
   }
+  const blocked = guard.disabledReason !== null ? <p className="text-dense text-danger-700 dark:text-danger-400">{guard.disabledReason}</p> : undefined
   if (action.kind === 'suspend') {
     return (
       <ConfirmDialog
@@ -552,7 +565,8 @@ function NoticeChangeDialog({
         description="It stops pushing at once."
         cost={noticeCost}
         confirmLabel="Suspend"
-        onConfirm={() => run((s, a) => suspendPush(s, a, repo, about))}
+        {...(blocked !== undefined ? { blocked } : {})}
+        onConfirm={() => run(noticeCost, 'suspend pushes', (s, a) => suspendPush(s, a, repo, about))}
         successNote="Suspended"
       >
         <p className="text-dense text-anvil-700 dark:text-anvil-200" data-testid="push-suspend-who">
@@ -570,20 +584,23 @@ function NoticeChangeDialog({
         description="It can push again under the push access it still has."
         cost={noticeCost}
         confirmLabel="Resume"
-        onConfirm={() => run((s, a) => resumePush(s, a, repo, about))}
+        {...(blocked !== undefined ? { blocked } : {})}
+        onConfirm={() => run(noticeCost, 'resume pushes', (s, a) => resumePush(s, a, repo, about))}
         successNote="Resumed"
       />
     )
   }
+  const removeCost = pushChangeCost(0, 1)
   return (
     <ConfirmDialog
       open
       onClose={onClose}
       title={`Remove ${handle}'s push access?`}
       description={`${handle} can no longer push under the access you gave it. What it pushed stays.`}
-      cost={pushChangeCost(0, 1)}
+      cost={removeCost}
       confirmLabel="Remove"
-      onConfirm={() => run((s, a) => removeMyPush(s, a, repo, about))}
+      {...(blocked !== undefined ? { blocked } : {})}
+      onConfirm={() => run(removeCost, 'remove push access', (s, a) => removeMyPush(s, a, repo, about))}
       successNote="Push access removed"
     />
   )

@@ -52,6 +52,12 @@ function Dash({ credits, signed = false, balance = false }: { credits: number; s
   )
 }
 
+/** How the balance moved since the ledger began, before its unsigned amount. */
+function balanceMove(change: number): string {
+  if (creditsAsDash(Math.abs(change)) === '0') return 'balance unchanged'
+  return change < 0 ? 'balance down ' : 'balance up '
+}
+
 /** A write's preview as it was shown: its range (steady to upper bound), or its one figure. */
 function Estimate({ row }: { row: SpendRow }): JSX.Element {
   const min = row.estimateMinCredits
@@ -200,18 +206,23 @@ export function SpendPanel(): JSX.Element {
       ) : null}
       {rec ? (
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="spend-reconcile" data-unexplained={rec.unexplained}>
-          Since the ledger began: <Dash credits={since?.allTime ?? 0} /> spent
+          Since this browser began recording: {(since?.allTime ?? 0) < 0 ? 'refunded' : 'spent'} <Dash credits={Math.abs(since?.allTime ?? 0)} /> here
           {since !== null && since.credited > 0 ? (
             <>
-              , <Dash credits={since.credited} signed balance /> topped up here
+              , topped up <Dash credits={since.credited} balance /> here
             </>
           ) : null}{' '}
-          · balance <Dash credits={rec.balanceChange} signed balance /> ·{' '}
+          · {balanceMove(rec.balanceChange)}
+          {creditsAsDash(Math.abs(rec.balanceChange)) === '0' ? null : <Dash credits={Math.abs(rec.balanceChange)} balance />} ·{' '}
           {creditsAsDash(Math.abs(rec.unexplained)) === '0' ? (
-            'all of it in the ledger'
+            'all of it recorded here'
+          ) : rec.unexplained > 0 ? (
+            <>
+              <Dash credits={rec.unexplained} balance /> added elsewhere (a top-up not made here)
+            </>
           ) : (
             <>
-              <Dash credits={rec.unexplained} signed balance /> not in the ledger ({rec.unexplained > 0 ? 'top-ups made elsewhere' : 'other apps or keys'})
+              <Dash credits={-rec.unexplained} balance /> spent outside this browser (dg, other devices or apps)
             </>
           )}
         </p>

@@ -2,8 +2,8 @@
 //! parent's (`forge_core::fork::sync_fork`). The fork's default branch follows the parent's
 //! default branch; another branch (`--branch`) follows the parent's branch of the same name.
 //!
-//! Only a fast-forward is written: the parent's packs the fork does not record yet are recorded
-//! by reference (nothing uploaded), then one ref update moves the branch from its tip to the
+//! The fork copies new packs when a storage profile is available, or records them by reference
+//! with `--no-copy`. One ref update fast-forwards the branch from its tip to the
 //! parent's. A fork branch with commits of its own is never moved: when both sides moved, `dg`
 //! says so (E105) and names the pull request that merges the parent's commits into the fork.
 //!

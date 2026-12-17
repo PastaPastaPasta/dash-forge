@@ -53,7 +53,7 @@ async function quorumSwitch(page: Page): Promise<{ down: boolean; hits: number }
 }
 
 test.describe('network resilience', () => {
-  test('nr-1. Slow 3G: shell first, SDK download with progress, no chunk timeout', async ({ page, context, browserName }) => {
+  test('nr-1. Slow 3G: shell first, SDK download with progress, no chunk timeout', { tag: '@slow' }, async ({ page, context, browserName }) => {
     test.skip(browserName !== 'chromium', 'network throttling goes through the DevTools protocol, which only Chromium has')
     test.setTimeout(8 * 60_000)
     const { errors } = collectPageErrors(page)
@@ -175,8 +175,10 @@ test.describe('network resilience', () => {
     page.on('console', (m) => { if (/Quorum not found in cache/.test(m.text())) quorumErrors.push(m.text()) })
     await page.goto(repoUrl(), { waitUntil: 'domcontentloaded' })
     await expect(README(page)).toBeVisible({ timeout: 90_000 })
-    // The first connect's two lists (current + previous) were stale; the reconnect fetched both again.
-    expect(served).toBeGreaterThanOrEqual(4)
+    // The first connect's two lists (current + previous) were stale; the current list was
+    // fetched again (the SDK's own refetch on the miss, or the reconnect). A list asked for again
+    // within QUORUM_REUSE_MS gets the answer just received, so `previous` may not be.
+    expect(served).toBeGreaterThanOrEqual(3)
     await expect(page.getByText(/Quorum not found in cache/)).toHaveCount(0)
     await shot(page, 'nr-4-rotated-quorum-recovered')
     expect(errors).toEqual([])
@@ -251,6 +253,7 @@ test.describe('network resilience: refresh under navigation and writes', () => {
     const name = `nr6-${Date.now().toString(36)}`
     await page.getByLabel('Repository name').fill(name)
     // Not about members-only content: create without it (on by default where the browser holds a key).
+    await page.getByTestId('new-members-details').evaluate((d) => ((d as HTMLDetailsElement).open = true))
     await page.getByTestId('repo-members-only').uncheck()
     await page.getByRole('button', { name: 'Create repository' }).click()
     const dialog = page.getByRole('dialog')

@@ -1,7 +1,7 @@
 'use client'
 
 import type { MergeContent } from '@/lib/rules/merge-content'
-import { shellWord } from '@/lib/view/repo-commands'
+import { gitNetworkArgs, shellWord } from '@/lib/view/repo-commands'
 import { readCommit, type ObjectReader } from '@/lib/view/tree-nav'
 import { useAsync } from '@/hooks/use-async'
 import { CopyRow } from '@/components/ui/copy-row'
@@ -66,7 +66,7 @@ export function PullSourceCheckout({ deleted, sourceMissing, checkout, headOid, 
         <>
           <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">For the PR&apos;s original commits, fetch its head from the source repo:</p>
           <CopyRow
-            text={`git fetch ${shellWord(`dash://${source.ownerId}/${source.name}`)} ${shellWord(originalHead)} && git switch --detach ${shellWord(originalHead)}`}
+            text={`git ${gitNetworkArgs()} fetch ${shellWord(`dash://${source.ownerId}/${source.name}`)} ${shellWord(originalHead)} && git switch --detach ${shellWord(originalHead)}`}
             label="Copy the original commits checkout command"
             className="mt-2"
           />

@@ -14,18 +14,19 @@
  * Request budget, signed out: search 1 composite per page; a topic 2 (its tags, then those repos); trending, most starred and most forked
  * 2 each (a proved ranked read, then the ranked repos in one composite); recent 1
  * composite per page (its pushes feed "Recently active", its first 24 repos "Recently released").
+ * Signed-in assignments fetch missing repo names in batches of up to 100.
  */
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Award, CircleDot, Compass, Flame, Hash, Info, GitBranch, GitFork, GitPullRequest, History, Package, Search, Star, UserCheck, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { SignInButton } from '@/components/sign-in-button'
 import { RepoCard } from '@/components/repo-card'
 import { Button } from '@/components/ui/button'
-import { ErrorState, Spinner } from '@/components/ui/states'
+import { CardGridSkeleton, ErrorState, SkeletonCard, Spinner } from '@/components/ui/states'
 import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform-status'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
 import { useAuth } from '@/contexts/auth-context'
@@ -36,12 +37,17 @@ import { useSdk } from '@/hooks/use-sdk'
 import { ACTIVE_NETWORK, NETWORKS, networkName, type Network } from '@/lib/constants'
 import { dropTestFixtures, isTestFixture, listShowcaseRepos, showcaseFor } from '@/lib/view/showcase'
 import { ForgeIntro } from '@/components/forge-intro'
-import { listReposByOwner, plural, resolveDpnsName, timeAgo, type DiscoveredRepo } from '@/lib/view'
+import { listReposByOwner, plural, resolveDpnsName, timeAgo, type ConnectionTrust, type DiscoveredRepo } from '@/lib/view'
 import { MIN_STARGAZERS } from '@/lib/repo/trending'
 import { curates } from '@/lib/view/curation'
+import { parseJump } from '@/lib/view/jump'
 import { DOCS } from '@/lib/docs-links'
-import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchPrefix, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
+import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
 import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
+import { resolveOwner } from '@/lib/repo'
+import { orgResults, repoResults, searchBoxText, searchTerms } from '@/lib/view/search'
+import { ORGS_ON, useOrgRecords } from '@/hooks/use-orgs'
+import { SearchResults } from '@/components/explore/search-results'
 import { trendingNote, trendingWindowStart, type TrendingWindow } from '@/lib/repo/trending'
 import { useStarShape } from '@/hooks/use-star-shape'
 import {
@@ -60,7 +66,7 @@ const MY_REPOS_MAX = 50
 /** The assignment / mention scan looks at this many repos (one feed read each, 3 at a time). */
 const SCAN_REPOS_MAX = 20
 
-/** Explore reads on past test fixtures until "Recent repos" shows this many, at most FILL_PAGES pages in all. */
+/** Explore reads on past test fixtures until it has this many recent repos to show, at most FILL_PAGES pages in all. */
 const FILL_SHOWN = 6
 const FILL_PAGES = 4
 
@@ -72,9 +78,33 @@ const UNWEIGHTED = 'Counts are unweighted: every identity counts once, however n
 const TRENDING_FLOOR = `A repo needs ${MIN_STARGAZERS} new stars to be listed. ${UNWEIGHTED}`
 const STARRED_FLOOR = `A repo needs ${MIN_STARGAZERS} stars to be listed. ${UNWEIGHTED}`
 
+/** Honest subtitle reflecting the actual Platform connection and proof-verification state. */
+export function exploreSubtitle(
+  connection: ConnectionTrust,
+  network: Network,
+  connectError: 'retrying' | 'stopped' | null = null,
+): string {
+  const net = networkName(NETWORKS[network])
+  if (connection === 'connecting' && connectError !== null) {
+    return connectError === 'stopped' ? `Could not reach ${net}.` : `Could not reach ${net} — retrying.`
+  }
+  switch (connection) {
+    case 'trusted':
+      return `Verified in your browser on ${net}.`
+    case 'connecting':
+      return `Connecting to ${net}…`
+    case 'offline':
+      return `Offline — showing what was verified earlier on ${net}.`
+    case 'clock':
+      return `Device clock disagrees with ${net} — reads paused.`
+    case 'untrusted':
+      return `Connected to ${net} (proofs could not be verified).`
+  }
+}
+
 export function ExploreClient(): JSX.Element {
-  const { sdk, ready, network, status: sdkStatus, retry: retrySdk } = useSdk()
-  const { identity, locked } = useAuth()
+  const { sdk, ready, connection, network, status: sdkStatus, retry: retrySdk } = useSdk()
+  const { identity, locked, resuming } = useAuth()
   const forge = NETWORKS[network].v2
   const on = ready && sdk !== null && forge !== null
 
@@ -83,6 +113,8 @@ export function ExploreClient(): JSX.Element {
   const hasShowcase = showcaseFor(ACTIVE_NETWORK.key).length > 0
   const featured = useAsync(() => listShowcaseRepos(sdk!, network, ACTIVE_NETWORK.key), [ready, network], { enabled: on && hasShowcase })
   const [trendWindow, setTrendWindow] = useState<TrendingWindow>('week')
+  // Until the reader picks a window, Trending stays out of the layout until it has rows to show.
+  const [trendPicked, setTrendPicked] = useState(false)
   const trending = useAsync(() => rankedRepos(sdk!, trendWindow, { network, limit: TOP_N }), [ready, network, trendWindow], { enabled: on })
   // The note follows the deployment's star shape, as Settings → Stars does (QW4-018).
   const starShape = useStarShape(forge)
@@ -102,10 +134,18 @@ export function ExploreClient(): JSX.Element {
   const starredShown = withoutFixtures(starred)
   const forkedShown = withoutFixtures(forked)
   // Pushes rode along with the repos already read; rank those by activity (the section says so).
+  const pushesComplete = recent.pushesComplete && [starred.data, trending.data, forked.data].every((d) => d?.pushesComplete ?? true)
   const active = useMemo(
-    () => recentlyActive([recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))], TOP_N),
+    () => recentlyActive([recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))], TOP_N, { now: Date.now() }),
     [recentShown, starred.data, trending.data, forked.data],
   )
+  const activeSection = activeState(recent, [starredShown, trendingShown, forkedShown], active)
+  // "More repos" lists the recent repos Recently active does not, once it has settled, so a card
+  // never shows in both.
+  const moreRepos = useMemo(() => {
+    const above = new Set(active.map((r) => r.key))
+    return recentShown.filter((r) => !above.has(r.key))
+  }, [active, recentShown])
   // Nothing on the network but test fixtures (or nothing at all): say what Forge is and how to start.
   const quiet = recent.settled && !recent.hasMore && recentShown.length === 0
   // A page of nothing but fixtures would leave "Recent repos" a bare "Load more": read on by
@@ -114,11 +154,18 @@ export function ExploreClient(): JSX.Element {
   const [fills, setFills] = useState({ network, n: 0 })
   const autoFills = fills.network === network ? fills.n : 0
   const filling = recent.settled && !recent.loading && recent.error === null && recent.hasMore && recentShown.length < FILL_SHOWN && autoFills < FILL_PAGES - 1
+  // Whether the page read in flight is one of those (not the reader's own "Load more").
+  const autoRead = useRef(false)
+  useEffect(() => {
+    if (!recent.loading) autoRead.current = false
+  }, [recent.loading])
   useEffect(() => {
     if (!filling) return
     setFills({ network, n: autoFills + 1 })
+    autoRead.current = true
     recent.loadMore()
   }, [filling, recent, network, autoFills])
+  const reading = filling || (recent.loading && autoRead.current)
   // The first page's repos, read once (later pages do not re-read releases).
   const recentRepos = useMemo(() => dropTestFixtures(recent.repos.slice(0, REPO_PAGE)), [recent.repos])
   const releases = useAsync(() => latestReleases(sdk!, forge!, recentRepos.map(repoLite)), [recentRepos.map((r) => r.key).join(',')], {
@@ -127,6 +174,9 @@ export function ExploreClient(): JSX.Element {
 
   const me = identity ?? ''
   const signedIn = on && identity !== null
+  useEffect(() => {
+    if (signedIn && window.location.hash === '#mine') document.getElementById('mine')?.scrollIntoView()
+  }, [signedIn])
   const mine = useAsync(() => listReposByOwner(sdk!, me, { network, limit: MY_REPOS_MAX }), [me, network], { enabled: signedIn })
   const issues = useAsync(() => listMyTargets(sdk!, forge!, me, 'issue'), [me, 'issues'], { enabled: signedIn })
   const pulls = useAsync(() => listMyTargets(sdk!, forge!, me, 'pull'), [me, 'pulls'], { enabled: signedIn })
@@ -139,6 +189,10 @@ export function ExploreClient(): JSX.Element {
     [me, 'stars'],
     { enabled: signedIn },
   )
+  // Search matches names inside these (no read of its own): mine, and the recent page.
+  const known = useMemo(() => [...(mine.data?.owned ?? []), ...(mine.data?.member ?? []), ...recent.repos], [mine.data, recent.repos])
+  const knownSettled = !resuming && (!signedIn || mine.settled) && (recent.settled || recent.error !== null)
+  const knownFailed = recent.error !== null || (signedIn && mine.error !== null)
   // Assigned / mentioned: no index, so scan the repos I own or belong to (the inbox's set).
   const owned = mine.data?.owned ?? []
   const memberOf = [...owned, ...(mine.data?.member ?? [])]
@@ -165,8 +219,8 @@ export function ExploreClient(): JSX.Element {
             <h1 className="flex items-center gap-2 text-2xl">
               <Compass className="h-6 w-6 text-fg-muted" aria-hidden /> Explore
             </h1>
-            <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300">
-              Verified in your browser on {networkName(NETWORKS[network])}.
+            <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300" data-testid="explore-subtitle">
+              {exploreSubtitle(connection, network, sdkStatus.phase === 'error' ? (sdkStatus.stopped ? 'stopped' : 'retrying') : null)}
             </p>
             {curates() || fixturesLeftOut ? (
               <details className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">
@@ -192,14 +246,10 @@ export function ExploreClient(): JSX.Element {
           </div>
         </header>
 
-        {sdkStatus.phase === 'error' ? (
-          <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={recent.settled} />
-        ) : sdkStatus.phase === 'downloading' ? (
-          <DownloadProgressBar status={sdkStatus} />
-        ) : null}
+        {sdkStatus.phase === 'error' ? <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={recent.settled} /> : null}
 
         <Suspense fallback={null}>
-          <ExploreSearch on={on} network={network} />
+          <ExploreSearch on={on} network={network} known={known} knownSettled={knownSettled} knownFailed={knownFailed} />
         </Suspense>
 
         {hasShowcase ? (
@@ -222,18 +272,17 @@ export function ExploreClient(): JSX.Element {
           title="Recently active"
           testId="explore-recently-updated"
           icon={History}
-          state={activeState(recent, [starredShown, trendingShown, forkedShown], active)}
+          state={activeSection}
+          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
           empty="No repos to show yet."
-          note={`Newest first, by a push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days or else by creation. Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
-            recent.pushesComplete && (starred.data?.pushesComplete ?? true) && (trending.data?.pushesComplete ?? true) && (forked.data?.pushesComplete ?? true)
-              ? ''
-              : ' Each read looks at the newest 100 pushes of its repos; a push past those 100 is not counted here.'
+          note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created.${recent.fallback ? '' : ' New repos read in full with no push are left out.'} Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
+            pushesComplete ? '' : ' Each read looks at the newest 100 pushes of its repos; a push past those 100 is not counted here.'
           }`}
           partial={() =>
             recent.fallback ? 'This node refused the combined read, so recent repos came without their pushes and are ranked by when they were created.' : null
           }
         >
-          {(d) => <RepoGrid repos={d} />}
+          {(d) => <FirstCards repos={d} pending={reading} />}
           {(d) => d.length === 0}
         </Section>
 
@@ -242,8 +291,17 @@ export function ExploreClient(): JSX.Element {
           testId="explore-trending"
           icon={Flame}
           state={trendingShown}
-          headerAction={<TrendWindowToggle value={trendWindow} onChange={setTrendWindow} />}
+          headerAction={
+            <TrendWindowToggle
+              value={trendWindow}
+              onChange={(w) => {
+                setTrendPicked(true)
+                setTrendWindow(w)
+              }}
+            />
+          }
           hideWhenEmpty={trendWindow === 'week'}
+          hideWhileLoading={!trendPicked}
           empty={onlyFixtures(trending) ? ONLY_FIXTURES : trendWindow === 'week' ? `No repo has ${MIN_STARGAZERS} new stars in the last week.` : `No repo has ${MIN_STARGAZERS} new stars since ${todayStart ?? '00:00 UTC'} yet.`}
           note={`${trendNote} ${TRENDING_FLOOR}`}
           partial={missingNote}
@@ -286,7 +344,7 @@ export function ExploreClient(): JSX.Element {
 
 
         {signedIn ? (
-          <div className="space-y-8" data-testid="explore-mine">
+          <div id="mine" className="scroll-mt-20 space-y-8" data-testid="explore-mine">
             <Section title="My repos" icon={GitBranch} state={mine} empty="You don't own any repos yet." emptyAction={<NewRepoLink />}>
               {() => (
                 <>
@@ -336,19 +394,31 @@ export function ExploreClient(): JSX.Element {
               {(d) => d.assigned.length + d.mentioned.length === 0}
             </Section>
           </div>
-        ) : on ? (
+        ) : identity === null && !resuming ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-anvil-200 px-4 py-2.5 text-dense dark:border-anvil-800">
             <span className="text-anvil-600 dark:text-anvil-300">{locked ? 'Unlock' : 'Sign in'} to see your repos, issues, pull requests and stars.</span>
             <SignInButton size="sm" variant="outline" />
           </div>
         ) : null}
 
-        <Section title="Recent repos" testId="explore-recent-repos" icon={GitBranch} state={pagesState(recent, recentShown)} empty="No repos on this network yet." emptyAction={<NewRepoLink />}>
+        <span hidden data-testid="explore-recent-read" data-read={recent.repos.length} data-pages={1 + autoFills} data-first={recentRepos.length} data-settled={String(activeSection.data !== null && !reading)} />
+        <Section
+          title="More repos"
+          testId="explore-recent-repos"
+          icon={GitBranch}
+          state={activeSection.data === null ? { ...pagesState(recent), data: null } : pagesState(recent, moreRepos)}
+          empty="No repos on this network yet."
+          emptyAction={<NewRepoLink />}
+          hideWhenEmpty={!quiet}
+          // A short network's repos all fit Recently active: no skeleton for a section that then hides.
+          hideWhileLoading={recent.settled && !recent.hasMore && recentShown.length <= TOP_N}
+          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton />}
+          note="Newest created first. Repos under Recently active are not repeated here."
+        >
           {(d) => (
             <>
-              <span hidden data-testid="explore-recent-read" data-read={recent.repos.length} data-pages={1 + autoFills} />
               <FallbackNote pages={recent} />
-              <PagedGrid repos={d} pages={recent} what="repos" />
+              <PagedGrid repos={d} pages={recent} what="repos" hiddenNote={recentShown.length > 0 ? 'The newest repos are under Recently active above. Load more to see older ones.' : undefined} />
             </>
           )}
           {(d) => d.length === 0 && !recent.hasMore}
@@ -368,7 +438,10 @@ export function ExploreClient(): JSX.Element {
               {d.rows.map((r) => (
                 <li key={`${r.repo.id}:${r.tagName}`} data-testid="release-row" className="flex flex-wrap items-center gap-2 px-4 py-2 text-dense">
                   <Package className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden />
-                  <Link href={repoHref('/repo/tags', { owner: r.repo.ownerId, name: r.repo.name, repoId: r.repo.id })} className="hit-area font-mono hover:underline">
+                  <Link
+                    href={repoHref('/repo/release', { owner: r.repo.ownerId, name: r.repo.name, repoId: r.repo.id }, { tag: r.tagName })}
+                    className="hit-area font-mono hover:underline"
+                  >
                     {r.repo.name} {r.tagName}
                   </Link>
                   {r.name && r.name !== r.tagName ? <span className="text-anvil-600 dark:text-anvil-300">{r.name}</span> : null}
@@ -384,16 +457,49 @@ export function ExploreClient(): JSX.Element {
   )
 }
 
-/** The repo-name search: the box writes `?q=`, and the results page through the `repo.name` index. */
-function ExploreSearch({ on, network }: { on: boolean; network: Network }): JSX.Element {
+/**
+ * The search (the box and the header's Enter write `?q=`): repos through the `repo.name` index
+ * (one composite per page) plus names containing the text among `known`, the profile the text
+ * names exactly (one DPNS read), and the organizations remembered here (no read).
+ */
+function ExploreSearch({
+  on,
+  network,
+  known,
+  knownSettled,
+  knownFailed,
+}: {
+  on: boolean
+  network: Network
+  known: readonly DiscoveredRepo[]
+  knownSettled: boolean
+  knownFailed: boolean
+}): JSX.Element {
   const { sdk } = useSdk()
   // Search lives in the URL (`?q=`), so a search can be shared and survives a reload.
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
   const q = (params.get('q') ?? '').trim()
-  const prefix = searchPrefix(q)
-  const search = useRepoPages<string>((after) => searchRepos(sdk!, q, { network, after }), `${network}:${q}`, on && prefix !== null)
+  const terms = useMemo(() => searchTerms(q), [q])
+  const { prefix, dpnsLabel, identityId } = terms
+  const search = useRepoPages<string>((after) => searchRepos(sdk!, prefix ?? '', { network, after }), `${network}:${prefix}`, on && prefix !== null)
+  const named = useAsync(() => resolveOwner(sdk!, dpnsLabel!), [network, dpnsLabel], { enabled: on && dpnsLabel !== null && identityId === null })
+  const records = useOrgRecords()
+  const orgs = useMemo(() => (ORGS_ON ? orgResults(records, terms) : null), [records, terms])
+  const repos = useMemo(() => repoResults(search.repos, known, terms.needle), [search.repos, known, terms.needle])
+  const setQuery = (text: string): void => {
+    const jump = parseJump(text, false)
+    if (jump?.kind === 'repo' && jump.number === undefined) {
+      router.push(repoHref('/repo', { owner: jump.owner, name: jump.name }))
+      return
+    }
+    const next = new URLSearchParams(params.toString())
+    if (text === '') next.delete('q')
+    else next.set('q', text)
+    const qs = next.toString()
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+  }
   const topic = (params.get('topic') ?? '').trim().toLowerCase()
   const topicValid = TOPIC_PATTERN.test(topic) && topic.length <= MAX_TOPIC_CHARS
   const tagged = useAsync(() => reposWithTopic(sdk!, topic, { network }), [network, topic], { enabled: on && topicValid })
@@ -433,39 +539,34 @@ function ExploreSearch({ on, network }: { on: boolean; network: Network }): JSX.
           </p>
         )
       ) : null}
-      <SearchBox
-        initial={q}
-        onSearch={(text) => {
-          const next = new URLSearchParams(params.toString())
-          if (text === '') next.delete('q')
-          else next.set('q', text)
-          const qs = next.toString()
-          router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
-        }}
-      />
+      <SearchBox initial={q} onSearch={setQuery} />
       {q !== '' ? (
-        prefix === null ? (
-          <p role="status" className="rounded-lg border border-dashed border-anvil-300 px-4 py-3 text-dense text-anvil-600 dark:border-anvil-700 dark:text-anvil-300" data-testid="explore-search-invalid">
-            Repo names use only a-z, 0-9, dot, dash and underscore, so no repo name starts with “{q}”.
-          </p>
-        ) : (
-          <Section
-            title={`Repos starting with “${prefix}”`}
-            testId="explore-search-results"
-            icon={Search}
-            state={pagesState(search)}
-            empty={`No repo name starts with “${prefix}”.`}
-            note="Matched on the repo name index, A to Z. Descriptions and code are not searched: that needs an indexer."
-          >
-            {(d) => (
-              <>
-                <FallbackNote pages={search} />
-                <PagedGrid repos={d} pages={search} what="results" />
-              </>
-            )}
-            {(d) => d.length === 0 && !search.hasMore}
-          </Section>
-        )
+        <SearchResults
+          terms={terms}
+          repos={{
+            rows: repos,
+            settled: (prefix === null || search.settled || search.error !== null) && knownSettled,
+            firstPageRead: search.settled,
+            incomplete: knownFailed,
+            loading: search.loading,
+            error: search.error,
+            hasMore: search.hasMore,
+            loadMore: search.loadMore,
+            reload: search.reload,
+          }}
+          profile={{
+            id: identityId ?? named.data ?? null,
+            settled: identityId !== null || dpnsLabel === null || named.settled,
+            error: named.error,
+            reload: named.reload,
+          }}
+          orgs={orgs}
+          onClear={() => {
+            setQuery('')
+            document.getElementById('explore-search')?.focus()
+          }}
+          repoNote={<FallbackNote pages={search} />}
+        />
       ) : null}
     </>
   )
@@ -498,6 +599,8 @@ function Section<T>({
   emptyAction,
   headerAction,
   hideWhenEmpty = false,
+  hideWhileLoading = hideWhenEmpty,
+  skeleton,
   note,
   partial,
   children: [render, isEmpty],
@@ -511,6 +614,13 @@ function Section<T>({
   headerAction?: ReactNode
   /** A read that settled with nothing to list (and nothing missing) shows no section at all. */
   hideWhenEmpty?: boolean
+  /**
+   * Show no section until the first read settles (default: `hideWhenEmpty`), so a list that
+   * usually settles empty does not appear and vanish again, moving everything under it.
+   */
+  hideWhileLoading?: boolean
+  /** What stands in for the rows until the first read settles, as tall as they are. */
+  skeleton?: ReactNode
   note?: string
   partial?: (d: T) => string | null
   children: [(d: T) => ReactNode, (d: T) => boolean]
@@ -519,6 +629,7 @@ function Section<T>({
   if (hideWhenEmpty && state.error === null && state.data !== null && isEmpty(state.data) && !partial?.(state.data)) {
     return <section hidden data-testid={id} data-empty-section="true" />
   }
+  if (hideWhileLoading && state.error === null && state.data === null) return <section hidden data-testid={id} aria-busy="true" />
   return (
     <section aria-labelledby={id} data-testid={id}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -545,7 +656,9 @@ function Section<T>({
             render(state.data)
           )}
         </>
-      ) : null}
+      ) : (
+        skeleton ?? null
+      )}
       {note ? (
         <details className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">
           <summary className="w-fit cursor-pointer hover:text-anvil-700 coarse:inline-flex coarse:min-h-11 coarse:min-w-11 coarse:items-center dark:hover:text-anvil-200">
@@ -614,11 +727,15 @@ function RankedGrid({ repos, unit }: { repos: RankedRepos['repos']; unit: string
   return (
     <ol className="grid grid-cols-1 gap-3 sm:auto-rows-fr sm:grid-cols-2 lg:grid-cols-3" data-testid="ranked-grid">
       {repos.map((r, i) => (
-        <li key={r.key} className="relative" data-testid="ranked-row" data-repo-id={r.key} data-count={r.rankCount}>
-          <span className="absolute right-2 top-2 z-10 rounded bg-anvil-100 px-1.5 font-mono text-[11px] text-anvil-600 dark:bg-anvil-800 dark:text-anvil-300" aria-label={`rank ${i + 1}, ${plural(r.rankCount, unit)}`}>
-            #{i + 1} · {plural(r.rankCount, unit)}
-          </span>
-          <RepoCard repo={r} />
+        <li key={r.key} data-testid="ranked-row" data-repo-id={r.key} data-count={r.rankCount}>
+          <RepoCard
+            repo={r}
+            badge={
+              <span className="rounded bg-anvil-100 px-1.5 py-0.5 font-mono text-[11px] text-anvil-600 dark:bg-anvil-800 dark:text-anvil-300" aria-label={`rank ${i + 1}, ${plural(r.rankCount, unit)}`}>
+                #{i + 1} · {plural(r.rankCount, unit)}
+              </span>
+            }
+          />
         </li>
       ))}
     </ol>
@@ -631,14 +748,16 @@ function activeState(recent: RepoPages, ranked: readonly AsyncState<unknown>[], 
   return { data: settled ? rows : null, loading: recent.loading || ranked.some((r) => r.loading), error: recent.settled ? null : recent.error, reload: recent.reload }
 }
 
-/** The repo-name search box: submits into `?q=` (Enter or the button; empty clears it). */
+const SEARCH_BOX = searchBoxText(ORGS_ON)
+
+/** The search box: submits into `?q=` (Enter or the button; empty clears it). */
 function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: string) => void }): JSX.Element {
   const [text, setText] = useState(initial)
   useEffect(() => setText(initial), [initial])
   return (
     <form
       role="search"
-      aria-label="Search repos"
+      aria-label="Search"
       className="flex max-w-xl items-center gap-2"
       onSubmit={(e) => {
         e.preventDefault()
@@ -646,7 +765,7 @@ function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: st
       }}
     >
       <label htmlFor="explore-search" className="sr-only">
-        Search repositories by the start of their name
+        {SEARCH_BOX.label}
       </label>
       <div className="relative flex-1">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-anvil-500 dark:text-anvil-400" aria-hidden />
@@ -655,7 +774,7 @@ function SearchBox({ initial, onSearch }: { initial: string; onSearch: (text: st
           type="search"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Search repos by the start of their name…"
+          placeholder={SEARCH_BOX.placeholder}
           autoComplete="off"
           spellCheck={false}
           className="h-9 w-full rounded-md border border-anvil-300 bg-white pl-8 pr-2 text-dense placeholder:text-anvil-500 focus-visible:border-forge-400 coarse:h-11 coarse:text-base dark:border-anvil-700 dark:bg-anvil-900 dark:placeholder:text-anvil-400"
@@ -683,12 +802,12 @@ function FallbackNote({ pages }: { pages: RepoPages }): JSX.Element | null {
 }
 
 /** A repo grid with "Load more" while the keyset has a next page (Retry instead after a failure). */
-function PagedGrid({ repos, pages, what }: { repos: readonly DiscoveredRepo[]; pages: RepoPages; what: string }): JSX.Element {
+function PagedGrid({ repos, pages, what, hiddenNote }: { repos: readonly DiscoveredRepo[]; pages: RepoPages; what: string; hiddenNote?: string }): JSX.Element {
   return (
     <div className="space-y-3">
       {repos.length === 0 && pages.hasMore ? (
         <p className="text-dense text-anvil-500 dark:text-anvil-400" data-testid="explore-page-hidden">
-          Nothing read so far is shown here: test repos, and any this site hides, are left out. Load more to keep reading.
+          {hiddenNote ?? 'Nothing read so far is shown here: test repos, and any this site hides, are left out. Load more to keep reading.'}
         </p>
       ) : (
         <RepoGrid repos={repos} />
@@ -702,11 +821,48 @@ function PagedGrid({ repos, pages, what }: { repos: readonly DiscoveredRepo[]; p
   )
 }
 
-function RepoGrid({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Element {
+/** As many cards as the loading skeleton held, so the page under them does not move; the rest on request. */
+const FIRST_CARDS = 6
+
+/** `pending`: more pages are still being read; the free places of the first row(s) keep their skeleton until then. */
+function FirstCards({ repos, pending }: { repos: readonly DiscoveredRepo[]; pending: boolean }): JSX.Element {
+  const [all, setAll] = useState(false)
+  const grid = useRef<HTMLDivElement>(null)
+  const revealed = useRef(false)
+  useEffect(() => {
+    if (!all || !revealed.current) return
+    revealed.current = false
+    grid.current?.querySelector<HTMLElement>(`.grid > :nth-child(${FIRST_CARDS + 1}) a`)?.focus()
+  }, [all])
+  const more = repos.length - FIRST_CARDS
+  return (
+    <div className="space-y-3" ref={grid}>
+      <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} placeholders={pending ? Math.max(0, FIRST_CARDS - repos.length) : 0} />
+      {!all && more > 0 ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            revealed.current = true
+            setAll(true)
+          }}
+          data-testid="explore-active-more"
+        >
+          Show {plural(more, 'more repo')}
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+function RepoGrid({ repos, placeholders = 0 }: { repos: readonly DiscoveredRepo[]; placeholders?: number }): JSX.Element {
   return (
     <div className="grid grid-cols-1 gap-3 sm:auto-rows-fr sm:grid-cols-2 lg:grid-cols-3">
       {repos.map((r) => (
         <RepoCard key={r.key} repo={r} />
+      ))}
+      {Array.from({ length: placeholders }, (_, i) => (
+        <SkeletonCard key={`placeholder-${i}`} />
       ))}
     </div>
   )

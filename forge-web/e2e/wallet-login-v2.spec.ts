@@ -195,7 +195,7 @@ test.describe('v2 sign-in and renewal (live, real spend)', () => {
       await usePassword(page)
       await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE)
       await page.getByLabel('Repeat passphrase').fill(PASSPHRASE)
-      await page.getByRole('button', { name: /save with password/i }).click()
+      await page.getByRole('button', { name: /save with passphrase/i }).click()
       await expect(page.getByTestId('funds-pill')).toBeVisible({ timeout: 60_000 })
 
       // One key covers every contract: nothing more to approve, and the key shows its limits.

@@ -6,11 +6,11 @@
  * The button says what it will do, decided in the merge worker before anything is offered:
  * `Merge (fast-forward)`, `Create merge commit and merge` (when the two sides merge cleanly: a
  * file both changed is merged line by line exactly as git merges it, QW3-016), or a disabled
- * `Can't merge in the browser — merge with \`dg pr merge\`` with the paths that conflict (or that
+ * `Merge with \`dg pr merge\`` with the paths that conflict (or that
  * only git merges: renames, a moved directory, binary or very large files) and the
  * `dg pr checkout` line. A writer on a
- * protected base branch sees `Protected branch — maintainers only`; a narrow screen, "Use a
- * desktop browser for this step". The click runs the step list (fetch → merge → build and
+ * protected base branch sees `Protected branch — maintainers only`; a narrow screen, why it
+ * merges on a desktop browser, with the PR's link and the `dg pr merge` line. The click runs the step list (fetch → merge → build and
  * verify the pack → upload → packManifest → browse index → ref update → merge event), and a
  * failure names what already exists and offers to resume.
  *
@@ -36,20 +36,23 @@
  * checked against what the public can read.
  */
 
+import { Ticked } from '@/components/ui/ticked'
+import { prMergeCommand } from '@/lib/view/repo-commands'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GitMerge, Loader2 } from 'lucide-react'
 
 import { readConfigHistory, readTargetLog, refNameHash, resolveRefByHash, type PullView, type RepoRef } from '@/lib/repo'
 import { matchesProtected } from '@/lib/rules'
 import { prMergeBase } from '@/lib/rules/v2'
-import { EXISTING, bytesToBase64, previewCreate, sumPreviews } from '@/lib/sdk'
+import { EXISTING, bytesToBase64, previewCreate, previewCredits, showing, sumPreviews } from '@/lib/sdk'
 import { mergeReaders, missingFromClosure } from '@/lib/merge/verify'
 import { MEMBERS_MESSAGE_WARNING, mergeMessage, mergeSourceLabel, squashDraft, type MergeCheck, type MergeInput, type SquashAuthors } from '@/lib/merge/engine'
 import { checkMergeInWorker, runMergeInWorker } from '@/lib/merge/client'
 import { MergeStepError, mergeSteps, retryLabel, runFor, runMergeSteps, type MergeRun, type MergeStepId } from '@/lib/merge/runner'
-import { bypassValue, mergeButton, mergeGate, mergeRefProblem } from '@/lib/view/pull-actions'
+import { bypassValue, mergeButton, mergeGate, mergePacksNothing, mergeRefProblem, handoffLink, mergedTitle } from '@/lib/view/pull-actions'
 import { recordPolicyBypass } from '@/lib/repo'
 import { publishMergeIndex } from '@/lib/merge/locator'
+import { sealArtifact } from '@/lib/repo/private-writes'
 import { StorageRow, useMergeUpload } from '@/components/repo/merge-upload'
 import { StepRow, type StepState } from '@/components/repo/step-list'
 import { widenEstimate, type PackEstimate } from '@/lib/storage/merge-choice'
@@ -74,7 +77,7 @@ import { Oid } from '@/components/ui/oid'
 import { Textarea } from '@/components/ui/input'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { spendAction } from '@/lib/spend-toast'
+import { spendAction, type TagSigner } from '@/lib/spend-toast'
 
 /**
  * A members-only PR from a members-only branch into a public base: the merge box publishes it
@@ -111,7 +114,8 @@ async function publishScan(reader: ObjectReader, sides: DiffSides, publish: Publ
 }
 
 /** "Delete the branch after merging": runnable, or shown disabled with why. */
-export type DeleteBranchOption = { readonly label: string; readonly run: () => Promise<void> } | { readonly label: string; readonly disabled: string }
+/** `run(tag)`: the delete's write joins the merge's action ({@link TagSigner}). */
+export type DeleteBranchOption = { readonly label: string; readonly run: (tag?: TagSigner) => Promise<void> } | { readonly label: string; readonly disabled: string }
 
 /** A fast-forward's pack estimate grown by the merge commit a --no-ff adds (about 1 KiB; the estimate's slack covers a longer title). */
 function withMergeCommit(e: PackEstimate | null): PackEstimate | null {
@@ -131,7 +135,8 @@ type Method = 'merge' | 'no-ff' | 'squash' | 'rebase'
  */
 export interface CloseIssuesOption {
   readonly issues: readonly { readonly number: number; readonly title: string }[]
-  readonly close: (number: number) => Promise<void>
+  /** `tag`: the close's write joins the merge's action. */
+  readonly close: (number: number, tag?: TagSigner) => Promise<void>
   /** Linked issues past the most a merge offers (`LINKED_ISSUES_MAX`): said, not silently dropped. */
   readonly omitted?: number
 }
@@ -143,7 +148,7 @@ function UnmetRules({ rules, children, className = 'mt-3' }: { rules: readonly s
       <p className="font-medium text-anvil-900 dark:text-anvil-50">Merging is blocked: the branch rules are not met</p>
       <ul className="mt-1 list-disc pl-5 text-[12px] text-anvil-700 dark:text-anvil-200">
         {rules.map((r) => (
-          <li key={r}>{r}</li>
+          <li key={r}><Ticked text={r} /></li>
         ))}
       </ul>
       {children}
@@ -362,7 +367,7 @@ export function MergePanel({
   const [mergedHere, setMergedHere] = useState(false)
   // Nothing to check once the PR is merged (this panel's own merge included: the base then holds
   // it, and a check against the new tip would only report the merge against itself).
-  const checkable = active && canMerge && !pull.state.merged && !mergedHere && repo.visibility === 'public' && refProblem === null && reader !== null && wide
+  const checkable = active && canMerge && !pull.state.merged && !mergedHere && refProblem === null && reader !== null && wide
   // The check reads the latest input without re-running when only the merger's name changes.
   const inputRef = useRef(input)
   inputRef.current = input
@@ -409,7 +414,6 @@ export function MergePanel({
   }, [checkable, reader, method, sizedMethod])
   const button = mergeButton({
     canMerge,
-    isPublic: repo.visibility === 'public',
     refProblem,
     baseLoaded: baseOnly !== null,
     isMaintainer,
@@ -454,18 +458,25 @@ export function MergePanel({
   // deletion's ref update when it is ticked).
   const deletable = deleteBranch !== null && 'run' in deleteBranch ? deleteBranch : null
   const deleting = deletable !== null && alsoDelete
-  const cost = sumPreviews([
-    // The repo has packs and the base branch has updates: neither builds a subtree (QW3-037).
-    previewCreate('packManifest', {}, EXISTING),
+  // The rebase's own verdict, once its check is in (null meanwhile).
+  const rebaseCheck = method === 'rebase' && sized?.method === 'rebase' ? (sized.check ?? null) : null
+  const packsNothing = mergePacksNothing({ sameRepo, check, method, rebaseCheck })
+  const writes = [
     // A base only lately protected may hold no protectedRefUpdate yet: its subtrees stay unknown.
     baseProtected ? previewCreate('protectedRefUpdate') : previewCreate('refUpdate', {}, EXISTING),
     previewCreate('event'),
     ...(deleting ? [previewCreate('refUpdate', {}, EXISTING)] : []),
     ...closing.map(() => previewCreate('transition')),
     ...(gate.bypassing || bypassed !== null ? [previewCreate('event', { value: bypassValue(bypassed ?? unmetRules) })] : []),
-  ])
-  // The rebase's own verdict, once its check is in (null meanwhile).
-  const rebaseCheck = method === 'rebase' && sized?.method === 'rebase' ? (sized.check ?? null) : null
+  ]
+  // The repo has packs and the base branch has updates: neither builds a subtree (QW3-037). The
+  // manifest stays in the bound the guard checks; a merge that packs nothing writes none, so its
+  // shown charge leaves it out.
+  const bound = sumPreviews([previewCreate('packManifest', {}, EXISTING), ...writes])
+  const cost = packsNothing ? showing(bound, sumPreviews(writes)) : bound
+  // The allowed storage cap is in the total, and the box says so (also once the pack is stored).
+  const capInTotal = !packsNothing && preAgreedCredits !== null && storage?.platform.kind !== 'fallback'
+  const agreedCost = capInTotal && !run.done.includes('pack') ? sumPreviews([previewCredits(preAgreedCredits), cost]) : cost
   // Why a rebase cannot run here: still checking, or where and why it stops (null: it can).
   const rebaseProblem =
     method !== 'rebase'
@@ -493,7 +504,7 @@ export function MergePanel({
     // and the prompt above asks.
     if (storageNeedsUnlock) return
     // Signed out or a locked session: the guard opens sign-in / unlock (never a silent no-op).
-    if (!guard.check(cost, 'core', 'merge this pull request') || !sdk || !signer) return
+    if (!guard.check(agreedCost, 'core', 'merge this pull request') || !sdk || !signer) return
     // One run at a time, from the first click on (the re-read below takes a moment).
     if (starting.current) return
     starting.current = true
@@ -519,14 +530,19 @@ export function MergePanel({
     }
     // The run starts: its bypass (if any) is what its retries record.
     setBypassed(bypass)
-    begin(preAgreedCredits)
+    begin(preAgreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), cost]), 'core'))
     const digest = (text: string): string => bytesToHex(sha256(new TextEncoder().encode(text))).slice(0, 16)
     const intent = `merge:${repo.repoId}:${pull.number}:${head}:${baseTipOid}${input.squash ? `:squash:${digest(input.squash.message)}` : input.rebase ? ':rebase' : input.noFastForward ? ':no-ff' : ''}${input.message !== undefined ? `:msg:${digest(input.message)}` : ''}`
     try {
-      // The merge's writes are one action: one toast with their total (QW3-039). The merge panel is
-      // not modal, so its own signer marks them; a branch delete or issue close after it is its own.
-      await spendAction({ running: `Merging #${pull.number}…`, done: `Merged #${pull.number}`, failed: `Merge of #${pull.number} stopped part-way` }, async (tag) => {
+      // The merge's writes, with the branch delete and issue closes after it, are one action: one
+      // toast with their total (QW3-039). The merge panel is not modal, so its own signer marks them.
+      let deletedBranch = false
+      const closedIssues: number[] = []
+      const labels = { running: `Merging #${pull.number}…`, done: () => mergedTitle(pull.number, deletedBranch, closedIssues), failed: `Merge of #${pull.number} stopped part-way` }
+      await spendAction(labels, async (tag) => {
         const auth = tag(signer)
+        // A private repo's pack and index fragment are stored sealed under its current key.
+        const seal = repo.visibility === 'private' ? (plain: Uint8Array) => sealArtifact(sdk, auth, repo, plain) : null
         const done = await runMergeSteps(
           {
             sdk,
@@ -536,15 +552,17 @@ export function MergePanel({
             input,
             merge: (i, onPhase) => runMergeInWorker(reader, i, (p) => onPhase(p.phase)),
             upload,
+            seal,
             publishIndex: upload === null ? null : async (pack, packHash) => {
-              const r = await publishMergeIndex(sdk, auth, repo, pack, packHash, upload, `${intent}:index`)
+              const r = await publishMergeIndex(sdk, auth, repo, pack, packHash, upload, `${intent}:index`, seal)
               return r.kind === 'published' ? `fragment at packRef ${r.packRef}` : `skipped: ${r.reason}`
             },
             // Published: complete for the public (no members key), never for this member's reader.
             verifyPack: (pack, tip) => missingFromClosure(pack, tip, input.baseTip, publicReader ?? (readers ?? { base: baseOnly }).base),
             readBaseHeads: async () => {
               // The same rule the page's tip came from (resolveRef): its heads, newest first.
-              const ref = await resolveRefByHash(sdk, repo, bytesToBase64(refNameHash(baseRefName)), await readConfigHistory(sdk, repo))
+              // Fresh from the chain: a private repo's session keeps a copy of its refs.
+              const ref = await resolveRefByHash(sdk, repo, bytesToBase64(refNameHash(baseRefName)), await readConfigHistory(sdk, repo), undefined, { fresh: true })
               return headOidsOf(ref ?? undefined)
             },
             // The PR's base now: its newest retarget (any reader's rule, with no merge yet).
@@ -569,7 +587,8 @@ export function MergePanel({
         setPublished(publish !== undefined)
         if (deletable !== null && alsoDelete) {
           try {
-            await deletable.run()
+            await deletable.run(tag)
+            deletedBranch = true
             setDeleted({ label: deletable.label, error: null })
             onBranchDeleted?.()
           } catch (e) {
@@ -585,7 +604,8 @@ export function MergePanel({
           const outcome: { number: number; error: string | null }[] = []
           for (const n of closing) {
             try {
-              await closeIssues.close(n)
+              await closeIssues.close(n, tag)
+              closedIssues.push(n)
               outcome.push({ number: n, error: null })
             } catch (e) {
               outcome.push({ number: n, error: e instanceof Error ? e.message : String(e) })
@@ -606,7 +626,7 @@ export function MergePanel({
       setBusy(false)
       starting.current = false
     }
-  }, [sdk, signer, reader, readers, baseOnly, refProblem, busy, guard, cost, repo, pull.id, pull.number, head, publish, pull.baseRefName, pull.createdAt, pull.author, baseRefName, input, run, baseTipOid, onMerged, upload, begin, storageNeedsUnlock, preAgreedCredits, deletable, alsoDelete, closeIssues, closing, checkSourceBranch, recheckMembers, onBranchDeleted])
+  }, [sdk, signer, reader, readers, baseOnly, refProblem, busy, guard, agreedCost, cost, repo, pull.id, pull.number, head, publish, pull.baseRefName, pull.createdAt, pull.author, baseRefName, input, run, baseTipOid, onMerged, upload, begin, storageNeedsUnlock, preAgreedCredits, deletable, alsoDelete, closeIssues, closing, checkSourceBranch, recheckMembers, onBranchDeleted])
   // Publishing: the dialog's choices land in `input` first, then the run starts (the next render).
   const [publishing, setPublishing] = useState(false)
   const [publishGo, setPublishGo] = useState(0)
@@ -622,7 +642,7 @@ export function MergePanel({
   const onMergeClick = (): void => {
     // Locked: the click opens Unlock (the guard); merging is the next click, once unlocked.
     if (unlockFirst) {
-      guard.check(cost, 'core', 'merge this pull request')
+      guard.check(agreedCost, 'core', 'merge this pull request')
       return
     }
     // A retry resumes the merge it started with (and its bypass, already confirmed).
@@ -719,19 +739,21 @@ export function MergePanel({
               </Button>
             </>
           ) : button.kind === 'unavailable' ? (
-            <span className="text-dense text-anvil-600 dark:text-anvil-400">{button.reason}</span>
+            <span className="text-dense text-anvil-600 dark:text-anvil-400"><Ticked text={button.reason} /></span>
           ) : button.kind === 'mobile' ? null : (
-            <Button disabled>{button.label}</Button>
+            <Button disabled><Ticked text={button.label} /></Button>
           )}
         </div>
       </div>
 
       {/* Q5-B14: a phone cannot merge here, but the maintainer still learns what waits (code
-          owner approvals included), above the pointer to a desktop browser. */}
+          owner approvals included), then why and where to merge instead. */}
       {button.kind === 'mobile' && !mergedHere ? (
-        <div className="mt-3 space-y-2">
+        <div className="mt-3 space-y-2" data-testid="merge-phone-handoff">
           {unmetRules.length > 0 ? <UnmetRules rules={unmetRules} className="" /> : null}
-          <Button disabled>{button.label}</Button>
+          <p className="text-[12px] text-anvil-600 dark:text-anvil-400"><Ticked text={button.reason} /></p>
+          {typeof window === 'undefined' ? null : <CopyRow text={handoffLink(window.location.href)} label="Copy the link to this pull request" />}
+          <CopyRow text={prMergeCommand(repo, pull.number)} label="Copy the merge command" />
         </div>
       ) : null}
 
@@ -788,7 +810,7 @@ export function MergePanel({
         </p>
       ) : mergeable && rebaseProblem !== null && policyAllows(8) ? (
         <p className="mt-2 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="rebase-problem">
-          {rebaseProblem}
+          <Ticked text={rebaseProblem} />
         </p>
       ) : mergeable && !methodAllowed ? (
         <p className="mt-2 text-[12px] text-caution-700 dark:text-caution-400">The branch policy does not allow this merge method; pick another.</p>
@@ -819,7 +841,7 @@ export function MergePanel({
           ) : null}
           {squash.warning !== null ? (
             <p className="mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="squash-warning">
-              {squash.warning}
+              <Ticked text={squash.warning} />
             </p>
           ) : null}
         </div>
@@ -893,23 +915,43 @@ export function MergePanel({
       {mergeable ? (
         <div className="mt-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-400">
-            <CostPreview cost={cost} />
-            <span>plus the pack&apos;s storage (below)</span>
+            {/* One cost, as the file editor shows it: the allowed storage cap is in the total. */}
+            <CostPreview cost={agreedCost} />
+            {packsNothing ? (
+              <span data-testid="merge-no-storage">nothing new to store: this repo already holds these commits</span>
+            ) : !capInTotal ? (
+              <span>plus the pack&apos;s storage (below)</span>
+            ) : (
+              <span>{run.done.includes('pack') ? 'the pack is stored' : 'including the pack\u2019s storage'}</span>
+            )}
           </div>
-          <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} />
+          {packsNothing ? null : (
+            <StorageRow choice={storage} allowed={allowPlatform} onAllow={setAllowTouched} disabled={busy} ownerUnset={ownerStorageUnset} priceChip={!capInTotal} />
+          )}
         </div>
       ) : null}
 
       {started ? (
-        <ol aria-label="Merge steps" className="mt-3 space-y-1 rounded-md border border-anvil-200 p-3 dark:border-anvil-800">
-          {mergeSteps(bypassed !== null).map(({ id, label }) => (
-            <StepRow key={id} id={id} label={label} state={steps[id] ?? 'todo'} detail={details[id]} question={id === questionStep ? storageQuestion : null} />
-          ))}
-        </ol>
+        newTip && !failure ? (
+          <details className="mt-3 text-dense" data-testid="merge-steps-done">
+            <summary className="cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">Every step done</summary>
+            <ol aria-label="Merge steps" className="mt-2 space-y-1 rounded-md border border-anvil-200 p-3 dark:border-anvil-800">
+              {mergeSteps(bypassed !== null).map(({ id, label }) => (
+                <StepRow key={id} id={id} label={label} state={steps[id] ?? 'todo'} detail={details[id]} question={null} />
+              ))}
+            </ol>
+          </details>
+        ) : (
+          <ol aria-label="Merge steps" className="mt-3 space-y-1 rounded-md border border-anvil-200 p-3 dark:border-anvil-800">
+            {mergeSteps(bypassed !== null).map(({ id, label }) => (
+              <StepRow key={id} id={id} label={label} state={steps[id] ?? 'todo'} detail={details[id]} question={id === questionStep ? storageQuestion : null} />
+            ))}
+          </ol>
+        )
       ) : null}
       {failure ? (
         <p role="alert" className="mt-2 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400">
-          {failure.message}
+          <Ticked text={failure.message} />
         </p>
       ) : null}
       {stopped ? (
@@ -919,7 +961,7 @@ export function MergePanel({
       ) : null}
       {newTip ? (
         <p className="mt-2 text-dense text-anvil-700 dark:text-anvil-200" data-testid="merge-result">
-          {published ? 'Published' : 'Merged'}. The base branch is now at <Oid value={newTip} chars={9} />, and the PR will show as merged in a few seconds.
+          {published ? 'Published' : 'Merged'}. The base branch is now at <Oid value={newTip} chars={9} />.
         </p>
       ) : null}
       {publish !== undefined ? (
@@ -968,7 +1010,7 @@ export function MergePanel({
       >
         <ul className="list-disc pl-5 text-dense text-anvil-800 dark:text-anvil-100" data-testid="merge-bypass-rules">
           {unmetRules.map((r) => (
-            <li key={r}>{r}</li>
+            <li key={r}><Ticked text={r} /></li>
           ))}
         </ul>
         <p className="mt-3 text-[12px] text-anvil-600 dark:text-anvil-400">

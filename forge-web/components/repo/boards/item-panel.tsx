@@ -18,6 +18,7 @@ import { Archive, ArchiveRestore, ExternalLink, Lock, Trash2, X } from 'lucide-r
 
 import { Author } from '@/components/author'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { namedAction } from '@/lib/spend-toast'
 import { MarkdownView } from '@/components/markdown-view'
 import { AssigneePicker, LabelPicker, applySetChange, assigneesConfirm, labelsConfirm, type SetChange } from '@/components/repo/target-rail'
 import { useRepoLinks } from '@/components/repo/target-href'
@@ -290,6 +291,7 @@ function ItemBody({ state, spec, item, placement, home, addr, labels, onClose }:
         cost={pendingCost}
         confirmLabel={confirmText?.label ?? 'Sign'}
         onConfirm={runPending}
+        {...(pending?.kind === 'defineLabel' ? { toast: namedAction(`Label "${pending.name}" created and added`) } : {})}
       />
     </PanelFrame>
   )

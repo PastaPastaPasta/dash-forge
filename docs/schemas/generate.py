@@ -280,7 +280,7 @@ cmd('repo fork', 'A fork of a repository.', {
 cmd('repo sync', 'A fork brought up to date with its parent.', {'status': S, 'packsCopied': I}, ['status'])
 cmd('repo pin', 'A repository\'s packs copied to your storage and recorded as pack mirrors, or followed repositories refreshed (`--all`).', {
     'status': E('pinned', 'planned', 'partial', 'refreshed'), 'repo': S, 'repoId': S, 'storage': S,
-    'packsCopied': I, 'packsAlready': I, 'packsPlanned': I, 'bytes': I, 'failed': ANY,
+    'packsCopied': I, 'packsAlready': I, 'packsPlanned': I, 'packsOnPlatform': I, 'bytes': I, 'failed': ANY,
     'estimate': D('What recording the planned packs costs, before it is paid.', COST), 'cost': COST, 'following': B,
     'repos': A(OBJ),
 }, ['status'])
@@ -330,6 +330,9 @@ cmd('repo keys repair', 'Keys shared again, or the key rotated, so every member 
     'skipped': ANY, 'postKeys': ANY, 'cost': COST,
 }, ['status'])
 cmd('repo keys rotate', 'A new key epoch.', {'status': E('rotated'), 'rotation': R('rotation'), 'cost': COST}, ['status'])
+cmd('repo keys export', 'A private repository\'s current epoch key written as `dfrk1:` for CI (`DASH_FORGE_REPO_KEY`).', {
+    'status': E('exported'), 'path': S, 'repo': S, 'repoId': S, 'epoch': I, 'format': E('dfrk1'), 'network': S,
+}, ['status', 'path', 'repo', 'repoId', 'epoch', 'format', 'network'])
 cmd('repo members enable', 'Members-only content turned on. When it is on already and the key needs a repair (a '
     'member with no key yet, a rotation), the command repairs it and prints what `dg repo keys repair` prints.', {
     'status': S, 'repo': S, 'epoch': ANY, 'wrapped': ANY, 'skipped': ANY, 'postKeys': ANY, 'cost': COST,
@@ -749,7 +752,8 @@ cmd('org list', 'The organizations connected on this computer or found through t
                  'members': A(ORG_MEMBER), 'dismissed': D('Requests dismissed on this computer.', SA),
                  'via': D('The Forge identity whose orgMember found it (only that identity sees it); absent for one connected here.', S)},
                 ['network', 'orgId', 'room', 'relay', 'authPub', 'label', 'threshold', 'members'])),
-    'connectAgain': D('Organizations the signed-in identity is bound to whose current key no longer includes its member key.', SA),
+    'connectAgain': D('Organizations whose current key no longer includes the member key this computer has for them (connected here, or bound to the signed-in identity); they are left out of `orgs`.', SA),
+    'unchecked': D('Organizations whose signers could not be read from Platform now; their threshold and members are as this computer last saw them.', SA),
     'problems': D('What could not be read while looking for the signed-in identity\'s organizations on Platform.', SA),
 }, ['network', 'orgs'])
 ORG_CHANGE = O({'orgId': S, 'change': S, 'threshold': I, 'members': D('The new signers\' identities, in order.', SA)},
@@ -788,15 +792,25 @@ cmd('org continue', 'An organization\'s creation or change of signers picked up 
     'network': S,
 }, ['status', 'orgId'])
 none('org key backup', 'it shows the organization key only to a person at a terminal')
+# What a request that is on Platform created (dg's `created_json`): only for a repository create.
+ORG_CREATED = {
+    'repoId': D('When the request created a repository: its id.', S),
+    'ownerId': D('With repoId: the organization that owns it.', S),
+    'name': D("With repoId: the repository's name.", S),
+    'remoteUrl': D('With repoId: its dash:// remote URL.', S),
+    'webUrl': D("With repoId: its page in the network's web app.", S),
+}
 cmd('org sign', 'A request signed (and put on Platform when this signature completed it).', {
     'status': E('signed', 'alreadySigned', 'done'), 'org': S, 'id': S, 'collected': I, 'threshold': I,
     'broadcast': D('Parts of the request this run put on Platform.', I),
+    **ORG_CREATED,
 }, ['status', 'id', 'collected', 'threshold'])
 cmd('org decline', 'A request declined.', {
     'status': E('declined'), 'org': S, 'id': S, 'posted': I,
 }, ['status', 'id'])
 cmd('org finish', 'A fully signed request put on Platform. A request that cannot finish yet exits with an error instead.', {
     'status': E('done'), 'org': S, 'id': S, 'broadcast': I, 'collected': I, 'threshold': I,
+    **ORG_CREATED,
 }, ['status', 'id'])
 cmd('org publish', 'The request that publishes the organization on Platform: its roster and the N-of-M link in its profile (`unchanged`: both are already there, nothing posted).', {
     **ORG_REQUESTED, 'status': E('requested', 'unchanged', 'done'),
@@ -1022,9 +1036,15 @@ cmd('ci status', 'The newest check run per name on a commit. A member reads a me
     'the blind `headOid` it is reported on.', {
     'headOid': S, 'checks': A(OBJ), 'url': nl(S),
 }, ['headOid', 'checks'])
-cmd('ci log', 'A check run\'s log written to a file (`-o`; without it the log is printed as it is).', {
-    'name': S, 'bytes': I, 'output': S,
-}, ['name', 'bytes', 'output'])
+cmd('ci log', 'A check run\'s log: written to a file (`-o`, with `output`) or returned inline (`log`).', {
+    'name': S,
+    'bytes': D('Raw byte length of the downloaded log payload before UTF-8 conversion.', I),
+    'output': D('Path written when `-o` is given.', S),
+    'log': D('UTF-8 log text (invalid UTF-8 bytes replaced) when `-o` is omitted.', S),
+}, ['name', 'bytes'], one_of=[
+    ({'output': S}, ['output']),
+    ({'log': S}, ['log']),
+])
 cmd('ci refs', 'The repository\'s live refs, their commits and who can see each. A member\'s identity reads the '
     'members-only ones too (`membersView`), by their real names and commits; a member whose key cannot read them here '
     'gets an error, never a list without them. Anyone else with an identity (a runner bot) reads the members-only '

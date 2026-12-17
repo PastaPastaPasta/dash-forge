@@ -1,6 +1,6 @@
 {
   "name": "withdrawal_counts_from_any_writer",
-  "description": "A withdrawal or completion counts whoever wrote it (consensus admitted its writer as a member when it was written; it only stops a publication): a triage member's withdrawal ends the date, and one by someone no longer a member (their membership document deleted) still does, so a withdrawn date never comes back.",
+  "description": "A withdrawal counts whoever wrote it (consensus admitted its writer as a member when it was written; it only stops a publication): a triage member's withdrawal ends the date, and one by someone no longer a member (their membership document deleted) still does, so a withdrawn date never comes back.",
   "case": "embargo",
   "rules": "v2",
   "input": {

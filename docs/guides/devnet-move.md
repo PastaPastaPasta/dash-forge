@@ -18,7 +18,7 @@ Everything that lived on the devnet's chain: repositories (refs, releases, membe
 Install the current `dg` and `git-remote-dash` first ([Quick start](quick-start.md#1-install)): tools built for a devnet do not know Forge's testnet contracts.
 
 1. **Create an identity on testnet**: `dg auth new --network testnet`, which also records testnet as your default in place of the devnet, or **Sign in → Create a new identity** in the web app ([Get an identity](quick-start.md#2-get-an-identity)). Fund it from the [Dash testnet faucet](https://faucet.testnet.networks.dash.org) or [faucet.thepasta.org](https://faucet.thepasta.org). It is a new account with a new id, so your repository addresses (`dash://<identity id>/<name>`) change.
-2. **Clear the devnet from your git config.** `dg init` wrote `dash.network` and `dash.devnetName` into a clone when the devnet was not the default, and you may have set them globally. Remove them so git uses testnet, the default:
+2. **Clear the devnet from your git config.** `dg init` wrote `dash.network` and `dash.devnetName` into a clone when the devnet was not the default, and you may have set them globally. Remove them so git uses the testnet default you recorded in step 1:
    ```sh
    cd my-project
    git config --unset dash.network; git config --unset dash.devnetName

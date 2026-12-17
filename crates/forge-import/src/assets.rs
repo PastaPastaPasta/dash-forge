@@ -21,13 +21,20 @@
 //! ([`download`]), checked against the size and digest the source records.
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context as _, Result};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use sha2::{Digest as _, Sha256};
 
 use forge_core::collab::ReleaseAsset;
 use forge_core::rules::is_sha256_hex;
-use forge_core::storage::publish::is_public_https_url;
+use forge_core::storage::egress::{is_public_ip, may_fetch, Trusted};
+
+/// Maximum initial `Vec` capacity allocated before bytes arrive (`4 MiB`), preventing an
+/// unverified `size_bytes` claim from triggering a multi-GiB upfront allocation.
+const MAX_INITIAL_CAPACITY: usize = 4 << 20;
 
 /// Assets larger than this are not downloaded for hashing (the run warns instead).
 pub const MAX_HASHED_BYTES: u64 = 2 << 30;
@@ -77,25 +84,58 @@ pub(crate) trait Fetch {
     /// Stream `url` into `sink`, at most `limit` bytes (more is an error, after the sink saw
     /// the chunk that crossed it).
     ///
-    /// Only names are checked ([`is_public_https_url`] on every hop), not the addresses they
-    /// resolve to: a public name that resolves to a private address (DNS rebinding) is not
-    /// caught here.
+    /// Every hop must pass [`may_fetch`] (public `https://` and public IP literal) and DNS
+    /// resolution drops every non-public address via [`is_public_ip`] to block DNS-rebinding
+    /// SSRF.
     async fn fetch(&self, url: &str, limit: u64, sink: &mut dyn FnMut(&[u8])) -> Result<u64>;
 }
 
-/// Plain HTTPS. Redirects are followed by hand (GitHub serves assets from a CDN), each hop
-/// checked to be a public `https://` URL before it is requested.
+/// DNS resolver that drops every non-public IP address ([`is_public_ip`]) before connecting,
+/// closing DNS-rebinding SSRF even when a public hostname resolves to loopback/private space.
+#[derive(Debug, Default)]
+struct PublicDnsResolver;
+
+async fn resolve_public_addrs(host: &str) -> std::result::Result<Vec<SocketAddr>, String> {
+    let found: Vec<SocketAddr> = tokio::net::lookup_host((host, 0))
+        .await
+        .map_err(|e| e.to_string())?
+        .collect();
+    let kept: Vec<SocketAddr> = found.into_iter().filter(|a| is_public_ip(a.ip())).collect();
+    if kept.is_empty() {
+        return Err(format!("{host} resolves to no public address"));
+    }
+    Ok(kept)
+}
+
+impl Resolve for PublicDnsResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().trim_end_matches('.').to_ascii_lowercase();
+        Box::pin(async move {
+            let kept = resolve_public_addrs(&host)
+                .await
+                .map_err(std::io::Error::other)?;
+            Ok(Box::new(kept.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// Plain HTTPS with public-only egress. Redirects are followed by hand (GitHub serves assets
+/// from a CDN), each hop checked with [`may_fetch`] before it is requested, and DNS answers
+/// filtered through [`PublicDnsResolver`].
 pub struct Https(reqwest::Client);
 
-impl Default for Https {
-    fn default() -> Self {
+impl Https {
+    /// Build a hardened HTTPS client for release asset downloads, propagating client-builder
+    /// failures instead of falling back to an unconfigured default client.
+    pub fn new() -> Result<Self> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(15))
             .read_timeout(std::time::Duration::from_secs(120))
+            .dns_resolver(Arc::new(PublicDnsResolver))
             .build()
-            .unwrap_or_default();
-        Self(client)
+            .context("building release asset HTTPS client")?;
+        Ok(Self(client))
     }
 }
 
@@ -120,8 +160,9 @@ impl Https {
     ) -> Result<u64> {
         let mut url = url.to_string();
         let mut resp = None;
+        let none = Trusted::default();
         for _ in 0..=MAX_REDIRECTS {
-            if !is_public_https_url(&url) {
+            if !may_fetch(&url, &none) {
                 bail!("a redirect leads to {url:?}, not a public https URL");
             }
             let r = self.0.get(&url).send().await.map_err(|e| anyhow!("{e}"))?;
@@ -191,10 +232,11 @@ pub(crate) async fn fill_hashes(
 /// Whether `a` may be downloaded with `budget` bytes left this run: its public `https` URL
 /// and the most it may be read ([`UNSIZED_BYTES`] when it has no recorded size), or why not.
 pub(crate) fn admit(a: &ReleaseAsset, budget: u64) -> Result<(&str, u64)> {
+    let none = Trusted::default();
     let url = a
         .uris
         .iter()
-        .find(|u| is_public_https_url(u))
+        .find(|u| may_fetch(u, &none))
         .ok_or_else(|| anyhow!("no public https URL to download it from"))?;
     let limit = if a.size_bytes > 0 {
         a.size_bytes
@@ -210,6 +252,14 @@ pub(crate) fn admit(a: &ReleaseAsset, budget: u64) -> Result<(&str, u64)> {
     Ok((url, limit))
 }
 
+/// Clamp the initial `Vec` preallocation to [`MAX_INITIAL_CAPACITY`] so a large recorded
+/// `size_bytes` cannot allocate gigabytes upfront before any bytes arrive.
+fn initial_download_capacity(size_bytes: u64, limit: u64) -> usize {
+    usize::try_from(size_bytes.min(limit))
+        .unwrap_or(MAX_INITIAL_CAPACITY)
+        .min(MAX_INITIAL_CAPACITY)
+}
+
 /// Download `a` from `url` (admitted with [`admit`], at most `limit` bytes) to seal it into a
 /// private destination: its bytes, checked against the size and the SHA-256 the source
 /// records, when it records them.
@@ -219,8 +269,7 @@ pub(crate) async fn download(
     limit: u64,
     fetch: &impl Fetch,
 ) -> Result<Vec<u8>> {
-    // sized once when the source records the size (a whole file is held to be sealed)
-    let mut bytes = Vec::with_capacity(usize::try_from(a.size_bytes.min(limit)).unwrap_or(0));
+    let mut bytes = Vec::with_capacity(initial_download_capacity(a.size_bytes, limit));
     fetch
         .fetch(url, limit, &mut |b| bytes.extend_from_slice(b))
         .await?;
@@ -443,5 +492,44 @@ mod tests {
         .await;
         assert!(w.is_empty());
         assert!(fetch.seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn initial_download_capacity_is_clamped_to_4_mib() {
+        assert_eq!(initial_download_capacity(1024, MAX_HASHED_BYTES), 1024);
+        assert_eq!(
+            initial_download_capacity(1 << 30, MAX_HASHED_BYTES),
+            MAX_INITIAL_CAPACITY
+        );
+        assert_eq!(
+            initial_download_capacity(u64::MAX, u64::MAX),
+            MAX_INITIAL_CAPACITY
+        );
+    }
+
+    #[test]
+    fn admit_rejects_private_ipv6_and_mapped_literals() {
+        for bad in [
+            "https://[::ffff:127.0.0.1]/a",
+            "https://[::ffff:169.254.169.254]/a",
+            "https://[64:ff9b::a9fe:a9fe]/a",
+            "https://[fc00::1]/a",
+            "https://[::1]/a",
+        ] {
+            assert!(admit(&asset("", 10, bad), RUN_BYTES).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dns_resolver_blocks_loopback_names() {
+        let err = resolve_public_addrs("localhost").await.unwrap_err();
+        assert!(err.contains("no public address"), "{err}");
+        let https = Https::new().unwrap();
+        // Loopback URL fails egress validation before connecting.
+        let mut sink = |_: &[u8]| {};
+        assert!(https
+            .fetch("https://localhost:443/a", 10, &mut sink)
+            .await
+            .is_err());
     }
 }

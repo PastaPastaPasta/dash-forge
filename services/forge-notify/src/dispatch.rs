@@ -16,7 +16,7 @@ use forge_relay::sinks::send::SendError;
 use crate::crypto::Vault;
 use crate::error::Result;
 use crate::mail::{Mail, Mailer};
-use crate::push::{PushMessage, PushOutcome, PushTarget, Pusher};
+use crate::push::{check_target, PushMessage, PushOutcome, PushTarget, Pusher};
 use crate::store::{Delivery, Store, Subscriber};
 
 /// Why a notice reached someone (strongest first).
@@ -99,10 +99,25 @@ pub struct Dispatcher {
     pub per_user_daily: u64,
     /// Sends per day in total.
     pub daily_budget: u64,
+    /// Allowed push service hosts (re-checked before sending to stored subscriptions).
+    pub push_hosts: Vec<String>,
+    /// Local test mode (allows loopback push endpoints).
+    pub insecure_local: bool,
 }
 
 /// Mail failures in a row that pause an address.
 pub const PAUSE_AFTER_FAILURES: u32 = 3;
+
+/// Result of attempting one email delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MailOutcome {
+    /// Accepted by SMTP.
+    Sent,
+    /// Permanently refused (counted toward pausing the address; do not retry).
+    Permanent,
+    /// Transient failure (may succeed on a later retry).
+    Transient,
+}
 
 impl Dispatcher {
     /// The one-click unsubscribe URL for a subscriber.
@@ -150,9 +165,21 @@ impl Dispatcher {
                 .store
                 .take_quota(&format!("user:{identity}"), self.per_user_daily)?;
         if daily || (over_cap && can_digest) {
-            let item = serde_json::to_string(n)
-                .map_err(|e| crate::error::NotifyError::Internal(e.to_string()))?;
-            self.store.push_digest(identity, &item)?;
+            let queued = (|| -> Result<bool> {
+                let item = serde_json::to_string(n)
+                    .map_err(|e| crate::error::NotifyError::Internal(e.to_string()))?;
+                self.store.push_digest(identity, &item)
+            })();
+            match queued {
+                Ok(true) => {}
+                Ok(false) => {
+                    tracing::debug!("a subscriber's digest queue is full; notice skipped");
+                }
+                Err(e) => {
+                    let _ = self.store.unmark_sent(identity, &n.id);
+                    return Err(e);
+                }
+            }
             return Ok(());
         }
         if over_cap {
@@ -161,24 +188,57 @@ impl Dispatcher {
             tracing::debug!("a push-only subscriber is past the daily cap; notice skipped");
             return Ok(());
         }
+        let mut delivered_any = false;
+        let mut permanent_mail_failed = false;
+        let mut transient_failed = false;
         if s.mail_ok() {
             if let Some(m) = &self.mailer {
-                if self.store.take_quota("global", self.daily_budget)? {
-                    self.mail_one(m.as_ref(), &s, n).await?;
-                } else {
-                    tracing::warn!("the daily send budget is used up; mail skipped");
+                match self.store.take_quota("global", self.daily_budget) {
+                    Ok(true) => match self.mail_one(m.as_ref(), &s, n).await {
+                        Ok(MailOutcome::Sent) => delivered_any = true,
+                        Ok(MailOutcome::Permanent) => permanent_mail_failed = true,
+                        Ok(MailOutcome::Transient) => transient_failed = true,
+                        Err(e) => {
+                            let _ = self.store.unmark_sent(identity, &n.id);
+                            return Err(e);
+                        }
+                    },
+                    Ok(false) => {
+                        tracing::warn!("the daily send budget is used up; mail skipped");
+                    }
+                    Err(e) => {
+                        let _ = self.store.unmark_sent(identity, &n.id);
+                        return Err(e);
+                    }
                 }
             }
         }
         if s.prefs.push {
-            self.push_all(&s, n).await?;
+            match self.push_all(&s, n).await {
+                Ok((push_sent, push_transient)) => {
+                    delivered_any |= push_sent;
+                    transient_failed |= push_transient;
+                }
+                Err(e) => {
+                    if !delivered_any && !permanent_mail_failed {
+                        let _ = self.store.unmark_sent(identity, &n.id);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        if !delivered_any && transient_failed && !permanent_mail_failed {
+            // Nothing reached the subscriber because of a transient transport failure (and no
+            // permanent mail failure was already counted against the address): release the dedupe
+            // mark so a retry can still deliver it.
+            let _ = self.store.unmark_sent(identity, &n.id);
         }
         Ok(())
     }
 
-    async fn mail_one(&self, m: &dyn Mailer, s: &Subscriber, n: &OutNotice) -> Result<()> {
+    async fn mail_one(&self, m: &dyn Mailer, s: &Subscriber, n: &OutNotice) -> Result<MailOutcome> {
         let Some(sealed) = &s.email_sealed else {
-            return Ok(());
+            return Ok(MailOutcome::Permanent);
         };
         let to = self
             .vault
@@ -200,30 +260,46 @@ impl Dispatcher {
             text,
             unsubscribe: Some(self.unsubscribe_url(s)),
         };
-        self.send_mail(m, s, &mail).await.map(drop)
+        self.send_mail_outcome(m, s, &mail).await
     }
 
     /// Send a mail, counting a permanent failure against the address. Whether it was sent.
     pub async fn send_mail(&self, m: &dyn Mailer, s: &Subscriber, mail: &Mail) -> Result<bool> {
+        Ok(self.send_mail_outcome(m, s, mail).await? == MailOutcome::Sent)
+    }
+
+    async fn send_mail_outcome(
+        &self,
+        m: &dyn Mailer,
+        s: &Subscriber,
+        mail: &Mail,
+    ) -> Result<MailOutcome> {
         match m.send(mail).await {
-            Ok(()) => self.store.email_ok(&s.identity).map(|()| true),
+            Ok(()) => {
+                // SMTP already accepted the message: a local DB error updating failure counters
+                // must not roll back `sent` and trigger a duplicate email.
+                if let Err(e) = self.store.email_ok(&s.identity) {
+                    tracing::warn!(error = %e, "recording mail delivery failed");
+                }
+                Ok(MailOutcome::Sent)
+            }
             Err(SendError::Permanent(why)) => {
                 let paused = self.store.email_failed(&s.identity, PAUSE_AFTER_FAILURES)?;
                 tracing::warn!(error = %why, paused, "mail refused");
-                Ok(false)
+                Ok(MailOutcome::Permanent)
             }
             Err(e) => {
-                // A transient failure loses an instant notice (it is a hint, and the next ones
-                // follow); it does not count against the address.
+                // A transient failure does not count against the address.
                 tracing::warn!(error = %e, "mail failed");
-                Ok(false)
+                Ok(MailOutcome::Transient)
             }
         }
     }
 
-    async fn push_all(&self, s: &Subscriber, n: &OutNotice) -> Result<()> {
+    /// Deliver `n` to every allowed push endpoint. Returns `(sent_any, transient_failed)`.
+    async fn push_all(&self, s: &Subscriber, n: &OutNotice) -> Result<(bool, bool)> {
         let Some(p) = &self.pusher else {
-            return Ok(());
+            return Ok((false, false));
         };
         let message = PushMessage {
             title: n.repo.clone(),
@@ -231,25 +307,34 @@ impl Dispatcher {
             url: n.url.clone(),
             tag: n.tag.clone(),
         };
+        let mut sent_any = false;
+        let mut transient_failed = false;
         for row in self.store.pushes(&s.identity)? {
-            if !self.store.take_quota("global", self.daily_budget)? {
-                tracing::warn!("the daily send budget is used up; push skipped");
-                return Ok(());
-            }
             let plain = self.vault.open(&push_context(&s.identity), &row.sealed)?;
             let Ok(target) = serde_json::from_slice::<PushTarget>(&plain) else {
                 continue;
             };
+            if let Err(e) = check_target(&target, &self.push_hosts, self.insecure_local) {
+                tracing::warn!(error = %e, "skipping stored push subscription outside allowlist");
+                continue;
+            }
+            if !self.store.take_quota("global", self.daily_budget)? {
+                tracing::warn!("the daily send budget is used up; push skipped");
+                return Ok((sent_any, transient_failed));
+            }
             match p.push(&target, &message).await {
-                PushOutcome::Sent => {}
+                PushOutcome::Sent => sent_any = true,
                 PushOutcome::Gone => {
                     tracing::info!("a push subscription is gone; removed");
                     self.store.drop_push(row.id)?;
                 }
-                PushOutcome::Failed(why) => tracing::warn!(error = %why, "push failed"),
+                PushOutcome::Failed(why) => {
+                    tracing::warn!(error = %why, "push failed");
+                    transient_failed = true;
+                }
             }
         }
-        Ok(())
+        Ok((sent_any, transient_failed))
     }
 
     /// Send every waiting digest (once a day).
@@ -362,6 +447,21 @@ mod tests {
             contact: None,
             per_user_daily: 1,
             daily_budget: 100,
+            push_hosts: vec!["fcm.googleapis.com".into()],
+            insecure_local: false,
+        }
+    }
+
+    fn valid_push_target(endpoint: &str) -> PushTarget {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine as _;
+        use web_push_native::p256::elliptic_curve::sec1::ToEncodedPoint as _;
+
+        let ua = web_push_native::p256::SecretKey::random(&mut rand::rngs::OsRng);
+        PushTarget {
+            endpoint: endpoint.into(),
+            p256dh: URL_SAFE_NO_PAD.encode(ua.public_key().to_encoded_point(false).as_bytes()),
+            auth: URL_SAFE_NO_PAD.encode([7u8; 16]),
         }
     }
 
@@ -390,11 +490,7 @@ mod tests {
                 .unwrap();
             d.store.confirm_pending("tok").unwrap().unwrap();
         }
-        let target = PushTarget {
-            endpoint: "https://fcm.googleapis.com/x".into(),
-            p256dh: String::new(),
-            auth: String::new(),
-        };
+        let target = valid_push_target("https://fcm.googleapis.com/x");
         let plain = serde_json::to_vec(&target).unwrap();
         d.store
             .add_push(
@@ -448,5 +544,129 @@ mod tests {
         d.deliver(ID, &notice("2")).await.unwrap(); // past the cap of 1
         assert_eq!(pusher.sent.lock().unwrap().len(), 1);
         assert!(d.store.digest(ID).unwrap().0.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stored_push_endpoints_are_revalidated_before_sending() {
+        let pusher = Arc::new(CapturePusher::default());
+        let d = dispatcher(None, Arc::clone(&pusher));
+        d.store.ensure_subscriber(ID).unwrap();
+        // Seed a disallowed endpoint directly in SQLite (e.g. stored before push_hosts tightened).
+        let bad = valid_push_target("https://evil.example/fcm/send/1");
+        let plain = serde_json::to_vec(&bad).unwrap();
+        d.store
+            .add_push(
+                ID,
+                "bad",
+                &d.vault.seal(&push_context(ID), &plain).unwrap(),
+                None,
+            )
+            .unwrap();
+        d.deliver(ID, &notice("1")).await.unwrap();
+        assert!(
+            pusher.sent.lock().unwrap().is_empty(),
+            "disallowed stored push endpoint must not be contacted"
+        );
+        let sent_today = d
+            .store
+            .gauges()
+            .unwrap()
+            .into_iter()
+            .find(|(k, _)| *k == "forge_notify_sent_today")
+            .unwrap()
+            .1;
+        assert_eq!(
+            sent_today, 0,
+            "skipped endpoint must not consume global budget"
+        );
+    }
+
+    #[tokio::test]
+    async fn daily_digest_queue_is_capped_per_subscriber() {
+        let mailer = Arc::new(CaptureMailer::default());
+        let d = dispatcher(Some(mailer), Arc::default());
+        subscribe(&d, Some("a@example.org"), Delivery::Daily);
+        let cap = crate::store::MAX_DIGEST_ITEMS_PER_USER;
+        for i in 0..cap + 25 {
+            d.deliver(ID, &notice(&format!("n-{i}"))).await.unwrap();
+        }
+        assert_eq!(d.store.digest(ID).unwrap().0.len(), cap);
+    }
+
+    #[derive(Default)]
+    struct PermanentFailMailer;
+
+    impl Mailer for PermanentFailMailer {
+        fn send<'a>(&'a self, _mail: &'a Mail) -> SendFuture<'a> {
+            Box::pin(async { Err(SendError::Permanent("550 unknown user".into())) })
+        }
+    }
+
+    #[derive(Default)]
+    struct FlakyPusher {
+        down: AtomicBool,
+        inner: CapturePusher,
+    }
+
+    impl Pusher for FlakyPusher {
+        fn push<'a>(
+            &'a self,
+            target: &'a PushTarget,
+            message: &'a PushMessage,
+        ) -> crate::push::PushFuture<'a> {
+            if self.down.load(Ordering::SeqCst) {
+                return Box::pin(async { PushOutcome::Failed("503".into()) });
+            }
+            self.inner.push(target, message)
+        }
+
+        fn public_key(&self) -> String {
+            self.inner.public_key()
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_delivery_failure_unmarks_sent_for_retry_without_duplicating_partial_success()
+    {
+        let mailer = Arc::new(FlakyMailer::default());
+        let pusher = Arc::new(FlakyPusher::default());
+        let mut d = dispatcher(Some(Arc::clone(&mailer) as Arc<dyn Mailer>), Arc::default());
+        d.pusher = Some(Arc::clone(&pusher) as Arc<dyn Pusher>);
+        d.per_user_daily = 10;
+        subscribe(&d, Some("a@example.org"), Delivery::Instant);
+
+        // Both channels fail transiently -> sent mark is rolled back so retry succeeds.
+        mailer.down.store(true, Ordering::SeqCst);
+        pusher.down.store(true, Ordering::SeqCst);
+        d.deliver(ID, &notice("retry-me")).await.unwrap();
+        assert!(!d.store.is_sent(ID, "retry-me").unwrap());
+
+        // Recovery delivers the notice once and keeps the sent mark.
+        mailer.down.store(false, Ordering::SeqCst);
+        pusher.down.store(false, Ordering::SeqCst);
+        d.deliver(ID, &notice("retry-me")).await.unwrap();
+        assert!(d.store.is_sent(ID, "retry-me").unwrap());
+        assert_eq!(mailer.inner.sent.lock().unwrap().len(), 1);
+        assert_eq!(pusher.inner.sent.lock().unwrap().len(), 1);
+
+        // Partial delivery (mail fails transiently, push succeeds) keeps sent mark (no duplicate push).
+        mailer.down.store(true, Ordering::SeqCst);
+        d.deliver(ID, &notice("partial")).await.unwrap();
+        assert!(d.store.is_sent(ID, "partial").unwrap());
+        assert_eq!(pusher.inner.sent.lock().unwrap().len(), 2);
+        mailer.down.store(false, Ordering::SeqCst);
+        d.deliver(ID, &notice("partial")).await.unwrap();
+        assert_eq!(pusher.inner.sent.lock().unwrap().len(), 2);
+
+        // Permanent mail failure (even alongside a transient push failure) keeps `sent` so retries
+        // cannot count multiple strikes against the address for one notice.
+        let flaky_push = Arc::new(FlakyPusher::default());
+        flaky_push.down.store(true, Ordering::SeqCst);
+        let mut perm = dispatcher(Some(Arc::new(PermanentFailMailer)), Arc::default());
+        perm.pusher = Some(Arc::clone(&flaky_push) as Arc<dyn Pusher>);
+        perm.per_user_daily = 10;
+        subscribe(&perm, Some("bad@example.org"), Delivery::Instant);
+        perm.deliver(ID, &notice("perm")).await.unwrap();
+        assert!(perm.store.is_sent(ID, "perm").unwrap());
     }
 }

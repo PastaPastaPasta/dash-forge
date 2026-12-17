@@ -21,6 +21,22 @@ export const QUORUM_FETCH_TIMEOUT_MS = 20_000
 /** Kept keys older than this are not used: a list that old misses most of the active quorums. */
 export const QUORUM_CACHE_MAX_AGE_MS = 24 * 60 * 60_000
 
+/**
+ * A quorum list asked for again this soon after the service answered gets that answer, with no
+ * request. wasm-sdk 5.1 fetches both lists again, at most once a second, while proofs name a
+ * quorum they lack; the mainnet service sits behind a CDN that keeps each list for about 30 s,
+ * so every such request in a row got the same copy (19 pairs in 28 s, seen live 2026-12-12).
+ */
+export const QUORUM_REUSE_MS = 3_000
+/**
+ * The SDK asks for `/quorums` again this soon after an answer only when a proof named a quorum
+ * the list lacks: a connect fetches it once, and reconnects are at least 15 s apart
+ * (`service.ts` `RECOVER_GAP_MS`), retries at least 5 s (`CONNECT_BACKOFF_MS`).
+ */
+export const QUORUM_MISS_WINDOW_MS = 4_000
+/** How long after the SDK's last such request the page still says it waits for the new quorum. */
+export const QUORUM_LAG_HOLD_MS = 5_000
+
 /** How far ahead of this clock a kept entry's time may be before it is ignored. */
 const QUORUM_CLOCK_SKEW_MS = 5 * 60_000
 
@@ -112,6 +128,73 @@ export function recentQuorumAnswer(url: string, maxAgeMs: number, now = Date.now
   return hit !== undefined && now - hit.at >= 0 && now - hit.at <= maxAgeMs ? hit.body : null
 }
 
+/** When the service last answered each URL on this page (any answer, kept or not). */
+const answered = new Map<string, number>()
+
+/** Since when the SDK has been asking for a newer quorum list than the service has, or null. */
+let lagSince: number | null = null
+let lagTimer: ReturnType<typeof setTimeout> | undefined
+const lagListeners = new Set<() => void>()
+
+function setLag(since: number | null): void {
+  if (since === lagSince) return
+  lagSince = since
+  for (const listener of lagListeners) listener()
+}
+
+/**
+ * While proofs name a quorum the service does not list yet (it lags the network after a quorum
+ * rotation, #212), when the SDK first asked again for a list; else null. Read by the service's
+ * "Waiting for the network's new quorum…" status, which then shows from the first miss rather
+ * than after the read's every attempt failed.
+ */
+export function quorumLagSince(): number | null {
+  return lagSince
+}
+
+/** Call `listener` when {@link quorumLagSince} changes. Returns the unsubscribe. */
+export function onQuorumLag(listener: () => void): () => void {
+  lagListeners.add(listener)
+  return () => {
+    lagListeners.delete(listener)
+  }
+}
+
+/** The SDK asked for `/quorums` again right after an answer: a proof named a quorum it lacks. */
+function noteMiss(now: number): void {
+  if (lagSince === null) setLag(now)
+  clearTimeout(lagTimer)
+  lagTimer = setTimeout(() => setLag(null), QUORUM_LAG_HOLD_MS)
+}
+
+/** The service answered `/quorums` with a list unlike the one before: it caught up. */
+function noteNewList(): void {
+  clearTimeout(lagTimer)
+  setLag(null)
+}
+
+/** Signals of requests that are not the SDK's: they never count as a repeat ask. */
+const independent = new WeakSet<AbortSignal>()
+
+/**
+ * `signal`, marked as carrying a request of this app's own (the quorum cross-check, the Settings
+ * probe): a re-read of the list by it says nothing about the SDK meeting an unlisted quorum.
+ */
+export function independentQuorumRequest(signal: AbortSignal): AbortSignal {
+  independent.add(signal)
+  return signal
+}
+
+/** @internal Forget this page's answers and lag status (tests). */
+export function resetQuorumFetchState(): void {
+  fresh.clear()
+  answered.clear()
+  clearTimeout(lagTimer)
+  lagSince = null
+}
+
+const isCurrentList = (url: string): boolean => /\/quorums\/*(?:[?#]|$)/.test(url)
+
 /**
  * `base` with quorum key requests to `quorumBase()` handled as described above; every other
  * request passes through untouched.
@@ -131,6 +214,13 @@ export function quorumFetch(base: typeof fetch, quorumBase: () => string, deps: 
     const method = (init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')).toUpperCase()
     if (method !== 'GET' || !isQuorumKeyRequest(url, quorumBase())) return base(input, init)
     const storage = deps.storage()
+    const asked = deps.now()
+    const last = answered.get(url)
+    const own = init?.signal != null && independent.has(init.signal)
+    if (!own && last !== undefined && asked - last >= 0 && asked - last < QUORUM_MISS_WINDOW_MS && isCurrentList(url)) noteMiss(asked)
+    // Asked again at once: the service (its CDN) would send the same copy.
+    const reuse = fresh.get(url)
+    if (reuse !== undefined && asked - reuse.at >= 0 && asked - reuse.at < QUORUM_REUSE_MS) return json(reuse.body, url)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), QUORUM_FETCH_TIMEOUT_MS)
     try {
@@ -139,6 +229,8 @@ export function quorumFetch(base: typeof fetch, quorumBase: () => string, deps: 
       // The SDK gets the real response (its `url` included); the copy kept is read from a clone.
       if (response.ok) {
         const body = await response.clone().text()
+        answered.set(url, deps.now())
+        if (isCurrentList(url) && lagSince !== null && keepable(body) && fresh.get(url)?.body !== body) noteNewList()
         if (keepable(body)) {
           keep(storage, url, { at: deps.now(), body })
           fresh.set(url, { at: deps.now(), body })

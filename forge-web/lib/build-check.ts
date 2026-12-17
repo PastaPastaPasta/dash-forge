@@ -1,8 +1,9 @@
 /**
  * Whether this copy of the app is a build this repository published: its `forge-manifest.json`
  * (every file's SHA-256, scripts/build-manifest.mjs) has a GitHub build-provenance attestation
- * from this repository's CI (the Pages deploy, or a release). The private-repo unlock shows a
- * notice when it does not (docs/guides/verify-the-app.md).
+ * from this repository's CI (the Pages deploy, or a release). Private-repo unlock and encryption
+ * key screens offer an opt-in button that runs this lookup on click rather than contacting GitHub
+ * automatically (docs/guides/verify-the-app.md).
  *
  * This is a check for honest mistakes and unofficial copies, not a defence: a malicious build
  * can skip it or lie. `dg verify-app` checks a site from outside, file by file.

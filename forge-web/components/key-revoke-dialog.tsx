@@ -14,7 +14,7 @@
  * nested inside it, its Unlock button submitted the page itself (a reload to `/settings/?`), so
  * the dialog vanished and nothing was revoked.
  *
- * On testnet, a key the wallet granted (origin `app-connect`) is revoked in the wallet first: its
+ * A key the wallet granted (origin `app-connect`) is revoked in the wallet first: its
  * disconnect disables the key with no master key (DashPay for Android; iOS only forgets it locally,
  * `docs/guides/identity-and-keys.md`). Not while this browser holds keys a renewal left live:
  * only the master-key revoke disables those.
@@ -35,11 +35,13 @@ import { UnlockNeededError } from '@/lib/auth/controller'
 import { IdentityUpdateNotSentError, WrongMasterKeyError } from '@/lib/auth/limited-key'
 import { KEY_DISABLE_CREDITS, previewCredits } from '@/lib/sdk'
 import { errorMessage } from '@/lib/utils'
-import { ACTIVE_NETWORK } from '@/lib/constants'
+export function canDisconnectInWallet(origin: string | null, unlimited: boolean, heldOnly: readonly number[]): boolean {
+  return origin === 'app-connect' && !unlimited && heldOnly.length === 0
+}
 
 export function KeyRevokeDialog({ unlimited, onClose }: { unlimited: boolean; onClose: () => void }): JSX.Element {
   const { identity, keyId, heldOnly, revokeStored, isLoading, unlockScope, origin } = useAuth()
-  const walletFirst = origin === 'app-connect' && ACTIVE_NETWORK.network === 'testnet' && (heldOnly ?? []).length === 0
+  const walletFirst = canDisconnectInWallet(origin, unlimited, heldOnly ?? [])
   const master = useMasterKeyInput(identity, { id: 'revoke', fileLabel: 'Identity file to revoke with' })
   const [submitError, setError] = useState<string | null>(null)
   const error = master.error ?? submitError

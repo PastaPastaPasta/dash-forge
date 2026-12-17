@@ -5,6 +5,7 @@
  * branch-rules bypass when it carries `--override-policy`.
  */
 
+import { dgNetworkFlags, prMergeCommand } from '@/lib/view/repo-commands'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -28,7 +29,7 @@ afterEach(() => {
 const OID = 'c'.repeat(40)
 
 function render(props: { combined: string[]; prPaths: string[] | null; bypass: boolean }): string {
-  const command = `dg pr merge o/r 7 --event-only --merge-oid ${OID}${props.bypass ? ' --override-policy' : ''}`
+  const command = prMergeCommand({ ownerId: 'o', name: 'r' }, 7, { oid: OID, bypass: props.bypass })
   act(() => root.render(<UnverifiedMergeNote oid={OID} base="main" command={command} {...props} />))
   return host.textContent ?? ''
 }
@@ -55,6 +56,7 @@ describe('UnverifiedMergeNote', () => {
     render({ combined: ['a', 'b'], prPaths: ['a', 'b'], bypass: true })
     expect(host.textContent).toContain('main also changed each of them (a, b)')
     const note = host.querySelector('[data-testid="unverified-merge-bypass"]')?.textContent ?? ''
+    expect(host.textContent).toContain(`dg pr merge o/r 7 --event-only --merge-oid ${OID} --override-policy ${dgNetworkFlags()}`)
     expect(note).toContain('--override-policy')
     expect(note).toContain('records a bypass of the branch rules')
   })

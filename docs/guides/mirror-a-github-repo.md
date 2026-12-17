@@ -14,7 +14,7 @@ Both paths use the same import engine:
 
 | Way | Who it is for | What runs |
 |---|---|---|
-| [Forge Mirror Action](#2-the-forge-mirror-action) | People with write access to the GitHub repository, including access to its workflow file and secrets | A GitHub Action follows pushes, releases and, optionally, issues and pull requests. It also reconciles daily, under a per-run spending cap. |
+| [Forge Mirror Action](#2-the-forge-mirror-action) | Anyone who may copy the source and has a GitHub repository to run it in: the source itself if they maintain it, or one of their own | In the source, a GitHub Action follows pushes, releases and, optionally, issues and pull requests, and reconciles daily. In a repository of your own, it follows the source every hour. Each run has a spending cap. |
 | `dg import` | Anyone who may copy the source, for a one-time copy or re-runs on their own schedule | Your computer reads GitHub and signs and pays from dg's identity. |
 
 The [setup wizard](https://forge.dashhq.org/mirror/) helps with either path.
@@ -32,35 +32,37 @@ This guide covers:
 
 ## The setup wizard
 
-Open **[forge.dashhq.org/mirror](https://forge.dashhq.org/mirror/)**, or **New → Mirror a GitHub repo** in the header. It first asks **Do you maintain the repo on GitHub?** Choose automatic sync if you have write access, or the command line for a one-time copy or your own re-runs. forge.dashhq.org is mainnet; testnet-forge.dashhq.org is testnet ([Which network](README.md#which-network)).
+Open **[forge.dashhq.org/mirror](https://forge.dashhq.org/mirror/)**, or **New → Mirror a GitHub repo** in the header. The whole setup happens on this page: pick the repository, confirm your right to copy it, pick where the code goes, set it up, and the page shows the first copy arriving. A GitHub Action makes the copy, because a browser cannot read a repository from github.com itself. For a one-time copy from your computer instead, choose **Use the command line instead** beside the steps. forge.dashhq.org is mainnet; testnet-forge.dashhq.org is testnet ([Which network](README.md#which-network)).
 
 ### Automatic sync
 
-You need a public GitHub repository you maintain and a Dash identity signed in to this tab. You can create the identity on the same page ([Identity and keys](identity-and-keys.md)). A wallet sign-in may ask your wallet to approve a repository write.
+You need a Dash identity signed in to this tab (you can create one on the same page: [Identity and keys](identity-and-keys.md)) and a GitHub repository to run the Action in. That is the source itself if you maintain it. Otherwise, use a repository of your own for this mirror only; an empty one is fine. GitHub pauses scheduled runs in a repository with no commits for 60 days: turn the workflow back on in its Actions tab. A wallet sign-in may ask your wallet to approve a repository write.
 
 | Step | What happens | Written here |
 |---|---|---|
-| 2. GitHub repository | Your browser checks GitHub anonymously, shows its licence and the Git LFS limitation, and asks you to confirm your right to copy the content. Existing mirrors appear as claims and never block your own copy. | nothing |
-| 3. Forge repository | Create a repository with a suggested name and a description naming the GitHub source, or reuse one of yours at no cost. | the repo, its owner and settings, about 0.002 DASH |
-| 4. The GitHub Action | Choose **Set it up now** or **Later**. Later opens **Your Forge repo is ready**, with a link to the repo, commands to fill it using dg, and **Set up the Action** to continue. | nothing |
-| 5. Where the Action stores git data | Pick a saved bucket, add one with the [storage wizard](bring-your-own-storage.md), or use Dash Platform. Unlock this tab first if asked. A pasted-key tab can use Platform only. | nothing |
-| 6. The runner key (optional) | **Make one here** registers a limited key with a budget and expiry, using your master key once. It is shown once as `DASH_FORGE_KEY`. Or choose **Add DASH_FORGE_KEY yourself** and use dg, signed in as the repository's owner. Wallet sign-ins use that option. | one identity update if made here, about 0.0003–0.0005 DASH |
-| 7. The workflow file and its secrets | Add `DASH_FORGE_KEY` and any bucket secrets first. The wizard fills the workflow with code and releases by default. Issues and pull requests are optional and can cost more on a busy repository. Review the cap and pinned commit, then commit the file on GitHub. Unlock the tab if asked for its bucket settings. | nothing |
-| 8. The first mirror run | The page checks Platform every 10 seconds until the branches change, then links to the repo. The Action's run is paid through its key, under its spending cap. | nothing |
+| 1. Which GitHub repository? | Choose **Public** or **Private** and enter the repository. For a public source, your browser checks GitHub anonymously and shows the Git LFS limitation. If the anonymous check gets a 404, one click switches to **Private** (no GitHub token is given to this page). Existing mirrors appear as claims for public sources and never block your own copy. | nothing |
+| 2. Your right to copy it | Shows the licence GitHub detected and the acknowledgement; **I have the right to copy it** agrees. For a public source, the page asks **Do you maintain** the source, with nothing chosen. **Yes** runs the Action in the source, which mirrors every push. **No** runs it in a repository of yours (give its name; the page reads its default branch from GitHub, or asks when GitHub will not show it). There the workflow names the source (`github-repo`), carries your acknowledgement (`i-have-the-rights: 'true'`) and follows the source every hour. A private source can only run in its own repository. | nothing |
+| 3. Where the code goes | Pick **Pinata (IPFS)**, **Your own bucket** or **Dash Platform**. The picked option shows the whole mirror's price beside it; the other choice is under **Compare, and what's in this price**. Pinata is the default when nothing is saved in this browser, and its connect form opens in place (paste a Pinata JWT, test, save). Storage of your own saved here is picked first (a Pinata profile, then a bucket); Platform is never the default. Unlock this tab first if asked. A pasted-key tab can use Platform only. | nothing |
+| 4. Set it up, a. Your Forge repository | Create a repository or reuse one of yours at no cost. A private GitHub source can only create or select a **private** Forge repository and omits the GitHub source URL from the plaintext description. | the empty repo, its owner and settings, about 0.002 DASH. This is not the mirror's price: the step also shows what the whole mirror costs with the storage you picked (below) |
+| 4b. A runner key for the Action | **Make one here** registers a limited key with a budget and expiry, using your master key once. It is shown once as `DASH_FORGE_KEY`, with a link to the secrets page of the repository the Action runs in; **I saved DASH_FORGE_KEY** goes on. Or choose **Add DASH_FORGE_KEY yourself** and use dg, signed in as the repository's owner. Wallet sign-ins use that option. | one identity update if made here, about 0.0003–0.0005 DASH |
+| 4c. Secrets and the workflow file | Add `DASH_FORGE_KEY`, any bucket secrets, and—for a private Forge destination—`DASH_FORGE_REPO_KEY` first. When this tab holds the unlocked encryption key, the wizard shows `DASH_FORGE_REPO_KEY` (`dfrk1:…`) in memory without saving it; otherwise it shows the `dg repo keys export` command. The wizard fills the workflow with code and releases by default. Issues and pull requests are optional and can cost more on a busy repository. Review the cap and pinned commit, then **Create this file on GitHub** and commit it: that starts the first run. **Done: I committed it** goes on. Unlock the tab if asked for its bucket settings. | nothing |
+| 5. The first copy | The page shows the GitHub run (queued, running, finished, or how it failed, with a link to its log, following a re-run) and checks Platform every 10 seconds until the branches change (decrypting them when the destination is private and this tab is unlocked), then links to the repo. It reads the run from GitHub's public API about once a minute while the tab is visible; a private repository's run is not shown, only linked. The Action's run is paid through its key, under its spending cap. | nothing |
 
-Every Action step (5–8) has **Not now**. It opens the same ready card and keeps your answers. **Set up the Action** returns to the first unanswered Action step. Creating a runner key here, adding secrets and committing the workflow are optional: you can stop with a ready Forge repository.
+**What the whole mirror costs.** From step 3 on, the wizard prices the entire mirror for the storage you pick from the repository's own numbers on GitHub (its size, branches, tags, releases, issues, PRs, comments and review comments, read anonymously by your browser): the first upload, each later push, and the issue, PR, comment and review records if you include them. The other choice and the details are folded under **Compare, and what's in this price**. For bitcoin/bitcoin (327 MiB, 35,000 issues and PRs, 255,000 comments, 164,000 review comments, December 2026), the first upload is about **0.37 DASH with your own bucket** and **128 DASH with packs on Platform**. Issues, PRs and their comments and reviews add about **500 DASH** (a little more on Platform, where long texts are stored as chunks). A runner key holds at most 10 DASH, so a first run that needs more says so: use your own bucket, leave issues and PRs out, or do the first copy with `dg import` on your computer. The step's cost cap starts at what the importer reserves for the first run before it writes, its upper bound. On the command-line path, **Where the code goes** (Pinata, your own bucket or Dash Platform, Pinata by default) sets the storage commands and the spending cap starts at what that choice's code backup needs. Issues and PRs are off by default on both paths. GitHub has no repository-wide count of reviews, so they are estimated from the review comments. `dg import --dry-run` prints dg's own estimate, an upper bound, before anything is written.
+
+The page saves your answers in this browser for your identity: close it at any step and it opens where you stopped. Progress saved by an older version of the page that chose **Later** for the Action opens **Your Forge repo is ready**, with commands to fill it using dg and **Set up the Action** to continue.
 
 ### From the command line
 
-You need a public source for the page's GitHub check, permission to copy it, dg and git-remote-dash, the GitHub CLI signed in, and a funded identity for dg. You do not sign in to the web page. For a private source, follow [Into a private repository](#into-a-private-repository).
+You need permission to copy the source, dg and git-remote-dash, the GitHub CLI signed in, and a funded identity for dg. You do not sign in to the web page.
 
-After the GitHub check, **Run it on your computer** fills in commands for this network. Edit the Forge repo name, choose whether to copy issues and pull requests too, and set a spending cap (default 0.2 DASH). The page signs nothing. dg asks about the rights to copy, shows the estimate, and asks before writing. When the cap exceeds dg's default 0.25 DASH key budget, the sign-in command also raises that budget.
+Choose **Use the command line instead**, then **Public** or **Private** on step 1. For a private source, the page skips the anonymous GitHub check, does not put the repository name in the page address, and fills in commands that create a **private** Forge repository first (`dg repo create <name> --private`) and pass `--repo <name>`. For a public source, after the GitHub check, **Run it on your computer** fills in commands for this network. Edit the Forge repo name, choose where the code goes (Pinata by default, your own bucket, or Dash Platform), choose whether to copy issues and pull requests too, and set a spending cap (sized for that choice's first copy). The page signs nothing. dg asks about the rights to copy, shows the estimate, and asks before writing. When the cap exceeds dg's default 0.25 DASH key budget, the sign-in command also raises that budget.
 
-A repository filled from dg uses **dg's own storage settings**, not storage picked in this browser. Without your own storage configured for dg, git data goes to Platform. Set a profile with `dg storage use <profile> --global` first if you want your bucket instead. Re-running the import copies only changes. A repo with the same destination name is reused, replacing its branches and tags.
+A repository filled from dg uses **dg's own storage settings**, not storage saved in this browser. For Pinata or a bucket, the page gives `dg storage add` (it asks for each value, Pinata is one of its kinds) and `dg storage use <profile> --global`. Without your own storage configured for dg, git data goes to Platform. Re-running the import copies only changes. A repo with the same destination name is reused, replacing its branches and tags.
 
 ### Resume
 
-The Action path saves public answers in this browser per network and signed-in identity. A key is never saved. The command-line path keeps its source, name, issues choice and cap in the page address, so reloading or sharing it restores the settings. When signed out, the GitHub check runs again and waits for **Continue**. When signed in, the saved GitHub answer is reused. **Start over** clears the page's answers and its address parameters.
+The Action path saves public answers in this browser per network and signed-in identity. Keys (`DASH_FORGE_KEY`, `DASH_FORGE_REPO_KEY`) are never saved. For public sources, the command-line path keeps its source, name, storage choice, issues choice and cap in the page address, so reloading or sharing it restores the settings; private source names are never written to the page address. When signed out, the GitHub check runs again and waits for **Continue**. When signed in, the saved GitHub answer is reused. **Start over** clears the page's answers and its address parameters.
 
 **What the copy is.** The mirror is a copy at the time of each run. Later edits and deletions on GitHub (a rewritten comment, a deleted issue) are not propagated, and imported issues, pull requests and comments stay on Dash Platform, which cannot delete them. Mirror only what you have the right to copy.
 
@@ -75,13 +77,13 @@ For the Action, you need GitHub write access and a signed-in Dash identity as ab
 For command-line imports, you need:
 
 - `dg` and `git-remote-dash` for `dg import`. The standalone `forge-import` is optional. [Build them from a source clone](quick-start.md#1-install): `cargo install --locked --path crates/forge-import` adds the importer to the two it installs. Or the [install script](../INSTALL.md#install-script-linux-and-macos) fetches all three from the latest release, with `DASH_FORGE_BINARIES="dg git-remote-dash forge-import"` set.
-- A funded identity, signed in with `dg auth new` or `dg auth login` ([quick start, steps 2–3](quick-start.md#2-get-an-identity)). `dg import` uses that stored key. The standalone `forge-import` does not read `dg`'s default: give it `--identity <source>` or `DASH_FORGE_KEY`, for example `DASH_FORGE_KEY=keychain:dash-forge/testnet/<identity id>` for the key `dg auth` keeps in the keychain ([key sources](identity-and-keys.md#where-keys-live-today)).
+- A funded identity, signed in with `dg auth new` or `dg auth login` ([quick start, steps 2–3](quick-start.md#2-get-an-identity)). `dg import` uses that stored key. The standalone `forge-import` does not read `dg`'s default: give it `--identity <source>` or `DASH_FORGE_KEY`, for example `DASH_FORGE_KEY=keychain:dash-forge/mainnet/<identity id>` for the key `dg auth` keeps in the keychain ([key sources](identity-and-keys.md#where-keys-live-today)).
 - The [GitHub CLI](https://cli.github.com), logged in with `gh auth login` (or `GH_TOKEN` / `GITHUB_TOKEN` in the environment). The importer reads issues, PRs and releases through it.
-- Optional but recommended: a storage profile for your own bucket (`dg storage add`; see [Bring your own storage](bring-your-own-storage.md)), so that pack bytes do not go on Platform at ~0.33 DASH/MiB ([Costs](costs.md)).
+- Optional but recommended: a storage profile for your own bucket (`dg storage add`; see [Bring your own storage](bring-your-own-storage.md)), so that pack bytes do not go on Platform at about 0.39 DASH/MiB ([Costs](costs.md)).
 
-> **Network.** The tools default to testnet; Forge is also live on mainnet. See [Networks](../networks.md).
+> **Network.** The tools use mainnet when nothing names a network (v0.3.2 uses testnet), so name the network in every command here. See [Networks](../networks.md).
 
-> **Cost.** A first import is mostly git data plus one document per issue, PR, comment and review. The Mirror Action's first live run of a small repository (`dash-faucet`, packs on Platform) cost about **0.078 DASH**; a repository with 2 PRs, 15 comments and 7 reviews cost 0.112 DASH. Re-runs pay only for what is new, and nothing when nothing changed. `--dry-run` prices your repository before you spend anything.
+> **Cost.** A first import is mostly git data plus one document per issue, PR, comment and review. The Mirror Action's first live run of a small repository (`dash-faucet`, packs on Platform) cost about **0.078 DASH**; a repository with 2 PRs, 15 comments and 7 reviews cost 0.112 DASH. Re-runs pay only for what is new, and nothing when nothing changed. A large, busy repository costs far more: the /mirror wizard estimates bitcoin/bitcoin at about 128 DASH for its code on Platform (0.37 DASH with your own bucket) and about 500 DASH more for its issues, PRs, comments and reviews. `--dry-run` prints an upper-bound estimate for your repository before you spend anything.
 
 ---
 
@@ -117,7 +119,7 @@ forge-import alice/project --network testnet --max-spend 0.5 --state ./alice-pro
 
 **Git LFS.** If the default branch's `.gitattributes` sets `filter=lfs`, the run warns that the mirror holds the LFS pointer files only: the large files stay on GitHub, and Dash Forge does not mirror LFS objects. The summary JSON says so too (`lfsDetected`).
 
-Unlike `git` and `dg`, the standalone `forge-import` does not read the network `dg auth` recorded: without `--network` (or `DASH_FORGE_NETWORK` / `DASH_FORGE_DEVNET_NAME`) it uses testnet. `dg import alice/project` takes the same core flags and uses `dg`'s network and identity defaults.
+Unlike `git` and `dg`, the standalone `forge-import` does not read the network `dg auth` recorded: without `--network` (or `DASH_FORGE_NETWORK` / `DASH_FORGE_DEVNET_NAME`) it uses mainnet (testnet in v0.3.2). `dg import alice/project` takes the same core flags and uses `dg`'s network and identity defaults.
 
 Useful flags (see `forge-import --help`):
 
@@ -159,8 +161,8 @@ A run with `--limit` that left items out does not advance `--state` either, and 
 **Importing in phases.** A large repository can be imported in steps: the code first, then the issues and PRs, each with its own cap and state file:
 
 ```sh
-forge-import alice/project --sync code,releases,labels --work-dir ./project.git --state ./project-code.sync.json --max-spend 100 --i-have-the-rights
-forge-import alice/project --sync issues,prs,labels --work-dir ./project.git --state ./project-collab.sync.json --max-spend 5 --i-have-the-rights
+forge-import alice/project --network mainnet --sync code,releases,labels --work-dir ./project.git --state ./project-code.sync.json --max-spend 100 --i-have-the-rights
+forge-import alice/project --network mainnet --sync issues,prs,labels --work-dir ./project.git --state ./project-collab.sync.json --max-spend 5 --i-have-the-rights
 ```
 
 **Run the code pass first.** A merged PR is recorded as merged only when a base tip already on chain contains its merge commit. A pass without `code` checks that itself and pushes nothing. It fetches the merged PRs' base branches from the source: into the `--work-dir` mirror when a code run left one there, or else commits only, into a temporary repository that is removed after the run (never inside `--work-dir`). If the base branch's tip on chain does not contain the merge yet, the PR is recorded as closed. The same happens when the base could not be fetched. The run warns for each such PR, the summary counts them (`unprovedMerges`), and `--state` keeps their numbers: the next run reads them again whatever changed, and turns each close into a merge once the code is on chain (one small event per PR; nothing else is written again). A PR whose base branch was deleted at the source can never be proved; it stays closed, and is not revisited. Nor can a PR mirrored before its base branch was on chain at all: a merge counts only into a base that was a branch when the PR was opened on Forge ([forge-v2 §6](../contracts/forge-v2.md)), which is why the code must come first.
@@ -179,9 +181,33 @@ A signature or per-file checksum (`<file>.asc`, `.sig`, `.minisig`, `.sha256`, `
 
 ### Into a private repository
 
-A private GitHub source must not be copied into a public destination. Set your own storage for dg as above. Sign the GitHub CLI in with access to the source, create a private Forge repository first (`dg repo create project --private --network testnet`), then pass its name with `dg import github.com/alice/project --repo project --network testnet --max-spend 0.2`. Confirm the rights and estimate in the terminal. Raise dg's key budget if the cap needs more than its remaining budget. See [Private repositories](collaborating.md#private-repositories) for membership and encryption.
+`forge-import` and `dg import` refuse to mirror a private GitHub or GitLab source unless `--repo` names an existing **private** Forge repository—including under `--dry-run`. They never create a public repository for a private source.
 
-Into a private repository, releases are sealed ([private repositories §16](../security/private-repos.md#16-sealed-releases)) and have no 4,096-byte limit: every asset is listed in an encrypted asset list. Each asset the importer can download from its public URL, within the same 4 GiB per run and 1 GiB per release (a release's files are held in memory while they are encrypted), is checked against the size and digest the source records, encrypted and stored on your own storage (the policy set above). The others are listed as links to the source until a later run seals them (`assetsLinked`). The download sends no token, so a private source repository's assets stay links. The source link, publisher and publish date are encrypted too. A private import with releases therefore needs storage of your own: without it, a release with assets is skipped and the run ends `partial`. Storage still shows each asset's exact size, which can identify the public release it mirrors, and the run warns about it.
+**First import from your computer:** set your own storage for dg as above (or pass `--storage platform` when creating the repo), sign the GitHub CLI in with access to the source, create the private Forge repository first, and pass its name with `--repo`:
+
+```sh
+dg repo create project --private --network testnet
+dg import github.com/alice/project --repo project --network testnet --max-spend 0.2
+```
+
+Confirm the rights and estimate in the terminal. Raise dg's key budget if the cap needs more than its remaining budget. See [Private repositories](collaborating.md#private-repositories) for membership and encryption.
+
+**Automatic sync with the Mirror Action:** keep working in your private GitHub repository and let the Action copy every push into your private Forge repository. This needs a Dash Forge release newer than v0.3.2: v0.3.2's Action and dg have neither `DASH_FORGE_REPO_KEY` nor `dg repo keys export`. Until one is out, pin the Action to a commit with `install: 'source'` (the `/mirror` wizard writes it that way) and build dg from source. Because a `dfk1:` runner key carries only a limited signing key and never your personal identity `ENCRYPTION` key, give the Action a second secret scoped to that single repository's current epoch key:
+
+1. Export the repository's current epoch key (`dfrk1:<repoId>:<epoch>:<hex>`) from a computer holding your identity's `ENCRYPTION` key (or copy it from step 4c of the `/mirror` wizard):
+
+   ```sh
+   dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1 --network testnet
+   gh secret set DASH_FORGE_REPO_KEY --repo <github-owner>/<github-repo> < repo.dfrk1
+   rm repo.dfrk1
+   ```
+
+2. Create a limited `dfk1:` runner key and store it as `DASH_FORGE_KEY` ([The CI secret](#the-ci-secret)). For `sync: code,releases` into an already-created private repository, `--scope core` works (`forge-core` holds packs, refs and sealed releases). For `issues`, `prs` or `labels`, use the default `--scope group`.
+3. Pass `DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}` in the Action's `env:` block alongside `DASH_FORGE_KEY`.
+
+**Security and rotation:** `DASH_FORGE_REPO_KEY` holds only that repository's epoch key (verified against its on-chain anchor commitment before any read or write), never your identity's `ENCRYPTION` key. A leak cannot open your other private repositories or wrap keys to anyone else. If you rotate the repository's key (`dg repo keys rotate <owner>/<repo>`) or remove a member, the runner stops writing at once (`E310`, or `E307` once a newer-epoch ref has been pushed) until you export and update `DASH_FORGE_REPO_KEY` for the new epoch.
+
+Into a private repository, releases are sealed ([private repositories §16](../security/private-repos.md#16-sealed-releases)) and have no 4,096-byte limit: every asset is listed in an encrypted asset list. Each asset the importer can download from its public URL, within the same 4 GiB per run and 1 GiB per release (a release's files are held in memory while they are encrypted), is checked against the size and digest the source records, encrypted and stored on your own storage (the policy set above). The others are listed as links to the source until a later run seals them (`assetsLinked`). The download sends no token, so a private source repository's assets stay links. The source link, publisher and publish date are encrypted too. A private import with releases therefore needs storage of your own: without it, a release with assets is skipped and the run ends `partial`. So with Platform storage the `/mirror` wizard writes `sync: code` (plus `labels,issues,prs` if chosen), leaving releases out. Storage still shows each asset's exact size, which can identify the public release it mirrors, and the run warns about it.
 
 **Not mirrored.** Edits to a title or body after the item was first mirrored, a PR's later retarget to another base, and a PR's later head moves (its `headOid` stays at the commit it was mirrored at; `refs/mirror/pull/<n>/head` follows the head while the PR is open). Reactions, milestones, assignees, projects and GitHub Discussions are not mirrored.
 
@@ -227,7 +253,7 @@ The Action signs with the `DASH_FORGE_KEY` repository secret (Settings → Secre
 
   The file's one line is the secret. Paste it, then delete the file. `dg auth keys list` shows the key, and `dg auth keys disable <id>` retires it.
 
-  If the mirror only syncs code and releases (`sync: code,releases`), add `--scope core` for the narrowest key Platform allows. It is bound to the forge-core contract alone: repositories and their settings and collaborators, refs, packs and releases. It cannot write issues, pull requests or stars, nor, on mainnet and testnet (where forge-meta holds them), labels or a private repository's keys, so it cannot create a private repository. This narrows the key, but it is not a code-only key: forge-core also holds maintainers, writers, protected branches and repository settings, so a leaked core key can still add maintainers or writers (who keep their rights after the key's budget and expiry run out), change protected branches and settings, and create or delete your repositories. Treat it as a secret as carefully as a group key. A mirror that syncs issues, pull requests or labels needs the default `--scope group` key.
+  If the mirror only syncs code and releases (`sync: code,releases`), add `--scope core` for the narrowest key Platform allows. It is bound to the forge-core contract alone: repositories and their settings and collaborators, refs, packs and releases—including pushes and sealed releases into an already-created private repository when paired with `DASH_FORGE_REPO_KEY`. It cannot write issues, pull requests or stars, nor, on mainnet and testnet (where forge-meta holds them), labels or a private repository's keys, so it cannot create a private repository or rotate its keys. This narrows the key, but it is not a code-only key: forge-core also holds maintainers, writers, protected branches and repository settings, so a leaked core key can still add maintainers or writers (who keep their rights after the key's budget and expiry run out), change protected branches and settings, and create or delete your repositories. Treat it as a secret as carefully as a group key. A mirror that syncs issues, pull requests or labels needs the default `--scope group` key.
 - **A CI-only identity file**, stripped to the one signing key a push needs, the HIGH authentication key. The fields the tools need are kept, and every other secret is blanked:
 
   ```sh
@@ -240,11 +266,11 @@ The Action signs with the `DASH_FORGE_KEY` repository secret (Settings → Secre
 
   Paste the file's contents as the secret, and set `allow-unlimited-key: 'true'` on the Action's step: its keys have no budget, so the Action refuses an identity file without that input. This lowers the risk but does not remove it: a leaked HIGH key can sign documents and spend the identity's credits until you disable it. Better still, use a **separate identity** with a small balance, added to the repository as a maintainer (`dg collab add <owner>/<repo> <ci identity id> --role maintainer`; a writer works too, but cannot publish releases). Then a leak costs only that balance. See [Identity and keys](identity-and-keys.md).
 
-Add your storage secrets too, for example `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (or `PINNING_TOKEN`).
+Add your storage secrets too, for example `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (or `PINNING_TOKEN`, or `PINATA_JWT` for [Pinata](bring-your-own-storage.md#ipfs-with-no-node-pinata)). For a private Forge destination, also add `DASH_FORGE_REPO_KEY` ([Into a private repository](#into-a-private-repository)).
 
 ### The workflow
 
-Save this as `.github/workflows/forge-mirror.yml` in the GitHub repository. Replace the commit, the owner id and the repository name, and the bucket settings (or use `storage-kind: platform` and drop the `s3-*` lines and the two `S3_*` secrets).
+Save this as `.github/workflows/forge-mirror.yml` in the GitHub repository. Replace the commit, the owner id and the repository name, and the bucket settings (or use `storage-kind: platform` and drop the `s3-*` lines and the two `S3_*` secrets; for Pinata, `storage-kind: ipfs-pinata` with no `s3-*` lines and `PINATA_JWT: ${{ secrets.PINATA_JWT }}` in place of the `S3_*` lines: the job runs no IPFS node).
 
 ```yaml
 name: Forge mirror
@@ -267,7 +293,7 @@ jobs:
         with:
           install: 'source'
           repo: dash://<owner identity id>/<repo name>
-          network: testnet                # the default; or mainnet
+          network: mainnet                # or testnet
           sync: code,releases
           storage-kind: s3
           s3-endpoint: https://s3.example.org
@@ -293,7 +319,7 @@ Before you copy it:
 - **Pinned to a release tag,** the Action installs that release's `dg`, `git-remote-dash` and `forge-import` with [`install.sh`](../../install.sh): it checks each archive against the release's `SHA256SUMS` and, with `gh` signed in, its build provenance attestation. The Action's `version` input defaults to the release it was cut with, so `@v<version>` installs that version.
 - **Build from source.** Pin a commit you have reviewed (all 40 characters) and set `install: 'source'`: the Action compiles the tools from the commit in `uses:` (Rust is preinstalled on `ubuntu-latest`; the Action installs a pinned, checksummed protoc). The first build takes several minutes, and the Action caches the compiled dependencies for later runs (that cache is trusted like any other cache of your repository; `build-cache: 'false'` turns it off). This is what [the setup wizard](#the-setup-wizard) writes, because the site runs `master`, which can be ahead of the latest release. [`.github/workflows/mirror-action.yml`](../../.github/workflows/mirror-action.yml) is this repository's own live test of the Action. To build the tools in your own steps instead, put them on `PATH` and set `install: 'false'`.
 - **Do not use `@master`.** The binaries run with your key, so following whatever `master` holds would hand the key to any future change there, and `master`'s scripts run with the latest release's binaries, which can be older than they expect.
-- **Networks:** the Action defaults to testnet. For mainnet, set `network: mainnet` and pin v0.3.0 or later, or a commit from after the mainnet registration with `install: 'source'`: the v0.2.0 release's binaries know testnet only.
+- **Networks:** the Action defaults to mainnet (at `@v0.3.2` to testnet, so set `network:` explicitly). Mainnet needs v0.3.0 or later, or a commit from after the mainnet registration with `install: 'source'`: the v0.2.0 release's binaries know testnet only.
 - **Anyone who can open an issue or a PR can make a run spend**, up to `cost-cap` per event, until the key's budget or the identity's balance runs out. On a busy public repository, drop the event triggers and let the daily schedule do the work, or remove `issues,prs` from `sync`.
 - **Status.** `ok`, `dry_run` and `partial` succeed (`partial` with a warning, since the next run retries; `fail-on-partial: 'true'` fails it). `cap_exceeded` and `error` fail the step. The job summary shows what was written, the spend against the estimate, and the runner key's remaining budget and expiry.
 - Release assets are not copied. They are recorded by GitHub URL with a sha256: GitHub's digest when it reports one, otherwise one the importer computes by downloading the asset once (nothing is kept, and a re-run reuses the recorded hash). An asset that cannot be hashed is recorded without one, with a warning; `dg release download` and the web refuse to hand out such an asset unverified. GitHub's download links cannot be read by a web page (no CORS), so the web's release page links to them directly and offers to check the downloaded file against the hash.

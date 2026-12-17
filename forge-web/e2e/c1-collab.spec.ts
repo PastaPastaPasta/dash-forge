@@ -55,11 +55,11 @@ test('c1. watch a repo, then set an issue milestone and pin it', async ({ browse
   const pinned = (await flags.getByTestId('pinned-badge').count()) > 0
   await page.getByTestId('pin-toggle').click()
   await page.getByRole('button', { name: pinned ? /sign & unpin/i : /sign & pin/i }).click()
-  await expectLanded(page, page.getByTestId('pin-toggle').filter({ hasText: pinned ? /^Pin$/ : /^Unpin$/ }), 120_000)
+  await expectLanded(page, page.getByTestId('pin-toggle').filter({ hasText: pinned ? /^Pin issue$/ : /^Unpin issue$/ }), 120_000)
   await shot(page, 'c1-issue-rail')
   // Leave it as it was.
   await page.getByTestId('pin-toggle').click()
   await page.getByRole('button', { name: pinned ? /sign & pin/i : /sign & unpin/i }).click()
-  await expectLanded(page, page.getByTestId('pin-toggle').filter({ hasText: pinned ? /^Unpin$/ : /^Pin$/ }), 120_000)
+  await expectLanded(page, page.getByTestId('pin-toggle').filter({ hasText: pinned ? /^Unpin issue$/ : /^Pin issue$/ }), 120_000)
   expect(errors, errors.join('\n')).toEqual([])
 })

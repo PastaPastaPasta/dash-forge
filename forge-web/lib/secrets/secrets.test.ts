@@ -104,7 +104,14 @@ describe('verdicts', () => {
   it('test folders and history warn', () => {
     expect(isTestPath('test/key.pem')).toBe(true)
     expect(isTestPath('a/testdata/b/key.pem')).toBe(true)
+    expect(isTestPath('src/wallet.test.ts')).toBe(true)
+    expect(isTestPath('src/wallet.spec.tsx')).toBe(true)
+    expect(isTestPath('crates/forge-secrets/src/tests.rs')).toBe(true)
+    expect(isTestPath('crates/forge-core/src/org/vector_tests.rs')).toBe(true)
+    expect(isTestPath('pkg/auth_test.go')).toBe(true)
     expect(isTestPath('test')).toBe(false)
+    expect(isTestPath('.test.ts')).toBe(false)
+    expect(isTestPath('src/attest.rs')).toBe(false)
     expect(isTestPath('latest/key.pem')).toBe(false)
     const inTest = first(scanFile('test/key.pem', enc(pem())))
     expect(inTest.rule).toBe('private_key')
@@ -168,17 +175,56 @@ describe('token rules', () => {
     expect(rules('notes.md', `${marker} is how a key starts\n${pem()}`)).toEqual(['private_key'])
     // Thousands of markers stay cheap and find nothing.
     expect(rules('many.txt', `${marker}\n`.repeat(10_000))).toEqual([])
+    // Over 64 public certificates before a real private key do not exhaust PEM_MAX_MARKERS.
+    const cert = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n'.repeat(70)
+    expect(rules('bundle.pem', `${cert}${pem()}`)).toEqual(['private_key'])
   })
 
-  it('wifs warn and need their checksum', () => {
+  it('wifs refuse outside tests and need their checksum', () => {
     // Dash Core src/test/data/key_io_valid.json (public test vectors).
     const w = 'XK9kG3y8JeDgSNrXdomWiCiBMs7D2eNJSrux1rx7GuGLWpMxEH3w'
     const found = scanFile('contrib/k.py', enc(`K = '${w}'\n`))
     expect(found).toHaveLength(1)
     expect(first(found).rule).toBe('wif')
-    expect(verdict(first(found), false).reason).toBe('rule')
+    expect(verdict(first(found), false).severity).toBe('refuse')
+    const inTest = scanFile('test/k.py', enc(`K = '${w}'\n`))
+    expect(verdict(first(inTest), false).reason).toBe('test_path')
     const bad = `${w.slice(0, -1)}v`
     expect(rules('k.py', `K = '${bad}'\n`)).toEqual([])
+  })
+
+  it('forge keys refuse without duplicating wif', () => {
+    const id = '8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB'
+    const hex = 'a1b2c3d4'.repeat(8)
+    const wif = 'cRUCRTHRBX9rA9CXDvVEmuPMyRfWNvg8gpMiFiN77wNTJetkFari'
+    const dfk = `${'df'}${'k1'}:testnet:${id}:1:${wif}`
+    const dfrk = `${'df'}${'rk1'}:${id}:0:${hex}`
+    const fue = `${'fu'}${'e1'}:mainnet:${id}:4:${hex}`
+    for (const [k, v] of [
+      ['KEY', dfk],
+      ['REPO_KEY', dfrk],
+      ['SYNC_KEY', fue],
+    ] as const) {
+      const found = scanFile('deploy.sh', enc(`${k}=${v}\n`))
+      expect(found).toHaveLength(1)
+      expect(first(found).rule).toBe('forge_key')
+      expect(verdict(first(found), false).severity).toBe('refuse')
+    }
+    expect(rules('docs/auth.md', `${'df'}${'k1'}:<network>:<identityId>:<keyId>:<wif>\n`)).toEqual([])
+  })
+
+  it('bip39 mnemonics require a valid checksum', () => {
+    const m12 = `${'abandon '.repeat(6)}${'abandon '.repeat(5)}about`
+    const m24 = `${'abandon '.repeat(12)}${'abandon '.repeat(11)}art`
+    const bad = `${'abandon '.repeat(6)}${'abandon '.repeat(5)}ability`
+    const f12 = scanFile('notes.txt', enc(`seed: ${m12}\n`))
+    expect(f12).toHaveLength(1)
+    expect(first(f12).rule).toBe('mnemonic')
+    expect(verdict(first(f12), false).severity).toBe('refuse')
+    const f24 = scanFile('notes.txt', enc(`seed: ${m24}\n`))
+    expect(f24).toHaveLength(1)
+    expect(first(f24).rule).toBe('mnemonic')
+    expect(rules('notes.txt', `words: ${bad}\n`)).toEqual([])
   })
 
   it('assignments warn once per line', () => {

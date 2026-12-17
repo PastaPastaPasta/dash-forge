@@ -8,6 +8,7 @@ import { EpochKeys, GRACE_BLOCKS, openReleaseAsset, sealPack, type ReleaseAsset 
 import type { ReleaseAssetView } from '../repo'
 import {
   AssetHashMismatchError,
+  MAX_RELEASE_ASSET_BYTES,
   assetListUploadedLate,
   SealedAssetCorruptError,
   browserReadable,
@@ -17,6 +18,7 @@ import {
   downloadSealedAsset,
   downloadVerifiedAsset,
   isSealedAsset,
+  readSealedAssetHeader,
 } from './release-download'
 
 const bytes = new TextEncoder().encode('ripgrep-15.0.0-x86_64-apple-darwin.tar.gz')
@@ -181,5 +183,44 @@ describe('a sealed asset (private-repos.md §16.5)', () => {
     expect(isSealedAsset(link)).toBe(false)
     expect(isSealedAsset(entry)).toBe(true)
     await expect(downloadSealedAsset(link, keyring)).rejects.toThrow(/external link/)
+  })
+
+  it('hardens fetch options on asset downloads and sealed header reads, and bounds unsized downloads', async () => {
+    expect(MAX_RELEASE_ASSET_BYTES).toBe(512 * 1024 * 1024)
+    const inits: (RequestInit | undefined)[] = []
+    const okFetch: typeof fetch = (_input, init) => {
+      inits.push(init)
+      return Promise.resolve(new Response(bytes.slice()))
+    }
+    await expect(downloadVerifiedAsset({ ...asset, uris: ['https://pub.example/rg.tar.gz'] }, undefined, { fetch: okFetch, gateways: [] })).resolves.toEqual(bytes)
+    expect(inits[0]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })
+
+    const headerInits: (RequestInit | undefined)[] = []
+    const headFetch: typeof fetch = (_input, init) => {
+      headerInits.push(init)
+      return Promise.resolve(new Response(new Uint8Array(64)))
+    }
+    const { entry } = await setup()
+    await readSealedAssetHeader(entry, { fetch: headFetch, gateways: [] })
+    expect(headerInits[0]).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store' })
+
+    let cancelled = false
+    const oversizeFetch: typeof fetch = () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(ctrl) {
+              ctrl.enqueue(new Uint8Array(100))
+            },
+            cancel() {
+              cancelled = true
+            },
+          }),
+        ),
+      )
+    await expect(
+      downloadVerifiedAsset({ ...asset, size: null, uris: ['https://pub.example/huge.bin'] }, undefined, { fetch: oversizeFetch, gateways: [], maxBytes: 150 }),
+    ).rejects.toThrow(/512 MiB in-browser download limit/)
+    expect(cancelled).toBe(true)
   })
 })

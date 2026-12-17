@@ -49,6 +49,7 @@ test('w1. owner creates a repo and sees the push commands', async ({ browser }) 
   const page = await signedIn(browser, 'OWNER', '/new/')
   await page.getByLabel('Repository name').fill(REPO)
   // Not about members-only content: create without it (on by default where the browser holds a key).
+  await page.getByTestId('new-members-details').evaluate((d) => ((d as HTMLDetailsElement).open = true))
   await page.getByTestId('repo-members-only').uncheck()
   await page.getByLabel('Description').fill('Created by the forge-v2 write spec')
   await expect(page.getByTestId('cost-preview')).toContainText('DASH')
@@ -95,7 +96,7 @@ test('w3. contributor opens an issue, comments, and closes it as its author', as
   await expect(page.getByText('A comment from the browser.')).toBeVisible({ timeout: 90_000 })
 
   await page.getByRole('button', { name: /close issue/i }).click()
-  await expect(page.getByRole('dialog')).toContainText('author event')
+  await expect(page.getByRole('dialog')).toContainText('Closes the issue as its author')
   await confirmWrite(page, /close issue/i)
   await expect(page.getByTestId('issue-state')).toHaveText(/closed/i, { timeout: 60_000 })
   await shot(page, 'v2w-03-issue-closed')
@@ -103,9 +104,12 @@ test('w3. contributor opens an issue, comments, and closes it as its author', as
 
 test('w4. the writer labels the issue with a member event', async ({ browser }) => {
   const page = await signedIn(browser, 'COLLAB', repoPath('issue', '&number=1'))
-  // The label picker (#81): a label the repo has not defined yet is created, then applied.
+  // The label picker (#81): a label the repo has not defined yet is created, then applied. The
+  // repo is new, so the picker opens on "No labels in this repo yet" and one "Create a label".
   await page.getByRole('button', { name: /edit labels/i }).click()
-  await page.getByLabel('Filter or create a label').fill('triaged')
+  await expect(page.getByText('No labels in this repo yet')).toBeVisible()
+  await page.getByRole('button', { name: 'Create a label', exact: true }).click()
+  await page.getByLabel('Label name', { exact: true }).fill('triaged')
   await page.getByRole('button', { name: /create label/i }).click()
   await confirmWrite(page, /sign & create/i)
   await expect(page.getByLabel('Applied labels').locator('[data-label="triaged"]')).toBeVisible({ timeout: 90_000 })

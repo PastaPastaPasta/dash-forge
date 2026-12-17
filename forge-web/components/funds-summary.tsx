@@ -15,8 +15,10 @@ import { creditsAsDash, formatDate } from '@/lib/view/format'
 import { keyBudgetWords } from '@/lib/view/funds'
 import { cn } from '@/lib/utils'
 
-export function KeyFundsLine({ className }: { className?: string }): JSX.Element | null {
-  const { keyLimits, funds, balance } = useAuth()
+/** `balance`: the balance to price against, when the caller knows a newer one than the session's (a top-up just landed). */
+export function KeyFundsLine({ className, balance: known }: { className?: string; balance?: string | null }): JSX.Element | null {
+  const { keyLimits, funds, balance: session } = useAuth()
+  const balance = known === undefined ? session : known
   if (keyLimits === null || (keyLimits.total === null && keyLimits.expiresAt === null)) return null
   const warn = funds?.reason === 'key-budget' || funds?.reason === 'key-expiry'
   // A budget above the balance is not all spendable (QW2-035: "0.05 of 0.05 DASH left" beside a

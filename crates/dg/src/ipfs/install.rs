@@ -49,6 +49,40 @@ fn verify(path: &Path, expected: &str) -> Result<()> {
     Ok(())
 }
 
+/// Test-only local Kubo archive override. Compiled out of release builds unless the
+/// `test-hooks` feature is explicitly enabled.
+#[cfg(any(test, feature = "test-hooks"))]
+fn local_archive_override() -> Option<std::ffi::OsString> {
+    std::env::var_os("DASH_FORGE_KUBO_ARCHIVE")
+}
+
+#[cfg(not(any(test, feature = "test-hooks")))]
+fn local_archive_override() -> Option<std::ffi::OsString> {
+    None
+}
+
+/// Test-only SHA-512 checksum bypass for synthetic offline archives. Compiled out of release
+/// builds unless the `test-hooks` feature is explicitly enabled.
+#[cfg(any(test, feature = "test-hooks"))]
+fn should_skip_sha(local_archive_used: bool) -> Result<bool> {
+    let skip = std::env::var("DASH_FORGE_KUBO_SKIP_SHA").is_ok_and(|s| s == "1");
+    let test_hook =
+        cfg!(test) || std::env::var("DASH_FORGE_KUBO_TEST_HOOKS").is_ok_and(|s| s == "1");
+    if skip && !(test_hook && local_archive_used) {
+        return Err(node_error(
+            "checksum bypass is a local-archive test hook only",
+            "unset DASH_FORGE_KUBO_SKIP_SHA",
+        ));
+    }
+    Ok(skip)
+}
+
+#[cfg(not(any(test, feature = "test-hooks")))]
+#[allow(clippy::unnecessary_wraps)] // matches the cfg(any(test, feature = "test-hooks")) signature
+fn should_skip_sha(_local_archive_used: bool) -> Result<bool> {
+    Ok(false)
+}
+
 pub async fn install(node: &Node) -> Result<()> {
     if std::env::var_os("DASH_FORGE_KUBO_BIN").is_some() || node.config.binary_override.is_some() {
         if correct_version(&node.binary()).await {
@@ -65,7 +99,7 @@ pub async fn install(node: &Node) -> Result<()> {
     }
     config::private_dir(&node.dir)?;
     let mut download = tempfile::NamedTempFile::new_in(&node.dir)?;
-    let local = std::env::var_os("DASH_FORGE_KUBO_ARCHIVE");
+    let local = local_archive_override();
     if let Some(path) = &local {
         std::io::copy(&mut std::fs::File::open(path)?, &mut download)?;
     } else {
@@ -84,18 +118,7 @@ pub async fn install(node: &Node) -> Result<()> {
         }
     }
     download.flush()?;
-    // Explicit test hook for synthetic offline archives. Both switches and a local archive
-    // are required; normal downloads can never bypass the compiled-in checksum.
-    let skip = std::env::var("DASH_FORGE_KUBO_SKIP_SHA").is_ok_and(|s| s == "1");
-    let test_hook =
-        cfg!(test) || std::env::var("DASH_FORGE_KUBO_TEST_HOOKS").is_ok_and(|s| s == "1");
-    if skip && !(test_hook && local.is_some()) {
-        return Err(node_error(
-            "checksum bypass is a local-archive test hook only",
-            "unset DASH_FORGE_KUBO_SKIP_SHA",
-        ));
-    }
-    if !skip {
+    if !should_skip_sha(local.is_some())? {
         verify(download.path(), sha)?;
     }
     let unpack = tempfile::tempdir_in(&node.dir)?;
@@ -168,5 +191,11 @@ mod tests {
         assert!(archive_target("windows", "aarch64").is_err());
         let file = tempfile::NamedTempFile::new().unwrap();
         assert!(verify(file.path(), &"0".repeat(128)).is_err());
+    }
+
+    #[test]
+    fn checksum_skip_requires_local_archive_even_in_test_builds() {
+        // Without a local archive, should_skip_sha never returns Ok(true).
+        assert!(!should_skip_sha(false).unwrap_or(false));
     }
 }

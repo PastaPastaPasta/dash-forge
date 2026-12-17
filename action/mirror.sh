@@ -4,8 +4,16 @@
 # validate.sh; paths as FORGE_* variables set by action.yml. Never `set -x` here.
 set -euo pipefail
 
+wf_escape() {
+    local s=$1
+    s=${s//'%'/%25}
+    s=${s//$'\r'/%0D}
+    s=${s//$'\n'/%0A}
+    printf '%s' "$s"
+}
+
 die() {
-    printf '::error title=Forge mirror::%s\n' "$1"
+    printf '::error title=Forge mirror::%s\n' "$(wf_escape "$1")"
     exit 1
 }
 
@@ -54,6 +62,30 @@ case "$key" in
 esac
 unset key wif
 
+# --- Optional private-repo encryption key ----------------------------------------
+# For a private Forge destination, DASH_FORGE_REPO_KEY carries a single-repository
+# epoch key (`dfrk1:<repoId>:<epoch>:<64-hex>`). Scoped to that repository only,
+# never written to disk, and masked in GitHub Actions logs.
+repo_key=${DASH_FORGE_REPO_KEY:-}
+repo_key=${repo_key#"${repo_key%%[![:space:]]*}"}
+repo_key=${repo_key%"${repo_key##*[![:space:]]}"}
+if [ -n "$repo_key" ]; then
+    case "$repo_key" in
+        dfrk1:*)
+            if ! [[ "$repo_key" =~ ^dfrk1:[1-9A-HJ-NP-Za-km-z]{40,44}:[0-9]+:([0-9a-fA-F]{64})$ ]]; then
+                die "DASH_FORGE_REPO_KEY is malformed (expected dfrk1:<repoId>:<epoch>:<64-hex>). Export one with 'dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1'."
+            fi
+            rk_hex=${BASH_REMATCH[1]}
+            echo "::add-mask::$rk_hex"
+            export DASH_FORGE_REPO_KEY="$repo_key"
+            ;;
+        *)
+            die "DASH_FORGE_REPO_KEY must start with dfrk1: (expected dfrk1:<repoId>:<epoch>:<64-hex>). Export one with 'dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1'."
+            ;;
+    esac
+fi
+unset repo_key rk_hex
+
 # --- Git configuration for this step only -------------------------------------------
 # GIT_CONFIG_COUNT/KEY_n/VALUE_n is git's "command" scope: it reaches git-remote-dash
 # through every git forge-import runs, outranks any config on the runner, and does not
@@ -84,6 +116,10 @@ case "$INPUT_STORAGE_KIND" in
         [ -n "${PINNING_TOKEN:-}" ] || die "storage-kind ipfs-pinning needs the PINNING_TOKEN secret in 'env:'."
         args=(--kind ipfs-pinning-service --api "${INPUT_IPFS_API:-http://127.0.0.1:5001}"
             --pinning-endpoint "$INPUT_PINNING_ENDPOINT" --pinning-token env:PINNING_TOKEN)
+        ;;
+    ipfs-pinata)
+        [ -n "${PINATA_JWT:-}" ] || die "storage-kind ipfs-pinata needs the PINATA_JWT secret in 'env:'."
+        args=(--kind pinata --pinning-token env:PINATA_JWT)
         ;;
     *) args=() ;;
 esac

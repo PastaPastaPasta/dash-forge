@@ -27,6 +27,8 @@ export interface SignInIntent {
   /** Completes "Sign in to …": `star this repo`, `fork this repo`, `open an issue`. */
   readonly action: string
   readonly credits?: number
+  /** One line on what the action is, shown before its cost. */
+  readonly about?: string
   /**
    * The sheet opened to read a private repo (QW2-016): Import keeps the identity's encryption
    * key by default ("Read and write members-only and private content" ticked), so the member lands on readable content.
@@ -35,6 +37,7 @@ export interface SignInIntent {
 }
 
 interface UiState {
+  readonly codeSearch: 'header' | 'page' | null
   readonly loginOpen: boolean
   /** The view the sheet should open on, or null for its default (Unlock / the tiles). */
   readonly loginView: LoginView | null
@@ -42,6 +45,12 @@ interface UiState {
   readonly loginIntent: SignInIntent | null
   openLogin: (view?: LoginView, intent?: SignInIntent) => void
   closeLogin: () => void
+  /**
+   * The sheet is replacing a key whose unlock is lost, from a tab that holds only its signing key:
+   * a replacement that asks for that unlock locks the tab and goes on, as from a fresh visit.
+   */
+  readonly loginLockFirst: boolean
+  lockBeforeReplace: () => void
   /**
    * "Sign in" was asked for while it was not yet known whether this browser's session resumes
    * (a tap before hydration, or on the session-check placeholder). AppHeader opens the sheet once
@@ -66,11 +75,14 @@ export function signInRequestOutcome(i: { pending: boolean; settled: boolean; si
 }
 
 export const useUiStore = create<UiState>((set) => ({
+  codeSearch: null,
   loginOpen: false,
   loginView: null,
   loginIntent: null,
-  openLogin: (view, intent) => set({ loginOpen: true, loginView: view ?? null, loginIntent: intent ?? null }),
-  closeLogin: () => set({ loginOpen: false, loginView: null, loginIntent: null }),
+  openLogin: (view, intent) => set({ loginOpen: true, loginView: view ?? null, loginIntent: intent ?? null, loginLockFirst: false }),
+  closeLogin: () => set({ loginOpen: false, loginView: null, loginIntent: null, loginLockFirst: false }),
+  loginLockFirst: false,
+  lockBeforeReplace: () => set({ loginLockFirst: true }),
   signInPending: false,
   requestSignIn: () => set({ signInPending: true }),
   clearSignInRequest: () => set({ signInPending: false }),

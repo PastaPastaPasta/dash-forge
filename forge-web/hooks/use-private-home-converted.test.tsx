@@ -41,6 +41,7 @@ vi.mock('@/lib/auth/encryption-key', () => ({ encryptionOps: async () => null })
 vi.mock('@/lib/repo', () => ({
   readMembershipsCached: () => (state.holdMembers ? new Promise((resolve) => state.members.push(resolve)) : Promise.resolve([])),
   repoContractIds: () => [],
+  onRepoContentWritten: () => () => undefined,
 }))
 vi.mock('@/lib/repo/writes', () => ({ hasMembersKey: async () => false }))
 vi.mock('@/lib/repo/members-writes', () => ({ repoHasMembersKey: async () => false }))
@@ -48,6 +49,7 @@ vi.mock('@/lib/sdk', () => ({ queryDocuments: async () => [] }))
 vi.mock('@/lib/view', () => ({ loadPrivateHome: async () => null, withMembersSession: () => null }))
 vi.mock('@/lib/repo/converted', () => ({ knownConversion: () => state.conversion }))
 vi.mock('@/lib/repo/private-session', () => ({
+  forgetPrivateRefs: () => undefined,
   invalidatePrivateSession: () => undefined,
   loadPrivateSessionCached: async () => {
     throw new Error('no members session in this test')

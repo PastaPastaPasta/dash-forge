@@ -44,6 +44,33 @@ test.describe('keyboard', () => {
     await expect(box).not.toBeFocused()
   })
 
+  test('the jump shortcut stays available on a repo route without a mounted code search', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/repo/?owner=missing&name=missing', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('theme-toggle')).toHaveAttribute('data-theme-choice', /.+/)
+    const jump = page.locator('input[data-jump-box]:visible')
+    await expect(jump).toHaveAttribute('aria-keyshortcuts', '/')
+    await page.keyboard.press('/')
+    await expect(jump).toBeFocused()
+  })
+
+  test('only the field that receives slash hints at the shortcut in a repo', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto(repoUrl(), { waitUntil: 'domcontentloaded' })
+    const code = page.getByTestId('code-search-box')
+    await expectLanded(page, code, 60_000)
+    const jump = page.locator('input[data-jump-box]:visible')
+    await expect(jump).not.toHaveAttribute('aria-keyshortcuts', '/')
+    await expect(jump.locator('..').locator('kbd')).toBeHidden()
+    await page.keyboard.press('/')
+    await expect(code).toBeFocused()
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 700, height: 800 })
+    await expect(jump).toHaveAttribute('aria-keyshortcuts', '/')
+    await page.keyboard.press('/')
+    await expect(jump).toBeFocused()
+  })
+
   test('the sign-in modal traps Tab and Shift+Tab, and returns focus to its trigger', async ({ page }) => {
     await page.goto('/explore/', { waitUntil: 'domcontentloaded' })
     const trigger = page.getByRole('banner').getByRole('button', { name: 'Sign in' })

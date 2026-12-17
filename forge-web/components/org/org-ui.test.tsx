@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useOrgsStore } from '@/hooks/use-orgs'
 import { cardState } from '@/lib/org/requests'
 import type { OrgView, RequestView } from '@/lib/org/service'
-import { dismissedRequests, forgetOrg, lockAll, saveOrg, type OrgRecord } from '@/lib/org/store'
+import { dismissedRequests, forgetOrg, lockAll, saveOrg, unlockedFor, type OrgRecord } from '@/lib/org/store'
 import { participantKeys, seedFromMnemonic } from '@/lib/org/derive'
 import { useState } from 'react'
 
@@ -23,6 +23,7 @@ vi.mock('@/lib/sdk', async (orig) => ({ ...(await orig<typeof import('@/lib/sdk'
 const { FinishedNotes, RequestCard, finishedNote } = await import('./request-card')
 const { NeedsSignature } = await import('./needs-signature')
 const { EMPTY_PHRASE, PhraseField } = await import('./phrase-field')
+const { syncedMemberKey } = await import('./org-key-unlock')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -51,6 +52,7 @@ function request(status: RequestView['status'], viewerSigned: boolean, collected
     collected,
     needed: 2,
     proposer: 'p2',
+    viewerAsked: false,
     signers: viewerSigned ? ['p2', 'p1'] : ['p2'],
     decliners: [],
     viewerSigned,
@@ -91,6 +93,13 @@ describe('request card', () => {
     const details = host.querySelector('details')!
     expect(details.open).toBe(false)
     expect(details.textContent).toContain('Signed by: p2')
+  })
+
+  it("says 'Asked by you' on the viewer's own request", () => {
+    const v = view([{ ...request('collecting', true), viewerAsked: true }])
+    render(<RequestCard view={v} request={v.requests[0]!} />)
+    expect(host.textContent).toContain('Asked by you')
+    expect(host.textContent).not.toContain('Asked by p2')
   })
 
   it('signed: says who it waits for and offers the link', () => {
@@ -199,7 +208,7 @@ describe('signing with the synced organization key', () => {
     await act(async () => dialogButton('Sign').click())
     expect(svc.sign).not.toHaveBeenCalled()
     expect(orgKey.phrase).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain("Your synced settings don't hold your key for Acme. Enter its seed phrase.")
+    expect(document.body.textContent).toContain("Your synced settings don't hold your key for Acme. Enter its recovery phrase.")
     expect(document.querySelector('[data-testid="org-phrase"]')).not.toBeNull()
 
     act(() => root.render(<></>))
@@ -303,6 +312,22 @@ describe('signing with the synced organization key', () => {
     await act(async () => dialogButton('Sign').click())
     expect(useOrgsStore.getState().finished[record.orgId]?.map((n) => n.text)).toEqual(['Done: Acme/widgets was created.'])
   })
+
+  it('discards an in-flight syncedMemberKey read if lockAll runs before it resolves', async () => {
+    let resolvePhrase!: (value: string | null) => void
+    const pending = new Promise<string | null>((resolve) => {
+      resolvePhrase = resolve
+    })
+    const resPromise = syncedMemberKey({ state: 'ready', existing: () => pending } as never, synced)
+    lockAll()
+    resolvePhrase(PHRASE)
+    expect(await resPromise).toBeNull()
+    expect(unlockedFor(synced.authPub)).toBeNull()
+    // Subsequent uninterrupted reads still unlock normally.
+    const next = await syncedMemberKey({ state: 'ready', existing: async () => PHRASE } as never, synced)
+    expect(next?.keys.authPub).toBe(synced.authPub)
+    expect(unlockedFor(synced.authPub)).not.toBeNull()
+  })
 })
 
 describe('finished requests', () => {
@@ -354,6 +379,8 @@ describe('phrase field', () => {
       return <PhraseField value={v} onChange={setV} />
     }
     render(<Harness />)
+    expect(host.querySelector('label[for="org-phrase"]')?.textContent).toBe('Organization recovery phrase')
+    expect(host.querySelector('details summary')?.textContent).toBe('Passphrase for this phrase (if you set one)')
     const input = host.querySelector('[data-testid="org-phrase"]') as HTMLInputElement
     expect(input.type).toBe('password')
     act(() => (host.querySelector('[data-testid="org-phrase-show"]') as HTMLButtonElement).click())

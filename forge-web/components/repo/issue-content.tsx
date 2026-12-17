@@ -23,6 +23,7 @@ import { trustedOrigin } from '@/lib/repo/provenance'
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { CheckCircle2, CircleDot, CircleSlash, GitPullRequest, Milestone, Pencil, Pin, Tag, UserPlus } from 'lucide-react'
 import { STATE_FILL, STATE_TEXT } from '@/lib/design/state'
+import { namedAction, stateChangeTitle } from '@/lib/spend-toast'
 import { threadAuthorIds } from '@/lib/repo/bots'
 import { LinkedPulls, namedClosingPull, useIssueBacklinks, useNamedClosingPulls, type IssueBacklinks } from '@/components/repo/linked-pulls'
 import type { NamedPull } from '@/lib/repo/closing-pull'
@@ -73,6 +74,8 @@ import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { SupersededWriteError, UnconfirmedWriteError, previewCreate, previewDelete, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
+import { useMarkThreadSeen } from '@/hooks/use-inbox'
+import { threadSeenAt } from '@/lib/view/thread-seen'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
@@ -194,6 +197,8 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
   )
   // The thread this reader can read (null too for a members-only issue it cannot open).
   const data = read === null || isMembersOnlyTarget(read) ? null : read
+  // Read here: its notifications are read too.
+  useMarkThreadSeen(home.repo.repoId, 'issue', number, useMemo(() => threadSeenAt(read), [read]))
   const refresh = useCallback(
     (want?: (t: IssueThread) => boolean) => {
       if (want) expectations.current.push(want)
@@ -846,7 +851,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
           <LockedBanner locked={lockApplies} viewer={lockViewer} target="issue">
             <h3 className="mb-2 text-dense font-medium">Add a comment</h3>
             {composeBlock !== null ? <PrivateComposeNote reason={composeBlock} /> : null}
-            <MarkdownEditor id="comment-body" label="Comment" value={comment} onChange={setComment} placeholder="Leave a comment (markdown supported)…" links={links} onSubmit={composeBlock === null ? () => void postComment() : undefined} submitLabel="comment" cost={commentCost} />
+            <MarkdownEditor id="comment-body" label="Comment" value={comment} onChange={setComment} placeholder="Leave a comment (markdown supported)…" links={links} onSubmit={composeBlock === null ? () => void postComment() : undefined} submitLabel="comment" />
             <SealedLimit repo={home.repo} kind="comment" text={comment.trim()} long={commentLong} />
             <AudienceWarnings warnings={warnings} />
           </LockedBanner>
@@ -931,7 +936,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
               <div className="mt-2 flex flex-wrap gap-2">
                 {caps.canPin ? (
                   <Button size="sm" variant="outline" onClick={() => setPending({ kind: 'flag', flag: 'pin', on: !meta.pinned })} data-testid="pin-toggle">
-                    {meta.pinned ? 'Unpin' : 'Pin'}
+                    {meta.pinned ? 'Unpin issue' : 'Pin issue'}
                   </Button>
                 ) : null}
                 {caps.canLock ? <LockToggle locked={meta.locked} onToggle={(on) => setPending({ kind: 'flag', flag: 'lock', on })} /> : null}
@@ -1008,6 +1013,13 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
         description={confirm.description}
         cost={pendingCost}
         confirmLabel={confirm.label}
+        toast={
+          pending?.kind === 'state'
+            ? namedAction(stateChangeTitle('Issue', issue.number, open ? 'close' : 'reopen'))
+            : pending?.kind === 'defineLabel'
+              ? namedAction(pending.apply ? `Label "${pending.name}" created and added` : `Label "${pending.name}" created`)
+              : undefined
+        }
         onConfirm={runPending}
       />
     </div>
@@ -1050,12 +1062,12 @@ function confirmText(pending: Pending, number: number, open: boolean, isMember: 
     case 'flag':
       if (pending.flag === 'lock') return lockConfirm(pending.on, `issue #${number}`, 'issue')
       return pending.on
-        ? { title: `Pin issue #${number}`, description: 'Appends a pin event: the issue is listed first on the repo\'s issues page (and in dg issue list).', label: 'Sign & pin' }
-        : { title: `Unpin issue #${number}`, description: 'Appends an unpin event.', label: 'Sign & unpin' }
+        ? { title: `Pin issue #${number}`, description: 'Lists the issue first on the repo\'s issues page (and in dg issue list).', label: 'Sign & pin' }
+        : { title: `Unpin issue #${number}`, description: 'The issue goes back to its usual place in the list.', label: 'Sign & unpin' }
     case 'milestone':
       return pending.title === null
-        ? { title: 'Clear the milestone', description: 'Appends a milestone-clear event.', label: 'Sign & clear' }
-        : { title: `Set milestone "${pending.title}"`, description: 'Appends a milestone event naming it.', label: 'Sign & set' }
+        ? { title: 'Clear the milestone', description: 'Takes the issue out of its milestone.', label: 'Sign & clear' }
+        : { title: `Set milestone "${pending.title}"`, description: 'Puts the issue in this milestone.', label: 'Sign & set' }
     case 'defineLabel':
       return {
         title: `Create label "${pending.name}"`,
@@ -1075,12 +1087,12 @@ function confirmText(pending: Pending, number: number, open: boolean, isMember: 
         label: 'Sign & delete',
       }
     default: {
-      const state = isMember ? 'a state event, as a member of this repo' : 'an author event: you opened this issue, so you can close and reopen it'
+      const as = isMember ? 'as a member of this repo' : 'as its author: you opened it, so you can close and reopen it'
       const withComment = pending?.kind === 'state' && pending.comment !== undefined
       const why = open && pending?.kind === 'state' ? closeWords(pending.closedAs) : ''
       return {
         title: withComment ? `${open ? 'Close' : 'Reopen'} issue #${number}${why} with your comment` : open ? `Close issue #${number}${why}` : `Reopen issue #${number}`,
-        description: withComment ? `Two writes: your comment, then ${state}.` : `Appends ${state}.`,
+        description: withComment ? `Posts your comment, then ${open ? 'closes' : 'reopens'} the issue ${as}.` : `${open ? 'Closes' : 'Reopens'} the issue ${as}.`,
         label: stateToggleLabel(open, withComment, 'issue'),
       }
     }

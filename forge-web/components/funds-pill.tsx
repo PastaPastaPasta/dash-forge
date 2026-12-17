@@ -45,10 +45,10 @@ export function FundsPill(): JSX.Element | null {
       data-testid="funds-pill"
       data-level={level}
       title={tooltip}
-      aria-label={`${tooltip}${level === 'comfortable' ? '' : ` — ${level}, click to fix`}`}
+      aria-label={`Top up your balance. ${tooltip}${level === 'comfortable' ? '' : ` (${level})`}`}
       // Always does something (QW-048): the sheet shows the balance and this key's budget and
       // expiry, which the tooltip alone never shows on a touch screen.
-      onClick={() => openTopUp({ blocker: funds.reason ?? 'balance', proactive: true })}
+      onClick={() => openTopUp()}
       className={cn(
         'flex-col items-stretch justify-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[12px] coarse:min-h-11 sm:flex',
         // Phones: an icon-only cue, shown for low and empty funds.

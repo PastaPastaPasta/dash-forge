@@ -35,6 +35,13 @@ describe('groupThreads', () => {
     expect(i1.unread).toBe(1)
   })
 
+  it('updates the encrypted placeholder from a previously saved private thread', () => {
+    const saved = { ...pull1, title: 'Encrypted (not readable here)' }
+    const [thread] = groupThreads([item('old', 1, saved, false, { ...repo, private: true })])
+    expect(thread?.target?.title).toBe('Read private pull request')
+    expect(groupThreads([item('public', 1, saved)])[0]?.target?.title).toBe(saved.title)
+  })
+
   it('keys a push without a target by its repo', () => {
     expect(threadKey(item('p', 1, undefined))).toBe('R:push')
   })

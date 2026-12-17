@@ -28,8 +28,8 @@ use crate::keystore::BridgeIdentity;
 use crate::members::{Member, MemberReader};
 use crate::platform::wrap::{open_wrap, seal_wrap, WrapParties, WrapProperties, WrapSecret};
 use crate::platform::{
-    self, FetchedDocument, FieldValue, IdentityKeyInfo, LoadedContract, LoadedIdentity,
-    PlatformClient, QueryFilter, QueryOrder, WriteEngine,
+    self, best_encryption_key, EncryptionKeyTier, FetchedDocument, FieldValue, IdentityKeyInfo,
+    LoadedContract, LoadedIdentity, PlatformClient, QueryFilter, QueryOrder, WriteEngine,
 };
 use crate::private::epoch::{ConfigRow, MemberRow, WrapRow};
 use crate::private::{
@@ -140,28 +140,34 @@ pub const FIX_ADD_ENCRYPTION_KEY: &str = "dg auth keys add --encryption";
 /// default holds none (an anonymous reader's).
 #[derive(Default)]
 pub struct EncryptionKeys {
-    /// key id → (private key, enabled on chain).
-    keys: BTreeMap<u32, (PrivateKey, bool)>,
+    /// key id → (private key, enabled on chain, its tier).
+    keys: BTreeMap<u32, (PrivateKey, bool, EncryptionKeyTier)>,
+    /// The identity's key every wrap to it goes to ([`platform::best_encryption_key`]).
+    current: Option<u32>,
 }
 
 impl std::fmt::Debug for EncryptionKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EncryptionKeys")
             .field("ids", &self.keys.keys().collect::<Vec<_>>())
+            .field("current", &self.current)
             .finish()
     }
 }
 
 impl EncryptionKeys {
     /// The identity file's `ENCRYPTION` keys that match one of `on_chain`'s `ENCRYPTION` keys
-    /// (bound to `core` or unbound). An on-chain `ENCRYPTION` key whose private half the file
-    /// does not hold (one `dg auth keys add --encryption` added later, which stores nothing) is
-    /// derived from the file's recovery words at the identity's DIP-13 key path, when the words
-    /// reproduce the identity's keys.
+    /// (unbound, bound to `core`, or bound to forge-user `user`). An on-chain `ENCRYPTION` key
+    /// whose private half the file does not hold (one `dg auth keys add --encryption` added later,
+    /// which stores nothing) is derived from the file's recovery words at the identity's DIP-13
+    /// key path, when the words reproduce the identity's keys; an identity with no primary key
+    /// also gets its forge-user keys the words make at the application path (the key a wallet
+    /// hands out at sign-in, [`platform::identity_keys::derive_app_encryption_secrets`]).
     pub fn held(
         bridge: &BridgeIdentity,
         on_chain: &[IdentityKeyInfo],
         core: &str,
+        user: Option<&str>,
         network: &platform::Network,
     ) -> Self {
         let mut candidates = envelope::encryption_keys(bridge);
@@ -182,30 +188,63 @@ impl EncryptionKeys {
                 }
             }
         }
+        if let Some(user) = user.filter(|_| best_encryption_key(on_chain, core, None).is_none()) {
+            let forge_user: Vec<&IdentityKeyInfo> = on_chain
+                .iter()
+                .filter(|k| k.bound_to.as_deref() == Some(user))
+                .collect();
+            if !forge_user.is_empty() && words_match() {
+                for (id, secret) in platform::identity_keys::derive_app_encryption_secrets(
+                    bridge,
+                    user,
+                    &forge_user,
+                    network,
+                ) {
+                    if let Ok(private) = PrivateKey::from_slice(secret.as_slice()) {
+                        candidates.push((id, private));
+                    }
+                }
+            }
+        }
         let keys = candidates
             .into_iter()
             .filter_map(|(id, private)| {
                 let k = on_chain.iter().find(|k| {
-                    k.id == id
-                        && k.purpose == "ENCRYPTION"
-                        && k.key_type == "ECDSA_SECP256K1"
-                        && k.bound_to.as_deref().is_none_or(|b| b == core)
-                        && k.public_key.as_slice() == private.public_key().as_slice()
+                    k.id == id && k.public_key.as_slice() == private.public_key().as_slice()
                 })?;
-                Some((id, (private, !k.disabled)))
+                let tier = k.encryption_tier(core, user)?;
+                Some((id, (private, !k.disabled, tier)))
             })
             .collect();
-        Self { keys }
+        let current = best_encryption_key(on_chain, core, user).map(|k| k.id);
+        Self { keys, current }
     }
 
-    /// The highest-id **enabled** key: the one to wrap from (`senderKeyId`) and to wrap to
-    /// oneself.
+    /// Refuse a wrap to oneself when the identity's current encryption key, the one it is
+    /// sealed to, is not one held here: it could not be read back.
+    pub fn require_current(&self, action: &str) -> Result<()> {
+        match self.current {
+            Some(id) if !self.enabled_ids().contains(&id) => Err(UserError::new(
+                codes::NO_ENCRYPTION_KEY,
+                format!("{action}: the key stored on this computer does not hold your encryption key #{id}"),
+            )
+            .cause(format!("your own key wrap is sealed to your current encryption key, #{id}, and this computer could not read it back"))
+            .fix(format!("store a source that holds key #{id}: {}", crate::user_error::FIX_FULL_KEY_LOGIN))
+            .fix("for one command: DASH_FORGE_KEY=<identity file>")
+            .fix(FIX_WALLET_LOGIN)
+            .into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The **enabled** key the writer rule picks ([`platform::best_encryption_key`]): the one
+    /// to wrap from (`senderKeyId`) and to wrap to oneself.
     pub fn sender(&self) -> Option<(u32, &PrivateKey)> {
         self.keys
             .iter()
-            .rev()
-            .find(|(_, (_, enabled))| *enabled)
-            .map(|(id, (k, _))| (*id, k))
+            .filter(|(_, (_, enabled, _))| *enabled)
+            .max_by_key(|(id, (_, _, tier))| (*tier, **id))
+            .map(|(id, (k, _, _))| (*id, k))
     }
 
     /// The keys held, as identity-file entries (`ENCRYPTION` / `MEDIUM`, the private key as hex
@@ -219,7 +258,7 @@ impl EncryptionKeys {
         use platform::identity_keys::{encryption_key_entry, EncryptionSecret};
         self.keys
             .iter()
-            .filter_map(|(id, (k, _))| {
+            .filter_map(|(id, (k, _, _))| {
                 let secret = EncryptionSecret::new(*k.secret_bytes()).ok()?;
                 Some(encryption_key_entry(&secret, *id, network, ""))
             })
@@ -230,7 +269,7 @@ impl EncryptionKeys {
     pub fn enabled_ids(&self) -> Vec<u32> {
         self.keys
             .iter()
-            .filter(|(_, (_, enabled))| *enabled)
+            .filter(|(_, (_, enabled, _))| *enabled)
             .map(|(id, _)| *id)
             .collect()
     }
@@ -240,13 +279,13 @@ impl EncryptionKeys {
     pub fn private_keys(&self) -> Vec<PrivateKey> {
         self.keys
             .values()
-            .filter_map(|(k, _)| PrivateKey::from_slice(&*k.secret_bytes()).ok())
+            .filter_map(|(k, _, _)| PrivateKey::from_slice(&*k.secret_bytes()).ok())
             .collect()
     }
 
     /// The private key with `id`, enabled or not.
     fn get(&self, id: u32) -> Option<&PrivateKey> {
-        self.keys.get(&id).map(|(k, _)| k)
+        self.keys.get(&id).map(|(k, _, _)| k)
     }
 
     /// Whether the file holds none.
@@ -272,10 +311,12 @@ pub fn no_encryption_key(member: &str, action: &str) -> Error {
 /// web app create key 4) and the source is the limited signing key `dg auth login` and
 /// `dg auth new` store (QW-040: it said the identity had none, and offered file-only routes).
 pub fn no_encryption_key_held(action: &str) -> Error {
-    no_encryption_key_held_because(
+    let mut err = no_encryption_key_held_user(
         action,
         "private repositories encrypt their content to each member's identity ENCRYPTION key",
-    )
+    );
+    err = err.fix("for CI on one private repo: `dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1` and pass it as DASH_FORGE_REPO_KEY");
+    err.into()
 }
 
 /// [`no_encryption_key_held`] for members-only content of a public repository (DESIGN D25: no
@@ -290,6 +331,10 @@ pub fn no_members_encryption_key_held(action: &str) -> Error {
 /// [`no_encryption_key_held`] for an operation that needs the key for `why` (a webhook's secret
 /// is encrypted from it, QW-071); the rest of the message and the fixes are the same.
 pub fn no_encryption_key_held_because(action: &str, why: &str) -> Error {
+    no_encryption_key_held_user(action, why).into()
+}
+
+fn no_encryption_key_held_user(action: &str, why: &str) -> UserError {
     UserError::new(
         codes::NO_ENCRYPTION_KEY,
         format!("{action}: the key stored on this computer holds no encryption key"),
@@ -300,17 +345,13 @@ pub fn no_encryption_key_held_because(action: &str, why: &str) -> Error {
         crate::user_error::FIX_FULL_KEY_LOGIN
     ))
     .fix("for one command: DASH_FORGE_KEY=<identity file>")
+    .fix(FIX_WALLET_LOGIN)
     .fix(format!("if it has none: `{FIX_ADD_ENCRYPTION_KEY}` (from the recovery phrase)"))
-    .into()
 }
 
-/// A member's highest-id enabled `ENCRYPTION` key (`ECDSA_SECP256K1`, unbound or bound to
-/// `core`): the recipient of every wrap to them (§5.2).
-pub fn recipient_key<'k>(keys: &'k [IdentityKeyInfo], core: &str) -> Option<&'k IdentityKeyInfo> {
-    keys.iter()
-        .filter(|k| k.is_usable_encryption_key(core))
-        .max_by_key(|k| k.id)
-}
+/// The fix for an identity whose encryption key is the one its wallet hands out at sign-in.
+const FIX_WALLET_LOGIN: &str =
+    "if your identity has no encryption key of its own and you use a DashPay wallet: `dg auth login --wallet` keeps your wallet's key";
 
 /// A `repoKey` document, flattened.
 #[derive(Debug, Clone)]
@@ -383,6 +424,180 @@ pub struct PrivateConfig {
     pub archived: bool,
 }
 
+/// The environment variable carrying a single-repository epoch key for CI runners
+/// (`dfrk1:<repoId>:<epoch>:<64-hex>`). Scoped to one private repository and epochs `<= epoch`,
+/// so a CI runner never needs an identity's `ENCRYPTION` key.
+pub const REPO_KEY_ENV: &str = "DASH_FORGE_REPO_KEY";
+
+/// Prefix of an inline single-repository epoch key (`dfrk1:<repoId>:<epoch>:<64-hex>`).
+pub const DFRK1_PREFIX: &str = "dfrk1:";
+
+/// A single-repository epoch key parsed from `dfrk1:<repoId>:<epoch>:<64-hex>`.
+///
+/// The raw key bytes live in [`EpochKey`] (zeroized on drop, redacted `Debug`).
+#[derive(Clone)]
+pub struct RepoEpochKey {
+    /// Repository id this key belongs to (32 bytes).
+    pub repo_id: [u8; 32],
+    /// Epoch number this key is for.
+    pub epoch: u32,
+    /// The 32-byte epoch key `K_e`.
+    pub key: EpochKey,
+}
+
+impl std::fmt::Debug for RepoEpochKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RepoEpochKey")
+            .field("repo_id", &platform::encode_identifier(self.repo_id))
+            .field("epoch", &self.epoch)
+            .field("key", &"<redacted>")
+            .finish()
+    }
+}
+
+impl RepoEpochKey {
+    /// Format as `dfrk1:<repoId>:<epoch>:<64-hex>`. Handle the returned [`crate::keystore::Secret`]
+    /// as a secret.
+    #[must_use]
+    pub fn format(&self) -> crate::keystore::Secret {
+        let hex = zeroize::Zeroizing::new(hex::encode(self.key.expose()));
+        crate::keystore::Secret::new(format!(
+            "{DFRK1_PREFIX}{}:{}:{}",
+            platform::encode_identifier(self.repo_id),
+            self.epoch,
+            hex.as_str()
+        ))
+    }
+
+    /// Parse `dfrk1:<repoId>:<epoch>:<64-hex>`. Errors never echo the key material.
+    pub fn parse(value: &str) -> Result<Self> {
+        let bad = |why: &str| -> Error {
+            UserError::new(
+                codes::INVALID_CONFIG,
+                format!("could not read {REPO_KEY_ENV}"),
+            )
+            .cause(format!(
+                "{REPO_KEY_ENV} is not a valid dfrk1 key ({why}); expected \
+                 dfrk1:<repoId>:<epoch>:<hex>"
+            ))
+            .fix("export one with `dg repo keys export <owner>/<repo> --reveal-secrets -o repo.dfrk1`")
+            .into()
+        };
+        let rest = value
+            .trim()
+            .strip_prefix(DFRK1_PREFIX)
+            .ok_or_else(|| bad("missing dfrk1: prefix"))?;
+        let parts: Vec<&str> = rest.splitn(3, ':').collect();
+        let [repo_str, epoch_str, key_hex] = parts[..] else {
+            return Err(bad("expected three fields after dfrk1:"));
+        };
+        if repo_str.is_empty() || epoch_str.is_empty() || key_hex.is_empty() {
+            return Err(bad("an empty field"));
+        }
+        let repo_id = platform::decode_identifier(repo_str)
+            .map_err(|_| bad("the repository id is not a valid base58 identifier"))?;
+        let epoch: u32 = epoch_str
+            .parse()
+            .map_err(|_| bad("the epoch is not a number"))?;
+        if key_hex.len() != 64 || !key_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(bad("the key must be 64 hex characters (32 bytes)"));
+        }
+        let raw = zeroize::Zeroizing::new(
+            hex::decode(key_hex).map_err(|_| bad("the key is not valid hex"))?,
+        );
+        let key = EpochKey::from_slice(&raw).ok_or_else(|| bad("the key must be 32 bytes"))?;
+        Ok(Self {
+            repo_id,
+            epoch,
+            key,
+        })
+    }
+
+    /// Read [`REPO_KEY_ENV`] from the environment, if set and non-empty.
+    pub fn from_env() -> Result<Option<Self>> {
+        let Ok(raw) = std::env::var(REPO_KEY_ENV) else {
+            return Ok(None);
+        };
+        let raw = zeroize::Zeroizing::new(raw);
+        if raw.trim().is_empty() {
+            return Ok(None);
+        }
+        Self::parse(&raw).map(Some)
+    }
+}
+
+fn wrong_repo_key_error(repo: &RepoRef, got_repo_id: &[u8; 32]) -> Error {
+    UserError::new(
+        codes::INVALID_CONFIG,
+        format!(
+            "private repo {}: {REPO_KEY_ENV} is for another repository",
+            repo.display()
+        ),
+    )
+    .cause(format!(
+        "{REPO_KEY_ENV} is for repository {}, but {} has id {}",
+        platform::encode_identifier(*got_repo_id),
+        repo.display(),
+        repo.id()
+    ))
+    .fix(format!(
+        "export the key for this repository: `dg repo keys export {} --reveal-secrets -o repo.dfrk1`",
+        repo.display()
+    ))
+    .into()
+}
+
+async fn fetch_party_keys(
+    client: &PlatformClient,
+    parties: BTreeSet<[u8; 32]>,
+) -> Result<BTreeMap<[u8; 32], Vec<IdentityKeyInfo>>> {
+    let fetched: Vec<Option<([u8; 32], Vec<IdentityKeyInfo>)>> =
+        futures::stream::iter(parties.into_iter().map(|p| async move {
+            match client.fetch_identity(&platform::encode_identifier(p)).await {
+                Ok(identity) => Ok(Some((p, identity.public_keys()))),
+                Err(Error::NotFound) => Ok(None),
+                Err(e) => Err(e),
+            }
+        }))
+        .buffered(IDENTITY_FETCH_WINDOW)
+        .try_collect()
+        .await?;
+    Ok(fetched.into_iter().flatten().collect())
+}
+
+fn supplied_key_error(repo: &RepoRef, err: crate::private::epoch::SuppliedKeyError) -> Error {
+    match err {
+        crate::private::epoch::SuppliedKeyError::UnknownEpoch { epoch, current } => UserError::new(
+            codes::KEY_MISMATCH,
+            format!(
+                "{}: {REPO_KEY_ENV} names epoch {epoch}, which does not exist on chain",
+                repo.display()
+            ),
+        )
+        .cause(format!("the current epoch on chain is {current:?}"))
+        .fix(format!(
+            "export the current key: `dg repo keys export {} --reveal-secrets -o repo.dfrk1`",
+            repo.display()
+        ))
+        .into(),
+        crate::private::epoch::SuppliedKeyError::CommitMismatch { epoch } => UserError::new(
+            codes::KEY_MISMATCH,
+            format!(
+                "{}: {REPO_KEY_ENV} does not match this repository's key (epoch {epoch})",
+                repo.display()
+            ),
+        )
+        .cause(format!(
+            "the key in {REPO_KEY_ENV} does not commit to epoch {epoch}'s on-chain anchor"
+        ))
+        .fix(format!(
+            "export the key again: `dg repo keys export {} --reveal-secrets -o repo.dfrk1`",
+            repo.display()
+        ))
+        .into(),
+    }
+}
+
 /// A private repository's keys, as one reader sees them now.
 pub struct Keyring {
     repo_id: [u8; 32],
@@ -407,6 +622,8 @@ pub struct Keyring {
     conversion: Option<crate::private::convert::Conversion>,
     /// Loaded with no identity ([`Self::load_anonymous`]): no wraps, no identity keys.
     anonymous: bool,
+    /// Epoch supplied via `DASH_FORGE_REPO_KEY`, if any (for clear rotation messages).
+    supplied_epoch: Option<u32>,
     /// The narrower branches this reader holds keys for (phase 3F, [`Self::set_branch_ring`]):
     /// what opens an `enc` v0x06 ref update.
     branches: std::sync::RwLock<Option<std::sync::Arc<crate::private::branch_key::BranchRing>>>,
@@ -473,6 +690,7 @@ impl Keyring {
             unreadable_wraps: Vec::new(),
             conversion: None,
             anonymous: false,
+            supplied_epoch: None,
             branches: std::sync::RwLock::default(),
         }
     }
@@ -567,6 +785,20 @@ impl Keyring {
                 .filter_map(WrapDoc::from_doc)
                 .collect()
         };
+        let supplied = if anonymous {
+            None
+        } else {
+            RepoEpochKey::from_env()?
+        };
+        if let Some(rk) = &supplied {
+            if rk.repo_id != io.scope.repo_id
+                && enc.is_empty()
+                && repo.visibility == Visibility::Private
+            {
+                return Err(wrong_repo_key_error(repo, &rk.repo_id));
+            }
+        }
+        let matching_supplied = supplied.filter(|rk| rk.repo_id == io.scope.repo_id);
         let mut keyring = Self {
             repo_id: io.scope.repo_id,
             visibility: repo.visibility,
@@ -581,9 +813,10 @@ impl Keyring {
             unreadable_wraps: Vec::new(),
             conversion: None,
             anonymous,
+            supplied_epoch: matching_supplied.as_ref().map(|rk| rk.epoch),
             branches: std::sync::RwLock::default(),
         };
-        keyring.resolve(io, enc).await?;
+        keyring.resolve(io, repo, enc, matching_supplied).await?;
         Box::pin(keyring.resolve_conversion(io, repo)).await;
         Ok(keyring)
     }
@@ -628,7 +861,13 @@ impl Keyring {
         self.config = self.decrypt_config();
     }
 
-    async fn resolve(&mut self, io: &KeyringIo<'_>, enc: &EncryptionKeys) -> Result<()> {
+    async fn resolve(
+        &mut self,
+        io: &KeyringIo<'_>,
+        repo: &RepoRef,
+        enc: &EncryptionKeys,
+        supplied: Option<RepoEpochKey>,
+    ) -> Result<()> {
         // Identity keys are read only where a decision needs them, so wraps nobody may delete
         // (a removed maintainer's, to arbitrary identities) cannot inflate every load: current
         // members (§5.6's "wrap to an enabled key") and the authors of the reader's own wraps
@@ -655,23 +894,7 @@ impl Keyring {
                 .filter(|w| w.member == self.reader && maintainers.contains(&w.owner))
                 .map(|w| w.owner),
         );
-        let fetched: Vec<Option<([u8; 32], Vec<IdentityKeyInfo>)>> =
-            futures::stream::iter(parties.into_iter().map(|p| async move {
-                match io
-                    .client
-                    .fetch_identity(&platform::encode_identifier(p))
-                    .await
-                {
-                    Ok(identity) => Ok(Some((p, identity.public_keys()))),
-                    Err(Error::NotFound) => Ok(None),
-                    Err(e) => Err(e),
-                }
-            }))
-            .buffered(IDENTITY_FETCH_WINDOW)
-            .try_collect()
-            .await?;
-        let keys_of: BTreeMap<[u8; 32], Vec<IdentityKeyInfo>> =
-            fetched.into_iter().flatten().collect();
+        let keys_of = fetch_party_keys(io.client, parties).await?;
         let enabled = |who: &[u8; 32], id: u32| {
             keys_of
                 .get(who)
@@ -719,6 +942,11 @@ impl Keyring {
         let configs: Vec<ConfigRow> = self.configs.iter().filter_map(config_row).collect();
         self.resolution =
             resolve_epochs(&self.repo_id, &self.reader, &memberships, &configs, &rows);
+        if let Some(rk) = supplied {
+            self.resolution
+                .apply_supplied(&self.repo_id, &configs, rk.epoch, rk.key)
+                .map_err(|err| supplied_key_error(repo, err))?;
+        }
         self.rows = Rows {
             members: memberships,
             configs,
@@ -834,6 +1062,12 @@ impl Keyring {
     /// The epochs the reader can read.
     pub fn readable_epochs(&self) -> Vec<u32> {
         self.resolution.keys.keys().copied().collect()
+    }
+
+    /// The raw 32-byte key for `epoch`, when this keyring holds it (`dg repo keys export`).
+    #[must_use]
+    pub fn raw_epoch_key(&self, epoch: u32) -> Option<&EpochKey> {
+        self.resolution.keys.get(&epoch)
     }
 
     /// The first epoch whose anchor would change (commitment, or which epoch is current) if
@@ -1040,6 +1274,28 @@ impl Keyring {
             .fix(fix_repair(repo))
             .note("nothing was written")
             .into();
+        }
+        if let (Some(supplied), Some(current)) =
+            (self.supplied_epoch, self.resolution.current_epoch)
+        {
+            if supplied < current && !self.resolution.keys.contains_key(&current) {
+                return UserError::new(
+                    codes::ROTATION_PENDING,
+                    format!(
+                        "private repo {}: {REPO_KEY_ENV} is for epoch {supplied}, but the repo rotated to epoch {current}",
+                        repo.display()
+                    ),
+                )
+                .cause(format!(
+                    "a rotation to epoch {current} landed; {REPO_KEY_ENV} only covers epochs up to {supplied}"
+                ))
+                .fix(format!(
+                    "export the new key: `dg repo keys export {} --reveal-secrets -o repo.dfrk1`, update the {REPO_KEY_ENV} secret, then delete repo.dfrk1",
+                    repo.display()
+                ))
+                .note("nothing was written")
+                .into();
+            }
         }
         UserError::new(
             codes::ROTATION_PENDING,
@@ -1751,8 +2007,26 @@ impl<'a> PrivateSigner<'a> {
             self.bridge,
             &self.identity.public_keys(),
             &repo.forge().core,
+            repo.forge().user.as_deref(),
             self.client.network(),
         )
+    }
+
+    /// Whether this signer holds key material that can open private `repo`: either an identity
+    /// `ENCRYPTION` key, or a matching `DASH_FORGE_REPO_KEY` (`dfrk1:`) scoped to this repo.
+    /// Returns an error if `DASH_FORGE_REPO_KEY` is malformed or targets a different repository
+    /// when no identity encryption key is held.
+    pub fn can_open_private(&self, repo: &RepoRef) -> Result<bool> {
+        if !self.encryption_keys(repo).is_empty() {
+            return Ok(true);
+        }
+        let Some(rk) = RepoEpochKey::from_env()? else {
+            return Ok(false);
+        };
+        if rk.repo_id != repo.scope()?.repo_id {
+            return Err(wrong_repo_key_error(repo, &rk.repo_id));
+        }
+        Ok(true)
     }
 
     /// [`Keyring::load`] as this signer.
@@ -1784,9 +2058,15 @@ impl<'a> PrivateSigner<'a> {
             .enc
             .sender()
             .ok_or_else(|| no_encryption_key_held("cannot wrap the repo key"))?;
+        if member == w.me {
+            w.enc
+                .require_current("cannot wrap the repo key to yourself")?;
+        }
         let member_b58 = platform::encode_identifier(member);
         let recipient_keys = self.client.fetch_identity(&member_b58).await?.public_keys();
-        let Some(recipient) = recipient_key(&recipient_keys, &scope.contract_id) else {
+        let Some(recipient) =
+            best_encryption_key(&recipient_keys, &scope.contract_id, w.user.as_deref())
+        else {
             return Ok(WrapOutcome::NoRecipientKey);
         };
         let secret = secret_of(sender)?;
@@ -1943,6 +2223,8 @@ struct WriteCtx {
     me: [u8; 32],
     enc: EncryptionKeys,
     kr: Keyring,
+    /// forge-user, whose bound keys are a member's fallback recipient key.
+    user: Option<String>,
 }
 
 impl PrivateSigner<'_> {
@@ -2004,6 +2286,7 @@ impl PrivateSigner<'_> {
             me,
             enc,
             kr,
+            user: repo.forge().user.clone(),
         })
     }
 }
@@ -2421,7 +2704,8 @@ pub async fn member_can_receive(
     member: &str,
 ) -> Result<bool> {
     let keys = client.fetch_identity(member).await?.public_keys();
-    Ok(recipient_key(&keys, &repo.forge().core).is_some())
+    let forge = repo.forge();
+    Ok(best_encryption_key(&keys, &forge.core, forge.user.as_deref()).is_some())
 }
 
 /// What [`rotate`] did.
@@ -3807,6 +4091,7 @@ mod tests {
                 unreadable_wraps: Vec::new(),
                 conversion: None,
                 anonymous: false,
+                supplied_epoch: None,
                 branches: std::sync::RwLock::default(),
             }
         }
@@ -4663,7 +4948,7 @@ mod tests {
             bounds: None,
         };
         let chain = [on_chain(&entry(7, 4))];
-        let kept = EncryptionKeys::held(&bridge, &chain, "CORE", &net).to_identity_keys(&net);
+        let kept = EncryptionKeys::held(&bridge, &chain, "CORE", None, &net).to_identity_keys(&net);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id, 4);
         assert_eq!(kept[0].purpose, "ENCRYPTION");
@@ -4675,10 +4960,40 @@ mod tests {
         )
         .unwrap();
         stored.identity_keys.extend(kept);
-        let back =
+        let mut back =
             BridgeIdentity::from_source_text(stored.to_json_with_secrets().expose()).unwrap();
-        let again = EncryptionKeys::held(&back, &chain, "CORE", &net);
+        let again = EncryptionKeys::held(&back, &chain, "CORE", None, &net);
         assert_eq!(again.sender().map(|(id, _)| id), Some(4));
+
+        // the forge-user sync key a wallet sign-in holds: sent from only without a primary key
+        let mut sync = on_chain(&entry(8, 9));
+        sync.bound_to = Some("USER".into());
+        back.identity_keys.push(entry(8, 9));
+        let both = [chain[0].clone(), sync.clone()];
+        let held = |chain: &[IdentityKeyInfo], user| {
+            EncryptionKeys::held(&back, chain, "CORE", user, &net)
+        };
+        assert_eq!(
+            held(&both, Some("USER")).sender().map(|(id, _)| id),
+            Some(4)
+        );
+        assert_eq!(held(&both, Some("USER")).enabled_ids(), vec![4, 9]);
+        assert_eq!(held(&both, None).enabled_ids(), vec![4]);
+        assert_eq!(
+            held(&[sync.clone()], Some("USER"))
+                .sender()
+                .map(|(id, _)| id),
+            Some(9)
+        );
+        assert!(held(&both, Some("USER")).require_current("x").is_ok());
+
+        // a primary key the file does not hold is still where a self-wrap goes: refused
+        let mut other = chain[0].clone();
+        other.id = 10;
+        other.public_key = hex::decode(&entry(6, 10).public_key_hex).unwrap();
+        let unheld = held(&[sync, other], Some("USER"));
+        assert_eq!(unheld.sender().map(|(id, _)| id), Some(9));
+        assert!(unheld.require_current("x").is_err());
         assert!(back.master_key().is_none());
         assert_eq!(back.doc_op_key().unwrap().id, 5);
     }
@@ -4701,8 +5016,11 @@ mod tests {
             k(6, true, "ENCRYPTION"),
             k(7, false, "AUTHENTICATION"),
         ];
-        assert_eq!(recipient_key(&keys, "CORE").map(|k| k.id), Some(4));
-        assert!(recipient_key(&keys[1..], "CORE").is_none());
+        assert_eq!(
+            best_encryption_key(&keys, "CORE", None).map(|k| k.id),
+            Some(4)
+        );
+        assert!(best_encryption_key(&keys[1..], "CORE", None).is_none());
     }
 
     /// Review item 4: epoch 0 is minted only where no sealed config exists at all; one that
@@ -4733,5 +5051,133 @@ mod tests {
             Some("not encrypted for this repo")
         );
         assert_eq!(hidden_bucket(&Opened::Readable(Box::default())), None);
+    }
+
+    #[test]
+    fn repo_epoch_key_parse_format_and_redaction() {
+        let repo_id = [0x42u8; 32];
+        let key = EpochKey::from_bytes([0xab; 32]);
+        let rk = RepoEpochKey {
+            repo_id,
+            epoch: 3,
+            key: key.clone(),
+        };
+        let formatted = rk.format();
+        let expected_repo = platform::encode_identifier(repo_id);
+        assert!(formatted
+            .expose()
+            .starts_with(&format!("dfrk1:{expected_repo}:3:")));
+        let parsed = RepoEpochKey::parse(formatted.expose()).expect("valid dfrk1");
+        assert_eq!(parsed.repo_id, repo_id);
+        assert_eq!(parsed.epoch, 3);
+        assert_eq!(parsed.key, key);
+        // Debug never exposes the hex key.
+        let dbg = format!("{parsed:?}");
+        assert!(!dbg.contains("abababab"), "debug leaked key: {dbg}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+
+        // Malformed inputs fail without echoing the secret.
+        let bad_secret = "deadbeef".repeat(8);
+        for bad in [
+            format!("dfrk1:notbase58!:0:{bad_secret}"),
+            format!("dfrk1:{expected_repo}:notanum:{bad_secret}"),
+            format!("dfrk1:{expected_repo}:0:short"),
+            format!("wrong:{expected_repo}:0:{bad_secret}"),
+        ] {
+            let err = RepoEpochKey::parse(&bad).unwrap_err().to_string();
+            assert!(!err.contains(&bad_secret), "error leaked secret: {err}");
+        }
+    }
+
+    #[test]
+    fn apply_supplied_verifies_commitment_walks_chain_and_stops_on_rotation() {
+        use crate::private::doc::{seal, DocHeader};
+        use crate::private::epoch::SuppliedKeyError;
+        use crate::private::{resolve_epochs, DocKind, EpochKeys, Fields};
+
+        let repo_id = [7u8; 32];
+        let owner = [1u8; 32];
+        let k0 = EpochKey::from_bytes([0x11; 32]);
+        let k1 = EpochKey::from_bytes([0x22; 32]);
+        let wrong = EpochKey::from_bytes([0x99; 32]);
+
+        let c0_enc = seal(
+            &EpochKeys::derive(&repo_id, 0, &k0),
+            &DocHeader::new(DocKind::Config, owner, 0),
+            &Fields {
+                default_branch: Some("main".into()),
+                ..Fields::default()
+            },
+        )
+        .unwrap();
+        let c1_enc = seal(
+            &EpochKeys::derive(&repo_id, 1, &k1),
+            &DocHeader::new(DocKind::Config, owner, 1),
+            &Fields {
+                default_branch: Some("main".into()),
+                prev_epoch: Some(0),
+                prev_epoch_key: Some(k0.clone()),
+                ..Fields::default()
+            },
+        )
+        .unwrap();
+
+        let members = vec![MemberRow {
+            identity: owner,
+            role: Role::Maintainer,
+            created_at: 1,
+        }];
+        let configs = vec![
+            ConfigRow {
+                id: [10u8; 32],
+                owner,
+                epoch: 0,
+                created_at_block_height: 100,
+                created_at: 100,
+                enc: c0_enc,
+            },
+            ConfigRow {
+                id: [11u8; 32],
+                owner,
+                epoch: 1,
+                created_at_block_height: 200,
+                created_at: 200,
+                enc: c1_enc,
+            },
+        ];
+
+        // 1. Supplying epoch 1 key opens epoch 1 AND walks chain to epoch 0, enabling writes.
+        let mut res = resolve_epochs(&repo_id, &owner, &members, &configs, &[]);
+        assert_eq!(res.write_epoch, None);
+        res.apply_supplied(&repo_id, &configs, 1, k1.clone())
+            .unwrap();
+        assert_eq!(res.write_epoch, Some(1));
+        assert!(res.keys.contains_key(&0) && res.keys.contains_key(&1));
+
+        // 2. Supplying old epoch 0 key after rotation to epoch 1 opens epoch 0 ONLY, write_epoch = None!
+        let mut stale = resolve_epochs(&repo_id, &owner, &members, &configs, &[]);
+        stale
+            .apply_supplied(&repo_id, &configs, 0, k0.clone())
+            .unwrap();
+        assert!(stale.keys.contains_key(&0));
+        assert!(!stale.keys.contains_key(&1));
+        assert_eq!(stale.write_epoch, None);
+
+        // 3. Wrong key fails commitment check.
+        let mut bad = resolve_epochs(&repo_id, &owner, &members, &configs, &[]);
+        assert_eq!(
+            bad.apply_supplied(&repo_id, &configs, 1, wrong),
+            Err(SuppliedKeyError::CommitMismatch { epoch: 1 })
+        );
+
+        // 4. Unknown epoch fails.
+        let mut unknown = resolve_epochs(&repo_id, &owner, &members, &configs, &[]);
+        assert_eq!(
+            unknown.apply_supplied(&repo_id, &configs, 9, k1),
+            Err(SuppliedKeyError::UnknownEpoch {
+                epoch: 9,
+                current: Some(1)
+            })
+        );
     }
 }

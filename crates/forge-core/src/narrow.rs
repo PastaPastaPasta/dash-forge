@@ -249,10 +249,10 @@ async fn recipients(
         public_key: sender.public_key(),
     }];
     let mut skipped = Vec::new();
-    let core = repo.forge().core.clone();
+    let forge = repo.forge();
     for other in people.iter().filter(|p| **p != me) {
         let keys = public_keys_of(signer.client, other).await?;
-        match crate::keyring::recipient_key(&keys, &core)
+        match platform::best_encryption_key(&keys, &forge.core, forge.user.as_deref())
             .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok())
         {
             Some(public_key) => list.push(Recipient {
@@ -425,12 +425,12 @@ pub async fn with_keys(
     people: &BTreeSet<String>,
 ) -> Result<(BTreeSet<String>, Vec<String>)> {
     let client = svc.signer()?.client;
-    let core = repo.forge().core.clone();
+    let forge = repo.forge();
     let mut ok = BTreeSet::new();
     let mut skipped = Vec::new();
     for p in people {
         let keys = public_keys_of(client, p).await?;
-        if crate::keyring::recipient_key(&keys, &core).is_some() {
+        if platform::best_encryption_key(&keys, &forge.core, forge.user.as_deref()).is_some() {
             ok.insert(p.clone());
         } else {
             skipped.push(p.clone());

@@ -149,6 +149,13 @@ export default function SettingsPage(): JSX.Element {
             </div>
             <ChevronRight className="h-4 w-4 shrink-0 text-anvil-400" aria-hidden />
           </Link>
+          <Link data-testid="settings-keys-link" href="/settings/keys/" className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-anvil-50 coarse:min-h-11 dark:hover:bg-anvil-900">
+            <div>
+              <div className="text-dense font-medium">Devices &amp; keys</div>
+              <div className="text-[12px] text-anvil-500 dark:text-anvil-400">Keys and passkeys on your identity</div>
+            </div>
+            <ChevronRight className="h-4 w-4 shrink-0 text-anvil-400" aria-hidden />
+          </Link>
           {ACTIVE_NETWORK.v2?.user !== undefined ? (
             <Link href={syncSettingsHref()} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-anvil-50 coarse:min-h-11 dark:hover:bg-anvil-900" data-testid="settings-sync-link">
               <div>

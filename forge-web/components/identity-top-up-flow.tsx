@@ -40,7 +40,8 @@ const STAGE_TEXT: Readonly<Record<TopUpStage, string>> = {
   checking: 'Checking whether Platform recorded the top-up…',
 }
 
-export function IdentityTopUpFlow({ faucets }: { faucets: readonly string[] }): JSX.Element | null {
+/** `onToppedUp`: the top-up landed, with the balance it answered (null: not read). */
+export function IdentityTopUpFlow({ faucets, onToppedUp }: { faucets: readonly string[]; onToppedUp?: (balance: bigint | null) => void }): JSX.Element | null {
   const { identity, refreshBalance } = useAuth()
   const network = ACTIVE_NETWORK.network
   const words = useRef<HTMLTextAreaElement | null>(null)
@@ -115,6 +116,7 @@ export function IdentityTopUpFlow({ faucets }: { faucets: readonly string[] }): 
       runWords.current = null
       setPending(null)
       setDone(balance)
+      onToppedUp?.(balance)
       // The ledger records the credit (QW2-019: Settings → Spend read a top-up as a loss), then
       // the balance is read, so the reconciliation sees both at once.
       const recorded =

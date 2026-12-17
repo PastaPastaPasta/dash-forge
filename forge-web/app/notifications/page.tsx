@@ -8,7 +8,7 @@
 
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
-import { Bell, CheckCheck, CircleDot, GitCommit, GitPullRequest, Globe, MessageSquare, RefreshCw, ShieldCheck, Tag } from 'lucide-react'
+import { Bell, CheckCheck, RefreshCw } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { NeedsSignature } from '@/components/org/needs-signature'
 import { SignInButton } from '@/components/sign-in-button'
@@ -20,11 +20,15 @@ import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge
 import { useAuth } from '@/contexts/auth-context'
 import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
 import { NOTIFY_URL } from '@/lib/notify/config'
-import { repoHref } from '@/hooks/use-query-param'
+import { inboxHref } from '@/components/inbox-href'
+import { ThreadIcon } from '@/components/thread-icon'
+import { useThreadStates } from '@/hooks/use-thread-states'
+import type { RowState } from '@/lib/view/thread-state'
 import {
-  INBOX_EMPTY,
+  inboxEmpty,
   INBOX_FILTERS,
   MAX_REPOS,
+  MAX_REPO_THREADS,
   MAX_THREADS,
   groupThreads,
   inboxReachNote,
@@ -48,28 +52,10 @@ const REASON_LABEL: Readonly<Record<ThreadReason, string>> = {
   'review-requested': 'review requested',
   reviewed: 'reviewed',
   mentioned: 'mention',
+  watching: 'your repo',
 }
 /** The one reason a row shows: the most specific. */
 const REASON_ORDER: readonly ThreadReason[] = ['review-requested', 'assigned', 'mentioned', 'author', 'reviewed', 'commented']
-
-const ICON: Readonly<Record<InboxItem['kind'], typeof Bell>> = {
-  issue: CircleDot,
-  pull: GitPullRequest,
-  comment: MessageSquare,
-  state: Tag,
-  review: ShieldCheck,
-  push: GitCommit,
-  madePublic: Globe,
-  repoPublic: Globe,
-}
-
-function hrefOf(item: InboxItem): string {
-  const addr = { owner: item.repo.ownerId, name: item.repo.name, repoId: item.repo.id }
-  // A repo made public: its home, where its code now shows.
-  if (item.kind === 'repoPublic') return repoHref('/repo', addr)
-  if (!item.target) return repoHref('/repo/commits', addr)
-  return repoHref(item.target.kind === 'issue' ? '/repo/issue' : '/repo/pull', addr, { number: String(item.target.number) })
-}
 
 export default function NotificationsPage(): JSX.Element {
   const { identity, locked } = useAuth()
@@ -84,9 +70,17 @@ export default function NotificationsPage(): JSX.Element {
     return groupThreads(items).map((t) => ({ thread: t, reasons: threadReasons(t, index) }))
   }, [items, subs])
   const counts = subs ? watchCounts(subs) : null
-  const byReason = reason === null ? threads : threads.filter((t) => matchesFilter(t.reasons, reason))
+  const byReason = useMemo(
+    () => (reason === null ? threads : threads.filter((t) => matchesFilter(t.reasons, reason))),
+    [threads, reason],
+  )
   const shown = filter === 'unread' ? byReason.filter((t) => t.thread.unread > 0) : byReason
   const unread = byReason.filter((t) => t.thread.unread > 0).length
+  const states = useThreadStates(shown.map((t) => t.thread), subs)
+  const visibleUnreadIds = useMemo(
+    () => byReason.flatMap((t) => t.thread.items.filter((i) => !i.read).map((i) => i.id)),
+    [byReason],
+  )
 
   if (!isForgeDeployed()) {
     return (
@@ -103,7 +97,7 @@ export default function NotificationsPage(): JSX.Element {
             heading="h1"
             icon={Bell}
             title={locked ? 'Unlock to see your notifications' : 'Sign in to see your notifications'}
-            body={INBOX_EMPTY}
+            body={inboxEmpty(NOTIFY_URL !== null)}
             action={<SignInButton />}
           />
           <NeedsSignature />
@@ -122,29 +116,36 @@ export default function NotificationsPage(): JSX.Element {
             <Button variant="ghost" size="sm" onClick={pollNow} disabled={polling}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Check now
             </Button>
-            <Button variant="outline" size="sm" onClick={() => void markAllRead()} disabled={unread === 0}>
-              <CheckCheck className="h-3.5 w-3.5" aria-hidden /> Mark all read
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void (reason === null ? markAllRead() : markRead(visibleUnreadIds))}
+              disabled={unread === 0}
+              data-testid="inbox-mark-read"
+            >
+              <CheckCheck className="h-3.5 w-3.5" aria-hidden /> {reason === null ? 'Mark all read' : 'Mark shown read'}
             </Button>
           </div>
         </div>
 
         <NeedsSignature />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="Show" className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+        {/* One row on a phone, scrolled sideways, so the list starts on the first screen. */}
+        <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:p-0" data-testid="inbox-filters">
+          <div role="group" aria-label="Show" className="inline-flex shrink-0 rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
             {(['unread', 'all'] as const).map((f) => (
               <button
                 key={f}
                 type="button"
                 aria-pressed={filter === f}
                 onClick={() => setFilter(f)}
-                className={cn('rounded px-3 py-1 text-dense font-medium coarse:min-h-11', filter === f ? 'bg-forge-500/15 text-forge-800 dark:text-forge-300' : 'text-anvil-600 dark:text-anvil-300')}
+                className={cn('whitespace-nowrap rounded px-3 py-1 text-dense font-medium coarse:min-h-11', filter === f ? 'bg-forge-500/15 text-forge-800 dark:text-forge-300' : 'text-anvil-600 dark:text-anvil-300')}
               >
                 {f === 'unread' ? `Unread (${unread})` : `All (${byReason.length})`}
               </button>
             ))}
           </div>
-          <div role="group" aria-label="Reason" className="flex flex-wrap gap-1.5" data-testid="inbox-reasons">
+          <div role="group" aria-label="Reason" className="flex shrink-0 gap-1.5 sm:flex-wrap" data-testid="inbox-reasons">
             {INBOX_FILTERS.map((r) => {
               const count = threads.filter((t) => matchesFilter(t.reasons, r.id) && t.thread.unread > 0).length
               return (
@@ -155,7 +156,7 @@ export default function NotificationsPage(): JSX.Element {
                   onClick={() => setReason(reason === r.id ? null : r.id)}
                   data-reason={r.id}
                   className={cn(
-                    'rounded-full border px-3 py-1 text-dense coarse:min-h-11',
+                    'shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-dense coarse:min-h-11',
                     reason === r.id
                       ? 'border-forge-500 bg-forge-500/15 font-medium text-forge-800 dark:text-forge-300'
                       : 'border-anvil-200 text-anvil-600 hover:border-anvil-300 dark:border-anvil-750 dark:text-anvil-300 dark:hover:border-anvil-600',
@@ -168,6 +169,19 @@ export default function NotificationsPage(): JSX.Element {
             })}
           </div>
         </div>
+
+        {error && items.length > 0 ? (
+          <div
+            role="alert"
+            data-testid="inbox-refresh-error"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-dense text-danger-700 dark:text-danger-400"
+          >
+            <span className="min-w-0 flex-1 break-words">Could not refresh notifications: {error}</span>
+            <Button variant="outline" size="sm" onClick={pollNow} disabled={polling}>
+              Try again
+            </Button>
+          </div>
+        ) : null}
 
         {error && items.length === 0 ? (
           <ErrorState message={error} onRetry={pollNow} />
@@ -184,7 +198,7 @@ export default function NotificationsPage(): JSX.Element {
                       ? 'All caught up'
                       : 'Nothing new'
               }
-              body={INBOX_EMPTY}
+              body={inboxEmpty(NOTIFY_URL !== null)}
             />
           </div>
         ) : (
@@ -193,6 +207,8 @@ export default function NotificationsPage(): JSX.Element {
               <ThreadRow
                 key={t.key}
                 thread={t}
+                state={states.get(t.key)}
+                newChip={filter === 'all'}
                 reason={REASON_ORDER.find((r) => reasons.has(r)) ?? null}
                 onRead={() => {
                   const ids = t.items.filter((i) => !i.read).map((i) => i.id)
@@ -253,7 +269,7 @@ export default function NotificationsPage(): JSX.Element {
                 <ul className="list-inside list-disc space-y-1 text-anvil-600 dark:text-anvil-300">
                   <li>
                     {plural(counts.member, 'repo')} you own or belong to: new issues and pull
-                    requests{prefs?.pushes ? ', pushes' : ''}.
+                    requests{prefs?.pushes ? ', pushes' : ''}; where you write or triage, also comments and state changes on the {MAX_REPO_THREADS} newest issues and pull requests of the last two weeks.
                   </li>
                   <li>
                     {plural(counts.watched, 'repo')} you watch (on every device): new issues and pull
@@ -297,17 +313,29 @@ export default function NotificationsPage(): JSX.Element {
   )
 }
 
-function ThreadRow({ thread, reason, onRead }: { thread: InboxThread; reason: ThreadReason | null; onRead: () => void }): JSX.Element {
+function ThreadRow({
+  thread,
+  state,
+  newChip,
+  reason,
+  onRead,
+}: {
+  thread: InboxThread
+  state: RowState | undefined
+  /** The "new" chip: on the All tab only (every Unread row is new, and tinted). */
+  newChip: boolean
+  reason: ThreadReason | null
+  onRead: () => void
+}): JSX.Element {
   const latest = thread.items[0] as InboxItem
-  const Icon = ICON[thread.target?.kind ?? latest.kind]
   const more = thread.items.length - 1
   const unread = thread.unread > 0
   return (
     <li className={cn('flex items-start gap-3 px-3 py-2.5 sm:px-4', unread ? 'bg-forge-500/5' : 'bg-transparent')} data-read={!unread} data-testid="inbox-thread" data-events={thread.items.length}>
-      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
+      <ThreadIcon thread={thread} state={state} />
       {/* Touch: the thread link covers its whole text column (the meta line holds no links). */}
       <div className="relative min-w-0 flex-1">
-        <Link href={hrefOf(latest)} onClick={onRead} className="block text-dense hover:underline coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-2.5 coarse:after:content-['']">
+        <Link href={inboxHref(latest)} onClick={onRead} className="block text-dense hover:underline coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-2.5 coarse:after:content-['']">
           <span className="font-mono text-anvil-500 dark:text-anvil-400">{thread.repo.name}</span>
           {thread.target ? (
             <>
@@ -325,8 +353,8 @@ function ThreadRow({ thread, reason, onRead }: { thread: InboxThread; reason: Th
               {REASON_LABEL[reason]}
             </span>
           ) : null}
-          {unread ? (
-            <span className="ml-1.5 whitespace-nowrap rounded bg-forge-700 px-1 align-middle text-[10px] font-semibold uppercase text-white">
+          {unread && newChip ? (
+            <span className="ml-1.5 whitespace-nowrap rounded bg-forge-700 px-1 align-middle text-[10px] font-semibold uppercase text-white" data-testid="inbox-new">
               {thread.unread > 1 ? `${thread.unread} new` : 'new'}
             </span>
           ) : null}

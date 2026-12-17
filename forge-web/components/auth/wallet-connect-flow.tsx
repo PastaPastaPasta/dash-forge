@@ -12,8 +12,8 @@
  *    also runs when the tab regains focus and when that page reports the wallet came back.
  * 2. Confirm: the identity that answered, shortened as the wallet's approval screen shows it (the
  *    response does not prove who answered). "That's me, continue" or "Not me, start over".
- * 3. Protect: "Add a passkey" leads; "Skip for now" keeps the spend-capped key in this browser
- *    alone; a password is under a disclosure.
+ * 3. Protect: "Protect with a passkey" leads; "Skip for now" keeps the spend-capped key in this browser
+ *    alone; a passphrase is under a disclosure.
  *
  * Released wallets answer App Connect v2 on the `dashpay://connect` carrier (DashPay for Android
  * 11.9.2, Dash Wallet for iOS 9.1.4; `dash-key:` is refused on mainnet;
@@ -38,10 +38,14 @@ import { Button } from '@/components/ui/button'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Field, Input } from '@/components/ui/input'
 import { Qr } from '@/components/ui/qr'
-import { ErrorBox, useProtection } from '@/components/auth/protection-fields'
+import { forgetConfirm } from '@/components/keys-panel'
+import { useConfirmAction } from '@/components/ui/confirm-action'
+import { ErrorBox, PROTECT_KEY_TITLE, useProtection } from '@/components/auth/protection-fields'
+import { deferOfferThisLoad } from '@/lib/auth/passkey-vault/offer'
 import { Waiting } from '@/components/auth/step-status'
 import { ScanOnlyHere, ScanSafety } from '@/components/auth/scan-warning'
-import { enrollPasskey, passkeysAvailable, type Protection } from '@/lib/auth'
+import { enrollPasskey, passkeyUserName, passkeysAvailable, type Protection } from '@/lib/auth'
+import { usePasskeyName } from '@/hooks/use-passkey-name'
 import type { UnlockKind } from '@/lib/auth/vault'
 import { shortId } from '@/lib/utils'
 import { ACTIVE_NETWORK, networkName } from '@/lib/constants'
@@ -91,7 +95,7 @@ type Step =
       readonly notice: string | null
     }
   /** A locked vault holds a wallet key that a new approval would disable: unlock it first. */
-  | { readonly kind: 'blocked'; readonly message: string }
+  | { readonly kind: 'blocked'; readonly identityId: string; readonly message: string }
   /**
    * A renewal's new key is granted (the wallet has already disabled the old one) and is being
    * stored. When storing needs a decision or an unlock (an unfinished renewal on this device, a
@@ -160,11 +164,12 @@ export function WalletConnectFlow({
   onDone: () => void
   mode?: 'login' | 'renew'
   /** Open the sheet's Unlock view (a v2 sign-in that must wait for a locked wallet key to be opened). */
-  onUnlock?: () => void
+  onUnlock?: (identityId: string) => void
   /** Open the sheet's install step, for someone without DashPay (mainnet). */
   onGetDashPay?: () => void
 }): JSX.Element {
-  const { adoptWalletKeys, isLoading, vaults, unlockScope, controller, origin, identity } = useAuth()
+  const [confirm, confirmDialog] = useConfirmAction()
+  const { adoptWalletKeys, forget, isLoading, vaults, unlockScope, controller, origin, identity } = useAuth()
   // Read when the request starts (a scope change must not restart a running request).
   const scopeRef = useRef(unlockScope)
   scopeRef.current = unlockScope
@@ -222,7 +227,8 @@ export function WalletConnectFlow({
   const mobile = onMobile()
   // A renewal never weakens a key that had a passkey or passphrase.
   const heldMethods = vaults.find((v) => v.staged !== true && v.identityId === identity)?.methods ?? []
-  const { fields, protection, problem } = useProtection({ allowDevice: mode !== 'renew' || heldMethods.every((m) => m === 'device') })
+  const renewPasskeyName = usePasskeyName(identity)
+  const { fields, protection, problem } = useProtection({ allowDevice: mode !== 'renew' || heldMethods.every((m) => m === 'device'), passkeyName: renewPasskeyName })
   /**
    * Renewal: the protection for the new key is chosen first (the wallet disables the old key when
    * it approves), then the code shows. `renewGo` flips on that choice; the protection is kept for
@@ -390,7 +396,7 @@ export function WalletConnectFlow({
       const blocker = await latest.current.controller.walletSignInBlocker()
       if (signal.aborted) return
       if (blocker !== null) {
-        setStep({ kind: 'blocked', message: blocker })
+        setStep({ kind: 'blocked', ...blocker })
         return
       }
       const { timeMs } = await readChainClock(sdk)
@@ -491,14 +497,28 @@ export function WalletConnectFlow({
   if (step?.kind === 'blocked') {
     return (
       <div className="space-y-3" data-testid="wallet-blocked">
-        <p className="text-dense">{step.message}</p>
+        <p className="text-dense">{shortId(step.identityId)} · {step.message}</p>
         <div className="flex flex-wrap gap-2">
           {onUnlock ? (
-            <Button variant="primary" onClick={onUnlock}>
+            <Button variant="primary" onClick={() => onUnlock(step.identityId)}>
               Unlock
             </Button>
           ) : null}
+          <Button variant="outline" disabled={isLoading} onClick={async () => {
+            try {
+              if (await confirm(await forgetConfirm(step.identityId))) {
+                await forget(step.identityId)
+                restart()
+              }
+            } catch (e) {
+              setError(errorMessage(e))
+            }
+          }}>
+            Forget this key
+          </Button>
         </div>
+        <ErrorBox error={error} />
+        {confirmDialog}
       </div>
     )
   }
@@ -564,8 +584,11 @@ export function WalletConnectFlow({
         <div className="space-y-3" data-testid="wallet-protect">
           <ProtectStep
             busy={isLoading}
+            passkeyName={passkeyUserName(profile.name, profile.identityId)}
             onPick={(p) => {
               picked.current = p
+              // The passkey backup offer would stack on the protection just chosen: a later visit.
+              if (!p.device && grant.current) deferOfferThisLoad(ACTIVE_NETWORK.network, grant.current.identityId)
               void finish(false)
             }}
           />
@@ -746,9 +769,9 @@ function CopyLink({ uri }: { uri: string }): JSX.Element {
 
 /**
  * After "That's me": the key is kept by this browser unless the user adds a passkey (the obvious
- * next step) or a password. Without passkey support, Continue keeps it in this browser.
+ * next step) or a passphrase. Without passkey support, Continue keeps it in this browser.
  */
-function ProtectStep({ onPick, busy }: { onPick: (p: Protection) => void; busy: boolean }): JSX.Element {
+function ProtectStep({ onPick, busy, passkeyName }: { onPick: (p: Protection) => void; busy: boolean; passkeyName: string }): JSX.Element {
   const canPasskey = passkeysAvailable()
   const [enrolling, setEnrolling] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -762,24 +785,24 @@ function ProtectStep({ onPick, busy }: { onPick: (p: Protection) => void; busy: 
     setEnrolling(true)
     setProblem(null)
     try {
-      const p = await enrollPasskey(`Dash Forge (${new Date().toISOString().slice(0, 10)})`)
-      if (p === null) setProblem("This passkey can't protect keys here. Skip for now, or use a password.")
+      const p = await enrollPasskey(passkeyName)
+      if (p === null) setProblem("This passkey can't protect keys here. Skip for now, or use a passphrase.")
       else onPick({ passkey: p })
     } catch (e) {
-      setProblem(`${errorMessage(e, 'Passkey setup was cancelled')}. Skip for now, or use a password.`)
+      setProblem(`${errorMessage(e, 'Passkey setup was cancelled')}. Skip for now, or use a passphrase.`)
     } finally {
       setEnrolling(false)
     }
   }
   return (
     <>
-      <p className="text-dense font-medium">{canPasskey ? 'Add a passkey?' : "You're almost in"}</p>
-      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
-        {canPasskey ? 'Unlock Forge on this device with Touch ID, Windows Hello or a security key.' : 'Forge keeps your spend-capped key in this browser.'}
+      <p className="text-dense font-medium">{PROTECT_KEY_TITLE}</p>
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="protect-why">
+        You can skip protection to sign in now. This browser needs a passkey or passphrase for private repos, members-only posts, storage settings and settings sync across visits.
       </p>
       {canPasskey ? (
         <Button variant="primary" className="w-full" loading={enrolling || busy} onClick={() => void addPasskey()} data-testid="protect-passkey">
-          <Fingerprint className="h-4 w-4" aria-hidden /> Add a passkey
+          <Fingerprint className="h-4 w-4" aria-hidden /> Protect with a passkey
         </Button>
       ) : (
         <Button variant="primary" className="w-full" loading={busy} onClick={() => onPick({ device: true })} data-testid="protect-skip">
@@ -799,11 +822,11 @@ function ProtectStep({ onPick, busy }: { onPick: (p: Protection) => void; busy: 
       ) : null}
       {problem ? <p className="text-[12px] text-caution-700 dark:text-caution-400">{problem}</p> : null}
       <details className="text-dense" data-testid="protect-password">
-        <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">Use a password instead</summary>
+        <summary className="cursor-pointer text-[12px] text-anvil-600 dark:text-anvil-300 coarse:py-2">Use a passphrase instead</summary>
         <div className="space-y-2 pt-2">
           {fields}
           <Button variant="outline" size="sm" loading={busy} onClick={savePassword} data-testid="protect-password-save">
-            Save with password
+            Save with passphrase
           </Button>
         </div>
       </details>
@@ -817,27 +840,22 @@ const NOT_OFFERED = `Wallet sign-in isn't available on ${ACTIVE_NETWORK.key} rig
 /** Platform did not answer the protocol check in time. */
 const UNREAD = "Couldn't read Platform to check what your wallet can answer. Try again."
 
-export const DASHPAY_ANDROID_RELEASES = 'https://github.com/dashpay/dash-wallet/releases/latest'
+const DASHPAY_TESTNET_RELEASE = 'https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0'
 
-/**
- * Which wallets can answer here (docs/design/wallet-primary.md): App Connect v2 in DashPay for
- * Android 11.9.2 and Dash Wallet for iOS 9.1.4, while the chain runs a protocol they read
- * (`releasedWalletReads`); on testnet only Android's testnet build was ever verified.
- */
+/** Mainnet uses the store wallets. On testnet, DashPay 12.1.0 for Android reads protocol 15. */
 function WalletSupportNote({ releasedWallet }: { releasedWallet: boolean | null }): JSX.Element | null {
   if (releasedWallet === null) return null
   return (
     <p data-testid="wallet-support" className="text-[12px] text-anvil-500 dark:text-anvil-400">
       {!releasedWallet && ACTIVE_NETWORK.network !== 'devnet'
-        ? `Released DashPay builds (11.9.2, and the 12.0.2 pre-release) can't sign in on ${networkName()} since its latest Platform upgrade.`
+        ? `Wallet sign-in is unverified on ${networkName()} since its latest Platform upgrade.`
         : ACTIVE_NETWORK.network === 'testnet' ? (
           <>
-            Works with DashPay for Android 11.9.2 or later, which reads App Connect v2 dashpay://connect codes. On testnet, use its testnet build (More → Tools → Connections): the{' '}
-            <code>-testnet.apk</code> on the{' '}
-            <a href={DASHPAY_ANDROID_RELEASES} target="_blank" rel="noreferrer" className="text-forge-700 underline dark:text-forge-400">
-              DashPay Wallet releases (opens in a new tab)
+            On testnet, install the Android testnet APK from{' '}
+            <a href={DASHPAY_TESTNET_RELEASE} target="_blank" rel="noreferrer" className="text-forge-700 underline dark:text-forge-400">
+              DashPay 12.1.0 (opens in a new tab)
             </a>
-            .
+            . It installs beside the store app. In DashPay, open More → Tools → Connections to scan the code.
           </>
         ) : (
           'Works with DashPay for Android 11.9.2 or later and Dash Wallet for iOS 9.1.4 or later (More → Tools → Connections), which read App Connect v2 dashpay://connect codes.'

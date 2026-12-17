@@ -7,7 +7,7 @@
  * the header's jump box takes the key: inside a repo, `/` searches the repo, as on GitHub.
  */
 
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname } from '@/hooks/use-route'
@@ -15,6 +15,7 @@ import { Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { buttonClass } from '@/components/ui/button'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
+import { useUiStore } from '@/hooks/use-ui-store'
 import { isPageShortcut } from '@/lib/focus'
 import { bareRoute } from '@/lib/page-title'
 import { cn } from '@/lib/utils'
@@ -44,13 +45,16 @@ export function useSlashToCodeSearch(): void {
   }, [])
 }
 
+function registerHeaderField(field: HTMLInputElement | null): void {
+  useUiStore.setState({ codeSearch: field ? 'header' : null })
+}
+
 export function CodeSearchBox({ addr }: { addr: RepoAddress }): JSX.Element | null {
   const router = useRouter()
   const route = bareRoute(usePathname())
   const refParam = useParam('ref')
   const [text, setText] = useState('')
   const id = useId()
-  const input = useRef<HTMLInputElement>(null)
   useSlashToCodeSearch()
   // The search page has its own, larger box.
   if (route === CODE_SEARCH_ROUTE) return null
@@ -67,7 +71,7 @@ export function CodeSearchBox({ addr }: { addr: RepoAddress }): JSX.Element | nu
           Search code
         </label>
         <Input
-          ref={input}
+          ref={registerHeaderField}
           id={`${id}-q`}
           type="search"
           value={text}
@@ -75,7 +79,7 @@ export function CodeSearchBox({ addr }: { addr: RepoAddress }): JSX.Element | nu
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               setText('')
-              input.current?.blur()
+              e.currentTarget.blur()
             }
           }}
           placeholder="Search code"
@@ -83,6 +87,7 @@ export function CodeSearchBox({ addr }: { addr: RepoAddress }): JSX.Element | nu
           spellCheck={false}
           enterKeyHint="search"
           className="h-8 py-1 pl-8 pr-7"
+          aria-keyshortcuts="/"
           {...{ [CODE_SEARCH_FIELD]: '' }}
           data-testid="code-search-box"
         />

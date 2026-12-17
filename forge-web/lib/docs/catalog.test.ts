@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { DOCS } from '../docs-links'
 import { parseMarkdown, type Block, type Inline } from '../view'
 import { outline } from '../../components/docs/outline'
-import { DOC_PAGES, DOCS_INDEX, docBySlug, docRoute, resolveDocHref } from './catalog'
+import { DOC_PAGES, DOC_READING_ORDER, DOCS_INDEX, docBySlug, docRoute, resolveDocHref } from './catalog'
 import { splitTitle } from './source'
 
 const ROOT = join(__dirname, '../../..')
@@ -16,6 +16,12 @@ describe('the docs catalog', () => {
     expect(new Set(DOC_PAGES.map((p) => p.slug)).size).toBe(DOC_PAGES.length)
     expect(new Set(DOC_PAGES.map((p) => p.path)).size).toBe(DOC_PAGES.length)
     for (const p of DOC_PAGES) expect(existsSync(join(ROOT, p.path)), p.path).toBe(true)
+  })
+
+  it('keeps the archived devnet note routed but out of the reading order', () => {
+    expect(docBySlug('devnet-move')).toBeDefined()
+    expect(DOC_READING_ORDER.map((p) => p.slug)).not.toContain('devnet-move')
+    expect(DOC_READING_ORDER.at(-1)?.slug).toBe('building')
   })
 
   it('routes the index to /docs/ and the rest to /docs/<slug>/', () => {

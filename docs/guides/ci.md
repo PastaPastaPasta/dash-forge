@@ -99,7 +99,7 @@ A check run is public: anyone reads its commit, name, status and conclusion. On 
 
 ## What it costs
 
-Measured on devnet bonsia (2026-09-30, drive 4.2.0-beta.7; 1 DASH = 10¹¹ credits):
+Measured on a development network (2026-09-30, drive 4.2.0-beta.7; 1 DASH = 10¹¹ credits):
 
 | Write | Who pays | Credits | DASH |
 |---|---|---|---|
@@ -108,7 +108,7 @@ Measured on devnet bonsia (2026-09-30, drive 4.2.0-beta.7; 1 DASH = 10¹¹ credi
 | First report of a run (`checkRun` create) | the reporter | 81,508,000 – 95,093,000; a repository's first 121,929,000 | 0.00082 – 0.00095; the first 0.00122 |
 | Each later update (replace) | the reporter | 4,651,000 – 5,546,420 | ≈ 0.00005 |
 
-The create's price depends on the fields it carries (a details URL, a summary, artifacts, a log's URL and hash), and a repository's first check run pays more: it opens the check-run indexes. A typical run is one create plus two updates, about **0.001 DASH**, so a 0.5 DASH runner key covers roughly 500 runs. The log itself costs nothing on Platform: it goes to your bucket. On devnet moutai (drive 4.2.0-beta.6, 2026-09-29) the same writes cost less: the key 0.000285, the enrolment 0.000458, a create 0.00055–0.00078 (0.00059 with `--log`) and an update ≈ 0.000035 DASH.
+The create's price depends on the fields it carries (a details URL, a summary, artifacts, a log's URL and hash), and a repository's first check run pays more: it opens the check-run indexes. A typical run is one create plus two updates, about **0.001 DASH**, so a 0.5 DASH runner key covers roughly 500 runs. The log itself costs nothing on Platform: it goes to your bucket.
 
 Before it signs, `dg` shows an upper bound over these numbers: 0.0005 DASH for the key, 0.00055 for the enrolment, 0.0013 for a create and 0.00008 for an update, plus 27,700 credits (0.000000277 DASH) per byte of the text the report carries (name, details URL, summary, external id, artifacts; a log adds its URL and hash). The contract admits up to ~7 KB of that text, so a report with a full summary, artifacts and a log is quoted up to ~0.002 DASH more. It reads the commit's runs first, so the prompt names the write that will happen (create or update). After the write it prints what was actually charged.
 
@@ -157,11 +157,11 @@ A repository mirrored from GitHub keeps its CI on GitHub. The [check action](../
         with:
           repo: <owner identity id>/project
           job-status: ${{ job.status }}
-          network: testnet          # the default; or mainnet
+          network: mainnet          # or testnet
         env:
           DASH_FORGE_KEY: ${{ secrets.FORGE_RUNNER_KEY }}      # from `dg ci runner new`
 ```
 
-For a repository on mainnet, make the runner identity and its key on mainnet too: run the enrolment commands with `--network mainnet`, as the [check action's quick start](../../check-action/README.md#quick-start) shows, then set `network: mainnet`. A testnet runner key can't report on a mainnet repository, and the report fails without failing the job.
+Make the runner identity and its key on the repository's network: run the enrolment commands with `--network mainnet`, as the [check action's quick start](../../check-action/README.md#quick-start) shows (or `--network testnet` and `network: testnet` for a testnet repository). A runner key from the other network can't report, and the report fails without failing the job.
 
 Pinned to a release tag, the action downloads that release's checksum-verified `dg` in seconds, on Linux and macOS runners. To run code that is not in a release, pin a commit you have reviewed and set `install: 'source'`: the action then builds `dg` from its own source, the ref after `@` in `uses:`. That works on Linux runners only and takes a few minutes in every job that reports, so report from one Linux leg, or from one summary job that `needs:` the others. The [check action's README](../../check-action/README.md#quick-start) has the details. The check is named `<workflow> / <job>`, and each matrix leg is its own check. The check run's details link goes back to the GitHub run. A failed report warns and passes by default, so a Forge outage never fails your CI. A pull request from a fork has no access to the secret and does not report: do not use `pull_request_target` to give it one.

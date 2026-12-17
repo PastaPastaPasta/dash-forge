@@ -8,10 +8,14 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NETWORKS } from '../constants'
-import type { DocumentQuery } from '../sdk'
+import { base58Encode } from '../auth/base58'
+import type { DocumentQuery, PlainDocument } from '../sdk'
 import type { CompositeQuery } from '../sdk/composite'
 import { resetStarShapes } from '../repo/star-shape'
 import { cachedDpnsName, clearDpnsCache } from './dpns'
+import { contractOf } from '../repo'
+import { declaredOrgLink, orgNetworkName } from '../org/gate'
+import { clearListedOrgs, listedOrgName } from './listed-orgs'
 import type { Hidden } from './curation'
 import {
   FORK_READ_AHEAD,
@@ -20,9 +24,11 @@ import {
   forkOwnersByParent,
   keysetPage,
   pageWalk,
+  PUSH_WINDOW_MS,
   rankedRepos,
   prefixUpperBound,
   recentReposPage,
+  pushesReadFor,
   recentlyActive,
   reposNamed,
   reposWithTopic,
@@ -103,10 +109,11 @@ interface Seen {
   ranked: Record<string, unknown>[]
 }
 
-function mockSdk(store: Record<string, Record<string, Doc[]>>, seen: Seen, opts: { noComposite?: boolean; fused?: boolean; failQuery?: string } = {}): EvoSDK {
+function mockSdk(store: Record<string, Record<string, Doc[]>>, seen: Seen, opts: { noComposite?: boolean; fused?: boolean; failQuery?: string; refuse?: (q: CompositeQuery) => boolean } = {}): EvoSDK {
   const rows = (c: string, t: string): Doc[] => store[c]?.[t] ?? []
   const composite = async (q: CompositeQuery) => {
     seen.composites.push(q)
+    if (opts.refuse?.(q)) throw new Error('unsupported error: this node does not answer that composite')
     // Drive's `page_direction`: the page path query's outer `left_to_right`. A page with a range
     // (or an `in`) walks in that field's order direction; an all-`==` page walks ascending
     // whatever its order asks; a page with no clause walks in its order's direction. A bound
@@ -281,6 +288,61 @@ describe('searchRepos (the repo.name index)', () => {
     expect(cachedDpnsName(NET, OWNER_B)).toBe('burntsushi.dash')
   })
 
+  /** Run `body` with a forge-org deployment, OWNER_B an organization named "W8 Walk Guild". */
+  async function withOrgs(body: (s: ReturnType<typeof store>) => Promise<void>): Promise<void> {
+    const forge = FORGE as { org?: string; meta?: string }
+    const before = { org: forge.org, meta: forge.meta }
+    forge.org = id('OrgContract')
+    forge.meta ??= id('MetaContract')
+    try {
+      const profiles = contractOf(FORGE, 'profile')
+      const s = store()
+      s[forge.org] = { org: [{ $id: id('Roster'), $ownerId: OWNER_B, threshold: 2 }] }
+      s[profiles] = {
+        ...(s[profiles] ?? {}),
+        profile: [
+          { $id: id('PB'), $ownerId: OWNER_B, displayName: 'W8 Walk Guild', links: [declaredOrgLink(orgNetworkName(), 2, 2)] },
+          { $id: id('PA'), $ownerId: OWNER_A, displayName: 'Not an org', links: [declaredOrgLink(orgNetworkName(), 1, 1)] },
+        ],
+      }
+      await body(s)
+    } finally {
+      forge.org = before.org
+      if (before.meta === undefined) delete forge.meta
+      else forge.meta = before.meta
+      clearListedOrgs()
+    }
+  }
+
+  it('names an organization owner from the same composite: its roster, then its profile, no read per owner', () =>
+    withOrgs(async (s) => {
+      const seen = fresh()
+      await searchRepos(mockSdk(s, seen), 'jq', { network: NET })
+      expect(requests(seen)).toBe(1)
+      const subs = seen.composites[0]!.subQueries
+      expect(subs.map((q) => q.documentType)).toEqual(['star', 'issue', 'domain', 'packManifest', 'org', 'profile'])
+      expect(subs[5]?.bind).toEqual({ source: 4, sourceProperty: '$ownerId', field: '$ownerId' })
+      // Unique `$ownerId` indexes: the node refuses a limit on such a lookup.
+      expect(subs[4]?.limit).toBeUndefined()
+      expect(subs[5]?.limit).toBeUndefined()
+      expect(listedOrgName(NET, OWNER_B)).toBe('W8 Walk Guild')
+      // A profile that declares itself without a roster on Platform names nobody.
+      expect(listedOrgName(NET, OWNER_A)).toBeNull()
+    }))
+
+  it('a node that refuses the organization lookups costs one more composite, never the counts and names', () =>
+    withOrgs(async (s) => {
+      const seen = fresh()
+      const page = await searchRepos(mockSdk(s, seen, { refuse: (q) => q.subQueries.some((x) => x.documentType === 'org') }), 'rip', { network: NET })
+      expect(page.fallback).toBe(false)
+      expect(page.repos[0]).toMatchObject({ stars: 3, issues: 2 })
+      expect(seen.composites.map((c) => c.subQueries.map((x) => x.documentType))).toEqual([
+        ['star', 'issue', 'domain', 'packManifest', 'org', 'profile'],
+        ['star', 'issue', 'domain', 'packManifest'],
+      ])
+      expect(listedOrgName(NET, OWNER_B)).toBeNull()
+    }))
+
   it('pages a long result with a name keyset, one composite per page', async () => {
     const seen = fresh()
     const sdk = mockSdk(store(), seen)
@@ -336,6 +398,7 @@ describe('recentReposPage', () => {
     // A push older than the window is not read.
     expect(page.repos.find((r) => r.slug === 'demo-58')?.pushedAt).toBeNull()
     expect(page.pushesComplete).toBe(true)
+    expect(page.repos.every((r) => r.pushesKnown === true)).toBe(true)
     expect(requests(seen)).toBe(1)
     expect(seen.composites[0]?.subQueries.map((s) => s.documentType)).toEqual(['star', 'issue', 'domain', 'packManifest'])
   })
@@ -712,11 +775,14 @@ describe('the composite refused (an older node)', () => {
     expect(page.repos).toHaveLength(24)
     expect(page.fallback).toBe(true)
     expect(page.repos[0]?.stars).toBeNull()
+    expect(page.repos[0]?.pushesKnown).toBeUndefined()
   })
   it('most starred still ranks, reading the ranked repos with one plain query', async () => {
     const r = await rank(refusing(), 'most-starred', { network: NET })
     expect(names(r.repos)).toEqual(['ripgrep', 'jq', 'demo-05'])
     expect(r.repos[0]?.stars).toBeNull()
+    // The plain read has no pushes, so their absence proves nothing.
+    expect(r.pushesComplete).toBe(false)
   })
 })
 
@@ -732,6 +798,49 @@ describe('recentlyActive', () => {
   })
   it('stops at the limit', () => {
     expect(recentlyActive([[row('a', 1), row('b', 2), row('c', 3)]], 2).map((r) => r.key)).toEqual(['c', 'b'])
+  })
+  it('leaves out a repo created inside the push window and never pushed, once its pushes are known', () => {
+    const now = PUSH_WINDOW_MS * 3
+    const known = (r: DiscoveredRepo, pushesKnown: boolean): DiscoveredRepo => ({ ...r, pushesKnown })
+    const lists = [[known(row('empty-new', null, now - 1000), true), known(row('pushed', now - 5000, now - 9000), true), known(row('old-quiet', null, now - PUSH_WINDOW_MS - 1), true)]]
+    expect(recentlyActive(lists, 12, { now }).map((r) => r.key)).toEqual(['pushed', 'old-quiet'])
+    // Per repo: one whose lookup was cut short stays, the others' empty ones still go.
+    const mixed = [[known(row('cut-new', null, now - 1000), false), known(row('empty-new', null, now - 2000), true), row('unread-new', null, now - 3000)]]
+    expect(recentlyActive(mixed, 12, { now }).map((r) => r.key)).toEqual(['cut-new', 'unread-new'])
+    expect(recentlyActive(mixed).map((r) => r.key)).toEqual(['cut-new', 'empty-new', 'unread-new'])
+  })
+  it('keeps a new repo another list saw a push for', () => {
+    const now = PUSH_WINDOW_MS * 3
+    expect(recentlyActive([[{ ...row('a', null, now - 1000), pushesKnown: true }], [row('a', now - 500, now - 1000)]], 12, { now }).map((r) => r.key)).toEqual(['a'])
+  })
+  it('a repo any list read whole is known', () => {
+    const now = PUSH_WINDOW_MS * 3
+    expect(recentlyActive([[{ ...row('a', null, now - 1000), pushesKnown: false }], [{ ...row('a', null, now - 1000), pushesKnown: true }]], 12, { now })).toEqual([])
+  })
+})
+
+describe('pushesReadFor', () => {
+  const idOf = (first: number, fill = 0): string => base58Encode(Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? first : fill)))
+  const ids = [idOf(0x00, 0xff), idOf(0x01), idOf(0x10), idOf(0xff)]
+  const push = (repoId: string): PlainDocument => ({ repoId, $createdAt: 1 })
+  const full = (last: string): PlainDocument[] => Array.from({ length: 100 }, () => push(last))
+  it('no lookup: nothing is known; a short one: every repo is', () => {
+    expect(pushesReadFor(null, 'desc')(ids[0]!)).toBe(false)
+    expect(pushesReadFor([push(ids[1]!)], 'desc')(ids[3]!)).toBe(true)
+  })
+  it('a full one: only the repos walked past before its last repo', () => {
+    expect(ids.map(pushesReadFor(full(ids[2]!), 'desc'))).toEqual([false, false, false, true])
+    expect(ids.map(pushesReadFor(full(ids[1]!), 'asc'))).toEqual([true, false, false, false])
+  })
+  it('compares identifier bytes, not base58 text', () => {
+    // 0x10… encodes longer than 0x01… and starts with a lower digit, so text order disagrees.
+    const [low, high] = [ids[1]!, ids[2]!]
+    expect(high < low).toBe(true)
+    expect(pushesReadFor(full(low), 'desc')(high)).toBe(true)
+    expect(pushesReadFor(full(high), 'desc')(low)).toBe(false)
+  })
+  it('an id that does not decode is not known', () => {
+    expect(pushesReadFor(full(ids[1]!), 'desc')('not-base58!')).toBe(false)
   })
 })
 

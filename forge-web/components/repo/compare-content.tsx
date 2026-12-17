@@ -16,6 +16,7 @@ import { ArrowLeftRight, GitCompare, GitPullRequest } from 'lucide-react'
 import type { BrowseReader } from '@/lib/browse'
 import { repoKey } from '@/lib/repo'
 import { branchName, plural, selectedTip, selectRef, shortOid, type RepoHome, type SelectedRef } from '@/lib/view'
+import { isSealedMembersRef, isSealedRepo, isSealedSelectedRef, isSealedView, sealMembersOids } from '@/lib/view/private-nav'
 import { loadComparison } from '@/lib/view/compare'
 import { MergeBaseCancelledError } from '@/lib/view/pull-diff'
 import { resolveTip, type PeeledTip } from '@/lib/view/tip'
@@ -44,6 +45,20 @@ export function CompareContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const base = shownAs(selectRef(home.branches, home.tags, home.defaultBranch, baseAncestry.rev), baseParam, baseAncestry)
   const head = headParam ? shownAs(selectRef(home.branches, home.tags, home.defaultBranch, headAncestry.rev), headParam, headAncestry) : null
   const missing = [base, head].find((s): s is SelectedRef => s !== null && selectedTip(s) === null)
+  const baseSealed = isSealedView(addr, home.repo.visibility, base)
+  const headSealed = head !== null && isSealedView(addr, home.repo.visibility, head)
+  const sealedCompare = baseSealed || headSealed
+  const includeBase = baseGiven !== '' || baseSealed
+  const canSealCompare =
+    isSealedRepo(addr) ||
+    isSealedMembersRef(addr, headParam) ||
+    (includeBase && isSealedMembersRef(addr, baseParam))
+  const sealedCompareHref =
+    sealedCompare && headParam
+      ? canSealCompare
+        ? repoHref('/repo/compare', addr, { head: headParam, ...(includeBase ? { base: baseParam } : {}) })
+        : null
+      : undefined
   return (
     <div className="space-y-4">
       <div>
@@ -51,8 +66,16 @@ export function CompareContent({ home, addr }: { home: RepoHome; addr: RepoAddre
           <h1 className="flex items-center gap-2 text-xl">
             <GitCompare className="h-5 w-5 text-anvil-500 dark:text-anvil-400" aria-hidden /> Compare changes
           </h1>
-          {/* GitHub's `/owner/name/compare/base...head` (QW-058). */}
-          {headParam ? <CopyLinkButton repo={addr} target={{ kind: 'compare', head: headParam, ...(baseGiven ? { base: baseGiven } : {}) }} visibility={home.repo.visibility} className="ml-auto" /> : null}
+          {/* GitHub's `/owner/name/compare/base...head` (QW-058); sealed compares use tokenized canonical links. */}
+          {headParam && sealedCompareHref !== null ? (
+            <CopyLinkButton
+              repo={addr}
+              target={{ kind: 'compare', head: headParam, ...(baseGiven ? { base: baseGiven } : {}) }}
+              visibility={sealedCompare ? 'private' : home.repo.visibility}
+              sealedHref={sealedCompareHref}
+              className="ml-auto"
+            />
+          ) : null}
         </div>
         <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300">
           Compare two branches, tags, or commits (<span className="font-mono">master~5</span>, <span className="font-mono">HEAD^</span>).
@@ -163,6 +186,11 @@ function Resolve({
   const [b, h] = tips.data
   const notCommit = ([[b, base], [h, head]] as const).find(([tip]) => tip.type !== 'commit')?.[1]
   if (notCommit !== undefined) return <EmptyState icon={GitCompare} title={`${notCommit.name} is not a commit`} body="Only commits (a branch, a tag of a commit, a commit id) have a history to compare." />
+  const baseSealed = isSealedSelectedRef(addr, base)
+  const headSealed = isSealedSelectedRef(addr, head)
+  const sealedSide = baseSealed || headSealed
+  if (baseSealed && reader.isMembersOnlyObject(b.oid)) sealMembersOids(addr, [b.oid])
+  if (headSealed && reader.isMembersOnlyObject(h.oid)) sealMembersOids(addr, [h.oid])
   // Other pages take no ancestry suffix: their links name a stepped-back side by its commit id.
   const linked = [steps[0].length > 0 ? b.oid : params[0], steps[1].length > 0 ? h.oid : params[1]] as const
   // A stepped-back side is a commit, not its branch: no pull request is offered from or into it.
@@ -171,7 +199,7 @@ function Resolve({
     <>
       {/* `t`: a file at the head side (QW2-043). */}
       <GoToFileHotkey reader={reader} repo={home.repo} tip={h} addr={addr} refParam={linked[1]} />
-      <Compared key={`${b.oid}...${h.oid}`} reader={reader} addr={addr} base={shownBase} head={shownHead} params={linked} baseOid={b.oid} headOid={h.oid} />
+      <Compared key={`${b.oid}...${h.oid}`} reader={reader} addr={addr} base={shownBase} head={shownHead} params={linked} baseOid={b.oid} headOid={h.oid} sealedSide={sealedSide} />
     </>
   )
 }
@@ -197,6 +225,7 @@ function Compared({
   params: [baseParam, headParam],
   baseOid,
   headOid,
+  sealedSide,
 }: {
   reader: BrowseReader
   addr: RepoAddress
@@ -205,6 +234,7 @@ function Compared({
   params: readonly [string, string]
   baseOid: string
   headOid: string
+  sealedSide: boolean
 }): JSX.Element {
   const [read, setRead] = useState(0)
   const [searching, setSearching] = useState(true)
@@ -253,6 +283,12 @@ function Compared({
     )
   }
   const { diff, commits, mergeBase } = data
+  if (sealedSide && commits.commits.length > 0) {
+    sealMembersOids(
+      addr,
+      commits.commits.map((c) => c.oid).filter((o) => reader.isMembersOnlyObject(o)),
+    )
+  }
   const commitCount = plural(commits.total ?? `${commits.commits.length}+`, 'commit')
   const branches = base.ref !== undefined && !base.isTag && head.ref !== undefined && !head.isTag && base.ref.refName !== head.ref.refName
   return (

@@ -141,7 +141,7 @@ impl Home {
             .env("NO_COLOR", "1")
             .env_remove("DASH_FORGE_KEY")
             .env_remove("DASH_FORGE_PASSPHRASE")
-            .env_remove("DASH_FORGE_NETWORK")
+            .env("DASH_FORGE_NETWORK", "testnet")
             .env_remove("DASH_FORGE_DEVNET_NAME")
             // A dead DAPI and quorum service: a case that reached the network fails differently.
             .env("DASH_FORGE_DAPI_ADDRESSES", "https://127.0.0.1:9")

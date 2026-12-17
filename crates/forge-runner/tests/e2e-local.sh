@@ -104,7 +104,10 @@ import json, sys, os
 a = sys.argv[1:]
 d = {"args": a}
 for i, x in enumerate(a):
-    if x.startswith("--") and i + 1 < len(a) and not a[i + 1].startswith("--"):
+    if x.startswith("--") and "=" in x:
+        k, v = x[2:].split("=", 1)
+        d[k] = v
+    elif x.startswith("--") and i + 1 < len(a) and not a[i + 1].startswith("--"):
         d[x[2:]] = a[i + 1]
 d["artifact_zips"] = []
 for i, x in enumerate(a):

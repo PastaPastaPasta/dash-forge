@@ -89,13 +89,7 @@ pub async fn run(ctx: &Ctx, cmd: &PrCommand) -> Result<()> {
     match cmd {
         PrCommand::Status { repo } => crate::status::pr_status(ctx, repo).await,
         PrCommand::Create(args) => create(ctx, args).await,
-        PrCommand::List {
-            repo,
-            limit,
-            state,
-            include_hidden,
-            audience,
-        } => list(ctx, repo, *limit, *state, *include_hidden, *audience).await,
+        PrCommand::List(args) => list(ctx, args).await,
         PrCommand::View {
             repo,
             number,
@@ -561,6 +555,10 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
             .ok_or_else(|| crate::errors::usage("pass --title (the head commit is not local)"))?,
     };
 
+    let body_text = match &args.body_file {
+        Some(path) => inline::read_body_file(path)?,
+        None => args.body.clone(),
+    };
     // A body longer than the field is stored as a repository artifact (forge-v2.md §6.3); the
     // PR carries its first part and the line naming it.
     let planned = crate::long_body::Planned::new(
@@ -571,7 +569,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
             source_ref_name: &head_ref,
         },
         None,
-        &args.body,
+        &body_text,
         audience,
     )?;
     let mut input = PatchInput {
@@ -1004,54 +1002,328 @@ fn same_head_and_base(v: &PatchView, source_id: &str, head_ref: &str, base: &str
 // list / view
 // ---------------------------------------------------------------------------
 
+fn ref_matches(actual: &str, want: &str) -> bool {
+    short_branch_name(actual) == short_branch_name(want)
+}
+
+fn pr_row_matches_filters(
+    args: &crate::PrListArgs,
+    author: Option<&str>,
+    assignee: Option<&Option<String>>,
+    row: &PrRow,
+) -> bool {
+    if !args.audience.is_none_or(|a| a.matches(row.audience())) {
+        return false;
+    }
+    match row {
+        PrRow::Pr((v, _)) => {
+            author.is_none_or(|a| v.patch.author == a)
+                && args.labels.iter().all(|l| v.state.labels.contains(l))
+                && match assignee {
+                    None => true,
+                    Some(None) => v.state.assignees.is_empty(),
+                    Some(Some(a)) => v.state.assignees.contains(a),
+                }
+                && args
+                    .base
+                    .as_deref()
+                    .is_none_or(|b| ref_matches(&v.merge_base.ref_name, b))
+                && args.head.as_deref().is_none_or(|h| {
+                    v.patch
+                        .source_ref_name
+                        .as_deref()
+                        .is_some_and(|s| ref_matches(s, h))
+                })
+                && args.draft.is_none_or(|want| v.state.draft == want)
+        }
+        PrRow::Sealed(x) => {
+            args.labels.is_empty()
+                && assignee.is_none()
+                && args.base.is_none()
+                && args.head.is_none()
+                && args.draft.is_none()
+                && author.is_none_or(|a| x.placeholder.author == a)
+        }
+    }
+}
+
+/// How many 100-row pages `dg pr list` walks at most (matching `forge_core::collab::boards`).
+const PR_LIST_PAGES: usize = forge_core::collab::boards::PR_PAGES;
+
+/// The result of walking `list_patch_views_before` pages for `dg pr list`.
+struct CollectedPrs {
+    /// Matching rows after non-state and state filters, sorted by `args.sort`.
+    rows: Vec<PrRow>,
+    /// Unique PRs read (readable rows plus public sealed placeholders).
+    read: usize,
+    /// Unreadable or malformed rows left out (includes unreadable private rows on private repos).
+    hidden: usize,
+    /// Rows matching all non-state filters that `--state` excluded.
+    others: usize,
+    /// Stopped walking early because `--sort newest` already filled the requested page.
+    stopped_early: bool,
+    /// Reached `max_pages` (or an unadvancing full page) while older PRs still existed.
+    hit_cap: bool,
+}
+
+/// Walk newest-first PR pages (`list_patch_views_before`) until the repository is exhausted,
+/// `max_pages` is reached, or (`--sort newest`) enough matching rows exist to fill `page * limit`.
+async fn collect_pr_pages<F, Fut>(
+    args: &crate::PrListArgs,
+    author: Option<&str>,
+    assignee: Option<&Option<String>>,
+    is_public: bool,
+    max_pages: usize,
+    mut fetch_page: F,
+) -> Result<CollectedPrs>
+where
+    F: FnMut(Option<u64>) -> Fut,
+    Fut: std::future::Future<
+        Output = Result<(
+            forge_core::collab::v2::Listed<(PatchView, forge_core::rules::v2::Approvals)>,
+            Vec<forge_core::collab::v2::SealedTarget>,
+        )>,
+    >,
+{
+    let per = if args.limit == 0 {
+        100
+    } else {
+        args.limit as usize
+    };
+    let need = (args.page as usize).saturating_mul(per);
+    let mut seen = std::collections::HashSet::new();
+    let mut before: Option<u64> = None;
+    let mut rows: Vec<PrRow> = Vec::new();
+    let mut read = 0usize;
+    let mut hidden = 0usize;
+    let mut others = 0usize;
+    let mut stopped_early = false;
+    let mut hit_cap = false;
+
+    for page_idx in 0..max_pages {
+        let (listed, sealed) = fetch_page(before).await?;
+        let oldest = listed
+            .rows
+            .iter()
+            .map(|(v, _)| v.patch.created_at)
+            .chain(listed.members_only.iter().map(|m| m.created_at))
+            .min();
+        hidden += listed.hidden.saturating_sub(listed.members_only.len());
+        let mut added = 0usize;
+        let mut consider = |row: PrRow| {
+            read += 1;
+            if pr_row_matches_filters(args, author, assignee, &row) {
+                let (open, merged) = row.open_merged();
+                if args.state.matches(open, merged) {
+                    rows.push(row);
+                } else {
+                    others += 1;
+                }
+            }
+        };
+
+        for (v, a) in listed.rows {
+            if seen.insert(v.patch.document_id.clone()) {
+                added += 1;
+                consider(PrRow::Pr((v, a)));
+            }
+        }
+        for x in sealed {
+            if seen.insert(x.placeholder.document_id.clone()) {
+                added += 1;
+                if is_public {
+                    consider(PrRow::Sealed(x));
+                } else {
+                    hidden += 1;
+                }
+            }
+        }
+
+        if !listed.more {
+            break;
+        }
+        if args.sort == crate::PrSortArg::Newest && rows.len() >= need {
+            stopped_early = true;
+            break;
+        }
+        if oldest.is_none() || (added == 0 && before == oldest) || page_idx + 1 == max_pages {
+            hit_cap = true;
+            break;
+        }
+        before = oldest;
+    }
+
+    match args.sort {
+        crate::PrSortArg::Newest => rows.sort_by_key(|r| std::cmp::Reverse(r.number())),
+        crate::PrSortArg::Oldest => rows.sort_by_key(PrRow::number),
+    }
+
+    Ok(CollectedPrs {
+        rows,
+        read,
+        hidden,
+        others,
+        stopped_early,
+        hit_cap,
+    })
+}
+
+fn empty_prs_line(
+    args: &crate::PrListArgs,
+    total_matched: usize,
+    per: usize,
+    read: usize,
+    hit_cap: bool,
+) -> String {
+    if total_matched > 0 && args.page > 1 {
+        let pages = total_matched.div_ceil(per).max(1);
+        let qualifier = if hit_cap {
+            format!(" (among the newest {read} searched)")
+        } else {
+            String::new()
+        };
+        return format!(
+            "page {} is past the last page ({pages}) of {}{qualifier}",
+            args.page,
+            crate::fmt::plural(total_matched, "pull request")
+        );
+    }
+    let filtered = args.author.is_some()
+        || !args.labels.is_empty()
+        || args.assignee.is_some()
+        || args.base.is_some()
+        || args.head.is_some()
+        || args.draft.is_some()
+        || args.audience.is_some();
+    let among = if hit_cap {
+        format!(" among the newest {read}")
+    } else {
+        String::new()
+    };
+    format!(
+        "{}{}{among}",
+        args.state.empty("pull requests"),
+        if filtered { " match the filters" } else { "" }
+    )
+}
+
+fn more_prs_note(
+    page: u32,
+    per: usize,
+    read: usize,
+    has_more_pages: bool,
+    stopped_early: bool,
+    hit_cap: bool,
+) -> Option<String> {
+    let next = page + 1;
+    if has_more_pages {
+        if per < 100 {
+            Some(format!(
+                "(more pull requests exist: pass --page {next} or raise --limit, up to 100)"
+            ))
+        } else {
+            Some(format!("(more pull requests exist: pass --page {next})"))
+        }
+    } else if stopped_early {
+        if per < 100 {
+            Some(format!(
+                "(the newest pull requests only; older ones exist: pass --page {next} or raise --limit, up to 100)"
+            ))
+        } else {
+            Some(format!(
+                "(the newest pull requests only; older ones exist: pass --page {next})"
+            ))
+        }
+    } else if hit_cap {
+        Some(format!(
+            "(stopped after searching the newest {read} pull requests; older ones exist)"
+        ))
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_lines)] // the reads, then the JSON and the human list
-async fn list(
-    ctx: &Ctx,
-    repo: &str,
-    limit: u32,
-    state: crate::PrStateArg,
-    include_hidden: bool,
-    audience: Option<crate::AudienceArg>,
-) -> Result<()> {
+async fn list(ctx: &Ctx, args: &crate::PrListArgs) -> Result<()> {
+    if args.limit > 100 {
+        return Err(crate::errors::usage(
+            "--limit is 1-100 (or 0 for 100; use --page for more)",
+        ));
+    }
+    if args.page == 0 {
+        return Err(crate::errors::usage("--page starts at 1"));
+    }
+    let repo = args.repo.as_str();
+    let state = args.state;
+    let include_hidden = args.include_hidden;
     let s = Reader::open_discussion(ctx, repo).await?;
+    let author = match &args.author {
+        Some(a) => Some(crate::meta::identity_arg(&s.client, || s.me(ctx), a).await?),
+        None => None,
+    };
+    let assignee = match args.assignee.as_deref() {
+        Some("none") => Some(None),
+        Some(a) => Some(Some(
+            crate::meta::identity_arg(&s.client, || s.me(ctx), a).await?,
+        )),
+        None => None,
+    };
     let handle = &s.repo;
     let collab = s.collab();
-    // A fixed number of requests for the whole page (D-500: it was about 9 per PR).
-    let (page, sealed) = collab.list_patch_views_read(handle, limit).await?;
     // A public repo's members-only PRs this reader cannot open are rows of their own ("#4 ·
     // members-only pull request by @alice · open", DESIGN D14), filtered and moderated like
     // the others; malformed ones are counted.
-    let sealed: Vec<forge_core::collab::v2::SealedTarget> =
-        if handle.visibility == forge_core::rules::v2::Visibility::Public {
-            sealed
-                .into_iter()
-                .map(|mut x| {
-                    x.placeholder = s
-                        .placeholders(vec![x.placeholder])
-                        .pop()
-                        .expect("one in, one out");
-                    x
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-    let (hidden, more) = (page.hidden - sealed.len(), page.more);
-    let read = page.rows.len() + sealed.len();
-    let mut rows: Vec<PrRow> = page
-        .rows
-        .into_iter()
-        .map(PrRow::Pr)
-        .chain(sealed.into_iter().map(PrRow::Sealed))
-        .filter(|r| {
-            let (open, merged) = r.open_merged();
-            state.matches(open, merged) && audience.is_none_or(|a| a.matches(r.audience()))
-        })
-        .collect();
-    // newest first, the two kinds interleaved by number
-    rows.sort_by_key(|r| std::cmp::Reverse(r.number()));
-    // The PRs the state filter left out, for the empty list's hint.
-    let others = read - rows.len();
+    let is_public = handle.visibility == forge_core::rules::v2::Visibility::Public;
+    // A fixed number of requests per 100-row page (D-500); stops after 1 page on repos with
+    // <= 100 PRs or when `--sort newest` already filled the requested page.
+    let collab_ref = &collab;
+    let reader_ref = &s;
+    let collected = collect_pr_pages(
+        args,
+        author.as_deref(),
+        assignee.as_ref(),
+        is_public,
+        PR_LIST_PAGES,
+        |before| async move {
+            let (listed, sealed) = collab_ref
+                .list_patch_views_before(handle, 0, before)
+                .await?;
+            let sealed = if is_public {
+                sealed
+                    .into_iter()
+                    .map(|mut x| {
+                        x.placeholder = reader_ref
+                            .placeholders(vec![x.placeholder])
+                            .pop()
+                            .expect("one in, one out");
+                        x
+                    })
+                    .collect()
+            } else {
+                sealed
+            };
+            Ok((listed, sealed))
+        },
+    )
+    .await?;
+    let CollectedPrs {
+        rows,
+        read,
+        hidden,
+        others,
+        stopped_early,
+        hit_cap,
+    } = collected;
+    let total_matched = rows.len();
+    let per = if args.limit == 0 {
+        100
+    } else {
+        args.limit as usize
+    };
+    let start = (args.page as usize - 1).saturating_mul(per);
+    let has_more_pages = start.saturating_add(per) < total_matched;
+    let rows: Vec<PrRow> = rows.into_iter().skip(start).take(per).collect();
+    let more = has_more_pages || stopped_early || hit_cap;
     // RC2 MOD: the PRs a maintainer hid, from the events already read (the feed).
     let threads: Vec<(forge_core::collab::v2::Target, &[forge_core::rules::Event])> =
         rows.iter().map(|r| (r.target(), r.events())).collect();
@@ -1125,14 +1397,12 @@ async fn list(
         }),
         || {
             if rows.is_empty() && omitted == 0 {
-                // Only the newest `--limit` were read: say so rather than "none".
-                let among = if more {
-                    format!(" among the newest {read}")
-                } else {
-                    String::new()
-                };
-                println!("{}{among}", state.empty("pull requests"));
-                if let (true, Some(other)) = (others > 0, state.others()) {
+                println!(
+                    "{}",
+                    empty_prs_line(args, total_matched, per, read, hit_cap)
+                );
+                if let (true, true, Some(other)) = (total_matched == 0, others > 0, state.others())
+                {
                     println!(
                         "({others} {other}: `--state all` lists {})",
                         if others == 1 { "it" } else { "them" }
@@ -1179,10 +1449,10 @@ async fn list(
             if hidden > 0 {
                 println!("{}", crate::fmt::hidden_note(handle, hidden));
             }
-            if more {
-                println!(
-                    "(the newest pull requests only; older ones exist: raise --limit, up to 100)"
-                );
+            if let Some(note) =
+                more_prs_note(args.page, per, read, has_more_pages, stopped_early, hit_cap)
+            {
+                println!("{note}");
             }
         },
     );
@@ -6409,6 +6679,187 @@ pub(crate) mod tests {
         assert!(
             event_estimate(forge_core::collab::v2::StateRoute::Member, 6)
                 >= 76_225_420 + 12_000_000
+        );
+    }
+
+    fn synthetic_pr(number: u32, created_at: u64, author: &str, labels: &[&str]) -> PatchView {
+        let mut v = view_with("refs/heads/main", &"a".repeat(40));
+        v.patch.number = number;
+        v.patch.document_id = format!("patch-{number}");
+        v.patch.author = author.into();
+        v.patch.created_at = created_at;
+        v.state.labels = labels.iter().map(|s| (*s).to_string()).collect();
+        v
+    }
+
+    fn default_pr_list_args() -> crate::PrListArgs {
+        crate::PrListArgs {
+            repo: "alice/proj".into(),
+            limit: 0,
+            state: crate::PrStateArg::Open,
+            author: None,
+            labels: Vec::new(),
+            assignee: None,
+            base: None,
+            head: None,
+            draft: None,
+            page: 1,
+            sort: crate::PrSortArg::Newest,
+            include_hidden: false,
+            audience: None,
+        }
+    }
+
+    /// Fake `list_patch_views_before` over `all` (ordered newest first, 100 rows per page,
+    /// inclusive `created_at <= before` boundary just like Drive).
+    fn fake_page(
+        all: &[PatchView],
+        before: Option<u64>,
+    ) -> (
+        forge_core::collab::v2::Listed<(PatchView, forge_core::rules::v2::Approvals)>,
+        Vec<forge_core::collab::v2::SealedTarget>,
+    ) {
+        let filtered: Vec<PatchView> = all
+            .iter()
+            .filter(|v| before.is_none_or(|b| v.patch.created_at <= b))
+            .take(100)
+            .cloned()
+            .collect();
+        let more = filtered.len() >= 100;
+        let rows = filtered
+            .into_iter()
+            .map(|v| (v, forge_core::rules::v2::Approvals::default()))
+            .collect();
+        (
+            forge_core::collab::v2::Listed {
+                rows,
+                hidden: 0,
+                more,
+                members_only: Vec::new(),
+            },
+            Vec::new(),
+        )
+    }
+
+    #[tokio::test]
+    async fn pr_list_walks_past_100_for_paging_oldest_and_filters() {
+        // 250 PRs numbered 1..=250, newest first (250 down to 1).
+        // PR #5 is authored by "alice" with label "needle"; all others by "bob".
+        let all: Vec<PatchView> = (1..=250u32)
+            .rev()
+            .map(|n| {
+                let (author, labels): (&str, &[&str]) = if n == 5 {
+                    ("alice", &["needle"])
+                } else {
+                    ("bob", &[])
+                };
+                synthetic_pr(n, u64::from(n) * 1000, author, labels)
+            })
+            .collect();
+
+        // 1. Default `--page 1 --sort newest`: stops after 1 page (early exit), reports stopped_early.
+        let mut calls = 0usize;
+        let args = default_pr_list_args();
+        let got = collect_pr_pages(&args, None, None, true, PR_LIST_PAGES, |before| {
+            calls += 1;
+            let page = fake_page(&all, before);
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, 1, "newest page 1 should stop after one 100-row page");
+        assert!(got.stopped_early && !got.hit_cap);
+        assert_eq!(got.rows.len(), 100);
+        assert_eq!(got.rows.first().unwrap().number(), 250);
+        assert_eq!(got.rows.last().unwrap().number(), 151);
+
+        // 2. `--page 2` with default limit (100): walks past 100, dedupes boundary overlap, yields #150..=#51.
+        let mut args = default_pr_list_args();
+        args.page = 2;
+        let got = collect_pr_pages(&args, None, None, true, PR_LIST_PAGES, |before| {
+            let page = fake_page(&all, before);
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        let page2: Vec<u32> = got
+            .rows
+            .iter()
+            .skip(100)
+            .take(100)
+            .map(PrRow::number)
+            .collect();
+        assert_eq!(page2.len(), 100);
+        assert_eq!(page2[0], 150);
+        assert_eq!(page2[99], 51);
+        assert!(!got.hit_cap);
+
+        // 3. `--sort oldest`: walks every page and returns #1 first (not #151).
+        let mut args = default_pr_list_args();
+        args.sort = crate::PrSortArg::Oldest;
+        let got = collect_pr_pages(&args, None, None, true, PR_LIST_PAGES, |before| {
+            let page = fake_page(&all, before);
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got.rows.len(), 250);
+        assert_eq!(got.rows[0].number(), 1);
+        assert_eq!(got.rows[249].number(), 250);
+        assert!(!got.stopped_early && !got.hit_cap);
+
+        // 4. Filter (`--author` + `--label`) finds PR #5 beyond the newest 100.
+        let mut args = default_pr_list_args();
+        args.author = Some("alice".into());
+        args.labels = vec!["needle".into()];
+        let got = collect_pr_pages(&args, Some("alice"), None, true, PR_LIST_PAGES, |before| {
+            let page = fake_page(&all, before);
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got.rows.len(), 1);
+        assert_eq!(got.rows[0].number(), 5);
+        assert!(!got.stopped_early && !got.hit_cap);
+
+        // 5. Hitting `max_pages` sets `hit_cap` honestly instead of silently truncating.
+        let mut args = default_pr_list_args();
+        args.sort = crate::PrSortArg::Oldest;
+        let got = collect_pr_pages(&args, None, None, true, 2, |before| {
+            let page = fake_page(&all, before);
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        assert!(got.hit_cap);
+        assert_eq!(got.read, 199);
+    }
+
+    #[test]
+    fn pr_list_notes_are_honest_for_paging_and_caps() {
+        assert_eq!(
+            more_prs_note(1, 100, 100, false, true, false).as_deref(),
+            Some("(the newest pull requests only; older ones exist: pass --page 2)")
+        );
+        assert_eq!(
+            more_prs_note(1, 20, 100, true, true, false).as_deref(),
+            Some("(more pull requests exist: pass --page 2 or raise --limit, up to 100)")
+        );
+        assert_eq!(
+            more_prs_note(2, 100, 250, true, false, false).as_deref(),
+            Some("(more pull requests exist: pass --page 3)")
+        );
+        assert_eq!(
+            more_prs_note(1, 100, 3000, false, false, true).as_deref(),
+            Some("(stopped after searching the newest 3000 pull requests; older ones exist)")
+        );
+        assert_eq!(more_prs_note(3, 100, 250, false, false, false), None);
+
+        let mut args = default_pr_list_args();
+        args.page = 4;
+        assert_eq!(
+            empty_prs_line(&args, 250, 100, 250, false),
+            "page 4 is past the last page (3) of 250 pull requests"
         );
     }
 }

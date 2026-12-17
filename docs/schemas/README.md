@@ -190,6 +190,7 @@ The exit code says which schema applies: 0, the command's own; anything else, th
 | `dg repo create` | [`repo-create.schema.json`](dg/repo-create.schema.json) |
 | `dg repo edit` | [`repo-edit.schema.json`](dg/repo-edit.schema.json) |
 | `dg repo fork` | [`repo-fork.schema.json`](dg/repo-fork.schema.json) |
+| `dg repo keys export` | [`repo-keys-export.schema.json`](dg/repo-keys-export.schema.json) |
 | `dg repo keys repair` | [`repo-keys-repair.schema.json`](dg/repo-keys-repair.schema.json) |
 | `dg repo keys rotate` | [`repo-keys-rotate.schema.json`](dg/repo-keys-rotate.schema.json) |
 | `dg repo keys status` | [`repo-keys-status.schema.json`](dg/repo-keys-status.schema.json) |

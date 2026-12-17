@@ -93,7 +93,7 @@ import {
   type SpendEvent,
   type WriteAuth,
 } from './write'
-import { inSpendScope } from './spend-scope'
+import { actionReportsSettled, inSpendScope } from './spend-scope'
 import { setStaleContractHandler } from './query'
 import { encodeWif } from '../auth/wif'
 
@@ -1355,6 +1355,21 @@ describe('spend measurement across back-to-back writes (D-2)', () => {
     await createDocumentIdempotent(chain.sdk, auth(spends), doc('packManifest', 'D2t'))
     for (let i = 0; i < 3; i++) await reported()
     expect(spends.map((s) => s.action)).toEqual(['action:fork', 'action:merge', undefined])
+  })
+
+  it('an action waits for its writes\' reports: its toast ends with every charge in it', async () => {
+    const chain = laggingChain([500n, 600n])
+    const spends: SpendEvent[] = []
+    // Each report lands a while after its write returned (as a slow measurement's does).
+    const late: WriteAuth = { ...auth([]), spendAction: 'action:late', onSpend: (e) => new Promise<void>((r) => setTimeout(() => r(void spends.push(e)), 30)) }
+    await createDocumentIdempotent(chain.sdk, late, doc('repo', 'D2u'))
+    await createDocumentIdempotent(chain.sdk, late, doc('refUpdate', 'D2u'))
+    expect(spends.length).toBeLessThan(2)
+    await actionReportsSettled('action:late', 45_000)
+    expect(spends.map((s) => [s.action, s.actualCredits])).toEqual([
+      ['action:late', 500],
+      ['action:late', 600],
+    ])
   })
 
   it('a balance read from a node still behind an earlier write is not taken for the next write’s', async () => {

@@ -83,7 +83,7 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     const rail = page.getByRole('complementary', { name: 'About this repository' })
     const titles = await rail.locator(':scope > section').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
     expect(titles).toEqual(['Verification', 'Clone', 'About', 'Members', 'Latest release'])
-    await expect(rail.getByTestId('rail-members').getByText('maintainer').first()).toBeVisible({ timeout: 45_000 })
+    await expect(rail.getByTestId('rail-member-role').getByText('Owner', { exact: true })).toBeVisible({ timeout: 45_000 })
     // Read once it is in view (S-1): a skeleton until then, the release once scrolled to.
     const release = rail.getByRole('region', { name: 'Latest release' })
     await release.scrollIntoViewIfNeeded()
@@ -211,15 +211,14 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     // from-scratch line clones on the build's network before its `cd` (L-21).
     const lines = await empty.locator('code').allInnerTexts()
     expect(lines).toEqual([
+      'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',
+      `dg auth login ${DG_NETWORK}`,
       `git remote add origin dash://${MAINTAINER}/forge-v2-empty`,
       SET_NETWORK,
       'git branch -m main',
       'git push -u origin main',
       `dg repo clone ${MAINTAINER}/forge-v2-empty ${DG_NETWORK} && cd forge-v2-empty`,
       "echo '# forge-v2-empty' > README.md && git add README.md && git commit -m 'First commit' && git push -u origin HEAD:main",
-      'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',
-      // Released DashPay can't sign in on testnet, so its sign-in command takes the 12 words.
-      `dg auth login ${ON_TESTNET ? '--mnemonic ' : ''}${DG_NETWORK}`,
     ])
     await expect(empty.getByTestId('empty-repo-network')).toContainText(NETWORK_KEY)
     await expect(empty.getByText(/Storage: packs go to/)).toBeVisible()

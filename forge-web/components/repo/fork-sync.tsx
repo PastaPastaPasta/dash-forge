@@ -30,7 +30,7 @@ import { spendAction } from '@/lib/spend-toast'
 import { ARCHIVED_REASON, formatBytes, plural, type RepoHome } from '@/lib/view'
 import { historyWalker } from '@/lib/view/pull-diff'
 import { syncAncestry, SYNC_COUNT_CAP } from '@/lib/view/fork-sync'
-import { shortId } from '@/lib/utils'
+import { ownerLabel } from '@/lib/page-title'
 import { CopyFailed, forkCopier, forkCopyProfile, pricedManifests, storageHolding } from '@/lib/storage/pin-copies'
 import type { StorageProfile } from '@/lib/storage/profiles'
 import { UnlockMore } from '@/components/auth/unlock-more'
@@ -44,13 +44,15 @@ import { useStorageConfig } from '@/hooks/use-storage-config'
 import { useAuth } from '@/contexts/auth-context'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { contributeHref, useForkParent } from '@/components/repo/fork-contribute'
+import { useOwnerName } from '@/components/org/owner-name'
 import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { Spinner } from '@/components/ui/states'
 
 /** `owner/name:branch`, as GitHub names the parent's branch. */
-function parentLabel(parent: RepoRef, branch: string): string {
-  return `${shortId(parent.ownerId)}/${parent.name}:${branch}`
+function useParentLabel(parent: RepoRef | null, branch: string | null): string | null {
+  const owner = useOwnerName(parent?.ownerId ?? '').name
+  return parent === null || branch === null ? null : `${ownerLabel(parent.ownerId, owner)}/${parent.name}:${branch}`
 }
 
 /** "N commits", or "more than 1,000 commits" past the count's cap. */
@@ -97,11 +99,11 @@ export function ForkSyncBar({
   const { role } = useViewerRole(home.repo)
   const [open, setOpen] = useState(false)
   const target = useAsync(() => readSyncTarget(sdk!, parent!), [ready, parent === null ? '' : repoKey(parent)], { enabled: ready && sdk !== null && parent !== null })
-  if (parent === null) return null
   const t = target.data
+  const label = useParentLabel(parent, t?.branch ?? null)
+  if (parent === null) return null
   const canPush = capabilitiesOf(role).canPush
   const upToDate = t !== null && t.tip !== null && t.tip.toLowerCase() === forkTip.toLowerCase()
-  const label = t === null ? null : parentLabel(parent, t.branch)
   return (
     <section aria-label="Fork status" className="rounded-lg border border-anvil-200 dark:border-anvil-800" data-testid="fork-sync">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-dense text-anvil-700 dark:text-anvil-200">
@@ -181,7 +183,7 @@ function SyncPanel({
     [ready ? parentReader.version : '', forkTip, parentTip],
     { enabled: ready },
   )
-  const label = parentLabel(parent, parentBranch)
+  const label = useParentLabel(parent, parentBranch) ?? ''
 
   if (parentReader.kind === 'offer') {
     return (

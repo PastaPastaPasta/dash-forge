@@ -4,7 +4,7 @@
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::ChaCha20Poly1305;
-use ed25519_dalek::{Signature, Signer as _, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature, Signer as _, VerifyingKey};
 use hkdf::Hkdf;
 use serde_json::{json, Map, Value};
 use sha2::Sha256;
@@ -17,6 +17,9 @@ use super::OrgError;
 
 pub const PROTOCOL: &str = "dti/1";
 const MAX_BODY: usize = 256 * 1024;
+const MAX_ROOM_LEN: usize = 128;
+const MAX_TYPE_LEN: usize = 64;
+const ENVELOPE_FIELDS: [&str; 7] = ["at", "body", "from", "room", "sig", "type", "v"];
 
 fn signing_bytes(unsigned: &Value) -> Result<Vec<u8>, OrgError> {
     Ok(format!("{PROTOCOL}|envelope|{}", canonical(unsigned)?).into_bytes())
@@ -80,18 +83,29 @@ pub fn valid_at(at: &str) -> bool {
     }
 }
 
-/// Whether `envelope` is a well-formed `dti/1` envelope with a valid signature.
+/// Whether `envelope` is a well-formed `dti/1` envelope with a valid strict Ed25519 signature.
 pub fn verify(envelope: &Value) -> bool {
     let Some(obj) = envelope.as_object() else {
         return false;
     };
+    if obj.len() != ENVELOPE_FIELDS.len()
+        || !obj.keys().all(|k| ENVELOPE_FIELDS.contains(&k.as_str()))
+    {
+        return false;
+    }
     let mut unsigned: Map<String, Value> = obj.clone();
     let sig = unsigned.remove("sig");
     if int_of(unsigned.get("v").unwrap_or(&Value::Null)) != Some(1) {
         return false;
     }
-    if !unsigned.get("type").is_some_and(Value::is_string)
-        || !unsigned.get("room").is_some_and(Value::is_string)
+    if !unsigned
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty() && s.len() <= MAX_TYPE_LEN)
+        || !unsigned
+            .get("room")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty() && s.len() <= MAX_ROOM_LEN)
     {
         return false;
     }
@@ -132,7 +146,8 @@ pub fn verify(envelope: &Value) -> bool {
     let Ok(message) = signing_bytes(&Value::Object(unsigned)) else {
         return false;
     };
-    key.verify(&message, &Signature::from_bytes(&sig)).is_ok()
+    key.verify_strict(&message, &Signature::from_bytes(&sig))
+        .is_ok()
 }
 
 /// The box context of a DKG share sent from member `from` to member `to`.
@@ -286,5 +301,55 @@ mod tests {
         assert!(!valid_at("2026-11-24T19:30:31.1234567Z"));
         assert!(!valid_at("2026-11-24T19:30:31.Z"));
         assert!(!valid_at("2026-11-24 19:30:31Z"));
+    }
+
+    #[test]
+    fn rejects_extra_top_level_fields_and_small_order_keys() {
+        use super::super::derive::{MemberKeys, Seed};
+        let keys = MemberKeys::derive(&Seed::from_bytes([9; 64]));
+        let mut valid = seal(
+            &keys,
+            "t_000102030405060708090a0b0c0d0e0f",
+            "hello",
+            json!({ "name": "alice" }),
+            "2026-11-24T19:30:31.000Z",
+        )
+        .unwrap();
+        assert!(verify(&valid));
+
+        // Even a freshly signed envelope carrying an unknown top-level field must be rejected.
+        let mut with_extra = json!({
+            "v": 1,
+            "room": "t_000102030405060708090a0b0c0d0e0f",
+            "type": "hello",
+            "from": keys.auth_pub,
+            "at": "2026-11-24T19:30:31.000Z",
+            "body": {},
+            "extra": "x".repeat(1024),
+        });
+        let sig = keys.auth().sign(&signing_bytes(&with_extra).unwrap());
+        with_extra["sig"] = Value::String(hex::encode(sig.to_bytes()));
+        assert!(!verify(&with_extra));
+
+        // Oversized room/type strings are rejected.
+        valid["room"] = Value::String("r".repeat(MAX_ROOM_LEN + 1));
+        assert!(!verify(&valid));
+
+        // Small-order Ed25519 identity point (0100...00) with zero scalar passes non-strict
+        // cofactored verify on some implementations, and must fail verify_strict.
+        let mut small_order = [0u8; 32];
+        small_order[0] = 1;
+        let mut fake_sig = [0u8; 64];
+        fake_sig[0] = 1;
+        let forged = json!({
+            "v": 1,
+            "room": "t_000102030405060708090a0b0c0d0e0f",
+            "type": "hello",
+            "from": hex::encode(small_order),
+            "at": "2026-11-24T19:30:31.000Z",
+            "body": {},
+            "sig": hex::encode(fake_sig),
+        });
+        assert!(!verify(&forged));
     }
 }

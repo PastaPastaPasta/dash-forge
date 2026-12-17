@@ -70,7 +70,7 @@ What each role can do:
 
 - **Read:** can read members-only content and comment. Can't push. Their approvals don't count.
 - **Triage:** can also close, label and assign.
-- **Write:** can also push, approve and merge.
+- **Write:** can also approve pull requests, and push and merge to unprotected branches.
 - **Maintain:** can also change settings, protected branches, releases and environments.
 - **Owner:** everything above, and adds and removes members.
 - **Bot:** an automated account. See [Bots and agents](../guides/bots.md).

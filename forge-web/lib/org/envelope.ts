@@ -7,6 +7,9 @@ import { assert, canonical, digest, hex, isHex, lengthPrefixed, unhex, utf8 } fr
 
 export const PROTOCOL = 'dti/1'
 const MAX_BODY = 256 * 1024
+const MAX_ROOM_LEN = 128
+const MAX_TYPE_LEN = 64
+const ENVELOPE_FIELDS = new Set(['v', 'room', 'type', 'from', 'at', 'body', 'sig'])
 
 export interface Envelope {
   readonly v: 1
@@ -34,12 +37,18 @@ export const envelopeId = (envelope: unknown): string => digest(envelope)
 
 export function verifyEnvelope(envelope: unknown): envelope is Envelope {
   try {
+    if (envelope === null || typeof envelope !== 'object' || Array.isArray(envelope)) return false
+    const keys = Object.keys(envelope)
+    if (keys.length !== ENVELOPE_FIELDS.size || !keys.every((k) => ENVELOPE_FIELDS.has(k))) return false
     const { sig, ...unsigned } = envelope as Envelope
-    if (unsigned.v !== 1 || typeof unsigned.type !== 'string' || typeof unsigned.room !== 'string') return false
+    if (unsigned.v !== 1) return false
+    if (typeof unsigned.type !== 'string' || unsigned.type.length === 0 || utf8(unsigned.type).length > MAX_TYPE_LEN) return false
+    if (typeof unsigned.room !== 'string' || unsigned.room.length === 0 || utf8(unsigned.room).length > MAX_ROOM_LEN) return false
     if (typeof unsigned.at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(unsigned.at)) return false
     if (!isHex(unsigned.from, 32) || !isHex(sig, 64)) return false
     if (canonical(unsigned.body).length > MAX_BODY) return false
-    return ed25519.verify(unhex(sig), signingBytes(unsigned), unhex(unsigned.from))
+    // `zip215: false` rejects non-canonical S and small-order public keys (matching strict RFC 8032 bounds; Rust `verify_strict` additionally checks cofactorless verification).
+    return ed25519.verify(unhex(sig), signingBytes(unsigned), unhex(unsigned.from), { zip215: false })
   } catch {
     return false
   }

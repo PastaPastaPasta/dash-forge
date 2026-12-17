@@ -435,7 +435,7 @@ export async function privateEraRefs(session: PrivateSession, rows: ReadonlyMap<
 /** The seal-off rotation's estimate (dg `rotation_cost`): its wraps and anchor, and each bot's key. */
 function rotationCredits(c: PrivateWriteContext, session: PrivateSession): number {
   try {
-    return rotationCost(planRotation(session, c.auth.identityId, [], c.repo.forge.core, c.ops.keyIds)).credits
+    return rotationCost(planRotation(session, c.auth.identityId, [], c.repo.forge, c.ops.keyIds)).credits
   } catch {
     const holders = new Set(session.members.filter((m) => m.role !== 'bot').map((m) => m.identity)).size
     return sumPreviews([...Array.from({ length: holders }, () => previewCreate(DOC.repoKey)), previewCreate(DOC.config)]).credits

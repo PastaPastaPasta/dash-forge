@@ -5,7 +5,7 @@
 # Release images are built from the prebuilt static binary instead (Dockerfile.release).
 # Base images are pinned by digest; bump them deliberately.
 
-FROM rust:1.100-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS builder
+FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS builder
 # tenderdash-proto needs protoc >= 25; Debian's is older, so take the pinned upstream zip and
 # check it against the same digests .github/workflows/release.yml pins.
 ARG PROTOC_VERSION=28.3

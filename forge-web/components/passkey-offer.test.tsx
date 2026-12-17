@@ -83,6 +83,7 @@ describe('the passkey offer', () => {
     await mount()
     expect(offer()!.textContent).toMatch(/Passkey Vault backup: sign in on your other devices too/)
     expect(offer()!.textContent).toMatch(/It doesn't recover an account/)
+    expect(offer()!.querySelector('.hidden')!.textContent).not.toContain('recover')
     expect(offer()!.textContent).not.toMatch(/already locks this browser's key/)
     expect(host.querySelector('[data-testid="passkey-offer-setup"]')!.getAttribute('href')).toMatch(/^\/settings\/keys\/?#passkeys$/)
   })
@@ -115,6 +116,13 @@ describe('the passkey offer', () => {
     await mount()
     expect(offer()!.textContent).toMatch(/Your passkey already locks this browser's key; this is a separate, optional backup/)
     expect(offer()!.querySelector('[data-testid="passkey-offer-setup"]')!.textContent).toBe('Set up backup')
+  })
+
+  it("is a quiet outline action, never a second primary beside the page's own", async () => {
+    await mount()
+    const setup = offer()!.querySelector('[data-testid="passkey-offer-setup"]')!
+    expect(setup.className).toMatch(/border-anvil-300/)
+    expect(setup.className).not.toMatch(/bg-forge-700/)
   })
 
   it('waits for a later page load after a fresh sign-up, without spending one of its showings (F14)', async () => {

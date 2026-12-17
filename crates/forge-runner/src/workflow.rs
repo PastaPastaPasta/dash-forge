@@ -266,6 +266,86 @@ pub fn normal_cron(cron: &str) -> String {
 /// The largest workflow file read (a bigger one is refused, not parsed).
 pub const MAX_WORKFLOW_BYTES: u64 = 512 * 1024;
 
+/// Verify that `path` (either relative to `checkout`, or under `checkout`) traverses no symlinks
+/// or `..` components from `checkout` down to the target, matches the expected file type
+/// (`expect_dir`), and canonicalizes inside `checkout.canonicalize()`.
+fn check_checkout_path(
+    checkout: &Path,
+    path: &Path,
+    expect_dir: bool,
+) -> Result<(PathBuf, std::fs::Metadata), String> {
+    use std::path::Component;
+
+    let canon_root = std::fs::canonicalize(checkout)
+        .map_err(|e| format!("cannot canonicalize checkout: {e}"))?;
+    let rel = if let Ok(stripped) = path.strip_prefix(checkout) {
+        stripped
+    } else if path.is_relative() {
+        path
+    } else {
+        return Err("path escapes checkout".to_string());
+    };
+
+    let mut segments = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => segments.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err("path escapes checkout".to_string());
+            }
+        }
+    }
+    if segments.is_empty() {
+        return Err("empty path inside checkout".to_string());
+    }
+
+    let mut cur = checkout.to_path_buf();
+    let last_idx = segments.len() - 1;
+    let mut final_meta = None;
+    for (idx, seg) in segments.into_iter().enumerate() {
+        cur.push(seg);
+        let meta = std::fs::symlink_metadata(&cur).map_err(|e| e.to_string())?;
+        if meta.file_type().is_symlink() {
+            return Err("symlink in path".to_string());
+        }
+        if idx < last_idx {
+            if !meta.file_type().is_dir() {
+                return Err("non-directory component in path".to_string());
+            }
+        } else {
+            if expect_dir && !meta.file_type().is_dir() {
+                return Err("not a regular directory".to_string());
+            }
+            if !expect_dir && !meta.file_type().is_file() {
+                return Err("not a regular file".to_string());
+            }
+            final_meta = Some(meta);
+        }
+    }
+
+    let canon_target = std::fs::canonicalize(&cur).map_err(|e| e.to_string())?;
+    if !canon_target.starts_with(&canon_root) {
+        return Err("path escapes checkout".to_string());
+    }
+    Ok((cur, final_meta.expect("segments is non-empty")))
+}
+
+/// Verify that directory `dir` inside `checkout` has no symlink components from `checkout` down
+/// and canonicalizes inside `checkout`.
+pub fn check_checkout_dir(checkout: &Path, dir: &Path) -> Result<PathBuf, String> {
+    check_checkout_path(checkout, dir, true).map(|(p, _)| p)
+}
+
+/// Verify that workflow file `path` inside `checkout` has no symlink components from `checkout`
+/// down, is a regular file, and canonicalizes inside `checkout`.
+pub fn check_checkout_file(
+    checkout: &Path,
+    path: &Path,
+) -> Result<(PathBuf, std::fs::Metadata), String> {
+    check_checkout_path(checkout, path, false)
+}
+
 /// Read every `*.yml` / `*.yaml` directly in `dir` (sorted), and decide what runs.
 pub fn plan(
     checkout: &Path,
@@ -274,7 +354,11 @@ pub fn plan(
     allow_container: bool,
     labels: &[&str],
 ) -> Plan {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+    let mut plan = Plan::default();
+    let Ok(safe_dir) = check_checkout_dir(checkout, dir) else {
+        return plan;
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&safe_dir)
         .map(|rd| {
             rd.filter_map(Result::ok)
                 .map(|e| e.path())
@@ -283,16 +367,14 @@ pub fn plan(
         })
         .unwrap_or_default();
     files.sort();
-    let mut plan = Plan::default();
     for path in files {
         let rel = path.strip_prefix(checkout).unwrap_or(&path).to_path_buf();
-        // A symlink could point the runner at a file outside the checkout.
-        let meta = std::fs::symlink_metadata(&path);
-        let text = match meta {
-            Ok(m) if !m.file_type().is_file() => Err("not a regular file".to_string()),
-            Ok(m) if m.len() > MAX_WORKFLOW_BYTES => Err("larger than 512 KiB".to_string()),
-            Ok(_) => std::fs::read_to_string(&path).map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
+        // Check symlink_metadata on every path component from `checkout` down to `path` and
+        // verify canonicalize() stays inside `checkout`.
+        let text = match check_checkout_file(checkout, &path) {
+            Ok((_, m)) if m.len() > MAX_WORKFLOW_BYTES => Err("larger than 512 KiB".to_string()),
+            Ok((safe_path, _)) => std::fs::read_to_string(&safe_path).map_err(|e| e.to_string()),
+            Err(reason) => Err(reason),
         };
         match text.and_then(|t| read_workflow(&rel, &t, allow_container, labels)) {
             Ok((wf, on)) => {
@@ -362,16 +444,43 @@ pub fn read_workflow(
 }
 
 /// The keys a job's `container`, or one of its `services`, may have. Anything else (`options`,
-/// `volumes`, keys a newer act might add) is refused: fail closed.
-const CONTAINER_KEYS: [&str; 4] = ["image", "env", "ports", "credentials"];
+/// `volumes`, `ports`, keys a newer act might add) is refused: fail closed (`ports` would publish
+/// host ports on the Docker host unless `allow_container_options = true`).
+const CONTAINER_KEYS: [&str; 3] = ["image", "env", "credentials"];
 
-/// Why a job's `runs-on` is refused: it must name labels the runner maps to an image
-/// (`[platforms]`). act would otherwise pick its own default images, unpinned and old.
+/// Why a job's `runs-on` is refused: it must name one or more non-empty string labels the runner
+/// maps to an image (`[platforms]`). Omitted, null, empty, or non-string `runs-on` values are
+/// rejected so a workflow cannot bypass `[platforms]` pinning and fall back to act's defaults.
 fn unknown_label(job: &Value, labels: &[&str]) -> Option<String> {
-    let runs_on = job.get("runs-on")?;
+    let Some(runs_on) = job.get("runs-on") else {
+        return Some("missing `runs-on` label ([platforms] in runner.toml)".into());
+    };
     let names: Vec<&str> = match runs_on {
-        Value::String(s) => vec![s.as_str()],
-        Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
+        Value::Null => {
+            return Some("missing `runs-on` label ([platforms] in runner.toml)".into());
+        }
+        Value::String(s) => {
+            if s.trim().is_empty() {
+                return Some("`runs-on` is empty".into());
+            }
+            vec![s.as_str()]
+        }
+        Value::Array(a) => {
+            if a.is_empty() {
+                return Some("`runs-on` is empty".into());
+            }
+            let mut out = Vec::with_capacity(a.len());
+            for item in a {
+                let Some(s) = item.as_str() else {
+                    return Some("`runs-on` list contains a non-string entry".into());
+                };
+                if s.trim().is_empty() {
+                    return Some("`runs-on` contains an empty label".into());
+                }
+                out.push(s);
+            }
+            out
+        }
         _ => return Some("`runs-on` is not a label or a list of labels".into()),
     };
     if names.iter().any(|n| n.contains("${{")) {
@@ -417,7 +526,7 @@ fn container_refusal(v: &Value, what: &str) -> Option<String> {
             .keys()
             .find(|k| !CONTAINER_KEYS.contains(&k.as_str()))
             .map(|k| {
-                format!("sets `{what}.{k}` (only image, env, ports and credentials are run; docker options or mounts reach past the job container)")
+                format!("sets `{what}.{k}` (only image, env and credentials are run; docker options, mounts or published ports reach past the job container)")
             }),
         _ => Some(format!("`{what}` is neither an image name nor a mapping")),
     }
@@ -467,20 +576,9 @@ fn strings(v: &Value) -> Option<Vec<String>> {
 
 /// GitHub's filter glob for branch, tag and path filters: `*` within a path segment, `**`
 /// across segments, `?` one character (not `/`). A leading `!` negates, handled in
-/// [`list_matches`].
+/// [`list_matches`]. Uses the linear-time DP matcher in [`crate::config::glob_match_impl`].
 fn filter_glob(pattern: &str, name: &str) -> bool {
-    fn go(p: &[u8], n: &[u8]) -> bool {
-        match p {
-            [] => n.is_empty(),
-            [b'*', b'*', rest @ ..] => (0..=n.len()).any(|i| go(rest, &n[i..])),
-            [b'*', rest @ ..] => (0..=n.len())
-                .take_while(|&i| i == 0 || n[i - 1] != b'/')
-                .any(|i| go(rest, &n[i..])),
-            [b'?', rest @ ..] => n.first().is_some_and(|c| *c != b'/') && go(rest, &n[1..]),
-            [c, rest @ ..] => n.first() == Some(c) && go(rest, &n[1..]),
-        }
-    }
-    go(pattern.as_bytes(), name.as_bytes())
+    crate::config::glob_match_impl(pattern, name, true)
 }
 
 fn list_matches(patterns: &[String], name: &str) -> bool {
@@ -697,7 +795,7 @@ jobs:
 
     #[test]
     fn act_gets_a_copy_without_the_refused_jobs() {
-        let (w, _) = wf("on: push\njobs:\n  a:\n    runs-on: x\n  bad:\n    container: { image: x, options: --privileged }\n  b:\n    needs: [a, bad]\n  c:\n    needs: bad\n").unwrap();
+        let (w, _) = wf("on: push\njobs:\n  a:\n    runs-on: x\n  bad:\n    runs-on: x\n    container: { image: x, options: --privileged }\n  b:\n    runs-on: x\n    needs: [a, bad]\n  c:\n    runs-on: x\n    needs: bad\n").unwrap();
         let doc = w.for_act().unwrap();
         let jobs = doc["jobs"].as_object().unwrap();
         // Key order depends on serde_json's `preserve_order` (another workspace crate turns it
@@ -997,5 +1095,177 @@ jobs:
             schedule_crons(&on("on: [push, schedule]")).is_empty(),
             "a bare schedule lists no time"
         );
+    }
+
+    #[test]
+    fn container_and_service_ports_are_refused_unless_container_options_allowed() {
+        let yml = r#"
+on: push
+jobs:
+  cport:
+    runs-on: ubuntu-latest
+    container: { image: node:20, ports: ["8080:80"] }
+  sport:
+    runs-on: ubuntu-latest
+    services:
+      db: { image: postgres, ports: ["5432:5432"] }
+"#;
+        let (w, _) = wf(yml).unwrap();
+        assert!(w.jobs[0]
+            .refused
+            .as_deref()
+            .is_some_and(|r| r.contains("container.ports")));
+        assert!(w.jobs[1]
+            .refused
+            .as_deref()
+            .is_some_and(|r| r.contains("services.db.ports")));
+
+        let (allowed, _) =
+            read_workflow(Path::new("ci.yml"), yml, true, &["ubuntu-latest"]).unwrap();
+        assert!(allowed.jobs.iter().all(|j| j.refused.is_none()));
+    }
+
+    #[test]
+    fn runs_on_rejects_omitted_null_empty_and_non_string_values() {
+        let check = |job_yaml: &str| {
+            wf(&format!("on: push\njobs:\n  j:\n{job_yaml}\n"))
+                .unwrap()
+                .0
+                .jobs[0]
+                .refused
+                .clone()
+        };
+        assert!(check("    steps: [{ run: echo hi }]").is_some(), "omitted");
+        assert!(check("    runs-on: null").is_some(), "null");
+        assert!(check("    runs-on: \"\"").is_some(), "empty string");
+        assert!(check("    runs-on: \"   \"").is_some(), "whitespace");
+        assert!(check("    runs-on: []").is_some(), "empty list");
+        assert!(check("    runs-on: [123]").is_some(), "non-string in list");
+        assert!(
+            check("    runs-on: [ubuntu-latest, null]").is_some(),
+            "null in list"
+        );
+        assert!(
+            check("    runs-on: [ubuntu-latest, true]").is_some(),
+            "bool in list"
+        );
+        assert!(
+            check("    runs-on: [ubuntu-latest, \"\"]").is_some(),
+            "empty string in list"
+        );
+        assert!(check("    runs-on: 42").is_some(), "number");
+        assert!(check("    runs-on: true").is_some(), "bool");
+        assert!(check("    runs-on: { group: foo }").is_some(), "mapping");
+    }
+
+    #[test]
+    fn filter_glob_pathological_input_completes_quickly() {
+        let pat = format!("{}b", "a*".repeat(30));
+        let input = "a".repeat(80);
+        let t0 = std::time::Instant::now();
+        assert!(!filter_glob(&pat, &input));
+        assert!(
+            t0.elapsed() < std::time::Duration::from_millis(200),
+            "pathological filter_glob took {:?}",
+            t0.elapsed()
+        );
+        assert!(filter_glob(&pat, &format!("{}b", "a".repeat(30))));
+
+        let pat2 = format!("{}b", "a**".repeat(30));
+        let input2 = "a/".repeat(40);
+        let t1 = std::time::Instant::now();
+        assert!(!filter_glob(&pat2, &input2));
+        assert!(
+            t1.elapsed() < std::time::Duration::from_millis(200),
+            "pathological ** filter_glob took {:?}",
+            t1.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plan_rejects_parent_symlink_traversal() {
+        let outside = tempfile::tempdir().unwrap();
+        let ext_wf = outside.path().join("workflows");
+        std::fs::create_dir_all(&ext_wf).unwrap();
+        std::fs::write(
+            ext_wf.join("evil.yml"),
+            "on: push\njobs:\n  a:\n    runs-on: x\n",
+        )
+        .unwrap();
+
+        // Case 1: `.forge` itself is a symlink pointing outside the checkout.
+        let co1 = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), co1.path().join(".forge")).unwrap();
+        let wf_dir1 = co1.path().join(".forge/workflows");
+        assert!(check_checkout_dir(co1.path(), Path::new(".forge/workflows")).is_err());
+        let p1 = plan(
+            co1.path(),
+            &wf_dir1,
+            &Facts::Push(facts("refs/heads/main", None)),
+            false,
+            &["x"],
+        );
+        assert!(p1.run.is_empty() && p1.broken.is_empty());
+
+        // Case 2: `.forge/workflows` is a symlink pointing outside the checkout.
+        let co2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(co2.path().join(".forge")).unwrap();
+        std::os::unix::fs::symlink(&ext_wf, co2.path().join(".forge/workflows")).unwrap();
+        let wf_dir2 = co2.path().join(".forge/workflows");
+        assert!(check_checkout_dir(co2.path(), Path::new(".forge/workflows")).is_err());
+        let p2 = plan(
+            co2.path(),
+            &wf_dir2,
+            &Facts::Push(facts("refs/heads/main", None)),
+            false,
+            &["x"],
+        );
+        assert!(p2.run.is_empty() && p2.broken.is_empty());
+
+        // Case 3: relative `..` escape is rejected.
+        assert!(check_checkout_dir(co2.path(), Path::new(".forge/..")).is_err());
+    }
+
+    #[test]
+    fn plan_works_with_relative_checkout_dir() {
+        let base = tempfile::tempdir().unwrap();
+        let rel_name = format!(
+            "rel-co-{}",
+            base.path().file_name().unwrap().to_string_lossy()
+        );
+        let co = base.path().join(&rel_name);
+        let wf = co.join(".forge/workflows");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::write(
+            wf.join("ci.yml"),
+            "on: push\njobs:\n  build:\n    runs-on: x\n",
+        )
+        .unwrap();
+        // Relative checkout path passed directly, plus `checkout.join(".forge/workflows")`.
+        let cwd = std::env::current_dir().unwrap();
+        // Build a relative path from `cwd` to `co` by going up from `cwd` to `/`.
+        let depth = cwd.components().count();
+        let mut rel_co = PathBuf::new();
+        for _ in 0..depth {
+            rel_co.push("..");
+        }
+        for comp in co.components() {
+            if let std::path::Component::Normal(s) = comp {
+                rel_co.push(s);
+            }
+        }
+        assert!(rel_co.is_relative());
+        let rel_wf = rel_co.join(".forge/workflows");
+        assert!(check_checkout_dir(&rel_co, &rel_wf).is_ok());
+        let p = plan(
+            &rel_co,
+            &rel_wf,
+            &Facts::Push(facts("refs/heads/main", None)),
+            false,
+            &["x"],
+        );
+        assert_eq!(p.run.len(), 1);
+        assert!(p.broken.is_empty());
     }
 }

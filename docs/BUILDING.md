@@ -179,8 +179,9 @@ longer do.
 Every binary and the web app target one of **testnet**, **mainnet**, or a **named devnet**.
 Forge's four contracts are registered on testnet (Platform 5.0.0-rc.8, protocol 14, chain id
 `dash-testnet-51`, since 2026-10-26) and on mainnet (chain id `evo1`, since 2026-11-24).
-Every tool defaults to testnet until you choose a network: `dg auth login --network mainnet`
-records mainnet as `dg`'s and `git-remote-dash`'s default. A web build defaults to testnet
+Every tool uses mainnet when nothing names a network (the released v0.3.2 uses testnet):
+`dg auth login --network mainnet` records mainnet as `dg`'s and `git-remote-dash`'s default.
+A web build defaults to testnet
 unless `NEXT_PUBLIC_NETWORK` says otherwise. The e2e workflows target testnet; forge.dashhq.org
 (`pages.yml`) and the release's IPFS build (`ipfs-release.sh`) target mainnet.
 
@@ -360,7 +361,8 @@ one.
 Both e2e suites default to a devnet (`DASH_FORGE_NETWORK` / `E2E_NETWORK`, e2e/README.md) and
 run against **live testnet** with `DASH_FORGE_NETWORK=testnet E2E_LIVE_TARGET=1` (CLI) or
 `E2E_NETWORK=testnet` (Playwright). Testnet writes are permanent, so the harness refuses them
-without `E2E_LIVE_TARGET=1`. They are not part of the per-push gate:
+without `E2E_LIVE_TARGET=1`. Only the read-only Playwright specs are part of the per-push gate
+(`Web e2e`, on PRs that touch the web app):
 
 * `make e2e` — the CLI suite (`e2e/cli/run.sh`, 37 scenarios). Needs the funded fixture
   identities described in `e2e/cli/config.sh` under
@@ -380,9 +382,12 @@ without `E2E_LIVE_TARGET=1`. They are not part of the per-push gate:
   seeds (idempotent) and that `deployments/fixtures/<network>.json` records; without that file
   they skip. The write specs need a funded identity.
 
-The `Testnet Nightly` workflow seeds the v2 fixture, runs Playwright against a testnet build,
-and runs the CLI suite on testnet. The funded jobs run only when the fixture secrets are
-configured, reporting a clear SKIP when they are not.
+The `Web e2e` workflow runs the read-only Playwright specs against a testnet build on every PR
+and master push that touches the web app; the two tagged `@slow` (a Slow 3G load and a stalled
+download) run on master pushes and manual runs, not on PRs. The `Testnet Nightly` workflow seeds the v2 fixture they
+read and runs the CLI suite on testnet: its `core` set six nights a week, the `full` set on
+Sunday. The funded jobs run only when the fixture secrets are configured, reporting a clear SKIP
+when they are not.
 
 ## Notes for sandboxed / offline environments
 

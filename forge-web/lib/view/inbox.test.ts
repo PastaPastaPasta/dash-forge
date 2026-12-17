@@ -35,6 +35,7 @@ import {
   stateWhat,
   toItems,
   transitionWhat,
+  inboxEmpty,
   inboxReachNote,
   visibleItems,
   withHides,
@@ -93,11 +94,11 @@ describe('planFeeds', () => {
     const keys = planFeeds(subs({ repos: [{ repo: REPO, reason: 'reader' }, priv, starred, watched], threads: [] }), { stars: true, pushes: false }).map(feedKey)
     expect(keys.filter((k) => k.startsWith('madePublic:'))).toEqual([`madePublic:${REPO.id}`])
   })
-  it('reads reviews only on PRs I opened, stars and pushes only when opted in', () => {
+  it('reads the reviews on every PR I follow (never an issue), stars and pushes only when opted in', () => {
     const starred = { repo: { ...REPO, id: 'S' }, reason: 'starred' as const }
     const s = subs({ repos: [{ repo: REPO, reason: 'owner' }, starred], threads: [thread({ reason: 'commented' }), thread({ id: 'I', kind: 'issue' })] })
     const off = planFeeds(s, DEFAULT_PREFS).map(feedKey)
-    expect(off.filter((k) => k.startsWith('reviews:'))).toEqual([])
+    expect(off.filter((k) => k.startsWith('reviews:'))).toEqual([`reviews:${thread({ reason: 'commented' }).id}`])
     expect(off.some((k) => k.endsWith(':S'))).toBe(false)
     expect(off.some((k) => k.startsWith('push:'))).toBe(false)
     const on = planFeeds(s, { stars: true, pushes: true }).map(feedKey)
@@ -548,6 +549,7 @@ describe('hides (maintainer moderation)', () => {
 
 describe('inboxReachNote (FEAT-05)', () => {
   it('says notifications need an open Forge tab, and that there is no email or push at launch', () => {
+    expect(inboxEmpty(false)).toContain('while a Forge tab is open')
     const note = inboxReachNote(false)
     expect(note).toContain('only arrive while a Forge tab is open')
     expect(note).toContain('every 60 s')
@@ -555,6 +557,7 @@ describe('inboxReachNote (FEAT-05)', () => {
   })
 
   it('points to Settings when the build has a notification service', () => {
+    expect(inboxEmpty(true)).toContain('For email or push')
     const note = inboxReachNote(true)
     expect(note).not.toContain('only arrive while a Forge tab is open')
     expect(note).toContain('only email and push reach you; set them up in Settings')

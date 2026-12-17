@@ -174,6 +174,22 @@ pub(crate) async fn http_get_watched(
 /// that size is the artifact's own, the host is serving other bytes, not failing to answer.
 pub(crate) const LARGER_THAN_EXPECTED: &str = "response is larger than the expected";
 
+/// Ceiling on initial `Vec::with_capacity` pre-allocation from a response's `Content-Length`:
+/// prevents a lying `Content-Length` header (or a bogus large manifest `sizeBytes`) from causing
+/// an immediate OOM before any bytes actually arrive, while still avoiding reallocations for
+/// small responses.
+pub(crate) const MAX_INITIAL_PRESIZE: usize = 64 * 1024;
+
+/// Initial buffer capacity for [`read_body_watched`], clamped to [`MAX_INITIAL_PRESIZE`].
+pub(crate) fn initial_presize(content_length: Option<u64>, max_bytes: Option<u64>) -> usize {
+    match (content_length, max_bytes) {
+        (Some(len), Some(m)) => usize::try_from(len.min(m))
+            .unwrap_or(MAX_INITIAL_PRESIZE)
+            .min(MAX_INITIAL_PRESIZE),
+        _ => 0,
+    }
+}
+
 /// Read a response body, erroring as soon as it exceeds `max_bytes` (checked against
 /// `Content-Length` up front and against the running total while streaming), and setting
 /// `flowing` when the first non-empty chunk arrives.
@@ -192,12 +208,10 @@ pub(crate) async fn read_body_watched(
     if let Some(len) = resp.content_length() {
         too_big(len)?;
     }
-    // Sized once from the declared length (never past the cap), and each chunk is checked
-    // before it is kept, so the buffer never grows past `max_bytes`.
-    let presize = match (resp.content_length(), max_bytes) {
-        (Some(len), Some(m)) => usize::try_from(len.min(m)).unwrap_or(0),
-        _ => 0,
-    };
+    // Clamp the initial pre-allocation to a small ceiling so a lying `Content-Length` cannot
+    // trigger an OOM before any bytes arrive; each received chunk is checked before being kept,
+    // so the buffer never grows past `max_bytes`.
+    let presize = initial_presize(resp.content_length(), max_bytes);
     let mut out = Vec::with_capacity(presize);
     while let Some(chunk) = resp
         .chunk()
@@ -209,7 +223,7 @@ pub(crate) async fn read_body_watched(
                 f.store(true, Ordering::Relaxed);
             }
         }
-        too_big(out.len() as u64 + chunk.len() as u64)?;
+        too_big((out.len() as u64).saturating_add(chunk.len() as u64))?;
         out.extend_from_slice(&chunk);
     }
     Ok(out)
@@ -248,5 +262,78 @@ pub(crate) async fn http_probe(client: &Client, url: &str) -> Result<Health> {
             })
         }
         Ok(_) | Err(_) => Ok(Health::down(latency)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_presize_clamps_large_content_length() {
+        assert_eq!(
+            initial_presize(Some(1 << 40), Some(1 << 40)),
+            MAX_INITIAL_PRESIZE
+        );
+        assert_eq!(
+            initial_presize(Some(2 << 30), Some(2 << 30)),
+            MAX_INITIAL_PRESIZE
+        );
+        assert_eq!(initial_presize(Some(128), Some(1024)), 128);
+        assert_eq!(initial_presize(Some(4096), Some(1024)), 1024);
+        assert_eq!(initial_presize(None, Some(1024)), 0);
+        assert_eq!(initial_presize(Some(1024), None), 0);
+    }
+
+    #[tokio::test]
+    async fn read_body_watched_clamps_presize_and_enforces_streaming_cap() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+
+        // Host advertising a 1 TiB Content-Length and closing immediately must not OOM on
+        // initial Vec::with_capacity even if max_bytes were huge.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 1099511627776\r\nconnection: close\r\n\r\n",
+                );
+            }
+        });
+        let client = reqwest::Client::new();
+        let err = http_get_capped(&client, &format!("http://{addr}/huge"), None, Some(1 << 40))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(!err.is_empty());
+
+        // Host streaming chunked bytes past max_bytes (no Content-Length) is still rejected.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut h = String::new();
+                    if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                        break;
+                    }
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n");
+                let _ = stream.write_all(&vec![b'a'; 16 * 1024]);
+            }
+        });
+        let err = http_get_capped(&client, &format!("http://{addr}/stream"), None, Some(4096))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(LARGER_THAN_EXPECTED), "{err}");
     }
 }

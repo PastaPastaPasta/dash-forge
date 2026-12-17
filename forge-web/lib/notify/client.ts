@@ -161,7 +161,14 @@ async function readJson(res: Response): Promise<unknown> {
 
 /** `GET /v1/info`. */
 export async function fetchInfo(base: string): Promise<NotifyInfo> {
-  return (await readJson(await fetch(`${base}/v1/info`, { cache: 'no-store' }))) as NotifyInfo
+  return (await readJson(
+    await fetch(`${base}/v1/info`, {
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+    }),
+  )) as NotifyInfo
 }
 
 /** Sign `request` with `key`. The private key bytes are zeroed after signing. */
@@ -192,6 +199,9 @@ export async function call<T>(base: string, info: Pick<NotifyInfo, 'operator'>, 
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(signEnvelope(request, key)),
     cache: 'no-store',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'error',
   })
   return (await readJson(res)) as T
 }

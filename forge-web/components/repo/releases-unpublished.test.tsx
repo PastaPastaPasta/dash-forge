@@ -102,15 +102,22 @@ describe('the Releases page', () => {
     expect(card.textContent).not.toContain('github.com')
   })
 
-  it('lists a public unpublish (delta −1) the same way, without a Restore it cannot do', () => {
+  it('lists a public unpublish (delta −1) the same way and offers Restore to maintainers', () => {
     const pub = (id: string, at: number, delta: number): ReleaseView => ({ ...rev(id, 'v1', at), sealed: undefined, delta }) as unknown as ReleaseView
     list.current = { current: [], previous: [pub('U1', 20, -1), pub('V1', 10, 1)] }
     const publicHome = { ...home, repo: { ...home.repo, visibility: 'public' } } as unknown as RepoHome
     act(() => root.render(<ReleasesContent home={publicHome} addr={{ owner: 'O', name: 'r' }} />))
     const section = host.querySelector('[data-testid="releases-unpublished"]')
     expect(section?.textContent).toContain('Unpublished by M')
-    expect(section?.querySelector('[data-testid="restore-release"]')).toBeNull()
-    expect(section?.textContent).toContain('dg release create O/r --tag <tag>')
+    expect(section?.querySelector('[data-testid="restore-release"]')?.getAttribute('aria-label')).toBe('Restore release v1')
     expect(host.textContent).toMatch(/Show 1 previous revision\b/)
+  })
+
+  it('offers Edit on a live public release for maintainers', () => {
+    const pub = (id: string, at: number, delta: number): ReleaseView => ({ ...rev(id, 'v1', at), sealed: undefined, delta }) as unknown as ReleaseView
+    list.current = { current: [pub('V1', 10, 1)], previous: [] }
+    const publicHome = { ...home, repo: { ...home.repo, visibility: 'public' } } as unknown as RepoHome
+    act(() => root.render(<ReleasesContent home={publicHome} addr={{ owner: 'O', name: 'r' }} />))
+    expect(host.querySelector('[data-testid="edit-release"]')?.getAttribute('aria-label')).toBe('Edit release v1')
   })
 })

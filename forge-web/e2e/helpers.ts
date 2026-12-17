@@ -324,17 +324,13 @@ export async function expectLanded(page: Page, success: Locator, timeout = 45_00
 }
 
 /**
- * The landing page's first recent-repo card. The feed shows only repos with a description and a
- * push this week; when none of the newest qualify, it offers "Show all recent repos", which this
- * clicks so a spec that needs a card always gets one.
+ * The landing page's first recent-repo card. The feed shows up to six recent repos, described ones
+ * first, and leaves out only test fixtures and repos created this week and never pushed.
  */
 export async function firstRecentCard(page: Page, timeout = 45_000): Promise<Locator> {
   const feed = page.locator('section').filter({ hasText: 'Recent repos' }).first()
   const card = feed.locator('a[href*="/repo"]').first()
-  const showAll = feed.getByTestId('show-all-recent')
-  await expectLanded(page, card.or(showAll).first(), timeout)
-  if (!(await card.isVisible())) await showAll.click()
-  await expect(card).toBeVisible({ timeout })
+  await expectLanded(page, card, timeout)
   return card
 }
 
@@ -523,14 +519,14 @@ export async function openSignIn(page: Page, ready: Locator): Promise<void> {
   await ready.waitFor({ state: 'visible', timeout: 30_000 })
 }
 
-/** Opens the sign-in sheet's collapsed "Other ways to sign in", where every tile but the wallet and the passkey sits. */
+/** Opens the sign-in sheet's collapsed "Other ways to sign in", where the tiles not shown up front sit. */
 export async function showOtherWays(scope: Page | Locator): Promise<void> {
   const more = scope.getByTestId('signin-more')
   await more.waitFor({ state: 'visible', timeout: 60_000 })
   if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click()
 }
 
-/** Opens the protection form's collapsed "Use a password instead", where the passphrase fields sit. */
+/** Opens the protection form's collapsed "Use a passphrase instead", where the passphrase fields sit. */
 export async function usePassword(scope: Page | Locator): Promise<void> {
   const disclosure = scope.getByTestId('protect-password').first()
   if ((await disclosure.count()) === 0 || (await disclosure.getAttribute('open')) !== null) return

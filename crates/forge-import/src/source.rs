@@ -144,6 +144,9 @@ pub struct SourceMeta {
     pub license: License,
     /// The account that owns the source (GitHub's owner login, GitLab's namespace path).
     pub owner: Option<String>,
+    /// Whether the source repository is private (not public). A private source is never
+    /// allowed to land in a public Forge destination.
+    pub private: bool,
 }
 
 /// A repository to import from.

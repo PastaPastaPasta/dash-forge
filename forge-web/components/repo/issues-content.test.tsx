@@ -42,7 +42,7 @@ vi.mock('@/components/repo/use-milestones', () => ({ useMilestones: () => ({ dat
 vi.mock('@/components/repo/mirror-note', () => ({ MirrorNote: () => null, MirrorComposeHint: () => null }))
 vi.mock('@/components/repo/byline', () => ({ Byline: () => <span>someone</span> }))
 vi.mock('@/components/repo/target-href', () => ({ useRepoLinks: () => null }))
-vi.mock('@/components/repo/issue-templates', () => ({ useIssueChooser: () => null, TemplatePicker: () => null, ContactLinks: () => null }))
+vi.mock('@/components/repo/issue-templates', () => ({ useIssueChooser: () => null, useDefaultBranchReader: () => ({ reader: null, tip: null }), TemplatePicker: () => null, ContactLinks: () => null }))
 
 const asked: { q: IssueSelection; pins: boolean }[] = []
 let answer: IssueListPage
@@ -159,6 +159,13 @@ describe('IssuesContent pinned issues (QW3-003)', () => {
 })
 
 describe('IssuesContent label definitions', () => {
+  it('marks partial issue history beside the affected row', async () => {
+    answer = { ...answer, rows: [{ ...issue(42), stateComplete: false }], labelsComplete: false }
+    act(() => root.render(<IssuesContent home={HOME} addr={{ owner: 'o', name: 'n' }} />))
+    await settle()
+    expect(el.textContent).toContain('Labels and assignees may be out of date')
+  })
+
   it('says the label filter is unverified when the definitions were not all read', async () => {
     answer = { ...answer, labelsComplete: false }
     act(() => root.render(<IssuesContent home={HOME} addr={{ owner: 'o', name: 'n' }} />))
@@ -227,4 +234,17 @@ describe('IssuesContent search parity (QW4-023, QW4-028)', () => {
     expect(el.querySelector('[data-testid="issue-search-dropped"]')).toBeNull()
     expect((el.querySelector('#issue-search') as HTMLInputElement).value).toBe('is:closed reason:"not planned"')
   })
+})
+
+it('describes the visibility of a new private issue before submission', async () => {
+  params = 'new=1'
+  const home = {
+    ...HOME, repo: { ...HOME.repo, visibility: 'private' },
+    private: { access: 'member', session: { resolution: { writeEpoch: 0 } } },
+  } as unknown as RepoHome
+  act(() => root.render(<IssuesContent home={home} addr={{ owner: 'alice', name: 'demo' }} />))
+  await settle()
+  const dialog = el.querySelector('[role="dialog"]')
+  expect(dialog?.textContent).toContain('Only members can read its title and text.')
+  expect(dialog?.textContent).not.toContain('Anyone can open one.')
 })

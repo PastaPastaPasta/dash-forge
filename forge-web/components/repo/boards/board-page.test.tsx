@@ -90,7 +90,7 @@ describe('board page', () => {
     const filter = el.querySelector<HTMLInputElement>('[data-testid="board-filter"]') as HTMLInputElement
     expect(filter.value).toBe('')
     expect(filter.placeholder).toBe('e.g. status:"In progress" assignee:@me priority:P0')
-    expect(el.querySelector('[data-testid="board-write-cost"]')?.textContent).toMatch(/Moving or adding a card writes to Dash Platform at once: up to ~[\d.]+ DASH/)
+    expect(el.querySelector('[data-testid="board-write-cost"]')?.textContent).toMatch(/Moving or adding a card writes to Dash Platform at once: about [\d.]+ DASH/)
   })
 
   it('filters by the query in the URL, @me as the signed-in identity', async () => {

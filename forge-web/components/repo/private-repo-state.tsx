@@ -10,8 +10,6 @@ import { Author } from '@/components/author'
 import { SignInButton } from '@/components/sign-in-button'
 import { Button } from '@/components/ui/button'
 import { useUiStore } from '@/hooks/use-ui-store'
-import Link from 'next/link'
-import { PRIVATE_REPOS_SETTINGS } from '@/lib/settings-links'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { useAuth } from '@/contexts/auth-context'
 import type { RepoAddress } from '@/hooks/use-query-param'
@@ -47,7 +45,7 @@ export function PrivateRepoState({
         <Lock className="h-5 w-5 text-anvil-500 dark:text-anvil-400" aria-hidden />
         <h2 className="text-prose font-mono">{repo.name || addr.name}</h2>
       </div>
-      {access === 'locked' || access === 'no-key' ? <BuildIntegrityNotice className="mb-3" /> : null}
+      {access === 'locked' ? <BuildIntegrityNotice className="mb-3" /> : null}
       {access === 'signed-out' ? (
         <SignedOutNote />
       ) : access === 'locked' ? (
@@ -55,13 +53,7 @@ export function PrivateRepoState({
       ) : (
         <p className="text-dense text-anvil-700 dark:text-anvil-200">
           {access === 'no-key' ? (
-            <>
-              Private: contents are encrypted for members. Add your encryption key to this browser in{' '}
-              <Link href={PRIVATE_REPOS_SETTINGS} className="text-forge-700 underline dark:text-forge-400">
-                Settings → Members-only and private content
-              </Link>{' '}
-              to read them.
-            </>
+            'Private: contents are encrypted for members. Add your encryption key above to read them.'
           ) : access === 'bot' ? (
             `Private: contents are encrypted for members. ${BOT_READ_TEXT}`
           ) : (

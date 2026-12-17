@@ -16,11 +16,13 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, KanbanSquare, Lock, Plus, Settings2 } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
-import { boardTextBytes, checkBoardInput, type BoardView } from '@/lib/repo'
+import { boardTextBytes, checkBoardInput, DOC, type BoardView } from '@/lib/repo'
+import { writeContractKind } from '@/lib/layout'
 import { NAME_MAX } from '@/lib/rules/boards'
 import { priceBoardWrites } from '@/lib/sdk'
 import { plural, timeAgo } from '@/lib/view/format'
 import { useBoards, useBoardsDeployed } from '@/hooks/use-board'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
@@ -28,6 +30,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { StateTab } from '@/components/repo/list-controls'
 import { onRadioGroupKeyDown, radioTabIndex } from '@/components/ui/radio-group'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { cn, inputProblem } from '@/lib/utils'
 import { BOARD_TEMPLATES, boardTemplate, type BoardTemplateKey } from './board-templates'
 import { boardHref, boardSettingsHref } from './board-fields'
@@ -36,8 +39,8 @@ import { boardHref, boardSettingsHref } from './board-fields'
 export const BOARDS_BLURB = 'Boards lay out issues and pull requests in columns, so the team can see and move work through its stages.'
 
 /** What a page of boards shows on a network whose forge-meta has no boards yet. */
-export function BoardsUnavailable(): JSX.Element {
-  return <EmptyState icon={KanbanSquare} title="No boards on this network" body="Boards aren't available on this network yet." />
+export function BoardsUnavailable({ heading = 'h3' }: { heading?: 'h1' | 'h2' | 'h3' } = {}): JSX.Element {
+  return <EmptyState heading={heading} icon={KanbanSquare} title="No boards on this network" body="Boards aren't available on this network yet." />
 }
 
 export function BoardsList({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {
@@ -52,10 +55,15 @@ export function BoardsList({ home, addr }: { home: RepoHome; addr: RepoAddress }
 function BoardsListContent({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {
   const repo = home.repo
   const boards = useBoards(repo)
+  const guard = useWriteGuard()
   const archived = home.config?.archived === true
   const canCreate = boards.can.edit && !archived
   const [state, setState] = useState<'open' | 'closed'>(useParam('state') === 'closed' ? 'closed' : 'open')
   const [creating, setCreating] = useState(false)
+  const openCreate = (): void => {
+    const need = priceBoardWrites(1, 0, { type: 'board', sealed: repo.visibility === 'private' })
+    if (guard.check(need, writeContractKind(repo.forge, DOC.board), 'create a board')) setCreating(true)
+  }
   const all = useMemo(() => boards.data ?? [], [boards.data])
   const open = all.filter((b) => b.state === 'open')
   const closed = all.filter((b) => b.state === 'closed')
@@ -70,14 +78,14 @@ function BoardsListContent({ home, addr }: { home: RepoHome; addr: RepoAddress }
           <KanbanSquare className="h-4 w-4 text-fg-muted" aria-hidden /> Boards
         </h2>
         {canCreate ? (
-          <Button variant="primary" size="sm" onClick={() => setCreating(true)} data-testid="new-board">
+          <Button variant="primary" size="sm" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={openCreate} data-testid="new-board">
             <Plus className="h-3.5 w-3.5" aria-hidden /> New board
           </Button>
         ) : null}
       </div>
 
       <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
-        <div className="flex items-center gap-3 border-b border-anvil-200 bg-anvil-50 px-4 py-2 dark:border-anvil-800 dark:bg-anvil-900" role="tablist" aria-label="Board state">
+        <div className="flex items-center gap-3 border-b border-anvil-200 bg-anvil-50 px-4 py-2 dark:border-anvil-800 dark:bg-anvil-900" role="tablist" aria-label="Board state" onKeyDown={onTabListKeyDown}>
           <StateTab active={state === 'open'} onClick={() => setState('open')}>
             <KanbanSquare className="h-3.5 w-3.5" aria-hidden /> {boards.data === null ? '' : `${open.length} `}Open
           </StateTab>
@@ -99,7 +107,7 @@ function BoardsListContent({ home, addr }: { home: RepoHome; addr: RepoAddress }
               body={state === 'closed' ? 'A closed board shows here, read-only.' : canCreate ? BOARDS_BLURB : `${BOARDS_BLURB} Maintainers and members with Write create them.`}
               action={
                 state === 'open' && canCreate ? (
-                  <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+                  <Button variant="primary" size="sm" disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={openCreate}>
                     <Plus className="h-3.5 w-3.5" aria-hidden /> New board
                   </Button>
                 ) : undefined

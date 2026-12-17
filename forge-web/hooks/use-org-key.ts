@@ -32,7 +32,7 @@ export interface OrgKey {
 }
 
 const NO_SYNC = 'Turn on settings sync first: Forge keeps your organization key with your synced settings.'
-export const ORG_KEY_MOVED = 'Your synced settings moved to a new key. Open Settings → Storage to add it or finish the move, then try again.'
+export const ORG_KEY_MOVED = 'Your synced settings moved to a new key. Open Settings → Sync to add the sync key or finish the move, then try again.'
 
 export function useOrgKey(): OrgKey {
   const { identity, signer, unlockScope } = useAuth()

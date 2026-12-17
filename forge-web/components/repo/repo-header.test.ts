@@ -2,7 +2,21 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { activeRepoTab } from './repo-header'
+import { VIEWS_WITH_OWN_H1, activeRepoTab, settingsTabFor } from './repo-header'
+
+describe('settingsTabFor', () => {
+  it('gives a member of the owning organization Settings, as a maintainer, so Fork is not their primary button', () => {
+    expect(settingsTabFor(null, true)).toBe('settings')
+    expect(settingsTabFor('writer', true)).toBe('settings')
+    expect(settingsTabFor('maintainer', false)).toBe('settings')
+  })
+
+  it('gives another member Members and an outsider no tab', () => {
+    expect(settingsTabFor('writer', false)).toBe('members')
+    expect(settingsTabFor('reader', false)).toBe('members')
+    expect(settingsTabFor(null, false)).toBeNull()
+  })
+})
 
 describe('activeRepoTab', () => {
   it.each([
@@ -33,6 +47,13 @@ describe('activeRepoTab', () => {
     expect(activeRepoTab('/repo/stargazers/')).toBeNull()
     // The security policy page, like Stargazers, sits under no tab.
     expect(activeRepoTab('/repo/security/')).toBeNull()
+  })
+})
+
+describe('VIEWS_WITH_OWN_H1', () => {
+  it('includes /repo/board and /repo/activity so RepoHeader does not emit a duplicate h1', () => {
+    expect(VIEWS_WITH_OWN_H1).toContain('/repo/board')
+    expect(VIEWS_WITH_OWN_H1).toContain('/repo/activity')
   })
 })
 

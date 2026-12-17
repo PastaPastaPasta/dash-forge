@@ -406,7 +406,7 @@ pub async fn create_repo(
     })?;
     let opts = validated(opts)?;
     let owner = identity.id();
-    require_encryption_key(&opts, identity, bridge, &forge.core, client.network())?;
+    require_encryption_key(&opts, identity, bridge, &forge, client.network())?;
     let owner_bytes = platform::decode_identifier(&owner)?;
     let core = client.fetch_contract(&forge.core).await?;
     // Refused before anything is written, unless an earlier run already wrote the config: the
@@ -562,19 +562,25 @@ fn require_encryption_key(
     opts: &CreateRepoOpts,
     identity: &LoadedIdentity,
     bridge: &BridgeIdentity,
-    core: &str,
+    forge: &ForgeIds,
     network: &platform::Network,
 ) -> Result<()> {
     if opts.visibility == Visibility::Public {
         return Ok(());
     }
-    let held = crate::keyring::EncryptionKeys::held(bridge, &identity.public_keys(), core, network);
+    let held = crate::keyring::EncryptionKeys::held(
+        bridge,
+        &identity.public_keys(),
+        &forge.core,
+        forge.user.as_deref(),
+        network,
+    );
     if held.sender().is_none() {
         return Err(crate::keyring::no_encryption_key_held(
             "cannot create a private repository",
         ));
     }
-    Ok(())
+    held.require_current("cannot create a private repository")
 }
 
 /// Step 3 of a private create: the owner's self-wrap of a fresh epoch key, then the anchor.

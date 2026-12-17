@@ -5,6 +5,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -12,16 +13,17 @@ import { NETWORKS } from '../constants'
 import { shellWord } from '../view/repo-commands'
 import type { StorageProfile } from '../storage/profiles'
 import {
+  LATEST_RELEASE,
+  PRIVATE_MIRROR_RELEASE,
   GithubCheckError,
   mirrorCliCommands,
+  parseCliStorage,
   PLATFORM_STORAGE,
   checkGithubRepo,
   costCapProblem,
-  ACTION_COST_CAP,
-  defaultCostCap,
   mirrorRepoInput,
-  suggestedRunnerBudget,
   dfk1,
+  dfrk1,
   latestCommit,
   licenseNotice,
   mirrorDescription,
@@ -29,9 +31,11 @@ import {
   newSecretUrl,
   newWorkflowUrl,
   parseGithubRepo,
+  privateGithubRepo,
   suggestForgeName,
   workflowSecrets,
   workflowYaml,
+  actionHome,
   type UsableMirrorStorage,
   type WorkflowOptions,
 } from './wizard'
@@ -87,6 +91,7 @@ describe('checkGithubRepo', () => {
       fork: true,
       html_url: 'https://github.com/NewOwner/renamed',
       license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+      open_issues_count: 7,
     })
     const repo = await checkGithubRepo({ owner: 'old', name: 'name' }, fetch)
     expect(urls).toEqual(['https://api.github.com/repos/old/name'])
@@ -100,6 +105,7 @@ describe('checkGithubRepo', () => {
       fork: true,
       htmlUrl: 'https://github.com/NewOwner/renamed',
       license: 'MIT',
+      openIssues: 7,
     })
   })
 
@@ -121,7 +127,7 @@ describe('checkGithubRepo', () => {
   })
 
   it('says a 404 may be private, and refuses a repository marked private', async () => {
-    await expect(checkGithubRepo({ owner: 'a', name: 'b' }, answer(404, { message: 'Not Found' }).fetch)).rejects.toMatchObject({ kind: 'not-found', message: /not found, or it is private/ })
+    await expect(checkGithubRepo({ owner: 'a', name: 'b' }, answer(404, { message: 'Not Found' }).fetch)).rejects.toMatchObject({ kind: 'not-found', message: /not found publicly/ })
     await expect(checkGithubRepo({ owner: 'a', name: 'b' }, answer(200, { full_name: 'a/b', private: true }).fetch)).rejects.toMatchObject({ kind: 'private' })
     await expect(checkGithubRepo({ owner: 'a', name: 'b' }, answer(200, { full_name: 'a/b', private: false, visibility: 'internal' }).fetch)).rejects.toMatchObject({ kind: 'private' })
   })
@@ -292,6 +298,27 @@ describe('workflowYaml', () => {
     expect(costCapProblem('0.05')).toBeNull()
   })
 
+  it('in a repository of your own, names the source, carries the acknowledgement and follows it hourly', () => {
+    const y = workflowYaml({ ...OPTIONS, runner: { owner: 'bob', name: 'mirrors' } })
+    expect(y).toContain("github-repo: 'alice/project'")
+    expect(y).toContain("i-have-the-rights: 'true'")
+    expect(y).toContain("push: { paths: ['.github/workflows/forge-mirror.yml'] }")
+    expect(y).toContain("schedule: [{ cron: '17 * * * *' }]")
+    expect(y).not.toContain("branches: ['**']")
+    expect(y).not.toContain('release:')
+    // The source itself, named in any case, is not elsewhere.
+    const same = workflowYaml({ ...OPTIONS, runner: { owner: 'Alice', name: 'PROJECT' } })
+    expect(same).toBe(workflowYaml(OPTIONS))
+    expect(same).not.toContain('github-repo:')
+  })
+
+  it('picks the repository the Action runs in', () => {
+    const source = { owner: 'alice', name: 'project', description: '', defaultBranch: 'main', sizeKib: 1, archived: false, fork: false, htmlUrl: '' }
+    expect(actionHome(source, null)).toBe(source)
+    expect(actionHome(source, { owner: 'ALICE', name: 'project', defaultBranch: 'x' })).toBe(source)
+    expect(actionHome(source, { owner: 'bob', name: 'm', defaultBranch: 'trunk' })).toEqual({ owner: 'bob', name: 'm', defaultBranch: 'trunk' })
+  })
+
   it('passes the Action’s own input validation', () => {
     // Every `with:` value, fed to action/validate.sh as the Action would.
     const env: Record<string, string> = {
@@ -330,14 +357,7 @@ describe('GitHub links', () => {
   })
 })
 
-describe('suggestedRunnerBudget, mirrorRepoInput and branch links', () => {
-  it('suggests the default budget, more for Platform storage, at most 10 DASH', () => {
-    expect(suggestedRunnerBudget('s3', 500_000, 0.39)).toBe('0.5')
-    expect(suggestedRunnerBudget('platform', 20, 0.39)).toBe('0.5')
-    expect(suggestedRunnerBudget('platform', 10 * 1024, 0.39)).toBe('10')
-    expect(suggestedRunnerBudget('platform', 2 * 1024, 0.39)).toBe('2.3')
-  })
-
+describe('mirrorRepoInput and branch links', () => {
   it("gives the mirror GitHub's default branch, and no branch when it is main", () => {
     const repo = { owner: 'o', name: 'r', description: '', defaultBranch: 'master', sizeKib: 1, archived: false, fork: false, htmlUrl: '' }
     expect(mirrorRepoInput(repo, 'r')).toEqual({ name: 'r', description: 'Mirror of github.com/o/r', defaultBranch: 'master' })
@@ -346,16 +366,6 @@ describe('suggestedRunnerBudget, mirrorRepoInput and branch links', () => {
 
   it('keeps the slashes of a branch name in the new-file link', () => {
     expect(new URL(newWorkflowUrl({ owner: 'o', name: 'r' }, 'release/v1', 'x')).pathname).toBe('/o/r/new/release/v1')
-  })
-})
-
-describe('defaultCostCap', () => {
-  it("is 0.1 with your own storage, and grows with the repository on Platform: above the Action's 0.05, for the first run", () => {
-    expect(defaultCostCap('s3', 500_000, 0.39)).toBe('0.1')
-    expect(defaultCostCap('platform', 20, 0.39)).toBe('0.1')
-    // 10 MiB at 0.39 DASH/MiB: 3.9, a third over, plus the documents.
-    expect(defaultCostCap('platform', 10 * 1024, 0.39)).toBe('5.32')
-    expect(Number(defaultCostCap('s3', 0, 0.39))).toBeGreaterThan(ACTION_COST_CAP)
   })
 })
 
@@ -373,7 +383,7 @@ describe('licenseNotice (LEG-10)', () => {
 })
 
 describe('mirrorCliCommands', () => {
-  const options = { github: { owner: 'alice', name: 'Project' }, name: 'project', collab: false, cap: '0.2', config: { ...NETWORKS.devnet, network: 'devnet' as const, devnetName: 'sakura' } }
+  const options = { github: { owner: 'alice', name: 'Project' }, name: 'project', collab: false, cap: '0.2', storage: 'pinata' as const, config: { ...NETWORKS.devnet, network: 'devnet' as const, devnetName: 'sakura' } }
 
   it('copies code and releases to dg’s own identity on the selected network', () => {
     const c = mirrorCliCommands(options)
@@ -383,6 +393,15 @@ describe('mirrorCliCommands', () => {
     expect(c.newIdentity).toBe('dg auth new --network devnet --devnet-name sakura')
     expect(c.githubLogin).toBe('gh auth login')
     expect(mirrorCliCommands({ ...options, cap: '1000' }).login).toContain('--budget 1000')
+  })
+
+  it('points dg at the chosen storage before the import, and at nothing for Platform', () => {
+    expect(mirrorCliCommands(options).storage).toEqual(['dg storage add', 'dg storage use pinata --global'])
+    expect(mirrorCliCommands({ ...options, storage: 'bucket' }).storage).toEqual(['dg storage add', 'dg storage use <profile> --global'])
+    expect(mirrorCliCommands({ ...options, storage: 'platform' }).storage).toEqual([])
+    expect(parseCliStorage('platform')).toBe('platform')
+    expect(parseCliStorage('nope')).toBeNull()
+    expect(parseCliStorage(null)).toBeNull()
   })
 
   it('adds a state file only for collaboration, and raises both auth budgets above 0.25', () => {
@@ -407,5 +426,50 @@ describe('mirrorCliCommands', () => {
     const github = { owner: 'alice;whoami', name: 'Project' }
     expect(mirrorCliCommands({ ...options, github, ownerId }).copy).toContain(shellWord(`github.com/${github.owner}/Project`))
     expect(mirrorCliCommands({ ...options, github, ownerId }).copy).toContain(`--repo ${shellWord(`${ownerId}/project`)}`)
+  })
+
+  it('private source: creates private Forge repo without leaking GitHub URL, emits dfrk1 secret & CLI create step', () => {
+    const priv = privateGithubRepo({ owner: 'acme', name: 'SecretApp' }, 'develop')
+    expect(priv.private).toBe(true)
+    expect(priv.defaultBranch).toBe('develop')
+    const input = mirrorRepoInput(priv, 'secretapp')
+    expect(input).toEqual({ name: 'secretapp', visibility: 'private', defaultBranch: 'develop' })
+    expect(input.description).toBeUndefined()
+
+    const raw = new Uint8Array(32).fill(0xcd)
+    expect(dfrk1(ID, 2, raw)).toBe(`dfrk1:${ID}:2:${'cd'.repeat(32)}`)
+
+    const secrets = workflowSecrets(PLATFORM_STORAGE, true)
+    expect(secrets.map((s) => s.name)).toEqual(['DASH_FORGE_KEY', 'DASH_FORGE_REPO_KEY'])
+    const y = workflowYaml({
+      github: priv,
+      forgeRepo: `dash://${ID}/secretapp`,
+      network: 'testnet',
+      devnetName: null,
+      storage: PLATFORM_STORAGE,
+      collab: false,
+      costCap: '0.1',
+      commit: SHA,
+      privateRepo: true,
+    })
+    expect(y).toContain('DASH_FORGE_REPO_KEY: ${{ secrets.DASH_FORGE_REPO_KEY }}')
+    expect(y).toContain("sync: 'code'")
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: PLATFORM_STORAGE, collab: true, costCap: '0.1', commit: SHA, privateRepo: true })).toContain("sync: 'code,labels,issues,prs'")
+    const bucket: UsableMirrorStorage = { ok: true, kind: 's3', inputs: [['storage-kind', 's3']], secrets: [] }
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: bucket, collab: false, costCap: '0.1', commit: SHA, privateRepo: true })).toContain("sync: 'code,releases'")
+    expect(workflowYaml({ github: priv, forgeRepo: `dash://${ID}/secretapp`, network: 'testnet', devnetName: null, storage: PLATFORM_STORAGE, collab: false, costCap: '0.1', commit: SHA })).toContain("sync: 'code,releases'")
+
+    const cli = mirrorCliCommands({ ...options, github: priv, name: 'secretapp' })
+    expect(cli.createPrivate).toBe('dg repo create secretapp --private --network devnet --devnet-name sakura')
+    expect(cli.copy).toContain('dg import github.com/acme/SecretApp --repo secretapp')
+  })
+})
+
+describe('LATEST_RELEASE', () => {
+  it("matches action/action.yml's version default, and a later release names PRIVATE_MIRROR_RELEASE", () => {
+    const yml = readFileSync(resolve(__dirname, '../../../action/action.yml'), 'utf8')
+    const version = /\n  version:\n(?:    .*\n)*?    default: "([^"]*)"/.exec(yml)?.[1]
+    expect(`v${version}`).toBe(LATEST_RELEASE)
+    if (LATEST_RELEASE !== 'v0.3.2') expect(PRIVATE_MIRROR_RELEASE).not.toBeNull()
   })
 })

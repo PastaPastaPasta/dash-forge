@@ -15,6 +15,7 @@
 import { ACTIVE_NETWORK, type NetworkConfig } from '../constants'
 import { dgNetworkFlags, shellWord } from '../view/repo-commands'
 import { normalizeRepoName as normalizeV2RepoName } from '../rules/v2'
+import { isPinataUpload } from '../storage/ipfs'
 import type { StorageProfile } from '../storage/profiles'
 
 // ---------------------------------------------------------------------------
@@ -27,20 +28,41 @@ export interface GithubName {
   readonly name: string
 }
 
-/** What GitHub's REST API says about a public repository (the fields the wizard uses). */
+/** What GitHub's REST API says about a repository, or the user's private-source entry. */
 export interface GithubRepo extends GithubName {
   readonly description: string
   readonly defaultBranch: string
-  /** GitHub's `size`, in KiB. */
+  /** GitHub's `size`, in KiB (0 when unknown, e.g. a private repo not checked anonymously). */
   readonly sizeKib: number
   readonly archived: boolean
   readonly fork: boolean
   readonly htmlUrl: string
+  /** True when the user chose a private GitHub repository (never checked anonymously). */
+  readonly private?: boolean
   /**
    * The licence GitHub detected: its SPDX id (`MIT`), or its name when it is not a standard one
    * (`Other`); null when GitHub detected none. Absent in progress saved before this was read.
    */
   readonly license?: string | null
+  /** Open issues and PRs (`open_issues_count`); absent in progress saved before it was read. */
+  readonly openIssues?: number
+}
+
+/** Build a {@link GithubRepo} entry for a private GitHub repository (no anonymous API check). */
+export function privateGithubRepo(repo: GithubName, defaultBranch = 'main'): GithubRepo {
+  const branch = defaultBranch.trim() || 'main'
+  return {
+    owner: repo.owner,
+    name: repo.name,
+    description: '',
+    defaultBranch: branch,
+    sizeKib: 0,
+    archived: false,
+    fork: false,
+    htmlUrl: githubUrl(repo),
+    private: true,
+    license: null,
+  }
 }
 
 /** `action/validate.sh` `github-repo`: owner (GitHub's rules) and repository name. */
@@ -99,7 +121,7 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
   if (res.status === 404) {
     throw new GithubCheckError(
       'not-found',
-      `github.com/${repo.owner}/${repo.name} was not found, or it is private. The wizard mirrors public repositories: GitHub answers a private one only with a token, and Forge runs no server to hold one.`,
+      `github.com/${repo.owner}/${repo.name} was not found publicly. Check the name, or continue below if it is a private repository.`,
     )
   }
   if ((res.status === 403 || res.status === 429) && res.headers.get('x-ratelimit-remaining') === '0') {
@@ -110,7 +132,7 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
   if (!res.ok) throw new GithubCheckError('unexpected', `GitHub answered ${res.status} for ${repo.owner}/${repo.name}. Try again in a moment.`)
   const body = (await res.json()) as Record<string, unknown>
   if (body['private'] === true || (typeof body['visibility'] === 'string' && body['visibility'] !== 'public')) {
-    throw new GithubCheckError('private', `github.com/${repo.owner}/${repo.name} is not public. The wizard mirrors public repositories only.`)
+    throw new GithubCheckError('private', `github.com/${repo.owner}/${repo.name} is not public. Switch to Private above to mirror it into a private Forge repository.`)
   }
   const fullName = typeof body['full_name'] === 'string' ? body['full_name'] : `${repo.owner}/${repo.name}`
   // A renamed or transferred repository redirects: GitHub's full name is the current one.
@@ -125,6 +147,7 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
     fork: body['fork'] === true,
     htmlUrl: typeof body['html_url'] === 'string' ? body['html_url'] : githubUrl({ owner, name }),
     license: licenseOf(body['license']),
+    openIssues: typeof body['open_issues_count'] === 'number' ? body['open_issues_count'] : 0,
   }
 }
 
@@ -163,6 +186,10 @@ export function licenseNotice(repo: Pick<GithubRepo, 'license'>): LicenseNotice 
  */
 export const RIGHTS_ACKNOWLEDGEMENT =
   "I have the right to copy this repository's code and its issues, pull requests and comments, and I understand the copy on Dash Platform is public and cannot be deleted."
+
+/** The rights acknowledgement for a private GitHub repository mirrored into a private Forge repo. */
+export const RIGHTS_ACKNOWLEDGEMENT_PRIVATE =
+  "I have the right to mirror this repository into my private Forge repository, and I understand the encrypted copy on Dash Platform cannot be deleted."
 
 /** Git LFS is not part of the mirror (FEAT-18); the wizard fetches no repo contents to see whether a repo uses it. */
 export const LFS_NOTE = 'Git LFS files are not mirrored: a file stored in LFS appears as its small pointer file, not its content.'
@@ -214,9 +241,16 @@ export function mirrorDescription(repo: Pick<GithubRepo, 'owner' | 'name' | 'des
   return `${head}${suffix}`
 }
 
-/** The `createRepo` input of a mirror named `name`: the mirror description and GitHub's default branch. */
-export function mirrorRepoInput(github: GithubRepo, name: string): { name: string; description: string; defaultBranch?: string } {
-  return { name, description: mirrorDescription(github), ...(github.defaultBranch !== 'main' ? { defaultBranch: github.defaultBranch } : {}) }
+/** The `createRepo` input of a mirror named `name`. A private source always creates a private repo without leaking the GitHub URL in the plaintext description. */
+export function mirrorRepoInput(
+  github: GithubRepo,
+  name: string,
+): { name: string; description?: string; defaultBranch?: string; visibility?: 'private' } {
+  const branch = github.defaultBranch !== 'main' ? { defaultBranch: github.defaultBranch } : {}
+  if (github.private === true) {
+    return { name, visibility: 'private', ...branch }
+  }
+  return { name, description: mirrorDescription(github), ...branch }
 }
 
 // ---------------------------------------------------------------------------
@@ -231,6 +265,15 @@ export function dfk1(networkKey: string, identityId: string, keyId: number, wif:
   if (!/^[A-Za-z0-9-]+$/.test(networkKey)) throw new Error(`not a network name: ${networkKey}`)
   if (!Number.isInteger(keyId) || keyId < 0) throw new Error(`not a key id: ${keyId}`)
   return `dfk1:${networkKey}:${identityId}:${keyId}:${wif}`
+}
+
+/** The `dfrk1:` value of a single-repository epoch key (`DASH_FORGE_REPO_KEY`): scoped to one private repo. */
+export function dfrk1(repoId: string, epoch: number, rawKey: Uint8Array): string {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{40,44}$/.test(repoId)) throw new Error(`not a repository id: ${repoId}`)
+  if (!Number.isInteger(epoch) || epoch < 0) throw new Error(`not an epoch: ${epoch}`)
+  if (rawKey.length !== 32) throw new Error('an epoch key is 32 bytes')
+  const hex = Array.from(rawKey, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `dfrk1:${repoId}:${epoch}:${hex}`
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +294,7 @@ const lineIf = (name: string, value: string): Line[] => (value === '' ? [] : [[n
 
 /** How a storage profile maps onto the Action: its `with:` lines and the secrets it needs. */
 export type MirrorStorage =
-  | { readonly ok: true; readonly kind: 'platform' | 's3'; readonly inputs: readonly Line[]; readonly secrets: readonly SecretSpec[] }
+  | { readonly ok: true; readonly kind: 'platform' | 's3' | 'ipfs'; readonly inputs: readonly Line[]; readonly secrets: readonly SecretSpec[] }
   | { readonly ok: false; readonly reason: string }
 
 /** A storage the Action can use. */
@@ -269,14 +312,22 @@ const PREFIX = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/
 /**
  * What the Action needs to push to `profile`. S3 profiles (R2, B2, AWS, Garage/RustFS/MinIO)
  * map field for field (`action/mirror.sh` passes them to `dg storage add`); a value the Action
- * would refuse is reported here instead. IPFS profiles are not offered: the Action pins through
- * a kubo node the job itself would have to run.
+ * would refuse is reported here instead. A Pinata profile needs only its JWT as a secret. Other IPFS
+ * profiles are not offered: the Action adds through a kubo node the job itself would have to run.
  */
 export function mirrorStorageOf(profile: StorageProfile): MirrorStorage {
   const s = profile.settings
   if (s.kind === 'platform') return PLATFORM_STORAGE
+  if (s.kind === 'ipfs-pinning-service' && isPinataUpload(s.api)) {
+    return {
+      ok: true,
+      kind: 'ipfs',
+      inputs: [['storage-kind', 'ipfs-pinata']],
+      secrets: [{ name: 'PINATA_JWT', what: `the Pinata JWT of ${profile.name}` }],
+    }
+  }
   if (s.kind !== 's3') {
-    return { ok: false, reason: 'IPFS storage needs a kubo node inside the GitHub job; the wizard sets up S3-compatible storage or Platform. See the Action’s README for ipfs-pinning.' }
+    return { ok: false, reason: 'This IPFS profile needs a kubo node inside the GitHub job. For IPFS with nothing to run, add Pinata.' }
   }
   const endpoint = s.endpoint.replace(/\/+$/, '')
   const publicUrl = s.publicUrl.replace(/\/+$/, '')
@@ -332,6 +383,58 @@ export interface WorkflowOptions {
   readonly costCap: string
   /** The Dash Forge commit the Action, and so the binaries it builds, are pinned to (40 hex). */
   readonly commit: string
+  /** True when the destination Forge repository is private (adds `DASH_FORGE_REPO_KEY`). */
+  readonly privateRepo?: boolean
+  /**
+   * The repository the workflow lives in, when it is not `github`: a repository of the person's
+   * own that follows `github` on a schedule (they acknowledged the rights in the wizard).
+   */
+  readonly runner?: GithubName | null
+}
+
+/** The GitHub repository the workflow is committed to, and the branch to commit it on. */
+export interface ActionHome extends GithubName {
+  readonly defaultBranch: string
+  /** GitHub would not show it to this browser (private, say): its runs cannot be read here. */
+  readonly hidden?: boolean
+}
+
+/**
+ * Where the workflow runs: `runner` when it is set and is not `github` itself. A private source
+ * runs in its own repository only: another repository's token cannot read it.
+ */
+export function actionHome(github: GithubRepo, runner: ActionHome | null | undefined): ActionHome {
+  return runner && github.private !== true && !sameGithubName(runner, github) ? runner : github
+}
+
+/** GitHub names compare without case. */
+export function sameGithubName(a: GithubName, b: GithubName): boolean {
+  return a.owner.toLowerCase() === b.owner.toLowerCase() && a.name.toLowerCase() === b.name.toLowerCase()
+}
+
+/**
+ * The newest Dash Forge release: its Action and binaries can be pinned instead of a commit. Kept
+ * equal to `action/action.yml`'s `version` default (wizard.test.ts checks it); a release past
+ * v0.3.2 has private mirrors, so bump {@link PRIVATE_MIRROR_RELEASE} with it.
+ */
+export const LATEST_RELEASE = 'v0.3.2'
+
+/**
+ * The first release whose Action and dg have private mirrors (`DASH_FORGE_REPO_KEY`,
+ * `dg repo keys export`), or null while none does: until then a private mirror builds from a commit.
+ */
+export const PRIVATE_MIRROR_RELEASE: string | null = null
+
+/** The first release whose Action knows `storage-kind: ipfs-pinata`, or null while none does. */
+export const PINATA_RELEASE: string | null = null
+
+/**
+ * The Action's `sync`. A private repository's releases are sealed, and a release with files
+ * needs storage of your own: on Platform it would be skipped, leaving every run partial.
+ */
+export function mirrorSync(collab: boolean, noReleases: boolean): string {
+  const base = noReleases ? 'code' : 'code,releases'
+  return collab ? `${base},labels,issues,prs` : base
 }
 
 const COST_CAP = /^[0-9]{1,6}(\.[0-9]{1,8})?$/
@@ -361,9 +464,11 @@ export function workflowYaml(o: WorkflowOptions): string {
   const capProblem = costCapProblem(o.costCap)
   if (capProblem !== null) throw new Error(capProblem)
   if (o.network === 'devnet' && (o.devnetName === null || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(o.devnetName))) throw new Error('a devnet needs its name')
-  const sync = o.collab ? 'code,releases,labels,issues,prs' : 'code,releases'
+  const sync = mirrorSync(o.collab, o.privateRepo === true && o.storage.kind === 'platform')
+  const elsewhere = o.runner != null && !sameGithubName(o.runner, o.github)
   const withLines: Line[] = [
     ['repo', o.forgeRepo],
+    ...(elsewhere ? ([['github-repo', `${o.github.owner}/${o.github.name}`], ['i-have-the-rights', 'true']] as Line[]) : []),
     ['network', o.network],
     ...lineIf('devnet-name', o.network === 'devnet' ? (o.devnetName ?? '') : ''),
     ['sync', sync],
@@ -373,6 +478,7 @@ export function workflowYaml(o: WorkflowOptions): string {
   ]
   const envLines: Line[] = [
     ['DASH_FORGE_KEY', '${{ secrets.DASH_FORGE_KEY }}'],
+    ...(o.privateRepo === true ? ([['DASH_FORGE_REPO_KEY', '${{ secrets.DASH_FORGE_REPO_KEY }}']] as Line[]) : []),
     ...o.storage.secrets.map((s): Line => [s.name, `\${{ secrets.${s.name} }}`]),
     ['GITHUB_TOKEN', '${{ secrets.GITHUB_TOKEN }}'],
   ]
@@ -380,7 +486,13 @@ export function workflowYaml(o: WorkflowOptions): string {
   // Only events people with write access start: an issue, comment or pull request event would
   // let anyone start a paid run. With issues and PRs mirrored, the daily run picks them up (the
   // Action's README documents adding those triggers, and the risk).
-  const triggers = [
+  // In a repository of its own, nothing there changes when the source does: it follows the source
+  // hourly, and committing this file starts the first run.
+  const triggers = elsewhere ? [
+    `  push: { paths: ['${WORKFLOW_PATH}'] }`,
+    "  schedule: [{ cron: '17 * * * *' }]     # hourly: follows the source",
+    '  workflow_dispatch:',
+  ] : [
     "  push: { branches: ['**'], tags: ['**'] }",
     '  release: { types: [published, edited] }',
     o.collab ? "  schedule: [{ cron: '17 3 * * *' }]     # daily: issues, PRs and comments too" : "  schedule: [{ cron: '17 3 * * *' }]     # daily reconcile",
@@ -414,8 +526,12 @@ export function workflowYaml(o: WorkflowOptions): string {
 }
 
 /** The secrets the workflow reads, in the order to add them. `DASH_FORGE_KEY` first. */
-export function workflowSecrets(storage: UsableMirrorStorage): readonly SecretSpec[] {
-  return [{ name: 'DASH_FORGE_KEY', what: 'your runner key (starts with dfk1:)' }, ...storage.secrets]
+export function workflowSecrets(storage: UsableMirrorStorage, privateRepo = false): readonly SecretSpec[] {
+  return [
+    { name: 'DASH_FORGE_KEY', what: 'your runner key (starts with dfk1:)' },
+    ...(privateRepo ? [{ name: 'DASH_FORGE_REPO_KEY', what: "this repository's encryption key (starts with dfrk1:)" }] : []),
+    ...storage.secrets,
+  ]
 }
 
 /** GitHub's "new file" page with the workflow filled in. */
@@ -437,38 +553,36 @@ export function workflowRunsUrl(github: GithubName): string {
 /** The Action's own `cost-cap` default (action/action.yml, the README's sample), in DASH. */
 export const ACTION_COST_CAP = 0.05
 
-/**
- * A per-run cap that lets the first run through, which is why it is above the Action's own
- * default ({@link ACTION_COST_CAP}, a later run's budget; the step says so, QW4-045): the first
- * run writes every branch, tag and release, about 0.0008 DASH a ref update and 0.0007 a release.
- * With your own storage a push pays only its manifest and ref updates, so 0.1 DASH leaves room
- * for that; on Platform the pack bytes are paid too, so the cap grows with GitHub's size of the
- * repository (a third over the estimate, as the estimate is an upper bound anyway).
- */
-export function defaultCostCap(kind: 'platform' | 's3', sizeKib: number, perMibDash: number): string {
-  if (kind === 's3') return '0.1'
-  const estimate = (sizeKib / 1024) * perMibDash * 1.35 + 0.05
-  return String(Math.max(0.1, Math.ceil(estimate * 100) / 100))
-}
-
-/**
- * The runner key budget to suggest: the default 0.5 DASH, or on Platform enough for the first
- * run's cap twice over (the first run and the pushes after it), at most 10 DASH (the most one
- * key update adds, `TOP_UP_MAX_DASH`).
- */
-export function suggestedRunnerBudget(kind: 'platform' | 's3', sizeKib: number, perMibDash: number): string {
-  const twice = Number(defaultCostCap(kind, sizeKib, perMibDash)) * 2
-  return String(Math.min(10, Math.max(RUNNER_KEY_DEFAULTS.budgetDash, Math.ceil(twice * 10) / 10)))
-}
-
 // ---------------------------------------------------------------------------
 // Command-line copy
 // ---------------------------------------------------------------------------
+
+/** Where `dg import` puts the code: a Pinata profile, a bucket profile, or Platform. */
+export type MirrorCliStorage = 'pinata' | 'bucket' | 'platform'
+
+export const MIRROR_CLI_STORAGES: readonly MirrorCliStorage[] = ['pinata', 'bucket', 'platform']
+
+/** `value` when it names a {@link MirrorCliStorage}, else null (a URL's `storage=`). */
+export function parseCliStorage(value: string | null): MirrorCliStorage | null {
+  return MIRROR_CLI_STORAGES.find((s) => s === value) ?? null
+}
 
 export interface MirrorCliSettings {
   readonly name: string
   readonly collab: boolean
   readonly cap: string
+  readonly storage: MirrorCliStorage
+}
+
+/**
+ * The commands that point dg at the chosen storage before `dg import`. `dg storage add` with no
+ * arguments asks for each value (Pinata is one of its kinds); `use … --global` makes the profile
+ * dash.storage, which `dg import` reads. Platform needs none: it is where dg stores without one.
+ */
+export function cliStorageCommands(storage: MirrorCliStorage): readonly string[] {
+  if (storage === 'pinata') return ['dg storage add', 'dg storage use pinata --global']
+  if (storage === 'bucket') return ['dg storage add', 'dg storage use <profile> --global']
+  return []
 }
 
 /** dg refuses an auth key budget above 1000 DASH. */
@@ -477,11 +591,11 @@ export function cliCostCapProblem(cap: string): string | null {
 }
 
 /** Commands for dg's own identity, or the existing repo named by the ready card. */
-export function mirrorCliCommands({ github, name, collab, cap, config = ACTIVE_NETWORK, ownerId }: MirrorCliSettings & {
-  readonly github: GithubName
+export function mirrorCliCommands({ github, name, collab, cap, storage, config = ACTIVE_NETWORK, ownerId }: MirrorCliSettings & {
+  readonly github: GithubName & { readonly private?: boolean }
   readonly config?: NetworkConfig
   readonly ownerId?: string
-}): { login: string; newIdentity: string; githubLogin: string; copy: string; storage: string } {
+}): { login: string; newIdentity: string; githubLogin: string; createPrivate?: string; copy: string; storage: readonly string[] } {
   const normalized = normalizeV2RepoName(name.trim())
   if (normalized === null) throw new Error('Enter a repo name starting with a letter or digit, using a–z, 0–9, . _ - (up to 63 characters).')
   const problem = cliCostCapProblem(cap)
@@ -492,6 +606,7 @@ export function mirrorCliCommands({ github, name, collab, cap, config = ACTIVE_N
     login: `dg auth login${budget} ${flags}`,
     newIdentity: `dg auth new${budget} ${flags}`,
     githubLogin: 'gh auth login',
+    ...(github.private === true && !ownerId ? { createPrivate: `dg repo create ${shellWord(normalized)} --private ${flags}` } : {}),
     copy: [
       'dg import', shellWord(`github.com/${github.owner}/${github.name}`),
       '--repo', shellWord(ownerId ? `${ownerId}/${normalized}` : normalized),
@@ -500,6 +615,6 @@ export function mirrorCliCommands({ github, name, collab, cap, config = ACTIVE_N
       ...(collab ? ['--state', shellWord(`${normalized}.sync.json`)] : []),
       flags,
     ].join(' '),
-    storage: 'dg storage use <profile> --global',
+    storage: cliStorageCommands(storage),
   }
 }

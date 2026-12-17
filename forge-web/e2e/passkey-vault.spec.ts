@@ -210,8 +210,17 @@ test.describe('live (real spend)', () => {
     await page.goto('/', { waitUntil: 'domcontentloaded' })
     await importIdentity(page, 'RELAY')
 
-    // The one-time offer, once, with what a passkey is not.
+    // Not right after the passphrase was chosen: the offer waits for a later page load's unlock.
     const offer = page.getByTestId('passkey-offer')
+    // Its check is async (it reads IndexedDB): give it time to appear if it were going to.
+    await page.waitForTimeout(3_000)
+    await expect(offer).toHaveCount(0)
+    await page.getByRole('button', { name: 'Account menu' }).click()
+    await page.getByRole('button', { name: /^lock\b/i }).click()
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    await unlock(page)
+
+    // The one-time offer, once, with what a passkey is not.
     await expect(offer).toBeVisible({ timeout: 60_000 })
     await expect(offer).toContainText(/doesn't recover an account/i)
     await page.getByTestId('passkey-offer-setup').click()

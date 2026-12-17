@@ -18,7 +18,7 @@ vi.mock('../constants', async (importOriginal) => {
 import type { ForgeIds } from '../deployments'
 import { base64ToHex, bytesToBase64, hexToBase64, type DocumentQuery } from '../sdk'
 import { CHROME_KEYSET_SPLITS } from './refs'
-import { loadRepoHome } from '../view/repo-view'
+import { loadRepoHome, type RepoHome } from '../view/repo-view'
 import { cachedDpnsName, clearDpnsCache } from '../view/dpns'
 import { chromeFallbacks, readRepoChrome, readRepoChromeById, readTimelineSlices, repoTimelines, resetRepoTimelines, staleRepoTimelines, timelineSlices, TIMELINE_SLICES } from './chrome'
 import { baseRefReaders } from './issues'
@@ -414,6 +414,44 @@ describe('an issue or PR list reads the default branch alone, not every ref', ()
     // The same fold the full home makes of it.
     const full = await loadRepoHome(sdk, { network: 'devnet', owner: OWNER, name: 'demo' })
     expect(home?.branches[0]?.state).toEqual(full?.branches.find((b) => b.refName === 'refs/heads/main')?.state)
+  })
+
+  it("tells the list its home without refs once the config is in, before the default branch's read", async () => {
+    const { sdk, calls } = fakeSdk(fixture(250))
+    const told: { home: RepoHome; calls: string[] }[] = []
+    const home = await loadRepoHome(sdk, { network: 'devnet', owner: OWNER, name: 'demo' }, undefined, {
+      refs: 'default',
+      early: (h) => told.push({ home: h, calls: [...calls] }),
+    })
+    expect(told).toHaveLength(1)
+    const early = told[0]!
+    expect(early.calls).toEqual(['composite:repo'])
+    expect(early.home.refsPending).toBe(true)
+    expect(early.home.branches).toEqual([])
+    expect(early.home.tags).toEqual([])
+    // The same read's repo and config: the page's private-home hook keys on them.
+    expect(early.home.repo).toBe(home?.repo)
+    expect(early.home.config).toBe(home?.config)
+    expect(home?.refsPending).toBeUndefined()
+  })
+
+  it('tells no early home when the composite held every ref', async () => {
+    const { sdk } = fakeSdk(fixture(3))
+    const early = vi.fn()
+    const home = await loadRepoHome(sdk, { network: 'devnet', owner: OWNER, name: 'demo' }, undefined, { refs: 'default', early })
+    expect(home?.branches.length).toBeGreaterThan(0)
+    expect(early).not.toHaveBeenCalled()
+  })
+
+  it('a list page and its browse context leave the store a base: the next read asks for the delta only', async () => {
+    const { sdk, calls } = fakeSdk(fixture(250))
+    await listHome(sdk)
+    expect(await readBrowseManifests(sdk, REF, { network: 'devnet' })).toHaveLength(1)
+    // The pack list does not wait for the other timelines, but it starts them.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    calls.length = 0
+    expect((await readRepoChrome(sdk, FORGE, OWNER, 'demo', 'devnet'))?.read?.whole).toBe(true)
+    expect(calls).toEqual(['composite:repo'])
   })
 
   it("the PR list's base refs: the default branch costs nothing more, another base one read, each once", async () => {

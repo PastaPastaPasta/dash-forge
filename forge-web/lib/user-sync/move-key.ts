@@ -103,6 +103,8 @@ export interface MoveOutcome {
   readonly credentials: boolean
   /** A key sync left is one wallets hand out at sign-in (rotation 0 or legacy): wallet sign-ins no longer carry the sync key. */
   readonly walletKeyLeft: boolean
+  /** Only the owner could have registered the key sync uses now ({@link ownerOnlyKey}, or this device registered it). */
+  readonly ownerAdded: boolean
 }
 
 /** Slots a move starts (empty) when the identity has none: storage, display preferences and the organization member phrase. */
@@ -135,6 +137,19 @@ async function matchRotations(derive: DeriveSyncKey, keys: readonly IdentitySync
     }
     matches.forEach((k, i) => held.set(k.keyId, { rotation, secret: i === 0 ? secret : secret.slice() }))
   }
+}
+
+/**
+ * Whether only the owner could have registered `keyId`: the newest rotation the phrase makes, 1 or
+ * above, at no other key id (what a move, here or `dg storage sync move-key`, registers). Making it
+ * from the phrase is not enough: rotation 0 is what wallets hand out, and an older rotation may be
+ * one a site kept, which whoever holds the master key could add back.
+ */
+function ownerOnlyKey(held: ReadonlyMap<number, Held>, keyId: number): boolean {
+  const rotation = held.get(keyId)?.rotation
+  if (rotation === undefined || rotation < 1) return false
+  const rotations = [...held.values()].map((h) => h.rotation)
+  return rotation === Math.max(...rotations) && rotations.filter((r) => r === rotation).length === 1
 }
 
 function wipe(held: Map<number, Held>): void {
@@ -178,11 +193,11 @@ async function phraseKeysOrNone(ctx: KeyPhraseContext): Promise<PhraseKeys<Ident
  * B': keep the identity's current forge-user key, made from the recovery phrase, as this
  * device's sync key. Nothing is written to Platform.
  */
-export async function addSyncKey(ctx: KeyPhraseContext): Promise<{ readonly keyId: number }> {
+export async function addSyncKey(ctx: KeyPhraseContext): Promise<{ readonly keyId: number; readonly ownerAdded: boolean }> {
   const { current, held } = await phraseKeys(ctx)
   try {
     await ctx.store(current.keyId, held.get(current.keyId)!.secret.slice())
-    return { keyId: current.keyId }
+    return { keyId: current.keyId, ownerAdded: ownerOnlyKey(held, current.keyId) }
   } finally {
     wipe(held)
   }
@@ -237,7 +252,7 @@ export async function turnOnSync(ctx: MoveContext): Promise<MoveOutcome> {
     if (current !== null && (pending === null || !same(pending.pub, current.pub))) {
       await ctx.store(current.keyId, held.get(current.keyId)!.secret.slice())
       ctx.pending?.set(null)
-      return { keyId: current.keyId, created: false, slots: 0, shares: 0, startedSlots: [], written: 0, credentials: false, walletKeyLeft: false }
+      return { keyId: current.keyId, created: false, slots: 0, shares: 0, startedSlots: [], written: 0, credentials: false, walletKeyLeft: false, ownerAdded: ownerOnlyKey(held, current.keyId) }
     }
     return await carry(ctx, keys, 'first')
   } finally {
@@ -355,7 +370,9 @@ async function carry(ctx: MoveContext, { read, current, held }: PhraseKeys<Ident
   ctx.pending?.set(null)
   // A fresh move: one of the keys it disabled is a wallet's (rotation 0 or legacy). A resume onto rotation 1 left one too.
   const walletKeyLeft = mode === 'move' && (interrupted ? held.get(target.keyId)!.rotation === 1 : left.some((id) => held.get(id)!.rotation <= 0))
-  return { keyId: target.keyId, created: !interrupted, slots: states.length, shares: shares.length, startedSlots: created, written, credentials, walletKeyLeft }
+  // A resumed turn-on is one this device registered (`pending`); a resumed move is the newest rotation.
+  const ownerAdded = !interrupted || mode === 'first' || ownerOnlyKey(held, target.keyId)
+  return { keyId: target.keyId, created: !interrupted, slots: states.length, shares: shares.length, startedSlots: created, written, credentials, walletKeyLeft, ownerAdded }
 }
 
 /** Whether the synced storage slot holds a credential; false when it doesn't open or parse (it never stops a move). */

@@ -40,7 +40,7 @@ Mostly not. Every Platform read is checked against a proof, and every byte is ch
 
 ## Does the website track me?
 
-forge.dashhq.org counts visits with Cloudflare Web Analytics: page views, the referrer, the browser, the country and load times. Cloudflare says it uses no cookies or local storage and does not fingerprint visitors. The script is pinned by its hash, and the app works the same if you block it. Builds you run yourself have none unless you set `NEXT_PUBLIC_CF_BEACON_TOKEN`, and the IPFS release never has any. See [Hosting §6](hosting.md#privacy-the-hosted-site-counts-visits).
+No. forge.dashhq.org loads no analytics script. A build can turn on Cloudflare Web Analytics with `NEXT_PUBLIC_CF_BEACON_TOKEN` (cookieless: page views, the referrer, the browser, the country and load times), and the IPFS release never has any. See [Hosting §6](hosting.md#privacy-what-a-build-with-the-beacon-counts).
 
 ## Who pays for it?
 
@@ -50,18 +50,14 @@ You, directly, and only for what you write. Platform fees come from your identit
 
 Measured on testnet: creating a repository costs about **0.0024 DASH**. A push to your own bucket costs about **0.004–0.0055 DASH**. An issue costs about 0.0012 DASH, and a fork of a small repository about 0.008 DASH. Storing packs on Platform costs up to about 0.39 DASH per MiB. Mainnet charges the same amounts in real Dash. The full table is in [Costs](guides/costs.md).
 
-## What happened to devnet bonsia?
-
-Retired; everything on it is gone. See the [archived devnet move notes](archive/devnet-move.md).
-
 ## Is it on mainnet?
 
 Yes, since 2026-11-24, at [forge.dashhq.org](https://forge.dashhq.org).
 
 | Network | Status |
 |---|---|
-| **Mainnet** | **Live** since 2026-11-24 at forge.dashhq.org. Real DASH. |
-| **Testnet** | **Live** since 2026-10-26 at testnet-forge.dashhq.org. Free test DASH; the network can be reset. The CLI's default until you pick a network. |
+| **Mainnet** | **Live** since 2026-11-24 at forge.dashhq.org. Real DASH. The CLI's default when nothing names a network (in v0.3.2, testnet). |
+| **Testnet** | **Live** since 2026-10-26 at testnet-forge.dashhq.org. Free test DASH; the network can be reset. |
 
 Forge has left the devnets it ran on before testnet. [Networks](networks.md) has their history, and [Dash Forge moved to testnet](guides/devnet-move.md) says how to push again.
 
@@ -80,7 +76,7 @@ Forge is not a GitHub clone, and it does not need you to leave GitHub.
 - **The commands are familiar.** `dg` is shaped like `gh`, and git itself is unchanged: `git clone dash://…`, `git push`, branches, tags. jj push and fetch work too; see the [quick start](guides/quick-start.md#jj) for the one setup step that differs.
 - **You can mirror.** Keep working on GitHub, and keep an [unkillable mirror](guides/mirror-a-github-repo.md) on Forge. The Mirror Action keeps code, issues, PRs, releases and labels in sync on every GitHub event.
 - **CI can listen.** `dg webhook add` and a relay you run deliver GitHub-shaped webhooks, so existing CI receivers work ([Collaborating](guides/collaborating.md#webhooks-and-ci)).
-- **It is not at feature parity.** No hosted CI (bring your own: [forge-runner](guides/self-host-runner.md) runs GitHub Actions workflows on your machine and reports checks with a runner key), and no wiki, discussions or global search; organizations are on testnet only. No pushing over `https://`; read-only `https://` clones of public repositories go through dashhq's [centralized gateway](#can-i-clone-with-plain-git), and the web app offers a zip download. No shallow clones: use `git clone --filter=blob:none` instead. The web app opens, reviews and merges PRs and forks repositories, but some merges still need `dg`: changes both sides made to the same files, a private repository, a merge too large to build in the browser, and a history that changes `.gitmodules` or `.gitattributes` or holds an object git would reject. See [Collaborating](guides/collaborating.md#from-the-web-app). [Moving from GitHub or GitLab](guides/moving-from-github.md#10-github-features-with-no-forge-equivalent) lists what has no equivalent, and the workarounds.
+- **It is not at feature parity.** No hosted CI (bring your own: [forge-runner](guides/self-host-runner.md) runs GitHub Actions workflows on your machine and reports checks with a runner key), and no wiki, discussions or global search; organizations are on testnet only. No pushing over `https://`; read-only `https://` clones of public repositories go through dashhq's [centralized gateway](#can-i-clone-with-plain-git), and the web app offers a zip download. No shallow clones: use `git clone --filter=blob:none` instead. The web app opens, reviews and merges PRs and forks repositories, but some merges still need `dg`: changes both sides made to the same files, a merge too large to build in the browser, and a history that changes `.gitmodules` or `.gitattributes` or holds an object git would reject. See [Collaborating](guides/collaborating.md#from-the-web-app). [Moving from GitHub or GitLab](guides/moving-from-github.md#10-github-features-with-no-forge-equivalent) lists what has no equivalent, and the workarounds.
 
 ## What doesn't Forge do (yet)?
 
@@ -94,8 +90,6 @@ Each line says why: **by design** (the protocol or the no-server rule rules it o
 | **Teams** | by design | Membership is never delegated: only the owner adds members. On testnet, an [organization](guides/organizations.md) (an N-of-M multisig identity) can own repositories; otherwise add each person to each repository |
 | **Transferring a repository** | by design | The owner is fixed. Create a repository under the new owner and push to it; `dg repo edit --moved-to` marks the old one |
 | **Deleting a repository, issue or pull request** | by design | They are permanent, and the contracts have no moderation. Archive the repository, close the issue or PR |
-| **Editing files in the browser** | later | Edit in a clone and push |
-| **Browser merges for private repositories** | later | `dg pr merge` (the browser merges public repositories) |
 | **Notifications beyond an open tab** | by design | There is no hosted notification service. The web app's **Notifications** work while a tab is open. Anyone can run [forge-notify](hosting/forge-notify.md) for email or Web Push, and a webhook can feed your own notifier |
 | **Search across repositories beyond a name prefix** | by design | Repository search finds name prefixes, topics and owners. Issues and pull requests are searched inside one repository, in the browser or with `dg search issues` and `dg search prs`; `dg search repos` finds repositories. Code search is in the browser only. A user-run index may come later |
 | **A fixed boundary for making a repository public, whatever happens** | later | Making a private repository public keeps what members write from the run's own key change on members-only. If a key change lands in the moments right before the repository turns public, or the computer or browser that started the run loses its record, Forge falls back to the boundary the repository states, which can be later. Run the whole conversion from one device, don't change the repository's key while it runs, and check the result with `dg repo make-public <owner>/<repo> --check` |
@@ -105,7 +99,7 @@ Also not available, and by design: hosted CI (bring a [runner](guides/self-host-
 
 ## Can I use a username instead of the long identity id?
 
-Yes: register a DPNS username in the web app (Settings → Choose a username), with `dg auth name register <label>`, or in the Dash bridge. Then `forge.dashhq.org/alice/project`, `@alice` in the web header's jump box, `git clone dash://alice/project` and `dg … alice/project` all resolve it, with a proof-verified DPNS read. `dg repo list --owner` and granting access (`dg collab add`) still take the identity id.
+Yes: register a DPNS username in the web app (Settings → Choose a username), with `dg auth name register <label>`, or in the Dash bridge. Then `forge.dashhq.org/alice/project`, `@alice` in the web header's jump box, `git clone dash://alice/project` and `dg … alice/project` all resolve it, with a proof-verified DPNS read. `dg repo list --owner alice` and `dg collab add <owner>/<repo> alice` also accept a DPNS name.
 
 ## Can I clone with plain git?
 

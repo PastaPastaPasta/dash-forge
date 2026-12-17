@@ -23,7 +23,8 @@ import { useUiStore } from '@/hooks/use-ui-store'
 import { toast } from '@/hooks/use-toasts'
 import type { ForgeContractKind } from '@/lib/deployments'
 import { writesPausedReason } from '@/lib/devnet-notice'
-import { affordability, type WriteNeed } from '@/lib/view/funds'
+import { shownCredits } from '@/lib/sdk/cost'
+import { affordability, keyFundsState, keySetupCredits, type WriteNeed } from '@/lib/view/funds'
 import { writeFailure } from '@/lib/view/write-errors'
 
 export interface WriteGuard {
@@ -34,9 +35,10 @@ export interface WriteGuard {
    * policies (default `'core'`); for a type forge-meta takes on a four-contract set, pass
    * `writeContractKind(forge, type)` (`lib/layout.ts`). A flow that writes to several names each;
    * the first one this session holds no grant for is asked for.
-   * `action`: what the click does, for the sign-in sheet when signed out (`star this repo`).
+   * `action`: what the click does, for the sign-in sheet when signed out (`star this repo`);
+   * `about`: one line on what that is, for an action its name alone does not explain.
    */
-  readonly check: (need: WriteNeed, contract?: ForgeContractKind | readonly ForgeContractKind[], action?: string) => boolean
+  readonly check: (need: WriteNeed, contract?: ForgeContractKind | readonly ForgeContractKind[], action?: string, about?: string) => boolean
   /** Run when a write throws: opens the fix it calls for and returns the message to show. */
   readonly failed: (e: unknown) => string
   /** Why every write button is disabled (empty state), or null. */
@@ -44,18 +46,18 @@ export interface WriteGuard {
 }
 
 const EMPTY_REASON: Readonly<Record<'balance' | 'key-budget' | 'key-expiry', string>> = {
-  balance: 'Balance is 0 — reading still works.',
+  balance: 'Top up your balance to write again.',
   'key-budget': "This browser's key budget is spent — reading still works.",
   'key-expiry': "This browser's key has expired — reading still works.",
 }
 
 export function useWriteGuard(): WriteGuard {
-  const { identity, signer, balance, funds, keyLimits, grants, refreshBalance, recheckSession, origin, resuming, unlockScope } = useAuth()
+  const { identity, signer, balance, funds, keyLimits, storage, grants, refreshBalance, recheckSession, origin, resuming, unlockScope } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
   const openTopUp = useUiStore((s) => s.openTopUp)
 
   const check = useCallback(
-    (need: WriteNeed, contract: ForgeContractKind | readonly ForgeContractKind[] = 'core', action?: string): boolean => {
+    (need: WriteNeed, contract: ForgeContractKind | readonly ForgeContractKind[] = 'core', action?: string, about?: string): boolean => {
       // The devnet is moving: nothing written now would survive it, whoever is signed in.
       const paused = writesPausedReason()
       if (paused !== null) {
@@ -71,7 +73,7 @@ export function useWriteGuard(): WriteGuard {
         // Opens on Unlock when this browser holds a key (a locked session), else the sign-in tiles,
         // naming what the click was for and its cost (L-62).
         const credits = typeof need === 'number' ? need : need.credits
-        openLogin(undefined, action ? { action, ...(credits > 0 ? { credits } : {}) } : undefined)
+        openLogin(undefined, action ? { action, ...(credits > 0 ? { credits } : {}), ...(about ? { about } : {}) } : undefined)
         return false
       }
       const kinds = typeof contract === 'string' ? [contract] : contract
@@ -83,18 +85,38 @@ export function useWriteGuard(): WriteGuard {
         openLogin(unlockScope === 'signing' ? 'unlock' : 'wallet-replace')
         return false
       }
-      if (funds?.level === 'empty') {
-        openTopUp({ blocker: funds.reason ?? 'balance' })
+      const available = BigInt(balance ?? '0')
+      const key = keyFundsState(keyLimits)
+      if (key?.level === 'empty') {
+        const keyFee = BigInt(keySetupCredits(storage))
+        if (available < keyFee) {
+          const admission = typeof need === 'number' ? need : need.admit.balance
+          const total = keyFee + BigInt(Math.ceil(Math.max(0, admission)))
+          openTopUp({ blocker: 'balance', keyBlocker: key.reason, need: total, shortfall: total - available })
+        } else {
+          openTopUp({ blocker: key.reason })
+        }
         return false
       }
-      const a = affordability(need, BigInt(balance ?? '0'), keyLimits)
+      const a = affordability(need, available, keyLimits)
+      if (!a.ok && a.blocker === 'balance' && !affordability(need, a.need, keyLimits).ok) {
+        // The key cannot cover this write either: one top-up pays for its fix and the write.
+        const total = BigInt(keySetupCredits(storage)) + a.need
+        openTopUp({ blocker: 'balance', keyBlocker: 'key-budget', need: total, shortfall: total - available })
+        return false
+      }
       if (!a.ok) {
-        openTopUp({ blocker: a.blocker, shortfall: a.shortfall })
+        const measured = a.blocker === 'balance' && typeof need !== 'number' && need.admit.measured && need.admit.balance > shownCredits(need)
+        openTopUp({ blocker: a.blocker, shortfall: a.shortfall, need: a.need, ...(measured ? { measuredAdmission: true } : {}) })
+        return false
+      }
+      if (funds?.level === 'empty') {
+        openTopUp()
         return false
       }
       return true
     },
-    [balance, funds, grants, identity, keyLimits, openLogin, openTopUp, resuming, signer, unlockScope],
+    [balance, funds, grants, identity, keyLimits, openLogin, openTopUp, resuming, signer, storage, unlockScope],
   )
 
   const failed = useCallback(

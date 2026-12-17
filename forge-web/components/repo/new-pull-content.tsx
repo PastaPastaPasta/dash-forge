@@ -21,9 +21,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
-import { DraftMarkError, createPatch, findForks, postTargetEvent, readRefs, repoKey, type ResolvedRef, type RepoRef } from '@/lib/repo'
+import { DraftMarkError, createPatch, findForks, patchFirsts, postTargetEvent, readRefs, repoKey, type ResolvedRef, type RepoRef } from '@/lib/repo'
 import { ARCHIVED_REASON, branchName, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type RepoHome } from '@/lib/view'
-import { shortIdentity } from '@/lib/view/format'
+import { ownerLabel } from '@/lib/page-title'
+import { useDpnsNames } from '@/hooks/use-dpns-name'
 import { preferring, type PullComparison } from '@/lib/view/pull-diff'
 import { branchRefName, headKeyOf, sortBranches } from '@/lib/view/refs'
 import { CREATED_PLAIN, createdParamFor } from '@/lib/view/created-pull'
@@ -42,10 +43,11 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useIntent } from '@/hooks/use-intent'
-import { SupersededWriteError, UnconfirmedWriteError, previewCreate, sumPreviews, withAddressee } from '@/lib/sdk'
+import { SupersededWriteError, UnconfirmedWriteError, previewCreate, showing, sumPreviews, withAddressee, type FirstWrite } from '@/lib/sdk'
 import { memberMayWriteEvent } from '@/lib/rules/roles'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
 import { toast } from '@/hooks/use-toasts'
+import { useFirstWrite } from '@/hooks/use-first-write'
 import { CodeOwnerReviewers, useOwnerRequests } from '@/components/repo/code-owners'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { ComparisonDiff } from '@/components/repo/pull-diff'
@@ -57,8 +59,8 @@ import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { PushBranchHint } from '@/components/repo/push-branch-hint'
+import { pullFormHidden } from '@/lib/view/pull-form'
 import { contributeHref, forkHeadBranch, useForkParent } from '@/components/repo/fork-contribute'
-import { shortId } from '@/lib/utils'
 import { spendAction } from '@/lib/spend-toast'
 
 /**
@@ -165,7 +167,8 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
 
   // A branch for fewer people than all members is neither the head nor the base of a members-only PR (DESIGN §4.3).
   const branches = useMemo(() => sortBranches(home.branches.filter((b) => tipOidOf(b) !== null && b.narrower === undefined), home.defaultBranch), [home.branches, home.defaultBranch])
-  const [hintOpen, setHintOpen] = useState(() => branches.length <= 1)
+  // Open when there is likely nothing to pick yet; not when a link or draft already names the head.
+  const [hintOpen, setHintOpen] = useState(() => branches.length <= 1 && headKey === '')
   // A fork the link's (or the kept draft's) head names, e.g. a fork's Contribute link: listed even
   // when it is not the viewer's, for as long as this form is open.
   const [namedFork] = useState(() => {
@@ -204,7 +207,10 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
     { enabled: ready && sdk !== null && parentNamed },
   )
 
+  const ownerNames = useDpnsNames([repo.ownerId, ...(forkParent === null ? [] : [forkParent.ownerId]), ...(forks.data ?? []).map(({ fork }) => fork.ownerId)])
+  const ownerOf = (id: string): string => ownerLabel(id, ownerNames.get(id))
   const options = useMemo<HeadOption[]>(() => {
+    const labelOf = (id: string): string => ownerLabel(id, ownerNames.get(id))
     const opt = (r: RepoRef, b: ResolvedRef, label: string): HeadOption | null => {
       const oid = tipOidOf(b)
       if (oid === null) return null
@@ -212,17 +218,22 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
       return { key: `${r.repoId}:${b.refName}`, repo: r, refName: b.refName, oid, label: membersOnly ? `${label} (members only)` : label, ...(membersOnly ? { audience: 'members' as const } : {}) }
     }
     const own = branches.map((b) => opt(repo, b, short(b.refName)))
-    const fromForks = (forks.data ?? []).flatMap(({ fork, refs }) => refs.map((b) => opt(fork, b, `${forkSourcePrefix({ ownerId: fork.ownerId, ownerLabel: shortId(fork.ownerId), name: fork.name }, repo)}${short(b.refName)}`)))
+    const fromForks = (forks.data ?? []).flatMap(({ fork, refs }) => refs.map((b) => opt(fork, b, `${forkSourcePrefix({ ownerId: fork.ownerId, ownerLabel: labelOf(fork.ownerId), name: fork.name }, repo)}${short(b.refName)}`)))
     const fromParent =
       forkParent === null
         ? []
-        : (parentBranches.data ?? []).map((b) => opt(forkParent, b, `${forkSourcePrefix({ ownerId: forkParent.ownerId, ownerLabel: shortId(forkParent.ownerId), name: forkParent.name }, repo)}${short(b.refName)}`))
+        : (parentBranches.data ?? []).map((b) => opt(forkParent, b, `${forkSourcePrefix({ ownerId: forkParent.ownerId, ownerLabel: labelOf(forkParent.ownerId), name: forkParent.name }, repo)}${short(b.refName)}`))
     return [...own, ...fromForks, ...fromParent].filter((o): o is HeadOption => o !== null)
-  }, [branches, forks.data, repo, forkParent, parentBranches.data])
+  }, [branches, forks.data, repo, forkParent, parentBranches.data, ownerNames])
 
   // No head until one is picked (L-47): guessing one started a merge-base walk over a branch
   // nobody asked about, and prefilled its title.
   const head = options.find((o) => o.key === headKey) ?? null
+  // No branch but the base to pick (a reader with no fork yet, or a one-branch repo): the hint
+  // below is the next step, and a title with nothing to propose would only meet a disabled button.
+  const hideForm = pullFormHidden({ headKey, base, options: options.map((o) => ({ repoId: o.repo.repoId, refName: o.refName })), repoId: repo.repoId })
+  const forksSettled = identity === null || repo.visibility !== 'public' || forks.data !== null || forks.error !== null
+  const hintForced = hideForm && ready && forksSettled
 
   // "Base repository" (QW3-012), as on GitHub's compare page: a fork's form offers its parent; a
   // parent's form proposing a fork's branch offers that fork. Switching opens the other repo's
@@ -230,13 +241,13 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const baseRepos: { readonly repo: RepoRef; readonly label: string }[] =
     forkParent !== null
       ? [
-          { repo: forkParent, label: `${shortIdentity(forkParent.ownerId)}/${forkParent.name} (forked from)` },
-          { repo, label: `${shortIdentity(repo.ownerId)}/${repo.name} (this fork)` },
+          { repo: forkParent, label: `${ownerOf(forkParent.ownerId)}/${forkParent.name} (forked from)` },
+          { repo, label: `${ownerOf(repo.ownerId)}/${repo.name} (this fork)` },
         ]
       : head !== null && head.repo.repoId !== repo.repoId
         ? [
-            { repo, label: `${shortIdentity(repo.ownerId)}/${repo.name} (this repo)` },
-            { repo: head.repo, label: `${shortIdentity(head.repo.ownerId)}/${head.repo.name} (the fork)` },
+            { repo, label: `${ownerOf(repo.ownerId)}/${repo.name} (this repo)` },
+            { repo: head.repo, label: `${ownerOf(head.repo.ownerId)}/${head.repo.name} (the fork)` },
           ]
         : []
   const switchBase = (to: RepoRef): void => {
@@ -305,7 +316,10 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const ownerRequests = (owners.requests?.request ?? []).filter((id) => !skipOwners.has(id))
   const viewerRole = useViewerRole(repo).role
   const requestAs = memberMayWriteEvent(viewerRole, 13) ? 'event' : 'authorEvent'
-  const cost = sumPreviews([composeCost(repo, 'patch', input ?? { title: title.trim(), body }), ...ownerRequests.map(() => withAddressee(previewCreate(requestAs)))])
+  // A repo's or an author's first PR builds their subtrees: read which, for the estimate shown (the bound counts them all).
+  const first = useFirstWrite(() => patchFirsts(sdk!, repo, identity!), [repoKey(repo), identity ?? ''], ready && sdk !== null && identity !== null)
+  const pricePull = (f: FirstWrite = {}) => sumPreviews([composeCost(repo, 'patch', input ?? { title: title.trim(), body }, f), ...ownerRequests.map(() => withAddressee(previewCreate(requestAs)))])
+  const cost = showing(pricePull(), pricePull(first))
   // An archived repo is read-only (QW3-017): no pull request opens there, from any link.
   const composeBlock = home.config?.archived === true ? ARCHIVED_REASON : privateComposeBlock(home)
   // A description over its field: stored whole by a maintainer or writer (forge-v2.md §6.3).
@@ -502,7 +516,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         {forks.loading && identity !== null ? <span className="pb-2 text-[12px] text-anvil-600 dark:text-anvil-400">Looking for your forks…</span> : null}
       </div>
 
-      <details className="text-dense" open={hintOpen} onToggle={(e) => setHintOpen(e.currentTarget.open)}>
+      <details className="text-dense" open={hintOpen || hintForced} onToggle={(e) => setHintOpen(e.currentTarget.open)}>
         <summary className="hit-area cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">
           Need to push a branch first?
         </summary>
@@ -525,7 +539,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         </p>
       ) : null}
 
-      <div className="space-y-3 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
+      <div className="space-y-3 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" hidden={hideForm} data-testid="pr-form">
         <Field label="Title" htmlFor="pr-title">
           <Input
             id="pr-title"
@@ -546,7 +560,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
           <p className="mb-1.5 text-dense font-medium text-anvil-700 dark:text-anvil-200" aria-hidden>
             Description
           </p>
-          <MarkdownEditor id="pr-body" label="Description" value={body} onChange={setBody} placeholder="Markdown supported." onSubmit={submit} submitLabel={asDraft ? 'create the draft' : 'create the pull request'} cost={cost} />
+          <MarkdownEditor id="pr-body" label="Description" value={body} onChange={setBody} placeholder="Markdown supported." onSubmit={submit} submitLabel={asDraft ? 'create the draft' : 'create the pull request'} />
           <BodyCounter repo={home.repo} text={body} field="description" long={longBody} />
           <SealedLimit repo={home.repo} kind="patch" text={title.trim() + body + (input?.baseRefName ?? '') + (input?.sourceRefName ?? '')} long={longBody} />
         </div>

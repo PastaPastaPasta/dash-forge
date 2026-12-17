@@ -16,6 +16,7 @@ import { ensureSdk } from '@/lib/sdk'
 import { onSpendRecorded } from '@/lib/spend'
 import { errorMessage } from '@/lib/utils'
 import { resolveDpnsName } from '@/lib/view/dpns'
+import { runtimeBasePath } from '@/lib/short-url'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { readStandingBans } from '@/lib/repo/bans'
 import type { RepoRef } from '@/lib/repo'
@@ -23,13 +24,20 @@ import {
   refreshesSubscriptions,
   threadKey,
   POLL_MS,
+  firstPollDelay,
+  isInboxPage,
+  readLastPoll,
+  writeLastPoll,
+  inboxClears,
   loadHides,
   loadItems,
   loadPrefs,
   loadSubs,
   markRead,
+  markThreadSeen,
   pollOnce,
   savePrefs,
+  threadKeyOf,
   visibleItems,
   withoutBanned,
   type InboxItem,
@@ -40,6 +48,8 @@ import {
 interface InboxState {
   /** `<network>:<identity>` the state belongs to, or null when signed out. */
   readonly owner: string | null
+  /** This browser's stored items for `owner` have been read (until then, none is known to be unread). */
+  readonly loaded: boolean
   readonly items: readonly InboxItem[]
   readonly subs: Subscriptions | null
   readonly prefs: InboxPrefs | null
@@ -53,6 +63,7 @@ interface InboxState {
 
 const initial: InboxState = {
   owner: null,
+  loaded: false,
   items: [],
   subs: null,
   prefs: null,
@@ -125,12 +136,13 @@ async function reloadLocal(owner: string, network: Network, me: string): Promise
   const items = withoutBanned(visibleItems(stored, hides, subs ?? null), banned.key === `${network}:${me}` ? banned.byRepo : new Map())
   const state = useInboxStore.getState()
   // Prefs are the store's once loaded: a poll finishing mid-toggle must not revert them.
-  if (state.owner === owner) set({ items, subs: subs ?? null, prefs: state.prefs ?? prefs })
+  if (state.owner === owner) set({ loaded: true, items, subs: subs ?? null, prefs: state.prefs ?? prefs })
 }
 
 /**
  * Run the inbox poller for the signed-in identity. Mount exactly once, app-wide (the
- * `InboxPoller` in `Providers`), so page navigations never restart it. Polls on sign-in, then
+ * `InboxPoller` in `Providers`), so page navigations never restart it. Polls
+ * {@link firstPollDelay} after sign-in or a page load (at once on the notifications page), then
  * every {@link POLL_MS} while the document is visible, and at once when the tab becomes
  * visible again or {@link useInboxActions} nudges. A nudge that arrives while a poll is in
  * flight is queued and runs right after it, never dropped.
@@ -146,7 +158,7 @@ export function useInboxPoller(): void {
       return
     }
     const owner = `${network}:${identity}`
-    if (useInboxStore.getState().owner !== owner) set({ ...initial, owner })
+    if (useInboxStore.getState().owner !== owner) set({ ...initial, owner, lastPoll: readLastPoll(network, identity) })
     void reloadLocal(owner, network, identity)
 
     let cancelled = false
@@ -173,12 +185,15 @@ export function useInboxPoller(): void {
       refreshWhenVisible = false
       inFlight = true
       set({ polling: true })
+      const clearsAtStart = inboxClears(network, identity)
       try {
         const sdk = await ensureSdk(network)
         if (name === undefined) name = await resolveDpnsName(sdk, identity, network)
         const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, stop: () => cancelled, name: name ?? null })
         if (cancelled || useInboxStore.getState().owner !== owner) return
-        set({ lastPoll: Date.now(), lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
+        const at = Date.now()
+        writeLastPoll(network, identity, at, clearsAtStart)
+        set({ lastPoll: at, lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
         await readInboxBans(sdk, network, identity, await loadItems(network, identity)).catch(() => undefined)
         await reloadLocal(owner, network, identity)
       } catch (e) {
@@ -191,12 +206,12 @@ export function useInboxPoller(): void {
         if (next !== null && !cancelled) void run(next.refreshSubs)
       }
     }
-    const schedule = (): void => {
+    const schedule = (wait: number = POLL_MS): void => {
       timer = setTimeout(() => {
         void run(false).finally(() => {
           if (!cancelled) schedule()
         })
-      }, POLL_MS)
+      }, wait)
     }
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') void run(false)
@@ -214,8 +229,11 @@ export function useInboxPoller(): void {
       if (participation !== null) clearTimeout(participation)
       participation = setTimeout(() => void run(true), PARTICIPATION_DELAY_MS)
     })
-    void run(false)
-    schedule()
+    // The notifications page itself checks at once.
+    if (isInboxPage(window.location.pathname, runtimeBasePath())) {
+      void run(false)
+      schedule()
+    } else schedule(firstPollDelay(readLastPoll(network, identity), Date.now()))
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
@@ -266,4 +284,33 @@ export function useInboxActions(): {
     ),
     pollNow: useCallback(() => nudge(), []),
   }
+}
+
+/**
+ * An issue or PR page read for the signed-in identity: its thread's notifications up to `seenAt`
+ * (the chain time of the newest document the page's read showed, `threadSeenAt`; null while
+ * loading) are read, here and when a later poll finds them, so the bell drops at once. A newer read
+ * showing more marks again; a hidden tab marks when it is next shown.
+ */
+export function useMarkThreadSeen(repoId: string, kind: 'issue' | 'pull', number: number, seenAt: number | null): void {
+  const { identity } = useAuth()
+  const network = DEFAULT_NETWORK
+  useEffect(() => {
+    if (identity === null || seenAt === null || !Number.isFinite(seenAt) || !Number.isFinite(number)) return
+    const owner = `${network}:${identity}`
+    let done = false
+    const mark = (): void => {
+      if (done || document.visibilityState !== 'visible') return
+      done = true
+      void markThreadSeen(network, identity, threadKeyOf(repoId, kind, number), seenAt)
+        .then(() => reloadLocal(owner, network, identity))
+        .catch(() => {
+          // Tried again when the tab is next shown.
+          done = false
+        })
+    }
+    mark()
+    document.addEventListener('visibilitychange', mark)
+    return () => document.removeEventListener('visibilitychange', mark)
+  }, [identity, network, repoId, kind, number, seenAt])
 }

@@ -13,6 +13,7 @@
  * unlock there and goes on once they open.
  */
 
+import { Ticked } from '@/components/ui/ticked'
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { GitCommit } from 'lucide-react'
@@ -21,7 +22,7 @@ import { capabilitiesOf } from '@/lib/rules/roles'
 import { holdingsOfRole, readConfigBundle, readRoleOracle, repoKey, type PullView, type RepoRef } from '@/lib/repo'
 import { readBranchTip } from '@/lib/repo/source-branch'
 import { matchesProtected } from '@/lib/rules'
-import { EXISTING, previewCreate, sumPreviews } from '@/lib/sdk'
+import { EXISTING, previewCreate, previewCredits, sumPreviews } from '@/lib/sdk'
 import { MEMBERS_SUGGESTION_CONFIRM, unapplicable, applySuggestionCommit, planSuggestion, readTextFile, SuggestionRefused, updateBranchCommit, type BranchCommit, type SuggestionComment } from '@/lib/merge/branch-commit'
 import { parseSuggestions } from '@/lib/rules/v2'
 import { parseCommit } from '@/lib/view/git-objects'
@@ -43,10 +44,12 @@ import { usePrefs } from '@/hooks/use-prefs'
 import { useAuth } from '@/contexts/auth-context'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Button } from '@/components/ui/button'
+import { useConfirmAction } from '@/components/ui/confirm-action'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Input } from '@/components/ui/input'
 import { spendAction } from '@/lib/spend-toast'
+import { toast } from '@/hooks/use-toasts'
 
 
 /**
@@ -187,9 +190,10 @@ export function useBranchCommit({
         setError("The source repo's objects are still loading; try again in a moment.")
         return
       }
-      if (!guard.check(branchCommitCost(isMember), 'core')) return
+      const writesCost = branchCommitCost(isMember)
+      if (!guard.check(writesCost, 'core')) return
       setBusy(true)
-      begin()
+      begin(null, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
       const refName = pull.sourceRefName
       try {
         // The commit's pack, ref and event are one action: one toast with their total (QW3-039).
@@ -315,7 +319,7 @@ export function useBranchCommit({
         )}
         {error ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400">
-            <span className="min-w-0 flex-1">{error}</span>
+            <span className="min-w-0 flex-1"><Ticked text={error} /></span>
             {retry !== null && !busy ? (
               <Button size="sm" variant="outline" onClick={() => void start(retry)}>
                 Retry
@@ -358,11 +362,20 @@ export function useCommitIdentity(): { name: string; email: string } | null {
 /**
  * Where a browser commit needs the viewer's name and email and none are set (QW-065): says so, and
  * opens a form right here (kept in this browser, the same setting as Settings → Commit identity),
- * so a batch collected on the page is not lost to a trip to Settings.
+ * so a batch collected on the page is not lost to a trip to Settings. `startOpen` shows the form
+ * at once, as the step it is (a first browser commit, w18): no warning, no link to find first.
  */
-export function CommitIdentityPrompt({ what, lead = 'A browser commit is authored with your name and email' }: { what: string; lead?: string }): JSX.Element {
+export function CommitIdentityPrompt({
+  what,
+  lead = 'A browser commit is authored with your name and email',
+  startOpen = false,
+}: {
+  what: string
+  lead?: string
+  startOpen?: boolean
+}): JSX.Element {
   const [prefs, update] = usePrefs()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(startOpen)
   const [name, setName] = useState(prefs.mergeName)
   const [email, setEmail] = useState(prefs.mergeEmail)
   const id = useId()
@@ -396,10 +409,15 @@ export function CommitIdentityPrompt({ what, lead = 'A browser commit is authore
         setOpen(false)
       }}
     >
+      {startOpen ? (
+        <p id={`${id}-why`} className="text-dense text-anvil-700 dark:text-anvil-200">
+          {lead}. Set them once to {what}.
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-end gap-2">
         <label htmlFor={`${id}-name`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
           Commit name
-          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus />
+          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus={!startOpen} aria-describedby={startOpen ? `${id}-why` : undefined} />
         </label>
         <label htmlFor={`${id}-email`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
           Commit email
@@ -408,9 +426,11 @@ export function CommitIdentityPrompt({ what, lead = 'A browser commit is authore
         <Button type="submit" size="sm" variant="primary" disabled={!valid}>
           Save
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
+        {startOpen ? null : (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+        )}
       </div>
       <p className="text-[11px] text-anvil-500 dark:text-anvil-400">
         Kept in this browser, like git&apos;s user.name and user.email (also in{' '}
@@ -456,6 +476,20 @@ export async function buildUpdateBranch(reader: ObjectReader, pull: PullView, ba
     case 'unrelated':
       throw new BranchStopped('The PR branch and the base share no history.')
   }
+}
+
+/** Whether two snapshots of a suggestion comment still carry the same reviewed text and target. */
+function sameSuggestion(a: SuggestionComment, b: SuggestionComment): boolean {
+  return (
+    a.id === b.id &&
+    a.body === b.body &&
+    a.anchor?.path === b.anchor?.path &&
+    a.anchor?.line === b.anchor?.line &&
+    a.anchor?.startLine === b.anchor?.startLine &&
+    a.anchor?.side === b.anchor?.side &&
+    a.anchor?.commitOid === b.anchor?.commitOid &&
+    Boolean(a.long) === Boolean(b.long)
+  )
 }
 
 /** A comment as the suggestion planner reads it. */
@@ -557,6 +591,7 @@ export function useSuggestions({
 }): {
   actions: SuggestionActions
   bar: JSX.Element | null
+  confirmDialog: JSX.Element | null
   runner: ReturnType<typeof useBranchCommit>
   /**
    * The viewer can move the PR's branch AND its head: write access to the source branch, and
@@ -568,6 +603,7 @@ export function useSuggestions({
   who: { name: string; email: string } | null
 } {
   const { sdk, network } = useSdk()
+  const [confirm, confirmDialog] = useConfirmAction()
   const [batch, setBatch] = useState<ReadonlySet<string>>(new Set())
   const who = useCommitIdentity()
   const branchWrite = useSourceWrite(pull.state.open ? source ?? (pull.sourceId === repo.repoId ? repo : null) : null, pull.sourceRefName)
@@ -617,14 +653,47 @@ export function useSuggestions({
   // Apply reads the latest reader, identity and suggestions through a ref: the actions object
   // below stays the same between renders unless what it shows changes (the diff's lines are
   // re-rendered only then).
+  const runConfirmedRef = useRef<(confirmed: readonly SuggestionComment[], expectedHead: string, at: BranchRunAt) => void>(() => undefined)
+  runConfirmedRef.current = (confirmed, expectedHead, at) => {
+    if (pull.headOid !== expectedHead) {
+      toast({ tone: 'warn', title: 'The branch moved; review the suggestion again.' })
+      return
+    }
+    if (!canApply) {
+      toast({ tone: 'warn', title: 'This suggestion can no longer be applied.' })
+      return
+    }
+    const currentById = new Map(suggestive.map((c) => [c.id, asSuggestion(c)]))
+    if (confirmed.length === 0 || confirmed.some((item) => {
+      const latest = currentById.get(item.id)
+      return latest === undefined || !sameSuggestion(item, latest)
+    })) {
+      toast({ tone: 'warn', title: 'The suggestion changed; review it again.' })
+      return
+    }
+    if (headReader === null || who === null || sdk === null || runner.busy) return
+    const key = `suggest:${pull.headOid}:${confirmed.map((c) => c.id).sort().join(',')}`
+    void runner.run(key, `Apply ${confirmed.length} suggestion${confirmed.length === 1 ? '' : 's'}`, () => buildSuggestionCommit(sdk, network, headReader, pull.headOid, confirmed, who), at)
+  }
   const applyRef = useRef<(ids: readonly string[], at: BranchRunAt) => void>(() => undefined)
   applyRef.current = (ids, at) => {
-    if (headReader === null || who === null || sdk === null) return
+    if (!canApply || headReader === null || who === null || sdk === null) return
     const chosen = suggestive.filter((c) => ids.includes(c.id)).map(asSuggestion)
+    if (chosen.length === 0) return
+    const expectedHead = pull.headOid
     // A members-only comment's suggestion becomes part of a public commit: the committer says so first.
-    if (chosen.some((c) => c.audience === 'members') && !window.confirm(MEMBERS_SUGGESTION_CONFIRM)) return
-    const key = `suggest:${pull.headOid}:${chosen.map((c) => c.id).sort().join(',')}`
-    void runner.run(key, `Apply ${chosen.length} suggestion${chosen.length === 1 ? '' : 's'}`, () => buildSuggestionCommit(sdk, network, headReader, pull.headOid, chosen, who), at)
+    if (chosen.some((c) => c.audience === 'members')) {
+      void confirm({
+        title: 'Apply members-only suggestion to a public commit?',
+        body: MEMBERS_SUGGESTION_CONFIRM,
+        confirmLabel: chosen.length === 1 ? 'Apply suggestion' : `Apply ${chosen.length} suggestions`,
+        tone: 'primary',
+      }).then((ok) => {
+        if (ok) runConfirmedRef.current(chosen, expectedHead, at)
+      })
+      return
+    }
+    runConfirmedRef.current(chosen, expectedHead, at)
   }
   const actions = useMemo<SuggestionActions>(
     () => ({
@@ -675,5 +744,5 @@ export function useSuggestions({
         ) : null}
       </div>
     )
-  return { actions, bar, runner, write, branchWrite, who }
+  return { actions, bar, confirmDialog, runner, write, branchWrite, who }
 }

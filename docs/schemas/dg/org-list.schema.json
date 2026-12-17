@@ -88,7 +88,14 @@
       "items": {
         "type": "string"
       },
-      "description": "Organizations the signed-in identity is bound to whose current key no longer includes its member key."
+      "description": "Organizations whose current key no longer includes the member key this computer has for them (connected here, or bound to the signed-in identity); they are left out of `orgs`."
+    },
+    "unchecked": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Organizations whose signers could not be read from Platform now; their threshold and members are as this computer last saw them."
     },
     "problems": {
       "type": "array",

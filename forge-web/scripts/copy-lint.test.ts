@@ -68,6 +68,11 @@ describe('copy lint extraction', () => {
     expect(found.map((e) => e.text)).toContain('and the consensus rule counts it')
   })
 
+  it('flags inline code rendered as literal text in a DOM element', () => {
+    const found = extract('ticks.tsx', 'export const hint = (ok: boolean) => <p>{ok ? "Run `dg pr merge`." : <Ticked text="Run `dg pr checkout`." />}</p>')
+    expect(found.filter((e) => violations(e).some((v: { id: string }) => v.id === 'literal-code')).map((e) => e.text)).toEqual(['Run `dg pr merge`.'])
+  })
+
   it('honours line and file opt-outs', () => {
     const line = extract('b.ts', `// copy-lint-ignore: developer error\nthrow new Error('the packManifest is missing here')\n`)
     expect(line).toEqual([])

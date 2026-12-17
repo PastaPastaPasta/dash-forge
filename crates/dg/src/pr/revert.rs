@@ -250,30 +250,33 @@ fn refusal(
 }
 
 /// Refuse a pull request whose revert would reach more people than the pull request did: the
-/// revert's title, `Revert "<title>"`, and its commit message repeat the title. A members-only
-/// PR of a public repository (`dg` opens public PRs there; members-only ones can't be opened from
-/// `dg` yet), and a PR for specific people in any repository (`dg` can't write for specific
-/// people). In a private repository everything, the revert included, is for its members.
+/// revert's title, `Revert "<title>"`, and its commit message repeat the title, and `dg pr revert`
+/// pushes a public revert branch and opens a public pull request. A members-only PR of a public
+/// repository and a PR for specific people in any repository must be reverted manually on a
+/// matching-audience branch and PR (`dg branch new --members|--to` and `dg pr create --members|--to`).
+/// In a private repository everything, the revert included, is for its members.
 pub(crate) fn audience_refusal(
     visibility: Visibility,
     audience: Audience,
     repo: &str,
     number: u64,
 ) -> Option<UserError> {
-    let (who, cause) = match audience {
+    let (who, cause, flag) = match audience {
         Audience::SpecificPeople => (
             "is for specific people",
-            "dg can't open a pull request for specific people, so its revert would reach more people than it did, and its title would go with it",
+            "dg pr revert pushes a public revert branch and opens a public pull request, so reverting it automatically would reach more people than it did, and its title would go with it",
+            "--to",
         ),
         Audience::Members if visibility == Visibility::Public => (
             "is members-only",
-            "dg can't open a members-only pull request yet, so its revert would be public, and its title would become public for good",
+            "dg pr revert pushes a public revert branch and opens a public pull request, so reverting it automatically would make its title public for good",
+            "--members",
         ),
         _ => return None,
     };
     Some(
         refusal(codes::USAGE, format!("PR #{number} {who}"), cause).fix(format!(
-            "revert it by hand in a clone (`dg pr view {repo} {number}` shows the merge commit) and open its pull request for the same people"
+            "revert it by hand in a clone (`dg pr view {repo} {number}` shows the merge commit), push the revert branch with `dg branch new {flag} …`, and open its pull request for the same people with `dg pr create {flag}`"
         )),
     )
 }

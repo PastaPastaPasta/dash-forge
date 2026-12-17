@@ -142,6 +142,11 @@ describe('parseMarkdown line terminators (D-900)', () => {
     }
   })
 
+  it('keeps inner triple-backtick lines inside a 4-backtick fenced code block', async () => {
+    const blocks = await parseWithDeadline('````md\na\n```\nb\n````')
+    expect(blocks).toEqual([{ t: 'code', lang: 'md', v: 'a\n```\nb' }])
+  })
+
   it('returns for a heading ending in U+2028 (the preact 10.10.0 release notes)', async () => {
     expect(await parseWithDeadline('# a\u2028')).toEqual([{ t: 'heading', level: 1, c: [{ t: 'text', v: 'a' }] }])
     const notes = await parseWithDeadline('## Feature\u2028\r\n\r\n* Microtick')

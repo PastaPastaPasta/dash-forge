@@ -758,6 +758,9 @@ fn show_deposit(ctx: &Ctx, endpoints: &CoreEndpoints, address: &str, duffs: u64)
         dash_amount(duffs_to_dash(duffs)),
         crate::fmt::balance_note(duffs_to_dash(duffs), ctx.network())
     );
+    if ctx.network_is_default {
+        eprintln!("This is mainnet: real DASH. To try it for free, stop and run `dg auth new --network testnet`.");
+    }
     eprintln!();
     eprintln!("{}", qr(address, duffs));
     eprintln!("  {address}");

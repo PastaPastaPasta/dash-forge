@@ -62,7 +62,7 @@ export function RepoLoading({
   return (
     <>
       <RepoShellHeader addr={addr} />
-      <div data-testid="repo-loading" data-step={current}>
+      <div data-testid="repo-loading" data-step={current} className="max-lg:min-h-[100svh]">
         <div className="mb-4 rounded-lg border border-anvil-200 px-4 py-3 dark:border-anvil-800">
           <ol className="space-y-1.5" aria-label="Loading steps">
             {STEPS.map((step, i) => {
@@ -99,19 +99,22 @@ export function RepoLoading({
           <p role="status" className="sr-only">
             {stepLabel(current, addr)}…
           </p>
-          {!ready && sdkStatus.phase === 'downloading' ? (
-            <div className="mt-3 flex justify-center">
-              <DownloadProgressBar status={sdkStatus} />
-            </div>
-          ) : null}
           {slow ? (
             <div className="mt-3 border-t border-anvil-200 pt-3 dark:border-anvil-800" data-testid="repo-loading-slow">
               <SlowNote onRetry={ready ? retry : undefined} />
             </div>
           ) : null}
         </div>
-        <div aria-busy="true">
-          <ListSkeleton rows={6} />
+        {/* The download's progress sits on the skeleton, not in the card above it, so nothing moves when it ends. */}
+        <div className="relative">
+          <div aria-busy="true">
+            <ListSkeleton rows={6} />
+          </div>
+          {!ready && sdkStatus.phase === 'downloading' ? (
+            <div className="absolute inset-0 flex items-center justify-center bg-anvil-50/80 px-4 dark:bg-anvil-950/80">
+              <DownloadProgressBar status={sdkStatus} />
+            </div>
+          ) : null}
         </div>
       </div>
     </>

@@ -36,23 +36,22 @@ Also:
 - [Limits](../limits.md): sizes, counts and caps, with where each comes from.
 - [Error codes](../errors.md): what every `[Exxx]` means and how to fix it.
 - [Installing](../INSTALL.md) and [building from source](../BUILDING.md).
-- [The move to testnet](devnet-move.md): for anyone who used Forge on a devnet before 2026-10-26.
 - [The Mirror Action's reference](../../action/README.md), [the check action's](../../check-action/README.md) and [running a relay](../../crates/forge-relay/README.md).
 
 ## What "coming soon" means
 
 These guides describe what is on `master` today. Features that are specified but not built yet are marked **Coming soon**, and nothing marked that way works yet. The main ones:
 
-- editing files in the browser, and, for private repositories, merges, branch commits, Update branch and applying suggestions in the browser (the CLI has them);
+- for private repositories, Update branch and applying suggestions in the browser (the CLI has them; reading, creating, editing, renaming and deleting files, reviewing, merging, issues and pull requests work in the browser);
 - members-only releases in a public repository (a private repository's releases are encrypted and work);
 - in the web app, starting or pushing a members-only branch, publishing a branch for fewer people than all members, and sharing a members-only branch outside the members (`dg` has them).
 
 Members-only issues, comments and reviews, messages to specific people, making posts public, members-only branches and pull requests, environments, and bots are built, in `dg` and the web app. What can be members-only, and who reads it, is in [Who can read what](../security/audiences.md), the single place to check. The features still marked **Beta** (narrower branches, branch sharing, bots and agents, bot push access, making a repository public, publication dates) work but have rough edges: [Known limitations](collaborating.md#known-limitations).
 
-Wallet sign-in works on mainnet with DashPay for Android 11.9.2+ or Dash Wallet for iOS 9.1.4+. On testnet no released DashPay build signs in since protocol 15: see [Identity and keys](identity-and-keys.md#signing-in-with-the-dash-wallet-app-what-works-today).
+Wallet sign-in works on mainnet with DashPay for Android 11.9.2+ or Dash Wallet for iOS 9.1.4+. On testnet, use the `-testnet.apk` from [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0). For other sign-in options, see [Identity and keys](identity-and-keys.md#signing-in-with-the-dash-wallet-app-what-works-today).
 
 ## Which network
 
-The guides use **testnet**, the tools' default, where DASH is free test money and the network can be reset; its web app is [testnet-forge.dashhq.org](https://testnet-forge.dashhq.org). Forge is also live on **mainnet** at [forge.dashhq.org](https://forge.dashhq.org): pass `--network mainnet` to `dg auth new` or `dg auth login` to make it your default. The latest release, v0.4.0, works on both. v0.3.0 works on mainnet, but much of it fails on testnet since testnet moved to protocol 15 ([v0.3.1 notes](../releases/v0.3.1.md)); v0.2.0 works on testnet only. [Networks](../networks.md) has the details.
+Forge runs on two networks, and the guides apply to both unless they say otherwise. **Mainnet**, at [forge.dashhq.org](https://forge.dashhq.org), uses real DASH. **Testnet**, at [testnet-forge.dashhq.org](https://testnet-forge.dashhq.org), uses free test DASH, and the network can be reset. `dg` and `git-remote-dash` use mainnet when nothing names a network (v0.3.2 and earlier use testnet): pass `--network mainnet` to `dg auth new` or `dg auth login` to record mainnet as your default, or `--network testnet` for testnet. The latest release, v0.4.0, works on both. v0.3.0 works on mainnet, but much of it fails on testnet since testnet moved to protocol 15 ([v0.3.1 notes](../releases/v0.3.1.md)); v0.2.0 works on testnet only. [Networks](../networks.md) has the details.
 
 The product specification the planned features come from is [`docs/design/ux-dx-spec.md`](../design/ux-dx-spec.md) and [`docs/roadmap.md`](../roadmap.md).

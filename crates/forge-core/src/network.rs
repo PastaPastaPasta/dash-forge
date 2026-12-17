@@ -262,6 +262,8 @@ struct DeploymentFile {
     #[serde(default)]
     dapi_addresses: Option<Vec<String>>,
     #[serde(default)]
+    chain_id: Option<String>,
+    #[serde(default)]
     quorum_base_url: Option<String>,
     /// A devnet that is gone (reset or upgraded past its contracts). Its record stays for
     /// history and tests, but no message points a user at it.
@@ -547,6 +549,8 @@ pub struct Deployment {
     pub key: String,
     /// DAPI addresses recorded for this network (normalized).
     pub dapi_addresses: Vec<String>,
+    /// Platform chain id (`evo1`, `dash-testnet-51`) when recorded in the deployment file.
+    pub chain_id: Option<String>,
     /// A quorum service URL recorded for a devnet.
     pub quorum_base_url: Option<String>,
     /// The forge-v2 contracts, or `None` when none are fully registered here.
@@ -630,6 +634,7 @@ fn parse_deployment(key: &str, raw: &str) -> Result<Deployment> {
     Ok(Deployment {
         key: key.to_string(),
         dapi_addresses,
+        chain_id: file.chain_id.filter(|s| !s.is_empty()),
         quorum_base_url: file.quorum_base_url.filter(|s| !s.is_empty()),
         v2: file.v2.as_ref().and_then(V2Record::ids).map(|mut ids| {
             let in_group = |r: Option<&GroupContractRecord>| {
@@ -667,6 +672,8 @@ pub struct NetworkTarget {
     /// Explicit testnet DAPI override; `None` uses the embedded deployment list.
     /// Mainnet always keeps the SDK seeds; devnet addresses live in [`Network::Devnet`].
     pub testnet_dapi_override: Option<Vec<String>>,
+    /// Nothing named a network, so [`NetworkSettings::resolve`] used the built-in default.
+    pub is_default: bool,
 }
 
 impl NetworkTarget {
@@ -678,6 +685,7 @@ impl NetworkTarget {
             v2,
             quorum_url: None,
             testnet_dapi_override: None,
+            is_default: false,
         })
     }
 
@@ -701,6 +709,14 @@ impl NetworkTarget {
         self.quorum_url
             .clone()
             .unwrap_or_else(|| self.network.quorum_base_url())
+    }
+
+    /// The expected Platform chain id (`evo1`, `dash-testnet-51`) when recorded for this network.
+    pub fn chain_id(&self) -> Option<String> {
+        deployment(&self.network.key())
+            .ok()
+            .flatten()
+            .and_then(|d| d.chain_id)
     }
 
     /// [`Self::quorum_base_url`], refused when a chosen one is not `https://` on testnet or
@@ -889,7 +905,7 @@ impl NetworkSettings {
     }
 
     /// The remote helper's network layers: env > git config (read through `git_get`) >
-    /// dg's config.toml > (in [`Self::resolve`]) testnet (L-03).
+    /// dg's config.toml > (in [`Self::resolve`]) mainnet (L-03).
     pub fn for_git_helper(git_get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         Self::git_helper_layers(
             Self::from_env(),
@@ -913,7 +929,7 @@ impl NetworkSettings {
         Ok(upper.overlay(dg()?))
     }
 
-    /// Whether no layer chose a network, so [`Self::resolve`] falls back to testnet.
+    /// Whether no layer chose a network, so [`Self::resolve`] falls back to mainnet.
     pub fn is_unset(&self) -> bool {
         self.network.is_none() && self.devnet_name.is_none()
     }
@@ -971,7 +987,7 @@ impl NetworkSettings {
         }
     }
 
-    /// Resolve to a [`NetworkTarget`]. The kind defaults to testnet, or to devnet when only
+    /// Resolve to a [`NetworkTarget`]. The kind defaults to mainnet, or to devnet when only
     /// a devnet name was given. A devnet needs a name; its DAPI addresses and quorum URL
     /// fall back to `deployments/devnet-<name>.json`, as do the forge-v2 contract ids.
     pub fn resolve(self) -> Result<NetworkTarget> {
@@ -992,10 +1008,11 @@ impl NetworkSettings {
     }
 
     fn resolve_split(self) -> Result<NetworkTarget> {
+        let is_default = self.is_unset();
         let kind = match (&self.network, &self.devnet_name) {
             (Some(kind), _) => kind.as_str(),
             (None, Some(_)) => "devnet",
-            (None, None) => "testnet",
+            (None, None) => "mainnet",
         };
         // One form on every network: the SDK appends `/quorums` to it.
         let chosen_quorum = self
@@ -1063,6 +1080,7 @@ impl NetworkSettings {
             v2,
             quorum_url,
             testnet_dapi_override,
+            is_default,
         })
     }
 }
@@ -1600,6 +1618,24 @@ mod tests {
     }
 
     #[test]
+    fn nothing_configured_is_the_default_mainnet() {
+        let t = NetworkSettings::default().resolve().unwrap();
+        assert_eq!(t.network, Network::Mainnet);
+        assert!(t.is_default);
+        let chosen = layer("testnet").resolve().unwrap();
+        assert_eq!(chosen.network, Network::Testnet);
+        assert!(!chosen.is_default);
+        let named = NetworkSettings {
+            devnet_name: Some("moutai".into()),
+            ..Default::default()
+        }
+        .resolve()
+        .unwrap();
+        assert_eq!(named.network.key(), "devnet-moutai");
+        assert!(!named.is_default);
+    }
+
+    #[test]
     fn testnet_ignores_devnet_name_but_honors_address_override() {
         let t = NetworkSettings {
             network: Some("testnet".into()),
@@ -1621,11 +1657,17 @@ mod tests {
                 None,
                 Some("127.0.0.1:2443".into()),
             ),
-            NetworkSettings::from_git_config(|key| {
-                (key == "dash.dapiAddresses").then(|| "127.0.0.1:2443".into())
+            NetworkSettings::from_git_config(|key| match key {
+                "dash.network" => Some("testnet".into()),
+                "dash.dapiAddresses" => Some("127.0.0.1:2443".into()),
+                _ => None,
             }),
             NetworkSettings::from_lookup(
-                |key| (key == ENV_DAPI_ADDRESSES).then(|| "127.0.0.1:2443".into()),
+                |key| match key {
+                    _ if key == ENV_NETWORK => Some("testnet".into()),
+                    _ if key == ENV_DAPI_ADDRESSES => Some("127.0.0.1:2443".into()),
+                    _ => None,
+                },
                 ENV_KEYS,
             ),
         ] {
@@ -1812,13 +1854,15 @@ mod tests {
         // L-03: `dg auth new --devnet-name moutai`, then a plain `git push` went to testnet.
         let none = NetworkSettings::default;
         assert_eq!(helper_key(none(), none(), DG_MOUTAI), "devnet-moutai");
-        // With no config.toml (or one that records no network) it is still testnet.
-        assert_eq!(helper_key(none(), none(), ""), "testnet");
+        // With no config.toml (or one that records no network) it is the default, mainnet.
+        assert_eq!(helper_key(none(), none(), ""), "mainnet");
         let t = NetworkSettings::git_helper_layers(none(), none(), || {
             NetworkSettings::from_dg_config_file(std::path::Path::new("/nonexistent/c.toml"))
         })
         .unwrap();
-        assert_eq!(t.resolve().unwrap().network, Network::Testnet);
+        let resolved = t.resolve().unwrap();
+        assert_eq!(resolved.network, Network::Mainnet);
+        assert!(resolved.is_default);
     }
 
     #[test]
@@ -1880,7 +1924,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.network.as_deref(), Some("mainnet"));
-        // Nothing above chose: E204 naming the file, never a silent testnet.
+        // Nothing above chose: E204 naming the file, never a silent default.
         let err = NetworkSettings::git_helper_layers(
             NetworkSettings::default(),
             NetworkSettings::default(),

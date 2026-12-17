@@ -34,8 +34,8 @@ import { isApprover, linkedIssues, type Approvals, type ChecksState, type CodeOw
 import type { MergeContent } from '../rules/merge-content'
 import type { PullView } from '../repo'
 import type { ProvedVerdicts } from '../repo/verdicts'
-import { PRIVATE_MERGE_REASON } from './private-limits'
 import { branchName, plural } from './format'
+import { SEALED_PARAMS } from './private-nav'
 
 /** What the viewer may do from the PR page, and why not when not. */
 export interface PullActions {
@@ -283,16 +283,14 @@ export type MergeButton =
   | { readonly kind: 'checking' }
   | { readonly kind: 'fast-forward'; readonly label: 'Merge (fast-forward)' }
   | { readonly kind: 'merge-commit'; readonly label: 'Create merge commit and merge' }
-  | { readonly kind: 'conflicts'; readonly label: "Can't merge in the browser — merge with `dg pr merge`"; readonly checkout: string }
+  | { readonly kind: 'conflicts'; readonly label: 'Merge with `dg pr merge`'; readonly checkout: string }
   | { readonly kind: 'protected'; readonly label: 'Protected branch — maintainers only' }
-  | { readonly kind: 'mobile'; readonly label: 'Use a desktop browser for this step' }
+  | { readonly kind: 'mobile'; readonly reason: string }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 export interface MergeButtonInputs {
   /** From {@link pullActions}: the viewer is a current maintainer or writer and the PR is open. */
   readonly canMerge: boolean
-  /** Private repos are not merged in the browser yet (their packs must be encrypted). */
-  readonly isPublic: boolean
   /** Why the PR's base or head cannot be merged at all (not a plain branch, no tip, bad oid), or null. */
   readonly refProblem: string | null
   /** The base repo's own reader is loaded (the merge never reads the base side from the fork). */
@@ -315,12 +313,41 @@ export interface MergeButtonInputs {
   readonly checkout: string
 }
 
+/**
+ * Whether a browser merge stores nothing new: a same-repo PR fast-forwarded (or rebased onto a
+ * base it already sits on) packs none of the head's history, which the repo's packs hold, so the
+ * run skips the upload, the pack manifest and the browse index (`lib/merge/runner.ts`). Only the
+ * base's ref update and the merge's record are written.
+ */
+export function mergePacksNothing(i: {
+  readonly sameRepo: boolean
+  readonly check: MergeButtonInputs['check']
+  readonly method: 'merge' | 'no-ff' | 'squash' | 'rebase'
+  readonly rebaseCheck: string | null
+}): boolean {
+  if (!i.sameRepo || i.check !== 'fast-forward') return false
+  return i.method === 'merge' || (i.method === 'rebase' && i.rebaseCheck === 'fast-forward')
+}
+
+/**
+ * Why a phone gets no merge button (`ux-dx-spec.md` §8 Mobile: merge and storage wizards are
+ * desktop steps): the merge worker builds the merged history from both sides in the browser.
+ */
+export const PHONE_MERGE_REASON = 'Merging builds the merged history in this browser, which Forge does on a desktop browser only. Open this pull request on a computer, or merge it with dg.'
+
+/** A link to the page at `href` another browser can open: the sealed params' per-tab tokens dropped (`private-nav.ts`). */
+export function handoffLink(href: string): string {
+  const url = new URL(href)
+  for (const k of [...url.searchParams.keys()]) if (SEALED_PARAMS.has(k)) url.searchParams.delete(k)
+  url.hash = ''
+  return url.toString()
+}
+
 export function mergeButton(i: MergeButtonInputs): MergeButton {
   if (!i.canMerge) return { kind: 'hidden' }
-  if (!i.isPublic) return { kind: 'unavailable', reason: PRIVATE_MERGE_REASON }
   if (i.refProblem !== null) return { kind: 'unavailable', reason: i.refProblem }
   if (i.baseProtected && !i.isMaintainer) return { kind: 'protected', label: 'Protected branch — maintainers only' }
-  if (i.narrow) return { kind: 'mobile', label: 'Use a desktop browser for this step' }
+  if (i.narrow) return { kind: 'mobile', reason: PHONE_MERGE_REASON }
   if (!i.baseLoaded) return { kind: 'unavailable', reason: 'Load the base repo to merge (see Files changed below).' }
   const c = i.check
   if (c === null) return { kind: 'checking' }
@@ -333,7 +360,7 @@ export function mergeButton(i: MergeButtonInputs): MergeButton {
     case 'conflict':
       // Lines both sides changed (git conflicts too), or a shape only git merges — renames, a moved
       // directory, binary or very large files, a .gitattributes merge rule (QW3-016).
-      return { kind: 'conflicts', label: "Can't merge in the browser — merge with `dg pr merge`", checkout: i.checkout }
+      return { kind: 'conflicts', label: 'Merge with `dg pr merge`', checkout: i.checkout }
     case 'malformed':
       return {
         kind: 'unavailable',
@@ -587,12 +614,25 @@ export function deleteBranchProblem(i: {
 }
 
 /**
+ * A merge's one toast once it ended, with what else it did: "Merged #2 and deleted the branch",
+ * "Merged #2, deleted the branch and closed #5 and #7".
+ */
+export function mergedTitle(pull: number, deletedBranch: boolean, closed: readonly number[]): string {
+  const issues = closed.map((n) => `#${n}`)
+  const closedText = issues.length === 0 ? null : `closed ${issues.length === 1 ? issues[0] : `${issues.slice(0, -1).join(', ')} and ${issues[issues.length - 1]}`}`
+  const parts = [...(deletedBranch ? ['deleted the branch'] : []), ...(closedText === null ? [] : [closedText])]
+  if (parts.length === 0) return `Merged #${pull}`
+  return parts.length === 1 ? `Merged #${pull} and ${parts[0]}` : `Merged #${pull}, ${parts[0]} and ${parts[1]}`
+}
+
+/**
  * What the merge box shows for "Delete the branch after merging":
  * - `offer`: the checkbox (the merger can write the source branch, and it may be deleted);
- * - `explain`: the checkbox shown disabled, with `reason` (the merger cannot write the source,
- *   typically a contributor's fork: the option exists, they just cannot use it here);
- * - `hide`: nothing (no source branch, a private or unresolved source, the branch must never be
- *   deleted: the base or default branch, or the default is not read yet).
+ * - `explain`: the checkbox shown disabled, with `reason` (the merger cannot write this repo's own
+ *   source branch: it is protected, or they are not a writer);
+ * - `hide`: nothing (no source branch, a private fork or an unresolved source, the branch must never be
+ *   deleted: the base or default branch, or the default is not read yet; or a contributor's fork
+ *   the merger can't write (w18): a greyed-out box there is a puzzle with no next step).
  */
 export function deleteBranchOffer(i: {
   readonly refName: string | null
@@ -605,15 +645,13 @@ export function deleteBranchOffer(i: {
   readonly defaultBranch: string | null
   readonly headOid: string
 }): { kind: 'offer' } | { kind: 'explain'; reason: string } | { kind: 'hide' } {
-  if (i.refName === null || i.source === null || i.source.visibility !== 'public' || i.canWrite === null) return { kind: 'hide' }
+  if (i.refName === null || i.source === null || i.canWrite === null) return { kind: 'hide' }
+  // A private repo's own branch is deleted through the member's session; a private fork's is not read here.
+  if (i.source.visibility !== 'public' && !(i.source.visibility === 'private' && i.source.sameRepo)) return { kind: 'hide' }
   if (i.source.sameRepo && i.refName === i.baseRefName) return { kind: 'hide' }
   if (!i.canWrite) {
-    return {
-      kind: 'explain',
-      reason: i.source.sameRepo
-        ? "You can't write this branch here (it is protected, or you are not a writer)."
-        : "You can't write the contributor's fork; ask them to allow edits by maintainers, or delete it from the fork.",
-    }
+    if (!i.source.sameRepo) return { kind: 'hide' }
+    return { kind: 'explain', reason: "You can't write this branch here (it is protected, or you are not a writer)." }
   }
   if (deleteBranchProblem({ refName: i.refName, sameRepo: i.source.sameRepo, baseRefName: i.baseRefName, defaultBranch: i.defaultBranch, headOid: i.headOid }) !== null) return { kind: 'hide' }
   return { kind: 'offer' }
@@ -623,10 +661,12 @@ export function deleteBranchOffer(i: {
  * Whether the merge box is on screen, given whether the viewer can merge now and whether it was
  * shown before in this page view. Once shown it stays: its own merge flips the PR to merged
  * (the viewer can no longer merge it) while it still has its last steps to report and the
- * source branch to delete, and unmounting it then would drop both silently.
+ * source branch to delete, and unmounting it then would drop both silently. A PR closed without
+ * merging has nothing left for it (w18: a live Merge button stayed under "Closed"), nor has a PR
+ * merged while no merge ran in this box (w19: another tab's merge left a live Merge button).
  */
-export function mergeBoxShown(canMerge: boolean, shownBefore: boolean): boolean {
-  return canMerge || shownBefore
+export function mergeBoxShown(canMerge: boolean, shownBefore: boolean, closedUnmerged = false, mergedElsewhere = false): boolean {
+  return canMerge || (shownBefore && !closedUnmerged && !mergedElsewhere)
 }
 
 /**

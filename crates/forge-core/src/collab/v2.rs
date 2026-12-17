@@ -3545,9 +3545,14 @@ impl<'a> Collab<'a> {
             identity,
             bridge,
         };
-        // a key source with no ENCRYPTION key at all (a limited `dg auth login` key): say so
+        // a key source with no ENCRYPTION key (and no matching DASH_FORGE_REPO_KEY): say so
         // (E306) rather than "no maintainer wrapped the key to you" (E307)
-        if signer.encryption_keys(repo).is_empty() {
+        let has_key = if repo.visibility == Visibility::Private {
+            signer.can_open_private(repo)?
+        } else {
+            !signer.encryption_keys(repo).is_empty()
+        };
+        if !has_key {
             if repo.visibility != Visibility::Private {
                 return Err(crate::keyring::no_members_encryption_key_held(&format!(
                     "members-only content of {}",
@@ -3994,11 +3999,11 @@ impl<'a> Collab<'a> {
         };
         if signer.encryption_keys(repo).is_empty() {
             let action = format!("members-only content of {}", repo.display());
-            let core = &repo.forge().core;
+            let forge = repo.forge();
             let on_chain = identity
                 .public_keys()
                 .iter()
-                .any(|k| k.is_usable_encryption_key(core));
+                .any(|k| k.is_usable_encryption_key(&forge.core, forge.user.as_deref()));
             return Err(if on_chain {
                 crate::keyring::no_members_encryption_key_held(&action)
             } else {
@@ -7813,8 +7818,11 @@ impl<'a> Collab<'a> {
             Err(Error::NotFound) => Vec::new(),
             Err(e) => return Err(e),
         };
-        Ok(crate::keyring::recipient_key(&found, &repo.forge().core)
-            .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok()))
+        let forge = repo.forge();
+        Ok(
+            platform::best_encryption_key(&found, &forge.core, forge.user.as_deref())
+                .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok()),
+        )
     }
 
     /// Refuse, before anything is signed, an edit of a document the signer does not own.

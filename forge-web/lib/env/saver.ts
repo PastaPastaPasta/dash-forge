@@ -1,7 +1,7 @@
 /**
  * {@link EnvSaver} over the SDK and this browser's vault: the maintainer check, the signer's
  * newest usable encryption key held here, each person's usable key (forge-core
- * `recipient_key`), the seal (the key opened from the vault for the call and wiped after), and
+ * `best_encryption_key`), the seal (the key opened from the vault for the call and wiped after), and
  * the store as `dg` does it: one Platform chunk, then the kind-8 `packManifest` naming what it
  * supersedes (forge-core `RepoService::store_env_snapshot`).
  */
@@ -9,7 +9,7 @@
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import { PACK_KIND, type Network } from '../constants'
-import { fetchIdentityKeys, isUsableEncryptionKey, usableEncryptionKey } from '../auth/encryption-key'
+import { fetchIdentityKeys, usableEncryptionKey } from '../auth/encryption-key'
 import { VaultLockedError, storedEncryptionKeyIds, withEncryptionKeys } from '../auth/vault'
 import { bytesToHex, hexToBytes, privateId, sealKeyLetter } from '../private'
 import type { WriteAuth } from '../sdk'
@@ -29,6 +29,7 @@ const KEY_WINDOW = 8
 export function sdkEnvSaver(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef, network: Network): EnvSaver {
   const me = auth.identityId
   const core = repo.forge.core
+  const user = repo.forge.user
   return {
     me,
     requireMaintainer: async () => {
@@ -40,15 +41,15 @@ export function sdkEnvSaver(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef, network
       const held = await storedEncryptionKeyIds(network, me)
       const keys = (await fetchIdentityKeys(sdk, me)) ?? []
       // the newest held key that is still a usable encryption key of the identity
-      const usable = keys.filter((k) => held.includes(k.keyId) && isUsableEncryptionKey(k, core)).sort((a, b) => b.keyId - a.keyId)[0]
-      if (usable === undefined) {
+      const usable = usableEncryptionKey(keys.filter((k) => held.includes(k.keyId)), core, user)
+      if (usable === null) {
         throw new EnvSaveError("This browser doesn't hold a usable encryption key of yours, so it can't save an environment. Add it under Settings → Members-only and private content.")
       }
       return { identity: me, keyId: usable.keyId, publicKey: hexToBytes(usable.data) }
     },
     keysOf: async (ids) => {
       const got = await mapPooled([...ids], KEY_WINDOW, async (id): Promise<readonly [string, PersonKey | null]> => {
-        const k = usableEncryptionKey((await fetchIdentityKeys(sdk, id)) ?? [], core)
+        const k = usableEncryptionKey((await fetchIdentityKeys(sdk, id)) ?? [], core, user)
         return [id, k === null ? null : { keyId: k.keyId, publicKey: hexToBytes(k.data) }]
       })
       return new Map(got)

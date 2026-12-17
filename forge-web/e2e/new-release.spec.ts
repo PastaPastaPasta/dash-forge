@@ -51,6 +51,7 @@ async function removeAllProfiles(page: Page): Promise<void> {
   const remove = page.getByRole('button', { name: /^remove /i })
   for (let n = await remove.count(); n > 0; n = await remove.count()) {
     await remove.first().click()
+    await page.getByTestId('confirm-action').click()
     await expect(remove).toHaveCount(n - 1, { timeout: 30_000 })
   }
 }
@@ -67,7 +68,6 @@ test('r1. a non-maintainer is not offered "New release"', async ({ browser }) =>
 test('r2. a maintainer adds public storage and publishes a release with an asset', async ({ browser }) => {
   const page = await signedIn(browser, 'MAINTAINER', '/settings/storage/')
   await expect(page.getByRole('heading', { name: 'Your storage' })).toBeVisible({ timeout: 30_000 })
-  page.on('dialog', (d) => void d.accept())
   await removeAllProfiles(page)
   await page.getByTestId('tile-minio').click()
   await page.getByLabel('Profile name', { exact: true }).fill('minio-public')

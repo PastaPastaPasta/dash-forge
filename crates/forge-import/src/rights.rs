@@ -34,6 +34,8 @@ pub struct Assessment {
     pub owner: Option<String>,
     /// The account the run acts as, when known.
     pub account: Option<String>,
+    /// Whether the destination Forge repository is private (encrypted to members).
+    pub private_dest: bool,
 }
 
 /// The account named by [`ACCOUNT_ENV`], if set.
@@ -44,16 +46,34 @@ pub fn account_from_env() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// Assess `meta` of `source`, run as `account` (when known).
+/// Assess `meta` of `source`, run as `account` (when known), for a public destination.
 pub fn assess(source: &str, meta: &SourceMeta, account: Option<&str>) -> Assessment {
+    assess_for(source, meta, account, false)
+}
+
+/// Assess `meta` of `source`, run as `account` (when known), for a public or private destination.
+pub fn assess_for(
+    source: &str,
+    meta: &SourceMeta,
+    account: Option<&str>,
+    private_dest: bool,
+) -> Assessment {
     let mut warnings = Vec::new();
+    let own_private = meta.private
+        && private_dest
+        && matches!(
+            (meta.owner.as_deref(), account),
+            (Some(o), Some(a)) if o.eq_ignore_ascii_case(a)
+        );
     let licence = match &meta.license {
         License::Named(name) => name.clone(),
         License::None => {
-            warnings.push(format!(
-                "{source} reports no licence: nothing says others may copy and republish it, \
-                 and a mirror on Dash Platform cannot be taken back"
-            ));
+            if !own_private {
+                warnings.push(format!(
+                    "{source} reports no licence: nothing says others may copy and republish it, \
+                     and a mirror on Dash Platform cannot be taken back"
+                ));
+            }
             "none detected".to_string()
         }
         License::Unreported => "not reported by the source".to_string(),
@@ -72,6 +92,7 @@ pub fn assess(source: &str, meta: &SourceMeta, account: Option<&str>) -> Assessm
         warnings,
         owner: meta.owner.clone(),
         account: account.map(str::to_string),
+        private_dest,
     }
 }
 
@@ -79,13 +100,22 @@ impl Assessment {
     /// What the run prints before it asks, or goes on.
     pub fn notice(&self) -> String {
         let mut lines = vec![
-            format!(
-                "Mirroring {} publishes it on Dash Platform permanently: its commits (with \
-                 their authors' names and emails) and, with issues, pull requests or releases, \
-                 other people's text and logins. Platform cannot delete it, and later edits or \
-                 deletions at the source are not carried over.",
-                self.source
-            ),
+            if self.private_dest {
+                format!(
+                    "Mirroring {} stores an encrypted copy on Dash Platform (readable only by the \
+                     private repository's members). Platform cannot delete it, and later edits or \
+                     deletions at the source are not carried over.",
+                    self.source
+                )
+            } else {
+                format!(
+                    "Mirroring {} publishes it on Dash Platform permanently: its commits (with \
+                     their authors' names and emails) and, with issues, pull requests or releases, \
+                     other people's text and logins. Platform cannot delete it, and later edits or \
+                     deletions at the source are not carried over.",
+                    self.source
+                )
+            },
             format!("  source licence: {}", self.licence),
         ];
         match (&self.owner, &self.account) {

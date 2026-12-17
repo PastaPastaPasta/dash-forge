@@ -38,6 +38,8 @@ export interface ObjectReader {
   forTreeWalk?(): ObjectReader & { flush(): void }
   /** Shared by readers of the same objects and memos ({@link BrowseReader.memoScope}). */
   readonly memoScope?: object
+  /** Whether `oidHex` lives only in a members-only pack overlay ({@link BrowseReader.isMembersOnlyObject}). */
+  isMembersOnlyObject?(oidHex: string): boolean
 }
 
 /**

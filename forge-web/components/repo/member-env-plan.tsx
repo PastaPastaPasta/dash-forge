@@ -13,6 +13,7 @@
  * refused before anything is signed: the change would leave them saved for the wrong people.
  */
 
+import { PrivateSettingsLink } from '@/components/private-settings-link'
 import { useMemo, useState, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { creditsToDash } from '@/lib/sdk/cost'
@@ -143,7 +144,7 @@ export function useMemberEnvFlow(home: RepoHome, change: MemberChange | null, he
         <BlockedNote
           text={
             envs.state.data?.encryption === 'none'
-              ? "This repo has environments, and they're saved again for the people they cover when members change. Add your encryption key to this browser (Settings → Members-only and private content) to make this change."
+              ? <>Changing members also updates access to environments. Add your encryption key in <PrivateSettingsLink /> to continue.</>
               : "This repo has environments, and they're saved again for the people they cover when members change. Unlock your encryption key in this tab to make this change."
           }
         />
@@ -188,7 +189,7 @@ export function useMemberEnvFlow(home: RepoHome, change: MemberChange | null, he
   }
 }
 
-function BlockedNote({ text }: { text: string }): JSX.Element {
+function BlockedNote({ text }: { text: ReactNode }): JSX.Element {
   return (
     <p role="alert" className="rounded-md border border-caution/40 bg-caution/5 px-3 py-2 text-dense text-caution-700 dark:text-caution-400" data-testid="member-env-blocked">
       {text}

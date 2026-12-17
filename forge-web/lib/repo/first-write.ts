@@ -13,6 +13,7 @@
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
+import { soloMemberPart } from '../org/cost'
 import { STEADY, previewCreate, sumPreviews, type CostPreview, type FirstWrite } from '../sdk/cost'
 import { countDocuments, queryDocumentsWithProof, type DocumentQuery } from '../sdk'
 import { DOC, type RepoRef } from './contract'
@@ -223,6 +224,51 @@ export function previewRepoCreate(
       { ...firsts.rest, repo: true },
     ),
   ])
+}
+
+/**
+ * A 1-of-1 organization's repository (§12.5, `newRepoRequest` with a creator): the organization
+ * signs the public repo's documents and the creator's `maintainer`; the creator pays only the
+ * `consent` that grant needs. `org`: {@link repoCreationFirsts} of the organization; `creator`:
+ * of the signed-in member (its `contract` answers the consent's nonce, its `member` the grant's
+ * `byMember` subtree). The member's part is what the dialog shows and what its precheck admits.
+ */
+export function previewSoloRepoCreate(
+  i: Parameters<typeof previewRepoCreate>[0],
+  org: RepoCreationFirsts,
+  creator: RepoCreationFirsts,
+): { readonly member: CostPreview; readonly org: CostPreview } {
+  return {
+    member: soloMemberPart(previewCreate('consent', {}, { contract: creator.first.contract })),
+    org: sumPreviews([
+      previewRepoCreate({ ...i, visibility: 'public' }, org),
+      previewCreate('maintainer', {}, { ...org.rest, member: creator.first.member }),
+    ]),
+  }
+}
+
+/**
+ * A new PR in `repo` by `author`: the repo's first (`perRepo`), the author's first anywhere
+ * (`author`), and the author's first forge-collab write. Whether its source branch has a PR yet is
+ * left unknown.
+ */
+export async function patchFirsts(sdk: EvoSDK, repo: RepoRef, author: string): Promise<FirstWrite> {
+  const [repoFirst, authorAny, contract] = await Promise.all([
+    empty(sdk, repoSource(repo).repoQuery(DOC.patch, { orderBy: [['number', 'asc']] })),
+    empty(sdk, {
+      dataContractId: repo.forge.collab,
+      documentTypeName: DOC.patch,
+      where: [['$ownerId', '==', author]],
+      orderBy: [
+        ['repoId', 'asc'],
+        ['number', 'asc'],
+      ],
+    }),
+    contractFirst(sdk, author, repo.forge.collab),
+  ])
+  const first: Partial<Record<keyof FirstWrite, boolean>> = { ...known({ repo: repoFirst, author: authorAny, contract }) }
+  delete first.sourceRef
+  return first
 }
 
 /**

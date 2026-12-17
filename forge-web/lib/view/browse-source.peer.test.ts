@@ -12,6 +12,7 @@ vi.mock('../repo/pack-mirrors', async (orig) => {
 const peer = { mode: 'serve' as 'serve' | 'hang' | 'fail' | 'corrupt', up: true, dials: true, reads: [] as string[] }
 
 vi.mock('../storage/p2p/peer', () => ({
+  idbBlockStore: () => null,
   IpfsPeer: {
     start: async () => ({
       stats: { bytes: 0, blocks: 0, messages: 0, dials: 0, routingLookups: 0 },

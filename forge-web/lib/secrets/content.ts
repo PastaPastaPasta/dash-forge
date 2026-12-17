@@ -4,11 +4,13 @@
  * as the Rust crate's byte offsets give.
  */
 
+import { bip39Index } from './bip39-english'
 import {
   ASSIGNMENT_MAX_LEN,
   ASSIGNMENT_MIN_ENTROPY,
   ASSIGNMENT_MIN_LEN,
   AWS_ID_PREFIXES,
+  FORGE_KEY_PREFIXES,
   GITHUB_FINE_GRAINED_PREFIX,
   GITHUB_PREFIXES,
   GITLAB_PREFIXES,
@@ -31,6 +33,7 @@ import {
   isAsciiUpper,
   isRustWhitespace,
   lines,
+  sha256Bytes,
   sha256d,
   shannonEntropy,
   trim,
@@ -59,7 +62,9 @@ export function scanText(text: string): Match[] {
   awsPairs(text, out)
   githubTokens(text, out)
   gitlabTokens(text, out)
-  wifs(text, out)
+  const forgeSpans = forgeKeys(text, out)
+  wifs(text, forgeSpans, out)
+  mnemonics(text, out)
   assignments(text, out)
   return out
 }
@@ -156,14 +161,14 @@ function privateKeys(text: string, out: Match[]): void {
   for (;;) {
     const start = text.indexOf(BEGIN, from)
     if (start < 0) break
-    markers++
-    if (markers > PEM_MAX_MARKERS) break
     const labelStart = start + BEGIN.length
     const labelEnd = text.indexOf(DASHES, labelStart)
     if (labelEnd < 0) break
     const label = text.slice(labelStart, labelEnd)
     from = labelEnd + DASHES.length
     if (!isPrivateKeyLabel(label) || unmatched.includes(label)) continue
+    markers++
+    if (markers > PEM_MAX_MARKERS) break
     const end = `-----END ${label}-----`
     const bodyEnd = text.indexOf(end, from)
     if (bodyEnd < 0) {
@@ -380,6 +385,64 @@ function gitlabTokens(text: string, out: Match[]): void {
   }
 }
 
+// --- Dash Forge inline keys ---------------------------------------------------------------
+
+function isNetworkLabel(s: string): boolean {
+  return s !== '' && allBy(s, (b) => isAsciiLower(b) || isAsciiDigit(b) || b === 0x2d)
+}
+
+function isBase58Id(s: string): boolean {
+  return s.length >= 32 && s.length <= 48 && allBy(s, (b) => BASE58.includes(String.fromCharCode(b)))
+}
+
+function isDigits(s: string): boolean {
+  return s !== '' && allBy(s, isAsciiDigit)
+}
+
+function isHex64(s: string): boolean {
+  return s.length === 64 && allBy(s, isHexDigit)
+}
+
+function isForgeKey(prefix: string, token: string): boolean {
+  const parts = token.split(':')
+  if (prefix === 'dfk1:') {
+    return (
+      parts.length === 5 &&
+      isNetworkLabel(parts[1] as string) &&
+      isBase58Id(parts[2] as string) &&
+      isDigits(parts[3] as string) &&
+      isWif(parts[4] as string)
+    )
+  }
+  if (prefix === 'dfrk1:') {
+    return parts.length === 4 && isBase58Id(parts[1] as string) && isDigits(parts[2] as string) && isHex64(parts[3] as string)
+  }
+  if (prefix === 'fue1:') {
+    return (
+      parts.length === 5 &&
+      isNetworkLabel(parts[1] as string) &&
+      isBase58Id(parts[2] as string) &&
+      isDigits(parts[3] as string) &&
+      isHex64(parts[4] as string)
+    )
+  }
+  return false
+}
+
+function forgeKeys(text: string, out: Match[]): Array<[number, number]> {
+  const spans: Array<[number, number]> = []
+  for (const prefix of FORGE_KEY_PREFIXES) {
+    for (const [offset, run] of prefixed(text, prefix, (b) => isAsciiAlnum(b) || b === 0x3a || b === 0x2d || b === 0x5f)) {
+      const token = trimEndBy(run, (c) => c === 0x3a)
+      if (isForgeKey(prefix, token)) {
+        spans.push([offset, offset + token.length])
+        out.push(match('forge_key', offset, token))
+      }
+    }
+  }
+  return spans
+}
+
 // --- WIF ----------------------------------------------------------------------------------
 
 /**
@@ -398,9 +461,98 @@ function isWif(w: string): boolean {
   return check.every((b, i) => digest[i] === b)
 }
 
-function wifs(text: string, out: Match[]): void {
+function wifs(text: string, covered: readonly [number, number][], out: Match[]): void {
   for (const [offset, w] of words(text, isAsciiAlnum)) {
+    if (covered.some(([s, e]) => offset >= s && offset + w.length <= e)) continue
     if (isWif(w)) out.push(match('wif', offset, w))
+  }
+}
+
+// --- BIP-39 mnemonics ---------------------------------------------------------------------
+
+function bip39ChecksumOk(indices: readonly number[]): boolean {
+  if (indices.length !== 12 && indices.length !== 24) return false
+  const buf = new Uint8Array(33)
+  let bit = 0
+  for (const idx of indices) {
+    for (let shift = 10; shift >= 0; shift--) {
+      if (((idx >>> shift) & 1) !== 0) {
+        buf[bit >>> 3] = (buf[bit >>> 3] as number) | (1 << (7 - (bit & 7)))
+      }
+      bit++
+    }
+  }
+  if (indices.length === 12) {
+    const digest = sha256Bytes(buf.subarray(0, 16))
+    return ((buf[16] as number) >>> 4) === ((digest[0] as number) >>> 4)
+  }
+  const digest = sha256Bytes(buf.subarray(0, 32))
+  return buf[32] === digest[0]
+}
+
+function flushMnemonicChain(
+  line: string,
+  lineOffset: number,
+  chain: ReadonlyArray<readonly [number, number, number]>,
+  out: Match[],
+): void {
+  if (chain.length < 12) return
+  let i = 0
+  while (i + 12 <= chain.length) {
+    let matched = 0
+    if (i + 24 <= chain.length) {
+      const idxs = chain.slice(i, i + 24).map((c) => c[2])
+      if (bip39ChecksumOk(idxs)) matched = 24
+    }
+    if (matched === 0) {
+      const idxs = chain.slice(i, i + 12).map((c) => c[2])
+      if (bip39ChecksumOk(idxs)) matched = 12
+    }
+    if (matched > 0) {
+      const start = (chain[i] as readonly [number, number, number])[0]
+      const end = (chain[i + matched - 1] as readonly [number, number, number])[1]
+      out.push(match('mnemonic', lineOffset + start, line.slice(start, end)))
+      i += matched
+    } else {
+      i++
+    }
+  }
+}
+
+function mnemonics(text: string, out: Match[]): void {
+  let lineOffset = 0
+  while (lineOffset < text.length) {
+    const nl = text.indexOf('\n', lineOffset)
+    const next = nl < 0 ? text.length : nl + 1
+    const line = trimEndBy(text.slice(lineOffset, next), (c) => c === 0x0a || c === 0x0d)
+    const chain: Array<readonly [number, number, number]> = []
+    let i = 0
+    while (i < line.length) {
+      if (!isAsciiLower(line.charCodeAt(i))) {
+        i++
+        continue
+      }
+      const start = i
+      while (i < line.length && isAsciiLower(line.charCodeAt(i))) i++
+      const end = i
+      const leftOk = start === 0 || !(isAsciiAlnum(line.charCodeAt(start - 1)) || line.charCodeAt(start - 1) === 0x5f)
+      const rightOk = end === line.length || !(isAsciiAlnum(line.charCodeAt(end)) || line.charCodeAt(end) === 0x5f)
+      const idx = leftOk && rightOk ? bip39Index(line.slice(start, end)) : undefined
+      const prev = chain[chain.length - 1]
+      const contiguous = prev !== undefined && start === prev[1] + 1 && line.charCodeAt(prev[1]) === 0x20
+      if (!contiguous) {
+        flushMnemonicChain(line, lineOffset, chain, out)
+        chain.length = 0
+      }
+      if (idx !== undefined) {
+        chain.push([start, end, idx])
+      } else {
+        flushMnemonicChain(line, lineOffset, chain, out)
+        chain.length = 0
+      }
+    }
+    flushMnemonicChain(line, lineOffset, chain, out)
+    lineOffset = next
   }
 }
 

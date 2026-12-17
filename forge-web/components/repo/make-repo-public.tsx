@@ -24,9 +24,11 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, Check, CirclePause, Globe, Loader2, Minus, X } from 'lucide-react'
-import { creditsToDash } from '@/lib/sdk/cost'
+import { creditsToDash, previewCredits } from '@/lib/sdk/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
 
+import type { ForgeContractKind } from '@/lib/deployments'
+import { writeContractKind } from '@/lib/layout'
 import type { RepoHome } from '@/lib/view'
 import { aboutDash } from '@/lib/view/audience'
 import { repoContractIds } from '@/lib/repo'
@@ -106,6 +108,7 @@ import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
 import { useSettledDpnsName } from '@/hooks/use-dpns-name'
 import { usePrivateWrite } from '@/hooks/use-private-write'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { BetaBadge } from '@/components/ui/beta-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
@@ -146,7 +149,12 @@ function interruptedStatus(s: MakePublicStatus | null): s is MakePublicStatus {
 export function MakeRepoPublic({ home, maintainer, onSaved }: { home: RepoHome; maintainer: boolean; onSaved: () => void }): JSX.Element | null {
   const repo = home.repo
   const { identity } = useAuth()
+  const guard = useWriteGuard()
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
+  const writeContracts = useMemo<readonly ForgeContractKind[]>(
+    () => [...new Set<ForgeContractKind>(['core', 'community', writeContractKind(repo.forge, 'repoKey')])],
+    [repo.forge],
+  )
   const isOwner = identity !== null && identity === repo.ownerId
   const isPrivate = repo.visibility === 'private'
   const converted = madePublic(home)
@@ -173,6 +181,7 @@ export function MakeRepoPublic({ home, maintainer, onSaved }: { home: RepoHome; 
   const dialogOpen = useRef(false)
   // Kept as it was when the dialog opened.
   const open = (start: Start): void => {
+    if (!guard.check(0, writeContracts, 'make this repo public')) return
     dialogOpen.current = true
     setDialog({ start, label: liveLabel })
   }
@@ -191,7 +200,7 @@ export function MakeRepoPublic({ home, maintainer, onSaved }: { home: RepoHome; 
   const panel = (() => {
     if (!relevant) return null
     if (interrupted) {
-      return <InterruptedPanel status={st} label={liveLabel} labelReady={labelReady} isOwner={isOwner} inFlight={inFlight} onFinish={open} />
+      return <InterruptedPanel status={st} label={liveLabel} labelReady={labelReady} isOwner={isOwner} inFlight={inFlight} disabledReason={guard.disabledReason} onFinish={open} />
     }
     if (!isPrivate) {
       // made public with Code only and finished: its owner may publish the rest
@@ -207,7 +216,7 @@ export function MakeRepoPublic({ home, maintainer, onSaved }: { home: RepoHome; 
             </p>
             <p className="text-[12px] text-anvil-500 dark:text-anvil-400">{EVERYTHING_LATER_TEXT}</p>
           </div>
-          <Button variant="outline" disabled={inFlight || !labelReady} onClick={() => open({ kind: 'everything' })} data-testid="make-public-everything-open">
+          <Button variant="outline" disabled={inFlight || !labelReady || guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={() => open({ kind: 'everything' })} data-testid="make-public-everything-open">
             Make everything public…
           </Button>
         </div>
@@ -227,7 +236,8 @@ export function MakeRepoPublic({ home, maintainer, onSaved }: { home: RepoHome; 
         {isOwner ? (
           <Button
             variant="outline"
-            disabled={oneWay.data === false || !oneWay.settled || !status.settled || !labelReady || inFlight}
+            disabled={oneWay.data === false || !oneWay.settled || !status.settled || !labelReady || inFlight || guard.disabledReason !== null}
+            title={guard.disabledReason ?? undefined}
             onClick={() => open({ kind: 'new' })}
             data-testid="make-public-open"
           >
@@ -288,6 +298,7 @@ function InterruptedPanel({
   labelReady,
   isOwner,
   inFlight,
+  disabledReason,
   onFinish,
 }: {
   status: MakePublicStatus
@@ -297,6 +308,7 @@ function InterruptedPanel({
   isOwner: boolean
   /** A step of the last run is still signing: Finish waits for it. */
   inFlight: boolean
+  disabledReason: string | null
   onFinish: (start: Start) => void
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
@@ -363,7 +375,7 @@ function InterruptedPanel({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {passed && isOwner ? (
           <>
-            <Button variant="danger" disabled={!labelReady || inFlight} onClick={() => onFinish({ kind: 'new', startOver: { at: boundaryAt, mode: boundaryMode } })} data-testid="make-public-start-over">
+            <Button variant="danger" disabled={!labelReady || inFlight || disabledReason !== null} title={disabledReason ?? undefined} onClick={() => onFinish({ kind: 'new', startOver: { at: boundaryAt, mode: boundaryMode } })} data-testid="make-public-start-over">
               Start again…
             </Button>
             <span className="min-w-0 text-[12px] text-anvil-500 dark:text-anvil-400 [overflow-wrap:anywhere]">
@@ -372,7 +384,7 @@ function InterruptedPanel({
           </>
         ) : null}
         {canFinish ? (
-          <Button variant="danger" disabled={!labelReady || inFlight} onClick={finish} data-testid="make-public-finish">
+          <Button variant="danger" disabled={!labelReady || inFlight || disabledReason !== null} title={disabledReason ?? undefined} onClick={finish} data-testid="make-public-finish">
             Finish
           </Button>
         ) : null}
@@ -504,6 +516,11 @@ function MakePublicDialog({
   onSettled: () => void
 }): JSX.Element {
   const write = usePrivateWrite(home.repo)
+  const guard = useWriteGuard()
+  const writeContracts = useMemo<readonly ForgeContractKind[]>(
+    () => [...new Set<ForgeContractKind>(['core', 'community', writeContractKind(home.repo.forge, 'repoKey')])],
+    [home.repo.forge],
+  )
   const contextRef = useRef(write.context)
   contextRef.current = write.context
   const hasContext = write.context !== null
@@ -604,6 +621,8 @@ function MakePublicDialog({
     async (m: MakePublicMode): Promise<void> => {
       const c = contextRef.current
       if (c === null) return
+      const need = check !== null ? previewCredits(check.estimate[m].credits) : 0
+      if (!guard.check(need, writeContracts, 'make this repo public')) return
       const upload = uploadRef.current
       if (upload.upload === null) {
         const error = new MakePublicError(upload.storageError ?? 'Reading your storage settings.')
@@ -676,6 +695,7 @@ function MakePublicDialog({
         setRun((r) => (r === null ? r : { ...r, checking: null, outcome }))
       } catch (e) {
         if (ctl.signal.aborted || isAbort(e)) return
+        void guard.failed(e)
         const secrets = e instanceof MakePublicError ? (e.secrets ?? []) : []
         if (secrets.length > 0) setExtraSecrets((prev) => uniqueSecrets([...prev, ...secrets]))
         if (!landed && !resume) {
@@ -696,7 +716,7 @@ function MakePublicDialog({
         onSettled()
       }
     },
-    [allowed, home.repo.repoId, label, onLanded, onSettled, selected, start, words],
+    [allowed, check, guard, home.repo.repoId, label, onLanded, onSettled, selected, start, words, writeContracts],
   )
 
   // Finish the recorded run as soon as this tab can.
@@ -717,6 +737,7 @@ function MakePublicDialog({
   const typedWords = startOver !== undefined ? START_OVER_WORDS(label) : MAKE_PUBLIC_WORDS(label)
   /** Why Make public is disabled, or null when it isn't. */
   const why = ((): string | null => {
+    if (guard.disabledReason !== null) return guard.disabledReason
     if (!hasContext) return 'Unlock this tab to continue.'
     if (busy) return STILL_WORKING
     if (check === null) return checkError !== null ? runErrorText(checkError, CHECK_STOPPED) : 'The check is still running.'
@@ -802,7 +823,7 @@ function MakePublicDialog({
             <p>{runErrorText(run.error)}</p>
             {!locked && !mergeUpload.storageNeedsUnlock ? <PublicationEncryptionUnlock error={run.error} /> : null}
             <SecretAcks findings={findings} allowed={allowed} onAllow={allow} />
-            <Button size="sm" variant="outline" disabled={unacked.length > 0 || locked || !uploadReady} onClick={() => void go(run.mode)} data-testid="make-public-retry">
+            <Button size="sm" variant="outline" disabled={unacked.length > 0 || locked || !uploadReady || guard.disabledReason !== null} title={guard.disabledReason ?? undefined} onClick={() => void go(run.mode)} data-testid="make-public-retry">
               Try again
             </Button>
           </div>

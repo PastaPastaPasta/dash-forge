@@ -25,7 +25,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync, type AsyncState } from '@/hooks/use-async'
 import { invalidateBrowseContext, loadBrowseContextCached, loadRepoHome, type RepoHome, type RepoHomeRefs } from '@/lib/view'
-import { awaitingOwnRefMoves, forgetOwnRefMoves, showsOwnRefMoves } from '@/lib/view/own-ref-moves'
+import { awaitingOwnRefMoves, forgetOwnRefMoves, OWN_MOVE_ATTEMPTS, showsOwnRefMoves } from '@/lib/view/own-ref-moves'
 import { retryUntil, retryWhileMissing } from '@/lib/view/retry'
 import { homeStage, startHomeStages, subscribeHomeStage } from '@/lib/view/home-progress'
 import type { HomeStage } from '@/lib/view/home-progress'
@@ -71,6 +71,37 @@ interface HomeCacheEntry {
 }
 const homeCache = new Map<string, HomeCacheEntry>()
 
+/**
+ * A list page's home without its refs (`loadRepoHome`'s `early`), by cache key, with the load that
+ * told it: shown only while that load is its key's current one and still reading, never cached as
+ * the home.
+ */
+const earlyHomes = new Map<string, { readonly home: RepoHome; readonly load: HomeCacheEntry }>()
+const earlyListeners = new Set<() => void>()
+
+function noteEarlyHome(key: string, load: HomeCacheEntry, home: RepoHome | undefined): void {
+  if (home === undefined) {
+    if (earlyHomes.get(key)?.load !== load) return
+    earlyHomes.delete(key)
+  } else {
+    // The first attempt's only: a re-read for this tab's own ref move keeps the home already shown.
+    if (homeCache.get(key) !== load || load.settled !== undefined || earlyHomes.get(key)?.load === load) return
+    earlyHomes.set(key, { home, load })
+  }
+  for (const l of earlyListeners) l()
+}
+
+/** The early home of `key`'s current, unsettled load, if one was told. */
+function earlyHomeOf(key: string): RepoHome | undefined {
+  const held = earlyHomes.get(key)
+  return held !== undefined && homeCache.get(key) === held.load && held.load.settled === undefined ? held.home : undefined
+}
+
+function subscribeEarlyHome(listener: () => void): () => void {
+  earlyListeners.add(listener)
+  return () => earlyListeners.delete(listener)
+}
+
 /** What a home of the default branch alone adds to its address's key. */
 const DEFAULT_REFS_SUFFIX = '\u0000refs=default'
 
@@ -111,9 +142,6 @@ onRepoContentWritten((repo) => {
   }
 })
 
-/** Read attempts (1.5 s apart) a home read gets to show a ref this tab just moved (L-09). */
-const OWN_MOVE_ATTEMPTS = 8
-
 /**
  * What a home load starts the moment the repo's document is read, alongside the refs, so none of
  * it waits for the home:
@@ -139,11 +167,16 @@ export function onFound(sdk: EvoSDK, network: Network, browse: boolean, totals: 
 
 function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs): HomeCacheEntry {
   const onStage = startHomeStages(key)
-  const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, onFound(sdk, network, browse, totals), { refs, onStage })
+  // This read's cache entry, made below: an early home is told only once the read has awaited.
+  const told: { entry?: HomeCacheEntry } = {}
+  const early = refs === 'default' ? (home: RepoHome): void => void (told.entry !== undefined && noteEarlyHome(key, told.entry, home)) : undefined
+  const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, onFound(sdk, network, browse, totals), { refs, onStage, early })
   // Zero extra reads unless this tab is waiting for its own ref move to show. A home of the
   // default branch alone judges only that branch's moves, and leaves the others to a full home.
   const scope = (home: RepoHome): ReadonlySet<string> | undefined => (home.refsPartial ? new Set(home.branches.map((b) => b.refName)) : undefined)
-  const shows = (home: RepoHome | null): boolean => home === null || showsOwnRefMoves(home.repo, [...home.branches, ...home.tags], scope(home))
+  // A private repo's plain home names no refs: its member's view waits for the move (`usePrivateHome`).
+  const shows = (home: RepoHome | null): boolean =>
+    home === null || home.repo.visibility === 'private' || showsOwnRefMoves(home.repo, [...home.branches, ...home.tags], scope(home))
   const attempts = awaitingOwnRefMoves() ? OWN_MOVE_ATTEMPTS : 0
   const read = retryUntil(load, shows, attempts).then((home) => {
     // One full run of re-reads is all a move gets: the next load takes the refs as they are. A
@@ -152,7 +185,10 @@ function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress
     return home
   })
   const entry: HomeCacheEntry = { at: Date.now(), promise: read }
+  told.entry = entry
   homeCache.set(key, entry)
+  const forgetEarly = (): void => noteEarlyHome(key, entry, undefined)
+  entry.promise.then(forgetEarly, forgetEarly)
   entry.promise
     .then((value) => {
       entry.settled = { value }
@@ -267,5 +303,14 @@ export function useRepoHome(
   }, [key, data, rerun])
   // A page of the default branch alone may be joining a full home's read (recorded under its key).
   const stage = useSyncExternalStore(subscribeHomeStage, () => homeCacheKeys(key).map(homeStage).find((s) => s !== undefined), () => undefined)
+  // A list page's home without its refs, from the moment its config is in until its own read
+  // settles. Held here: the store drops it when the read settles, a render before this hook's
+  // state does.
+  const told = useSyncExternalStore(subscribeEarlyHome, () => earlyHomeOf(key), () => undefined)
+  const early = useRef<{ readonly key: string; readonly home: RepoHome } | null>(null)
+  if (state.settled || state.error !== null) early.current = null
+  else if (told !== undefined) early.current = { key, home: told }
+  const shown = early.current?.key === key ? early.current.home : undefined
+  if (shown !== undefined) return { ...state, data: shown, loading: true, settled: true, reload, ready, network, stage }
   return { ...state, reload, ready, network, stage }
 }

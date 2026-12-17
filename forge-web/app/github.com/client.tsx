@@ -14,7 +14,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CopyPlus, ExternalLink, GitBranch } from 'lucide-react'
 import { Author } from '@/components/author'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
 import { UnreachableBanner } from '@/components/ui/platform-status'
@@ -71,10 +71,8 @@ export function UpstreamAliasClient(): JSX.Element {
         title="Open a GitHub repo’s mirror"
         body="Put a GitHub address after this site’s, as in /github.com/dashpay/dash, to open its mirror on Forge."
         action={
-          <Link href="/mirror/">
-            <Button variant="primary">
-              <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
-            </Button>
+          <Link href="/mirror/" className={buttonClass({ variant: 'primary' })}>
+            <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
           </Link>
         }
       />
@@ -94,8 +92,8 @@ export function UpstreamAliasClient(): JSX.Element {
         title={`No mirror of ${source} found yet`}
         body={`None of the repos named ${name.toLowerCase()} read so far mirrors it. Search to see the rest.`}
         action={
-          <Link href={`/explore/?q=${encodeURIComponent(name.toLowerCase())}`}>
-            <Button variant="primary">Search repos named {name.toLowerCase()}</Button>
+          <Link href={`/explore/?q=${encodeURIComponent(name.toLowerCase())}`} className={buttonClass({ variant: 'primary' })}>
+            Search repos named {name.toLowerCase()}
           </Link>
         }
       />
@@ -111,10 +109,8 @@ export function UpstreamAliasClient(): JSX.Element {
         body="Copy it to Forge, where nobody can take it down: automatically if you maintain it on GitHub, or from the command line."
         action={
           <div className="flex flex-wrap items-center justify-center gap-3">
-            <Link href={`/mirror/?repo=${encodeURIComponent(`${owner}/${name}`)}`} data-testid="alias-mirror">
-              <Button variant="primary">
-                <CopyPlus className="h-4 w-4" aria-hidden /> Mirror {owner}/{name}
-              </Button>
+            <Link href={`/mirror/?repo=${encodeURIComponent(`${owner}/${name}`)}`} className={buttonClass({ variant: 'primary' })} data-testid="alias-mirror">
+              <CopyPlus className="h-4 w-4" aria-hidden /> Mirror {owner}/{name}
             </Link>
             <a href={`https://${source}`} target="_blank" rel="noreferrer noopener" className="hit-area inline-flex items-center gap-1 text-dense text-forge-700 underline dark:text-forge-400">
               Open it on GitHub <ExternalLink className="h-3 w-3" aria-hidden />

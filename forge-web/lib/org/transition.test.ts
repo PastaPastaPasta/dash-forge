@@ -33,6 +33,16 @@ describe('organization transitions', () => {
     ['revoke', { action: 'delete', contractId: forge.core, documentType: 'maintainer', documentId: base58Encode(new Uint8Array(32).fill(1)) }, /Remove alice\.dash's Maintain access to acme\/widgets/],
     ['listing', { action: 'replace', contractId: forge.core, documentType: 'repo', documentId: REPO_ID, revision: 2n, data: { name: 'widgets', visibility: 'public', description: 'new words' } }, /Edit the listing of acme\/widgets: set the description to “new words”, set the visibility to “public”$/],
     ['topic', { action: 'create', contractId: contractOf(forge, 'topic'), documentType: 'topic', data: { repoId: decodeIdentifier(REPO_ID), name: 'rust' } }, /Add the topic “rust” to acme\/widgets/],
+    [
+      'config with storage',
+      {
+        action: 'create',
+        contractId: forge.core,
+        documentType: 'config',
+        data: { ...firstConfigData(decodeIdentifier(REPO_ID), 'public', { name: 'widgets', protect: true }), backend: { mode: 1, uris: ['https://ipfs.dashhq.org/ipfs/'] } },
+      },
+      /Set up acme\/widgets with default branch main, protected; files read from “https:\/\/ipfs\.dashhq\.org\/ipfs\/”$/,
+    ],
   ]
 
   for (const [label, spec, sentence] of specs) {

@@ -31,7 +31,6 @@ import { FaucetButton, FaucetLinks } from '@/components/faucet-links'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
 import { coreEndpoints } from '@/lib/auth/asset-lock'
 import { ACTIVE_NETWORK, NotDeployedError } from '@/lib/constants'
-import { typicalIssueCredits } from '@/lib/sdk'
 import { creditsAsDash } from '@/lib/view/format'
 import { isAbort } from '@/lib/sdk/facade'
 import { PHASE_TEXT, STEP_MS, connectPlatform, loadSdkLibrary, type ConnectPhase } from '@/lib/auth/connect'
@@ -50,9 +49,11 @@ import {
 import { invalidMnemonicMessage, isValidMnemonic, newMnemonic, normalizeMnemonic, quizAnswerOk, quizPositions } from '@/lib/auth/hd'
 import { errorMessage } from '@/lib/utils'
 import { deferOfferThisLoad } from '@/lib/auth/passkey-vault/offer'
+import { NameStatus, useNameAvailability } from '@/components/username-dialog'
+import { NAME_REGISTER_CREDITS, typicalIssueCredits } from '@/lib/sdk'
 import { PhraseWarning } from '@/components/auth/phrase-warning'
 
-type Step = 'loading' | 'words' | 'quiz' | 'protect' | 'fund' | 'resume'
+type Step = 'loading' | 'words' | 'quiz' | 'name' | 'protect' | 'fund' | 'resume'
 
 const STAGE_TEXT: Readonly<Record<CreateStage, string>> = {
   'waiting-deposit': 'Watching for your deposit…',
@@ -72,6 +73,8 @@ const SUGGESTED_DEPOSIT_DASH = 0.05
 export interface CreatedIdentity {
   readonly identityId: string
   readonly deposit: CreationJournal | 'unreadable' | null
+  /** The username picked at sign-up: registered (`name`), or why it was not (`error`). */
+  readonly username?: { readonly name: string; readonly error: string | null }
 }
 
 export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdentity) => void }): JSX.Element {
@@ -88,7 +91,8 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
     mnemonicRef.current = m
     setWordsShown((n) => n + 1)
   }
-  const [revealed, setRevealed] = useState(false)
+  const [visibility, setVisibility] = useState<'unseen' | 'shown' | 'hidden'>('unseen')
+  const revealed = visibility === 'shown'
   const [positions, setPositions] = useState<number[]>([])
   // The quiz answers are words of the phrase: they live in the inputs' value property only (an
   // uncontrolled input; React mirrors a controlled input's value into the `value` attribute).
@@ -130,7 +134,11 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
   }, [])
   // Cleared as soon as a run starts (start() empties it).
   const [discardWarning, setDiscardWarning] = useState<ReactNode>(null)
-  const { fields, protection, problem } = useProtection()
+  // The username picked before the passkey, so the passkey is saved under it; a resumed creation keeps the one it picked.
+  const [nameTyped, setNameTyped] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
+  const username = picked ?? journal?.username ?? null
+  const { fields, protection, problem } = useProtection(username !== null ? { passkeyName: `${username}.dash` } : {})
   const words = mnemonic?.split(' ') ?? []
   const run = useRef<AbortController | null>(null)
   // The first step: this device's unfinished creation (IndexedDB), else fresh words (the
@@ -159,6 +167,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         const m = await withTimeout(newMnemonic(), STEP_MS, 'Generating your 12 words')
         if (cancelled) return
         setMnemonic(m)
+        setVisibility('unseen')
         setPositions(quizPositions(12, 3))
         setStep('words')
       } catch (e) {
@@ -187,7 +196,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
   const quizWrong = (i: number): boolean => judged[i] === true && wrong[i] === true
   /** The words masked again and the quiz empty (its fields remount empty: so does its state). */
   const resetBackup = (): void => {
-    setRevealed(false)
+    setVisibility('hidden')
     setFilled([false, false, false])
     setWrong([false, false, false])
     setJudged([false, false, false])
@@ -258,6 +267,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         // This sheet's own run first; else (the sheet was reopened) the key the vault holds for
         // the identity, opened with the protection chosen now.
         heldKey: async (id) => (storedKey.current?.identityId === id ? storedKey.current : controller.storedKeyFor(id, protection)),
+        username,
         onStage: (s, detail) => setStage(detail ?? STAGE_TEXT[s]),
         onDeposit: setSeen,
         onCharge: (id, charge) => controller.reportCharge(id, charge),
@@ -269,11 +279,21 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
       // Kept past the journal: the welcome view checks its address for a payment the lock missed.
       const deposit = await withTimeout(readCreationJournal(network), STEP_MS, "Reading this browser's storage").then((j) => j ?? null, () => 'unreadable' as const)
       // An unreadable record is kept: a later sign-up run can still read its deposit address and check it.
+      // Cleared before the username: the identity is made, and a reload now must not ask for the words again.
       if (deposit !== 'unreadable') await clearCreationJournal(network).catch(() => undefined)
+      // The words are still here: they sign the username once, with no second ask.
+      let registered: CreatedIdentity['username']
+      if (username !== null) {
+        setStage('Registering your username…')
+        registered = await controller.registerUsername({ mnemonic: m }, username).then(
+          (name) => ({ name, error: null }),
+          (e: unknown) => ({ name: `${username}.dash`, error: errorMessage(e) }),
+        )
+      }
       setMnemonic(null)
       runWords.current = null
       storedKey.current = null
-      onDone({ identityId, deposit })
+      onDone({ identityId, deposit, ...(registered !== undefined ? { username: registered } : {}) })
     } catch (e) {
       // Drop the key this attempt unlocked in this tab (other tabs keep their sessions). A
       // session already opened and kept by an earlier step stays kept: a reload picks it up.
@@ -338,6 +358,11 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
           An identity creation is in progress on this device (deposit address <span className="font-mono">{address}</span>). Type
           your 12 words to finish it.
         </p>
+        {username !== null ? (
+          <p className="text-dense" data-testid="create-resume-username">
+            Username: <span className="font-mono">{username}.dash</span>, registered once the identity exists.
+          </p>
+        ) : null}
         <PhraseWarning />
         <Field label="Your 12 words" htmlFor="resume-words">
           <Textarea id="resume-words" ref={bindResume} onChange={(e) => setResumeWordsState(e.target.value)} className="min-h-[72px] font-mono" spellCheck={false} autoComplete="off" />
@@ -373,7 +398,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
             </li>
           ))}
         </ol>
-        <Button variant="outline" className="w-full" disabled={words.length === 0} aria-pressed={revealed} onClick={() => setRevealed((r) => !r)}>
+        <Button variant="outline" className="w-full" disabled={words.length === 0} aria-pressed={revealed} onClick={() => setVisibility(revealed ? 'hidden' : 'shown')}>
           {revealed ? 'Hide recovery phrase' : 'Reveal recovery phrase'}
         </Button>
         <div className="flex gap-2 rounded-md border border-caution/40 bg-caution/5 px-3 py-2 text-dense text-caution-700 dark:text-caution-400">
@@ -383,7 +408,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
             key in this browser.
           </span>
         </div>
-        <Button variant="primary" className="w-full" disabled={words.length === 0} onClick={() => setStep('quiz')}>
+        <Button variant="primary" className="w-full" disabled={words.length === 0 || visibility === 'unseen'} onClick={() => setStep('quiz')}>
           I wrote them down
         </Button>
       </div>
@@ -437,7 +462,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
             className="flex-1"
             disabled={!quizFilled}
             onClick={() => {
-              if (positions.length === 3 && positions.every((p, i) => quizAnswerOk(answer(i), words[p]))) setStep('protect')
+              if (positions.length === 3 && positions.every((p, i) => quizAnswerOk(answer(i), words[p]))) setStep('name')
               // Say which words are wrong rather than doing nothing.
               else setJudged([true, true, true])
             }}
@@ -446,6 +471,23 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
           </Button>
         </div>
       </div>
+    )
+  }
+
+  if (step === 'name') {
+    return (
+      <NameStep
+        typed={nameTyped}
+        onType={setNameTyped}
+        onBack={() => {
+          resetBackup()
+          setStep('quiz')
+        }}
+        onPick={(label) => {
+          setPicked(label)
+          setStep('protect')
+        }}
+      />
     )
   }
 
@@ -465,6 +507,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         </Button>
         {problem ? <p className="text-[12px] text-anvil-500 dark:text-anvil-400">{problem}</p> : null}
         <ErrorBox error={error} />
+        <Button variant="ghost" size="sm" disabled={running || preparing} onClick={() => setStep('name')}>Back</Button>
       </div>
     )
   }
@@ -497,7 +540,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         <>
           <p className="text-dense">Fund your identity with free test DASH. Once it arrives, Forge creates the identity.</p>
           {/* Once a deposit is seen, a second one would only stay on the address (fund-once). */}
-          {address && seen === 0 ? <FaucetButton url={quickFaucet} address={address} amountDash={SUGGESTED_DEPOSIT_DASH} /> : null}
+          {address && seen === 0 ? <FaucetButton url={quickFaucet} address={address} /> : null}
         </>
       ) : (
         otherWays
@@ -552,5 +595,60 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
         />
       ) : null}
     </div>
+  )
+}
+
+/**
+ * Optional, before the passkey: the username the identity gets right after it is created, and
+ * the name its passkey is saved under. Skipped, the passkey is saved as "Dash Forge" and a name
+ * can be registered later.
+ */
+function NameStep({ typed, onType, onPick, onBack }: { onBack: () => void; typed: string; onType: (t: string) => void; onPick: (label: string | null) => void }): JSX.Element {
+  const { check, label, shown, free, retry } = useNameAvailability(typed, null)
+  return (
+    <form
+      className="space-y-3"
+      data-testid="create-username"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (free && label !== null) onPick(label)
+      }}
+    >
+      <p className="text-dense font-medium">Choose a username</p>
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
+        It shows instead of your identity id (<span className="font-mono">/alice/project</span>), and your passkey is saved under it. It is
+        registered from your new balance right after the identity is created (up to {creditsAsDash(NAME_REGISTER_CREDITS)} DASH
+        <FiatNote dash={creditsToDash(NAME_REGISTER_CREDITS)} kind="bound" />).
+      </p>
+      <Field label="Username" htmlFor="create-username-input">
+        <div className="flex items-center gap-1.5">
+          <Input
+            id="create-username-input"
+            value={typed}
+            onChange={(e) => onType(e.target.value)}
+            className="font-mono"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={80}
+            aria-invalid={check.kind === 'invalid'}
+            aria-describedby="create-username-status"
+            data-testid="username-input"
+            autoFocus
+          />
+          <span className="shrink-0 font-mono text-anvil-500 dark:text-anvil-400">.dash</span>
+        </div>
+      </Field>
+      <div id="create-username-status" aria-live="polite" className="min-h-5" data-testid="username-status">
+        <NameStatus check={check} shown={shown} onPick={onType} onRetry={retry} />
+      </div>
+      <Button type="submit" variant="primary" className="w-full" disabled={!free} data-testid="create-username-continue">
+        {free && label !== null ? `Continue as ${label}.dash` : 'Continue'}
+      </Button>
+      <Button type="button" variant="ghost" size="sm" onClick={() => onPick(null)} data-testid="create-username-skip">
+        Skip for now
+      </Button>
+      <Button type="button" variant="ghost" size="sm" onClick={onBack}>Back</Button>
+    </form>
   )
 }

@@ -15,7 +15,7 @@ import type { RepoHome, SelectedRef } from '@/lib/view'
 import { findBranch, isLive, matchesRefQuery, refParamFor, splitRefPath } from '@/lib/view'
 import { compareRefNames, compareTagNames } from '@/lib/repo'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
 import { SEALED_PARAMS } from '@/lib/view/private-nav'
 import { cn } from '@/lib/utils'
@@ -275,8 +275,8 @@ export function RefDeletedState({
       title={isDefault ? 'The default branch was deleted' : 'This ref was deleted'}
       body={`${name} no longer points at a commit — it was deleted, though its push history remains on Platform.`}
       action={
-        <Link href={repoHref(isDefault ? '/repo/branches' : '/repo', addr)}>
-          <Button variant="primary">{isDefault ? 'View branches' : `Back to ${defaultBranch}`}</Button>
+        <Link href={repoHref(isDefault ? '/repo/branches' : '/repo', addr)} className={buttonClass({ variant: 'primary' })}>
+          {isDefault ? 'View branches' : `Back to ${defaultBranch}`}
         </Link>
       }
     />
@@ -334,8 +334,8 @@ export function RefNotFoundState({
       title="Ref not found"
       body={`No branch, tag or commit named ${refParam} in this repo.`}
       action={
-        <Link href={repoHref('/repo', addr)}>
-          <Button variant="primary">Back to {defaultBranch}</Button>
+        <Link href={repoHref('/repo', addr)} className={buttonClass({ variant: 'primary' })}>
+          Back to {defaultBranch}
         </Link>
       }
     />

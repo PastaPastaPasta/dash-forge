@@ -15,11 +15,13 @@
  * browser. A resumed tab asks for an unlock (`UnlockNeededError`), then carries on.
  */
 
+import { PrivateSettingsLink } from '@/components/private-settings-link'
 import { phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { Fingerprint, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useAuth } from '@/contexts/auth-context'
+import { usePasskeyName } from '@/hooks/use-passkey-name'
 import { Dialog } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
@@ -256,6 +258,7 @@ function Chip({ tone, children }: { tone: 'caution' | 'muted'; children: React.R
 function AddPasskeyDialog({ leftOut, onClose }: { leftOut: number; onClose: () => void }): JSX.Element {
   const { identity, vaults, addPlatformPasskey, isLoading } = useAuth()
   const holdsEncryption = vaults.find((v) => v.identityId === identity)?.encryptionKey === true
+  const userName = usePasskeyName(identity)
   const [withEncryption, setWithEncryption] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
@@ -266,7 +269,7 @@ function AddPasskeyDialog({ leftOut, onClose }: { leftOut: number; onClose: () =
     setWorking(true)
     setError(null)
     try {
-      await addPlatformPasskey({ includeEncryptionKey: withEncryption })
+      await addPlatformPasskey({ includeEncryptionKey: withEncryption, userName })
       onClose()
     } catch (e) {
       if (e instanceof UnlockNeededError) setNeedsUnlock(true)
@@ -318,7 +321,7 @@ function AddPasskeyDialog({ leftOut, onClose }: { leftOut: number; onClose: () =
               <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">
                 {holdsEncryption
                   ? 'The new device then opens private repos too.'
-                  : "This browser doesn't hold your encryption key. Add it in Settings → Members-only and private content first."}
+                  : <>This browser doesn&apos;t hold your encryption key. Add it in <PrivateSettingsLink /> first.</>}
               </span>
             </span>
           </label>

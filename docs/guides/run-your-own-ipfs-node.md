@@ -19,6 +19,18 @@ You need `dg` ([Installing](../INSTALL.md)), the system `tar` command, and a net
 
 ## One command
 
+First, install `dg` if `dg --version` doesn't answer yet:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"   # if the installer says ~/.local/bin is not on your PATH
+dg --version
+```
+
+The script checks the download's SHA-256 and puts `dg` and `git-remote-dash` in `~/.local/bin`. To keep that folder on your `PATH`, add the `export` line to your shell's startup file (the installer prints the exact line). On Windows (use WSL), older Linux, or to check the download further, see [Installing](../INSTALL.md).
+
+Then:
+
 ```sh
 dg ipfs up
 ```

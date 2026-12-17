@@ -21,8 +21,10 @@ export const ALLOW_FILE = '.forge/secret-scan-allow'
 export const ALLOW_PUSH_OPTION = 'allow-secret'
 /** Fewest base64 characters in a PEM body for it to be a key. */
 export const PEM_MIN_BODY = 64
-/** `-----BEGIN ` markers examined per file at most (a file of thousands of markers stays cheap). */
+/** Private-key `-----BEGIN ` markers examined per file at most (non-private markers do not count toward this cap). */
 export const PEM_MAX_MARKERS = 64
+/** Dash Forge inline secret key prefixes (`dfk1:`, `dfrk1:`, `fue1:`). */
+export const FORGE_KEY_PREFIXES: readonly string[] = ['dfk1:', 'dfrk1:', 'fue1:']
 /** WIF version bytes: Bitcoin mainnet (0x80), Dash mainnet (0xCC), testnet and regtest (0xEF). */
 export const WIF_VERSIONS: readonly number[] = [0x80, 0xcc, 0xef]
 /** GitHub token prefixes whose last six characters are a CRC32 checksum. */
@@ -88,7 +90,9 @@ export const RULES = [
   'github_token',
   'gitlab_token',
   'unverified_token',
+  'forge_key',
   'wif',
+  'mnemonic',
   'secret_assignment',
 ] as const
 
@@ -107,7 +111,10 @@ export function ruleRefuses(rule: Rule): boolean {
     rule === 'private_key' ||
     rule === 'aws_key_pair' ||
     rule === 'github_token' ||
-    rule === 'gitlab_token'
+    rule === 'gitlab_token' ||
+    rule === 'forge_key' ||
+    rule === 'wif' ||
+    rule === 'mnemonic'
   )
 }
 
@@ -119,7 +126,9 @@ const DESCRIPTIONS: Readonly<Record<Rule, string>> = {
   github_token: 'holds a GitHub token',
   gitlab_token: 'holds a GitLab token',
   unverified_token: 'holds what looks like a GitHub or GitLab token',
+  forge_key: 'holds a Dash Forge secret key',
   wif: 'holds what looks like a Dash or Bitcoin private key',
+  mnemonic: 'holds a BIP-39 recovery phrase',
   secret_assignment: 'sets a secret-named value to a random-looking string',
 }
 

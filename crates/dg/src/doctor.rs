@@ -218,6 +218,10 @@ pub async fn run(ctx: &Ctx, fix: bool) -> Result<()> {
         &mut network,
         check_contracts(&ctx.target, unchosen_undeployed(ctx)),
     );
+    let profiles = match StorageProfiles::load() {
+        Ok(local) => Ok(crate::sync::merged(ctx, &local).await),
+        Err(e) => Err(e),
+    };
     let mut sections = vec![
         Section {
             title: "toolchain",
@@ -237,7 +241,7 @@ pub async fn run(ctx: &Ctx, fix: bool) -> Result<()> {
         },
         Section {
             title: "storage",
-            checks: check_storage(ctx).await,
+            checks: check_storage(ctx, &profiles).await,
         },
         Section {
             title: "read gateways",
@@ -245,7 +249,7 @@ pub async fn run(ctx: &Ctx, fix: bool) -> Result<()> {
         },
         Section {
             title: "git config",
-            checks: check_git_config(ctx),
+            checks: check_git_config(ctx, &profiles),
         },
         Section {
             title: "pack copies",
@@ -908,8 +912,42 @@ async fn check_network(ctx: &Ctx) -> Vec<Check> {
             "run it again in a minute (a different node is asked)",
         ),
     });
+    out.push(quorum_check_row(client.cross_check_quorums().await));
     out.extend(check_forge_v2(&client, &ctx.target).await);
     out
+}
+
+/// The `quorums` row: compare quorum keys from the configured quorum service against an
+/// independent DAPI `getCurrentQuorumsInfo` response.
+fn quorum_check_row(result: forge_core::platform::QuorumCrossCheck) -> Check {
+    use forge_core::platform::QuorumCrossCheck;
+    match result {
+        QuorumCrossCheck::Agreed { primary, overlap } => Check::ok(
+            "quorums",
+            format!(
+                "{primary} agrees with DAPI on {}",
+                crate::fmt::plural_with(overlap, "active quorum", "active quorums")
+            ),
+        ),
+        QuorumCrossCheck::Single { primary, reason } => Check::warn(
+            "quorums",
+            format!("only {primary} answered ({reason})"),
+            "run `dg doctor` again; proofs currently rely on a single quorum source until DAPI agrees",
+        ),
+        QuorumCrossCheck::Unavailable { reason } => Check::warn(
+            "quorums",
+            format!("could not compare quorum keys: {reason}"),
+            "run `dg doctor` again in a minute",
+        ),
+        QuorumCrossCheck::Mismatch { primary, quorums } => Check::fail(
+            "quorums",
+            format!(
+                "{primary} disagrees with DAPI on quorum key(s): {}",
+                quorums.join(", ")
+            ),
+            "stop and check `--quorum-url` / network settings: the quorum service and DAPI disagree on threshold keys",
+        ),
+    }
 }
 
 /// The contracts section: one `forge-v2` row (QW-083 printed it under network and again
@@ -1033,10 +1071,20 @@ fn check_contracts(target: &NetworkTarget, fresh_install: bool) -> Check {
 
 // --- storage -----------------------------------------------------------------------------
 
-async fn check_storage(ctx: &Ctx) -> Vec<Check> {
+async fn check_storage(
+    ctx: &Ctx,
+    profiles: &forge_core::Result<forge_core::user_sync::Effective>,
+) -> Vec<Check> {
     let sync = match crate::sync::state(ctx) {
         crate::sync::SyncState::Unavailable => None,
-        crate::sync::SyncState::Off => Some(Check::ok("settings sync", crate::sync::off_hint(ctx))),
+        crate::sync::SyncState::Off => Some(match crate::sync::off_reason(ctx).await {
+            crate::sync::OffReason::HeldElsewhere => Check::warn(
+                "settings sync",
+                "on for your identity, but this computer doesn't hold its sync key",
+                "run `dg storage sync add-key`",
+            ),
+            reason => Check::ok("settings sync", reason.line()),
+        }),
         crate::sync::SyncState::Locked => Some(Check::warn(
             "settings sync",
             "its key is in a passphrase-sealed file, so this run uses this computer's storage only",
@@ -1062,15 +1110,18 @@ async fn check_storage(ctx: &Ctx) -> Vec<Check> {
         }
     };
     sync.into_iter()
-        .chain(check_storage_profiles(ctx).await)
+        .chain(check_storage_profiles(ctx, profiles).await)
         .collect()
 }
 
-async fn check_storage_profiles(ctx: &Ctx) -> Vec<Check> {
+async fn check_storage_profiles(
+    ctx: &Ctx,
+    profiles: &forge_core::Result<forge_core::user_sync::Effective>,
+) -> Vec<Check> {
     let path = StorageProfiles::default_path()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    let profiles = match StorageProfiles::load() {
+    let effective = match profiles {
         Ok(p) => p,
         Err(e) => {
             return vec![Check::fail(
@@ -1080,6 +1131,7 @@ async fn check_storage_profiles(ctx: &Ctx) -> Vec<Check> {
             )]
         }
     };
+    let profiles = &effective.profiles;
     if profiles.profiles.is_empty() {
         return vec![Check::ok(
             "profiles",
@@ -1091,6 +1143,20 @@ async fn check_storage_profiles(ctx: &Ctx) -> Vec<Check> {
     }
     let http = forge_core::storage::http_client();
     let mut out = Vec::new();
+    let synced = effective
+        .origin
+        .values()
+        .filter(|o| **o == forge_core::user_sync::Origin::Synced)
+        .count();
+    if synced > 0 {
+        out.push(Check::ok(
+            "profiles",
+            format!(
+                "{} from your identity",
+                crate::fmt::plural(synced, "synced profile")
+            ),
+        ));
+    }
     for (name, profile) in &profiles.profiles {
         out.push(profile_check(name, profile));
         for w in crate::storage::publish_warnings(profile) {
@@ -1303,7 +1369,10 @@ fn gateway_checks(
 
 // --- git config --------------------------------------------------------------------------
 
-fn check_git_config(ctx: &Ctx) -> Vec<Check> {
+fn check_git_config(
+    ctx: &Ctx,
+    profiles: &forge_core::Result<forge_core::user_sync::Effective>,
+) -> Vec<Check> {
     let get = |k: &str| git_config_scoped(k).map(|(_, v)| v);
     let mut out = Vec::new();
 
@@ -1358,22 +1427,45 @@ fn check_git_config(ctx: &Ctx) -> Vec<Check> {
         get("dash.replicas").as_deref(),
         get("dash.platformFallback").as_deref(),
     );
-    out.push(match policy {
-        Err(e) => Check::fail("dash.storage", e.to_string(), "`dg storage use <profiles>` rewrites it"),
-        Ok(p) if p.is_platform_only() => Check::ok("dash.storage", platform_only_detail(storage.as_deref())),
-        Ok(p) => match StorageProfiles::load().and_then(|profiles| p.resolve(&profiles)) {
-            Ok(r) => Check::ok(
-                "dash.storage",
-                format!("{} (need {} of {})", r.target_names().join(", "), r.replicas, r.total()),
-            ),
-            Err(e) => Check::fail(
+    out.push(storage_policy_check(storage.as_deref(), policy, profiles));
+    out
+}
+
+fn storage_policy_check(
+    storage: Option<&str>,
+    policy: forge_core::Result<StoragePolicy>,
+    profiles: &forge_core::Result<forge_core::user_sync::Effective>,
+) -> Check {
+    let policy = match policy {
+        Err(e) => {
+            return Check::fail(
                 "dash.storage",
                 e.to_string(),
-                "`dg storage list` shows the profiles; `dg storage use <profiles>` sets dash.storage",
+                "`dg storage use <profiles>` rewrites it",
+            )
+        }
+        Ok(p) if p.is_platform_only() => {
+            return Check::ok("dash.storage", platform_only_detail(storage))
+        }
+        Ok(p) => p,
+    };
+    let fix = "`dg storage list` shows the profiles. Use `dg storage use <profiles>` to set dash.storage.";
+    let effective = match profiles {
+        Ok(p) => p,
+        Err(e) => return Check::fail("dash.storage", e.to_string(), fix),
+    };
+    match policy.resolve(&effective.profiles) {
+        Ok(r) => Check::ok(
+            "dash.storage",
+            format!(
+                "{} (need {} of {})",
+                r.target_names().join(", "),
+                r.replicas,
+                r.total()
             ),
-        },
-    });
-    out
+        ),
+        Err(e) => Check::fail("dash.storage", e.to_string(), fix),
+    }
 }
 
 /// The `cost guard` row: what a push does before it spends, from `dash.costWarnThreshold` and
@@ -1619,6 +1711,34 @@ fn in_git_repo() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn synced_only_profiles_are_listed_and_resolve_in_git_config() {
+        use forge_core::user_sync::{effective, SlotDoc, SLOT_STORAGE};
+        let profile = StorageProfiles::parse(
+            "[profiles.remote]
+kind = 'platform'
+",
+        )
+        .unwrap();
+        let mut slot = SlotDoc::new(SLOT_STORAGE);
+        slot.set(
+            "profile:remote",
+            1,
+            forge_core::user_sync::storage::profile_to_synced(&profile.profiles["remote"]).unwrap(),
+        );
+        let profiles = Ok(effective(&StorageProfiles::default(), Some(&slot)));
+        let ctx = Ctx::scripted(false, false, false, None);
+        let rows = check_storage_profiles(&ctx, &profiles).await;
+        assert!(rows
+            .iter()
+            .any(|r| r.detail == "1 synced profile from your identity"));
+        let policy = StoragePolicy::from_git_values(Some("remote"), None, None);
+        assert_eq!(
+            storage_policy_check(Some("remote"), policy, &profiles).status,
+            Status::Ok
+        );
+    }
 
     /// An unlimited key can spend the whole balance: doctor warns and names the fix.
     #[test]
@@ -1985,8 +2105,8 @@ mod tests {
     #[test]
     fn a_fresh_install_warns_instead_of_failing_on_testnet() {
         // L-33: the quick start's first `dg doctor` (nothing configured) exited 1 with E104, when the
-        // default network had no deployment. Testnet, the default, now has one, and so does
-        // mainnet; an unknown devnet stands in for an undeployed default.
+        // default network had no deployment. Mainnet, the default, has one, and so does
+        // testnet; an unknown devnet stands in for an undeployed default.
         let undeployed = NetworkSettings {
             network: Some("devnet".into()),
             devnet_name: Some("paloma".into()),
@@ -2007,9 +2127,10 @@ mod tests {
         );
         // Chosen explicitly, it is still the failure it was.
         assert_eq!(check_contracts(&undeployed, false).status, Status::Fail);
-        // The default network, testnet, is deployed: nothing to warn about.
-        let testnet = NetworkSettings::default().resolve().unwrap();
-        assert_eq!(check_contracts(&testnet, false).status, Status::Ok);
+        // The default network, mainnet, is deployed: nothing to warn about.
+        let mainnet = NetworkSettings::default().resolve().unwrap();
+        assert_eq!(mainnet.network.key(), "mainnet");
+        assert_eq!(check_contracts(&mainnet, false).status, Status::Ok);
     }
 
     #[test]
@@ -2226,5 +2347,35 @@ mod tests {
             scope: Some("global".into()),
         };
         assert!(network_fix_command(&moutai, &env, true).starts_with("unset DASH_FORGE_NETWORK"));
+    }
+
+    #[test]
+    fn quorum_check_row_maps_outcomes_to_statuses() {
+        use forge_core::platform::QuorumCrossCheck;
+
+        let ok = quorum_check_row(QuorumCrossCheck::Agreed {
+            primary: "quorums.mainnet.networks.dash.org".into(),
+            overlap: 4,
+        });
+        assert_eq!(ok.status, Status::Ok);
+        assert!(ok.detail.contains("4 active quorums"));
+
+        let single = quorum_check_row(QuorumCrossCheck::Single {
+            primary: "quorums.mainnet.networks.dash.org".into(),
+            reason: "node runs protocol 13".into(),
+        });
+        assert_eq!(single.status, Status::Warn);
+
+        let unavail = quorum_check_row(QuorumCrossCheck::Unavailable {
+            reason: "rotation in progress".into(),
+        });
+        assert_eq!(unavail.status, Status::Warn);
+
+        let bad = quorum_check_row(QuorumCrossCheck::Mismatch {
+            primary: "quorums.example".into(),
+            quorums: vec!["aabb".into()],
+        });
+        assert_eq!(bad.status, Status::Fail);
+        assert!(bad.detail.contains("aabb"));
     }
 }

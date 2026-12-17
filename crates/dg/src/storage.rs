@@ -16,6 +16,7 @@ use anyhow::{bail, Context, Result};
 use forge_core::user_error::{codes, UserError};
 use serde_json::json;
 
+use forge_core::backends::ipfs::{is_pinata_upload, PINATA_PSA_ENDPOINT, PINATA_UPLOAD_API};
 use forge_core::backends::{IpfsBackend, PackBackend, PackMeta, S3Backend, Uri};
 use forge_core::storage::copies::{count_copies, policy_copies, CopyCount};
 use forge_core::storage::cors::{cors_fix, kubo_cors_fix, probe_cors, provider_of};
@@ -76,9 +77,12 @@ fn secret_ref(value: Option<&String>, flag: &str) -> Result<Option<SecretRef>> {
 }
 
 /// Build a profile from `dg storage add` flags.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn profile_from_args(a: &StorageAddArgs) -> Result<Profile> {
     let kind = a.kind.ok_or_else(|| {
-        crate::errors::usage("--kind is required (s3, ipfs-kubo, ipfs-pinning-service or platform)")
+        crate::errors::usage(
+            "--kind is required (s3, ipfs-kubo, ipfs-pinning-service, pinata or platform)",
+        )
     })?;
     let s3_only = [
         ("endpoint", a.endpoint.is_some()),
@@ -157,6 +161,30 @@ pub(crate) fn profile_from_args(a: &StorageAddArgs) -> Result<Profile> {
                 )?,
                 pinning_token: secret_ref(a.pinning_token.as_ref(), "pinning-token")?
                     .context("--pinning-token is required for an ipfs-pinning-service profile")?,
+                pin_timeout_secs: a.pin_timeout_secs,
+                allow_private_uri: a.allow_private_uri,
+            })
+        }
+        ProfileKindArg::Pinata => {
+            reject(&s3_only, "pinata")?;
+            reject(
+                &[
+                    ("api", a.api.is_some()),
+                    ("gateway", a.gateway.is_some()),
+                    ("api-auth", a.api_auth.is_some()),
+                    ("pinning-endpoint", a.pinning_endpoint.is_some()),
+                ],
+                "pinata",
+            )?;
+            Profile::IpfsPinningService(PinningProfile {
+                api: PINATA_UPLOAD_API.into(),
+                gateway: None,
+                public_gateway: a.public_gateway.clone(),
+                api_auth: None,
+                pinning_endpoint: PINATA_PSA_ENDPOINT.into(),
+                pinning_token: secret_ref(a.pinning_token.as_ref(), "pinning-token")?.context(
+                    "--pinning-token (a Pinata JWT reference) is required for a pinata profile",
+                )?,
                 pin_timeout_secs: a.pin_timeout_secs,
                 allow_private_uri: a.allow_private_uri,
             })
@@ -468,6 +496,35 @@ fn profile_names(list: &str) -> Vec<String> {
     out
 }
 
+fn confirm_share(
+    ctx: &Ctx,
+    repo: &str,
+    profiles: Option<&[String]>,
+    maintainers: usize,
+    old_grants: usize,
+    slot_bytes: usize,
+) -> Result<()> {
+    let (action, grants, bytes) = match profiles {
+        None => (
+            format!("Stop sharing storage with {repo}'s maintainers"),
+            0,
+            slot_bytes,
+        ),
+        Some(names) => (
+            format!(
+                "Share {} with {} on {repo}",
+                names.join(", "),
+                crate::fmt::plural(maintainers, "maintainer")
+            ),
+            maintainers,
+            2 * slot_bytes,
+        ),
+    };
+    // One settings slot and one share, plus access to revoke or grant.
+    let writes = 2 + old_grants + grants;
+    crate::sync::confirm_writes(ctx, &action, writes, bytes, false)
+}
+
 /// `dg storage share <owner/repo> <profiles> [--copies N]` and `--stop`: set (or remove) the storage
 /// a repository's maintainers get, then lend it to them (`identity-synced-state.md` §5).
 async fn share(
@@ -478,6 +535,7 @@ async fn share(
     stop: bool,
 ) -> Result<()> {
     use forge_core::user_sync::{self as us, SlotDoc, UserSync, SLOT_STORAGE};
+    ctx.require_confirmable("dg storage share")?;
     let Some(contract) = ctx.target.v2.as_ref().and_then(|f| f.user.clone()) else {
         return Err(
             UserError::new(codes::UNSUPPORTED, "sync isn't available on this network").into(),
@@ -513,6 +571,17 @@ async fn share(
             } else {
                 share_changes(&names, copies, &repo_id, &local, current.as_ref(), at)?
             };
+            let existing = store.grants_of_repo(&me, &repo_id).await?;
+            let mut proposed = current.unwrap_or_else(|| SlotDoc::new(SLOT_STORAGE));
+            proposed.merge(&changes);
+            confirm_share(
+                ctx,
+                repo,
+                (!stop).then_some(names.as_slice()),
+                maintainers.len(),
+                existing.len(),
+                proposed.to_json()?.len(),
+            )?;
             if !changes.entries.is_empty() {
                 sync.merge_into(SLOT_STORAGE, &changes).await?;
             }
@@ -543,35 +612,43 @@ async fn share(
             "waiting": done.waiting,
             "revoked": done.revoked,
         }),
-        || {
-            if stop && !done.stopped {
-                println!("Nothing was shared with this repo's maintainers.");
-                if had_entry {
-                    println!("Your own pushes to {shown} use your default storage again.");
-                }
-            } else if stop {
-                println!(
-                    "Stopped sharing storage with {shown}'s maintainers; your own pushes to it use your default storage again. {}",
-                    forge_core::user_sync::rotate_pointer()
-                );
-                for m in &done.revoked {
-                    println!("  {m} lost access.");
-                }
-            } else {
-                println!(
-                    "{shown}'s maintainers push to {} (Platform fees stay theirs).",
-                    names.join(", ")
-                );
-                if !done.waiting.is_empty() {
-                    println!(
-                        "  {} get it after signing in with a wallet once",
-                        done.waiting.join(", ")
-                    );
-                }
-            }
-        },
+        || print_shared(&shown, &names, &done, stop, had_entry),
     );
     Ok(())
+}
+
+fn print_shared(
+    shown: &str,
+    names: &[String],
+    done: &forge_core::user_sync::Reconciled,
+    stop: bool,
+    had_entry: bool,
+) {
+    if stop && !done.stopped {
+        println!("Nothing was shared with this repo's maintainers.");
+        if had_entry {
+            println!("Your own pushes to {shown} use your default storage again.");
+        }
+    } else if stop {
+        println!(
+            "Stopped sharing storage with {shown}'s maintainers; your own pushes to it use your default storage again. {}",
+            forge_core::user_sync::rotate_pointer()
+        );
+        for m in &done.revoked {
+            println!("  {m} lost access.");
+        }
+    } else {
+        println!(
+            "{shown}'s maintainers push to {} (Platform fees stay theirs).",
+            names.join(", ")
+        );
+        if !done.waiting.is_empty() {
+            println!(
+                "  {} get it after signing in with a wallet once",
+                done.waiting.join(", ")
+            );
+        }
+    }
 }
 
 /// A one-line, secret-free description of a profile.
@@ -593,6 +670,7 @@ fn describe(profile: &Profile) -> String {
             )
         ),
         Profile::IpfsKubo(p) => format!("kubo {}", p.api),
+        Profile::IpfsPinningService(p) if is_pinata_upload(&p.api) => "Pinata (no node)".into(),
         Profile::IpfsPinningService(p) => format!("kubo {} + pins {}", p.api, p.pinning_endpoint),
         Profile::Platform(_) => "on-chain chunk documents".into(),
     }
@@ -645,6 +723,10 @@ async fn list(ctx: &Ctx) -> Result<()> {
         },
         _ => false,
     };
+    let off_line = match &sync {
+        crate::sync::SyncState::Off if !ctx.json => crate::sync::off_reason(ctx).await.line(),
+        _ => "",
+    };
     ctx.emit(
         json!({
             "path": path.display().to_string(),
@@ -685,7 +767,7 @@ async fn list(ctx: &Ctx) -> Result<()> {
                 crate::sync::SyncState::On { .. } => {
                     println!("Synced with your identity: profiles marked synced come from another device.");
                 }
-                crate::sync::SyncState::Off => println!("{}", crate::sync::off_hint(ctx)),
+                crate::sync::SyncState::Off => println!("{off_line}"),
                 crate::sync::SyncState::Locked => println!(
                     "Settings sync is off for this run: its key is in a passphrase-sealed file; set DASH_FORGE_PASSPHRASE to use it"
                 ),
@@ -1160,6 +1242,7 @@ async fn test_s3(p: &S3Profile, http: &reqwest::Client, r: &mut Report) {
     });
 }
 
+#[allow(clippy::too_many_lines)]
 async fn test_ipfs(
     profile: &Profile,
     http: &reqwest::Client,
@@ -1171,21 +1254,42 @@ async fn test_ipfs(
         Profile::IpfsPinningService(p) => (&p.api, &p.gateway, &p.public_gateway, &p.api_auth),
         _ => return,
     };
-    let Some(auth) = r.check(
-        "credentials",
-        auth_override.map_or_else(
-            || api_auth.as_ref().map(SecretRef::resolve).transpose(),
-            |value| Ok(Some(forge_core::keystore::Secret::new(value))),
-        ),
-        |a| {
-            if a.is_some() {
-                "RPC auth resolved".into()
-            } else {
-                "no RPC auth".into()
-            }
-        },
-    ) else {
-        return;
+    let auth = if is_pinata_upload(api) {
+        None
+    } else {
+        let Some(auth) = r.check(
+            "credentials",
+            auth_override.map_or_else(
+                || api_auth.as_ref().map(SecretRef::resolve).transpose(),
+                |value| Ok(Some(forge_core::keystore::Secret::new(value))),
+            ),
+            |a| {
+                if a.is_some() {
+                    "RPC auth resolved".into()
+                } else {
+                    "no RPC auth".into()
+                }
+            },
+        ) else {
+            return;
+        };
+        auth
+    };
+    let pinning = match profile {
+        Profile::IpfsPinningService(p) if is_pinata_upload(api) => {
+            let Some(token) = r.check("pinata jwt", p.pinning_token.resolve(), |_| {
+                format!("{} resolved", p.pinning_token)
+            }) else {
+                return;
+            };
+            Some(forge_core::backends::ipfs::PinningServiceConfig {
+                endpoint: p.pinning_endpoint.trim_end_matches('/').to_string(),
+                token,
+                timeout: forge_core::backends::ipfs::DEFAULT_PIN_TIMEOUT,
+                poll_interval: std::time::Duration::from_secs(2),
+            })
+        }
+        _ => None,
     };
     let kubo = IpfsBackend::with_client(
         forge_core::backends::ipfs::IpfsConfig {
@@ -1195,13 +1299,22 @@ async fn test_ipfs(
                 .clone()
                 .or_else(|| local_gw.clone())
                 .unwrap_or_default(),
-            pinning: None,
+            pinning,
         },
         http.clone(),
     );
-    if r.check("kubo api", kubo.version().await, |v| {
-        format!("kubo {v} at {api}")
-    })
+    let pinata = is_pinata_upload(api);
+    if r.check(
+        if pinata { "pinata key" } else { "kubo api" },
+        kubo.version().await,
+        |v| {
+            if pinata {
+                "Pinata accepted the key".into()
+            } else {
+                format!("kubo {v} at {api}")
+            }
+        },
+    )
     .is_none()
     {
         return;
@@ -1246,7 +1359,9 @@ async fn test_ipfs(
         check_shared_gateways(r, http, gateways, &cid, &body).await;
     }
     if let Profile::IpfsPinningService(p) = profile {
-        test_pinning_auth(p, http, r).await;
+        if !pinata {
+            test_pinning_auth(p, http, r).await;
+        }
     }
     r.check("cleanup", kubo.unpin(&cid).await, |()| {
         "probe unpinned".into()
@@ -1286,7 +1401,7 @@ async fn check_shared_gateways(
     if let Some((gw, _)) = results.iter().find(|(_, res)| res.is_ok()) {
         r.pass(
             "shared gateway",
-            format!("{gw} fetched the probe from this node (no public_gateway is set)"),
+            format!("{gw} fetched the probe (no public_gateway is set)"),
         );
         return;
     }
@@ -1516,11 +1631,15 @@ pub(crate) async fn existing_copies(
     };
     let (owner, name) = crate::publish::parse_dash_url(&url)
         .with_context(|| format!("remote URL {url} is not dash://<owner>/<repo>"))?;
+    let viewer = ctx.identity_id_hint();
     let read = async {
         // Reads only: no identity needed.
         let client = ctx.connect().await?;
         let handle = match &name {
-            Some(n) => forge_core::resolve::resolve_named(&client, &owner, n).await?,
+            Some(n) => {
+                forge_core::resolve::resolve_named_for(&client, &owner, viewer.as_deref(), n)
+                    .await?
+            }
             None => forge_core::resolve::resolve_id(&client, &owner).await?,
         };
         let svc = forge_core::repo::RepoService::reader(&client);
@@ -1702,10 +1821,14 @@ async fn advertised_elsewhere(ctx: &Ctx, policy: &ResolvedPolicy) -> Advertised 
     let named = name
         .as_ref()
         .map_or_else(|| owner.clone(), |n| format!("{owner}/{n}"));
+    let viewer = ctx.identity_id_hint();
     let read = async {
         let client = ctx.connect().await?;
         let handle = match &name {
-            Some(n) => forge_core::resolve::resolve_named(&client, &owner, n).await?,
+            Some(n) => {
+                forge_core::resolve::resolve_named_for(&client, &owner, viewer.as_deref(), n)
+                    .await?
+            }
             None => forge_core::resolve::resolve_id(&client, &owner).await?,
         };
         let config = forge_core::repo::RepoService::reader(&client)
@@ -1748,6 +1871,7 @@ enum Advertised {
 }
 
 async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
+    ctx.require_confirmable("dg storage advertise")?;
     // The same precedence the helper uses (forge_core::storage::policy::pick_scoped).
     let value = |remote_key: &str, key: &str| {
         pick_scoped(
@@ -1763,7 +1887,8 @@ async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
         replicas.as_deref(),
         fallback.as_deref(),
     )?;
-    let resolved = policy.resolve(&StorageProfiles::load()?)?;
+    let effective = crate::sync::merged(ctx, &StorageProfiles::load()?).await;
+    let resolved = policy.resolve(&effective.profiles)?;
     check_publishable(
         resolved.external.iter().map(|(n, p)| (n.as_str(), p)),
         None,
@@ -1772,15 +1897,17 @@ async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
     )?;
     let mode = resolved.advertised_mode();
     let uris = resolved.advertised_uris();
-    if !ctx.confirm(&format!(
-        "Advertise storage mode {mode} with read URLs {uris:?} on {repo}? (a small config write)"
-    ))? {
-        return Err(crate::errors::cancelled());
-    }
     let repo_ref = RepoRef::parse(repo)?;
     let (client, bridge, identity) = ctx.connect_with_identity().await?;
     let handle = resolve(&client, &identity, &repo_ref).await?;
     let svc = forge_core::repo::RepoService::new(&client, &identity, &bridge);
+    let next = forge_core::repo::CurrentConfig {
+        backend_mode: mode,
+        backend_uris: uris.clone(),
+        ..svc.current_config(&handle).await?
+    };
+    ctx.confirm_or_cancel(&advertise_prompt(repo, &next, ctx.fiat_price()))?;
+    let name = mode_name(mode);
     let doc = svc
         .set_backend(&handle, mode, Some(&uris))
         .await
@@ -1794,16 +1921,33 @@ async fn advertise(ctx: &Ctx, repo: &str, remote: Option<&str>) -> Result<()> {
         }),
         || match &doc {
             Some(id) => println!(
-                "Advertised mode {mode} with {} (config doc {id}).",
+                "Advertised {name} with {} (config {id}).",
                 crate::fmt::plural(uris.len(), "read URL")
             ),
             None => println!(
-                "Mode {mode} with these {} is already advertised; nothing was written.",
+                "{name} with these {} is already advertised.",
                 crate::fmt::plural(uris.len(), "read URL")
             ),
         },
     );
     Ok(())
+}
+
+fn advertise_prompt(
+    repo: &str,
+    next: &forge_core::repo::CurrentConfig,
+    price: crate::fmt::Price,
+) -> String {
+    let name = mode_name(next.backend_mode);
+    let read_from = if next.backend_uris.is_empty() {
+        String::new()
+    } else {
+        format!(" (read from {})", next.backend_uris.join(", "))
+    };
+    let cost = crate::fmt::cost_line(crate::repo_settings::config_estimate(next), price);
+    forge_core::user_error::one_line(&crate::fmt::safe(&format!(
+        "Advertise {name} on {repo}{read_from} for {cost}?"
+    )))
 }
 
 /// Probe each pack's mirror URIs and report an availability matrix. Platform-tier packs
@@ -2145,7 +2289,38 @@ async fn probe_uris(uris: &[String], reader: &PackReader) -> Vec<serde_json::Val
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn advertise_quotes_the_full_config_and_shows_urls_on_one_safe_line() {
+        use forge_core::repo::CurrentConfig;
+        let mut config = CurrentConfig {
+            backend_uris: vec!["https://bucket.example/\x1b[31m\nobjects".into()],
+            ..CurrentConfig::default()
+        };
+        let price = crate::fmt::Price::fixed_usd(30.0, true);
+        let prompt = advertise_prompt("alice/demo", &config, price);
+        assert!(prompt.contains("https://bucket.example/[31m objects"));
+        assert!(!prompt.chars().any(char::is_control));
+        config.protected_patterns = vec!["r".repeat(100)];
+        config.moved_to = Some("destination".into());
+        let larger = advertise_prompt("alice/demo", &config, price);
+        let cost = crate::fmt::cost_line(crate::repo_settings::config_estimate(&config), price);
+        assert!(larger.ends_with(&format!("for {cost}?")));
+        assert_ne!(larger, prompt);
+    }
+
     use super::*;
+
+    #[tokio::test]
+    async fn sharing_or_stopping_without_a_terminal_requires_yes_before_opening_a_repo() {
+        let ctx = Ctx::scripted(false, false, false, None);
+        for stop in [false, true] {
+            let err = share(&ctx, "alice/demo", Some("store"), None, stop)
+                .await
+                .unwrap_err();
+            assert_eq!(err.downcast_ref::<UserError>().unwrap().code, "E802");
+        }
+    }
+
     use clap::Parser as _;
 
     #[test]

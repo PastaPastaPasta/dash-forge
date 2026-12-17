@@ -415,9 +415,7 @@ pub fn select_recipient_key<'k>(
     keys: &'k [IdentityKeyInfo],
     contract_id: &str,
 ) -> Option<&'k IdentityKeyInfo> {
-    keys.iter()
-        .filter(|k| k.is_usable_encryption_key(contract_id))
-        .max_by_key(|k| k.id)
+    platform::best_encryption_key(keys, contract_id, None)
 }
 
 /// The given `ENCRYPTION` private keys (key id → key) whose public key is a usable on-chain
@@ -432,7 +430,7 @@ pub fn held_encryption_keys(
         .filter(|(id, private)| {
             on_chain.iter().any(|k| {
                 k.id == *id
-                    && k.is_usable_encryption_key(contract_id)
+                    && k.is_usable_encryption_key(contract_id, None)
                     && k.public_key.as_slice() == private.public_key().as_slice()
             })
         })
@@ -468,7 +466,7 @@ pub fn decrypt_secret(
         .ok_or(SecretError::RelayKeyNotHeld(hook.relay_key_id))?;
     let sender = writer_keys
         .iter()
-        .find(|k| k.id == hook.sender_key_id && k.is_usable_encryption_key(contract_id))
+        .find(|k| k.id == hook.sender_key_id && k.is_usable_encryption_key(contract_id, None))
         .ok_or(SecretError::SenderKeyUnusable(hook.sender_key_id))?;
     let secret = envelope::decrypt(relay_key, &sender.public_key, &hook.secret)
         .map_err(|e| SecretError::Undecryptable(e.to_string()))?;

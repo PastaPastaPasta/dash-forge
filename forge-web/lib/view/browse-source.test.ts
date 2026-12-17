@@ -471,6 +471,13 @@ describe('packRef ordering (assumption a)', () => {
     // The pack pushed after the locator (t=300) is outside its packRef space.
     await expect(src.fetchRange(2, 0, 1)).rejects.toThrow(/out of range/)
   })
+
+  it("leaves a private repo's pack sizes unknown: sizeBytes is the sealed length, past the plaintext the offsets address", () => {
+    const packs = [gitPack('aa', 100, 'x')]
+    expect(buildPackSource(sdk, REPO, packs).sizeOf?.(0)).toBe(packs[0]!.sizeBytes)
+    const priv = { ...REPO, visibility: 'private', session: {} } as unknown as RepoRef
+    expect(buildPackSource(sdk, priv, packs).sizeOf?.(0)).toBeUndefined()
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -1269,6 +1276,32 @@ describe('fork pack via a platform:// locator', () => {
     } finally {
       overrideMirroredBytesKept(null)
       mirrorUris.value = []
+      vi.unstubAllGlobals()
+      resetExternalFetchState()
+      resetContentChecks()
+    }
+  })
+
+  it('hardens mirror fetch options and bounds memory on ranged reads that ignore Range', async () => {
+    const { sdk } = parentSdk(bytes)
+    const inits: (RequestInit | undefined)[] = []
+    vi.stubGlobal('fetch', (_url: string, init?: RequestInit) => {
+      inits.push(init)
+      // Host ignores Range and returns more bytes than the manifest claims.
+      return Promise.resolve(new Response(new Uint8Array(total + 1024), { status: 200 }))
+    })
+    const manifest: PackManifest = {
+      ...forkManifest('https://oversize.example/p'),
+      uris: ['https://oversize.example/p'],
+    }
+    try {
+      await expect(artifactRangeFetch(sdk, FORK, manifest)(0, 8)).rejects.toThrow(/served more bytes than the manifest records/)
+      expect(inits[0]).toMatchObject({
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
+      })
+    } finally {
       vi.unstubAllGlobals()
       resetExternalFetchState()
       resetContentChecks()

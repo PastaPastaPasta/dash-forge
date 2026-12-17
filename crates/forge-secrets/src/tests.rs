@@ -76,7 +76,14 @@ fn a_new_env_refuses_and_its_example_passes() {
 fn test_folders_and_history_warn() {
     assert!(is_test_path("test/key.pem"));
     assert!(is_test_path("a/testdata/b/key.pem"));
+    assert!(is_test_path("src/wallet.test.ts"));
+    assert!(is_test_path("src/wallet.spec.tsx"));
+    assert!(is_test_path("crates/forge-secrets/src/tests.rs"));
+    assert!(is_test_path("crates/forge-core/src/org/vector_tests.rs"));
+    assert!(is_test_path("pkg/auth_test.go"));
     assert!(!is_test_path("test"));
+    assert!(!is_test_path(".test.ts"));
+    assert!(!is_test_path("src/attest.rs"));
     assert!(!is_test_path("latest/key.pem"));
     let f = &scan_file("test/key.pem", pem().as_bytes())[0];
     assert_eq!(f.rule, Rule::PrivateKey);
@@ -150,15 +157,57 @@ fn private_key_markers_need_a_body() {
 }
 
 #[test]
-fn wifs_warn_and_need_their_checksum() {
+fn wifs_refuse_outside_tests_and_need_their_checksum() {
     // Dash Core src/test/data/key_io_valid.json (public test vectors).
     let w = "XK9kG3y8JeDgSNrXdomWiCiBMs7D2eNJSrux1rx7GuGLWpMxEH3w";
     let f = scan_file("contrib/k.py", format!("K = '{w}'\n").as_bytes());
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].rule, Rule::Wif);
-    assert_eq!(verdict(&f[0], false).reason, Some(WarnReason::Rule));
+    assert_eq!(verdict(&f[0], false).severity, Severity::Refuse);
+    let in_test = scan_file("test/k.py", format!("K = '{w}'\n").as_bytes());
+    assert_eq!(
+        verdict(&in_test[0], false).reason,
+        Some(WarnReason::TestPath)
+    );
     let bad = format!("{}v", &w[..w.len() - 1]);
     assert!(rules("k.py", &format!("K = '{bad}'\n")).is_empty());
+}
+
+#[test]
+fn forge_keys_refuse_and_do_not_duplicate_wif() {
+    let id = "8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB";
+    let hex = "a1b2c3d4".repeat(8);
+    let wif = "cN9spWsvaxA8taS7DFMxnk1yJD2gaF2PX1npuTpy3vuZFJdwavaw";
+    let key_dfk = format!("{}{}:testnet:{id}:1:{wif}", "df", "k1");
+    let repo_key = format!("{}{}:{id}:0:{hex}", "df", "rk1");
+    let sync_key = format!("{}{}:mainnet:{id}:4:{hex}", "fu", "e1");
+    for (k, v) in [
+        ("KEY", &key_dfk),
+        ("REPO_KEY", &repo_key),
+        ("SYNC_KEY", &sync_key),
+    ] {
+        let f = scan_file("deploy.sh", format!("{k}={v}\n").as_bytes());
+        assert_eq!(f.len(), 1, "{k}: {f:?}");
+        assert_eq!(f[0].rule, Rule::ForgeKey);
+        assert_eq!(verdict(&f[0], false).severity, Severity::Refuse);
+    }
+    let placeholder = format!("{}{}:<network>:<identityId>:<keyId>:<wif>\n", "df", "k1");
+    assert!(rules("docs/auth.md", &placeholder).is_empty());
+}
+
+#[test]
+fn bip39_mnemonics_require_valid_checksum() {
+    let m12 = format!("{}about", "abandon ".repeat(11));
+    let m24 = format!("{}art", "abandon ".repeat(23));
+    let bad = format!("{}ability", "abandon ".repeat(11));
+    let f12 = scan_file("notes.txt", format!("seed: {m12}\n").as_bytes());
+    assert_eq!(f12.len(), 1);
+    assert_eq!(f12[0].rule, Rule::Mnemonic);
+    assert_eq!(verdict(&f12[0], false).severity, Severity::Refuse);
+    let f24 = scan_file("notes.txt", format!("seed: {m24}\n").as_bytes());
+    assert_eq!(f24.len(), 1);
+    assert_eq!(f24[0].rule, Rule::Mnemonic);
+    assert!(rules("notes.txt", &format!("words: {bad}\n")).is_empty());
 }
 
 #[test]
@@ -215,6 +264,12 @@ fn a_stray_begin_does_not_hide_a_later_key() {
     // Thousands of markers stay cheap and find nothing.
     let many = format!("{marker}\n").repeat(10_000);
     assert!(rules("many.txt", &many).is_empty());
+    // Over 64 public certificates before a real private key do not exhaust PEM_MAX_MARKERS.
+    let cert = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".repeat(70);
+    assert_eq!(
+        rules("bundle.pem", &format!("{cert}{}", pem())),
+        [Rule::PrivateKey]
+    );
 }
 
 #[test]

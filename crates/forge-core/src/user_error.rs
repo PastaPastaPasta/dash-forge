@@ -47,13 +47,27 @@ use crate::storage::ReplicationError;
 pub const DOCS_URL: &str =
     "https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md";
 
-/// The network this process resolved ([`set_network`]).
-static PROCESS_NETWORK: std::sync::OnceLock<Network> = std::sync::OnceLock::new();
+/// The network this process resolved ([`set_network`]), and whether only the built-in
+/// default chose it.
+static PROCESS_NETWORK: std::sync::OnceLock<(Network, bool)> = std::sync::OnceLock::new();
 
 /// Record the network this process targets, once it is resolved: an error classified without
 /// [`ErrorContext::network`] still opens the top-up bridge on it. Later calls are ignored.
 pub fn set_network(network: &Network) {
-    let _ = PROCESS_NETWORK.set(network.clone());
+    let _ = PROCESS_NETWORK.set((network.clone(), false));
+}
+
+/// [`set_network`] from a resolved target, keeping whether only the default chose it.
+pub fn set_network_target(target: &crate::network::NetworkTarget) {
+    let _ = PROCESS_NETWORK.set((target.network.clone(), target.is_default));
+}
+
+fn process_network<'a>() -> Option<&'a Network> {
+    PROCESS_NETWORK.get().map(|(n, _)| n as &Network)
+}
+
+fn process_network_is_default() -> bool {
+    PROCESS_NETWORK.get().is_some_and(|(_, d)| *d)
 }
 
 /// A repo's page in `network`'s web app ([`Network::web_origin`]).
@@ -689,9 +703,19 @@ pub struct ErrorContext<'a> {
     /// The network the command targeted: the top-up fix opens the bridge on it
     /// ([`Network::top_up_url`]). `None` = the one [`set_network`] recorded, if any.
     pub network: Option<&'a Network>,
+    /// Only the built-in default chose `network`: a miss on mainnet then names testnet.
+    pub network_is_default: bool,
 }
 
 impl ErrorContext<'_> {
+    fn network_was_default(&self) -> bool {
+        if self.network.is_some() {
+            self.network_is_default
+        } else {
+            process_network_is_default()
+        }
+    }
+
     fn headline(&self, what: &str) -> String {
         lead(self.goal, what)
     }
@@ -767,6 +791,9 @@ pub fn classify<'e>(
         .rev()
         .find_map(|l| l.downcast_ref::<CoreError>())
     {
+        if matches!(core, CoreError::NotFound) {
+            return not_found(&text, ctx);
+        }
         if let Some(u) = from_core(core, &lower, ctx) {
             return u;
         }
@@ -846,7 +873,6 @@ fn from_core(core: &CoreError, chain: &str, ctx: &ErrorContext<'_>) -> Option<Us
         .cause(format!("stopped after {fetched}: {reason}"))
         .fix("try again in a minute: a node served an incomplete page, and another node will be asked")
         .note("stopped rather than show an incomplete history"),
-        CoreError::NotFound => not_found(chain, ctx),
         CoreError::IdentityNotFound {
             identity_id,
             network,
@@ -948,6 +974,21 @@ pub fn join_fix(repo: &str, who: &str, role: &str) -> String {
 
 fn from_config(msg: &str, chain: &str, ctx: &ErrorContext<'_>) -> UserError {
     let m = msg.to_ascii_lowercase();
+    // Mistyped recovery words (`normalize_mnemonic`, `derive`): the words, not the configuration.
+    if m == "those words are not a valid recovery phrase" || m == "the recovery phrase is not valid"
+    {
+        return bad_phrase(ctx);
+    }
+    if m.contains("that key is not this identity's master key") {
+        return UserError::new(
+            codes::KEY_CANNOT_SIGN,
+            ctx.headline("that is not this identity's master key"),
+        )
+        .cause("the recovery words (or identity file) given make another identity's keys")
+        .fix("check the words and try again: the recovery phrase of the identity you are signed in as")
+        .fix("or give that identity's file instead of the words")
+        .note("nothing was written");
+    }
     if m.contains("invalid repo name") {
         return UserError::new(codes::INVALID_REPO_NAME, ctx.headline("invalid repository name"))
             .cause(msg)
@@ -1000,6 +1041,18 @@ fn from_config(msg: &str, chain: &str, ctx: &ErrorContext<'_>) -> UserError {
     UserError::new(codes::INVALID_CONFIG, ctx.headline("invalid configuration"))
         .cause(msg)
         .fix("`dg doctor` checks the network, contracts, identity and storage configuration")
+}
+
+/// E201 for recovery words that are not a valid phrase: a word not on the list, or a failed
+/// checksum (the last word is a checksum of the others).
+fn bad_phrase(ctx: &ErrorContext<'_>) -> UserError {
+    UserError::new(
+        codes::USAGE,
+        ctx.headline("those words are not a valid recovery phrase"),
+    )
+    .cause("a word is misspelled, missing or out of order")
+    .fix("check the words and try again: the words your wallet showed, in the same order")
+    .note("nothing was written")
 }
 
 /// "insufficient credits: needs X DASH, balance Y DASH", each amount with its fiat note.
@@ -1191,12 +1244,39 @@ fn not_found(chain: &str, ctx: &ErrorContext<'_>) -> UserError {
         .cause("Platform has no identity with the id in your identity file")
         .fix("select the network the identity was created on (`--network`, or sign in there: `dg auth login <file> --network <net>`); `dg auth status` shows both");
     }
-    let repo = ctx.repo_or("the repository");
-    if chain.contains("resolving") || chain.contains("fetching contract") {
-        return UserError::new(codes::NOT_FOUND, ctx.headline(&format!("{repo} was not found")))
-            .cause("there is no repository with that owner and name on this network")
+    let resolving = chain
+        .rsplit(": ")
+        .find_map(|layer| layer.strip_prefix("resolving "));
+    if resolving.is_some() || chain.contains("fetching contract") {
+        let repo = resolving.map_or("the repository", |r| r.strip_prefix("repo ").unwrap_or(r));
+        let network = ctx.network.or_else(process_network);
+        let mut err = UserError::new(codes::NOT_FOUND, ctx.headline(&format!("{repo} was not found")))
+            .cause(format!("the repository could not be found on {}", network.map_or_else(|| "this network".to_string(), Network::key)))
             .fix("check the owner id and name: `dg repo list --owner <owner identity id>` lists an owner's repositories")
             .fix("check the network: `dg doctor` shows which network and contracts are in use");
+        let other = match network {
+            Some(&Network::Testnet) => Some("mainnet"),
+            Some(&Network::Mainnet) if ctx.network_was_default() => Some("testnet"),
+            _ => None,
+        };
+        let names_the_repo = resolving.is_some()
+            && ctx.repo.is_some_and(|named| {
+                named.strip_prefix('@').unwrap_or(named) == repo || named == repo
+            });
+        if let Some(other) = other.filter(|_| names_the_repo) {
+            if !ctx.via_git {
+                err = err.fix(format!(
+                    "if you meant {other}, run this command with `--network {other}`"
+                ));
+            } else if !repo.is_empty()
+                && repo
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./@".contains(&b))
+            {
+                err = err.fix(format!("if you meant {other}, clone with `git clone -c dash.network={other} dash://{repo}`"));
+            }
+        }
+        return err;
     }
     UserError::new(codes::NOT_FOUND, ctx.headline("not found"))
         .cause("Platform returned a proof that it does not exist")
@@ -1211,7 +1291,7 @@ fn insufficient(ctx: &ErrorContext<'_>, detail: &str) -> UserError {
     .cause(detail)
     .fix(format!(
         "top up the identity from any Dash wallet at {} (`dg auth balance` shows the balance)",
-        ctx.network.or_else(|| PROCESS_NETWORK.get()).map_or_else(
+        ctx.network.or_else(process_network).map_or_else(
             || crate::network::TOP_UP_BRIDGE.to_string(),
             Network::top_up_url
         )
@@ -2285,9 +2365,11 @@ fn redact_key_values(s: &str) -> String {
             while i < chars.len() && !ends_value(chars[i]) {
                 i += 1;
             }
-            // A `dfk1:` value is left to `redact_tokens`, which keeps its non-secret
-            // network/identity/key-id prefix and drops only the WIF.
-            let dfk1 = chars[val_start..i].starts_with(&['d', 'f', 'k', '1', ':']);
+            // A `dfk1:`, `dfrk1:`, or `fue1:` value is left to `redact_tokens`, which keeps its
+            // non-secret prefix and drops only the secret material.
+            let dfk1 = chars[val_start..i].starts_with(&['d', 'f', 'k', '1', ':'])
+                || chars[val_start..i].starts_with(&['d', 'f', 'r', 'k', '1', ':'])
+                || chars[val_start..i].starts_with(&['f', 'u', 'e', '1', ':']);
             // `DASH_FORGE_KEY=<identity file>` in a fix line is a placeholder, not a value: `<`,
             // lowercase words only, then `>` or a space. A bracketed credential (`<cVt4…>`,
             // `<ghp_x1>`) has digits or capitals and is still redacted.
@@ -2370,7 +2452,7 @@ fn redact_tokens(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut token = String::new();
     for c in s.chars() {
-        if c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | '(' | ')') {
+        if c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | '(' | ')' | '&' | ';') {
             out.push_str(&redact_token(&token));
             token.clear();
             out.push(c);
@@ -2383,41 +2465,73 @@ fn redact_tokens(s: &str) -> String {
 }
 
 fn redact_token(t: &str) -> String {
-    // `…=value`: judge the value on its own (`KEY=<wif>`).
-    if let Some(eq) = t.rfind('=') {
-        let (head, value) = t.split_at(eq + 1);
-        if !value.is_empty() && !head.ends_with("dfk1:=") {
-            return format!("{head}{}", redact_token(value));
-        }
-    }
-    if let Some(pos) = t.find("dfk1:") {
+    if let Some(pos) = t.find("dfrk1:") {
         let (lead, rest) = t.split_at(pos);
         if lead
             .chars()
             .last()
             .is_none_or(|c| !c.is_ascii_alphanumeric())
         {
-            let body = &rest["dfk1:".len()..];
-            let parts: Vec<&str> = body.splitn(4, ':').collect();
-            // A fix line's template (`dfk1:…`, `dfk1:<network>:<identityId>:<keyId>:<wif>`)
-            // is shown as written: only a WIF that is itself a placeholder is kept.
-            let wif = parts.get(3).copied().unwrap_or(body);
-            let template = wif.trim_end_matches('>') == "…"
-                || (wif.starts_with('<')
-                    && wif.ends_with('>')
-                    && wif[1..wif.len() - 1]
+            let body = &rest["dfrk1:".len()..];
+            let parts: Vec<&str> = body.splitn(3, ':').collect();
+            let secret = parts.get(2).copied().unwrap_or(body);
+            let template = secret.trim_end_matches('>') == "…"
+                || (secret.starts_with('<')
+                    && secret.ends_with('>')
+                    && secret[1..secret.len() - 1]
                         .chars()
                         .all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '_')));
             if template {
                 return t.to_string();
             }
-            if parts.len() == 4 {
-                return format!(
-                    "{lead}dfk1:{}:{}:{}:{REDACTED}",
-                    parts[0], parts[1], parts[2]
-                );
+            if parts.len() == 3 {
+                return format!("{lead}dfrk1:{}:{}:{REDACTED}", parts[0], parts[1]);
             }
-            return format!("{lead}dfk1:{REDACTED}");
+            return format!("{lead}dfrk1:{REDACTED}");
+        }
+    }
+    for prefix in ["dfk1:", "fue1:"] {
+        if let Some(pos) = t.find(prefix) {
+            let (lead, rest) = t.split_at(pos);
+            if lead
+                .chars()
+                .last()
+                .is_none_or(|c| !c.is_ascii_alphanumeric())
+            {
+                let body = &rest[prefix.len()..];
+                let parts: Vec<&str> = body.splitn(4, ':').collect();
+                // A fix line's template (`dfk1:…`, `dfk1:<network>:<identityId>:<keyId>:<wif>`,
+                // `fue1:<network>:<identity>:<keyId>:<hex>`) is shown as written: only a secret
+                // that is itself a placeholder is kept.
+                let secret = parts.get(3).copied().unwrap_or(body);
+                let template = secret.trim_end_matches('>') == "…"
+                    || (secret.starts_with('<')
+                        && secret.ends_with('>')
+                        && secret[1..secret.len() - 1]
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '_' | ' ')));
+                if template {
+                    return t.to_string();
+                }
+                if parts.len() == 4 {
+                    return format!(
+                        "{lead}{prefix}{}:{}:{}:{REDACTED}",
+                        parts[0], parts[1], parts[2]
+                    );
+                }
+                return format!("{lead}{prefix}{REDACTED}");
+            }
+        }
+    }
+    // `…=value`: judge the value on its own (`KEY=<wif>`).
+    if let Some(eq) = t.rfind('=') {
+        let (head, value) = t.split_at(eq + 1);
+        if !value.is_empty()
+            && !head.ends_with("dfk1:=")
+            && !head.ends_with("dfrk1:=")
+            && !head.ends_with("fue1:=")
+        {
+            return format!("{head}{}", redact_token(value));
         }
     }
     let core = t.trim_end_matches(['.', ':', ';']);
@@ -2432,7 +2546,10 @@ fn redact_token(t: &str) -> String {
     };
     if (51..=52).contains(&core.len())
         && is_base58(core)
-        && matches!(core.chars().next(), Some('5' | 'K' | 'L' | 'c' | '9'))
+        && matches!(
+            core.chars().next(),
+            Some('5' | 'K' | 'L' | '7' | 'X' | 'c' | '9')
+        )
     {
         return format!("{REDACTED}{}", &t[core.len()..]);
     }
@@ -2862,6 +2979,7 @@ mod tests {
         retry_is_idempotent: true,
         via_git: false,
         network: None,
+        network_is_default: false,
     };
 
     /// The SDK's text for a forge-v2 writer-gate refusal: `ReferencedEntityNotFoundError`'s
@@ -3458,6 +3576,7 @@ mod tests {
         retry_is_idempotent: false,
         via_git: false,
         network: None,
+        network_is_default: false,
     };
 
     /// QW4-051: consensus refusals of role-gated writes read as role refusals (E601), not raw
@@ -3889,6 +4008,49 @@ mod tests {
         assert_eq!(u.code, "E204");
     }
 
+    /// A mistyped recovery phrase at login is E201 saying so, not E204 "invalid configuration"
+    /// pointing at `dg doctor`; a real configuration error keeps E204.
+    #[test]
+    fn a_mistyped_recovery_phrase_says_check_the_words() {
+        let login = ErrorContext {
+            goal: Some("login failed"),
+            ..ErrorContext::default()
+        };
+        for msg in [
+            "those words are not a valid recovery phrase",
+            "the recovery phrase is not valid",
+        ] {
+            let u = core_chain(CoreError::Config(msg.into()), &login);
+            assert_eq!(u.code, "E201", "{msg}");
+            assert_eq!(
+                u.message,
+                "login failed: those words are not a valid recovery phrase"
+            );
+            assert!(
+                u.fix[0].starts_with("check the words and try again"),
+                "{u:?}"
+            );
+            assert!(!u.fix.join(" ").contains("dg doctor"), "{u:?}");
+        }
+        let u = core_chain(
+            CoreError::Config("invalid devnet name \"-x\"".into()),
+            &login,
+        );
+        assert_eq!(u.code, "E204");
+        assert!(u.fix[0].contains("dg doctor"), "{u:?}");
+        let u = core_chain(
+            CoreError::Config(
+                "authentication key: that key is not this identity's master key".into(),
+            ),
+            &login,
+        );
+        assert_eq!(u.code, "E302");
+        assert!(
+            u.fix[0].starts_with("check the words and try again"),
+            "{u:?}"
+        );
+    }
+
     /// QW3-068: a pasted storage secret is E501 with a fix that says how to give a reference,
     /// not the generic "`dg storage list` shows your profiles".
     #[test]
@@ -3999,6 +4161,90 @@ mod tests {
             u.message,
             "could not show the repo: alice/project was not found"
         );
+    }
+
+    #[test]
+    fn mainnet_hints_match_the_missing_repository_and_command() {
+        for network in [Network::Testnet, Network::Mainnet] {
+            for via_git in [true, false] {
+                let ctx = ErrorContext {
+                    repo: Some("Alice/project"),
+                    network: Some(&network),
+                    via_git,
+                    ..Default::default()
+                };
+                let layer = if via_git {
+                    "resolving repo Alice/project"
+                } else {
+                    "resolving Alice/project"
+                };
+                let outer = Ctx(layer, Box::new(CoreError::NotFound));
+                let e = classify(
+                    [&outer as &(dyn StdError + 'static), outer.source().unwrap()],
+                    &ctx,
+                );
+                assert!(e.cause.unwrap().ends_with(&network.key()));
+                let hint = e.fix.iter().find(|f| f.contains("if you meant mainnet"));
+                assert_eq!(hint.is_some(), network == Network::Testnet);
+                if let Some(hint) = hint {
+                    assert!(hint.contains(if via_git {
+                        "git clone -c dash.network=mainnet dash://Alice/project"
+                    } else {
+                        "--network mainnet"
+                    }));
+                    assert_eq!(hint.contains("git clone"), via_git);
+                }
+                for layer in [
+                    "resolving the parent repository",
+                    "resolving the fork's parent",
+                    "resolving the PR's source repository",
+                    "resolving repo alice/project",
+                    "resolving Alice/project-other",
+                    "fetching contract",
+                ] {
+                    let err = not_found(layer, &ctx);
+                    assert!(!err.fix.iter().any(|f| f.contains("mainnet")));
+                    assert!(!err.message.contains("Alice/project was not found"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_defaulted_mainnet_miss_names_testnet() {
+        for via_git in [true, false] {
+            for network_is_default in [true, false] {
+                let network = Network::Mainnet;
+                let ctx = ErrorContext {
+                    repo: Some("Alice/project"),
+                    network: Some(&network),
+                    network_is_default,
+                    via_git,
+                    ..Default::default()
+                };
+                let layer = if via_git {
+                    "resolving repo Alice/project"
+                } else {
+                    "resolving Alice/project"
+                };
+                let outer = Ctx(layer, Box::new(CoreError::NotFound));
+                let e = classify(
+                    [&outer as &(dyn StdError + 'static), outer.source().unwrap()],
+                    &ctx,
+                );
+                assert!(e.cause.as_deref().unwrap().ends_with("mainnet"));
+                let hint = e.fix.iter().find(|f| f.contains("if you meant testnet"));
+                assert_eq!(hint.is_some(), network_is_default);
+                if let Some(hint) = hint {
+                    assert!(hint.contains(if via_git {
+                        "git clone -c dash.network=testnet dash://Alice/project"
+                    } else {
+                        "--network testnet"
+                    }));
+                    assert_eq!(hint.contains("git clone"), via_git);
+                }
+            }
+        }
     }
 
     /// QW-034: a sealed key with no terminal says how to give the passphrase, not to sign in
@@ -4315,7 +4561,14 @@ mod tests {
             redact("DASH_FORGE_KEY=dfk1:testnet:8hJm:3:cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy"),
             "DASH_FORGE_KEY=dfk1:testnet:8hJm:3:[redacted]"
         );
-        // A bare WIF (testnet, compressed: 52 chars starting with c).
+        let dfrk_hex = "ab".repeat(32);
+        assert_eq!(
+            redact(&format!(
+                "DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex}"
+            )),
+            "DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:[redacted]"
+        );
+        // Bare WIF (testnet compressed `c`).
         assert_eq!(
             redact("key cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy."),
             "key [redacted]."
@@ -4365,6 +4618,7 @@ mod tests {
             "export DASH_FORGE_KEY=<identity file | keychain:… | dfk1:…>",
             "set token=<your token>",
             "an inline dfk1:<network>:<identityId>:<keyId>:<wif> key",
+            "expected dfrk1:<repoId>:<epoch>:<hex>",
         ] {
             assert_eq!(redact(fix), fix);
         }
@@ -4376,10 +4630,17 @@ mod tests {
             "password=<hunter2".to_string(),
             format!("dfk1:<testnet>:8hJm:3:{wif}"),
             format!("dfk1:…:{wif}"),
+            format!("dfrk1:<repoId>:0:{dfrk_hex}"),
+            format!("?key=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex}&foo=1"),
+            format!("DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex};FOO=bar"),
+            format!("dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:{dfrk_hex}=x"),
         ] {
             let out = redact(&leak);
             assert!(
-                !out.contains(wif) && !out.contains("abc123") && !out.contains("hunter2"),
+                !out.contains(wif)
+                    && !out.contains(&dfrk_hex)
+                    && !out.contains("abc123")
+                    && !out.contains("hunter2"),
                 "{leak} → {out}"
             );
         }
@@ -4387,5 +4648,32 @@ mod tests {
         let u = UserError::new(codes::UNEXPECTED, "x").cause("https://a:b@h/");
         assert!(!u.render("", false).contains("a:b"));
         assert!(!u.to_json().to_string().contains("a:b"));
+    }
+
+    #[test]
+    fn redaction_scrubs_sync_keys_and_mainnet_wifs() {
+        let hex_key = "ab".repeat(32);
+        assert_eq!(
+            redact(&format!(
+                "SYNC_KEY=fue1:mainnet:8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB:4:{hex_key}"
+            )),
+            "SYNC_KEY=fue1:mainnet:8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB:4:[redacted]"
+        );
+        assert_eq!(
+            redact(&format!(
+                "bad sync key fue1:mainnet:8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB:4:{hex_key}"
+            )),
+            "bad sync key fue1:mainnet:8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB:4:[redacted]"
+        );
+        let tmpl = "expected fue1:<network>:<identityId>:<keyId>:<hex>";
+        assert_eq!(redact(tmpl), tmpl);
+        assert_eq!(
+            redact("key XK9kG3y8JeDgSNrXdomWiCiBMs7D2eNJSrux1rx7GuGLWpMxEH3w."),
+            "key [redacted]."
+        );
+        assert_eq!(
+            redact("key 7sUh9RiHaovsNoNToDz3gfSzbETZBodKCY8ZkLtxbDdcEueuNdd."),
+            "key [redacted]."
+        );
     }
 }

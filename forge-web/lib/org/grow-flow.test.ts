@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { resetMemoryStores } from '../idb'
 import { base58Encode } from '../auth/base58'
 import { DEPLOYMENTS, forgeV2Ids, type ForgeIds } from '../deployments'
 import type { WriteAuth } from '../sdk/write'
@@ -10,16 +11,11 @@ import { verify } from './bls'
 import { fakeOrgPort, type FakeOrgPort } from './fake-port'
 import { orgDocOf } from './transport'
 import { declaredOrgLink } from './gate'
-import { advance, keyChangeProfileProblem, createOrganization, joinChange, keyChangeViews, openPhrase, readForgeOrg, resetGrowCaches, soloWrites, startChange, type Funding, type GrowContext } from './grow-service'
+import { changePartCost, messageCredits, type ChangePart } from './cost'
+import { advance, changePartOf, keyChangeProfileProblem, createOrganization, discardOrgJournal, readOrgJournal, joinChange, keyChangeViews, openPhrase, readForgeOrg, resetGrowCaches, soloWrites, startChange, type Funding, type GrowContext } from './grow-service'
 import { createRequest, loadOrg, resetOrgCaches, signRequest, ceremonyStateOf } from './service'
 import { hex } from './util'
 
-const journal = vi.hoisted(() => new Map<string, unknown>())
-vi.mock('../idb', () => ({
-  idbGet: async (_s: string, k: string) => journal.get(k),
-  idbPut: async (_s: string, k: string, v: unknown) => void journal.set(k, v),
-  idbDelete: async (_s: string, k: string) => void journal.delete(k),
-}))
 vi.mock('../view/dpns', async (orig) => ({ ...(await orig<typeof import('../view/dpns')>()), resolveDpnsName: async () => null }))
 
 const V = JSON.parse(readFileSync(resolve(__dirname, '../../../forge-contracts/fixtures/org/dti-2of3.json'), 'utf8')) as { members: { mnemonic: string }[] }
@@ -138,6 +134,8 @@ const people = ['alice', 'bob', 'carol'].map((name, i) => {
 const [alice, bob, carol] = people as [(typeof people)[0], (typeof people)[0], (typeof people)[0]]
 
 let port: FakeOrgPort
+/** Every change approved in this tab, as a member who pressed Join or Approve. */
+const ALL = { approved: () => true }
 const ctxOf = (p: typeof alice): GrowContext => ({ sdk, port, forge, network: 'testnet', auth: p.auth })
 
 const funding: Funding = {
@@ -154,15 +152,15 @@ async function runUntilDone(orgId: string, members: readonly (typeof alice)[], c
     for (const m of members) {
       const read = await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] })
       if (keyChangeViews(read).find((v) => v.change.id === change)?.stage === 'done') {
-        await advance(ctxOf(m), read, m.unlocked)
+        await advance(ctxOf(m), read, m.unlocked, ALL)
         continue
       }
-      moved = (await advance(ctxOf(m), read, m.unlocked)) || moved
+      moved = (await advance(ctxOf(m), read, m.unlocked, ALL)) || moved
     }
     const read = await readForgeOrg(ctxOf(alice), orgId, orgId)
     const v = keyChangeViews(read).find((x) => x.change.id === change)
     if (v?.stage === 'done') {
-      for (const m of members) await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked)
+      for (const m of members) await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked, ALL)
       return
     }
     if (!moved && round > 3) throw new Error(`stuck at ${v?.stage}`)
@@ -183,7 +181,7 @@ beforeEach(() => {
   }
   identities.clear()
   docs.clear()
-  journal.clear()
+  resetMemoryStores()
   fees.length = 0
   failOnce.clear()
   resetGrowCaches()
@@ -202,7 +200,7 @@ describe('organizations made and grown in Forge', () => {
     expect(profileOf(orgId)!.data['links']).toEqual([declaredOrgLink('testnet', 1, 1)])
     expect(port.members.map((m) => m.ownerId)).toEqual([alice.auth.identityId])
     expect(port.shares).toHaveLength(1)
-    expect(journal.size).toBe(0)
+    expect(await readOrgJournal('testnet', alice.auth.identityId)).toBeUndefined()
 
     // 1 of 1: an owner action is signed and sent at once.
     const view1 = await loadOrg(sdk, record, { network: 'testnet', forge, port })
@@ -280,7 +278,7 @@ describe('organizations made and grown in Forge', () => {
     for (let round = 0; round < 30; round++) {
       for (const m of [alice, bob]) {
         try {
-          await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked)
+          await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked, ALL)
         } catch (e) {
           errors.push(String(e))
         }
@@ -305,6 +303,46 @@ describe('organizations made and grown in Forge', () => {
     expect(keyChangeProfileProblem(d({ displayName: 'Mine', links: [declaredOrgLink('testnet', 1, 1)] }), stored, change, next, 'testnet')).toMatch(/more than the declared link/)
   }, 60_000)
 
+  it('a discarded creation cannot save or broadcast a lock after a deposit arrives in another tab', async () => {
+    const delayed: Funding = {
+      ...funding,
+      async lock(...args) {
+        const pending = (await readOrgJournal('testnet', alice.auth.identityId))!
+        await discardOrgJournal(pending)
+        return funding.lock(...args)
+      },
+      prove: vi.fn(funding.prove),
+    }
+    await expect(createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: delayed })).rejects.toThrow(/changed in another tab/)
+    expect(delayed.prove).not.toHaveBeenCalled()
+    expect(await readOrgJournal('testnet', alice.auth.identityId)).toBeUndefined()
+  })
+
+  it('a deposit sent before a discard still counts: the next creation watches from where the discarded one began', async () => {
+    const seen: unknown[] = []
+    let height = 100
+    const watching: Funding = {
+      ...funding,
+      startHeight: async () => height,
+      async lock(address, key, from, onDeposit) {
+        seen.push(from)
+        if (seen.length === 1) {
+          await discardOrgJournal((await readOrgJournal('testnet', alice.auth.identityId))!)
+        }
+        return funding.lock(address, key, from, onDeposit)
+      },
+    }
+    await expect(createOrganization(ctxOf(alice), { label: 'Typo', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: watching })).rejects.toThrow(/changed in another tab/)
+    height = 250
+    const record = await createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: watching })
+    expect(seen).toEqual([100, 100])
+    expect(identities.has(record.orgId)).toBe(true)
+    height = 400
+    failOnce.add('IdentityCreate')
+    await expect(createOrganization(ctxOf(alice), { label: 'Next', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: watching })).rejects.toThrow()
+    expect((await readOrgJournal('testnet', alice.auth.identityId))!.startHeight).toBe(400)
+  }, 150_000)
+
   it('a creation resumed after its ceremony was posted keeps the name it started with', async () => {
     failOnce.add('IdentityCreate')
     await expect(createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding })).rejects.toThrow()
@@ -317,9 +355,68 @@ describe('organizations made and grown in Forge', () => {
     let calls = 0
     const flaky: Funding = { ...funding, prove: async (lock) => (calls++ === 0 ? Promise.reject(new Error('DAPI unavailable')) : funding.prove(lock)) }
     await expect(createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: flaky })).rejects.toThrow(/DAPI/)
-    expect(journal.size).toBe(1)
+    const saved = (await readOrgJournal('testnet', alice.auth.identityId))!
+    expect(saved.lockTxid).toBeTruthy()
+    await expect(discardOrgJournal(saved)).rejects.toThrow(/moved on/)
     const record = await createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding: flaky })
     expect(identities.has(record.orgId)).toBe(true)
     expect(port.messages.filter((m) => m.ownerId === alice.auth.identityId).length).toBe(new Set(port.messages.map((m) => hex(m.digest))).size)
   }, 60_000)
+  it("Join's and Approve's previews cover what each member's tab then writes, at every point of the change", async () => {
+    const record = await createOrganization(ctxOf(alice), { label: 'Acme', name: 'alice', phrase: alice.phrase, lockIndex: 0, funding })
+    const orgId = record.orgId
+    let read = await readForgeOrg(ctxOf(alice), orgId, orgId)
+    const c2 = await startChange(ctxOf(alice), read, alice.unlocked, { members: [alice.auth.identityId, bob.auth.identityId], threshold: 2, label: 'Acme', name: 'alice' })
+    const mark = { messages: port.messages.length, members: port.members.length, shares: port.shares.length }
+
+    // What a tab wrote since the change started, priced by the same per-write model as the
+    // estimate (each message by its bytes; an orgMember; a sealed share with the pointer the page
+    // writes beside it): this checks the counts and sizes; the live walk checks the prices.
+    const none: ChangePart = { members: 2, bind: false, hello: false, config: false, ceremony: false, proposals: [], approvals: [], broadcasts: 0, keep: false }
+    const wrote = (id: string): number =>
+      port.messages.slice(mark.messages).filter((m) => m.ownerId === id).reduce((n, m) => n + messageCredits(m.body.length), 0) +
+      port.members.slice(mark.members).filter((m) => m.ownerId === id).length * changePartCost({ ...none, bind: true }).credits +
+      port.shares.slice(mark.shares).filter((m) => m.ownerId === id).length * changePartCost({ ...none, keep: true }).credits
+    const samples: { who: typeof alice; shown: number; before: number }[] = []
+    const sample = async (who: typeof alice): Promise<void> => {
+      const r = await readForgeOrg(ctxOf(who), orgId, orgId, { seeds: [alice.auth.identityId, bob.auth.identityId] })
+      const v = keyChangeViews(r).find((x) => x.change.id === c2)
+      if (v && v.stage !== 'done') samples.push({ who, shown: changePartCost(changePartOf(v, r, who.auth.identityId, false)).credits, before: wrote(who.auth.identityId) })
+    }
+
+    read = await readForgeOrg(ctxOf(bob), orgId, orgId, { seeds: [alice.auth.identityId] })
+    expect(changePartOf(keyChangeViews(read).find((v) => v.change.id === c2)!, read, bob.auth.identityId, false)).toMatchObject({ bind: true, hello: true, config: false, ceremony: true, proposals: [], approvals: [0, 1, 2], broadcasts: 3, keep: true })
+    await sample(bob)
+    await joinChange(ctxOf(bob), read, bob.unlocked, c2, 'bob')
+    read = await readForgeOrg(ctxOf(alice), orgId, orgId, { seeds: [bob.auth.identityId] })
+    // A tab whose member has not approved the change takes no step of it.
+    const before = port.writes.length
+    expect(await advance(ctxOf(alice), read, alice.unlocked, { approved: () => false })).toBe(false)
+    expect(port.writes.length).toBe(before)
+    expect(changePartOf(keyChangeViews(read).find((v) => v.change.id === c2)!, read, alice.auth.identityId, false)).toMatchObject({ bind: false, hello: false, config: true, ceremony: true, proposals: [0, 1, 2], approvals: [0, 1, 2], broadcasts: 3, keep: true })
+
+    // One step at a time, each tab's preview of the rest sampled before it moves.
+    for (let round = 0; round < 30; round++) {
+      let moved = false
+      for (const m of [alice, bob]) {
+        await sample(m)
+        moved = (await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked, ALL)) || moved
+      }
+      if (keyChangeViews(await readForgeOrg(ctxOf(alice), orgId, orgId)).find((v) => v.change.id === c2)?.stage === 'done') break
+      expect(moved || round < 4).toBe(true)
+    }
+    for (const m of [alice, bob]) await advance(ctxOf(m), await readForgeOrg(ctxOf(m), orgId, orgId, { seeds: [m.auth.identityId] }), m.unlocked, ALL)
+    expect(keyChangeViews(await readForgeOrg(ctxOf(alice), orgId, orgId)).find((v) => v.change.id === c2)?.stage).toBe('done')
+
+    expect(samples.length).toBeGreaterThan(6)
+    for (const { who, shown, before: done } of samples) {
+      const rest = wrote(who.auth.identityId) - done
+      expect(shown, `${who.name} with ${rest} left`).toBeGreaterThanOrEqual(rest * 0.95)
+    }
+    // At the start, the preview is close to the whole part, not a loose bound.
+    for (const who of [alice, bob]) {
+      const first = samples.find((x) => x.who === who && x.shown > 0)!
+      expect(first.shown).toBeLessThanOrEqual((wrote(who.auth.identityId) - first.before) * 1.35)
+    }
+  }, 180_000)
 })

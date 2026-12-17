@@ -15,12 +15,12 @@ export interface PhraseState {
 
 export const EMPTY_PHRASE: PhraseState = { phrase: '', passphrase: '' }
 
-/** The multisig seed phrase, masked as typed with a Show button (§11.2), and its optional passphrase. */
+/** The multisig recovery phrase, masked as typed with a Show button (§11.2), and its optional passphrase. */
 export function PhraseField({ value, onChange, autoFocus = false }: { value: PhraseState; onChange: (v: PhraseState) => void; autoFocus?: boolean }): JSX.Element {
   const [shown, setShown] = useState(false)
   return (
     <div className="space-y-2">
-      <Field label="Multisig seed phrase" htmlFor="org-phrase">
+      <Field label="Organization recovery phrase" htmlFor="org-phrase">
         <div className="flex items-center gap-1">
           <Input
             id="org-phrase"
@@ -40,9 +40,9 @@ export function PhraseField({ value, onChange, autoFocus = false }: { value: Phr
         </div>
       </Field>
       <details className="text-dense">
-        <summary className="cursor-pointer text-anvil-600 dark:text-anvil-300">Passphrase</summary>
+        <summary className="cursor-pointer text-anvil-600 dark:text-anvil-300">Passphrase for this phrase (if you set one)</summary>
         <div className="mt-2">
-          <Input type="password" aria-label="Passphrase" autoComplete="off" value={value.passphrase} onChange={(e) => onChange({ ...value, passphrase: e.target.value })} />
+          <Input type="password" aria-label="Passphrase for this phrase" autoComplete="off" value={value.passphrase} onChange={(e) => onChange({ ...value, passphrase: e.target.value })} />
         </div>
       </details>
     </div>
@@ -55,7 +55,7 @@ export async function unlockFrom(value: PhraseState, members: readonly string[],
   try {
     return unlockPhrase(value.phrase, value.passphrase, members)
   } catch (e) {
-    if (e instanceof NotAMemberError) throw new Error(`This seed phrase isn't the one you use in ${label}. Check the words and the passphrase.`)
+    if (e instanceof NotAMemberError) throw new Error(`This recovery phrase isn't the one you use in ${label}. Check the words and the passphrase, if you set one.`)
     throw e
   }
 }

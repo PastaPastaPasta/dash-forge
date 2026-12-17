@@ -5,7 +5,7 @@
 //   node forge-contracts/scripts/check-release-network.mjs --self-test
 //
 // release.yml's `plan` job runs this before any build. Two networks are checked:
-//   * `testnet`, the default network of every binary (crates/forge-core/src/network.rs), and
+//   * `mainnet`, the default network of every binary (crates/forge-core/src/network.rs), and
 //   * the network the web build reads: RELEASE_NETWORK (and RELEASE_DEVNET_NAME for a devnet), parsed
 //     from forge-web/scripts/ipfs-release.sh.
 // A network is deployed when forge-contracts/deployments/<key>.json exists, is not `retired`, and its
@@ -73,21 +73,21 @@ export function check({ version, publish, deploymentsDir = DEPLOYMENTS, ipfsRele
   const final = publish && !version.includes('-');
   const release = releaseKey(ipfsReleaseText);
   const findings = [];
-  const keys = [...new Set(['testnet', release.key])];
+  const keys = [...new Set(['mainnet', release.key])];
   for (const key of keys) {
     const why = notDeployedReason(key, deploymentsDir);
     if (why) {
-      const where = key === 'testnet' ? 'every binary defaults to testnet' : `the web build reads ${key}`;
+      const where = key === 'mainnet' ? 'every binary defaults to mainnet' : `the web build reads ${key}`;
       findings.push(
         `v${version} ${final ? 'is a final release' : 'would be refused as a final release'}, but forge-contracts/deployments/${key}.json has no registered forge-v2 set (${why}): ` +
-          `${where}${key === 'testnet' ? ' and would print "testnet  not deployed"' : ''} (CLIE-02). ` +
+          `${where}${key === 'mainnet' ? ' and would print "mainnet  not deployed"' : ''} (CLIE-02). ` +
           'Register and commit the record first (P3, P4), or tag a pre-release (v<x.y.z>-rc.N).'
       );
     }
   }
   if (release.network === 'devnet') {
     findings.push(
-      `a final release's web build targets devnet-${release.devnetName} (${IPFS_RELEASE_NAME} RELEASE_NETWORK); switch it to testnet first (M-IPFS).`
+      `a final release's web build targets devnet-${release.devnetName} (${IPFS_RELEASE_NAME} RELEASE_NETWORK); switch it to mainnet first (M-IPFS).`
     );
   }
   return { final, findings };
@@ -135,25 +135,25 @@ function selfTest() {
     const script = (network, name) => `RELEASE_NETWORK='${network}'\n${name ? `RELEASE_DEVNET_NAME='${name}'\n` : ''}`;
     const verdict = (files, ipfs, version, publish) => check({ version, publish, deploymentsDir: deployments(files), ipfsReleaseText: ipfs });
 
-    const ok = verdict({ testnet: full }, script('testnet'), '0.2.0', true);
-    expect('a deployed testnet, released on testnet, is clean', ok.findings.length === 0 && ok.final);
-    const undeployed = verdict({ testnet: { dapiAddresses: [] } }, script('testnet'), '0.2.0', true);
-    expect('an undeployed testnet refuses a final release', undeployed.final && undeployed.findings.length === 1 && /has no registered forge-v2 set \(it records no forge-v2 deployment\).*CLIE-02/.test(undeployed.findings[0]));
-    expect('a missing testnet file refuses', verdict({}, script('testnet'), '0.2.0', true).findings[0].includes('the file does not exist'));
-    expect('a retired testnet refuses', /network is retired/.test(verdict({ testnet: { ...full, retired: true } }, script('testnet'), '0.2.0', true).findings[0]));
-    const half = verdict({ testnet: { v2: { ...full.v2, forgeMeta: { status: 'broadcasting', contractId: 'D' } } } }, script('testnet'), '0.2.0', true);
-    expect('a half-finished testnet (forgeMeta broadcasting) refuses', /half-finished.*forgeMeta/.test(half.findings[0]));
-    expect('a testnet without a group refuses', /contractGroupId/.test(verdict({ testnet: { v2: { ...full.v2, contractGroupId: '' } } }, script('testnet'), '0.2.0', true).findings[0]));
+    const ok = verdict({ mainnet: full }, script('mainnet'), '0.2.0', true);
+    expect('a deployed mainnet, released on mainnet, is clean', ok.findings.length === 0 && ok.final);
+    const undeployed = verdict({ mainnet: { dapiAddresses: [] } }, script('mainnet'), '0.2.0', true);
+    expect('an undeployed mainnet refuses a final release', undeployed.final && undeployed.findings.length === 1 && /has no registered forge-v2 set \(it records no forge-v2 deployment\).*CLIE-02/.test(undeployed.findings[0]));
+    expect('a missing mainnet file refuses', verdict({}, script('mainnet'), '0.2.0', true).findings[0].includes('the file does not exist'));
+    expect('a retired mainnet refuses', /network is retired/.test(verdict({ mainnet: { ...full, retired: true } }, script('mainnet'), '0.2.0', true).findings[0]));
+    const half = verdict({ mainnet: { v2: { ...full.v2, forgeMeta: { status: 'broadcasting', contractId: 'D' } } } }, script('mainnet'), '0.2.0', true);
+    expect('a half-finished mainnet (forgeMeta broadcasting) refuses', /half-finished.*forgeMeta/.test(half.findings[0]));
+    expect('a mainnet without a group refuses', /contractGroupId/.test(verdict({ mainnet: { v2: { ...full.v2, contractGroupId: '' } } }, script('mainnet'), '0.2.0', true).findings[0]));
     const legacy = { v2: { forgeCore: c('A'), forgeCollab: c('B'), contractGroupId: 'G' } };
-    expect('a record that predates the community split is deployed', verdict({ testnet: legacy }, script('testnet'), '0.2.0', true).findings.length === 0);
-    const devnetRelease = verdict({ testnet: full, 'devnet-sakura': full }, script('devnet', 'sakura'), '0.2.0', true);
-    expect('a devnet release network refuses a final release', devnetRelease.findings.length === 1 && /targets devnet-sakura.*switch it to testnet first \(M-IPFS\)/.test(devnetRelease.findings[0]));
-    const undeployedRelease = verdict({ testnet: full }, script('devnet', 'sakura'), '0.2.0', true);
+    expect('a record that predates the community split is deployed', verdict({ mainnet: legacy }, script('mainnet'), '0.2.0', true).findings.length === 0);
+    const devnetRelease = verdict({ mainnet: full, 'devnet-sakura': full }, script('devnet', 'sakura'), '0.2.0', true);
+    expect('a devnet release network refuses a final release', devnetRelease.findings.length === 1 && /targets devnet-sakura.*switch it to mainnet first \(M-IPFS\)/.test(devnetRelease.findings[0]));
+    const undeployedRelease = verdict({ mainnet: full }, script('devnet', 'sakura'), '0.2.0', true);
     expect('an undeployed release devnet adds its own finding', undeployedRelease.findings.length === 2 && undeployedRelease.findings[0].includes('devnet-sakura.json'));
-    expect('a pre-release is a warning, never final', !verdict({}, script('testnet'), '0.2.0-rc.1', true).final && verdict({}, script('testnet'), '0.2.0-rc.1', true).findings.length === 1);
-    expect('a dry run is never final', !verdict({}, script('testnet'), '0.2.0', false).final);
-    expect('the pre-release finding says a final release would be refused', /would be refused as a final release/.test(verdict({}, script('testnet'), '0.2.0-rc.1', true).findings[0]));
-    expect('mainnet release network is checked by its own key', verdict({ testnet: full }, script('mainnet'), '1.0.0', true).findings[0].includes('mainnet.json'));
+    expect('a pre-release is a warning, never final', !verdict({}, script('mainnet'), '0.2.0-rc.1', true).final && verdict({}, script('mainnet'), '0.2.0-rc.1', true).findings.length === 1);
+    expect('a dry run is never final', !verdict({}, script('mainnet'), '0.2.0', false).final);
+    expect('the pre-release finding says a final release would be refused', /would be refused as a final release/.test(verdict({}, script('mainnet'), '0.2.0-rc.1', true).findings[0]));
+    expect('testnet release network is checked by its own key', verdict({ mainnet: full }, script('testnet'), '1.0.0', true).findings[0].includes('testnet.json'));
     for (const [what, text] of [['an unset RELEASE_NETWORK', '# nothing\n'], ['an unknown network', script('regtest')], ['a devnet without a name', script('devnet')]]) {
       let threw = false;
       try { check({ version: '0.2.0', publish: true, deploymentsDir: deployments({}), ipfsReleaseText: text }); } catch { threw = true; }

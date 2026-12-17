@@ -103,8 +103,9 @@ test('t1. Trending this week matches a recount of the seeded stars in the window
   const beatReads = countDocumentQueries(page, 'starBeat')
   await page.goto('/explore/', { waitUntil: 'domcontentloaded' })
   const section = page.getByTestId('explore-trending')
-  await expect(section.getByRole('heading', { name: 'Trending this week' })).toBeVisible()
+  // The section stays out of the layout until its rows are in.
   await expect(section.getByTestId('ranked-row').first()).toBeVisible({ timeout: 60_000 })
+  await expect(section.getByRole('heading', { name: 'Trending this week' })).toBeVisible()
   const rows = await section.getByTestId('ranked-row').evaluateAll((els) =>
     els.map((el) => ({ id: el.getAttribute('data-repo-id') ?? '', count: Number(el.getAttribute('data-count')) })),
   )

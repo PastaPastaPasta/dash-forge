@@ -67,8 +67,8 @@ Run `dg storage add` with no arguments in a terminal. It asks for each value, wi
 ```
 $ dg storage add
 ? Profile name › nas
-? Kind › 1) S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, MinIO)
-? Provider › 4) MinIO / other S3-compatible
+? Kind › 1) S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, Garage, RustFS)
+? Provider › 4) Garage, RustFS or other S3-compatible storage
 ? Endpoint › https://s3.example.org
 ? Region › us-east-1
 ? Bucket › forge
@@ -95,7 +95,7 @@ Use it in a repo: dg storage use nas
 - The answers map one to one onto `dg storage add`'s flags, and the `Equivalent:` line is a command you can re-run (in CI, on another machine) without the questions.
 - The secret can be **pasted** (read without echo and written to the macOS Keychain, Windows Credential Manager or the Secret Service keyring under service `dash-forge`, account = the profile name), taken from an **environment variable** (`env:NAME`), or an entry **already in the keychain** (`keychain:<service>/<account>`). It is never written to `storage.toml`, printed or logged. `dg storage remove <name>` deletes the profile's own `keychain:dash-forge/<name>` entry, where a pasted secret goes, unless another profile in the same `storage.toml` still names it, and says what it deleted. Any other entry the profile named (under another service, or under another profile's name) is left in place and listed, since it may be a secret you stored yourself.
 - The provider presets fill in each provider's endpoint and region; other stores ask for the endpoint. The Cloudflare R2, Backblaze B2 and AWS S3 presets follow each provider's documentation and have not been tested end to end; Forge's S3 storage has been tested with RustFS and Garage ([Running your own store](#an-s3-compatible-bucket)).
-- The CORS check uses the web app of the network `dg` runs on: `https://testnet-forge.dashhq.org` by default, `https://forge.dashhq.org` with `--network mainnet` ([which origin](#cors-origins-mainnet-and-testnet)).
+- The CORS check uses the web app of the network `dg` runs on: `https://forge.dashhq.org` by default, `https://testnet-forge.dashhq.org` with `--network testnet` ([which origin](#cors-origins-mainnet-and-testnet)).
 - Accepting the last question sets `git config --global dash.storage <name>`, which `dg repo create` / `dg init` and every repository without its own `dash.storage` then use.
 - With `--json`, `--yes`, or no terminal, nothing is asked: `dg storage add` without a name fails with [E201](../errors.md#e201) and tells you to pass the flags.
 
@@ -105,8 +105,8 @@ Keychain entries you created by hand (`security add-generic-password -s dash-for
 
 The web app has the same setup at **Settings → Storage** (`/settings/storage`), on forge.dashhq.org (mainnet) and testnet-forge.dashhq.org (testnet). It is what the browser uses when it uploads to your storage itself: a merge's pack, a commit to a pull request's branch (applying suggestions, "Update branch"), and a release's assets. `git push` keeps using `dg`'s profiles.
 
-- **Providers:** Cloudflare R2, Backblaze B2, AWS S3, Garage / RustFS / other S3, IPFS (your kubo node), an IPFS pinning service, and Dash Platform last (permanent, about 0.39 DASH/MiB quoted; see [Costs](costs.md)). Each field has a "where to find this" hint. As in `dg`, the R2, B2 and AWS presets have not been tested end to end; RustFS and Garage have.
-- **A live test from the page**, so it checks exactly what the browser will do, CORS included. S3: signed PUT, signed GET, anonymous GET through the public URL, a ranged read, a CORS preflight for PUT, then the probe is deleted. IPFS: the kubo API, add with a CID check and pin, the gateway re-read, the public gateway, the pinning service, then unpin. A failing CORS row shows a copy-paste fix for your provider, filled in with your bucket and this app's origin; the browser needs PUT allowed from the app's origin, where the CLI needs no CORS at all.
+- **Providers:** Cloudflare R2, Backblaze B2, AWS S3, Garage / RustFS / other S3, Pinata ([IPFS with no node](#ipfs-with-no-node-pinata)), IPFS (your kubo node), an IPFS pinning service, and Dash Platform last (permanent, about 0.39 DASH/MiB quoted; see [Costs](costs.md)). Each field has a "where to find this" hint. As in `dg`, the R2, B2 and AWS presets have not been tested end to end; RustFS and Garage have.
+- **A live test from the page**, so it checks exactly what the browser will do, CORS included. S3: signed PUT, signed GET, anonymous GET through the public URL, a ranged read, a CORS preflight for PUT, then the probe is deleted. IPFS: the kubo API, add with a CID check and pin, the gateway re-read, the public gateway, the pinning service, then unpin. Pinata: the key, the upload with its CID check, then the probe is deleted. A failing CORS row shows a copy-paste fix for your provider, filled in with your bucket and this app's origin; the browser needs PUT allowed from the app's origin, where the CLI needs no CORS at all.
 - **Credentials are sealed in this browser**, in the same encrypted vault as your [limited key](identity-and-keys.md#the-browser-vault-and-its-limits). Lock the vault and they are unreadable. After a sign-in with a Dash wallet, an encrypted copy also follows your identity ([below](#storage-settings-that-follow-your-identity)).
 - **Replication:** one place, every chosen place, or Platform as a costed fallback that asks first. A repository's **Settings → Your browser pushes** overrides the default for that repository.
 - **Only public https addresses are recorded on chain.** The wizard can reach a store or kubo on `localhost` for testing, but it refuses to record a loopback, private or plain-http URL, and readers skip such URLs even if a manifest names one.
@@ -116,7 +116,7 @@ The web app has the same setup at **Settings → Storage** (`/settings/storage`)
 
 On testnet and mainnet (`dg` on mainnet from v0.3.2), your storage profiles (credentials included) and your default storage (`dg storage use --global`, or the web app's default) can follow your identity to your other devices. Forge encrypts them with a sync key derived from your recovery phrase, and keeps them in the `forge-user` contract on Platform. Only that key opens them. Platform nodes and other readers can't read them; they can see that you have synced settings, their sizes and when they changed ([what readers see](../design/identity-synced-state.md#6-threat-model)).
 
-- **When it is on:** after `dg auth login --wallet` (dg says `storage settings sync with your identity across devices`) or a wallet sign-in in the web app. A passkey, an identity file or a pasted key does not turn it on. `dg auth login --wallet --no-sync` doesn't ask the wallet for the sync key, but a key kept from an earlier sign-in still syncs until `dg auth logout`.
+- **When it is on:** after `dg auth login --wallet` (dg says `storage settings sync with your identity across devices`) or a wallet sign-in in the web app. A passkey, an identity file or a pasted key does not turn it on; your recovery phrase does: `dg storage sync add-key` (or **Turn on sync** in the web app) adds a sync key to your identity, or, if it already has one, adds it to this computer. `dg storage list` says which step you need. `dg auth login --wallet --no-sync` doesn't ask the wallet for the sync key, but a key kept from an earlier sign-in still syncs until `dg auth logout`.
 - **In the web app** the per-repository choice (a repository's **Settings → Your browser pushes**) follows too. On a repository you own, that choice is also what its maintainers get, and `dg storage share` sets it from the terminal ([Storage for maintainers](collaborating.md#storage-for-maintainers)). Your default storage is never shared.
 - **In `dg`:** `dg storage list` marks each profile `local`, `synced`, `local+synced` or `local (synced copy differs)`. Storage an owner shares with you as a maintainer isn't listed: it is used only for that repository's pushes, when your git config sets no `dash.storage` and you chose no storage of your own for that repo (**Your browser pushes**, which syncs), under a name like `share.G1SAVd3d.<name>` (the first 8 characters of the owner's id), and the push says `using the storage <owner> shares with this repository's maintainers`. Synced secrets are held in memory only, never written to `storage.toml`. A profile in `storage.toml` wins over a synced one of the same name. Git config itself does not sync: on another machine, `dash.storage` comes from that machine's git config first.
 - **Where to see it:** Settings → Storage shows a collapsed **Synced with your identity** line, or **On this device only** with how to turn it on.
@@ -186,11 +186,37 @@ dg storage test nas
 
 The repo's `infra/docker-compose.yml` runs a local RustFS whose `forge-byo` bucket has this shape, for `make storage-it` and `make storage-e2e`.
 
+## IPFS with no node: Pinata
+
+[Pinata](https://pinata.cloud) stores IPFS content for you, so nothing runs on your computer or in a GitHub job. Its free plan needs no card; see [Pinata's pricing](https://pinata.cloud/pricing) for its limits.
+
+1. Sign up at [app.pinata.cloud](https://app.pinata.cloud), then **API Keys → New Key**. Leave Admin off and set **Files: Write**; nothing else is needed. Copy the **JWT** it shows once.
+2. Add it:
+   - **Web:** Settings → Storage → **Pinata**, or **Connect Pinata (IPFS)** in the [mirror wizard](mirror-a-github-repo.md#the-setup-wizard). Paste the JWT, run the test, save.
+   - **dg:** Pinata uploads need a `dg` and `git-remote-dash` newer than v0.3.2 ([build from source](../BUILDING.md) until the next release). Run `dg storage add pinata --kind pinata --pinning-token env:PINATA_JWT` (or `dg storage add` and choose *IPFS: Pinata*), then `dg storage test pinata`.
+   - **GitHub Action:** `storage-kind: ipfs-pinata` with the JWT in the `PINATA_JWT` secret ([mirror guide](mirror-a-github-repo.md#the-workflow)).
+
+Each pack goes to Pinata as a public file with CID version 1, which Pinata builds with the import parameters below ([kubo](#ipfs-your-own-kubo-node)). Forge derives the CID itself and refuses the upload when Pinata reports another one. Files over 64 MiB go up resumably in 48 MiB parts (Pinata's docs limit a single upload request to 100 MB). Readers fetch the `ipfs://` CID through the shared gateways, as for any IPFS copy; `dg storage test` checks that one of them serves the probe.
+
+A Pinata profile is saved as a pinning-service profile whose API is `https://uploads.pinata.cloud`, so settings sync and older builds read it. The latest release (v0.3.2) treats Pinata as a kubo node. Its push stops with [E502](../errors.md#e502), writing nothing to Platform. `dg ipfs pin` does not use a Pinata profile, because a Files-only key cannot pin someone else's CID on Pinata.
+
 ## IPFS: your own kubo node
 
 Dash Forge adds content with fixed import parameters: CIDv1, raw leaves, a 256 KiB fixed-size chunker, sha2-256, a balanced layout with 174 links per node, and pinning on. It then **re-derives the CID locally** and refuses the upload if kubo returns a different one. So the CID in the manifest is a second, independent integrity check.
 
 ### The quick way: `dg ipfs up`
+
+First, install `dg` if `dg --version` doesn't answer yet:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"   # if the installer says ~/.local/bin is not on your PATH
+dg --version
+```
+
+The script checks the download's SHA-256 and puts `dg` and `git-remote-dash` in `~/.local/bin`. To keep that folder on your `PATH`, add the `export` line to your shell's startup file (the installer prints the exact line). On Windows (use WSL), older Linux, or to check the download further, see [Installing](../INSTALL.md).
+
+Then:
 
 ```sh
 dg ipfs up
@@ -439,11 +465,11 @@ ipfs_gateways = ["http://127.0.0.1:8080", "https://ipfs.filebase.io"]
 
 ### The web app reads IPFS packs peer to peer first
 
-In a browser that supports it (Chrome 119, Firefox 121, Safari 17.4 or later), the web app joins the IPFS network as a libp2p peer and asks for an `ipfs://` pack's blocks over bitswap before it asks any gateway. A page that shows code dials the peers listed as `ipfsPeers` in `storage-defaults.json` as soon as it opens, unless the repo is already known to keep its packs on Platform, S3 or https. If those peers do not have a block, it looks up other providers through the routers in `ipfsRouters` (`delegated-ipfs.dev`), and at that moment it starts a gateway read alongside. Every block is checked against its CID, and a whole pack against the manifest's SHA-256.
+In a browser that supports it (Chrome 119, Firefox 121, Safari 17.4 or later), the web app joins the IPFS network as a libp2p peer and asks for an `ipfs://` pack's blocks over bitswap before it asks any gateway. A page that shows code dials the peers listed as `ipfsPeers` in `storage-defaults.json` as soon as it opens, unless the repo is already known to keep its packs on Platform, S3 or https. If those peers do not have a block, it starts a gateway read alongside and asks the pinning services' own nodes listed as `ipfsProviders` (Pinata's bitswap node), then other providers found through the routers in `ipfsRouters` (`delegated-ipfs.dev`). A pack pushed to Pinata is read from Pinata's node within seconds of the upload, where public gateways can take minutes to find a large one. Every block is checked against its CID, and a whole pack against the manifest's SHA-256.
 
 A read that starts before the peer connection is up starts a gateway read at once too. If the gateway wins, that read is not held against the peer, unless the connection then fails as well. A connected peer that has not answered within 1.5 s, stalls, or falls below about 1 MiB/s is raced by the gateway path above. Either way, the first to finish wins. After three reads in a row fall back, peer reads are switched off for five minutes.
 
-**Privacy.** The `ipfsPeers` nodes learn the IP address of everyone who opens a code page, including pages of repos that turn out not to use IPFS, because the dial starts before the page knows where the repo keeps its packs. A provider lookup tells the router which CID you are reading, and the peers you then dial learn your IP address and the blocks you ask for, as with any IPFS node. Gateways learn the same things about the reads they serve. To turn peer reads off in one browser, set `localStorage['forge.ipfsPeer'] = 'off'` in its console.
+**Privacy.** The `ipfsPeers` nodes learn the IP address of everyone who opens a code page, including pages of repos that turn out not to use IPFS, because the dial starts before the page knows where the repo keeps its packs. An `ipfsProviders` node is dialled only for a block the `ipfsPeers` do not serve (they lack it, stall, or are unreachable), and when the `ipfsPeers` lack a pack, the node that served it is asked first for the rest of that pack. It, a router asked for providers (which learns the CID you are reading), and the peers you then dial learn your IP address and the blocks you ask for, as with any IPFS node. Gateways learn the same things about the reads they serve. To turn peer reads off in one browser, set `localStorage['forge.ipfsPeer'] = 'off'` in its console.
 
 ## Restoring a lost copy
 

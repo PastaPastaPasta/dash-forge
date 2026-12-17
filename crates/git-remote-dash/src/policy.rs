@@ -16,6 +16,7 @@
 //! no terminal (CI, a GUI client) a push that needs confirmation fails with a message
 //! naming the two settings that resolve it — it never guesses "yes".
 
+use std::collections::BTreeSet;
 use std::io::{BufRead as _, Write as _};
 
 use anyhow::{anyhow, bail, Result};
@@ -77,6 +78,9 @@ pub struct PushPolicy {
     pub confirm: ConfirmMode,
     /// `dash.allowPrivateUri`.
     pub allow_private_uri: bool,
+    /// Target profile names originating from a repository owner's share (`Origin::Shared`):
+    /// built with strict public-HTTPS validation and `shared_backend_client()` (SSRF guard).
+    pub shared_targets: BTreeSet<String>,
 }
 
 /// The effective value of a setting that exists both per remote
@@ -134,6 +138,14 @@ impl PushPolicy {
             None => StorageProfiles::load()?,
         };
         let resolved = raw.resolve(&profiles)?;
+        let shared_targets = synced.map_or_else(BTreeSet::new, |s| {
+            resolved
+                .external
+                .iter()
+                .filter(|(name, _)| s.effective.is_shared(name))
+                .map(|(name, _)| name.clone())
+                .collect()
+        });
         let cost_warn_threshold = cost_warn_threshold(remote)?;
         let storage_configured = storage_set || synced_policy.is_some();
         let confirm = confirm_mode(remote)?;
@@ -147,6 +159,7 @@ impl PushPolicy {
             storage_configured,
             confirm,
             allow_private_uri,
+            shared_targets,
         })
     }
 
@@ -161,6 +174,7 @@ impl PushPolicy {
             storage_configured: false,
             confirm: confirm_mode(remote)?,
             allow_private_uri: false,
+            shared_targets: BTreeSet::new(),
         })
     }
 
@@ -342,6 +356,10 @@ pub fn have_tty() -> bool {
     open_tty().is_ok()
 }
 
+fn cost_guard_terminal(have_terminal: impl FnOnce() -> bool) -> bool {
+    forge_core::sealed::prompts_allowed() && have_terminal()
+}
+
 /// Run the guard end to end: `Ok(())` to proceed, the user-facing refusal otherwise.
 /// `platform_bytes`: whether this push stores the pack itself on Platform (the expensive
 /// case, where adding your own storage is the fix).
@@ -382,7 +400,7 @@ pub fn enforce_pack(
                 || unchosen_platform_bytes > UNCONFIGURED_PLATFORM_ASK_BYTES
         }
     };
-    let tty = could_ask && have_tty();
+    let tty = could_ask && cost_guard_terminal(have_tty);
     match guard(
         credits,
         policy.cost_warn_threshold,
@@ -515,7 +533,7 @@ pub fn check_affordable(
             network.top_up_url()
         ));
         let u = if *network == Network::Testnet {
-            u.fix(format!("on testnet: open the web app ({}), click your balance (Top up credits), enter your 12 words, and pay the address it shows from the faucet at https://faucet.thepasta.org", network.web_origin()))
+            u.fix(format!("on testnet: open the web app ({}), click your balance (Top up your balance), enter your 12 words, and pay the address it shows from the faucet at https://faucet.thepasta.org", network.web_origin()))
         } else {
             u
         };
@@ -689,6 +707,7 @@ mod tests {
             storage_configured: true,
             confirm: ConfirmMode::Auto,
             allow_private_uri: allow,
+            shared_targets: BTreeSet::new(),
         };
         let err = policy("pub,loop", false)
             .check_publishable(false)
@@ -746,6 +765,26 @@ mod tests {
     }
 
     #[test]
+    fn git_terminal_prompt_zero_disables_a_present_cost_guard_terminal() {
+        const CHILD: &str = "DG_TEST_COST_GUARD_TERMINAL";
+        if std::env::var_os(CHILD).is_some() {
+            let disabled = std::env::var_os("GIT_TERMINAL_PROMPT").unwrap() == "0";
+            assert_eq!(cost_guard_terminal(|| true), !disabled);
+            return;
+        }
+        let name = std::thread::current().name().unwrap().to_owned();
+        for value in ["0", "1"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name])
+                .env(CHILD, "1")
+                .env("GIT_TERMINAL_PROMPT", value)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+    }
+
+    #[test]
     fn enforce_pack_counts_platform_bytes_only_when_storage_is_unset() {
         let policy = |configured: bool| PushPolicy {
             resolved: StoragePolicy::platform_only()
@@ -755,12 +794,13 @@ mod tests {
             storage_configured: configured,
             confirm: ConfirmMode::Auto,
             allow_private_uri: false,
+            shared_targets: BTreeSet::new(),
         };
         let cheap = forge_core::cost::CREDITS_PER_DASH / 1000;
         let big = 5 * UNCONFIGURED_PLATFORM_ASK_BYTES;
         // Without a terminal the unchosen big pack is refused (a test run with a controlling
         // terminal would prompt instead, so that half is asserted only when there is none) ...
-        if !have_tty() {
+        if !forge_core::sealed::prompts_allowed() || !have_tty() {
             let e =
                 enforce_pack(cheap, big, &policy(false), true, NOTE_NOTHING_STORED).unwrap_err();
             assert_eq!(e.code, "E801");
@@ -781,6 +821,7 @@ mod tests {
             storage_configured: false,
             confirm,
             allow_private_uri: false,
+            shared_targets: BTreeSet::new(),
         };
         let one = forge_core::cost::CREDITS_PER_DASH;
         assert!(over_threshold(one, &policy(ConfirmMode::Auto, Some(0.1))));
@@ -921,6 +962,7 @@ mod tests {
             storage_configured: true,
             confirm: ConfirmMode::Refuse,
             allow_private_uri: false,
+            shared_targets: BTreeSet::new(),
         }
     }
 

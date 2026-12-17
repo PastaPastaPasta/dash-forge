@@ -47,6 +47,8 @@ const auth = {
   unlockMore: vi.fn(async (_m: unknown): Promise<void> => undefined),
 }
 
+vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: (id: string) => (id === ID ? 'alice.dash' : undefined) }))
+
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({
     identity: ID,
@@ -173,7 +175,7 @@ describe('adding a passkey', () => {
     expect(q('[data-testid="cost-preview"]')).not.toBeNull()
     expect(q('[data-testid="passkey-encryption-warning"]')).toBeNull()
     await click(q('[data-testid="passkey-add-confirm"]'))
-    expect(auth.addPlatformPasskey).toHaveBeenCalledWith({ includeEncryptionKey: false })
+    expect(auth.addPlatformPasskey).toHaveBeenCalledWith({ includeEncryptionKey: false, userName: 'alice.dash' })
     // Done: the dialog is gone and the list was read again.
     expect(q('[data-testid="passkey-add-dialog"]')).toBeNull()
   })
@@ -190,7 +192,7 @@ describe('adding a passkey', () => {
     await click(q('[data-testid="passkey-include-encryption"]'))
     expect(q('[data-testid="passkey-encryption-warning"]')!.textContent).toMatch(/Removing the passkey later can't take the encryption key back/)
     await click(q('[data-testid="passkey-add-confirm"]'))
-    expect(auth.addPlatformPasskey).toHaveBeenCalledWith({ includeEncryptionKey: true })
+    expect(auth.addPlatformPasskey).toHaveBeenCalledWith({ includeEncryptionKey: true, userName: 'alice.dash' })
   })
 
   it('explains when some keys are left out', async () => {

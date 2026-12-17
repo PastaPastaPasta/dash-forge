@@ -15,9 +15,10 @@ import type { RepoHome } from '@/lib/view'
 
 let identity: string | null = null
 let role: string | null = null
+let roleKnown = true
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity, signer: null }) }))
-vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: true, failed: false, retry: () => undefined }) }))
+vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: roleKnown, failed: false, retry: () => undefined }) }))
 vi.mock('@/components/repo/conversion-status', () => ({ BeingMadePublicState: ({ empty }: { empty: JSX.Element }) => empty }))
 // The owner's names, as the header's cached reads answer them: DPNS (undefined while read), the organization's own.
 const names = vi.hoisted(() => ({ dpns: null as string | null | undefined, org: null as string | null }))
@@ -26,6 +27,10 @@ vi.mock('@/components/org/owner-chip', async (orig) => ({
   ...(await orig<typeof import('@/components/org/owner-chip')>()),
   useOwnerKind: () => ({ text: null, connected: false, isOrg: names.org !== null, name: names.org, forgeMade: null }),
 }))
+
+// The organizations this browser connected for the signed-in identity (an org member's own record).
+const orgs = vi.hoisted(() => ({ records: [] as { orgId: string }[] }))
+vi.mock('@/hooks/use-orgs', async (orig) => ({ ...(await orig<typeof import('@/hooks/use-orgs')>()), useOrgRecords: () => orgs.records }))
 
 const { RepoHomeContent } = await import('./repo-home-content')
 
@@ -54,8 +59,10 @@ let root: Root
 beforeEach(() => {
   identity = null
   role = null
+  roleKnown = true
   names.dpns = null
   names.org = null
+  orgs.records = []
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -110,27 +117,21 @@ describe('the empty repo’s storage warning', () => {
 })
 
 describe('the empty repo’s first-push steps', () => {
-  it('leads with pushing an existing repo and folds start-from-scratch, setup and cost behind disclosures', () => {
+  it('offers setup before the visible push commands and folds setup, start-from-scratch and cost', () => {
     identity = OWNER
     render(home([]))
     const summaries = [...host.querySelectorAll('section[aria-label="Empty repository"] details > summary')].map((s) => s.textContent)
-    expect(summaries).toEqual(['Start from scratch', 'First time? Install tools & sign in', 'Storage & push cost'])
+    expect(summaries).toEqual(['First time? Install tools & sign in', 'Start from scratch', 'Storage & push cost'])
     const lines = [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
-    expect(lines[0]).toMatch(/^git remote add origin dash:\/\//)
+    const remote = lines.findIndex((line) => line?.startsWith('git remote add origin dash://'))
+    expect(remote).toBeGreaterThan(0)
     // A repository made with `git init` is on master unless git was told otherwise: name the branch first (-m never overwrites one).
-    expect(lines.slice(2, 4)).toEqual(['git branch -m main', 'git push -u origin main'])
+    expect(lines.slice(remote + 2, remote + 4)).toEqual(['git branch -m main', 'git push -u origin main'])
     expect(lines).toContain('curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh')
-    // Released DashPay can't sign in on testnet, so there the command takes the 12 words.
     const signIn = host.querySelector('[data-testid="empty-repo-sign-in"]')?.textContent ?? ''
-    if (ACTIVE_NETWORK.network === 'testnet') {
-      expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --mnemonic --network /))
-      expect(signIn).toContain('Type your 12 words when it asks')
-      expect(signIn).not.toContain('Scan the QR code')
-    } else {
-      expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --network /))
-      expect(signIn).toContain('Scan the QR code with DashPay for Android')
-      expect(signIn).toMatch(/dg auth login --mnemonic --network /)
-    }
+    expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --network /))
+    expect(signIn).toContain(ACTIVE_NETWORK.network === 'testnet' ? 'DashPay 12.1.0 Android testnet build' : 'DashPay for Android or Dash Wallet for iOS')
+    expect(signIn).toMatch(/dg auth login --mnemonic --network /)
     expect(lines).toContainEqual(expect.stringMatching(/> README\.md && git add README\.md && git commit -m 'First commit' && git push -u origin HEAD:main$/))
     expect(host.textContent).toContain('Push your code to get started.')
   })
@@ -174,5 +175,100 @@ describe('the empty repo’s heading names its owner as the header does', () => 
     names.org = shortId(OWNER)
     render(home([]))
     expect(heading()).toBe(`${shortId(OWNER)}/e2e-cli is empty.`)
+  })
+})
+
+describe('an empty repo an organization owns, for a member of it who cannot push to main', () => {
+  const MEMBER = 'CJao2MVHL4x3f2Ko2xTUibnZ8G1t9exTPtvJnCbHAgDH'
+  const ask = (): Element | null => q('empty-repo-ask-org')
+  const pushLines = (): (string | null)[] => [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
+  const summaries = (): (string | null)[] => [...host.querySelectorAll('section[aria-label="Empty repository"] details > summary')].map((s) => s.textContent)
+  beforeEach(() => {
+    names.org = 'Acme Labs'
+    orgs.records = [{ orgId: OWNER }]
+    identity = MEMBER
+  })
+
+  it('asks them to have the organization make them a maintainer, in place of the push steps', () => {
+    for (const r of [null, 'writer']) {
+      role = r
+      render(home([]))
+      expect(host.querySelector('section[aria-label="Empty repository"] h2')?.textContent).toBe('Acme Labs/e2e-cli is empty.')
+      expect(ask()?.textContent).toContain('Acme Labs maintains this repo. Ask it to make you a maintainer to push to main.')
+      const link = ask()?.querySelector('a')
+      expect(link?.textContent).toBe('Ask to be a maintainer')
+      const url = new URL(link?.getAttribute('href') ?? '', 'https://forge.example')
+      expect(url.pathname).toBe('/repo/settings/')
+      expect(url.searchParams.get('add')).toBe(MEMBER)
+      expect(url.hash).toBe('#collaborators')
+      expect(host.textContent).not.toContain('Push an existing repository')
+      expect(pushLines()).not.toContain('git push -u origin main')
+      expect(host.textContent).not.toContain('No storage configured')
+      // Clone, setup and cost stay where they were, folded.
+      expect(summaries()).toEqual(['First time? Install tools & sign in', 'Start from scratch', 'Storage & push cost'])
+    }
+  })
+
+  it('shows neither the push steps nor the ask while their role is read', () => {
+    roleKnown = false
+    render(home([]))
+    expect(ask()).toBeNull()
+    expect(pushLines()).not.toContain('git push -u origin main')
+    expect(host.textContent).not.toContain('Nothing has been pushed yet.')
+    expect(host.textContent).toContain('is empty.')
+  })
+
+  it('leaves a writer the push steps when main is not protected', () => {
+    role = 'writer'
+    const h = home([])
+    render({ ...h, config: { protectedPatterns: ['refs/tags/**'] } } as unknown as RepoHome)
+    expect(ask()).toBeNull()
+    expect(pushLines()).toContain('git push -u origin main')
+  })
+
+  it('shows the push steps once they maintain it', () => {
+    role = 'maintainer'
+    render(home([]))
+    expect(ask()).toBeNull()
+    expect(pushLines()).toContain('git push -u origin main')
+    expect(host.textContent).toContain('Push your code to get started.')
+  })
+
+  it('leaves the steps alone for someone outside the organization, and on a repo a person owns', () => {
+    orgs.records = []
+    role = 'writer'
+    render(home([]))
+    expect(ask()).toBeNull()
+    expect(pushLines()).toContain('git push -u origin main')
+    orgs.records = [{ orgId: 'another-org' }]
+    names.org = null
+    render(home([]))
+    expect(ask()).toBeNull()
+    expect(pushLines()).toContain('git push -u origin main')
+  })
+
+  it('does not ask on a private repo, where the organization takes no member requests', () => {
+    const h = home([])
+    render({ ...h, repo: { ...h.repo, visibility: 'private' } } as RepoHome)
+    expect(ask()).toBeNull()
+  })
+})
+
+describe('the empty repo’s Create a new file action', () => {
+  it('shows for the owner and maintainers, and stays hidden from visitors and triage members', () => {
+    render(home([]))
+    expect(q('empty-create-file')).toBeNull()
+
+    identity = 'triage-user'
+    role = 'triage'
+    render(home([]))
+    expect(q('empty-create-file')).toBeNull()
+
+    identity = OWNER
+    role = null
+    render(home([]))
+    const link = q('empty-create-file')
+    expect(link?.textContent).toContain('Create a new file')
+    expect(link?.getAttribute('href')).toContain('/repo/new/?')
   })
 })

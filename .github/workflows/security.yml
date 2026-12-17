@@ -52,6 +52,8 @@ jobs:
           cargo-deny --version
       # advisories + licenses + sources (+ bans, which deny.toml keeps permissive)
       - run: cargo-deny --locked check
+      - name: cargo-deny (tools/contract-validate)
+        run: cargo-deny --locked --manifest-path tools/contract-validate/Cargo.toml check
 
   pnpm-audit:
     name: audit (forge-web, npm packages)
@@ -77,6 +79,12 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: npm audit --omit=dev (forge-contracts/sdk-v2)
         working-directory: forge-contracts/sdk-v2
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm audit --omit=dev (infra/workers-site)
+        working-directory: infra/workers-site
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm audit --omit=dev (tools/org-vectors)
+        working-directory: tools/org-vectors
         run: npm audit --omit=dev --audit-level=high
 
   gitleaks:

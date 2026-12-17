@@ -41,7 +41,11 @@ pub async fn run(ctx: &Ctx, cmd: &ReleaseCommand) -> Result<()> {
     match cmd {
         ReleaseCommand::Create(args) => {
             check_upload_names(&args.assets)?;
-            Box::pin(create(ctx, args)).await
+            let mut resolved = args.as_ref().clone();
+            if let Some(path) = &args.notes_file {
+                resolved.notes = crate::pr::inline::read_body_file(path)?;
+            }
+            Box::pin(create(ctx, &resolved)).await
         }
         ReleaseCommand::List { repo } => list(ctx, repo).await,
         ReleaseCommand::Download {

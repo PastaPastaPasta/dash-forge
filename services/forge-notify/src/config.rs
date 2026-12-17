@@ -259,6 +259,23 @@ pub fn web_link(field: &str, raw: &str, insecure_local: bool) -> Result<String> 
     Ok(u.to_string())
 }
 
+/// Normalize one push-service host entry: trim whitespace, lowercase, strip trailing dots, and
+/// reject empty, dot-only, leading-dot, or malformed entries so a trailing comma in
+/// `FORGE_NOTIFY_PUSH_HOSTS` can never produce `""` (which would otherwise match `https://*.`).
+pub(crate) fn normalize_push_host(raw: &str) -> Option<String> {
+    let h = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+    if h.is_empty()
+        || h.starts_with('.')
+        || h.contains("..")
+        || !h
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return None;
+    }
+    Some(h)
+}
+
 /// The origin of a base URL (`https://host[:port]`).
 pub fn origin_of(base: &str) -> String {
     url::Url::parse(base).map_or_else(|_| base.to_string(), |u| u.origin().ascii_serialization())
@@ -317,14 +334,7 @@ impl ServeArgs {
                 "FORGE_NOTIFY_DIGEST_HOUR must be 0 to 23".into(),
             ));
         }
-        let push_hosts = if self.push_hosts.is_empty() {
-            DEFAULT_PUSH_HOSTS.iter().map(ToString::to_string).collect()
-        } else {
-            self.push_hosts
-                .iter()
-                .map(|h| h.trim().to_ascii_lowercase())
-                .collect()
-        };
+        let push_hosts = self.resolve_push_hosts()?;
         Ok(Config {
             listen: self.listen,
             public_url,
@@ -365,6 +375,25 @@ impl ServeArgs {
             trust_proxy: self.trust_proxy,
             insecure_local: self.insecure_local,
         })
+    }
+
+    /// Normalize `FORGE_NOTIFY_PUSH_HOSTS`, falling back to [`DEFAULT_PUSH_HOSTS`] when unset or
+    /// blank, and rejecting lists whose entries are all empty/dot-only/malformed.
+    fn resolve_push_hosts(&self) -> Result<Vec<String>> {
+        if self.push_hosts.iter().all(|h| h.trim().is_empty()) {
+            return Ok(DEFAULT_PUSH_HOSTS.iter().map(ToString::to_string).collect());
+        }
+        let parsed: Vec<String> = self
+            .push_hosts
+            .iter()
+            .filter_map(|h| normalize_push_host(h))
+            .collect();
+        if parsed.is_empty() {
+            return Err(NotifyError::Config(
+                "FORGE_NOTIFY_PUSH_HOSTS must name at least one valid host".into(),
+            ));
+        }
+        Ok(parsed)
     }
 
     /// The SMTP server, when `FORGE_NOTIFY_SMTP_HOST` is set.
@@ -471,5 +500,43 @@ mod tests {
         );
         let c = resolve(&["--public-url", "https://n.example.org", "--operator", " "]);
         assert_eq!(c.operator, "n.example.org", "blank means unset");
+    }
+
+    #[test]
+    fn push_hosts_strip_empty_dot_only_and_trailing_dots() {
+        use clap::Parser as _;
+
+        // Trailing comma or trailing dot is cleaned so "" can never match `https://internal./`.
+        let c = resolve(&[
+            "--public-url",
+            "https://n.example.org",
+            "--push-hosts",
+            "FCM.GoogleApis.com., , ., push.apple.com..",
+        ]);
+        assert_eq!(c.push_hosts, vec!["fcm.googleapis.com", "push.apple.com"]);
+
+        // Blank entries only fall back to the built-in browser push hosts.
+        let c = resolve(&[
+            "--public-url",
+            "https://n.example.org",
+            "--push-hosts",
+            " , ",
+        ]);
+        assert_eq!(c.push_hosts.len(), DEFAULT_PUSH_HOSTS.len());
+
+        // Dot-only / malformed entries leaving nothing valid are rejected.
+        let bad = Cli::try_parse_from([
+            "serve",
+            "--network",
+            "testnet",
+            "--public-url",
+            "https://n.example.org",
+            "--push-hosts",
+            ".,...",
+        ])
+        .unwrap()
+        .serve
+        .resolve();
+        assert!(bad.is_err());
     }
 }

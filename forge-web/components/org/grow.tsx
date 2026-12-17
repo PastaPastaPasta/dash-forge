@@ -11,31 +11,39 @@ import { Check, Circle, Link2, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 
+import { writesPausedReason } from '@/lib/devnet-notice'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { FaucetButton } from '@/components/faucet-links'
-import { SyncKeySheet, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
+import { SyncKeySheet, useSyncKeyGuard, ADD_SYNC_KEY, TURN_ON_ACTION } from '@/components/storage/sync-key-sheet'
 import { Button } from '@/components/ui/button'
+import { CostPreview } from '@/components/ui/cost-preview'
 import { CopyRow } from '@/components/ui/copy-row'
 import { FiatNote } from '@/components/ui/fiat-note'
+import { Dialog } from '@/components/ui/dialog'
 import { Field, Input } from '@/components/ui/input'
+import { useOrgWriteGuard } from '@/components/org/use-org-guard'
 import { useAuth } from '@/contexts/auth-context'
 import { useCopy } from '@/hooks/use-copy'
 import { useOrgKey } from '@/hooks/use-org-key'
-import { refreshOrgs } from '@/hooks/use-orgs'
+import { approveChange, useChangeApproved } from '@/hooks/use-forge-org'
+import { refreshOrgs, useOrgRecords } from '@/hooks/use-orgs'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { useSdk } from '@/hooks/use-sdk'
 import { useUserSyncStatus } from '@/hooks/use-user-sync'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { faucetUrls, fillsAddress } from '@/lib/faucets'
+import { changePartCost, inviteCost, orgCreateCost } from '@/lib/org/cost'
 import { ORG_DEPOSIT_DASH, ORG_DEPOSIT_DUFFS, coreFunding } from '@/lib/org/funding'
 import { orgNetworkName } from '@/lib/org/gate'
-import { createOrganization, dgJoinCommand, joinChange, joinLink, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
+import { canDiscardOrg, changePartOf, createOrganization, discardOrgJournal, dgJoinCommand, dgSyncOnCommand, joinChange, joinLink, keyChangeViews, openPhrase, readOrgJournal, startChange, type ChangeStage, type CreateStep, type ForgeOrgRead, type KeyChangeView, type OrgJournal } from '@/lib/org/grow-service'
 import { orgPortFor } from '@/lib/org/service'
+import type { OrgRecord } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
 import { errorMessage } from '@/lib/utils'
 import { keyStepOf } from '@/lib/user-sync/session'
 import { resolveDpnsId, resolveDpnsName } from '@/lib/view/dpns'
 import { shortIdentity } from '@/lib/view/format'
+import { namedAction, spendAction } from '@/lib/spend-toast'
 import { syncSettingsHref } from '@/lib/settings-links'
 
 const NOTE = 'text-[12px] text-anvil-500 dark:text-anvil-400'
@@ -51,6 +59,8 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
   const pathname = usePathname()
   const search = useSearchParams().toString()
   const [open, setOpen] = useState(false)
+  const checkSync = useSyncKeyGuard()
+  const paused = writesPausedReason()
   const step = keyStepOf(status)
   // A reloaded tab holds the signing key only: the sync key opens with the rest of the vault, here.
   if (unlockScope === 'signing') {
@@ -65,9 +75,10 @@ export function SyncFirst({ what }: { what: string }): JSX.Element {
       <p className="text-dense">Turn on settings sync to {what}. Forge keeps your organization key with your synced settings, so every device you sign in on has it.</p>
       {step !== null ? (
         <>
-          <Button variant="primary" onClick={() => setOpen(true)} data-testid={step === 'add' ? 'org-sync-add' : 'org-sync-turn-on'}>
+          <Button variant="primary" disabled={step === 'first' && paused !== null} onClick={() => { if (checkSync(step)) setOpen(true) }} data-testid={step === 'add' ? 'org-sync-add' : 'org-sync-turn-on'}>
             {step === 'add' ? ADD_SYNC_KEY : TURN_ON_ACTION}
           </Button>
+          {step === 'first' && paused ? <p>{paused}</p> : null}
           <SyncKeySheet mode={step} open={open} onClose={() => setOpen(false)} />
         </>
       ) : (
@@ -130,13 +141,28 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
   const [step, setStep] = useState<{ at: CreateStep; detail?: string } | null>(null)
   const [deposit, setDeposit] = useState<{ address: string; duffs: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState<OrgJournal | null>(null)
+  const [pending, setPending] = useState<OrgJournal | null | undefined>(undefined)
+  const [discardOpen, setDiscardOpen] = useState(false)
   const network = orgNetworkName()
 
   useEffect(() => {
     if (identity === null) return
-    void readOrgJournal(network, identity).then((j) => setPending(j ?? null), () => setPending(null))
+    let active = true
+    void readOrgJournal(network, identity).then(
+      (j) => { if (active) setPending(j ?? null) },
+      (e: unknown) => { if (active) setError(errorMessage(e)) },
+    )
+    return () => { active = false }
   }, [identity, network])
+
+  const refreshPending = async (creator: string): Promise<void> => {
+    try {
+      setPending((await readOrgJournal(network, creator)) ?? null)
+    } catch (e) {
+      setPending(undefined)
+      setError(errorMessage(e))
+    }
+  }
 
   const run = async (label: string): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
@@ -159,6 +185,7 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
           name: me,
           phrase,
           lockIndex: 0,
+          expectedChange: pending?.change ?? null,
           funding: coreFunding(sdk, DEFAULT_NETWORK, network, phrase),
           onStep: (at, detail) => setStep({ at, ...(detail ? { detail } : {}) }),
           onDeposit: (address, duffs) => setDeposit({ address, duffs }),
@@ -170,6 +197,27 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
       onDone?.(record.orgId)
     } catch (e) {
       setError(errorMessage(e))
+      await refreshPending(signer.identityId)
+      setStep(null)
+      setDeposit(null)
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const discard = async (): Promise<void> => {
+    if (!pending || pending.creator !== identity) return
+    setDiscardOpen(false)
+    setRunning(true)
+    setError(null)
+    try {
+      await discardOrgJournal(pending)
+      setPending(null)
+      setName('')
+      requestAnimationFrame(() => document.getElementById('org-name')?.focus())
+    } catch (e) {
+      setError(errorMessage(e))
+      await refreshPending(identity)
     } finally {
       setRunning(false)
     }
@@ -186,30 +234,53 @@ export function NewOrganization({ onDone }: { onDone?: (orgId: string) => void }
     )
   }
   const faucet = faucetUrls().find(fillsAddress)
+  const create = orgCreateCost()
+  const createCost = { member: Number(create.member.toPrecision(2)), org: Number(create.org.toPrecision(2)) }
   return (
     <section className={CARD} data-testid="org-new">
       <h2 className="text-prose">New organization</h2>
       {step === null ? (
-        pending !== null ? (
+        pending ? (
           <div className="mt-3 space-y-2">
-            <p className="text-dense">Creating {pending.label} stopped part way. Nothing is lost: continue where it was.</p>
-            <Button variant="primary" onClick={() => void run(pending.label)} data-testid="org-new-resume">
-              Continue creating {pending.label}
-            </Button>
+            <p className="text-dense [overflow-wrap:anywhere]">Continue setting up {pending.label} where you left off.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" className="h-auto min-h-9 whitespace-normal [overflow-wrap:anywhere]" disabled={running} onClick={() => void run(pending.label)} data-testid="org-new-resume">
+                Continue creating {pending.label}
+              </Button>
+              {canDiscardOrg(pending) ? (
+                <Button disabled={running} onClick={() => setDiscardOpen(true)}>Discard</Button>
+              ) : null}
+            </div>
+            <Dialog
+              open={discardOpen}
+              onClose={() => setDiscardOpen(false)}
+              title="Discard organization setup?"
+              description="Any DASH already sent stays at the deposit address. Discarding does not refund it, and it counts toward the next organization you create."
+              footer={
+                <>
+                  <Button onClick={() => setDiscardOpen(false)}>Cancel</Button>
+                  <Button variant="danger" onClick={() => void discard()}>Discard setup</Button>
+                </>
+              }
+            >
+              <p className="break-all font-mono text-dense">{pending.depositAddress}</p>
+            </Dialog>
           </div>
         ) : (
           <form
             className="mt-3 space-y-3"
             onSubmit={(e) => {
               e.preventDefault()
-              if (name.trim()) void run(name.trim())
+              if (pending === null && name.trim()) void run(name.trim())
             }}
           >
             <p className="text-dense text-anvil-600 dark:text-anvil-300">An organization owns repositories. You start as its only signer and add members later.</p>
             <Field label="Name" htmlFor="org-name">
               <Input id="org-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} autoComplete="off" data-testid="org-name" />
             </Field>
-            <Button variant="primary" type="submit" disabled={name.trim() === '' || key.state !== 'ready'} data-testid="org-create">
+            <p className="text-dense">Deposit at least {ORG_DEPOSIT_DUFFS / 1e8} DASH at the address shown next. We suggest {ORG_DEPOSIT_DASH} DASH<FiatNote dash={ORG_DEPOSIT_DASH} />.</p>
+            <p className={NOTE}>You pay about {createCost.member} DASH<FiatNote dash={createCost.member} /> for setup. The organization pays about {createCost.org} DASH from its deposit.</p>
+            <Button variant="primary" type="submit" disabled={pending !== null || name.trim() === '' || key.state !== 'ready'} data-testid="org-create">
               Create
             </Button>
           </form>
@@ -294,28 +365,65 @@ function CopyJoinLink({ path }: { path: string }): JSX.Element {
   )
 }
 
-/** One pending change of signers: its steps, the link to send, and Approve for a current member it names. */
+/**
+ * Whether this tab's member key has a step to take in `view` (§12.3 client duties): the author's
+ * config once everyone joined, and every later step of a member who joined; once done, keeping its
+ * share while this browser's record of the organization is not the new set yet.
+ */
+export function changeNeedsMyKey(view: KeyChangeView, me: string | null, recorded: boolean): boolean {
+  if (me === null || view.stage === 'stale') return false
+  const { change } = view
+  const mine = change.body.members.indexOf(me)
+  const joined = mine >= 0 && change.hellos[mine] !== null
+  if (view.stage === 'done') return joined && !recorded
+  if (view.stage === 'joining') return change.authorIdentity === me && change.config === null && change.hellos.every((h) => h !== null)
+  return joined || change.authorIdentity === me
+}
+
+/** Whether this browser's record of the organization is `view`'s new set already. */
+export const isRecorded = (records: readonly OrgRecord[], orgId: string, view: KeyChangeView): boolean =>
+  records.some((r) => r.orgId === orgId && r.threshold === view.threshold && r.members.length === view.size)
+
+/**
+ * One pending change of signers: its steps, the link to send, and, when this member's tab has
+ * steps to take, what they cost and Approve. The tab spends only after that press (or Join).
+ */
 export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: ForgeOrgRead }): JSX.Element {
   const { signer } = useAuth()
   const key = useOrgKey()
+  const guard = useOrgWriteGuard()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const mine = signer ? view.change.body.members.indexOf(signer.identityId) : -1
-  // Approve is a current signer's; an invitee joins from its own card (JoinCard), not here.
-  const currentSigner = signer !== null && (read.current?.config.participants ?? []).some((p) => memberIdentity(read, p.authPub) === signer.identityId)
-  const needsMe = mine >= 0 && view.change.hellos[mine] === null && currentSigner
-  const isAuthor = signer?.identityId === view.change.authorIdentity
+  const me = signer?.identityId ?? null
+  const mine = me !== null ? view.change.body.members.indexOf(me) : -1
+  // Approve with a hello is a current signer's; an invitee joins from its own card (JoinCard), not here.
+  const currentSigner = me !== null && (read.current?.config.participants ?? []).some((p) => memberIdentity(read, p.authPub) === me)
+  const needsHello = mine >= 0 && view.change.hellos[mine] === null && currentSigner
+  const isAuthor = me === view.change.authorIdentity
+  const recorded = isRecorded(useOrgRecords(), read.orgId, view)
+  const approved = useChangeApproved(read.orgId, view.change.id, me)
+  const hasSteps = changeNeedsMyKey(view, me, recorded)
+  const asks = needsHello || (hasSteps && !approved)
+  // A reloaded tab holds the signing key only: its steps wait for the organization key, so ask for it here.
+  const waitsForKey = key.state === 'no-sync' && (needsHello || hasSteps)
+  const cost = asks && me !== null ? changePartCost(changePartOf(view, read, me, recorded)) : null
   const currentIds = new Set((read.current?.config.participants ?? []).map((p) => memberIdentity(read, p.authPub)))
   const incoming = view.change.body.members.filter((id) => !currentIds.has(id))
   const approve = async (): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
-    if (!signer || forge === null) return
+    if (!signer || forge === null || cost === null || !guard(cost, view.stage === 'done' ? 'finish this change' : 'approve this change')) return
     setBusy(true)
     setError(null)
     try {
-      const sdk = await ensureSdk(DEFAULT_NETWORK)
-      const me = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
-      await joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: signer }, read, openPhrase(await key.phrase()), view.change.id, me)
+      if (needsHello) {
+        const sdk = await ensureSdk(DEFAULT_NETWORK)
+        const name = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
+        const phrase = openPhrase(await key.phrase())
+        await spendAction(namedAction('Signer change approved'), (tag) =>
+          joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, view.change.id, name),
+        )
+      }
+      approveChange(read.orgId, view.change.id, signer.identityId)
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -333,22 +441,25 @@ export function KeyChangeCard({ view, read }: { view: KeyChangeView; read: Forge
         </p>
       ) : null}
       <StepList steps={changeSteps(view)} testId="org-change-steps" />
-      {needsMe ? (
-        key.state === 'no-sync' ? (
-          <SyncFirst what="approve this change" />
-        ) : (
+      {waitsForKey ? (
+        <SyncFirst what={needsHello ? 'approve this change' : 'continue this change'} />
+      ) : cost !== null ? (
+        <div className="space-y-2">
+          <CostPreview cost={cost} />
           <Button variant="primary" loading={busy} onClick={() => void approve()} data-testid="org-change-approve">
-            Approve
+            {view.stage === 'done' ? 'Finish' : 'Approve'}
           </Button>
-        )
+        </div>
       ) : null}
-      {isAuthor && view.stage === 'joining' ? (
+      {isAuthor && view.stage === 'joining' && view.joined < view.size ? (
         <div className="space-y-1">
           <p className="text-dense">Send this link to the new members. Their pages make the keys and sign by themselves.</p>
           <CopyJoinLink path={joinLink(read.orgId, view.change.id, view.change.authorIdentity)} />
           <details className={NOTE} data-testid="org-join-dg">
             <summary className="cursor-pointer">Using dg?</summary>
-            <p className="mt-1">A new member who uses dg joins with:</p>
+            <p className="mt-1">A new member who uses dg turns on settings sync first, if it is off (dg keeps the organization key there):</p>
+            <CopyRow text={dgSyncOnCommand()} label="Copy the dg settings sync command" className="mt-1" />
+            <p className="mt-1">Then joins with:</p>
             <CopyRow text={dgJoinCommand(read.orgId, view.change.id)} label="Copy the dg org join command" className="mt-1" />
           </details>
         </div>
@@ -387,7 +498,10 @@ export function AddMember({ read, label, onInvited }: { read: ForgeOrgRead; labe
       const members = [...new Set([...current.config.participants.map((p) => memberIdentity(read, p.authPub)).filter((x): x is string => x !== null), id])]
       if (members.length !== size + 1) throw new Error(members.length === size ? 'They are already a signer.' : "Forge couldn't match every current signer to a Forge identity.")
       const me = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
-      const change = await startChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: signer }, read, openPhrase(await key.phrase()), { members, threshold, label, name: me })
+      const phrase = openPhrase(await key.phrase())
+      const change = await spendAction(namedAction(`Invitation for ${id === text ? shortIdentity(id) : text} created`), (tag) =>
+        startChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, { members, threshold, label, name: me }),
+      )
       setWho('')
       onInvited?.(change)
     } catch (e) {
@@ -424,6 +538,7 @@ export function AddMember({ read, label, onInvited }: { read: ForgeOrgRead; labe
           ))}
         </select>
       </Field>
+      <CostPreview cost={inviteCost(size + 1, signer !== null && (read.bindings.get(signer.identityId)?.size ?? 0) === 0)} />
       <Button variant="primary" type="submit" loading={busy} disabled={who.trim() === ''} data-testid="org-invite">
         Invite
       </Button>
@@ -442,27 +557,35 @@ export function memberIdentity(read: ForgeOrgRead, authPub: string): string | nu
   return null
 }
 
-/** The invitee's page (§12.7): "Join <org> as one of M signers" → Join; then the page runs by itself. */
+/** The invitee's page (§12.7): "Join <org> as one of M signers", what joining costs, and Join; then the page runs while it is open. */
 export function JoinCard({ read, change, label }: { read: ForgeOrgRead; change: string; label: string }): JSX.Element {
   const { signer } = useAuth()
   const key = useOrgKey()
+  const guard = useOrgWriteGuard()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const view = read.changes.find((c) => c.id === change)
-  if (!view) return <p className="text-dense text-anvil-600 dark:text-anvil-300">Reading the invitation…</p>
+  const kv = keyChangeViews(read).find((v) => v.change.id === change)
+  if (!kv) return <p className="text-dense text-anvil-600 dark:text-anvil-300">Reading the invitation…</p>
+  const view = kv.change
   const mine = signer ? view.body.members.indexOf(signer.identityId) : -1
   if (signer === null) return <p className="text-dense">Sign in to Forge with the identity this invitation names to join.</p>
   if (mine < 0) return <p className="text-dense" data-testid="org-join-not-you">This invitation names other Forge identities, not the one you are signed in with.</p>
   if (view.hellos[mine] !== null) return <></>
+  // Joining starts this member's whole part: its tab makes the keys, signs and keeps its share.
+  const cost = changePartCost(changePartOf(kv, read, signer.identityId, false))
   const join = async (): Promise<void> => {
     const forge = NETWORKS[DEFAULT_NETWORK].v2
-    if (forge === null) return
+    if (forge === null || !guard(cost, 'join')) return
     setBusy(true)
     setError(null)
     try {
       const sdk = await ensureSdk(DEFAULT_NETWORK)
       const me = (await resolveDpnsName(sdk, signer.identityId, DEFAULT_NETWORK).catch(() => null)) ?? shortIdentity(signer.identityId)
-      await joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: signer }, read, openPhrase(await key.phrase()), change, me)
+      const phrase = openPhrase(await key.phrase())
+      await spendAction(namedAction(`Invitation to ${label} accepted`), (tag) =>
+        joinChange({ sdk, port: orgPortFor(sdk, forge), forge, network: orgNetworkName(), auth: tag(signer) }, read, phrase, change, me),
+      )
+      approveChange(read.orgId, change, signer.identityId)
       refreshOrgs()
     } catch (e) {
       setError(errorMessage(e))
@@ -479,9 +602,12 @@ export function JoinCard({ read, change, label }: { read: ForgeOrgRead; change: 
       {key.state === 'no-sync' ? (
         <SyncFirst what="join" />
       ) : (
-        <Button variant="primary" loading={busy} onClick={() => void join()} data-testid="org-join-button">
-          Join
-        </Button>
+        <>
+          <CostPreview cost={cost} />
+          <Button variant="primary" loading={busy} onClick={() => void join()} data-testid="org-join-button">
+            Join
+          </Button>
+        </>
       )}
       {error ? (
         <p role="alert" className="text-dense text-danger-700 dark:text-danger-400" data-testid="org-join-error">
@@ -501,7 +627,7 @@ export function OrgKeyBackup(): JSX.Element | null {
   return (
     <details className={CARD} data-testid="org-key-backup">
       <summary className="cursor-pointer text-prose">Back up your organization key</summary>
-      <p className={`mt-2 ${NOTE}`}>These words are your share of every organization you sign for. Forge keeps them in your synced settings; with them, multisig.dashhq.org and dti recover your shares.</p>
+      <p className={`mt-2 ${NOTE}`}>Forge syncs these words for every organization you sign for. Recover your shares with multisig.dashhq.org or the Dash Threshold Identity command-line tool (dti).</p>
       {phrase === null ? (
         <Button
           size="sm"

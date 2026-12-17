@@ -17,12 +17,15 @@ import {
   bypassValue,
   deleteBranchOffer,
   deleteBranchProblem,
+  handoffLink,
   mergeBaseTip,
   mergeBoxShown,
   mergeBoxSlot,
   mergeButton,
   mergeGate,
+  mergePacksNothing,
   mergeRefProblem,
+  mergedTitle,
   nobodyElseReviews,
   policyOf,
   prLinkedIssues,
@@ -270,7 +273,7 @@ describe('mergeGate — the merge button against the branch rules (QW-001) and a
 })
 
 describe('mergeButton — a head the base already holds (QW-002)', () => {
-  const base = { canMerge: true, isPublic: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: false, check: 'up-to-date' as const, checkout: '' }
+  const base = { canMerge: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: false, check: 'up-to-date' as const, checkout: '' }
 
   it('points to "Mark as merged (done elsewhere)" only when that control is offered (the head was a base tip)', () => {
     expect(mergeButton({ ...base, headOnBase: true })).toEqual({ kind: 'unavailable', reason: expect.stringContaining('"Mark as merged (done elsewhere)" below') })
@@ -405,12 +408,22 @@ describe('H2: what the browser merge will move', () => {
   })
 
   it('the merge button refuses before checking anything', () => {
-    const ok = { canMerge: true, isPublic: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: false, check: 'fast-forward' as const, checkout: 'dg pr checkout o/r 1' }
+    const ok = { canMerge: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: false, check: 'fast-forward' as const, checkout: 'dg pr checkout o/r 1' }
     expect(mergeButton(ok).kind).toBe('fast-forward')
     expect(mergeButton({ ...ok, refProblem: 'nope' })).toEqual({ kind: 'unavailable', reason: 'nope' })
-    expect(mergeButton({ ...ok, isPublic: false }).kind).toBe('unavailable')
     expect(mergeButton({ ...ok, baseLoaded: false })).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/Load the base repo/) })
     expect(mergeButton({ ...ok, check: 'malformed' }).kind).toBe('unavailable')
+  })
+
+  it('a phone gets the reason, not a disabled button label', () => {
+    const ok = { canMerge: true, refProblem: null, baseLoaded: true, isMaintainer: true, baseProtected: false, narrow: true, check: 'fast-forward' as const, checkout: '' }
+    expect(mergeButton(ok)).toEqual({ kind: 'mobile', reason: expect.stringMatching(/desktop browser only/) })
+  })
+
+  it('hands off a link another browser opens: no per-tab sealed tokens, no hash', () => {
+    expect(handoffLink('https://f.example/repo/pulls/view?owner=o&name=r&number=3&ref=~0123456789abcdef&path=~fedcba9876543210#c-1')).toBe(
+      'https://f.example/repo/pulls/view?owner=o&name=r&number=3',
+    )
   })
 })
 
@@ -470,11 +483,12 @@ describe('"Delete the branch after merging" in the merge box', () => {
   it('is offered to a writer of the source branch', () => {
     expect(deleteBranchOffer(base)).toEqual({ kind: 'offer' })
   })
-  it("is shown disabled, with why, to a merger who can't write the contributor's fork", () => {
-    expect(deleteBranchOffer({ ...base, canWrite: false })).toEqual({
-      kind: 'explain',
-      reason: "You can't write the contributor's fork; ask them to allow edits by maintainers, or delete it from the fork.",
-    })
+  it("is offered for a private repo's own branch (deleted through the member's session)", () => {
+    expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: true } })).toEqual({ kind: 'offer' })
+    expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: true }, canWrite: false })).toMatchObject({ kind: 'explain' })
+  })
+  it("is left out for a merger who can't write the contributor's fork, and explained on this repo's own branch", () => {
+    expect(deleteBranchOffer({ ...base, canWrite: false })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, canWrite: false, source: { visibility: 'public', sameRepo: true } })).toMatchObject({ kind: 'explain', reason: expect.stringMatching(/can't write this branch here/) })
   })
   it('is hidden when it must never be deleted, or while unknown', () => {
@@ -482,6 +496,7 @@ describe('"Delete the branch after merging" in the merge box', () => {
     expect(deleteBranchOffer({ ...base, defaultBranch: null })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, refName: 'refs/heads/main', defaultBranch: 'main' })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: false } })).toEqual({ kind: 'hide' })
+    expect(deleteBranchOffer({ ...base, source: { visibility: 'private', sameRepo: true }, refName: 'refs/heads/main', defaultBranch: 'main' })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, refName: null })).toEqual({ kind: 'hide' })
     expect(deleteBranchOffer({ ...base, source: { visibility: 'public', sameRepo: true }, refName: 'refs/heads/main' })).toEqual({ kind: 'hide' })
   })
@@ -500,6 +515,14 @@ describe('the merge box through its own merge', () => {
     expect(seen).toEqual([true, true, true, true])
     // It never appears for a viewer who could not merge in this page view.
     expect(mergeBoxShown(false, false)).toBe(false)
+  })
+  it('goes once the PR is closed without merging', () => {
+    expect(mergeBoxShown(false, true, true)).toBe(false)
+    expect(mergeBoxShown(false, true, false)).toBe(true)
+  })
+  it('goes once the PR reads merged when no merge ran in this box (merged in another tab)', () => {
+    expect(mergeBoxShown(false, true, false, true)).toBe(false)
+    expect(mergeBoxShown(true, true, false, true)).toBe(true)
   })
 
 })
@@ -634,5 +657,34 @@ describe('nobodyElseReviews: a PR whose approvals card has nothing for anyone to
     expect(nobodyElseReviews({ ...solo, reviews: 1 })).toBe(false)
     expect(nobodyElseReviews({ ...solo, policy: { requiredApprovals: 1 } })).toBe(false)
     expect(nobodyElseReviews({ ...solo, policy: 'unknown' })).toBe(false)
+  })
+})
+
+describe('mergePacksNothing: when a browser merge stores no pack (live QA wave 6)', () => {
+  it.each([
+    [true, 'fast-forward', 'merge', null, true],
+    [true, 'fast-forward', 'rebase', 'fast-forward', true],
+    [true, 'fast-forward', 'rebase', null, false],
+    [true, 'fast-forward', 'rebase', 'merge', false],
+    [true, 'fast-forward', 'no-ff', null, false],
+    [true, 'fast-forward', 'squash', null, false],
+    [true, 'merge', 'merge', null, false],
+    [true, null, 'merge', null, false],
+    [false, 'fast-forward', 'merge', null, false],
+  ] as const)('same repo %s, check %s, method %s, rebase check %s: %s', (sameRepo, check, method, rebaseCheck, nothing) => {
+    expect(mergePacksNothing({ sameRepo, check, method, rebaseCheck })).toBe(nothing)
+  })
+})
+
+describe('mergedTitle: the merge\'s one toast says everything it did', () => {
+  it.each([
+    [false, [], 'Merged #2'],
+    [true, [], 'Merged #2 and deleted the branch'],
+    [false, [5], 'Merged #2 and closed #5'],
+    [true, [5], 'Merged #2, deleted the branch and closed #5'],
+    [true, [5, 7], 'Merged #2, deleted the branch and closed #5 and #7'],
+    [false, [5, 7, 9], 'Merged #2 and closed #5, #7 and #9'],
+  ] as const)('deleted %s, closed %j: %s', (deleted, closed, title) => {
+    expect(mergedTitle(2, deleted, closed)).toBe(title)
   })
 })

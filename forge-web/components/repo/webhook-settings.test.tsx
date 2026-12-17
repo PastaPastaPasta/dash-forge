@@ -126,7 +126,9 @@ describe('Settings → Webhooks', () => {
   it('says the encryption key is missing instead of offering a form that cannot seal', async () => {
     state.sealer = { kind: 'no-key' }
     await render(repoHome('public'))
-    expect(host.querySelector('[data-testid="webhooks-no-key"]')).not.toBeNull()
+    const box = host.querySelector('[data-testid="webhooks-no-key"]')
+    expect(box).not.toBeNull()
+    expect(box?.querySelector('a')?.getAttribute('href')).toBe('/settings/#private-repos')
     expect(host.querySelector('#webhook-url')).toBeNull()
   })
 

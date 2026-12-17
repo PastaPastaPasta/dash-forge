@@ -8,7 +8,8 @@
  *
  * Nothing here is read from Platform, so nothing is claimed: the owner shows as the address gives
  * it (a DPNS name or an id), with no verification mark, and the counts, stars and badges wait for
- * the real header, which replaces this one once the repo is resolved.
+ * the real header, which replaces this one once the repo is resolved. A `description` is the one
+ * the page's last-seen file list was kept with (`cached-root.tsx`), shown beside that list's label.
  */
 
 import Link from 'next/link'
@@ -30,7 +31,7 @@ const TABS = [
 ] as const
 const BOARDS_TAB = { key: 'boards', label: 'Boards', path: '/repo/boards', icon: KanbanSquare, refAware: false } as const
 
-export function RepoShellHeader({ addr }: { addr: RepoAddress }): JSX.Element {
+export function RepoShellHeader({ addr, description }: { addr: RepoAddress; description?: string }): JSX.Element {
   const current = activeRepoTab(usePathname())
   const refParam = useParam('ref')
   // Boards where this session already read that the network has them (the real header asks).
@@ -51,6 +52,7 @@ export function RepoShellHeader({ addr }: { addr: RepoAddress }): JSX.Element {
           {addr.name}
         </Link>
       </h1>
+      {description ? <p className="mt-2 max-w-3xl text-dense text-anvil-600 dark:text-anvil-300">{description}</p> : null}
       <TabStrip activeKey={current ?? ''} label="Repository" className="mt-4">
         {tabs.map((tab) => {
           const Icon = tab.icon

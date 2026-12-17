@@ -17,7 +17,6 @@ export function StepCard({
   state,
   summary,
   onChange,
-  optional = false,
   children,
 }: {
   n: number
@@ -26,7 +25,6 @@ export function StepCard({
   state: StepState
   summary?: React.ReactNode
   onChange?: () => void
-  optional?: boolean
   children?: React.ReactNode
 }): JSX.Element {
   return (
@@ -55,7 +53,6 @@ export function StepCard({
           <h2 className={cn('text-prose', state === 'todo' ? 'text-anvil-500 dark:text-anvil-400' : 'text-anvil-900 dark:text-anvil-50')}>
             <span className="sr-only">Step {n}: </span>
             {title}
-            {optional ? <span className="ml-2 text-[12px] font-normal text-fg-muted">Optional</span> : null}
           </h2>
           {state === 'done' && summary ? <div className="mt-0.5 break-words text-dense text-anvil-600 dark:text-anvil-300">{summary}</div> : null}
         </div>
@@ -81,9 +78,9 @@ export function linkButtonClass(primary: boolean): string {
 }
 
 /** A link styled as a button (GitHub pages open in a new tab). */
-export function LinkButton({ href, children, primary = false, testId }: { href: string; children: React.ReactNode; primary?: boolean; testId?: string }): JSX.Element {
+export function LinkButton({ href, children, primary = false, testId, onClick }: { href: string; children: React.ReactNode; primary?: boolean; testId?: string; onClick?: () => void }): JSX.Element {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" data-testid={testId} className={linkButtonClass(primary)}>
+    <a href={href} target="_blank" rel="noopener noreferrer" data-testid={testId} onClick={onClick} className={linkButtonClass(primary)}>
       {children}
     </a>
   )

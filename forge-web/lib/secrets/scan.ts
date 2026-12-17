@@ -49,14 +49,38 @@ export function decide(finding: Finding, history: boolean, allow: AllowList): Ve
   return v
 }
 
-/** Whether any folder of `path` is one of {@link TEST_DIRS}. */
+/**
+ * Whether `path` is under a test folder ({@link TEST_DIRS}) or names a colocated test file
+ * (`*.test.*`, `*.spec.*`, `*_test.*`, `*_tests.*`, `test.*`, `tests.*`).
+ */
 export function isTestPath(path: string): boolean {
   const slash = path.lastIndexOf('/')
-  if (slash < 0) return false
-  return path
-    .slice(0, slash)
-    .split('/')
-    .some((d) => TEST_DIRS.includes(d))
+  if (
+    slash >= 0 &&
+    path
+      .slice(0, slash)
+      .split('/')
+      .some((d) => TEST_DIRS.includes(d))
+  ) {
+    return true
+  }
+  const name = asciiLower(baseName(path))
+  const dot = name.lastIndexOf('.')
+  if (dot > 0 && dot < name.length - 1) {
+    const stem = name.slice(0, dot)
+    if (
+      !stem.startsWith('.') &&
+      (stem === 'test' ||
+        stem === 'tests' ||
+        stem.endsWith('_test') ||
+        stem.endsWith('_tests') ||
+        stem.endsWith('.test') ||
+        stem.endsWith('.spec'))
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 /** The file name of `path` (its last `/`-separated part). */

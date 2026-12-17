@@ -152,8 +152,13 @@ export function BanSettings({ home, maintainer }: { home: RepoHome; maintainer: 
                       size="sm"
                       className="ml-auto"
                       disabled={guard.disabledReason !== null}
+                      title={guard.disabledReason ?? undefined}
                       aria-label={`Lift your ban of ${shortId(b.identity)}`}
-                      onClick={() => setLifting({ ban: own, others: counting.filter((x) => x.id !== own.id).length })}
+                      onClick={() => {
+                        if (guard.check(previewDelete('ban'), writeContractKind(repo.forge, DOC_BAN), 'lift this ban')) {
+                          setLifting({ ban: own, others: counting.filter((x) => x.id !== own.id).length })
+                        }
+                      }}
                     >
                       Lift your ban
                     </Button>

@@ -66,6 +66,7 @@ test('c1. owner creates a repo', async ({ browser }) => {
   const page = await signedIn(browser, 'OWNER', '/new/')
   await page.getByLabel('Repository name').fill(REPO)
   // Not about members-only content: create without it (on by default where the browser holds a key).
+  await page.getByTestId('new-members-details').evaluate((d) => ((d as HTMLDetailsElement).open = true))
   await page.getByTestId('repo-members-only').uncheck()
   await page.getByRole('button', { name: 'Create repository' }).click()
   await confirmWrite(page, /sign & create/i)
@@ -111,7 +112,7 @@ test('c3. contributor opens a PR from the fork, diff shown before submit', async
   await page.getByLabel('Description', { exact: true }).fill(`Opened from the browser by v2-pulls (${RUN}).`)
   await expect(page.getByTestId('cost-preview').first()).toContainText('DASH')
   // The push hint lists one command per fork the contributor owns, so a presence check takes the first.
-  await expect(page.getByText(/git push dash:\/\//).first()).toBeVisible()
+  await expect(page.getByText(/git -c dash\.network=\S+(?: -c dash\.devnetName=\S+)? push dash:\/\//).first()).toBeVisible()
   expect(await runAxe(page, 'new PR')).toEqual([])
   await shot(page, 'c-new-pr')
   await page.getByRole('button', { name: /create pull request/i }).click()
@@ -198,11 +199,12 @@ test('c6. the owner approves; the fold, the palette and the merge button states'
   expect(await runAxe(page, 'PR page, blue/orange')).toEqual([])
   await page.getByRole('button', { name: 'Blue/orange' }).click()
 
-  // A phone: unified diff, and the merge says to use a desktop browser.
+  // A phone: unified diff, and the merge says why it is a desktop step, with the link and the dg command.
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByTestId('pr-tab-conversation').click()
   await expect(page.getByTestId('merge-button-state')).toHaveAttribute('data-state', 'mobile')
-  await expect(page.getByRole('button', { name: 'Use a desktop browser for this step' })).toBeDisabled()
+  await expect(page.getByTestId('merge-phone-handoff')).toContainText('on a desktop browser only')
+  await expect(page.getByRole('button', { name: 'Copy the merge command' })).toBeEnabled()
   await page.getByTestId('pr-tab-files').click()
   await expect(page.locator('table[data-layout="unified"]').first()).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
@@ -237,13 +239,14 @@ test('c7. the owner merges a divergent PR in the browser (merge commit, Platform
   await shot(page, 'c-merge-commit-button')
   await page.getByRole('button', { name: 'Create merge commit and merge' }).click()
 
-  const steps = page.getByRole('list', { name: 'Merge steps' })
+  const steps = page.getByRole('list', { name: 'Merge steps', includeHidden: true })
   await expect(steps.locator('[data-step="event"]')).toHaveAttribute('data-state', 'done', { timeout: 300_000 })
   for (const s of ['fetch', 'merge', 'pack', 'upload', 'manifest', 'index', 'ref']) {
     await expect(steps.locator(`[data-step="${s}"]`)).toHaveAttribute('data-state', 'done')
   }
   // Pre-allowed before the merge: the run never stopped to ask.
   await expect(page.getByTestId('storage-question')).toHaveCount(0)
+  await page.getByTestId('merge-steps-done').locator('summary').click()
   await page.getByTestId('merge-panel').scrollIntoViewIfNeeded()
   await shot(page, 'c-merge-steps-done')
 

@@ -157,6 +157,14 @@ export function extractFile(path, root = WEB_ROOT) {
     const text = raw.replace(/\s+/g, ' ').trim()
     if (!text || looksLikeCode(text)) return
     if (hasIgnoreComment(src, sf, node)) return
+    if (/`[^`\n]+`/.test(text)) {
+      let child = node
+      while (ts.isConditionalExpression(child.parent) && child.parent.condition !== child) child = child.parent
+      const parent = ts.isJsxExpression(child.parent) ? child.parent.parent : child.parent
+      if (ts.isJsxElement(parent) && /^[a-z]/.test(tagName(parent)) && !/^(code|pre)$/.test(tagName(parent)) && (ts.isJsxText(node) || ts.isJsxExpression(child.parent))) {
+        kind = 'literal-code'
+      }
+    }
     out.push({ file: rel, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1, kind, text })
   }
   const skipped = (node) => {
@@ -194,7 +202,7 @@ export function extractFile(path, root = WEB_ROOT) {
     } else if (ts.isTemplateExpression(node)) {
       if (!skipped(node)) {
         // Interpolations count as one word each.
-        const text = node.getText().slice(1, -1).replace(/\$\{[^}]*\}/g, '…')
+        const text = node.head.text + node.templateSpans.map((span) => '…' + span.literal.text).join('')
         if (isProse(text)) emit(node, 'tpl', text)
       }
       // Literals inside ${} are checked on their own: a ternary's branches are often copy.
@@ -218,6 +226,7 @@ export function wordCount(text) {
 /** Every rule a string breaks. A paragraph is checked for length only: its text nodes carry the rest. */
 export function violations(entry) {
   const hits = entry.kind === 'paragraph' ? [] : RULES.filter((r) => r.pattern.test(entry.text)).map((r) => ({ id: r.id, why: r.why }))
+  if (entry.kind === 'literal-code') hits.push({ id: 'literal-code', why: 'Render inline code with Ticked or a code element' })
   const words = wordCount(entry.text)
   if (words > MAX_WORDS && entry.kind !== 'jsx-in-paragraph') hits.push({ id: 'too-long', why: `${words} words; keep help text to ${MAX_WORDS} or fewer` })
   return hits

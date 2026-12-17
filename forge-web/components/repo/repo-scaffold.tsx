@@ -6,12 +6,13 @@
  * each route only supplies its own body via a render prop.
  */
 
+import { usePathname } from '@/hooks/use-route'
 import { useEffect, type ReactNode } from 'react'
 import { GitBranch } from 'lucide-react'
 import Link from 'next/link'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { UnreachableBanner } from '@/components/ui/platform-status'
 import { RepoLoading } from '@/components/repo/repo-loading'
 import { RepoHeader } from '@/components/repo/repo-header'
@@ -31,7 +32,7 @@ import { failedRows, selectRef, type RepoHome, type RepoHomeRefs, type SelectedR
 import { useRepoTrust } from '@/hooks/use-repo-trust'
 import { TrustFailureBanner } from '@/components/ui/trust-alert'
 import { TrustPanel } from '@/components/ui/trust-panel'
-import { repoHref, useExpiredLink, type RepoAddress } from '@/hooks/use-query-param'
+import { parseItemNumber, repoHref, useExpiredLink, useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { SignedOutView } from '@/contexts/auth-context'
 import { usePublicView } from '@/hooks/use-public-view'
 import { MembersOnlyCreateNotice, PublicViewBanner, ViewAsPublicButton } from '@/components/repo/audience'
@@ -47,6 +48,9 @@ export function RepoScaffold({
   sealedOk = false,
   browse = false,
   refs = 'all',
+  pending,
+  pendingDescription,
+  onResolved,
 }: {
   addr: RepoAddress
   /** The page body; `reload` re-reads the repo home (after a write that changes it). */
@@ -71,6 +75,16 @@ export function RepoScaffold({
    * resolves that branch alone ({@link RepoHomeRefs}).
    */
   refs?: RepoHomeRefs
+  /**
+   * What the page body shows while the repo resolves (`home` null) or its access is worked out,
+   * instead of the loading steps: the repo home's last-seen file list (`cached-root.tsx`), labelled
+   * as not yet re-checked. Null: the usual loading state. `retry` re-reads what is loading.
+   */
+  pending?: (home: RepoHome | null, retry: (() => void) | undefined) => ReactNode
+  /** The description the header shows over the `pending` body until the repo resolves (the one kept with it). */
+  pendingDescription?: string
+  /** Told what the address resolved to (null: not found) each time a read of it settles. */
+  onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
   const repoHome = useRepoHome(addr, { browse, totals: rail, refs })
   // A page that reads code dials the IPFS peers at once, so the connection is up by the time its
@@ -82,7 +96,7 @@ export function RepoScaffold({
   }, [browse, backendKind])
   // "View as public" (DESIGN §10): the whole page, the repo's own state included, read signed out.
   const [publicView, setPublicView] = usePublicView(repoHome.data?.repo.repoId ?? '')
-  const body = <ScaffoldBody {...{ addr, children, rail, verification, refParam, sealedOk, repoHome }} />
+  const body = <ScaffoldBody {...{ addr, children, rail, verification, refParam, sealedOk, repoHome, pending, pendingDescription, onResolved }} />
   if (!publicView) return body
   return (
     <>
@@ -100,6 +114,9 @@ function ScaffoldBody({
   refParam,
   sealedOk,
   repoHome,
+  pending,
+  pendingDescription,
+  onResolved,
 }: {
   addr: RepoAddress
   children: (home: RepoHome, reload: (options?: HomeReloadOptions) => void) => ReactNode
@@ -108,8 +125,16 @@ function ScaffoldBody({
   refParam: string
   sealedOk: boolean
   repoHome: ReturnType<typeof useRepoHome>
+  pending?: (home: RepoHome | null, retry: (() => void) | undefined) => ReactNode
+  pendingDescription?: string
+  onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
   const { data, loading, error, cause, settled, ready, reload } = repoHome
+  // Not a list page's early home (`refsPending`): its own read is still going.
+  const resolved = settled && error === null && data?.refsPending !== true ? data : undefined
+  useEffect(() => {
+    if (resolved !== undefined) onResolved?.(resolved)
+  }, [resolved, onResolved])
   const { status: sdkStatus, retry: retrySdk } = useSdk()
   // A private repo is re-read through the viewer's decryption session (or shown as sealed).
   // A repo this build hides is never opened: no membership, keys or content are read after it resolved.
@@ -123,7 +148,7 @@ function ScaffoldBody({
           icon={GitBranch}
           title="No repo addressed"
           body="This page needs ?owner= and &name= in the URL."
-          action={<Link href="/"><Button variant="primary">Discover repos</Button></Link>}
+          action={<Link href="/" className={buttonClass({ variant: 'primary' })}>Discover repos</Link>}
         />
       </>
     )
@@ -150,6 +175,9 @@ function ScaffoldBody({
   // synchronously from the home cache (`settled`, including a cached not-found) and renders
   // its real state immediately, even while a background revalidation is still loading.
   if (offline === null && (!ready || (loading && !settled))) {
+    // No retry before the SDK is up: there is nothing to re-read yet (as the loading steps).
+    const body = pending?.(null, ready ? () => reload() : undefined)
+    if (body) return <PendingFrame addr={addr} rail={rail} description={pendingDescription}>{body}</PendingFrame>
     // The repo's name and tabs from its address, while the SDK downloads or the repo resolves
     // (L-54): a slow link shows what it is loading, not a bare spinner.
     return <RepoLoading addr={addr} ready={ready} stage={repoHome.stage} sdkStatus={sdkStatus} onRetry={() => reload()} />
@@ -174,6 +202,8 @@ function ScaffoldBody({
     )
   }
   if (privateHome === null || privateHome.pending) {
+    const body = pending?.(data, privateHome?.retry ?? (() => reload()))
+    if (body) return <PendingFrame addr={addr} rail={rail} description={data.description}>{body}</PendingFrame>
     return (
       <>
         <RepoShellHeader addr={addr} />
@@ -189,13 +219,8 @@ function ScaffoldBody({
     return (
       <>
         {offline}
-        <RepoHeader home={home} addr={addr} />
-        <EmptyState
-          icon={GitBranch}
-          title="This link only works in the tab that opened it"
-          body="File and branch names of a private repo are kept out of links. Open the repo and browse to it again."
-          action={<Link href={repoHref('/repo', addr)}><Button variant="primary">Open the repo</Button></Link>}
-        />
+        <RepoHeader home={home} addr={addr} hasBody={false} />
+        <ExpiredPrivateLink addr={addr} isPrivate={home.repo.visibility === 'private'} />
       </>
     )
   }
@@ -211,7 +236,7 @@ function ScaffoldBody({
     return (
       <>
         {offline}
-        <RepoHeader home={home} addr={addr} />
+        <RepoHeader home={home} addr={addr} hasBody={false} />
         <InviteBanner repo={home.repo} />
         <PrivateBanner home={home} />
         <PrivateRepoState repo={home.repo} addr={addr} access={home.private?.access ?? 'outsider'} />
@@ -246,6 +271,23 @@ function ScaffoldBody({
   )
 }
 
+/** The page frame around {@link RepoScaffold}'s `pending` body: the rail's column kept, so the body does not move when it fills. */
+function PendingFrame({ addr, rail, description, children }: { addr: RepoAddress; rail: boolean; description?: string; children: ReactNode }): JSX.Element {
+  return (
+    <>
+      <RepoShellHeader addr={addr} description={description} />
+      {rail ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_296px]">
+          <div className="min-w-0">{children}</div>
+          <div aria-hidden className="hidden lg:block" />
+        </div>
+      ) : (
+        <div className="min-w-0">{children}</div>
+      )}
+    </>
+  )
+}
+
 /**
  * The Verification card of a page with no rail (code pages, compare): a leaf, so a content check
  * re-renders only it.
@@ -271,4 +313,33 @@ function RepoTrustBanner({ home, selected }: { home: RepoHome; selected: Selecte
   const failures = failedRows(useRepoTrust(home, selected), REPO_ROWS)
   if (failures.length === 0) return null
   return <TrustFailureBanner lead="Nothing that failed its check is shown on this page." failures={failures} />
+}
+
+function ExpiredPrivateLink({ addr, isPrivate }: { addr: RepoAddress; isPrivate: boolean }): JSX.Element {
+  const path = usePathname().replace(/\/$/, '')
+  const number = parseItemNumber(useParam('number'))
+  let href = repoHref('/repo/tree', addr)
+  let label = 'Browse files'
+  if (path === '/repo/pull') {
+    const valid = Number.isFinite(number)
+    href = valid ? repoHref('/repo/pull', addr, { number: String(number) }) : repoHref('/repo/pulls', addr)
+    label = valid ? `Open pull request #${number}` : 'Browse pull requests'
+  } else if (path === '/repo/commits' || path === '/repo/commit') {
+    href = repoHref('/repo/commits', addr)
+    label = 'Browse commits'
+  } else if (path === '/repo/search') {
+    href = repoHref('/repo/search', addr)
+    label = 'Search again'
+  } else if (path === '/repo/compare') {
+    href = repoHref('/repo/compare', addr)
+    label = 'Choose branches'
+  }
+  return (
+    <EmptyState
+      icon={GitBranch}
+      title={isPrivate ? 'This private link expired' : 'This link expired'}
+      body={`Forge keeps ${isPrivate ? 'private' : 'members-only'} file and branch names out of links. Reloading or opening a new tab clears the selection.`}
+      action={<Link href={href} className={buttonClass({ variant: 'primary' })}>{label}</Link>}
+    />
+  )
 }

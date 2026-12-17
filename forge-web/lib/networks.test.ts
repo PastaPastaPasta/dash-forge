@@ -7,7 +7,7 @@ const registered = { status: 'registered', contractId: 'x' }
 const live = { v2: { forgeCore: registered, forgeCollab: registered, forgeCommunity: registered, contractGroupId: 'g' } }
 
 describe('networkRows', () => {
-  it('lists live networks first, then those not deployed yet, then retired devnets', () => {
+  it('lists live networks first, then those not deployed yet, and leaves retired devnets out', () => {
     const rows = networkRows({
       mainnet: {},
       'devnet-old': { ...live, retired: true },
@@ -18,7 +18,6 @@ describe('networkRows', () => {
       ['Devnet new', 'live', true],
       ['Testnet', 'not-yet', true],
       ['Mainnet', 'not-yet', false],
-      ['Devnet old', 'retired', true],
     ])
   })
 
@@ -27,7 +26,9 @@ describe('networkRows', () => {
     expect(rows[0]?.standing).toBe('not-yet')
   })
 
-  it('has a row for every bundled deployment file', () => {
-    expect(networkRows().map((r) => r.key).sort()).toEqual(Object.keys(DEPLOYMENTS).sort())
+  it('has a row for every bundled deployment file that is not retired', () => {
+    const current = Object.entries(DEPLOYMENTS).filter(([, f]) => f.retired !== true).map(([k]) => k)
+    expect(networkRows().map((r) => r.key).sort()).toEqual(current.sort())
+    expect(current).toEqual(expect.arrayContaining(['mainnet', 'testnet']))
   })
 })

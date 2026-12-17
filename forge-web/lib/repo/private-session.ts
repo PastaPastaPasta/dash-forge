@@ -247,6 +247,16 @@ function toPrivateRepoConfig(doc: PlainDocument): RepoConfig {
   }
 }
 
+const refsGeneration = new Map<string, number>()
+
+/**
+ * This tab moved a ref of `repo` (a merge, a branch commit or delete): every open session of it
+ * reads the ref history again on its next ask, and stays open (the page keeps its keys).
+ */
+export function forgetPrivateRefs(repo: Pick<RepoRef, 'repoId'>): void {
+  refsGeneration.set(repo.repoId, (refsGeneration.get(repo.repoId) ?? 0) + 1)
+}
+
 const liveSessions = new Set<{ close(): void }>()
 const endListeners = new Set<(sessionId: string) => void>()
 
@@ -370,7 +380,7 @@ export async function loadPrivateSession(input: {
     parsed.map(async (w) => {
       const memberB58 = base58Encode(w.row.memberId)
       const recipient = keyOf(memberB58, w.row.recipientKeyId)
-      const keyEnabled = recipient !== undefined && isUsableEncryptionKey(recipient, repo.forge.core)
+      const keyEnabled = recipient !== undefined && isUsableEncryptionKey(recipient, repo.forge.core, repo.forge.user)
       let keys: EpochKeys | undefined
       // Only the reader's own wraps from current maintainers are opened (§5.4 checks 1–2); the
       // anchor check (5) is resolveEpochs'.
@@ -446,6 +456,7 @@ export async function loadPrivateSession(input: {
     repo.visibility === 'private' ? { visibility: 'private', admit: async () => ({ ok: false, reason: 'wrongKey' }) } : defaultGate(repo)
   const headerCache = new PackHeaderCache()
   let refs: Promise<Map<string, RefUpdate[]>> | null = null
+  let refsAt = refsGeneration.get(repo.repoId) ?? 0
   let closed = false
   const session: PrivateSession = {
     id: randomId(),
@@ -490,6 +501,11 @@ export async function loadPrivateSession(input: {
     },
     refUpdates(read) {
       if (closed) return Promise.reject(new Error('this private-repo session has ended; reload'))
+      const now = refsGeneration.get(repo.repoId) ?? 0
+      if (now !== refsAt) {
+        refsAt = now
+        refs = null
+      }
       if (refs === null) {
         const p = read()
         refs = p

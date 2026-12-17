@@ -158,6 +158,7 @@ export function DiffView({
   const patches = { get: (path: string): FilePatch | undefined => loaded.get(keyOf(path)) }
   const [scrollTo, setScrollTo] = useState<number | null>(null)
   const requested = useRef(new Set<string>())
+  const mounted = useRef(true)
   // Patches land one by one; committing each would re-render the whole list per file. The
   // batcher owns its pending map, so a patch that lands after a flush is never written into
   // an already-committed batch (D-005: files stuck on "Reading file…" with nothing in flight).
@@ -166,7 +167,13 @@ export function DiffView({
   )
   // Flush rather than drop on cleanup: a Fast Refresh remount keeps `requested`, so a dropped
   // patch would never be asked for again.
-  useEffect(() => () => batcher.flush(), [batcher])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      batcher.flush()
+    }
+  }, [batcher])
 
   useEffect(() => {
     const key = (path: string): string => `${ignoreWhitespace ? 'w' : 'x'}:${path}`
@@ -208,9 +215,18 @@ export function DiffView({
       next.delete(key)
       return next
     })
-    void loadFilePatch(sides, change, { ignoreSizeHint: true, ignoreWhitespace }).then((patch) =>
-      setPatches((prev) => new Map(prev).set(key, patch)),
-    )
+    void loadFilePatch(sides, change, { ignoreSizeHint: true, ignoreWhitespace })
+      .catch(
+        (e: unknown): FilePatch => ({
+          kind: 'placeholder',
+          change,
+          reason: 'unreadable',
+          note: e instanceof Error ? e.message : String(e),
+        }),
+      )
+      .then((patch) => {
+        if (mounted.current) setPatches((prev) => new Map(prev).set(key, patch))
+      })
   }
 
   const pick = (index: number): void => {

@@ -40,10 +40,11 @@ import { repoContractIds } from '@/lib/repo'
 import { readRunnersCached } from '@/lib/repo/checks'
 import { botHasEncryptionKey, botIdOf, canChangeBotAccess, membersSession, noticeCredits, readAccessNotices, writeAccessNotice } from '@/lib/repo/bot-access'
 import { resolvePerson } from '@/lib/repo/person-input'
-import { PUSH_NOT_YET, PUSH_NOT_YET_HINT, deleteOwnGrants, privateRepoWords, pushAccessOf, readGrantableBranches, readPushState, type GrantableBranch, type PushState } from '@/lib/repo/push-grants'
+import { PUSH_NOT_YET, PUSH_NOT_YET_HINT, deleteOwnGrants, privateRepoWords, pushAccessOf, pushChangeCost, readGrantableBranches, readPushState, type GrantableBranch, type PushState } from '@/lib/repo/push-grants'
 import { previewCredits } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useAuth } from '@/contexts/auth-context'
 import { useOwnerName } from '@/components/org/owner-name'
 import type { RepoAddress } from '@/hooks/use-query-param'
@@ -96,6 +97,7 @@ function Bots({ home }: { home: RepoHome }): JSX.Element {
   const repo = home.repo
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   const { identity } = useAuth()
+  const guard = useWriteGuard()
   const session = membersSession(repo)
   const state = useAsync<BotsRead>(
     async () => {
@@ -111,6 +113,17 @@ function Bots({ home }: { home: RepoHome }): JSX.Element {
   const data = state.data
   const canEdit = data?.maintainer === true && identity !== null
   const display = useRepoDisplay(home)
+  const noticeCost = previewCredits(noticeCredits(repo.visibility === 'private'))
+  const startEdit = (bot: string, previous: NoticeEntry | null): void => {
+    if (guard.check(noticeCost, 'core', 'change bot access')) setChange({ kind: 'edit', bot, previous })
+  }
+  const startRemove = (entry: NoticeEntry): void => {
+    if (guard.check(noticeCost, 'core', 'remove bot access')) setChange({ kind: 'remove', entry })
+  }
+  const startPush = (action: PushAction): void => {
+    const need = action.kind === 'removeMine' ? pushChangeCost(0, 1) : action.kind === 'suspend' || action.kind === 'resume' ? noticeCost : pushChangeCost(1)
+    if (guard.check(need, 'core', 'change bot push access')) setChange({ kind: 'push', action })
+  }
   return (
     <div className="max-w-3xl space-y-5" data-testid="bots">
       <div>
@@ -140,13 +153,14 @@ function Bots({ home }: { home: RepoHome }): JSX.Element {
             {...(repo.visibility === 'private' ? { privateRepo: display } : {})}
             {...(canEdit
               ? {
-                  onEdit: (e: NoticeEntry) => setChange({ kind: 'edit', bot: botIdOf(e.notice), previous: e }),
-                  onRemove: (e: NoticeEntry) => setChange({ kind: 'remove', entry: e }),
-                  onPush: (action: PushAction) => setChange({ kind: 'push', action }),
+                  disabledReason: guard.disabledReason,
+                  onEdit: (e: NoticeEntry) => startEdit(botIdOf(e.notice), e),
+                  onRemove: startRemove,
+                  onPush: startPush,
                 }
               : {})}
           />
-          {canEdit ? <AddBot current={data.current} onPick={(bot, previous) => setChange({ kind: 'edit', bot, previous })} /> : null}
+          {canEdit ? <AddBot current={data.current} disabledReason={guard.disabledReason} onPick={startEdit} /> : null}
         </>
       )}
       {change?.kind === 'edit' ? <AccessDialog home={home} bot={change.bot} previous={change.previous} onClose={() => setChange(null)} onSaved={state.reload} /> : null}
@@ -175,6 +189,7 @@ export function BotsView({
   branches = [],
   me = null,
   privateRepo,
+  disabledReason = null,
   onEdit,
   onRemove,
   onPush,
@@ -187,6 +202,7 @@ export function BotsView({
   branches?: readonly GrantableBranch[]
   me?: string | null
   privateRepo?: string
+  disabledReason?: string | null
   onEdit?: (e: NoticeEntry) => void
   onRemove?: (e: NoticeEntry) => void
   onPush?: (a: PushAction) => void
@@ -195,7 +211,7 @@ export function BotsView({
   // bots with push access and no access settings (`dg bot list` lists them too)
   const bare = pushes === null ? [] : [...new Set(pushes.grants.map((g) => g.bot))].filter((b) => !current.some((e) => botIdOf(e.notice) === b))
   const pushOf = (bot: string, entry: NoticeEntry | null): JSX.Element | null =>
-    pushes === null ? null : <BotPushSection access={pushAccessOf(pushes, bot, entry)} branches={branches} me={me} closed={privateRepo !== undefined} {...(onPush ? { onAction: onPush } : {})} />
+    pushes === null ? null : <BotPushSection access={pushAccessOf(pushes, bot, entry)} branches={branches} me={me} closed={privateRepo !== undefined} disabledReason={disabledReason} {...(onPush ? { onAction: onPush } : {})} />
   if (current.length === 0 && runners.length === 0 && bare.length === 0) {
     return (
       <p className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="bots-empty">
@@ -208,7 +224,7 @@ export function BotsView({
       {current.length > 0 ? (
         <ul className={LIST_CLASS} data-testid="bot-list">
           {current.map((e) => (
-            <BotRow key={e.id} entry={e} now={now} push={pushOf(botIdOf(e.notice), e)} {...(onEdit ? { onEdit } : {})} {...(onRemove ? { onRemove } : {})} />
+            <BotRow key={e.id} entry={e} now={now} push={pushOf(botIdOf(e.notice), e)} disabledReason={disabledReason} {...(onEdit ? { onEdit } : {})} {...(onRemove ? { onRemove } : {})} />
           ))}
         </ul>
       ) : null}
@@ -253,12 +269,14 @@ function BotRow({
   entry,
   now,
   push = null,
+  disabledReason = null,
   onEdit,
   onRemove,
 }: {
   entry: NoticeEntry
   now: number
   push?: JSX.Element | null
+  disabledReason?: string | null
   onEdit?: (e: NoticeEntry) => void
   onRemove?: (e: NoticeEntry) => void
 }): JSX.Element {
@@ -286,12 +304,12 @@ function BotRow({
       {onEdit || onRemove ? (
         <div className="flex flex-wrap gap-2 pt-1">
           {onEdit ? (
-            <Button size="sm" onClick={() => onEdit(entry)} data-testid="bot-edit">
+            <Button size="sm" disabled={disabledReason !== null} title={disabledReason ?? undefined} onClick={() => onEdit(entry)} data-testid="bot-edit">
               {allows ? 'Change access' : 'Give access again'}
             </Button>
           ) : null}
           {onRemove && allows ? (
-            <Button size="sm" variant="danger" onClick={() => onRemove(entry)} data-testid="bot-remove">
+            <Button size="sm" variant="danger" disabled={disabledReason !== null} title={disabledReason ?? undefined} onClick={() => onRemove(entry)} data-testid="bot-remove">
               Remove access
             </Button>
           ) : null}
@@ -319,7 +337,7 @@ function BareBotRow({ bot, push }: { bot: string; push: JSX.Element | null }): J
 }
 
 /** A maintainer names a bot (a DPNS name or an identity id) to give it access. */
-function AddBot({ current, onPick }: { current: readonly NoticeEntry[]; onPick: (bot: string, previous: NoticeEntry | null) => void }): JSX.Element {
+function AddBot({ current, disabledReason = null, onPick }: { current: readonly NoticeEntry[]; disabledReason?: string | null; onPick: (bot: string, previous: NoticeEntry | null) => void }): JSX.Element {
   const { sdk, network } = useSdk()
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -350,7 +368,7 @@ function AddBot({ current, onPick }: { current: readonly NoticeEntry[]; onPick: 
       <Field label="Give a bot access" htmlFor="bot-add" hint="Its name, like ci-bot.dash, or its identity id.">
         <div className="flex gap-2">
           <Input id="bot-add" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" spellCheck={false} data-testid="bot-add-input" />
-          <Button type="submit" disabled={busy || text.trim() === ''} loading={busy} data-testid="bot-add">
+          <Button type="submit" disabled={busy || text.trim() === '' || disabledReason !== null} title={disabledReason ?? undefined} loading={busy} data-testid="bot-add">
             <Plus className="h-3.5 w-3.5" aria-hidden /> Add
           </Button>
         </div>
@@ -446,6 +464,7 @@ function AccessDialog({ home, bot, previous, onClose, onSaved }: { home: RepoHom
   const repo = home.repo
   const { sdk, ready } = useSdk(repoContractIds(repo))
   const { signer } = useAuth()
+  const guard = useWriteGuard()
   const handle = useHandle(bot)
   const display = useRepoDisplay(home)
   const [draft, setDraft] = useState<AccessDraft>(() => draftOf(previous?.notice ?? null))
@@ -474,7 +493,12 @@ function AccessDialog({ home, bot, previous, onClose, onSaved }: { home: RepoHom
       onConfirm={async () => {
         if ('error' in built) throw new Error(built.error)
         if (sdk === null || signer === null) throw new Error('Sign in to change what a bot may do.')
-        await writeAccessNotice(sdk, signer, repo, built, { name: handle, display })
+        try {
+          await writeAccessNotice(sdk, signer, repo, built, { name: handle, display })
+        } catch (e) {
+          guard.failed(e)
+          throw e
+        }
         onSaved()
       }}
       successNote="Saved"
@@ -533,6 +557,7 @@ function RemoveDialog({ home, entry, onClose, onSaved }: { home: RepoHome; entry
   const repo = home.repo
   const { sdk } = useSdk(repoContractIds(repo))
   const { signer } = useAuth()
+  const guard = useWriteGuard()
   const bot = botIdOf(entry.notice)
   const handle = useHandle(bot)
   const display = useRepoDisplay(home)
@@ -546,7 +571,12 @@ function RemoveDialog({ home, entry, onClose, onSaved }: { home: RepoHome; entry
       confirmLabel="Remove access"
       onConfirm={async () => {
         if (sdk === null || signer === null) throw new Error('Sign in to change what a bot may do.')
-        await writeAccessNotice(sdk, signer, repo, { ...emptyNotice(entry.notice.bot), revokes: [hexToBytes(entry.packHash)] }, { name: handle, display })
+        try {
+          await writeAccessNotice(sdk, signer, repo, { ...emptyNotice(entry.notice.bot), revokes: [hexToBytes(entry.packHash)] }, { name: handle, display })
+        } catch (e) {
+          guard.failed(e)
+          throw e
+        }
         // the push access this maintainer gave goes too (only its writer can delete it; the notice
         // above already stops every push)
         try {

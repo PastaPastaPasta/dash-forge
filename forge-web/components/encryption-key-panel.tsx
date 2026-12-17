@@ -14,6 +14,8 @@
  * dropped after use.
  */
 
+import { Ticked } from '@/components/ui/ticked'
+import Link from 'next/link'
 import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import { useEffect, useRef, useState } from 'react'
 import { KeyRound, Trash2 } from 'lucide-react'
@@ -21,7 +23,12 @@ import { FiatNote } from '@/components/ui/fiat-note'
 import { BuildIntegrityNotice } from '@/components/build-integrity-notice'
 import { useAuth } from '@/contexts/auth-context'
 import { useSdk } from '@/hooks/use-sdk'
+import { toast } from '@/hooks/use-toasts'
+import { useUiStore } from '@/hooks/use-ui-store'
 import { NETWORKS } from '@/lib/constants'
+import { writesPausedReason } from '@/lib/devnet-notice'
+import { CREDITS_PER_DASH, previewCredits } from '@/lib/sdk/cost'
+import { affordability } from '@/lib/view/funds'
 import {
   ENCRYPTION_KEY_BLAST_RADIUS,
   adoptEncryptionKey,
@@ -36,11 +43,12 @@ import {
 import { onEncryptionKeyChange, removeEncryptionKey, storedEncryptionKeyIds } from '@/lib/auth/vault'
 import { errorMessage } from '@/lib/utils'
 import { otherIdentityFileMessage } from '@/lib/auth/controller'
-import { PRIVATE_REPOS_ANCHOR } from '@/lib/settings-links'
+import { PRIVATE_REPOS_ANCHOR, syncSettingsHref } from '@/lib/settings-links'
 import { Button } from '@/components/ui/button'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { useConfirmAction } from '@/components/ui/confirm-action'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { PhraseWarning } from '@/components/auth/phrase-warning'
 
 type Mode = 'phrase' | 'file' | 'paste' | 'register'
@@ -55,11 +63,23 @@ function heldKeys(ids: readonly number[]): string {
 /** An identity update adding one key (measured like the limited-key registration). */
 const REGISTER_DASH = 0.0005
 const REGISTER_COST = `~${REGISTER_DASH} DASH`
+const REGISTER_CREDITS = Math.round(REGISTER_DASH * CREDITS_PER_DASH)
 
-export function EncryptionKeyPanel(): JSX.Element | null {
-  const { identity, storage, controller, unlockScope } = useAuth()
+/** Where a private action asks for the key (New repo → Private, a private repo's page): `title` heads its unlock or protect prompt. */
+type InlineSetup = { readonly title: string; readonly testId: string; readonly unlockTestId: string }
+
+/**
+ * `inline`: the same setup in place, instead of a detour to Settings: a browser-only key gets the
+ * shared protect prompt, a resumed tab the unlock, then the ways to add the key.
+ */
+export function EncryptionKeyPanel({ inline }: { inline?: InlineSetup } = {}): JSX.Element | null {
+  const { identity, storage, controller, unlockScope, balance, funds } = useAuth()
   const { sdk, ready, network } = useSdk()
+  const openTopUp = useUiStore((s) => s.openTopUp)
+  const paused = writesPausedReason()
+  const registerDisabledReason = paused ?? (funds?.level === 'empty' && (funds.reason ?? 'balance') === 'balance' ? 'Top up your balance before registering a key.' : null)
   const core = NETWORKS[network].v2?.core ?? null
+  const user = NETWORKS[network].v2?.user
   /** The key ids this browser holds for the identity (null: none; undefined: not read yet). */
   const [keyIds, setKeyIds] = useState<readonly number[] | null | undefined>(undefined)
   const [mode, setMode] = useState<Mode>('phrase')
@@ -111,6 +131,7 @@ export function EncryptionKeyPanel(): JSX.Element | null {
       if (id === null) {
         setError('This identity has no encryption key that opens with that. Register one (Register a new key), or run `dg auth keys add --encryption`.')
       } else {
+        if (phrase.current) phrase.current.value = ''
         setNote(`Members-only and private content can be read and written here: encryption key ${id} is stored in this browser.`)
         // A new encryption key: this device's passkeys that held the old one are encrypted again
         // (no prompt, no spend when there are none). A failure only leaves them at "Needs update".
@@ -121,7 +142,6 @@ export function EncryptionKeyPanel(): JSX.Element | null {
     } finally {
       setBusy(false)
       if (pasted.current) pasted.current.value = ''
-      if (phrase.current) phrase.current.value = ''
     }
   }
 
@@ -130,7 +150,7 @@ export function EncryptionKeyPanel(): JSX.Element | null {
       const material = encryptionMaterialFromFile(await file.text())
       try {
         if (material.identityId !== identity) throw new Error(otherIdentityFileMessage(material.identityId, identity, file.name))
-        return await importEncryptionKey(sdk!, network, identity, core, material)
+        return await importEncryptionKey(sdk!, network, identity, core, material, user)
       } finally {
         wipeMaterial(material)
       }
@@ -142,9 +162,9 @@ export function EncryptionKeyPanel(): JSX.Element | null {
   const fromPhrase = (): void => {
     const mnemonic = phrase.current?.value ?? ''
     void run(async () => {
-      const id = await importEncryptionKey(sdk!, network, identity, core, { mnemonic })
+      const id = await importEncryptionKey(sdk!, network, identity, core, { mnemonic }, user)
       if (id !== null) return id
-      const existing = usableEncryptionKey((await fetchIdentityKeys(sdk!, identity)) ?? [], core)
+      const existing = usableEncryptionKey((await fetchIdentityKeys(sdk!, identity)) ?? [], core, user)
       if (existing !== null) {
         throw new Error(`This recovery phrase doesn't open this identity's encryption key (key ${existing.keyId}). Check the phrase, or use your identity file.`)
       }
@@ -154,10 +174,24 @@ export function EncryptionKeyPanel(): JSX.Element | null {
 
   const fromPaste = (): void => {
     const value = pasted.current?.value ?? ''
-    void run(() => adoptEncryptionKey(sdk!, network, identity, core, parseEncryptionKeyInput(value)))
+    void run(() => adoptEncryptionKey(sdk!, network, identity, core, parseEncryptionKeyInput(value), user))
   }
 
   const register = async (): Promise<void> => {
+    // Signed by the recovery phrase (master key), not this browser's spend-capped limited key:
+    // check only the global pause state and the identity's own balance.
+    const pausedNow = writesPausedReason()
+    if (pausedNow !== null) {
+      toast({ title: 'Writing is paused', detail: pausedNow })
+      return
+    }
+    if (balance !== null) {
+      const a = affordability(previewCredits(REGISTER_CREDITS), BigInt(balance))
+      if (!a.ok) {
+        openTopUp({ blocker: 'balance', shortfall: a.shortfall, need: a.need })
+        return
+      }
+    }
     const ok = await confirm({
       title: 'Register a new encryption key?',
       body: <>This adds an encryption key to your identity ({REGISTER_COST}<FiatNote dash={REGISTER_DASH} />): your recovery phrase signs one identity update and is not stored. If your identity already has an encryption key, it is added here instead and nothing is registered.</>,
@@ -171,7 +205,7 @@ export function EncryptionKeyPanel(): JSX.Element | null {
       // A paid IdentityUpdate: recorded in the spend ledger like the other key updates.
       let keyId = 0
       await controller.chargedUpdate(identity, 'key:encryption', async () => {
-        const r = await registerEncryptionKey(sdk!, network, identity, core, { mnemonic })
+        const r = await registerEncryptionKey(sdk!, network, identity, core, { mnemonic }, user)
         keyId = r.keyId
         return r.registered
       })
@@ -181,24 +215,15 @@ export function EncryptionKeyPanel(): JSX.Element | null {
     })
   }
 
-  return (
-    <section
-      ref={sectionRef}
-      id={PRIVATE_REPOS_ANCHOR}
-      aria-labelledby="enc-key-title"
-      className="scroll-mt-20 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800"
-      data-testid="encryption-key-panel"
-    >
-      <h2 id="enc-key-title" className="mb-2 flex items-center gap-2 text-dense font-medium text-anvil-500 dark:text-anvil-400">
-        <KeyRound className="h-3.5 w-3.5" aria-hidden /> Members-only and private content
-      </h2>
-      <p className="text-[12px] text-anvil-600 dark:text-anvil-300">{ENCRYPTION_KEY_BLAST_RADIUS}</p>
+  const body = (
+    <>
+      {inline && unlockScope === 'signing' ? null : <p className="text-[12px] text-anvil-600 dark:text-anvil-300">{ENCRYPTION_KEY_BLAST_RADIUS}</p>}
       <BuildIntegrityNotice className="mt-2" />
       {unlockScope === 'signing' ? (
-        <div className="mt-3">
-          <UnlockMore title="Unlock this tab to manage your encryption key" testId="encryption-unlock" />
+        <div className={inline ? undefined : 'mt-3'}>
+          <UnlockMore title={inline?.title ?? 'Unlock this tab to manage your encryption key'} testId={inline?.unlockTestId ?? 'encryption-unlock'} />
         </div>
-      ) : keyIds !== null && keyIds !== undefined ? (
+      ) : inline ? null : keyIds !== null && keyIds !== undefined ? (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <span className="text-dense" data-testid="encryption-key-stored">
             {storage === 'session'
@@ -227,12 +252,13 @@ export function EncryptionKeyPanel(): JSX.Element | null {
         <div className="mt-3 space-y-3">
           {phraseIsAdvanced() && keyIds === null ? (
             <p className="text-[12px] text-anvil-600 dark:text-anvil-300" data-testid="encryption-phrase-only">
-              Wallets can&apos;t share your encryption key yet. To read and write private content here, add it below.
+              If your wallet shares an encryption key at sign-in, protect this browser with a passkey or passphrase to keep it. If your sync key moved, add it in{' '}
+              <Link href={syncSettingsHref()} className="text-forge-700 underline dark:text-forge-400">Settings → Sync</Link>. For a separate encryption key, use Advanced below.
             </p>
           ) : null}
-          <PhraseAdvanced label={keyIds === null ? 'Advanced: add your encryption key (recovery phrase, identity file or key)' : 'Advanced: add another encryption key'} testId="encryption-advanced">
+          <PhraseAdvanced label={keyIds === null ? 'Advanced: add your encryption key (recovery phrase, identity file or key)' : 'Advanced: add another encryption key'} testId="encryption-advanced" onToggle={(open) => { if (!open && phrase.current) phrase.current.value = '' }}>
           <p className="text-dense font-medium">{keyIds === null ? 'Read and write members-only and private content' : 'Add another encryption key'}</p>
-          <div role="tablist" className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+          <div role="tablist" aria-label="Encryption key method" className="inline-flex flex-wrap rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750" onKeyDown={onTabListKeyDown}>
             {(
               [
                 ['phrase', 'Recovery phrase'],
@@ -245,6 +271,7 @@ export function EncryptionKeyPanel(): JSX.Element | null {
                 key={m}
                 role="tab"
                 aria-selected={mode === m}
+                tabIndex={mode === m ? 0 : -1}
                 type="button"
                 onClick={() => setMode(m)}
                 className={'rounded px-3 py-1.5 text-dense font-medium coarse:min-h-11 ' + (mode === m ? 'bg-forge-500/15 text-forge-800 dark:text-forge-400' : 'text-anvil-500 dark:text-anvil-400')}
@@ -309,7 +336,7 @@ export function EncryptionKeyPanel(): JSX.Element | null {
               >
                 <Textarea id="enc-phrase" ref={phrase} className="min-h-[64px] font-mono" spellCheck={false} autoComplete="off" />
               </Field>
-              <Button variant="primary" loading={busy} onClick={() => void register()}>
+              <Button variant="primary" loading={busy} disabled={registerDisabledReason !== null} title={registerDisabledReason ?? undefined} onClick={() => void register()}>
                 Register and store
               </Button>
             </div>
@@ -320,10 +347,31 @@ export function EncryptionKeyPanel(): JSX.Element | null {
       {note ? <p className="mt-2 text-[12px] text-verify-700 dark:text-verify-400">{note}</p> : null}
       {error ? (
         <p role="alert" className="mt-2 text-[12px] text-danger-700 dark:text-danger-400 break-words">
-          {error}
+          <Ticked text={error} />
         </p>
       ) : null}
       {confirmDialog}
+    </>
+  )
+  if (inline) {
+    return (
+      <div data-testid={inline.testId} className="space-y-2">
+        {body}
+      </div>
+    )
+  }
+  return (
+    <section
+      ref={sectionRef}
+      id={PRIVATE_REPOS_ANCHOR}
+      aria-labelledby="enc-key-title"
+      className="scroll-mt-20 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800"
+      data-testid="encryption-key-panel"
+    >
+      <h2 id="enc-key-title" className="mb-2 flex items-center gap-2 text-dense font-medium text-anvil-500 dark:text-anvil-400">
+        <KeyRound className="h-3.5 w-3.5" aria-hidden /> Members-only and private content
+      </h2>
+      {body}
     </section>
   )
 }

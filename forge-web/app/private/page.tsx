@@ -7,11 +7,12 @@
  * a member does, and what is refused. The normative design stays in the linked spec.
  */
 
+import { PRIVATE_BROWSER_LIMITS } from '@/lib/view/private-limits'
 import Link from 'next/link'
 import { Eye, EyeOff, ExternalLink, KeyRound, Lock, Plus, UserMinus } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { AppShell } from '@/components/app-shell'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { DOCS } from '@/lib/docs-links'
 
 const SEALED: readonly string[] = [
@@ -20,7 +21,7 @@ const SEALED: readonly string[] = [
   'Issue and pull request titles and text',
   'Comments, review comments and the files they point at',
   'Release names, notes and assets',
-  'Milestones, and which label or milestone an issue carries',
+  'Which labels an issue carries',
   'The default branch and which branches are protected',
 ]
 
@@ -59,7 +60,7 @@ function List({ items, testId }: { items: readonly string[]; testId: string }): 
 
 export default function PrivateReposPage(): JSX.Element {
   return (
-    <AppShell>
+    <AppShell staticContent>
       <div className="mx-auto max-w-3xl space-y-4" data-testid="private-repos">
         <div>
           <h1 className="text-2xl">Private repositories</h1>
@@ -113,17 +114,13 @@ export default function PrivateReposPage(): JSX.Element {
         </Section>
 
         <Section icon={<KeyRound className="h-4 w-4 text-fg-muted" aria-hidden />} title="What private repositories can't do" id="private-limits">
-          <p>
-            Forks and webhooks are turned off, because both would publish content unencrypted. Merging a pull request needs the{' '}
-            <code className="font-mono">dg</code> command line for now.
-          </p>
+          <p>{PRIVATE_BROWSER_LIMITS}</p>
+          <p>Forks and webhooks are off because they would publish unencrypted content. Milestones are unavailable.</p>
         </Section>
 
         <div className="flex flex-wrap items-center gap-3 pt-2">
-          <Link href="/new/?visibility=private">
-            <Button variant="primary">
-              <Plus className="h-4 w-4" aria-hidden /> New private repository
-            </Button>
+          <Link href="/new/?visibility=private" className={buttonClass({ variant: 'primary' })}>
+            <Plus className="h-4 w-4" aria-hidden /> New private repository
           </Link>
           <a
             href={DOCS.privateDesign}

@@ -98,9 +98,10 @@ pub fn collect(p: &mut dyn Prompter, existing: &[String], keychain_ok: bool) -> 
     let kind = match p.choose(
         "Kind",
         &[
-            "S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, MinIO)",
+            "S3-compatible (Cloudflare R2, Backblaze B2, AWS S3, Garage, RustFS)",
             "IPFS: your own kubo node",
             "IPFS: kubo + a pinning service",
+            "IPFS: Pinata (no node to run)",
             &platform,
         ],
         0,
@@ -108,6 +109,7 @@ pub fn collect(p: &mut dyn Prompter, existing: &[String], keychain_ok: bool) -> 
         0 => ProfileKindArg::S3,
         1 => ProfileKindArg::IpfsKubo,
         2 => ProfileKindArg::IpfsPinningService,
+        3 => ProfileKindArg::Pinata,
         _ => ProfileKindArg::Platform,
     };
     let mut args = StorageAddArgs {
@@ -120,6 +122,16 @@ pub fn collect(p: &mut dyn Prompter, existing: &[String], keychain_ok: bool) -> 
         ProfileKindArg::S3 => s3(p, &name, keychain_ok, &mut args, &mut pasted)?,
         ProfileKindArg::IpfsKubo | ProfileKindArg::IpfsPinningService => {
             ipfs(p, &name, keychain_ok, &mut args, &mut pasted)?;
+        }
+        ProfileKindArg::Pinata => {
+            args.pinning_token = Some(secret_ref(
+                p,
+                "Pinata JWT (Pinata → API Keys → New Key)",
+                &name,
+                "PINATA_JWT",
+                keychain_ok,
+                &mut pasted,
+            )?);
         }
         ProfileKindArg::Platform => {}
     }
@@ -169,7 +181,7 @@ fn s3(
             "Cloudflare R2   (region auto, path-style; recommended: free egress)",
             "Backblaze B2",
             "AWS S3",
-            "MinIO / other S3-compatible",
+            "Garage, RustFS or other S3-compatible storage",
         ],
         0,
     )? {
@@ -225,14 +237,14 @@ fn s3(
             let endpoint = text_valid(
                 p,
                 "Endpoint",
-                "the S3 API origin, e.g. https://minio.example.org or http://127.0.0.1:9000",
+                "the S3 API origin, e.g. https://s3.example.org or http://127.0.0.1:9000",
                 None,
                 http_url,
             )?;
             let region = text_valid(
                 p,
                 "Region",
-                "MinIO ignores it; other stores document theirs",
+                "the region configured for your S3 endpoint",
                 Some("us-east-1"),
                 non_empty,
             )?;
@@ -246,7 +258,7 @@ fn s3(
             Preset::R2 => "R2 → Overview: the bucket name (create one with Create bucket)",
             Preset::B2 => "B2 → Buckets: the bucket name (Files in bucket: Public)",
             Preset::Aws => "S3 console → Buckets: the bucket name",
-            Preset::Other => "the bucket name (MinIO: `mc mb <alias>/<bucket>`)",
+            Preset::Other => "the name of the bucket you created",
         },
         None,
         non_empty,
@@ -278,7 +290,7 @@ fn s3(
             Preset::R2 => "R2 → Manage R2 API Tokens → Create API token (Object Read & Write): \"Access Key ID\"",
             Preset::B2 => "B2 → App Keys → Add a New Application Key: the keyID",
             Preset::Aws => "IAM → Users → Security credentials → Access keys (or env:AWS_ACCESS_KEY_ID)",
-            Preset::Other => "the access key (MinIO: a user or service account name)",
+            Preset::Other => "the access key ID with read and write access to the bucket",
         },
         None,
         non_empty,
@@ -808,7 +820,7 @@ mod tests {
 
     #[test]
     fn platform_and_pinning_profiles() {
-        let a = run_script(&["chain", "4"], true);
+        let a = run_script(&["chain", "5"], true);
         assert_eq!(
             equivalent_command(&a.args),
             "dg storage add chain --kind platform"
@@ -832,6 +844,23 @@ mod tests {
         );
         assert_eq!(a.pasted.as_ref().map(Secret::expose), Some("tok"));
         assert!(crate::storage::profile_from_args(&a.args).is_ok());
+    }
+
+    #[test]
+    fn pinata_profile_asks_only_for_the_jwt() {
+        let a = run_script(&["pin8", "4", "1", "jwt"], true);
+        assert_eq!(
+            equivalent_command(&a.args),
+            "dg storage add pin8 --kind pinata --pinning-token keychain:dash-forge/pin8"
+        );
+        assert_eq!(a.pasted.as_ref().map(Secret::expose), Some("jwt"));
+        let forge_core::storage::Profile::IpfsPinningService(p) =
+            crate::storage::profile_from_args(&a.args).unwrap()
+        else {
+            panic!("a Pinata profile is a pinning-service profile");
+        };
+        assert!(forge_core::backends::ipfs::is_pinata_upload(&p.api));
+        assert_eq!(p.gateway, None);
     }
 
     #[test]

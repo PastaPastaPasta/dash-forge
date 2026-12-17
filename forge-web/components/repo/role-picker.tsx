@@ -4,7 +4,7 @@
  * (DESIGN §10); the owner's chip is "Owner".
  */
 
-import { OWNER_LABEL, ROLE_LABEL, ROLE_SUMMARY, grantableRoles } from '@/lib/rules/roles'
+import { ROLE_LABEL, ROLE_SUMMARY, grantableRoles, memberRoleLabel } from '@/lib/rules/roles'
 import type { Role } from '@/lib/rules/v2'
 import { onRadioGroupKeyDown, radioTabIndex } from '@/components/ui/radio-group'
 
@@ -84,7 +84,7 @@ export function RoleBadge({ role, owner = false }: { role: Role; owner?: boolean
       data-testid="role-badge"
       className="rounded bg-forge-500/15 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-forge-800 dark:text-forge-400"
     >
-      {isOwner ? OWNER_LABEL : ROLE_LABEL[role]}
+      {memberRoleLabel(role, owner)}
     </span>
   )
 }

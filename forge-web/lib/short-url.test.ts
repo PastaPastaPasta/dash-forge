@@ -48,6 +48,10 @@ describe('shortRepoPath → shim → canonical route', () => {
     [{ kind: 'commits', ref: 'dev', path: 'src/a.rs' }, '/alice/project/commits/dev/src/a.rs', '/repo/commits/?owner=alice&name=project&ref=dev&path=src%2Fa.rs'],
     [{ kind: 'commits', path: 'src' }, '/alice/project/commits/HEAD/src', '/repo/commits/?owner=alice&name=project&path=src'],
     [{ kind: 'blame', ref: 'main', path: 'src/a.rs' }, '/alice/project/blame/main/src/a.rs', '/repo/blame/?owner=alice&name=project&ref=main&path=src%2Fa.rs'],
+    [{ kind: 'edit', ref: 'main', path: 'src/a.rs' }, '/alice/project/edit/main/src/a.rs', '/repo/edit/?owner=alice&name=project&ref=main&path=src%2Fa.rs'],
+    [{ kind: 'edit', ref: 'feature/x', path: 'docs/a b.md' }, '/alice/project/edit/feature%2Fx/docs/a%20b.md', '/repo/edit/?owner=alice&name=project&ref=feature%2Fx&path=docs%2Fa%20b.md'],
+    [{ kind: 'new', ref: 'main' }, '/alice/project/new/main', '/repo/new/?owner=alice&name=project&ref=main'],
+    [{ kind: 'new', ref: 'main', path: 'src' }, '/alice/project/new/main/src', '/repo/new/?owner=alice&name=project&ref=main&path=src'],
     [{ kind: 'issues' }, '/alice/project/issues', '/repo/issues/?owner=alice&name=project'],
     [{ kind: 'issue', number: 42 }, '/alice/project/issues/42', '/repo/issue/?owner=alice&name=project&number=42'],
     // QW3-063: GitHub's New issue URL opens the composer.
@@ -202,10 +206,28 @@ describe('the GitHub alias: /github.com/<owner>/<repo> (CJ-3)', () => {
   })
 })
 
+describe('a single owner segment', () => {
+  it.each(['alice', 'alice.dash', 'Bdx8pb9VYHqoeWDoY96HNNrjoQyZvaoBjSqZJ5fajRDB'])('opens the profile for %s under the deployment base', (owner) => {
+    for (const run of [expand, expandShortPath]) expect(run(`/forge/${owner}/`, '/forge')).toBe(`/forge/u/?name=${owner}`)
+  })
+
+  it.each(['sitemap.xml', 'apple-touch-icon.png', 'wp-login.php', 'sw.js', 'index.txt', 'build-manifest.json', 'alice.dash.txt'])('leaves the missing file /%s a 404', (file) => {
+    for (const run of [expand, expandShortPath]) expect(run(`/${file}`, '')).toBeNull()
+  })
+
+  it.each(RESERVED_SEGMENTS)('never shadows the reserved segment /%s', (segment) => {
+    for (const run of [expand, expandShortPath]) {
+      expect(run(`/${segment}`, '')).toBeNull()
+      expect(run(`/${segment}/`, '')).toBeNull()
+    }
+  })
+})
+
 describe('the shim leaves everything else alone', () => {
   it.each([
     '/',
-    '/alice',
+    '/explore',
+    '/%2F',
     '/repo/tree',
     '/settings/storage',
     '/_next/static/chunks/x.js',
@@ -222,6 +244,8 @@ describe('the shim leaves everything else alone', () => {
     '/alice/project/pull/7/other',
     '/alice/project/pull/7/files/x',
     '/alice/project/tree',
+    '/alice/project/edit/main',
+    '/alice/project/new',
     '/al%ZZce/project',
     '/alice/pro%2Fject',
     '/-x/project',
@@ -307,7 +331,7 @@ describe('landingShimScript (index.html served for every unknown path)', () => {
     expect(run('/dash-forge/alice/project', '/dash-forge')).toEqual(['/dash-forge/repo/?owner=alice&name=project'])
   })
 
-  it.each(['/nope', '/explore/x/y', '/alice/project/commit/xyz'])('sends the unknown path %s to /404/', (path) => {
+  it.each(['/-nope', '/explore/x/y', '/alice/project/commit/xyz'])('sends the unknown path %s to /404/', (path) => {
     expect(run(path)).toEqual(['/404/'])
   })
 
@@ -352,6 +376,10 @@ describe('expandShortPath: the shim in TypeScript (CJ-6)', () => {
     { kind: 'tree', ref: 'feature/x', path: 'src/a b/ü.rs' },
     { kind: 'blob', ref: 'HEAD', path: 'README.md' },
     { kind: 'blame', ref: 'v1.0', path: 'a/b' },
+    { kind: 'edit', ref: 'main', path: 'src/a.rs' },
+    { kind: 'edit', ref: 'HEAD', path: 'README.md' },
+    { kind: 'new', ref: 'main' },
+    { kind: 'new', ref: 'feature/x', path: 'src/lib' },
     { kind: 'commits' },
     { kind: 'commits', ref: 'dev' },
     { kind: 'commits', path: 'docs' },
@@ -376,7 +404,7 @@ describe('expandShortPath: the shim in TypeScript (CJ-6)', () => {
     '/github.com/dashpay', '/dash-forge/alice/project/pull/7', '/dash-forge/', '/dash-forge/github.com/a/b', '/alice/project/blob/HEAD',
   ]
   // A seeded walk over segments that exercise every branch of the shim.
-  const pieces = ['alice', 'project', 'project.git', 'issues', 'pull', 'pulls', 'tree', 'blob', 'blame', 'commits', 'commit', 'compare', 'releases', 'settings', 'boards', 'tag', 'new', 'HEAD', '7', '0', 'files', 'x%2Fy', 'a...b', '..', 'abc123', '%E2%9C%93', '%ZZ', '']
+  const pieces = ['alice', 'project', 'project.git', 'issues', 'pull', 'pulls', 'tree', 'blob', 'blame', 'edit', 'commits', 'commit', 'compare', 'releases', 'settings', 'boards', 'tag', 'new', 'HEAD', '7', '0', 'files', 'x%2Fy', 'a...b', '..', 'abc123', '%E2%9C%93', '%ZZ', '']
   let seed = 7
   const next = (n: number): number => (seed = (seed * 1103515245 + 12345) % 2147483648) % n
   for (let i = 0; i < 2000; i++) paths.push(`/${Array.from({ length: 1 + next(6) }, () => pieces[next(pieces.length)]).join('/')}`)
@@ -444,6 +472,10 @@ describe('shortRouteFor: the address bar’s short URL (CJ-6)', () => {
     ['/repo/blob/', 'owner=alice&name=project&ref=main&path=docs%2F%C3%BC%E6%96%87.md', '/alice/project/blob/main/docs/%C3%BC%E6%96%87.md'],
     ['/repo/blob/', 'owner=alice&name=project&path=README.md', '/alice/project/blob/HEAD/README.md'],
     ['/repo/blame/', 'owner=alice&name=project&ref=v1&path=a.rs', '/alice/project/blame/v1/a.rs'],
+    ['/repo/edit/', 'owner=alice&name=project&ref=main&path=src%2Fa.rs', '/alice/project/edit/main/src/a.rs'],
+    ['/repo/edit/', 'owner=alice&name=project&path=README.md', '/alice/project/edit/HEAD/README.md'],
+    ['/repo/new/', 'owner=alice&name=project', '/alice/project/new/HEAD'],
+    ['/repo/new/', 'owner=alice&name=project&ref=dev&path=src', '/alice/project/new/dev/src'],
     ['/repo/commits/', 'owner=alice&name=project', '/alice/project/commits'],
     ['/repo/commits/', 'owner=alice&name=project&ref=dev&pages=3', '/alice/project/commits/dev?pages=3'],
     ['/repo/commits/', 'owner=alice&name=project&path=src', '/alice/project/commits/HEAD/src'],
@@ -494,6 +526,7 @@ describe('shortRouteFor: the address bar’s short URL (CJ-6)', () => {
     '/repo/compare/?owner=alice&name=project',
     '/repo/release/?owner=alice&name=project&tag=',
     '/repo/tree/?owner=alice&name=project&ref=',
+    '/repo/edit/?owner=alice&name=project&ref=main',
   ])('keeps %s', (href) => {
     expect(roundTrip(href)).toBeNull()
   })

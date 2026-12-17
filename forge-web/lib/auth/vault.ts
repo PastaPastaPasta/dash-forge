@@ -46,6 +46,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import type { Network } from '../constants'
 import { idbDelete, idbEntries, idbGet, idbPut, idbUpdate } from '../idb'
 import { withTimeout } from '../timeout'
+import { shortId } from '../utils'
 import { requestPersistence } from './devices'
 import {
   KEPT_TTL_MS,
@@ -317,14 +318,24 @@ function buf(b: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 async function aesKey(raw: Uint8Array, usage: KeyUsage[]): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', buf(raw), { name: 'AES-GCM' }, false, usage)
+  const copy = buf(raw)
+  try {
+    return await crypto.subtle.importKey('raw', copy, { name: 'AES-GCM' }, false, usage)
+  } finally {
+    copy.fill(0)
+  }
 }
 
 async function seal(keyBytes: Uint8Array, plaintext: Uint8Array, ad: Uint8Array): Promise<{ iv: Uint8Array; ct: Uint8Array }> {
   const iv = random(12)
   const k = await aesKey(keyBytes, ['encrypt'])
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: buf(iv), additionalData: buf(ad) }, k, buf(plaintext)))
-  return { iv, ct }
+  const plain = buf(plaintext)
+  try {
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: buf(iv), additionalData: buf(ad) }, k, plain))
+    return { iv, ct }
+  } finally {
+    plain.fill(0)
+  }
 }
 
 async function open(keyBytes: Uint8Array, iv: Uint8Array, ct: Uint8Array, ad: Uint8Array): Promise<Uint8Array> {
@@ -358,7 +369,12 @@ export class EncryptionKeyLockedError extends VaultLockedError {
 
 /** Argon2id(passphrase) → 32-byte wrapping key. ~1.5 s in a browser at 64 MiB. */
 export async function passphraseKey(passphrase: string, salt: Uint8Array, params = ARGON2_PARAMS): Promise<Uint8Array> {
-  return argon2idAsync(enc.encode(passphrase.normalize('NFKC')), salt, params)
+  const pw = enc.encode(passphrase.normalize('NFKC'))
+  try {
+    return await argon2idAsync(pw, salt, params)
+  } finally {
+    pw.fill(0)
+  }
 }
 
 /** A PRF output (32 bytes) → wrapping key. HKDF so the raw PRF output is never used as a key. */
@@ -425,6 +441,17 @@ export function passkeysAvailable(): boolean {
 }
 
 /**
+ * The account name a new passkey is saved under in the browser's or the OS's password manager
+ * (WebAuthn `user.name` and `user.displayName`): the identity's DPNS name as people know it
+ * (`alice.dash`), else its short id, else (no identity yet) the site's name.
+ */
+export function passkeyUserName(name: string | null | undefined, identityId?: string | null): string {
+  if (name) return name
+  if (identityId) return shortId(identityId)
+  return 'Dash Forge'
+}
+
+/**
  * Create a passkey for the vault and evaluate its PRF. Returns null when the authenticator
  * does not support `prf` (the caller falls back to a passphrase). Some authenticators only
  * report `prf.enabled` at creation and need a get() to produce output; both are handled.
@@ -433,14 +460,14 @@ export function passkeysAvailable(): boolean {
  * discoverable credential with the same (rpId, user.id), so a shared id would let a second
  * identity's enrolment silently destroy the first identity's only unlock method.
  */
-export async function enrollPasskey(label: string): Promise<{ credentialId: Uint8Array; prfSalt: Uint8Array; output: Uint8Array } | null> {
+export async function enrollPasskey(userName: string): Promise<{ credentialId: Uint8Array; prfSalt: Uint8Array; output: Uint8Array } | null> {
   const prfSalt = random(32)
   const cred = (await passkeyCeremony((signal) => navigator.credentials.create({
     signal,
     publicKey: {
       timeout: PASSKEY_TIMEOUT_MS,
       rp: { id: rpId(), name: 'Dash Forge' },
-      user: { id: buf(random(32)), name: label, displayName: label },
+      user: { id: buf(random(32)), name: userName, displayName: userName },
       challenge: buf(random(32)),
       pubKeyCredParams: [
         { type: 'public-key', alg: -7 },
@@ -469,6 +496,7 @@ export async function enrollPasskey(label: string): Promise<{ credentialId: Uint
  * a second time. Kept for {@link PRF_REUSE_MS}, then wiped; never stored.
  */
 let recentPrf: { credentialId: string; prfSalt: string; output: Uint8Array; at: number }[] = []
+let prfEvictTimer: ReturnType<typeof setTimeout> | null = null
 const PRF_REUSE_MS = 60_000
 /** At most this many outputs are kept (one prompt evaluates at most two). */
 const PRF_CACHE_MAX = 2
@@ -477,25 +505,68 @@ function prfCacheKey(b: Uint8Array): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 }
 
+function schedulePrfEviction(): void {
+  if (prfEvictTimer !== null) {
+    clearTimeout(prfEvictTimer)
+    prfEvictTimer = null
+  }
+  if (recentPrf.length === 0) return
+  const now = Date.now()
+  let soonest = PRF_REUSE_MS
+  for (const p of recentPrf) {
+    const remaining = PRF_REUSE_MS - (now - p.at)
+    if (remaining < soonest) soonest = remaining
+  }
+  const timer = setTimeout(() => {
+    prfEvictTimer = null
+    prunePrfCache()
+  }, Math.max(0, soonest))
+  if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') {
+    timer.unref()
+  }
+  prfEvictTimer = timer
+}
+
+function prunePrfCache(): void {
+  const now = Date.now()
+  const fresh: typeof recentPrf = []
+  for (const p of recentPrf) {
+    if (now - p.at < PRF_REUSE_MS) fresh.push(p)
+    else p.output.fill(0)
+  }
+  recentPrf = fresh
+  schedulePrfEviction()
+}
+
 /** The fresh cached PRF output of (credential, salt), or null. */
 function cachedPrf(credentialId: Uint8Array, prfSalt: Uint8Array): ArrayBuffer | null {
+  prunePrfCache()
   const c = prfCacheKey(credentialId)
   const s = prfCacheKey(prfSalt)
-  const hit = recentPrf.find((p) => p.credentialId === c && p.prfSalt === s && Date.now() - p.at < PRF_REUSE_MS)
+  const hit = recentPrf.find((p) => p.credentialId === c && p.prfSalt === s)
   return hit === undefined ? null : hit.output.slice().buffer
 }
 
 function cachePrf(credentialId: Uint8Array, prfSalt: Uint8Array, out: ArrayBuffer): void {
   const c = prfCacheKey(credentialId)
   const s = prfCacheKey(prfSalt)
-  const keep = recentPrf.filter((p) => !(p.credentialId === c && p.prfSalt === s))
+  const keep: typeof recentPrf = []
+  for (const p of recentPrf) {
+    if (p.credentialId === c && p.prfSalt === s) p.output.fill(0)
+    else keep.push(p)
+  }
   const next = [{ credentialId: c, prfSalt: s, output: new Uint8Array(out.slice(0)), at: Date.now() }, ...keep]
   for (const dropped of next.slice(PRF_CACHE_MAX)) dropped.output.fill(0)
   recentPrf = next.slice(0, PRF_CACHE_MAX)
+  schedulePrfEviction()
 }
 
 /** Wipe every cached PRF output (on lock). */
 function wipePrfCache(): void {
+  if (prfEvictTimer !== null) {
+    clearTimeout(prfEvictTimer)
+    prfEvictTimer = null
+  }
   for (const p of recentPrf) p.output.fill(0)
   recentPrf = []
 }
@@ -682,7 +753,7 @@ function deviceOnly(protection: Protection): boolean {
  */
 export class DeviceOnlyRefusedError extends Error {
   constructor() {
-    super('This browser also holds other keys or storage settings for this identity: add a passkey or a password to keep them.')
+    super('This browser also holds other keys or storage settings for this identity: add a passkey or a passphrase to keep them.')
     this.name = 'DeviceOnlyRefusedError'
   }
 }
@@ -690,7 +761,13 @@ export class DeviceOnlyRefusedError extends Error {
 async function assertDeviceOnlyFits(network: Network, identityId: string, extra: readonly ExtraKey[] | undefined): Promise<void> {
   if (extra?.length) throw new DeviceOnlyRefusedError()
   const blobs = await Promise.all([idbGet('vault', storageBlobKey(network, identityId)), idbGet<StoredEncryption>('vault', encryptionBlobKey(network, identityId))])
-  if (blobs[0] !== undefined || encryptionEntries(blobs[1]).length > 0) throw new DeviceOnlyRefusedError()
+  const syncId = await storedSyncKeyId(network, identityId)
+  if (blobs[0] !== undefined || encryptionEntries(blobs[1]).some((e) => e.keyId !== syncId)) throw new DeviceOnlyRefusedError()
+}
+
+/** The key id of the forge-user key sealed for the identity (public: it is on the identity), or null. */
+async function storedSyncKeyId(network: Network, identityId: string): Promise<number | null> {
+  return (await idbGet<EncryptionBlob>('vault', syncBlobKey(network, identityId)))?.keyId ?? null
 }
 
 /**
@@ -727,9 +804,16 @@ export async function protectVault(network: Network, identityId: string, protect
     oldKey.fill(0)
     dataKey.fill(0)
   }
-  const opened = await unlockWithProtection(network, identityId, protection)
-  if (opened === null) throw new VaultLockedError("This browser's key could not be opened after protecting it.")
-  return opened
+  const carriedSync = await readSyncKey(network, identityId).catch(() => null)
+  try {
+    const opened = await unlockWithProtection(network, identityId, protection)
+    if (opened === null) throw new VaultLockedError("This browser's key could not be opened after protecting it.")
+    // The forge-user key a wallet sign-in left in this tab is sealed now that the vault can hold it.
+    if (carriedSync !== null) await storeSyncKey(network, identityId, carriedSync.keyId, carriedSync.secret).catch(() => undefined)
+    return opened
+  } finally {
+    carriedSync?.secret.fill(0)
+  }
 }
 
 /**
@@ -1096,8 +1180,14 @@ export async function storeInVault(
   // The encryption key is carried the same way, but only from the stored vault blob: a tab-only
   // session's key stays in that session. One that cannot be opened is dropped, and reported.
   // Each key that opens is carried; any other is dropped, and reported by id.
-  const carriedEnc = unlocked?.sessionEnc === undefined ? await readEncryptionBlobs(network, identityId).catch(() => []) : []
-  const droppedEnc = await droppedEncryptionIds(network, identityId, carriedEnc)
+  // A browser-only key keeps no encryption key: the forge-user key's copy goes with the sync key.
+  const syncId = deviceOnly(protection) ? await storedSyncKeyId(network, identityId) : null
+  const carriedEnc = (unlocked?.sessionEnc === undefined ? await readEncryptionBlobs(network, identityId).catch(() => []) : []).filter((c) => {
+    if (c.keyId !== syncId) return true
+    c.secret.fill(0)
+    return false
+  })
+  const droppedEnc = (await droppedEncryptionIds(network, identityId, carriedEnc)).filter((id) => id !== syncId)
   const carriedSync = await readSyncKey(network, identityId).catch(() => null)
   const dataKey = random(32)
   let storageKey: CryptoKey
@@ -1640,7 +1730,7 @@ export function watchOtherTabs(network: Network): void {
 /** React to another tab's localStorage change (`changed`: its key; null when storage was cleared). */
 export function applyOtherTabEvent(changed: string | null): void {
   if (changed === LOCKED_AT_KEY || changed === null) {
-    releaseUnlocked()
+    releaseUnlocked(true)
     // A copy this tab was writing as the lock landed must go too (the locking tab's wipe may
     // have run before it).
     void wipeResume().catch(() => undefined)
@@ -1668,7 +1758,7 @@ function expire(network: Network): void {
  * a key superseded by another tab's renewal, and by every lock ({@link lockVault}, another tab's
  * lock, expiry).
  */
-export function releaseUnlocked(): void {
+export function releaseUnlocked(notifyAlways = false): void {
   // A recent passkey PRF output reopens the whole vault with no gesture: it goes with the unlock.
   wipePrfCache()
   const wasUnlocked = unlocked !== null
@@ -1676,7 +1766,7 @@ export function releaseUnlocked(): void {
   lockGeneration++
   if (lockTimer) clearTimeout(lockTimer)
   lockTimer = null
-  if (wasUnlocked) for (const l of lockListeners) l()
+  if (wasUnlocked || notifyAlways) for (const l of lockListeners) l()
   // Every private-repo session ends with the vault (its keys were opened with this unlock).
   if (wasUnlocked) {
     notifyEncryptionKeyChange()
@@ -1743,6 +1833,38 @@ export async function storeSyncKey(network: Network, identityId: string, keyId: 
     await idbPut('vault', syncBlobKey(network, identityId), await sealSyncBlob(u.blobKeys.storage, network, identityId, keyId, secret))
   }
   notifySyncKeyChange()
+}
+
+/**
+ * Hold the forge-user key this tab holds open as one of the identity's encryption keys too: a
+ * wallet sign-in delivers it, and it is the members-only key of an identity with none of its own
+ * (the caller checks that on chain). Kept beside the other encryption keys, so a later sync-key
+ * move leaves it opening what was wrapped to it. Best effort: a tab that can't store encryption
+ * keys yet leaves it to the next unlock.
+ */
+export async function holdSyncKeyForEncryption(network: Network, identityId: string): Promise<void> {
+  if (unlockScope(network, identityId) !== 'full') return
+  const held = await readSyncKey(network, identityId).catch(() => null)
+  if (held === null) return
+  try {
+    if (!(await storedEncryptionKeyIds(network, identityId)).includes(held.keyId)) await storeEncryptionKey(network, identityId, held.keyId, held.secret)
+  } catch {
+    /* the next unlock tries again */
+  } finally {
+    held.secret.fill(0)
+  }
+}
+
+/**
+ * Store a moved or added forge-user key as {@link storeSyncKey} does, and hold it as an
+ * encryption key too when the one it replaces was held as one ({@link holdSyncKeyForEncryption}:
+ * the identity has no encryption key of its own), so members-only content keeps opening.
+ */
+export async function replaceSyncKey(network: Network, identityId: string, keyId: number, secret: Uint8Array): Promise<void> {
+  const previous = await heldSyncKeyId(network, identityId).catch(() => null)
+  const wasHeld = previous !== null && (await storedEncryptionKeyIds(network, identityId).catch((): number[] => [])).includes(previous)
+  await storeSyncKey(network, identityId, keyId, secret)
+  if (wasHeld) await holdSyncKeyForEncryption(network, identityId)
 }
 
 /**
@@ -2023,6 +2145,6 @@ export function lockVault(): void {
   // the storage event reaches the other tabs.
   markLocked()
   wipePrfCache()
-  releaseUnlocked()
+  releaseUnlocked(true)
   void wipeResume().catch(() => undefined)
 }

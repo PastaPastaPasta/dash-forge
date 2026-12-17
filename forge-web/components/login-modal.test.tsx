@@ -20,9 +20,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AlreadyStoredError } from '@/lib/auth/controller'
-import { PlatformPasskeyError } from '@/lib/auth/passkey-vault/service'
+import { releasedWalletReads } from '@/lib/auth/app-connect-v2'
+import { AlreadyStoredError, UnlockNeededError } from '@/lib/auth/controller'
+import { PasskeyError } from '@/lib/vendor/platform-auth/passkey-vault'
+import { platformPasskeyError, PlatformPasskeyError } from '@/lib/auth/passkey-vault/service'
 import type { VaultInfo } from '@/lib/auth/vault'
+import { TopUpSheet } from './top-up-sheet'
 import { useUiStore } from '@/hooks/use-ui-store'
 
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
@@ -37,8 +40,10 @@ const auth = {
   storage: null as 'vault' | 'session' | null,
   vaults: [] as VaultInfo[],
   lastIdentity: null as string | null,
+  adoptHandoffKey: vi.fn(),
   importIdentity: vi.fn(),
   forget: vi.fn(async () => undefined),
+  logout: vi.fn(),
   unlock: vi.fn(),
   /** Why passkeys for other devices are hidden; null shows the tile (the default is hidden). */
   passkeyProblem: 'Checking whether passkeys work on this page.' as string | null,
@@ -85,10 +90,10 @@ let leftover: number | Error | Promise<number> = 0
 const WELCOME_DEPOSIT = { depositAddress: 'yDepositAddressForTheWelcomeView1', startedAt: 1 }
 let createdDeposit: unknown = WELCOME_DEPOSIT
 const balanceCalls: unknown[][] = []
-const created = vi.hoisted(() => ({ identityId: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec' }))
+const created = vi.hoisted(() => ({ identityId: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec', username: undefined as { name: string; error: string | null } | undefined }))
 vi.mock('@/components/auth/create-identity-flow', () => ({
   CreateIdentityFlow: ({ onDone }: { onDone: (c: unknown) => void }) => (
-    <button type="button" data-testid="fake-create-done" onClick={() => onDone({ identityId: created.identityId, deposit: createdDeposit })}>
+    <button type="button" data-testid="fake-create-done" onClick={() => onDone({ identityId: created.identityId, deposit: createdDeposit, ...(created.username ? { username: created.username } : {}) })}>
       finish
     </button>
   ),
@@ -104,7 +109,7 @@ vi.mock('@/lib/auth/create-identity', async (orig) => ({
 }))
 vi.mock('@/lib/auth', async (orig) => ({
   ...(await orig<typeof import('@/lib/auth')>()),
-  masterMaterialFromFile: (text: string) => ({ identityId: ID, networkKey: text, masterWif: null, mnemonic: null }),
+  masterMaterialFromFile: (text: string) => ({ identityId: text === 'own-file' ? OTHER : ID, networkKey: text === 'own-file' ? 'devnet-sakura' : text, masterWif: null, mnemonic: null }),
 }))
 
 vi.mock('@/contexts/auth-context', () => ({
@@ -115,20 +120,26 @@ vi.mock('@/contexts/auth-context', () => ({
     vaultsError: null,
     reloadVaults: () => undefined,
     limitedKeys: true,
+    adoptHandoffKey: auth.adoptHandoffKey,
     importIdentity: auth.importIdentity,
     unlock: auth.unlock,
     forget: auth.forget,
+    logout: auth.logout,
     isLoading: auth.isLoading,
     step: auth.step,
     platformPasskeyProblem: auth.passkeyProblem,
     signInWithPasskey: auth.signInWithPasskey,
     identity: auth.identity,
+    keyLimits: null,
+    balance: '1000000000',
+    unlimitedKey: true,
     keyId: auth.keyId,
     unlockScope: auth.unlockScope,
     storage: auth.storage,
     controller: {
       supportsLimitedKeys: () => false,
       checkGroup: async () => ({ notice: null }),
+      handoffBlocker: async () => null,
       walletSignInBlocker: async () => null,
       checkFileNetwork: (key: string | null) => {
         if (key !== null && key !== 'devnet-sakura') throw new Error(`This identity file is for ${key}, but this site is on devnet-sakura.`)
@@ -198,6 +209,7 @@ beforeEach(() => {
   network.override = null
   auth.importIdentity.mockReset()
   auth.forget.mockClear()
+  auth.logout.mockClear()
   auth.passkeyProblem = 'Checking whether passkeys work on this page.'
   auth.signInWithPasskey.mockReset()
   auth.isLoading = false
@@ -280,6 +292,52 @@ describe('QW-010: the words find a key this browser already holds', () => {
     await click(byText(/Replace this key with your recovery phrase/))
     expect(q('#import-mnemonic, [role="tablist"]')).not.toBeNull()
     expect(q('#unlock-passphrase')).toBeNull()
+    expect(auth.logout).not.toHaveBeenCalled()
+  })
+
+  it('from a tab holding only the signing key, the recovery route never asks for the lost unlock: the tab locks on submit', async () => {
+    auth.identity = ID
+    auth.unlockScope = 'signing'
+    auth.importIdentity.mockRejectedValueOnce(new UnlockNeededError()).mockResolvedValueOnce({})
+    act(() => useUiStore.getState().openLogin('unlock'))
+    await flush()
+    await click(byText(/Replace this key with your recovery phrase/))
+    // Choosing the route signs nothing out: closing the sheet here keeps the tab as it was.
+    expect(auth.logout).not.toHaveBeenCalled()
+    expect(useUiStore.getState().loginLockFirst).toBe(true)
+    await click(byText('Recovery phrase'))
+    act(() => type(q<HTMLTextAreaElement>('#import-mnemonic')!, Array(12).fill('abandon').join(' ')))
+    act(() => type(q<HTMLInputElement>('#vault-passphrase')!, 'a new passphrase'))
+    await flush()
+    act(() => type(q<HTMLInputElement>('#vault-passphrase-2')!, 'a new passphrase'))
+    await flush()
+    await click(byText("Create this browser's key"))
+    expect(auth.logout).toHaveBeenCalledTimes(1)
+    expect(auth.importIdentity).toHaveBeenCalledTimes(2)
+    expect(q('[data-testid="renew-unlock"]')).toBeNull()
+  })
+
+  it('a tab that holds the whole vault is not signed out by the recovery route', async () => {
+    auth.identity = ID
+    auth.unlockScope = 'full'
+    act(() => useUiStore.getState().openLogin('unlock'))
+    await flush()
+    await click(byText(/Replace this key with your recovery phrase/))
+    expect(useUiStore.getState().loginLockFirst).toBe(false)
+  })
+
+  it('a replacement that asks for the unlock shows it in view, with a way on when it is lost', async () => {
+    auth.identity = ID
+    auth.unlockScope = 'signing'
+    auth.importIdentity.mockRejectedValueOnce(new UnlockNeededError())
+    await openImportWithWords()
+    const scrolled = vi.mocked(Element.prototype.scrollIntoView).mock.calls.length
+    await click(byText("Create this browser's key"))
+    expect(q('[data-testid="renew-unlock"]')).not.toBeNull()
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.calls.length).toBeGreaterThan(scrolled)
+    await click(byText('Lock this browser, then replace the key'))
+    expect(auth.logout).toHaveBeenCalledTimes(1)
+    expect(q('[data-testid="renew-unlock"]')).toBeNull()
   })
 })
 
@@ -468,18 +526,34 @@ describe('QA wave 2 (bonsia): sign-in intent and polish', () => {
     expect(tile?.textContent).toMatch(/yZWGfAbCdE/)
   })
 
+  it('says what an action is before its cost when the click names it', async () => {
+    auth.vaults = []
+    act(() => useUiStore.getState().openLogin(undefined, { action: 'pin this repo', about: 'Pinning keeps a copy.' }))
+    await flush()
+    expect(q('[data-testid="signin-intent-about"]')!.textContent).toBe('Pinning keeps a copy.')
+    expect(q('[data-testid="signin-intent"]')!.textContent).toMatch(/you see what it costs and confirm/)
+  })
+
   it('QW2-016: signing in to read a private repo says so and ticks the encryption-key box', async () => {
     auth.vaults = []
     act(() => useUiStore.getState().openLogin(undefined, { action: 'read this private repo', privateRepo: true }))
     await flush()
     expect(host.ownerDocument.body.textContent).toMatch(/Sign in to read this private repo/)
-    expect(q('[data-testid="signin-intent"]')!.textContent).toMatch(/Read and write members-only and private content/)
+    expect(q('[data-testid="signin-intent"]')!.textContent).toMatch(/Other ways to sign in, use your identity file or dg/)
     await click(q('[data-testid="tile-import"]'))
     expect(q<HTMLInputElement>('[data-testid="enable-private-repos"]')!.checked).toBe(true)
     // D25: the box also opens members-only content in public repos, so it does not say "private" alone.
     const label = q('[data-testid="enable-private-repos"]')!.closest('label')!.textContent!
     expect(label).toMatch(/^Read and write members-only and private content/)
     expect(label).toMatch(/members-only content in public repos/)
+  })
+
+  it('points a DashPay identity to its wallet on mainnet', async () => {
+    network.override = 'mainnet'
+    auth.vaults = []
+    act(() => useUiStore.getState().openLogin(undefined, { privateRepo: true, action: 'read this private repo' }))
+    await flush()
+    expect(q('[data-testid="signin-intent"]')!.textContent).toContain('Sign in with your wallet and protect this browser. If your identity has its own Forge encryption key, import it in Settings.')
   })
 
   it('QW2-031: an identity file for another network is refused when it is picked', async () => {
@@ -530,6 +604,66 @@ describe('QA wave 3 (bonsia): the import form', () => {
     expect(q<HTMLInputElement>('#import-id')!.value).toBe(ID)
     expect(q<HTMLInputElement>('#import-id')!.readOnly).toBe(true)
     expect(byText("Renew this browser's key")).not.toBeNull()
+  })
+
+  it('refuses a same-network file for another identity during renewal', async () => {
+    auth.identity = OTHER
+    auth.storage = 'vault'
+    act(() => root.render(<><TopUpSheet /><LoginModal /></>))
+    act(() => useUiStore.getState().openTopUp({ blocker: 'key-expiry' }))
+    await click(byText('Renew key'))
+    const fileInput = q<HTMLInputElement>('input[aria-label="Identity file"]')!
+    const pick = async (text: string): Promise<void> => {
+      Object.defineProperty(fileInput, 'files', { value: [{ name: 'demo.identity.json', text: async () => text }], configurable: true })
+      await act(async () => { fileInput.dispatchEvent(new Event('change', { bubbles: true })) })
+    }
+    await pick('own-file')
+    act(() => type(q<HTMLInputElement>('#vault-passphrase')!, 'a new passphrase'))
+    act(() => type(q<HTMLInputElement>('#vault-passphrase-2')!, 'a new passphrase'))
+    await flush()
+    expect(byText("Renew this browser's key")!.hasAttribute('disabled')).toBe(false)
+    await pick('devnet-sakura')
+    expect(q('[data-testid="import-other-file"]')?.getAttribute('role')).toBe('alert')
+    expect(byText("Renew this browser's key")!.hasAttribute('disabled')).toBe(true)
+    await act(async () => {
+      q<HTMLInputElement>('#vault-passphrase-2')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(auth.importIdentity).not.toHaveBeenCalled()
+  })
+
+  it('can replace a locked renewal with dg, keeping the target identity and locking only on submit', async () => {
+    auth.identity = ID
+    auth.keyId = 6
+    auth.unlockScope = 'signing'
+    auth.vaults.unshift({ identityId: OTHER, keyId: 3, createdAt: 2, methods: ['device'] })
+    auth.logout.mockImplementationOnce(() => {
+      auth.identity = null
+      auth.keyId = null
+      auth.unlockScope = null
+    })
+    auth.adoptHandoffKey.mockRejectedValueOnce(new UnlockNeededError()).mockRejectedValueOnce(new Error('Reply expired')).mockResolvedValueOnce({})
+    act(() => useUiStore.getState().openLogin('renew'))
+    await flush()
+    await click(byText('With dg'))
+    expect(q('[data-testid="dg-unlock"]')).not.toBeNull()
+    await click(byText('Replace this key with dg'))
+    expect(q('[data-testid="dg-unlock"]')).toBeNull()
+    expect(auth.logout).not.toHaveBeenCalled()
+    act(() => type(q<HTMLTextAreaElement>('#dg-reply')!, 'test reply'))
+    act(() => type(q<HTMLInputElement>('#vault-passphrase')!, 'a new passphrase'))
+    act(() => type(q<HTMLInputElement>('#vault-passphrase-2')!, 'a new passphrase'))
+    await click(byText("Renew this browser's key"))
+    expect(auth.logout).toHaveBeenCalledTimes(1)
+    expect(auth.adoptHandoffKey).toHaveBeenCalledTimes(2)
+    expect(q('[role="alert"]')?.textContent).toContain('Reply expired')
+    const command = q('[data-testid="dg-handoff"] pre')?.textContent
+    expect(command).toContain(`--for-identity ${ID}`)
+    expect(command).toContain('--replace 6')
+    expect(q('[data-testid="protect-why"]')).toBeNull()
+    act(() => type(q<HTMLTextAreaElement>('#dg-reply')!, 'another test reply'))
+    await click(byText("Renew this browser's key"))
+    expect(auth.adoptHandoffKey).toHaveBeenCalledTimes(3)
+    expect(auth.adoptHandoffKey.mock.lastCall?.[3]).toEqual({ renew: true, identityId: ID })
   })
 
   it("QW3-007: a key that only got staged is no key to replace: no false renewal copy", async () => {
@@ -585,8 +719,8 @@ describe('App Connect v2 in the sheet', () => {
     v2Available = true
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
-    expect(shownTiles()).toEqual(['tile-wallet'])
-    expect(tileOrder()).toEqual(['tile-wallet', 'tile-import', 'tile-dg', 'tile-create'])
+    expect(shownTiles()).toEqual(['tile-wallet', 'tile-create'])
+    expect(tileOrder()).toEqual(['tile-wallet', 'tile-create', 'tile-import', 'tile-dg'])
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBeUndefined()
     expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/approve once for all of Forge/)
     expect(q('[data-testid="tile-wallet-badge"]')!.textContent).toBe('Recommended')
@@ -606,23 +740,24 @@ describe('App Connect v2 in the sheet', () => {
     expect(panel.hidden).toBe(true)
     expect(panel.contains(q('[data-testid="signin-help"]'))).toBe(true)
     expect(panel.contains(q('[data-testid="signin-key-limits"]'))).toBe(true)
-    expect(panel.contains(q('[data-testid="tile-create-cost"]'))).toBe(true)
+    expect(panel.contains(q('[data-testid="tile-create-cost"]'))).toBe(false)
     expect(panel.contains(byText('Advanced'))).toBe(true)
     await click(more)
     expect(more.getAttribute('aria-expanded')).toBe('true')
     expect(panel.hidden).toBe(false)
-    expect(shownTiles()).toEqual(['tile-wallet', 'tile-import', 'tile-dg', 'tile-create'])
+    expect(shownTiles()).toEqual(['tile-wallet', 'tile-create', 'tile-import', 'tile-dg'])
   })
 
-  it('on testnet with v2 on offer, the wallet leads and names its testnet build; creating stays recommended for newcomers', async () => {
+  it('on testnet at protocol 15, the wallet leads and creating an identity shows right under it', async () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
+    releasedWallet = releasedWalletReads(15, 'testnet')
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
-    expect(shownTiles()).toEqual(['tile-wallet'])
+    expect(shownTiles()).toEqual(['tile-wallet', 'tile-create'])
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBeUndefined()
-    expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/its testnet build/)
+    expect(q('[data-testid="tile-wallet"]')!.textContent).toContain('DashPay 12.1.0 Android testnet build')
     expect(q('[data-testid="tile-wallet"]')!.textContent).not.toMatch(/#591/)
     expect(q('[data-testid="tile-create-cost"]')!.textContent).toMatch(/Testnet · free test credits/)
     // One short line: an issue and a small push. The full push price list shows before each push.
@@ -667,17 +802,17 @@ describe('App Connect v2 in the sheet', () => {
     expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
   })
 
-  it('at a protocol no released wallet reads (testnet at 15), creating leads and the wallet tile says why, under Other ways', async () => {
+  it('above the verified protocol on testnet, creating leads and the wallet tile says why, under Other ways', async () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
-    releasedWallet = false
+    releasedWallet = releasedWalletReads(16, 'testnet')
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
     expect(tileOrder()).toEqual(['tile-create', 'tile-import', 'tile-dg', 'tile-wallet'])
     expect(q('[data-testid="tile-create-badge"]')!.textContent).toBe('Recommended')
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBe('true')
-    expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/Released DashPay builds can't sign in on testnet since its latest Platform upgrade/)
+    expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/Wallet sign-in is unverified on testnet since its latest Platform upgrade/)
     expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
   })
 
@@ -799,10 +934,10 @@ describe('Sign in with a passkey (passkeys that hold a key on Platform)', () => 
 
   it('says a browser-only passkey only unlocks the browser that made it', async () => {
     auth.passkeyProblem = null
-    auth.signInWithPasskey.mockRejectedValueOnce(new PlatformPasskeyError('This passkey only unlocks the browser that made it. Use it there, or sign in another way.', 'not-vault'))
+    auth.signInWithPasskey.mockRejectedValueOnce(platformPasskeyError(new PasskeyError('Local passkey', 'not-vault')))
     await openChooser()
     await click(q('[data-testid="tile-passkey"]'))
-    expect(q('[role="alert"]')!.textContent).toMatch(/only unlocks the browser that made it/)
+    expect(q('[role="alert"]')!.textContent).toMatch(/Settings → Devices & keys → Passkeys for other devices/)
     expect(q('[data-testid="passkey-unlock-instead"]')).toBeNull()
     expect(useUiStore.getState().loginOpen).toBe(true)
   })
@@ -828,6 +963,20 @@ describe('after a new identity registers (F13, F14)', () => {
     await click(q('[data-testid="fake-create-done"]'))
     for (let i = 0; i < 5; i++) await flush()
   }
+
+  it('names the username registered at sign-up, or says why it was not', async () => {
+    created.username = { name: 'alice2.dash', error: null }
+    await finish()
+    expect(q('[data-testid="signup-welcome"]')!.textContent).toMatch(/Signed in as alice2\.dash\./)
+    expect(q('[data-testid="welcome-username-failed"]')).toBeNull()
+    act(() => useUiStore.getState().closeLogin())
+    await flush()
+    created.username = { name: 'alice2.dash', error: 'name taken' }
+    await finish()
+    expect(q('[data-testid="signup-welcome"]')!.textContent).toMatch(/Signed in as GWRSAVF…S31Ec\./)
+    expect(q('[data-testid="welcome-username-failed"]')!.textContent).toMatch(/alice2\.dash wasn't registered \(name taken\)\. A passkey made at sign-up keeps that name/)
+    created.username = undefined
+  })
 
   it("lands on \"You're in\" with next steps, not a closed sheet", async () => {
     await finish()

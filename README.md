@@ -40,7 +40,7 @@ Clone and push with plain git: `git clone dash://<owner>/<repo>`, `git push` (to
 
 Without git-remote-dash, public repositories clone over plain HTTPS: `git clone https://git-forge.dashhq.org/<owner>/<repo>.git` (testnet: `testnet-git-forge.dashhq.org`). **This mirror is centralized:** one read-only server run by dashhq, an optional convenience. `dash://` with git-remote-dash is the decentralized path, and `dg verify-mirror <url>` checks the mirror against Dash Platform ([forge-gateway](docs/hosting/forge-gateway.md)).
 
-- **Network:** `--network mainnet` on the first sign-in makes mainnet your default for `dg` and `git`. Without it the tools use testnet (free test DASH; sign in there with an identity file or recovery phrase, as no released DashPay build signs in on testnet since protocol 15).
+- **Network:** `--network mainnet` on the first sign-in makes mainnet your default for `dg` and `git`. Without it, a `dg` newer than v0.3.2 uses mainnet when nothing is set, and v0.3.2 uses testnet. For testnet (free test DASH), sign in with `--network testnet`; to do that with your wallet, install the `-testnet.apk` from [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0).
 - **Other installs:** Windows, manual downloads, attestations and building from source (Rust, `protoc` 25+ and, on Linux, a C compiler, `pkg-config` and the OpenSSL headers) are in [INSTALL.md](docs/INSTALL.md#build-from-source).
 
 <details>
@@ -72,7 +72,7 @@ You can replicate packs across several of these. [Bring your own storage](docs/g
 - **Verify:** every repository page has a Verification card ([what is checked](docs/guides/verify-forge.md)).
 - **Wire up CI:** `dg webhook add` plus a relay you run (`forge-relay`) turns on-chain activity into GitHub-style webhooks.
 
-This repository's home is GitHub. Every push to master, and every tag, is mirrored to Forge on mainnet by [forge-sync](tools/forge-sync/README.md): `git clone -c dash.network=mainnet dash://forg3/dash-forge` (`forg3` is the owner's username).
+This repository's home is GitHub. Master and every tag are mirrored to Forge on mainnet every 6 hours by [forge-sync](tools/forge-sync/README.md): `git clone -c dash.network=mainnet dash://forg3/dash-forge` (`forg3` is the owner's username).
 
 ## Docs
 

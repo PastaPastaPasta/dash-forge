@@ -9,7 +9,8 @@ use anyhow::Result;
 use forge_core::user_error::{codes, UserError};
 use serde_json::json;
 
-use forge_core::platform::{LoadedIdentity, PlatformClient, WriteEngine};
+use forge_core::network::Network;
+use forge_core::platform::{IdentityKeyInfo, LoadedIdentity, PlatformClient, WriteEngine};
 use forge_core::storage::policy::{run_git_config, GitConfigRun};
 use forge_core::storage::{StoragePolicy, StorageProfiles};
 use forge_core::user_sync::{
@@ -19,20 +20,77 @@ use forge_core::user_sync::{
 
 use crate::context::Ctx;
 
-/// The one line shown when sync is off on a network that has it.
+/// The one line shown when sync is off on a network that has it and the identity has no sync
+/// key: `add-key` turns it on from the recovery phrase.
 pub const OFF_HINT: &str =
-    "storage on this computer only: sign in with your wallet again (`dg auth login --wallet`) to sync storage across devices";
+    "storage on this computer only: run `dg storage sync add-key` to sync storage across devices";
 
 /// The line shown before anyone signed in on this computer, on a network that has sync.
 pub const NOT_SIGNED_IN_HINT: &str =
     "after you sign in with your wallet (`dg auth login --wallet`), storage settings follow your identity across devices";
 
-/// [`OFF_HINT`], or [`NOT_SIGNED_IN_HINT`] when no identity is signed in.
-pub fn off_hint(ctx: &Ctx) -> &'static str {
-    if ctx.identity_id_hint().is_some() {
-        OFF_HINT
-    } else {
-        NOT_SIGNED_IN_HINT
+/// Whether `keys` hold a live forge-user sync key: an enabled secp256k1 encryption key bound to
+/// `contract`.
+pub fn has_sync_key(keys: &[IdentityKeyInfo], contract: &str) -> bool {
+    current_sync_key(keys, contract).is_some()
+}
+
+fn current_sync_key<'a>(
+    keys: &'a [IdentityKeyInfo],
+    contract: &str,
+) -> Option<&'a IdentityKeyInfo> {
+    let bound = Some(forge_core::platform::KeyBounds::Contract {
+        id: contract.to_string(),
+        document_type: None,
+    });
+    keys.iter()
+        .filter(|k| {
+            !k.disabled
+                && k.purpose == "ENCRYPTION"
+                && k.key_type == "ECDSA_SECP256K1"
+                && k.bounds == bound
+        })
+        .max_by_key(|k| k.id)
+}
+
+/// Why [`SyncState::Off`] is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffReason {
+    /// No identity is signed in on this computer.
+    NotSignedIn,
+    /// The identity has no sync key (or dg couldn't tell).
+    Off,
+    /// The identity syncs under a key this computer doesn't hold.
+    HeldElsewhere,
+}
+
+impl OffReason {
+    /// The one line that says so.
+    pub fn line(self) -> &'static str {
+        match self {
+            OffReason::NotSignedIn => NOT_SIGNED_IN_HINT,
+            OffReason::Off => OFF_HINT,
+            OffReason::HeldElsewhere => NOT_HELD_NOTE,
+        }
+    }
+}
+
+/// Why sync is off for the context's identity: one identity read (at most 8 s) tells whether it
+/// has a sync key on Platform; a read that fails or times out says [`OffReason::Off`].
+pub async fn off_reason(ctx: &Ctx) -> OffReason {
+    let Some(identity) = ctx.identity_id_hint() else {
+        return OffReason::NotSignedIn;
+    };
+    let Some(contract) = ctx.target.v2.as_ref().and_then(|f| f.user.clone()) else {
+        return OffReason::Off;
+    };
+    let read = async {
+        let client = ctx.connect().await?;
+        anyhow::Ok(client.fetch_identity(&identity).await?)
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(8), read).await {
+        Ok(Ok(i)) if has_sync_key(&i.public_keys(), &contract) => OffReason::HeldElsewhere,
+        _ => OffReason::Off,
     }
 }
 
@@ -145,6 +203,13 @@ impl<'c> Writer<'c> {
     }
 }
 
+fn sync_estimate_line(credits: u64) -> String {
+    format!(
+        "Estimated settings sync cost: {} DASH.",
+        crate::fmt::dash_rounded(credits)
+    )
+}
+
 /// [`first_sync`] for the context's identity when it has not passed on this computer yet;
 /// prints one line when it uploaded something. Failures are a note, never an error.
 pub async fn ensure_first_sync(ctx: &Ctx, writer: &Writer<'_>, key: &SyncKey, contract: &str) {
@@ -172,6 +237,9 @@ pub async fn ensure_first_sync(ctx: &Ctx, writer: &Writer<'_>, key: &SyncKey, co
             }
             if ctx.json {
                 return;
+            }
+            if let Some(credits) = done.estimated_credits {
+                eprintln!("{}", sync_estimate_line(credits));
             }
             if !done.uploaded.is_empty() {
                 let names: Vec<String> = done
@@ -232,7 +300,13 @@ async fn record_change(ctx: &Ctx, entry: String, value: Option<serde_json::Value
                     None => changes.remove(&entry, user_sync::now_ms()),
                 };
                 let back = sync.merge_into(SLOT_STORAGE, &changes).await?;
-                Ok(back.get(&entry) == value.as_ref())
+                let written = back.get(&entry) == value.as_ref();
+                if written && !ctx.json {
+                    if let Some(credits) = back.estimated_write_credits() {
+                        eprintln!("{}", sync_estimate_line(credits));
+                    }
+                }
+                Ok(written)
             })
             .await
     };
@@ -389,9 +463,10 @@ pub async fn after_membership_change(
 /// The note a device that holds a key sync moved away from sees.
 pub const ADD_KEY_NOTE: &str = user_sync::rotate::ADD_KEY_NOTE;
 
-/// The line a wallet sign-in shows when the identity syncs under a key this computer doesn't
-/// hold and the wallet didn't hand out (nothing says it moved).
-pub const NOT_HELD_NOTE: &str = "your identity syncs its settings with a key this computer doesn't hold; add it with `dg storage sync add-key`";
+/// The line shown when the identity syncs under a key this computer doesn't hold (and, after a
+/// wallet sign-in, the wallet didn't hand out; nothing says it moved).
+pub const NOT_HELD_NOTE: &str =
+    "settings sync is on for your identity: run `dg storage sync add-key` to add this computer";
 
 /// Whether `key` is no longer the identity's current sync key (sync moved to a new key on
 /// another device). One identity read; `false` when it can't tell.
@@ -409,7 +484,9 @@ pub async fn moved_away(client: &PlatformClient, contract: &str, key: &SyncKey) 
 pub async fn run_key_command(ctx: &Ctx, cmd: &crate::StorageSyncCommand) -> Result<()> {
     match cmd {
         crate::StorageSyncCommand::MoveKey { master } => move_key(ctx, master.as_deref()).await,
-        crate::StorageSyncCommand::AddKey { master } => add_key(ctx, master.as_deref()).await,
+        crate::StorageSyncCommand::AddKey { master } => {
+            add_key(ctx, master.as_deref()).await.map_err(add_key_error)
+        }
     }
 }
 
@@ -446,6 +523,7 @@ struct KeyRun {
     identity: LoadedIdentity,
     words: forge_core::keystore::Secret,
     keys: user_sync::rotate::PhraseKeys,
+    pending: Option<Vec<u8>>,
 }
 
 /// The identity this computer signs in as, and what the phrase makes of its sync keys; refuses,
@@ -459,9 +537,16 @@ async fn key_run(ctx: &Ctx, master: Option<&std::path::Path>, first: bool) -> Re
         );
     };
     let (client, bridge, identity) = ctx.connect_with_identity().await?;
+    let network = ctx.network_label();
+    let pending = user_sync::local::pending_key(&network, &identity.id())
+        .and_then(|p| hex::decode(p.public_key).ok());
+    if first {
+        let public_keys = identity.public_keys();
+        let current = current_sync_key(&public_keys, &contract).map(|k| k.public_key.as_slice());
+        check_add_key_prompt(ctx, current, pending.as_deref())?;
+    }
     let words = read_phrase(master)?;
     let seed = rotate::SyncSeed::from_phrase(words.expose())?;
-    let network = ctx.network_label();
     let ledger = user_sync::platform::PlatformKeyLedger::new(&client, &contract, None);
     let check = rotate::phrase_keys(&ledger, &seed, &network, &identity.id(), &contract).await?;
     let keys = match check {
@@ -488,7 +573,25 @@ async fn key_run(ctx: &Ctx, master: Option<&std::path::Path>, first: bool) -> Re
         identity,
         words,
         keys,
+        pending,
     })
+}
+
+fn check_add_key_prompt(ctx: &Ctx, current: Option<&[u8]>, pending: Option<&[u8]>) -> Result<()> {
+    if current.is_none() || current == pending {
+        ctx.require_confirmable("dg storage sync add-key")?;
+    }
+    Ok(())
+}
+
+fn add_key_error(e: anyhow::Error) -> anyhow::Error {
+    match e.downcast_ref::<UserError>() {
+        Some(u) if matches!(u.code, codes::CONFIRMATION_REQUIRED | codes::CANCELLED) => u
+            .clone()
+            .note("nothing was written, and this run added no sync key to this computer")
+            .into(),
+        _ => e,
+    }
 }
 
 /// Keep `key` as this computer's sync key (keychain first, else the sealed file).
@@ -499,6 +602,20 @@ fn keep(key: &SyncKey) -> Result<crate::auth::store::Stored> {
         &key.to_text(),
         crate::auth::store::Slot::Sync,
     )
+}
+
+/// [`keep`], and beside the key in use as well when the sync key is the identity's only
+/// encryption key, so private repositories open with it too. That part is best effort.
+fn keep_here(ctx: &Ctx, run: &KeyRun, key: &SyncKey) -> Result<crate::auth::store::Stored> {
+    let stored = keep(key)?;
+    if let Err(e) =
+        crate::auth::wallet::keep_sync_key_beside_login(ctx, &run.bridge, &run.identity, key)
+    {
+        if !ctx.json {
+            eprintln!("note: private repositories open with the new key after `dg auth login --wallet` ({e:#})");
+        }
+    }
+    Ok(stored)
 }
 
 fn held_key_id(network: &str, identity_id: &str) -> Option<u32> {
@@ -549,29 +666,75 @@ fn master_of(ctx: &Ctx, run: &KeyRun, what: &str) -> Result<forge_core::keystore
 }
 
 /// The ledger that sends `run`'s update, signed by `master` (none: a run that sends no update),
-/// recording the key it registers first; and the key an earlier run recorded, if any.
+/// recording the key it registers first.
 fn ledger_of(
     run: &KeyRun,
     master: Option<forge_core::keystore::Secret>,
-) -> Result<(user_sync::platform::PlatformKeyLedger<'_>, Option<Vec<u8>>)> {
+) -> Result<user_sync::platform::PlatformKeyLedger<'_>> {
     let (expected_id, _) = run.keys.next_key()?;
     let ledger = user_sync::platform::PlatformKeyLedger::new(&run.client, &run.contract, master)
         .marking_pending(expected_id);
-    let pending = user_sync::local::pending_key(&run.network, &run.identity.id())
-        .and_then(|p| hex::decode(p.public_key).ok());
-    Ok((ledger, pending))
+    Ok(ledger)
+}
+
+/// Estimate the settings, repository shares and access records a full rotation can rewrite.
+/// A retry can skip records that already use the new key.
+async fn confirm_key_writes(ctx: &Ctx, run: &KeyRun, action: &str, register: bool) -> Result<()> {
+    let store = PlatformUserStore::open(&run.client, &run.contract, None).await?;
+    let me = run.identity.id();
+    let states = store.states_of(&me).await?;
+    let missing = user_sync::rotate::GUARDED_SLOTS
+        .iter()
+        .filter(|slot| !states.iter().any(|state| state.slot == **slot))
+        .count();
+    let shares = store.shares_of(&me).await?;
+    let mut writes = states.len() + missing + shares.len();
+    let mut bytes: usize = states.iter().flat_map(|s| &s.pieces).map(Vec::len).sum();
+    for share in shares {
+        bytes += share.pieces.iter().map(Vec::len).sum::<usize>();
+        writes += store.grants_of_repo(&me, &share.repo_id).await?.len();
+    }
+    confirm_writes(ctx, action, writes, bytes, register)
+}
+
+pub(crate) fn confirm_writes(
+    ctx: &Ctx,
+    action: &str,
+    writes: usize,
+    bytes: usize,
+    may_register: bool,
+) -> Result<()> {
+    let estimate = u64::from(may_register)
+        * forge_core::platform::identity_keys::ADD_KEY_ESTIMATE_CREDITS
+        + writes as u64 * user_sync::WRITE_ESTIMATE_CREDITS
+        + bytes as u64 * forge_core::cost::STORAGE_CREDIT_PER_BYTE;
+    if !ctx.json {
+        eprintln!(
+            "{action}: {} ({} for settings and access{}).",
+            crate::fmt::cost_line(estimate, ctx.fiat_price()),
+            crate::fmt::plural(writes, "possible write"),
+            if may_register {
+                ", plus a possible identity update"
+            } else {
+                ""
+            }
+        );
+    }
+    ctx.confirm_or_cancel("Proceed?")
 }
 
 /// `dg storage sync move-key`.
 #[allow(clippy::too_many_lines)] // the steps of one move, and its two outcomes
 async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
+    ctx.require_confirmable("dg storage sync move-key")?;
     let run = key_run(ctx, master, false)
         .await
         .map_err(|e| anyhow::Error::from(move_failure(&e)))?;
     let me = run.identity.id();
     let held = held_key_id(&run.network, &me);
+    confirm_key_writes(ctx, &run, "Move the settings sync key", true).await?;
     let master_wif = master_of(ctx, &run, "moving sync")?;
-    let (ledger, pending) = ledger_of(&run, Some(master_wif))?;
+    let ledger = ledger_of(&run, Some(master_wif))?;
     let (key, moved) = Writer::new(&run.client, &run.bridge, &run.identity)
         .with_store(&run.contract, async |store| {
             Ok(user_sync::rotate::move_key_with(
@@ -579,7 +742,7 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
                 &ledger,
                 &run.keys,
                 held,
-                pending.as_deref(),
+                run.pending.as_deref(),
             )
             .await?)
         })
@@ -616,7 +779,7 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
     let wallet_here = crate::auth::origin::recorded(&run.network, &me, None)
         == Some(crate::auth::origin::KeyOrigin::Wallet)
         || crate::auth::wallet::has_wallet_key(&run.network, &me);
-    let stored = keep(&key).map_err(|e| {
+    let stored = keep_here(ctx, &run, &key).map_err(|e| {
         UserError::new(
             codes::PARTIAL,
             format!(
@@ -641,7 +804,7 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
             "storedAt": stored.describe(),
         }),
         || {
-            for line in moved_lines(key.key_id, &moved, wallet_here) {
+            for line in moved_lines(ctx.network(), key.key_id, &moved, wallet_here) {
                 println!("{line}");
             }
         },
@@ -649,18 +812,33 @@ async fn move_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
     Ok(())
 }
 
+/// Where a browser adds the sync key: the network's Settings → Sync (the storage page's sync
+/// note), or, on a devnet, which has no web app of its own, that place by name.
+fn sync_settings_place(network: &Network) -> String {
+    match network {
+        Network::Devnet { .. } => "Settings → Sync".into(),
+        _ => format!("{}/settings/storage/#sync", network.web_origin()),
+    }
+}
+
 /// What a finished move prints: each line only where it applies (credentials the old key could
 /// read; a wallet key left, on a computer that signs in with a wallet).
-fn moved_lines(key_id: u32, moved: &user_sync::rotate::Moved, wallet_here: bool) -> Vec<String> {
+fn moved_lines(
+    network: &Network,
+    key_id: u32,
+    moved: &user_sync::rotate::Moved,
+    wallet_here: bool,
+) -> Vec<String> {
     let mut lines = vec![format!(
         "✓ Your synced settings moved to a new key (key #{key_id})."
     )];
     if moved.credentials {
         lines.push(format!("  Rotate your storage credentials now: the old key could read them. The new ones sync under the new key ({ROTATE_GUIDE})."));
     }
-    lines.push(
-        "  Your other devices need the new key once: run `dg storage sync add-key` there.".into(),
-    );
+    lines.push(format!(
+        "  Your other devices need the new key once: run `dg storage sync add-key` on other computers; in a browser, open {} and press Add the sync key.",
+        sync_settings_place(network)
+    ));
     if moved.wallet_key_left && wallet_here {
         lines.push("  Wallet sign-ins no longer carry the sync key.".into());
     }
@@ -672,13 +850,11 @@ fn moved_lines(key_id: u32, moved: &user_sync::rotate::Moved, wallet_here: bool)
 async fn add_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
     let run = key_run(ctx, master, true).await?;
     let me = run.identity.id();
-    let pending = user_sync::local::pending_key(&run.network, &me)
-        .and_then(|p| hex::decode(p.public_key).ok());
     let key = match user_sync::rotate::add_key(&run.keys) {
         None => return turn_on(ctx, &run).await,
         // This computer registered the current key and did not finish: finish it, else (it
         // refused before writing anything) just add the key, as before.
-        Some(key) if run.keys.current_registered_by(pending.as_deref()) => {
+        Some(key) if run.keys.current_registered_by(run.pending.as_deref()) => {
             match turn_on(ctx, &run).await {
                 Err(e)
                     if e.downcast_ref::<UserError>()
@@ -695,7 +871,11 @@ async fn add_key(ctx: &Ctx, master: Option<&std::path::Path>) -> Result<()> {
         Some(key) => key,
     };
     let already = held_key_id(&run.network, &me) == Some(key.key_id);
-    let stored = if already { None } else { Some(keep(&key)?) };
+    let stored = if already {
+        None
+    } else {
+        Some(keep_here(ctx, &run, &key)?)
+    };
     let _ = user_sync::local::clear_pending_key(&run.network, &me);
     ctx.emit(
         json!({
@@ -739,20 +919,30 @@ fn turn_on_failure(e: &anyhow::Error) -> UserError {
 /// run of this computer's whose update landed.
 async fn turn_on(ctx: &Ctx, run: &KeyRun) -> Result<()> {
     let me = run.identity.id();
+    confirm_key_writes(
+        ctx,
+        run,
+        "Turn on settings sync",
+        run.keys.current().is_none(),
+    )
+    .await?;
     // Only a first key needs the update; finishing one already registered sends none.
     let master_wif = if run.keys.current().is_none() {
         Some(master_of(ctx, run, "turning sync on")?)
     } else {
         None
     };
-    let (ledger, pending) = ledger_of(run, master_wif)?;
+    let ledger = ledger_of(run, master_wif)?;
     let (key, done) = Writer::new(&run.client, &run.bridge, &run.identity)
         .with_store(&run.contract, async |store| {
-            Ok(user_sync::rotate::turn_on(store, &ledger, &run.keys, pending.as_deref()).await?)
+            Ok(
+                user_sync::rotate::turn_on(store, &ledger, &run.keys, run.pending.as_deref())
+                    .await?,
+            )
         })
         .await
         .map_err(|e| turn_on_failure(&e))?;
-    let stored = keep(&key).map_err(|e| {
+    let stored = keep_here(ctx, run, &key).map_err(|e| {
         UserError::new(
             codes::PARTIAL,
             format!(
@@ -788,6 +978,45 @@ async fn turn_on(ctx: &Ctx, run: &KeyRun) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn moving_the_key_noninteractively_refuses_before_asking_for_a_phrase() {
+        let ctx = Ctx::scripted(false, true, false, None);
+        let e = move_key(&ctx, None).await.unwrap_err();
+        assert_eq!(e.downcast_ref::<UserError>().unwrap().code, "E802");
+    }
+
+    #[test]
+    fn add_key_only_requires_confirmation_to_start_or_resume_a_write() {
+        let ctx = Ctx::scripted(false, false, false, None);
+        let gate = |current, pending| check_add_key_prompt(&ctx, current, pending);
+        assert!(gate(Some(b"live"), None).is_ok());
+        assert!(gate(Some(b"live"), Some(b"stale")).is_ok());
+        for error in [gate(None, None), gate(Some(b"live"), Some(b"live"))] {
+            let e = add_key_error(error.unwrap_err());
+            let u = e.downcast_ref::<UserError>().unwrap();
+            assert_eq!(u.code, codes::CONFIRMATION_REQUIRED);
+            assert!(u
+                .cause
+                .as_ref()
+                .unwrap()
+                .contains("dg storage sync add-key"));
+            assert!(u.note.as_ref().unwrap().contains("added no sync key"));
+        }
+        let e = add_key_error(crate::errors::cancelled());
+        let u = e.downcast_ref::<UserError>().unwrap();
+        assert_eq!(u.code, codes::CANCELLED);
+        assert!(u.note.as_ref().unwrap().contains("added no sync key"));
+    }
+
+    #[test]
+    fn settings_sync_labels_the_write_estimate() {
+        assert_eq!(
+            sync_estimate_line(53_000_000),
+            "Estimated settings sync cost: 0.00053 DASH."
+        );
+    }
+
     use forge_core::user_sync::rotate::{MoveError, Moved};
 
     #[test]
@@ -798,6 +1027,7 @@ mod tests {
         };
         let wallet = |l: &[String]| l.iter().any(|l| l.contains("Wallet sign-ins"));
         let phrase_only = moved_lines(
+            &Network::Testnet,
             4,
             &Moved {
                 wallet_key_left: true,
@@ -812,11 +1042,12 @@ mod tests {
             wallet_key_left: true,
             ..Moved::default()
         };
-        let lines = moved_lines(4, &all, true);
+        let lines = moved_lines(&Network::Testnet, 4, &all, true);
         assert!(rotate(&lines) && wallet(&lines));
         assert!(lines.iter().any(|l| l.contains("https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/guides/rotate-storage-credentials.md")));
         // A wallet computer, but the key left was no wallet's (an earlier move's).
         assert!(!wallet(&moved_lines(
+            &Network::Mainnet,
             4,
             &Moved {
                 credentials: true,
@@ -824,6 +1055,76 @@ mod tests {
             },
             true
         )));
+    }
+
+    #[test]
+    fn a_move_tells_other_computers_and_browsers_how_to_add_the_key() {
+        let lines = moved_lines(&Network::Testnet, 4, &Moved::default(), false);
+        let other = lines.iter().find(|l| l.contains("other devices")).unwrap();
+        assert!(other.contains("`dg storage sync add-key` on other computers"));
+        assert!(other.contains(
+            "in a browser, open https://testnet-forge.dashhq.org/settings/storage/#sync and press Add the sync key."
+        ));
+        let mainnet = moved_lines(&Network::Mainnet, 4, &Moved::default(), false);
+        assert!(mainnet
+            .iter()
+            .any(|l| l.contains("open https://forge.dashhq.org/settings/storage/#sync")));
+        let devnet = moved_lines(
+            &Network::from_key("devnet-sakura"),
+            4,
+            &Moved::default(),
+            false,
+        );
+        assert!(devnet
+            .iter()
+            .any(|l| l.contains("open Settings → Sync and press Add the sync key.")));
+    }
+
+    #[test]
+    fn an_identity_that_syncs_elsewhere_is_told_to_add_the_key_not_to_sign_in_again() {
+        let held = OffReason::HeldElsewhere.line();
+        assert!(held.starts_with("settings sync is on for your identity"));
+        assert!(held.contains("`dg storage sync add-key` to add this computer"));
+        let off = OffReason::Off.line();
+        assert!(off.contains("`dg storage sync add-key`") && !off.contains("login --wallet"));
+        assert!(OffReason::NotSignedIn
+            .line()
+            .contains("`dg auth login --wallet`"));
+    }
+
+    #[test]
+    fn a_sync_key_is_a_live_encryption_key_bound_to_forge_user() {
+        let user = "User1111111111111111111111111111111111111111";
+        let key = |purpose: &str, disabled: bool, bound: Option<&str>| IdentityKeyInfo {
+            id: 3,
+            purpose: purpose.into(),
+            security_level: "MEDIUM".into(),
+            key_type: "ECDSA_SECP256K1".into(),
+            public_key: vec![2; 33],
+            disabled,
+            expires_at: None,
+            bound_to: bound.map(str::to_string),
+            bounds: bound.map(|id| forge_core::platform::KeyBounds::Contract {
+                id: id.into(),
+                document_type: None,
+            }),
+        };
+        assert!(has_sync_key(&[key("ENCRYPTION", false, Some(user))], user));
+        assert!(!has_sync_key(&[], user));
+        assert!(!has_sync_key(&[key("ENCRYPTION", true, Some(user))], user));
+        assert!(!has_sync_key(&[key("ENCRYPTION", false, None)], user));
+        let other = key(
+            "ENCRYPTION",
+            false,
+            Some("Other111111111111111111111111111111111111111"),
+        );
+        assert!(!has_sync_key(&[other], user));
+        let auth = key("AUTHENTICATION", false, Some(user));
+        assert!(!has_sync_key(&[auth], user));
+        let mut bls = key("ENCRYPTION", false, Some(user));
+        bls.key_type = "BLS12_381".into();
+        let decryption = key("DECRYPTION", false, Some(user));
+        assert!(!has_sync_key(&[decryption, bls], user));
     }
 
     #[test]

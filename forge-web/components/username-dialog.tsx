@@ -58,13 +58,9 @@ type Availability =
 
 export function UsernameDialog({ onClose }: { onClose: () => void }): JSX.Element {
   const { identity, balance, registerUsername, isLoading } = useAuth()
-  const { sdk, ready, network } = useSdk()
+  const { sdk, network } = useSdk()
   const [typed, setTyped] = useState('')
-  const check = checkUsername(typed)
-  const label = check.kind === 'ok' ? check.label : null
-  const [availability, setAvailability] = useState<Availability | null>(null)
-  // Bumped by "Check again" after a failed read: the same name is read once more.
-  const [attempt, setAttempt] = useState(0)
+  const { check, label, shown, free, retry } = useNameAvailability(typed, identity)
   const master = useMasterKeyInput(identity, { id: 'username', fileLabel: 'Identity file for the username', legend: 'Identity file or phrase, used once' })
   const [submitError, setSubmitError] = useState<string | null>(null)
   // The name now this identity's, and whether this dialog signed for it (else it was found by a re-read).
@@ -72,26 +68,7 @@ export function UsernameDialog({ onClose }: { onClose: () => void }): JSX.Elemen
   const [rechecking, setRechecking] = useState(false)
   const [recheckNote, setRecheckNote] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (label === null || !ready || !sdk) return
-    let live = true
-    setAvailability({ label, state: 'checking' })
-    const timer = setTimeout(() => {
-      dpnsLabelHolder(sdk, label, network).then(
-        (holder) => live && setAvailability(holder === null ? { label, state: 'free' } : { label, state: 'taken', mine: holder === identity }),
-        (e: unknown) => live && setAvailability({ label, state: 'failed', error: errorMessage(e) }),
-      )
-    }, AVAILABILITY_DEBOUNCE_MS)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [label, sdk, ready, network, identity, attempt])
-
-  // Only the answer for the name in the field counts (a late answer for an earlier one does not).
-  const shown = availability !== null && availability.label === label ? availability : null
   const lowBalance = balance !== null && BigInt(balance) < BigInt(NAME_REGISTER_CREDITS)
-  const free = label !== null && shown?.state === 'free'
   const canSign = free && master.ready && !lowBalance && !isLoading
   const error = master.error ?? submitError
 
@@ -102,7 +79,7 @@ export function UsernameDialog({ onClose }: { onClose: () => void }): JSX.Elemen
   }
 
   const submit = async (): Promise<void> => {
-    if (!canSign) return
+    if (!canSign || label === null) return
     setSubmitError(null)
     try {
       finish(await registerUsername(master.take(), label), true)
@@ -184,7 +161,7 @@ export function UsernameDialog({ onClose }: { onClose: () => void }): JSX.Elemen
           </Field>
 
           <div id="username-status" aria-live="polite" className="min-h-5" data-testid="username-status">
-            <NameStatus check={check} shown={shown} onPick={setTyped} onRetry={() => setAttempt((n) => n + 1)} />
+            <NameStatus check={check} shown={shown} onPick={setTyped} onRetry={retry} />
           </div>
 
           {/* Mounted throughout, shown only for a free name: a phrase typed into it survives a change of name. */}
@@ -215,8 +192,41 @@ export function UsernameDialog({ onClose }: { onClose: () => void }): JSX.Elemen
   )
 }
 
+/**
+ * The name `typed` checked against Platform's rules, then (once typing pauses) by one read of the
+ * DPNS index. `shown` is only ever the answer for the name in the field; `retry` reads it again.
+ */
+export function useNameAvailability(
+  typed: string,
+  identity: string | null,
+): { check: ReturnType<typeof checkUsername>; label: string | null; shown: Availability | null; free: boolean; retry: () => void } {
+  const { sdk, ready, network } = useSdk()
+  const check = checkUsername(typed)
+  const label = check.kind === 'ok' ? check.label : null
+  const [availability, setAvailability] = useState<Availability | null>(null)
+  // Bumped by "Check again" after a failed read: the same name is read once more.
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (label === null || !ready || !sdk) return
+    let live = true
+    setAvailability({ label, state: 'checking' })
+    const timer = setTimeout(() => {
+      dpnsLabelHolder(sdk, label, network).then(
+        (holder) => live && setAvailability(holder === null ? { label, state: 'free' } : { label, state: 'taken', mine: holder === identity }),
+        (e: unknown) => live && setAvailability({ label, state: 'failed', error: errorMessage(e) }),
+      )
+    }, AVAILABILITY_DEBOUNCE_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [label, sdk, ready, network, identity, attempt])
+  const shown = availability !== null && availability.label === label ? availability : null
+  return { check, label, shown, free: label !== null && shown?.state === 'free', retry: () => setAttempt((n) => n + 1) }
+}
+
 /** The line under the field: why the name can't be, is contested, is being read, is free or taken. */
-function NameStatus({
+export function NameStatus({
   check,
   shown,
   onPick,

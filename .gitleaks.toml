@@ -69,8 +69,9 @@ regexes = [
     '''cN9spWsvaxA8taS7DFMxnk1yJD2gaF2PX1npuTpy3vuZFJdwavaw''',
     # A testnet WIF from the Bitcoin documentation, used as an example in redaction tests.
     '''cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy''',
-    # A mainnet WIF from Dash Core's src/test/data/key_io_valid.json (public test vectors).
+    # Mainnet WIFs from Dash Core's src/test/data/key_io_valid.json (public test vectors).
     '''XK9kG3y8JeDgSNrXdomWiCiBMs7D2eNJSrux1rx7GuGLWpMxEH3w''',
+    '''7sUh9RiHaovsNoNToDz3gfSzbETZBodKCY8ZkLtxbDdcEueuNdd''',
 ]
 
 [[allowlists]]
@@ -114,7 +115,7 @@ regexes = [
 description = "Public client-side tokens"
 targetRules = ["generic-api-key"]
 regexes = [
-    # forge.dashhq.org's Cloudflare Web Analytics site token (forge-web/lib/cf-beacon.ts): public by
-    # design, it ships in every page's HTML. By value, so any other key in the same files is reported.
+    # The dashhq.org zone's Cloudflare Web Analytics site token (now only in crates/dg/src/verify_app.rs
+    # tests): public by design, it shipped in every page's HTML. By value, so any other key in the same files is reported.
     '''87b4d7fbbb4f476895825bf0e361acb6''',
 ]

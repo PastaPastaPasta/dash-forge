@@ -12,10 +12,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // Twelve obviously fake words (the quiz only compares strings).
 const { WORDS } = vi.hoisted(() => ({ WORDS: Array.from({ length: 12 }, (_, i) => `fakeword${String.fromCharCode(97 + i)}`) }))
 
-vi.mock('@/contexts/auth-context', () => ({
-  useAuth: () => ({ controller: { checkGroup: async () => ({ notice: null }) }, reloadVaults: () => undefined }),
+const NEW_ID = 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec'
+const ctl = vi.hoisted(() => ({
+  checkGroup: async () => ({ notice: null }),
+  groupTrust: () => null,
+  openStored: vi.fn(async () => undefined),
+  registerUsername: vi.fn(async (_input: unknown, label: string): Promise<string> => `${label}.dash`),
+  abandonSignIn: () => undefined,
+  reportCharge: () => undefined,
+  persistKey: async () => undefined,
+  storedKeyFor: async () => null,
 }))
-const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][] }))
+vi.mock('@/contexts/auth-context', () => ({
+  useAuth: () => ({ controller: ctl, reloadVaults: () => undefined }),
+}))
+const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[] }))
 vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/create-identity')>()),
   readCreationJournal: async () => store.journal,
@@ -24,16 +35,38 @@ vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
     store.balanceCalls.push(args)
     return (args[2] as { countLock?: boolean } | undefined)?.countLock ? 0 : 3_000_000
   },
-  clearCreationJournal: async () => undefined,
+  clearCreationJournal: async () => {
+    store.order.push('clear-journal')
+  },
+  depositAddressOf: async () => 'yNewDepositAddress',
+  createIdentityFromMnemonic: async (_sdk: unknown, o: { username?: string | null }) => {
+    store.createdWith.push(o.username ?? null)
+    return { identityId: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec', key: { limits: {} } }
+  },
 }))
 vi.mock('@/lib/auth/connect', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/connect')>()),
   loadSdkLibrary: async () => undefined,
+  connectPlatform: async () => ({}),
 }))
 vi.mock('@/lib/auth/hd', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/hd')>()),
   newMnemonic: async () => WORDS.join(' '),
   quizPositions: () => [0, 5, 11],
+  isValidMnemonic: async () => true,
+}))
+
+const enrollPasskey = vi.hoisted(() => vi.fn(async (_name: string) => null))
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth')>()),
+  passkeysAvailable: () => true,
+  enrollPasskey: (name: string) => enrollPasskey(name),
+}))
+const sdkState = vi.hoisted(() => ({ sdk: {}, ready: true, network: 'devnet' }))
+vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => sdkState }))
+vi.mock('@/lib/view/dpns', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/view/dpns')>()),
+  dpnsLabelHolder: async () => null,
 }))
 
 const { CreateIdentityFlow } = await import('./create-identity-flow')
@@ -69,15 +102,19 @@ afterEach(() => {
 
 describe('CreateIdentityFlow: the recovery words', () => {
   it('are masked until revealed, and can be hidden again', () => {
+    expect(byText('I wrote them down')!.disabled).toBe(true)
     expect(host.querySelectorAll('[data-testid="mnemonic-words"] li')).toHaveLength(12)
     expect(wordsInDom()).toEqual([])
     act(() => byText('Reveal recovery phrase')!.click())
+    expect(byText('I wrote them down')!.disabled).toBe(false)
     expect(wordsInDom()).toEqual(WORDS)
     act(() => byText('Hide recovery phrase')!.click())
+    expect(byText('I wrote them down')!.disabled).toBe(false)
     expect(wordsInDom()).toEqual([])
   })
 
   it('keeps the quiz answers out of the DOM and still checks them', async () => {
+    act(() => byText('Reveal recovery phrase')!.click())
     act(() => byText('I wrote them down')!.click())
     const answers: [string, string][] = [
       ['#quiz-0', WORDS[0]!],
@@ -98,17 +135,113 @@ describe('CreateIdentityFlow: the recovery words', () => {
     expect(host.querySelectorAll('[data-testid="quiz-wrong"]')).toHaveLength(0)
     await act(async () => byText('Continue')!.click())
     expect(host.querySelector('#quiz-11')).toBeNull()
+    expect(host.querySelector('[data-testid="create-username"]')).not.toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="create-username-skip"]')!.click())
     expect(host.querySelector('#vault-passphrase')).not.toBeNull()
+    await act(async () => byText('Protect with a passkey')!.click())
+    expect(enrollPasskey).toHaveBeenLastCalledWith('Dash Forge')
+  })
+
+  it('names the passkey after the username picked before it', async () => {
+    act(() => byText('Reveal recovery phrase')!.click())
+    act(() => byText('I wrote them down')!.click())
+    for (const p of [0, 5, 11]) act(() => type(host.querySelector<HTMLInputElement>(`#quiz-${p}`)!, WORDS[p]!))
+    await act(async () => byText('Continue')!.click())
+    act(() => type(host.querySelector<HTMLInputElement>('[data-testid="username-input"]')!, 'alice2'))
+    await act(async () => new Promise((r) => setTimeout(r, 450)))
+    await flush()
+    expect(host.querySelector('[data-testid="username-free"]')).not.toBeNull()
+    await act(async () => byText('Continue as alice2.dash')!.click())
+    await act(async () => byText('Protect with a passkey')!.click())
+    expect(enrollPasskey).toHaveBeenLastCalledWith('alice2.dash')
+    act(() => byText('Back')!.click())
+    expect(host.querySelector<HTMLInputElement>('[data-testid="username-input"]')!.value).toBe('alice2')
+    act(() => byText('Back')!.click())
+    expect(byText('Continue')!.disabled).toBe(true)
+    act(() => byText('Show words again')!.click())
+    expect(wordsInDom()).toEqual([])
+    act(() => byText('Reveal recovery phrase')!.click())
+    expect(wordsInDom()).toEqual(WORDS)
   })
 
   it('"Show words again" masks the words and starts the quiz empty', () => {
+    act(() => byText('Reveal recovery phrase')!.click())
     act(() => byText('I wrote them down')!.click())
     act(() => type(host.querySelector<HTMLInputElement>('#quiz-0')!, WORDS[0]!))
     act(() => byText('Show words again')!.click())
     expect(wordsInDom()).toEqual([])
+    act(() => byText('Reveal recovery phrase')!.click())
     act(() => byText('I wrote them down')!.click())
     expect(host.querySelector<HTMLInputElement>('#quiz-0')!.value).toBe('')
     expect(byText('Continue')!.disabled).toBe(true)
+  })
+})
+
+describe('CreateIdentityFlow: the username picked at sign-up', () => {
+  const createWith = async (name: string | null, onDone: (c: unknown) => void): Promise<void> => {
+    act(() => root.unmount())
+    root = createRoot(host)
+    act(() => root.render(<CreateIdentityFlow onDone={onDone} />))
+    await flush()
+    act(() => byText('Reveal recovery phrase')!.click())
+    act(() => byText('I wrote them down')!.click())
+    for (const p of [0, 5, 11]) act(() => type(host.querySelector<HTMLInputElement>(`#quiz-${p}`)!, WORDS[p]!))
+    await act(async () => byText('Continue')!.click())
+    if (name === null) await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="create-username-skip"]')!.click())
+    else {
+      act(() => type(host.querySelector<HTMLInputElement>('[data-testid="username-input"]')!, name))
+      await act(async () => new Promise((r) => setTimeout(r, 450)))
+      await flush()
+      await act(async () => byText(`Continue as ${name}.dash`)!.click())
+    }
+    await act(async () => byText('Continue to funding')!.click())
+    for (let i = 0; i < 5; i++) await flush()
+  }
+  beforeEach(() => {
+    store.order.length = 0
+    store.createdWith.length = 0
+    ctl.registerUsername.mockClear()
+    ctl.registerUsername.mockImplementation(async (_i: unknown, label: string) => {
+      store.order.push('register')
+      return `${label}.dash`
+    })
+  })
+
+  it('is kept with the creation, then registered with the words once the identity exists', async () => {
+    const onDone = vi.fn()
+    await createWith('alice2', onDone)
+    expect(store.createdWith).toEqual(['alice2'])
+    expect(ctl.registerUsername).toHaveBeenCalledWith({ mnemonic: WORDS.join(' ') }, 'alice2')
+    // The identity exists: a reload during the registration must not ask for the words again.
+    expect(store.order).toEqual(['clear-journal', 'register'])
+    expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ identityId: NEW_ID, username: { name: 'alice2.dash', error: null } }))
+  })
+
+  it('still finishes when the registration fails, and says why', async () => {
+    ctl.registerUsername.mockRejectedValueOnce(new Error('name taken'))
+    const onDone = vi.fn()
+    await createWith('alice2', onDone)
+    expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ identityId: NEW_ID, username: { name: 'alice2.dash', error: 'name taken' } }))
+  })
+
+  it('registers nothing when skipped', async () => {
+    const onDone = vi.fn()
+    await createWith(null, onDone)
+    expect(store.createdWith).toEqual([null])
+    expect(ctl.registerUsername).not.toHaveBeenCalled()
+    expect(onDone.mock.calls[0]![0]).not.toHaveProperty('username')
+  })
+
+  it('a resumed creation keeps the name it picked, for its passkey', async () => {
+    act(() => root.unmount())
+    store.journal = { network: 'devnet', depositAddress: 'yNewDepositAddress', identityId: null, lockTxid: null, lockRaw: null, startedAt: 1, username: 'alice2' }
+    root = createRoot(host)
+    act(() => root.render(<CreateIdentityFlow onDone={() => undefined} />))
+    await flush()
+    expect(host.querySelector('[data-testid="create-resume-username"]')!.textContent).toMatch(/alice2\.dash/)
+    await act(async () => byText('Protect with a passkey')!.click())
+    expect(enrollPasskey).toHaveBeenLastCalledWith('alice2.dash')
+    store.journal = null
   })
 })
 

@@ -11,12 +11,14 @@
  * over 1 MB asks before rendering at all (D-054, D-055).
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import Link from 'next/link'
 import { ROW_PX, scrollToRow, useRowWindow } from '@/hooks/use-row-window'
-import { Check, Copy, Download, ExternalLink, FileText, Link2, MoreHorizontal } from 'lucide-react'
+import { Check, Copy, Download, ExternalLink, FileText, Link2, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { MODE_TREE, type BrowseReader } from '@/lib/browse'
 import type { RepoHome } from '@/lib/view'
 import { rootTreeOf, type PeeledTip } from '@/lib/view/tip'
+import { isSealedSelectedRef, sealMembersOids } from '@/lib/view/private-nav'
 import type { RepoRef } from '@/lib/repo'
 import {
   blobDisplay,
@@ -56,9 +58,16 @@ import { bytesToBase64 } from '@/lib/sdk/query'
 import { cn } from '@/lib/utils'
 import { BLAME_MAX_BYTES } from '@/lib/view/blame'
 import { MarkdownView, type MarkdownRepoContext } from '@/components/markdown-view'
+import { useViewerRole } from '@/hooks/use-repo-chrome'
+import { checkEditableBlob, validateEditPath } from '@/lib/git/file-commit'
+import { fileEditAccess, type FileEditAccess } from '@/components/repo/file-edit-access'
+import { DeleteFileDialog } from '@/components/repo/delete-file-dialog'
+import { ProposeEditButton } from '@/components/repo/propose-edit'
+import { capabilitiesOf } from '@/lib/rules/roles'
 
 interface BlobData {
   readonly oid: string
+  readonly mode: number
   readonly bytes: Uint8Array
   readonly text: string | null
 }
@@ -99,7 +108,7 @@ export function countLines(text: string): number {
 
 /** The file header's buttons and links: one size, readable contrast, a 44 px target on touch. */
 const HEADER_BTN =
-  'inline-flex h-7 items-center gap-1 rounded-md border border-anvil-300 bg-white px-2 text-[12px] font-medium text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 coarse:h-11 coarse:px-3 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50'
+  'inline-flex h-7 items-center gap-1 rounded-md border border-anvil-300 bg-white px-2 text-[12px] font-medium text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 coarse:h-11 coarse:px-3 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50 disabled:cursor-wait disabled:opacity-60'
 
 /** A path that names a directory: the view sends it to the tree route (L-63). */
 class IsDirectory extends Error {}
@@ -108,7 +117,7 @@ async function loadBlob(reader: BrowseReader, tip: PeeledTip, path: string): Pro
   // A tag of a blob is that file, whatever the path says.
   if (tip.type === 'blob') {
     const bytes = await readBlob(reader, tip.oid)
-    return { oid: tip.oid, bytes, text: decodeTextBlob(bytes) }
+    return { oid: tip.oid, mode: 0o100644, bytes, text: decodeTextBlob(bytes) }
   }
   const tree = await rootTreeOf(reader, tip)
   const slash = path.lastIndexOf('/')
@@ -119,7 +128,7 @@ async function loadBlob(reader: BrowseReader, tip: PeeledTip, path: string): Pro
   if (!entry) throw new Error(`file not found: ${path}`)
   if (entry.mode === MODE_TREE) throw new IsDirectory(path)
   const bytes = await readBlob(reader, entry.oid)
-  return { oid: entry.oid, bytes, text: decodeTextBlob(bytes) }
+  return { oid: entry.oid, mode: entry.mode, bytes, text: decodeTextBlob(bytes) }
 }
 
 export function BlobContent({
@@ -127,17 +136,26 @@ export function BlobContent({
   addr,
   path,
   refParam = '',
+  reload,
 }: {
   home: RepoHome
   addr: RepoAddress
   path: string
   refParam?: string
+  reload?: () => void
 }): JSX.Element {
+  const { role, known: roleKnown } = useViewerRole(home.repo)
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, refParam)
   const tipOid = selectedTip(selected)
+  const editAccess = fileEditAccess({ home, role, selected })
+  // A reader who can't push here edits in their fork instead (public, live repos only).
+  // Only on the default branch: a fork made here copies that branch, and its editor opens it.
+  const onDefault = !selected.isTag && selected.pinned === undefined && selected.name === home.defaultBranch
+  const proposeEdit = roleKnown && onDefault && !capabilitiesOf(role).canPush && home.repo.visibility === 'public' && home.config?.archived !== true
   // Blame is offered until the file turns out binary or too large (QW-060); a new file starts over.
   const [canBlame, setCanBlame] = useState(true)
   useEffect(() => setCanBlame(true), [path, tipOid])
+  const [hold, setHold] = useState(false)
   const unknown = unknownRefState(home, addr, selected, refParam, path)
   if (unknown !== null) return unknown
   // An enumerated ref with no tip was deleted; only a ref with no entry at all is "empty".
@@ -154,16 +172,36 @@ export function BlobContent({
         <PathBreadcrumb addr={addr} path={path} refParam={refParam} />
         {path ? <PathActions addr={addr} path={path} refParam={refParam} show={canBlame ? ['blame', 'history'] : ['history']} /> : null}
       </div>
-      <BrowseBoundary repo={home.repo} addr={addr}>
+      <BrowseBoundary repo={home.repo} addr={addr} hold={hold}>
         {(reader, retry) => (
           <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="any" label="Reconstructing blob">
-            {(tip) => (
-              <>
-                {/* `t`: another file at this ref (QW2-043). */}
-                <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
-                <BlobBody key={`${tip.oid}:${path}`} reader={reader} retry={retry} tip={tip} path={path} addr={addr} refParam={refParam} repo={home.repo} onBlameable={setCanBlame} />
-              </>
-            )}
+            {(tip) => {
+              const sealedRef = isSealedSelectedRef(addr, selected)
+              if (sealedRef && reader.isMembersOnlyObject(tip.oid)) sealMembersOids(addr, [tip.oid])
+              return (
+                <>
+                  {/* `t`: another file at this ref (QW2-043). */}
+                  <GoToFileHotkey reader={reader} repo={home.repo} tip={tip} addr={addr} refParam={refParam} />
+                  <BlobBody
+                    key={`${tip.oid}:${path}`}
+                    reader={reader}
+                    retry={retry}
+                    tip={tip}
+                    path={path}
+                    addr={addr}
+                    refParam={refParam}
+                    home={home}
+                    repo={home.repo}
+                    sealedRef={sealedRef}
+                    editAccess={editAccess}
+                    proposeEdit={proposeEdit}
+                    reload={reload}
+                    onBlameable={setCanBlame}
+                    onHoldChange={setHold}
+                  />
+                </>
+              )
+            }}
           </ResolvedTip>
         )}
       </BrowseBoundary>
@@ -178,8 +216,14 @@ function BlobBody({
   path,
   addr,
   refParam,
+  home,
   repo,
+  sealedRef,
+  editAccess,
+  proposeEdit = false,
+  reload,
   onBlameable,
+  onHoldChange,
 }: {
   reader: BrowseReader
   retry: () => void
@@ -187,11 +231,26 @@ function BlobBody({
   path: string
   addr: RepoAddress
   refParam: string
+  home: RepoHome
   repo: RepoRef
+  sealedRef: boolean
+  editAccess: FileEditAccess
+  /** Offer Edit in the viewer's fork (they can't push to this repo). */
+  proposeEdit?: boolean
+  reload?: () => void
   /** Told whether the file can be blamed, once it is read. */
   onBlameable?: (ok: boolean) => void
+  /** Whether the Delete file dialog is open: the page must not remount it mid-commit. */
+  onHoldChange?: (hold: boolean) => void
 }): JSX.Element {
+  const sealedView = repo.visibility === 'private' || sealedRef
   const { data, loading, error, cause } = useAsync(() => loadBlob(reader, tip, path), [tip.oid, path])
+  const [deleting, setDeleting] = useState(false)
+  const holding = deleting && editAccess.allowed
+  useEffect(() => {
+    onHoldChange?.(holding)
+  }, [holding, onHoldChange])
+  useEffect(() => () => onHoldChange?.(false), [onHoldChange])
   const router = useRouter()
   const isDir = cause instanceof IsDirectory
   // A directory's path opened as a file: show the directory, as GitHub does (L-63). Replaced, not
@@ -202,7 +261,7 @@ function BlobBody({
   }, [treeHref, router])
   // Only a commit pins (`?ref=` takes commits): a tag of a tree or a blob keeps its name.
   const tipOid = tip.type === 'commit' ? tip.oid : null
-  usePermalinkKey(tipOid === null ? null : pinnedHref(addr, 'blob', tipOid, path, repo.visibility === 'private'))
+  usePermalinkKey(tipOid === null ? null : pinnedHref(addr, 'blob', tipOid, path, sealedView))
   const name = path.split('/').pop() ?? path
   const [renderLarge, setRenderLarge] = useState(false)
   // An image that is also text (SVG), or a Markdown file, can be read as code too, as on GitHub.
@@ -246,8 +305,10 @@ function BlobBody({
   if (!data || !display) return <LoadingBlock />
 
   // The link at this commit (null in the instant a private repo's vault locks, or with no commit).
-  const pinned = tipOid === null ? null : permalinkPath(addr, 'blob', tipOid, path, repo.visibility === 'private')
+  const pinned = tipOid === null ? null : permalinkPath(addr, 'blob', tipOid, path, sealedView)
   const permalink = pinned === null ? null : `${typeof window === 'undefined' ? '' : window.location.origin}${pinned}`
+  const canEdit = editAccess.allowed && validateEditPath(path) === null && checkEditableBlob(data.mode, data.bytes).ok
+  const editHref = canEdit ? repoHref('/repo/edit', addr, { path, ...(refParam ? { ref: refParam } : {}) }) : null
 
   return (
     <div className="rounded-lg border border-anvil-200 dark:border-anvil-800">
@@ -291,12 +352,20 @@ function BlobBody({
               <Download className="h-3.5 w-3.5" aria-hidden /> Download
             </a>
           ) : null}
+          {editHref !== null ? (
+            <Link href={editHref} className={HEADER_BTN} data-testid="blob-edit">
+              <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
+            </Link>
+          ) : proposeEdit && validateEditPath(path) === null && checkEditableBlob(data.mode, data.bytes).ok ? (
+            <ProposeEditButton home={home} path={path} className={HEADER_BTN} />
+          ) : null}
           <BlobMoreMenu
             oid={data.oid}
             name={name}
             rawHref={rawHref}
             downloadHref={data.text !== null ? downloadHref : null}
             permalink={permalink}
+            onDelete={editAccess.allowed ? () => setDeleting(true) : undefined}
           />
           <span role="status" className="sr-only">
             {copied ? 'File copied to clipboard' : ''}
@@ -312,31 +381,51 @@ function BlobBody({
           rawHref={rawHref}
           permalink={permalink}
           markdownRepo={markdownRepo}
+          remoteImages={sealedView ? 'ask' : 'auto'}
           onRenderLarge={() => setRenderLarge(true)}
         />
       </div>
+      {editAccess.allowed ? (
+        <DeleteFileDialog
+          open={deleting}
+          onClose={() => setDeleting(false)}
+          home={home}
+          addr={addr}
+          refParam={refParam}
+          path={path}
+          access={editAccess}
+          reader={reader}
+          reload={reload}
+        />
+      ) : null}
     </div>
   )
 }
 
-function BlobMoreMenu({
+function liveLineHash(): string {
+  return typeof window !== 'undefined' && /^#L\d+(-L\d+)?$/.test(window.location.hash) ? window.location.hash : ''
+}
+
+export function BlobMoreMenu({
   oid,
   name,
   rawHref,
   downloadHref,
   permalink,
+  onDelete,
 }: {
   oid: string
   name: string
   rawHref: string | null
   downloadHref: string | null
   permalink: string | null
+  onDelete?: () => void
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  // A selected range (`#L2-L4` in the address) travels with the link, as the toolbar's does.
-  const range = typeof window !== 'undefined' && /^#L\d+(-L\d+)?$/.test(window.location.hash) ? window.location.hash : ''
-  const [copiedLink, copyLink] = useCopy(permalink === null ? '' : `${permalink}${range}`)
+  // A selected range (`#L2-L4` in the address) travels with the link, read live at click time.
+  const currentPermalink = (): string => (permalink === null ? '' : `${permalink}${liveLineHash()}`)
+  const [copiedLink, copyLink] = useCopy(currentPermalink)
   const close = (): void => setOpen(false)
   const itemCls =
     'flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-dense text-anvil-700 hover:bg-anvil-100 coarse:min-h-11 dark:text-anvil-200 dark:hover:bg-anvil-800'
@@ -386,12 +475,25 @@ function BlobMoreMenu({
                
                 onClick={() => void copyLink()}
                 data-testid="copy-permalink"
-                data-href={permalink}
+                data-href={currentPermalink()}
                 className={itemCls}
                 title="Copy a link to this file at this commit (press y to show it in the address bar)"
               >
                 {copiedLink ? <Check className="h-3.5 w-3.5 shrink-0 text-verify-700 dark:text-verify-400" aria-hidden /> : <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                 {copiedLink ? 'Copied permalink' : 'Copy permalink'}
+              </button>
+            ) : null}
+            {onDelete !== undefined ? (
+              <button
+                type="button"
+                onClick={() => {
+                  close()
+                  onDelete()
+                }}
+                data-testid="blob-delete"
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-dense text-danger-700 hover:bg-danger/10 coarse:min-h-11 dark:text-danger-400"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden /> Delete file
               </button>
             ) : null}
             <div className="mt-1 flex items-center justify-between gap-2 border-t border-anvil-100 px-2.5 py-1.5 text-[12px] text-anvil-500 dark:border-anvil-850 dark:text-anvil-400">
@@ -413,6 +515,7 @@ function BlobView({
   rawHref,
   permalink,
   markdownRepo,
+  remoteImages,
   onRenderLarge,
 }: {
   display: BlobDisplay | { readonly kind: 'markdown'; readonly text: string }
@@ -422,13 +525,14 @@ function BlobView({
   rawHref: string | null
   permalink: string | null
   markdownRepo: MarkdownRepoContext
+  remoteImages: 'auto' | 'ask'
   onRenderLarge: () => void
 }): JSX.Element {
   switch (display.kind) {
     case 'markdown':
       return (
         <article className="px-5 py-4 sm:px-8 sm:py-6" data-testid="blob-markdown">
-          <MarkdownView source={display.text} images="auto" repo={markdownRepo} />
+          <MarkdownView source={display.text} images={remoteImages} repo={markdownRepo} />
         </article>
       )
     case 'image':
@@ -568,13 +672,115 @@ export function useLineSelection(lineCount: number, onHash: (range: LineRange) =
   return [range, select]
 }
 
-function TextLines({ text, name, permalink }: { text: string; name: string; permalink: string | null }): JSX.Element {
+/**
+ * Roving keyboard navigation for `#L{n}` line-number links in a (possibly windowed) code table:
+ * one Tab stop for the whole gutter (preserving D-055 / WCAG 2.5.8), ArrowUp / ArrowDown / Home /
+ * End move focus between lines (scrolling the window when needed), and Enter / Space select a
+ * line (with Shift extending the range).
+ */
+export function useLineGutterNav(
+  tableRef: RefObject<HTMLTableElement | null>,
+  lineCount: number,
+  from: number,
+  to: number,
+  range: LineRange | null,
+  select: (next: LineRange) => void,
+): {
+  tabStop: number
+  onFocusLine: (n: number) => void
+  onLineKeyDown: (e: KeyboardEvent<HTMLAnchorElement>, n: number) => void
+} {
+  const [focusedLine, setFocusedLine] = useState(1)
+  const pendingFocus = useRef<number | null>(null)
+  const activeLine = Math.min(Math.max(1, lineCount), Math.max(1, focusedLine))
+  // Always keep one Tab stop mounted even when a long file's window has scrolled past `activeLine`.
+  const tabStop = activeLine >= from + 1 && activeLine <= to ? activeLine : Math.min(Math.max(1, lineCount), from + 1)
+
+  useEffect(() => {
+    // If the user explicitly focuses something outside this line gutter before a deferred scroll
+    // finishes mounting the target row, cancel the deferred focus so we never steal focus back.
+    const onFocusIn = (e: FocusEvent): void => {
+      if (pendingFocus.current === null) return
+      const table = tableRef.current
+      if (e.target instanceof Element && table !== null && table.contains(e.target) && e.target.matches('a[data-line-number]')) return
+      pendingFocus.current = null
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [tableRef])
+
+  useEffect(() => {
+    if (pendingFocus.current === null) return
+    const link = tableRef.current?.querySelector<HTMLAnchorElement>(`#L${pendingFocus.current} a[data-line-number]`)
+    if (link) {
+      pendingFocus.current = null
+      link.focus()
+    }
+  }, [from, to, tableRef])
+
+  const onFocusLine = (n: number): void => {
+    if (pendingFocus.current !== null && pendingFocus.current !== n) pendingFocus.current = null
+    setFocusedLine(n)
+  }
+
+  const moveTo = (next: number): void => {
+    const target = Math.min(Math.max(1, lineCount), Math.max(1, next))
+    setFocusedLine(target)
+    const link = tableRef.current?.querySelector<HTMLAnchorElement>(`#L${target} a[data-line-number]`)
+    if (link) {
+      pendingFocus.current = null
+      link.focus()
+    } else {
+      pendingFocus.current = target
+      scrollToRow(tableRef.current, target)
+    }
+  }
+
+  const onLineKeyDown = (e: KeyboardEvent<HTMLAnchorElement>, n: number): void => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      moveTo(n + 1)
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      moveTo(n - 1)
+      return
+    }
+    if (e.key === 'Home') {
+      e.preventDefault()
+      moveTo(1)
+      return
+    }
+    if (e.key === 'End') {
+      e.preventDefault()
+      moveTo(lineCount)
+      return
+    }
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault()
+      setFocusedLine(n)
+      select(selectLine(range, n, e.shiftKey))
+    }
+  }
+
+  return { tabStop, onFocusLine, onLineKeyDown }
+}
+
+export function TextLines({ text, name, permalink }: { text: string; name: string; permalink: string | null }): JSX.Element {
   const lines = useMemo(() => fileLines(text), [text])
   const tableRef = useRef<HTMLTableElement>(null)
+  // Long files render only the rows near the viewport (D-055: a 1 MB file was 81k DOM nodes).
+  const { from, to } = useRowWindow(tableRef, lines.length)
   // Scroll a range from the URL into view (the table is laid out by the time effects run).
+  const onHashRef = useRef<(n: number) => void>(() => undefined)
   const [range, select] = useLineSelection(lines.length, (r) => {
+    onHashRef.current(r.start)
     requestAnimationFrame(() => scrollToRow(tableRef.current, r.start))
   })
+  const { tabStop, onFocusLine, onLineKeyDown } = useLineGutterNav(tableRef, lines.length, from, to, range, select)
+  onHashRef.current = onFocusLine
   const href = permalink === null || range === null ? permalink : `${permalink}#${lineHash(range)}`
 
   // Lazy syntax highlighting: highlight.js loads in its own async chunk after the text is on
@@ -593,9 +799,6 @@ function TextLines({ text, name, permalink }: { text: string; name: string; perm
   // highlight.js splits as text.split does, so a final newline leaves it one empty line more.
   const hlLines = highlighted && highlighted.lines.length === lines.length + (text.endsWith('\n') ? 1 : 0) ? highlighted.lines : null
 
-  // Long files render only the rows near the viewport (D-055: a 1 MB file was 81k DOM nodes).
-  const { from, to } = useRowWindow(tableRef, lines.length)
-
   const rows: JSX.Element[] = []
   for (let i = from; i < to; i++) {
     const n = i + 1
@@ -610,13 +813,18 @@ function TextLines({ text, name, permalink }: { text: string; name: string; perm
         <td className="w-px select-none whitespace-nowrap border-r border-anvil-100 py-0 px-2 text-right align-top text-anvil-500 sm:pl-3 dark:border-anvil-850 dark:text-anvil-400">
           <a
             href={`#L${n}`}
-            // Not a tab stop per line: a long file would put thousands before the page's rail.
-            tabIndex={-1}
+            data-line-number={n}
+            aria-label={`Line ${n}`}
+            // One roving Tab stop for the gutter: ArrowUp/ArrowDown/Home/End move between lines.
+            tabIndex={n === tabStop ? 0 : -1}
             // One per code line, as tall as the line (e2e/mobile.spec.ts exempts it, as the diff's gutter).
             data-tap-exempt="code-line"
+            onFocus={() => onFocusLine(n)}
+            onKeyDown={(e) => onLineKeyDown(e, n)}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey) return // open in a new tab, as a link does
               e.preventDefault()
+              onFocusLine(n)
               select(selectLine(range, n, e.shiftKey))
             }}
             className="hover:text-anvil-800 dark:hover:text-anvil-100"

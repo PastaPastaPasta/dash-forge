@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { checkoutCommand, dgNetworkFlags, gitNetworkArgs } from '@/lib/view/repo-commands'
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -11,7 +12,7 @@ import { PullSourceCheckout } from './pull-source-checkout'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 type Props = ComponentProps<typeof PullSourceCheckout>
-const CHECKOUT = 'dg pr checkout base/project 6'
+const CHECKOUT = checkoutCommand({ ownerId: 'base', name: 'project' }, 6)
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
@@ -64,8 +65,13 @@ describe('PR checkout after source deletion', () => {
     expect(host.textContent).toContain("For the PR's original commits, fetch its head from the source repo:")
     expect(commands()).toEqual([
       `git switch --detach ${props.merge!.oid}`,
-      `git fetch dash://fork-owner/project ${props.headOid} && git switch --detach ${props.headOid}`,
+      `git ${gitNetworkArgs()} fetch dash://fork-owner/project ${props.headOid} && git switch --detach ${props.headOid}`,
     ])
+  })
+
+  it('gives a live source branch a checkout command on this network', async () => {
+    await render({ ...(await fixture()), deleted: false })
+    expect(commands()).toEqual([`dg pr checkout base/project 6 ${dgNetworkFlags()}`])
   })
 
   it.each(['squash', 'rebase'] as const)('%s: a missing fork still offers the recorded base result, never the original head', async (kind) => {
@@ -113,7 +119,7 @@ describe('PR checkout after source deletion', () => {
   it('fetches original commits explicitly from the same repo after a squash', async () => {
     const props = await fixture()
     await render({ ...props, source: { ...props.source!, ownerId: 'base' } })
-    expect(commands()[1]).toBe(`git fetch dash://base/project ${props.headOid} && git switch --detach ${props.headOid}`)
+    expect(commands()[1]).toBe(`git ${gitNetworkArgs()} fetch dash://base/project ${props.headOid} && git switch --detach ${props.headOid}`)
   })
 
   it('withdraws a source fetch if a newer source reader no longer holds the head', async () => {

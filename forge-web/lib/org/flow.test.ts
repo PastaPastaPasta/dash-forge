@@ -158,6 +158,7 @@ describe('organization requests on Platform', () => {
     expect(req1.status).toBe('collecting')
     expect(req1.card).toEqual({ kind: 'signed', missing: 1 })
     expect(req1.collected).toBe(1)
+    expect(req1.viewerAsked).toBe(true)
     expect(req1.proposals[0]!.sentence).toMatch(/^Give .+ Write access to a repository$/)
     expect(req1.proposals[0]!.problems).toEqual([])
 
@@ -165,6 +166,7 @@ describe('organization requests on Platform', () => {
     const v3 = await loadOrg(sdk, r3, readOpts())
     const req3 = v3.requests.find((r) => r.request.id === id)!
     expect(req3.card).toEqual({ kind: 'sign', collected: 1, needed: 2 })
+    expect(req3.viewerAsked).toBe(false)
     const after = await signRequest(sdk, v3, req3, people[2]!, opts(2))
     expect(after?.status).toBe('done')
     expect(after?.card).toEqual({ kind: 'done' })

@@ -242,6 +242,7 @@ CREATE TABLE IF NOT EXISTS push_sub (
 );
 CREATE INDEX IF NOT EXISTS push_identity ON push_sub(identity);
 CREATE TABLE IF NOT EXISTS nonce (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS nonce_expires ON nonce(expires_at);
 CREATE TABLE IF NOT EXISTS follow (
   identity TEXT NOT NULL REFERENCES subscriber(identity) ON DELETE CASCADE,
   repo_id TEXT NOT NULL,
@@ -272,6 +273,12 @@ CREATE TABLE IF NOT EXISTS sent (
 );
 CREATE TABLE IF NOT EXISTS counter (key TEXT PRIMARY KEY, day INTEGER NOT NULL, n INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cursor (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS addr_seen (
+  identity TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  doc_id TEXT NOT NULL,
+  PRIMARY KEY (identity, doc_id)
+);
 ";
 
 /// A store made before push subscriptions were keyed per identity had `endpoint_hash UNIQUE`
@@ -330,6 +337,10 @@ pub fn now_ms() -> u64 {
 pub fn day_of(ms: u64) -> u64 {
     ms / 86_400_000
 }
+
+/// At most this many waiting digest items per subscriber, bounding both SQLite storage and
+/// the size of a single digest email.
+pub const MAX_DIGEST_ITEMS_PER_USER: usize = 500;
 
 impl Store {
     /// Open (or create) the store in `dir`, which is created with mode 0700.
@@ -798,13 +809,29 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<BTreeSet<String>>>()?)
     }
 
-    /// Queue a digest item.
-    pub fn push_digest(&self, identity: &str, item: &str) -> Result<()> {
-        self.db().execute(
-            "INSERT INTO digest_item (identity, created_at, item) VALUES (?1, ?2, ?3)",
-            params![identity, to_i64(now_ms()), item],
+    /// Subscribers who have taken part in any thread of `repo_id`.
+    pub fn repo_participants(&self, repo_id: &str) -> Result<BTreeSet<String>> {
+        let db = self.db();
+        let mut st = db.prepare("SELECT DISTINCT identity FROM participant WHERE repo_id = ?1")?;
+        let rows = st.query_map([repo_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<BTreeSet<String>>>()?)
+    }
+
+    /// Queue a digest item, capped at [`MAX_DIGEST_ITEMS_PER_USER`] waiting items per subscriber.
+    /// Returns `false` when the subscriber's digest queue is already full.
+    pub fn push_digest(&self, identity: &str, item: &str) -> Result<bool> {
+        let n = self.db().execute(
+            "INSERT INTO digest_item (identity, created_at, item) \
+             SELECT ?1, ?2, ?3 \
+             WHERE (SELECT COUNT(*) FROM digest_item WHERE identity = ?1) < ?4",
+            params![
+                identity,
+                to_i64(now_ms()),
+                item,
+                to_i64(MAX_DIGEST_ITEMS_PER_USER as u64)
+            ],
         )?;
-        Ok(())
+        Ok(n == 1)
     }
 
     /// The identities with digest items waiting.
@@ -815,13 +842,17 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// An identity's digest items, oldest first, and the row id of the newest (0 when there
-    /// is none). They stay until [`Store::drop_digest`]: a digest that fails to go keeps them.
+    /// An identity's digest items, oldest first (at most [`MAX_DIGEST_ITEMS_PER_USER`]), and the
+    /// row id of the newest (0 when there is none). They stay until [`Store::drop_digest`]: a
+    /// digest that fails to go keeps them.
     pub fn digest(&self, identity: &str) -> Result<(Vec<String>, i64)> {
         let db = self.db();
-        let mut st =
-            db.prepare("SELECT id, item FROM digest_item WHERE identity = ?1 ORDER BY id")?;
-        let rows = st.query_map([identity], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))?;
+        let mut st = db
+            .prepare("SELECT id, item FROM digest_item WHERE identity = ?1 ORDER BY id LIMIT ?2")?;
+        let rows = st.query_map(
+            params![identity, to_i64(MAX_DIGEST_ITEMS_PER_USER as u64)],
+            |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)),
+        )?;
         let rows = rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
         let upto = rows.last().map_or(0, |(id, _)| *id);
         Ok((rows.into_iter().map(|(_, item)| item).collect(), upto))
@@ -837,12 +868,34 @@ impl Store {
         Ok(())
     }
 
+    /// Whether a notice is already recorded as sent to `identity`.
+    pub fn is_sent(&self, identity: &str, notice_id: &str) -> Result<bool> {
+        let hit: Option<i64> = self
+            .db()
+            .query_row(
+                "SELECT 1 FROM sent WHERE identity = ?1 AND notice_id = ?2",
+                params![identity, notice_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(hit.is_some())
+    }
+
     /// Record that a notice reached an identity: false when it already had.
     pub fn mark_sent(&self, identity: &str, notice_id: &str) -> Result<bool> {
         Ok(self.db().execute(
             "INSERT OR IGNORE INTO sent (identity, notice_id, at) VALUES (?1, ?2, ?3)",
             params![identity, notice_id, to_i64(now_ms())],
         )? == 1)
+    }
+
+    /// Remove a `sent` mark when delivery failed before reaching any channel so a retry can run.
+    pub fn unmark_sent(&self, identity: &str, notice_id: &str) -> Result<()> {
+        self.db().execute(
+            "DELETE FROM sent WHERE identity = ?1 AND notice_id = ?2",
+            params![identity, notice_id],
+        )?;
+        Ok(())
     }
 
     /// Count one use of a daily quota `key`: false (and not counted) when `limit` is reached.
@@ -888,6 +941,44 @@ impl Store {
         Ok(())
     }
 
+    /// Document ids already processed for `identity`'s addressed poller at boundary timestamp `at`.
+    /// Persisted independently of `sent` so the 14-day `sent` purge never causes resends and
+    /// skipped events never incur repeated Platform lookups.
+    pub fn addr_seen(&self, identity: &str, at: u64) -> Result<BTreeSet<String>> {
+        let db = self.db();
+        let mut st = db.prepare("SELECT doc_id FROM addr_seen WHERE identity = ?1 AND at = ?2")?;
+        let rows = st.query_map(params![identity, to_i64(at)], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<BTreeSet<String>>>()?)
+    }
+
+    /// Atomically update `identity`'s addressed cursor (`addr:<identity>`) and the set of document
+    /// ids processed at that boundary timestamp, dropping any rows from older timestamps.
+    pub fn save_addr_cursor(
+        &self,
+        identity: &str,
+        cursor: u64,
+        seen_at_cursor: &BTreeSet<String>,
+    ) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO cursor (key, value) VALUES (?1, ?2)",
+            params![format!("addr:{identity}"), to_i64(cursor)],
+        )?;
+        tx.execute(
+            "DELETE FROM addr_seen WHERE identity = ?1 AND at != ?2",
+            params![identity, to_i64(cursor)],
+        )?;
+        for doc_id in seen_at_cursor {
+            tx.execute(
+                "INSERT OR IGNORE INTO addr_seen (identity, at, doc_id) VALUES (?1, ?2, ?3)",
+                params![identity, to_i64(cursor), doc_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Delete everything about an identity.
     pub fn delete_identity(&self, identity: &str) -> Result<()> {
         let mut db = self.db();
@@ -899,6 +990,7 @@ impl Store {
             "DELETE FROM participant WHERE identity = ?1",
             "DELETE FROM digest_item WHERE identity = ?1",
             "DELETE FROM sent WHERE identity = ?1",
+            "DELETE FROM addr_seen WHERE identity = ?1",
             "DELETE FROM subscriber WHERE identity = ?1",
         ] {
             tx.execute(sql, [identity])?;
@@ -1081,14 +1173,64 @@ mod tests {
             vec!["A".to_string()]
         );
         s.push_digest("A", "{}").unwrap();
+        assert!(!s.is_sent("A", "n").unwrap());
         assert!(s.mark_sent("A", "n").unwrap());
+        assert!(s.is_sent("A", "n").unwrap());
         assert!(!s.mark_sent("A", "n").unwrap());
+        s.unmark_sent("A", "n").unwrap();
+        assert!(!s.is_sent("A", "n").unwrap());
+        assert!(s.mark_sent("A", "n").unwrap());
+        s.save_addr_cursor("A", 2000, &BTreeSet::from(["d1".to_string()]))
+            .unwrap();
+        assert_eq!(
+            s.addr_seen("A", 2000).unwrap(),
+            BTreeSet::from(["d1".to_string()])
+        );
+        s.save_addr_cursor("A", 3000, &BTreeSet::from(["d2".to_string()]))
+            .unwrap();
+        assert!(s.addr_seen("A", 2000).unwrap().is_empty());
+        assert_eq!(
+            s.addr_seen("A", 3000).unwrap(),
+            BTreeSet::from(["d2".to_string()])
+        );
 
         s.delete_identity("A").unwrap();
+        assert!(s.addr_seen("A", 3000).unwrap().is_empty());
         assert!(s.subscriber("A").unwrap().is_none());
         assert!(s.follows("A").unwrap().is_empty());
         assert!(s.participants("R1", "issue:1").unwrap().is_empty());
         assert!(s.digest("A").unwrap().0.is_empty());
         assert!(s.mark_sent("A", "n").unwrap());
+    }
+
+    #[test]
+    fn nonce_expires_index_exists_and_digest_queue_is_capped() {
+        let s = Store::memory().unwrap();
+        let idx: Option<String> = s
+            .db()
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'nonce_expires'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(idx.as_deref(), Some("nonce_expires"));
+
+        s.ensure_subscriber("A").unwrap();
+        s.ensure_subscriber("B").unwrap();
+        for i in 0..MAX_DIGEST_ITEMS_PER_USER {
+            assert!(
+                s.push_digest("A", &format!("{{\"i\":{i}}}")).unwrap(),
+                "item {i} must be accepted"
+            );
+        }
+        assert!(
+            !s.push_digest("A", "{\"overflow\":true}").unwrap(),
+            "item past MAX_DIGEST_ITEMS_PER_USER must be dropped"
+        );
+        assert_eq!(s.digest("A").unwrap().0.len(), MAX_DIGEST_ITEMS_PER_USER);
+        // Another subscriber has its own cap.
+        assert!(s.push_digest("B", "{}").unwrap());
     }
 }

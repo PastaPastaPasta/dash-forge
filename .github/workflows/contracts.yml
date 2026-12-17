@@ -35,6 +35,9 @@ concurrency:
   group: contracts-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   # Decides whether `contract-validate` runs. Always runs and always reports. On a pull request it diffs
   # the merge commit against its first parent (the base tip) and matches the paths the workflow-level
@@ -100,6 +103,8 @@ jobs:
           echo "::error::the changes job ended '$CHANGES_RESULT'; refusing to skip this required check"
           exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The committed schemas and vectors are exactly what forge-contracts/schema/ generates
       - name: Schemas and vectors match their generators
         run: |

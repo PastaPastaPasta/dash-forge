@@ -121,7 +121,7 @@ A document query whose where-clauses fit none of the type's indexes is E201 too:
 
 **What to do:** correct the value (`git config --show-origin --get-regexp '^dash\.'` shows where each git setting comes from). `dg doctor` checks the rest.
 
-A `config.toml` that does not parse is E204 too, from every `dg` command and from `git push` when it needs the default identity recorded there. The cause names the file, the line and the column, never the text there. `dg` does not fall back to the defaults, which would mean testnet and no identity. `dg doctor` still runs: it shows the error as a failing `config.toml` row and runs its other checks on the defaults. What to do: fix the line, or move the file aside and sign in again with `dg auth login`, which writes a new one.
+A `config.toml` that does not parse is E204 too, from every `dg` command and from `git push` when it needs the default identity recorded there. The cause names the file, the line and the column, never the text there. `dg` does not fall back to the defaults, which would mean mainnet and no identity (testnet in v0.3.2). `dg doctor` still runs: it shows the error as a failing `config.toml` row and runs its other checks on the defaults. What to do: fix the line, or move the file aside and sign in again with `dg auth login`, which writes a new one.
 
 `refusing to bind a key to the forge contract group` is also E204: the contract group on chain failed the trust check made before a limited key is bound to it ([forge-v2 § Contract group trust](contracts/forge-v2.md#contract-group-trust)). Its owner differs from the one `dg` pins, or it has admins. Or a member contract has another owner (proof-verified), or the group lacks forge-core and forge-collab. Do not bind a key to it. With `--strict-group` (or `DASH_FORGE_STRICT_GROUP=1`), any member `dg` does not know causes it too: update `dg`, or drop strict mode to accept members the Forge deployer owns.
 
@@ -290,7 +290,7 @@ Nothing was signed in either case.
 
 **What to do:** top up the identity from any Dash wallet at the bridge, opened on your network: <https://bridge.thepasta.org/?network=mainnet> on mainnet, <https://bridge.thepasta.org/?network=testnet> on testnet (the fix line links the one for the network the command used). `dg auth balance` shows the balance. Reading, cloning and browsing are free and still work.
 
-**Before a push uploads.** `git push` reads your balance and checks it against its estimate (an upper bound) before it stores anything, so an unaffordable push stops here before it stores anything. (A push with a public pack and members-only packs checks before each pack: if an earlier pack was already stored, the note says so.) The estimate is an upper bound, so a balance only just above the real cost can still be refused: top up a little more. On testnet the faucet pays Core addresses, not identities: open the testnet web app (<https://testnet-forge.dashhq.org>), click your balance (**Top up credits**), enter your 12 words, and pay the address it shows from <https://faucet.thepasta.org>.
+**Before a push uploads.** `git push` reads your balance and checks it against its estimate (an upper bound) before it stores anything, so an unaffordable push stops here before it stores anything. (A push with a public pack and members-only packs checks before each pack: if an earlier pack was already stored, the note says so.) The estimate is an upper bound, so a balance only just above the real cost can still be refused: top up a little more. On testnet the faucet pays Core addresses, not identities: open the testnet web app (<https://testnet-forge.dashhq.org>), click your balance (**Top up your balance**), enter your 12 words, and pay the address it shows from <https://faucet.thepasta.org>.
 
 ## E402
 
@@ -358,6 +358,10 @@ A fork records its parent's packs where the parent's pusher stored them. When th
 `dg verify-mirror <url>` stops with E504 when a plain-git mirror (a [forge-gateway](hosting/forge-gateway.md)) **does not match Platform**: it serves a tip a ref never had, a ref Platform does not have, or leaves one out, or its `forge-manifest.json` claims something Platform's proved refs do not back. With `--strict`, a mirror that is only behind (a ref still at an earlier tip) stops with E504 too. What to do: clone from Platform instead (`git clone dash://<owner>/<repo>`), and tell the gateway's operator. If it is only behind, wait for its next refresh.
 
 `dg verify-app <url>` stops with E504 when the site **does not match a published build**: it serves no `forge-manifest.json`, GitHub holds no attestation of the one it serves from this repository's CI, or a file the manifest lists is missing or has other bytes (each is named). What to do: don't unlock a private repository on that copy. Use a release's IPFS build, or check the copy against a manifest you trust with `--manifest <file>` ([Verify the app you loaded](guides/verify-the-app.md#check-a-deployed-copy-dg-verify-app)).
+
+`dg verify-commit` exits with E504 when any checked commit is **not verified**: unsigned, carrying a bad, malformed or unsupported signature, signed by an unrecognized key, or signed by a key claimed by more than one profile. What to do: inspect the printed verification status for each commit — confirm the commit signature itself is valid, check whether the committer's signing key is published on their profile, and resolve any duplicate key claim before trusting the commit.
+
+`dg pr verify` exits with E504 when a merged pull request's **merge content is missing** from the target branch or **branch protection rules were unmet** at merge time. What to do: inspect the printed merge and rule details with `dg pr view` before relying on the merge.
 
 ## E505
 

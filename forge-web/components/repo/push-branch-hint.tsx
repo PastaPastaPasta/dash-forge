@@ -11,7 +11,7 @@
 import { GitBranch } from 'lucide-react'
 
 import type { RepoRef } from '@/lib/repo'
-import { shellWord } from '@/lib/view/repo-commands'
+import { gitNetworkArgs, shellWord } from '@/lib/view/repo-commands'
 import { useViewerRole, type ViewerRole } from '@/hooks/use-repo-chrome'
 import { capabilitiesOf } from '@/lib/rules/roles'
 import { useAuth } from '@/contexts/auth-context'
@@ -20,7 +20,7 @@ import { ForkButton, type ForkDefaults } from '@/components/repo/fork-button'
 
 /** `git push dash://owner/name HEAD:my-fix`: push the checked-out commit as a new branch of `owner/name`. */
 export function pushCommand(owner: string, name: string): string {
-  return `git push ${shellWord(`dash://${owner}/${name}`)} HEAD:my-fix`
+  return `git ${gitNetworkArgs()} push ${shellWord(`dash://${owner}/${name}`)} HEAD:my-fix`
 }
 
 /** Where the viewer can push, from what is known about them so far. */
@@ -70,15 +70,15 @@ export function pushHintOf({
   return { kind: 'fork-first' }
 }
 
-/** What the hint says, after "Need to push a branch first?". */
+/** What the hint says, under "Need to push a branch first?". */
 function messageOf(hint: Exclude<PushHint, { kind: 'loading' }>, name: string): string {
   switch (hint.kind) {
     case 'member':
       return `Push it to ${name}, then pick it under Compare.`
     case 'fork':
-      return `You can't push to ${name}. Push it to your fork, then pick it under Your forks.`
+      return `You can't push to ${name}. Edit files in your fork (or push a branch to it), then pick the branch under Your forks.`
     case 'fork-first':
-      return `You can't push to ${name}. Fork it and push your branch to the fork, then come back and pick it under Your forks.`
+      return `You can't push to ${name}. Fork it, edit files in your fork (or push a branch to it), then come back and pick the branch under Your forks.`
     case 'members-only':
       return `Only maintainers and writers can push to ${name}, and a private repository can't be forked.`
     case 'either':
@@ -111,7 +111,7 @@ export function PushBranchHint({
     <div className="text-dense text-anvil-600 dark:text-anvil-300" data-testid="push-hint" data-kind={hint.kind}>
       <p className="mb-1.5">
         <GitBranch className="mr-1 inline h-3.5 w-3.5" aria-hidden />
-        Need to push a branch first? {messageOf(hint, repo.name)}
+        {messageOf(hint, repo.name)}
       </p>
       {commands.map((c) => (
         <CopyRow key={c} text={c} label={`Copy ${c}`} />

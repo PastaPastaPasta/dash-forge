@@ -248,7 +248,7 @@ struct Layers {
 /// `dash.dapiAddresses`, `dash.quorumUrl`: a `dash://` repository lives on one network, and
 /// `git push` uses it too) > config file > environment (`DASH_FORGE_NETWORK`,
 /// `DASH_FORGE_DEVNET_NAME`, `DASH_FORGE_DAPI_ADDRESSES`) > the network the key records (a CI
-/// runner's `dfk1:` key) > the embedded `forge-contracts/deployments/<network>.json` > testnet.
+/// runner's `dfk1:` key) > the embedded `forge-contracts/deployments/<network>.json` > mainnet.
 /// A lower layer that names a different network contributes nothing network-specific (see
 /// `NetworkSettings::overlay`).
 fn stack(l: Layers) -> (NetworkSettings, NetworkSource) {
@@ -1067,7 +1067,7 @@ mod tests {
         let none = NetworkSettings::default;
         let empty = stack(none(), &Config::default(), none());
         assert!(empty.network.is_none() && empty.devnet_name.is_none());
-        assert_eq!(empty.resolve().unwrap().network, Network::Testnet);
+        assert_eq!(empty.resolve().unwrap().network, Network::Mainnet);
         // `dg auth new --devnet-name moutai` saved a network: not the default any more.
         let saved = Config {
             devnet_name: Some("moutai".into()),

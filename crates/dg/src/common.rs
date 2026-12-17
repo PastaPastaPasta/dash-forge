@@ -10,9 +10,10 @@ use forge_core::user_error::{codes, UserError};
 /// A parsed `owner/name` (or bare `name`) repository reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoRef {
-    /// The owner: a base58 identity id or a DPNS name (`alice`, `alice.dash`), resolved by
-    /// `forge_core::resolve::resolve_owner`. `None` when the caller passed a bare `name` and
-    /// the signing identity should be used.
+    /// The owner as typed (an `@` dropped): a base58 identity id, a DPNS name (`alice`,
+    /// `alice.dash`) or an organization's name (`Acme Corp`), checked when it is resolved
+    /// (`forge_core::resolve::resolve_repo_owner`). `None` when the caller passed a bare `name`
+    /// and the signing identity should be used.
     pub owner: Option<String>,
     /// The repository name.
     pub name: String,
@@ -20,9 +21,17 @@ pub struct RepoRef {
 
 impl RepoRef {
     /// Parse an `owner/name` reference, or a bare `name` (owner defaults to the signing
-    /// identity). The owner is a base58 identity id or a DPNS name; anything else is
-    /// rejected with an actionable message.
+    /// identity). An organization's name is free text (spaces included), so the owner is only
+    /// checked against what this computer knows; which identity it names is the resolver's
+    /// choice.
     pub fn parse(s: &str) -> Result<Self> {
+        Self::parse_with(s, forge_core::resolve::could_name_owner)
+    }
+
+    /// [`Self::parse`], where `could_name` says whether an owner could name anyone by what this
+    /// computer knows (an id, a DPNS name, an organization in `orgs.json`): one that can't is
+    /// refused here, before a connection is made or a key unlocked.
+    fn parse_with(s: &str, could_name: impl FnOnce(&str) -> bool) -> Result<Self> {
         let Some((owner, name)) = s.split_once('/') else {
             if s.is_empty() {
                 return Err(invalid_ref(s, "the repository reference is empty"));
@@ -42,10 +51,16 @@ impl RepoRef {
         // `@alice/project`: the `@` people type before a username (QW2-082), as the
         // identity arguments already take it.
         let owner = owner.strip_prefix('@').unwrap_or(owner);
-        if !looks_like_identity_id(owner) && forge_core::resolve::dpns_label(owner).is_none() {
+        if owner.is_empty() {
+            return Err(invalid_ref(s, "expected `owner/name`"));
+        }
+        if !could_name(owner) {
             return Err(invalid_ref(
                 s,
-                &format!("owner {owner:?} is neither a base58 identity id nor a DPNS name"),
+                &format!(
+                    "owner {:?} is not an identity id, a DPNS name or the name of an organization dg knows here",
+                    forge_core::org::one_line(owner)
+                ),
             ));
         }
         Ok(Self {
@@ -84,6 +99,7 @@ fn invalid_ref(input: &str, why: &str) -> anyhow::Error {
     )
     .cause(why)
     .fix("use `<owner>/<name>` with the owner's identity id or DPNS name, e.g. `alice/project`, `@alice/project` or `ExampLeidentityExampLeidentityExampLeidentEx/project`, a bare `<name>` for your own repositories, or the repo's id")
+    .fix("for an organization's repository, use `<organization name or id>/<name>` (`dg org list` shows them)")
     .into()
 }
 
@@ -128,6 +144,17 @@ pub async fn resolve_for(
     default_owner: Option<&str>,
     repo_ref: &RepoRef,
 ) -> Result<Repo> {
+    resolve_viewing(client, default_owner, default_owner, repo_ref).await
+}
+
+/// [`resolve_for`] where the organizations found through `viewer` (the signed-in identity) name
+/// owners too, without making `viewer` the owner of a bare `name`.
+pub async fn resolve_viewing(
+    client: &PlatformClient,
+    default_owner: Option<&str>,
+    viewer: Option<&str>,
+    repo_ref: &RepoRef,
+) -> Result<Repo> {
     if let Some(id) = repo_ref.repo_id() {
         return forge_core::resolve::resolve_id(client, id)
             .await
@@ -141,7 +168,7 @@ pub async fn resolve_for(
         .to_string();
     // `with_context`, not a flattened message: the typed forge-core error must survive for
     // the error renderer (NotFound → E102, a network failure → E701).
-    let repo = forge_core::resolve::resolve_named(client, &owner, &repo_ref.name)
+    let repo = forge_core::resolve::resolve_named_for(client, &owner, viewer, &repo_ref.name)
         .await
         .with_context(|| format!("resolving {owner}/{}", repo_ref.name))?;
     // QW4-013: a name this clone pinned to another repository is refused before anything is
@@ -663,25 +690,51 @@ mod tests {
         );
     }
 
+    /// The owner may be a DPNS name or an organization's name (free text, spaces included):
+    /// the resolver, which knows the organizations, decides what it names.
     #[test]
-    fn accepts_a_dpns_owner_and_refuses_junk() {
+    fn accepts_dpns_and_organization_owners_and_refuses_malformed_references() {
         for (input, owner) in [
             ("alice/project", "alice"),
             ("alice.dash/project", "alice.dash"),
             ("@alice/project", "alice"),
+            ("Rewalk 1206/project", "Rewalk 1206"),
+            ("@Acme Corp/project", "Acme Corp"),
+            ("acme_labs/project", "acme_labs"),
         ] {
-            let r = RepoRef::parse(input).unwrap();
+            let r = RepoRef::parse_with(input, |_| true).unwrap();
             assert_eq!(r.owner.as_deref(), Some(owner));
             assert_eq!(r.name, "project");
         }
-        for bad in [
-            "al ice/project",
-            "a_b/project",
-            ".dash/project",
-            "@/project",
-            "alice/b/c",
-        ] {
-            assert!(RepoRef::parse(bad).is_err(), "{bad:?} should be refused");
+        for bad in ["@/project", "/project", "alice/", "alice/b/c", ""] {
+            let e = RepoRef::parse_with(bad, |_| true).unwrap_err();
+            let u = e
+                .downcast_ref::<forge_core::user_error::UserError>()
+                .unwrap();
+            assert_eq!(u.code, "E203", "{bad:?}");
+        }
+    }
+
+    /// An owner that names nothing this computer knows is refused before any connection, with
+    /// the organization's form in the fix; DPNS names and ids pass without asking.
+    #[test]
+    fn an_owner_dg_cannot_know_is_refused_before_connecting() {
+        let e = RepoRef::parse_with("No Such Co/x", |o| o == "Rewalk 1206").unwrap_err();
+        let u = e
+            .downcast_ref::<forge_core::user_error::UserError>()
+            .unwrap();
+        assert_eq!(u.code, "E203");
+        assert!(
+            u.cause.as_deref().unwrap().contains("\"No Such Co\""),
+            "{u:?}"
+        );
+        assert!(
+            u.fix.iter().any(|f| f.contains("organization name")),
+            "{u:?}"
+        );
+        assert!(RepoRef::parse_with("Rewalk 1206/x", |o| o == "Rewalk 1206").is_ok());
+        for known in ["alice/x", "@alice/x", "alice.dash/x", &format!("{ID}/x")] {
+            assert!(RepoRef::parse(known).is_ok(), "{known}");
         }
     }
 

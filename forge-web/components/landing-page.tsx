@@ -5,8 +5,8 @@
  * repo" first (CJ-2) and the verification chip beside the calls to action (whether this session's
  * Platform connection actually proof-checks reads). Three "why" tiles back the claim, "How it
  * works" explains identities, credits and test DASH with links to the guides (QW-013), the
- * network's showcase repos come first (QW-045), then the recent repos that have a description
- * and a push (CJ-1; the rest behind "Show all recent repos"), a clear empty/error state otherwise.
+ * network's showcase repos come first (QW-045), then up to six recent repos, described ones
+ * first (CJ-1; the rest on Explore), a clear empty/error state otherwise.
  */
 
 import Link from 'next/link'
@@ -14,11 +14,10 @@ import { BookOpen, Coins, Compass, CopyPlus, ExternalLink, KeyRound, Lock, Shiel
 import { useState, type ReactNode } from 'react'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { creditsAsDash } from '@/lib/view/format'
-import { AppShell } from '@/components/app-shell'
 import { RepoCard } from '@/components/repo-card'
-import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { VerificationChip } from '@/components/ui/verification-chip'
-import { ErrorState, Spinner } from '@/components/ui/states'
+import { CardGridSkeleton, ErrorState, Spinner } from '@/components/ui/states'
 import { ForgeIntro } from '@/components/forge-intro'
 import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform-status'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
@@ -26,7 +25,7 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { useQuorumCheck } from '@/hooks/use-quorum-check'
 import { deriveConnectionTrust, type DiscoveredRepo } from '@/lib/view'
-import { RECENT_PER_OWNER, dropTestFixtures, landingRecent, listShowcaseRepos, recentFeed, showcaseFor, type RecentFeed } from '@/lib/view/showcase'
+import { dropTestFixtures, landingRecent, listShowcaseRepos, recentFeed, showcaseFor, type RecentFeed } from '@/lib/view/showcase'
 import { creditsToDash, typicalIssueCredits } from '@/lib/sdk'
 import { PushCostShort } from '@/components/ui/push-cost-text'
 import { TestCreditsBadge, isTestNetwork } from '@/components/ui/test-credits'
@@ -34,8 +33,13 @@ import { ACTIVE_NETWORK, networkName } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { faucetUrl } from '@/components/top-up-sheet'
 import { verifyGuideUrl } from '@/lib/build-info'
+import { cn } from '@/lib/utils'
 
-export function LandingPage(): JSX.Element {
+/**
+ * The landing's body. `data-landing`: hidden before the first paint in a browser that signed in
+ * before, until the app knows whether to show the home instead (`components/home-page.tsx`).
+ */
+export function LandingContent(): JSX.Element {
   const { sdk, ready, connection, network, status: sdkStatus, retry: retrySdk } = useSdk()
   // Not while Platform is unreachable: a comparison run then only reports that it could not run.
   const quorum = useQuorumCheck(network, connection === 'trusted')
@@ -50,12 +54,9 @@ export function LandingPage(): JSX.Element {
   // The recent feed without the featured repos (they are shown above it), once the featured read
   // has settled, so a featured card never shows in the feed and then leaves it.
   const shown = new Set((showcase.data ?? []).map((r) => r.key))
-  // Only described, pushed repos unless the visitor asks for all of them (CJ-1), and at most two
-  // per owner either way (ABU-V-03): one identity creating repos in bulk must not own the front page.
-  const [showAll, setShowAll] = useState(false)
-  // A page whose push lookup was cut short or refused cannot tell "not pushed" from "not read".
-  const listOf = (page: RecentFeed) => landingRecent(page.repos, { exclude: shown, pushesKnown: page.pushesComplete && !page.fallback, showAll })
-  // The page, not just its repos: whether its push lookup was complete decides what "pushed" can mean.
+  // Described repos first (CJ-1), at most two per owner (ABU-V-03): one identity creating repos in
+  // bulk must not own the front page.
+  const listOf = (page: RecentFeed) => landingRecent(page.repos, { exclude: shown, now: Date.now() })
   // The feed may read several pages, one after another: once a page leaves cards to show, they are
   // shown while the rest are read (the spinner stays, the "more" notes wait for the last page).
   const [partialFeed, setPartialFeed] = useState<RecentFeed | null>(null)
@@ -70,13 +71,10 @@ export function LandingPage(): JSX.Element {
   const showcaseSettled = !(featured && showcase.loading)
   const partialShown = feedRun.loading && feedRun.data === null && partialFeed !== null && showcaseSettled && listOf(partialFeed).shown.length > 0
   const feedPage = partialShown ? { ...feedRun, data: partialFeed } : feedRun
-  const feedSettled = !partialShown
   const feed = { ...feedPage, data: feedPage.data?.repos ?? null }
   const settledFeed = showcaseSettled && feedPage.data !== null ? feedPage.data : null
   const listed = settledFeed === null ? null : listOf(settledFeed)
   const recent = listed?.shown ?? null
-  const hidden = listed?.notCurated ?? 0
-  const capped = listed?.capped ?? 0
   // The rows the feed can show at all: the test fixtures never are (landingRecent).
   const realRows = feed.data === null ? null : dropTestFixtures(feed.data)
   const feedNotFeatured = settledFeed === null ? null : dropTestFixtures(settledFeed.repos).filter((r) => !shown.has(r.key))
@@ -84,7 +82,7 @@ export function LandingPage(): JSX.Element {
   const testNetwork = isTestNetwork()
 
   return (
-    <AppShell wide>
+    <div data-landing="">
       {/* Hero */}
       <section className="mx-auto max-w-3xl pb-2 pt-6 text-center sm:pt-10">
         <h1 className="text-3xl leading-tight tracking-tight sm:text-5xl">
@@ -94,30 +92,26 @@ export function LandingPage(): JSX.Element {
           Git repositories, issues and pull requests on Dash Platform, verified in your browser. Reading and cloning are free.
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-          <Link href="/mirror/" data-testid="hero-mirror">
-            <Button variant="primary" size="lg">
-              <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
-            </Button>
+          <Link href="/mirror/" className={buttonClass({ variant: 'primary', size: 'lg' })} data-testid="hero-mirror">
+            <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
           </Link>
-          <Link href="/explore/">
-            <Button variant="outline" size="lg">
-              <Compass className="h-4 w-4" aria-hidden /> Explore
-            </Button>
+          <Link href="/explore/" className={buttonClass({ variant: 'outline', size: 'lg' })}>
+            <Compass className="h-4 w-4" aria-hidden /> Explore
           </Link>
-          <Link href="/start/" data-testid="hero-getting-started">
-            <Button variant="ghost" size="lg">
-              <BookOpen className="h-4 w-4" aria-hidden /> Getting started
-            </Button>
+          <Link href="/start/" className={buttonClass({ variant: 'ghost', size: 'lg' })} data-testid="hero-getting-started">
+            <BookOpen className="h-4 w-4" aria-hidden /> Getting started
           </Link>
-          <VerificationChip
-            segments={[
-              {
-                label: `${network} reads`,
-                state: proofs.state,
-                detail: sdkStatus.phase === 'error' ? 'Not connected' : proofs.checking ? 'Checking…' : undefined,
-              },
-            ]}
-          />
+          <Link href="/docs/verify-forge/" className="inline-flex rounded-md hover:underline" title="How your browser verifies reads">
+            <VerificationChip
+              segments={[
+                {
+                  label: `${network} reads`,
+                  state: proofs.state,
+                  detail: sdkStatus.phase === 'error' ? 'Not connected' : proofs.checking ? 'Checking…' : undefined,
+                },
+              ]}
+            />
+          </Link>
         </div>
       </section>
 
@@ -161,34 +155,21 @@ export function LandingPage(): JSX.Element {
         ) : feedNotFeatured && feedNotFeatured.length === 0 ? (
           <p className="text-dense text-anvil-500 dark:text-anvil-400">The newest repos are the featured ones above.</p>
         ) : recent ? (
-          <>
-            {recent.length === 0 ? (
-              <ForgeIntro title="No new projects this week yet" testId="landing-intro" />
-            ) : (
-              <RepoGrid repos={recent} />
-            )}
-            {feedSettled && hidden > 0 ? (
-              <Button variant="ghost" size="sm" className="mt-3" onClick={() => setShowAll(true)} data-testid="show-all-recent">
-                Show all recent repos ({hidden} more)
-              </Button>
-            ) : null}
-            {feedSettled && capped > 0 ? (
-              <p className="mt-3 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="recent-owner-cap">
-                At most {RECENT_PER_OWNER} repos per owner are shown here.{' '}
-                <Link href="/explore/" className="hit-area underline">
-                  Explore lists them all.
-                </Link>
-              </p>
-            ) : null}
-          </>
-        ) : sdkStatus.phase === 'error' ? null : sdkStatus.phase === 'downloading' ? (
-          <DownloadProgressBar status={sdkStatus} />
-        ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="h-28 animate-pulse rounded-lg border border-anvil-200 bg-anvil-100/60 dark:border-anvil-800 dark:bg-anvil-900" />
-            ))}
-          </div>
+          recent.length === 0 && feedPage.data?.more ? (
+            <p className="text-dense text-anvil-500 dark:text-anvil-400" data-testid="landing-recent-hidden">
+              None of the newest repos has code yet.{' '}
+              <Link href="/explore/" className="hit-area text-forge-700 underline dark:text-forge-300">
+                Explore
+              </Link>{' '}
+              lists older ones.
+            </p>
+          ) : recent.length === 0 ? (
+            <ForgeIntro title="No projects with code yet: be the first" testId="landing-intro" />
+          ) : (
+            <RepoGrid repos={recent} />
+          )
+        ) : sdkStatus.phase === 'error' ? null : (
+          <CardGridSkeleton overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />
         )}
       </section>
 
@@ -237,28 +218,43 @@ export function LandingPage(): JSX.Element {
             <Step
               icon={<Coins className="h-4 w-4 text-forge-500" aria-hidden />}
               title="2. Fund writes"
-              body={<>Every write shows its fee first: an issue ~{creditsAsDash(typicalIssueCredits())} DASH<FiatNote dash={creditsToDash(typicalIssueCredits())} network="mainnet" />, <PushCostShort network="mainnet" />.</>}
+              body={<>Every write shows its fee first: an issue ~{creditsAsDash(typicalIssueCredits())} DASH<FiatNote dash={creditsToDash(typicalIssueCredits())} network={network} />, <PushCostShort network={network} />.</>}
               link={{ href: DOCS.costs, label: 'What it costs' }}
             />
             <Step
               icon={<Upload className="h-4 w-4 text-forge-500" aria-hidden />}
               title="3. Push with git"
-              body="Create a repo here or with dg, then git push to a dash:// remote."
+              body="Create a repo here or with dg, then git push to its dash:// remote. Your code goes to your storage or to Platform."
               link={{ href: DOCS.quickStart, label: 'Quick start' }}
             />
           </ol>
         </details>
       </section>
-    </AppShell>
+    </div>
   )
 }
 
+/** Columns at the `sm` and `lg` widths, as static class names for Tailwind. */
+const SM_COLS = ['', 'sm:grid-cols-1', 'sm:grid-cols-2'] as const
+const LG_COLS = ['', 'lg:grid-cols-1', 'lg:grid-cols-2', 'lg:grid-cols-3'] as const
+
+/**
+ * The repo cards in full rows: as many columns as there are cards, up to two (`sm`) or three
+ * (`lg`), and the cards past the last full row left out at that width, so no card sits alone
+ * beside empty space. One column on phones shows them all.
+ */
 function RepoGrid({ repos }: { repos: readonly DiscoveredRepo[] }): JSX.Element | null {
-  if (repos.length === 0) return null
+  const n = repos.length
+  if (n === 0) return null
+  const sm = Math.min(n, 2)
+  const lg = Math.min(n, 3)
+  const fullRows = (cols: number): number => Math.floor(n / cols) * cols
   return (
-    <div className="grid grid-cols-1 gap-3 sm:auto-rows-fr sm:grid-cols-2 lg:grid-cols-3">
-      {repos.map((r) => (
-        <RepoCard key={r.key} repo={r} />
+    <div className={cn('grid grid-cols-1 gap-3 sm:auto-rows-fr', SM_COLS[sm], LG_COLS[lg])}>
+      {repos.map((r, i) => (
+        <div key={r.key} className={cn(i >= fullRows(sm) && 'sm:max-lg:hidden', i >= fullRows(lg) && 'lg:hidden')}>
+          <RepoCard repo={r} />
+        </div>
       ))}
     </div>
   )

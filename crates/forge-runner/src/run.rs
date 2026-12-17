@@ -31,6 +31,22 @@ use crate::envs;
 use crate::watch::{PullEvent, PullRow, Push};
 use crate::workflow::{self, Facts, Job, PullFacts, PushFacts};
 
+/// Whether `s` is a valid Git object id: strictly 40 (SHA-1) or 64 (SHA-256) lowercase hex
+/// characters.
+pub fn is_valid_oid(s: &str) -> bool {
+    (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Ensure `s` is a valid 40- or 64-character lowercase hex Git object id before passing it to git
+/// or CLI tools.
+pub fn validate_oid<'a>(s: &'a str, what: &str) -> Result<&'a str> {
+    anyhow::ensure!(
+        is_valid_oid(s),
+        "{what} {s:?} is not a 40- or 64-character lowercase hex commit id"
+    );
+    Ok(s)
+}
+
 /// Who a pull request's author is to the repository, as the poll read its members.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Author {
@@ -175,24 +191,22 @@ pub struct Report<'a> {
 
 /// The `dg` arguments for `r` (the network flags come from the environment).
 pub fn report_args(cfg: &Config, r: &Report<'_>) -> Vec<String> {
-    let mut a: Vec<String> = [
-        "--yes",
-        "--json",
-        "ci",
-        "report",
-        r.repo,
-        "--sha",
-        r.oid,
-        "--name",
-        &r.name,
-        "--status",
-        r.status,
-        "--external-id",
-    ]
-    .iter()
-    .map(ToString::to_string)
-    .collect();
-    a.push(r.external_id.clone());
+    let mut a: Vec<String> = vec![
+        "--yes".into(),
+        "--json".into(),
+        "ci".into(),
+        "report".into(),
+        r.repo.into(),
+        "--sha".into(),
+        r.oid.into(),
+        // `--flag=value`: a workflow/job name or summary may start with `-` and must never be
+        // parsed as an extra CLI option by `dg`.
+        format!("--name={}", r.name),
+        "--status".into(),
+        r.status.into(),
+        "--external-id".into(),
+        r.external_id.clone(),
+    ];
     if let Some(c) = r.conclusion {
         a.extend(["--conclusion".into(), c.into()]);
     }
@@ -209,7 +223,8 @@ pub fn report_args(cfg: &Config, r: &Report<'_>) -> Vec<String> {
         return a;
     }
     if let Some(s) = &r.summary {
-        a.extend(["--summary".into(), s.chars().take(1000).collect()]);
+        let trimmed: String = s.chars().take(1000).collect();
+        a.push(format!("--summary={trimmed}"));
     }
     // On a private repository `dg` leaves the summary, the run id, the log and the artifacts
     // out (a private repository's check run carries none) and uploads none of them.
@@ -363,10 +378,10 @@ pub(crate) fn with_network(mut cmd: Command, cfg: &Config) -> Command {
     cmd
 }
 
-/// `git ls-remote --symref <url>` (the `HEAD` symref names the default branch).
+/// `git ls-remote --symref -- <url>` (the `HEAD` symref names the default branch).
 pub fn ls_remote(cfg: &Config, repo: &RepoConfig) -> Result<String> {
     let mut cmd = with_network(Command::new(&cfg.bin.git), cfg);
-    cmd.args(["ls-remote", "--symref", &repo.url()]);
+    cmd.args(["ls-remote", "--symref", "--", &repo.url()]);
     output(&mut cmd, "git ls-remote")
 }
 
@@ -445,7 +460,15 @@ pub fn view_pull(cfg: &Config, repo: &RepoConfig, number: u64) -> Result<PullRow
     if v["readable"].as_bool() == Some(false) {
         return Err(UnreadablePull(number).into());
     }
-    serde_json::from_value(v).with_context(|| format!("dg pr view {number}: unexpected JSON"))
+    let mut pr: PullRow = serde_json::from_value(v)
+        .with_context(|| format!("dg pr view {number}: unexpected JSON"))?;
+    pr.head_oid = pr.head_oid.to_ascii_lowercase();
+    validate_oid(&pr.head_oid, "PR head_oid")?;
+    if let Some(real) = pr.real_head_oid.as_mut() {
+        *real = real.to_ascii_lowercase();
+        validate_oid(real, "PR real_head_oid")?;
+    }
+    Ok(pr)
 }
 
 /// [`view_pull`] as everyone reads it (no key): a members-only pull request is
@@ -455,7 +478,15 @@ pub fn view_pull_public(cfg: &Config, repo: &RepoConfig, number: u64) -> Result<
     if v["readable"].as_bool() == Some(false) {
         return Err(UnreadablePull(number).into());
     }
-    serde_json::from_value(v).with_context(|| format!("dg pr view {number}: unexpected JSON"))
+    let mut pr: PullRow = serde_json::from_value(v)
+        .with_context(|| format!("dg pr view {number}: unexpected JSON"))?;
+    pr.head_oid = pr.head_oid.to_ascii_lowercase();
+    validate_oid(&pr.head_oid, "PR head_oid")?;
+    if let Some(real) = pr.real_head_oid.as_mut() {
+        *real = real.to_ascii_lowercase();
+        validate_oid(real, "PR real_head_oid")?;
+    }
+    Ok(pr)
 }
 
 /// The repository's current members by identity id: its maintainers and the owner as
@@ -737,7 +768,7 @@ fn fetch(cfg: &Config, src: &Source<'_>, refname: &str, dest: &str) -> Result<St
     if !src.tags {
         args.push("--no-tags");
     }
-    args.extend([src.url, spec.as_str()]);
+    args.extend(["--", src.url, spec.as_str()]);
     cache_git(cfg, src, &args)?;
     Ok(cache_git(cfg, src, &["rev-parse", dest])?
         .trim()
@@ -778,6 +809,7 @@ struct Source<'a> {
 
 /// Fetch `refname` and check that it is at `oid`: what runs is what the ref holds.
 fn fetch_at(cfg: &Config, src: &Source<'_>, refname: &str, oid: &str) -> Result<()> {
+    validate_oid(oid, "commit")?;
     let tip = fetch(cfg, src, refname, "refs/forge-runner/fetched")?;
     if tip != oid {
         bail!(
@@ -798,6 +830,7 @@ fn fetch_members(
     oid: &str,
     audiences: &RefAudiences,
 ) -> Result<()> {
+    validate_oid(oid, "commit")?;
     init_cache(cfg, src)?;
     let mut specs = vec![format!("+{refname}:refs/forge-runner/fetched")];
     specs.extend(audiences.public_branches().map(|r| {
@@ -806,7 +839,7 @@ fn fetch_members(
             r.trim_start_matches("refs/heads/")
         )
     }));
-    let mut args = vec!["fetch", "-q", "--no-tags", src.url];
+    let mut args = vec!["fetch", "-q", "--no-tags", "--", src.url];
     args.extend(specs.iter().map(String::as_str));
     cache_git(cfg, src, &args)?;
     let tip = cache_git(cfg, src, &["rev-parse", "refs/forge-runner/fetched"])?
@@ -822,12 +855,13 @@ fn fetch_members(
 /// `github.ref` from the checkout's git metadata. Its origin is the cache on disk, never
 /// dash://, and nothing a job writes survives into the next run.
 fn checkout(cfg: &Config, cache: &Path, oid: &str, dir: &Path) -> Result<()> {
+    validate_oid(oid, "commit")?;
     if dir.exists() {
         std::fs::remove_dir_all(dir)?;
     }
     let mut clone = Command::new(&cfg.bin.git);
     clone
-        .args(["clone", "-q", "--no-checkout", "--no-hardlinks"])
+        .args(["clone", "-q", "--no-checkout", "--no-hardlinks", "--"])
         .arg(cache)
         .arg(dir);
     output(&mut clone, "git clone (local cache)")?;
@@ -838,7 +872,9 @@ fn checkout(cfg: &Config, cache: &Path, oid: &str, dir: &Path) -> Result<()> {
         "checkout",
         "-q",
         "--detach",
+        "--end-of-options",
         oid,
+        "--",
     ]);
     output(&mut co, "git checkout")?;
     Ok(())
@@ -870,14 +906,20 @@ fn changed_paths(
     to: &str,
     since_merge_base: bool,
 ) -> Option<Vec<String>> {
+    if !is_valid_oid(from) || !is_valid_oid(to) {
+        eprintln!("forge-runner: invalid commit id in changed_paths ({from:?}, {to:?})");
+        return None;
+    }
     let range = format!("{from}{}{to}", if since_merge_base { "..." } else { ".." });
     let read = || -> Result<String> {
         let from = if since_merge_base {
             let mut mb = Command::new(&cfg.bin.git);
             mb.arg("--git-dir")
                 .arg(cache)
-                .args(["merge-base", from, to]);
-            output(&mut mb, "git merge-base")?.trim().to_string()
+                .args(["merge-base", "--", from, to]);
+            let base = output(&mut mb, "git merge-base")?.trim().to_string();
+            validate_oid(&base, "merge-base")?;
+            base
         } else {
             from.to_string()
         };
@@ -885,7 +927,7 @@ fn changed_paths(
         c.arg("--git-dir")
             .arg(cache)
             .args(CHANGED_PATHS_ARGS)
-            .args([from.as_str(), to]);
+            .args(["--end-of-options", from.as_str(), to, "--"]);
         output(&mut c, "git diff-tree")
     };
     let out = read()
@@ -899,12 +941,12 @@ fn changed_paths(
     )
 }
 
-/// The first configured workflow directory the commit has (a real directory, not a symlink).
+/// The first configured workflow directory the commit has (every path component from `checkout`
+/// down is a real directory with no symlinks, and canonicalizes within `checkout`).
 fn workflow_dir(cfg: &Config, checkout: &Path) -> Option<PathBuf> {
     cfg.workflow_dirs
         .iter()
-        .map(|d| checkout.join(d))
-        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+        .find_map(|d| workflow::check_checkout_dir(checkout, Path::new(d)).ok())
 }
 
 /// The `on.schedule` cron expressions of the workflows `refname` holds at `oid` (fetched into the
@@ -917,6 +959,7 @@ pub fn scheduled_crons(
     refname: &str,
     oid: &str,
 ) -> Result<Vec<(String, String)>> {
+    validate_oid(oid, "commit")?;
     let cache = repo_dir(cfg, repo).join("cache.git");
     let url = repo.url();
     // a public repository's default branch is read without the key ([`Source::keyed`])
@@ -937,7 +980,7 @@ pub fn scheduled_crons(
     for dir in &cfg.workflow_dirs {
         let dir = format!("{}/", dir.trim_end_matches('/'));
         // `<mode> <type> <oid> <size>\t<path>` per entry.
-        let listing = git(&["ls-tree", "-l", "-z", oid, "--", &dir])?;
+        let listing = git(&["ls-tree", "-l", "-z", "--end-of-options", oid, "--", &dir])?;
         if listing.is_empty() {
             continue;
         }
@@ -951,6 +994,7 @@ pub fn scheduled_crons(
                 .extension()
                 .is_some_and(|x| x == "yml" || x == "yaml");
             if !matches!(mode, "100644" | "100755")
+                || !is_valid_oid(blob)
                 || !yaml
                 || size
                     .parse::<u64>()
@@ -1264,6 +1308,7 @@ pub fn run(
     run_dir: &Path,
 ) -> Result<Ran> {
     let key = trig.key();
+    validate_oid(&key.oid, "commit")?;
     let trusted = trig.trusted(repo);
     let mut ran = Ran::default();
     // Who can see what it runs: a members-only branch's run reports on blinds under opaque
@@ -1271,7 +1316,10 @@ pub fn run(
     let audiences = ref_audiences(cfg, repo)?;
     let (members, commit) = match members_run(repo, trig, &audiences) {
         MembersRun::Public => (None, key.oid.clone()),
-        MembersRun::Branch { branch, commit } => (Some(branch), commit),
+        MembersRun::Branch { branch, commit } => {
+            validate_oid(&commit, "members commit")?;
+            (Some(branch), commit)
+        }
         MembersRun::Skip(why) => {
             eprintln!(
                 "forge-runner: {} {} not run: {why}",
@@ -1666,9 +1714,16 @@ fn run_workflow(
             artifacts: art_dir.as_deref(),
         },
     );
+    let values = masks(
+        c.secret_values
+            .iter()
+            .map(|(_, v)| v.as_str())
+            .chain(given.masks()),
+    );
     let started = Instant::now();
     let limit = c.deadline.saturating_duration_since(Instant::now());
-    let (results, timed_out, crashed) = run_act(c.cfg, &args, token, &given.secrets, limit);
+    let (results, timed_out, crashed) =
+        run_act(c.cfg, &args, token, &given.secrets, &values, limit);
     if timed_out || crashed {
         sweep_containers(c.cfg);
     }
@@ -1683,12 +1738,6 @@ fn run_workflow(
         ),
         None => BTreeMap::new(),
     };
-    let values = masks(
-        c.secret_values
-            .iter()
-            .map(|(_, v)| v.as_str())
-            .chain(given.masks()),
-    );
     let mut unreported = Vec::new();
     for j in runnable {
         let outcome = results.outcome(&j.id);
@@ -1878,16 +1927,143 @@ fn job_artifacts(
         .collect()
 }
 
-/// The `KEY=value` pairs of a secrets file (act's format).
+/// The `KEY=value` pairs of a secrets file (`godotenv` format, as nektos/act parses
+/// `--secret-file`).
 fn read_secret_values(path: &Path) -> Result<Vec<(String, String)>> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading the secrets file {}", path.display()))?;
-    Ok(text
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter_map(|l| l.split_once('='))
-        .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
-        .collect())
+    Ok(parse_dotenv(&text))
+}
+
+/// Parse a single dotenv value starting at `b[*i]`, advancing `*i` past the value (and any
+/// trailing comment/newline on its closing line).
+fn parse_dotenv_value(text: &str, i: &mut usize) -> String {
+    let b = text.as_bytes();
+    while *i < b.len() && matches!(b[*i], b' ' | b'\t') {
+        *i += 1;
+    }
+    if *i < b.len() && b[*i] == b'\'' {
+        // Single-quoted literal: no escape expansion, may span lines.
+        *i += 1;
+        let start = *i;
+        let mut closed = false;
+        while *i < b.len() {
+            if b[*i] == b'\'' {
+                closed = true;
+                break;
+            }
+            *i += 1;
+        }
+        let s = text[start..*i].to_string();
+        if closed {
+            *i += 1;
+            while *i < b.len() && b[*i] != b'\n' {
+                *i += 1;
+            }
+        }
+        return s;
+    }
+    if *i < b.len() && b[*i] == b'"' {
+        // Double-quoted value: supports `\n`, `\r`, `\"`, `\\`, `\$`, etc., and multi-line.
+        *i += 1;
+        let mut s = String::new();
+        let mut closed = false;
+        while *i < b.len() {
+            if b[*i] == b'\\' && *i + 1 < b.len() {
+                *i += 1;
+                let ch = text[*i..].chars().next().unwrap_or_default();
+                match ch {
+                    'n' => s.push('\n'),
+                    'r' => s.push('\r'),
+                    other => s.push(other),
+                }
+                *i += ch.len_utf8();
+            } else if b[*i] == b'"' {
+                closed = true;
+                *i += 1;
+                break;
+            } else {
+                let ch = text[*i..].chars().next().unwrap_or_default();
+                s.push(ch);
+                *i += ch.len_utf8();
+            }
+        }
+        if closed {
+            while *i < b.len() && b[*i] != b'\n' {
+                *i += 1;
+            }
+        }
+        return s;
+    }
+    // Unquoted value: to end of line; strip inline `# comment` after whitespace.
+    let start = *i;
+    while *i < b.len() && b[*i] != b'\n' {
+        *i += 1;
+    }
+    let raw = text[start..*i].trim_end_matches('\r');
+    let mut end = raw.len();
+    let rb = raw.as_bytes();
+    for j in 0..rb.len() {
+        if rb[j] == b'#' && (j == 0 || matches!(rb[j - 1], b' ' | b'\t')) {
+            end = j;
+            break;
+        }
+    }
+    raw[..end].trim().to_string()
+}
+
+/// Parse a `godotenv`-format secrets file: comments, optional `export ` prefix, single-quoted
+/// literals (`KEY='val'`), double-quoted values with `\n`/`\r`/`\"`/`\\`/`\$` escapes and
+/// multi-line strings, and unquoted values with inline ` # comment` stripping.
+fn parse_dotenv(text: &str) -> Vec<(String, String)> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let b = text.as_bytes();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+
+    while i < b.len() {
+        while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\r' | b'\n') {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        if b[i] == b'#' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if text[i..].starts_with("export")
+            && b.get(i + 6).is_some_and(|c| *c == b' ' || *c == b'\t')
+        {
+            i += 6;
+            while i < b.len() && matches!(b[i], b' ' | b'\t') {
+                i += 1;
+            }
+        }
+        let key_start = i;
+        while i < b.len() && !matches!(b[i], b'=' | b':' | b'\n' | b'\r') {
+            i += 1;
+        }
+        if i >= b.len() || !matches!(b[i], b'=' | b':') {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let key = text[key_start..i].trim();
+        i += 1;
+        if key.is_empty() {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let val = parse_dotenv_value(text, &mut i);
+        out.push((key.to_string(), val));
+    }
+    out
 }
 
 /// What [`redact`] masks for `values`: each value, and each line of a value of several lines,
@@ -1917,11 +2093,8 @@ fn github_token(values: &[(String, String)]) -> &str {
         .map_or("", |(_, v)| v.as_str())
 }
 
-/// `log` with every secret value (of 4 characters or more) replaced by `***`, in the clear and
-/// in the encoded forms a job most often prints it in: base64 (standard and URL-safe, at any
-/// alignment, as inside a `Basic` credential) and URL-encoding. act masks secrets in its own
-/// output already; this is a second fence before a log leaves the machine (logs are public).
-pub fn redact(log: &str, secrets: &[String]) -> String {
+/// Precompute the sorted, deduplicated literal and encoded redaction forms for `secrets`.
+fn redact_forms(secrets: &[String]) -> Vec<String> {
     let mut forms: Vec<String> = secrets
         .iter()
         .filter(|s| s.len() >= 4)
@@ -1931,8 +2104,21 @@ pub fn redact(log: &str, secrets: &[String]) -> String {
     forms.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     forms.dedup();
     forms
+}
+
+fn redact_with_forms(text: &str, forms: &[String]) -> String {
+    forms
         .iter()
-        .fold(log.to_string(), |acc, s| acc.replace(s.as_str(), "***"))
+        .fold(text.to_string(), |acc, s| acc.replace(s.as_str(), "***"))
+}
+
+/// `log` with every secret value (of 4 characters or more) replaced by `***`, in the clear and
+/// in the encoded forms a job most often prints it in: base64 (standard and URL-safe, at any
+/// alignment, as inside a `Basic` credential) and URL-encoding. act masks secrets in its own
+/// output already; this is a second fence before a log leaves the machine (logs are public).
+pub fn redact(log: &str, secrets: &[String]) -> String {
+    let forms = redact_forms(secrets);
+    redact_with_forms(log, &forms)
 }
 
 /// The shortest base64 part [`encoded_forms`] masks.
@@ -1977,21 +2163,69 @@ fn url_encode(s: &str) -> String {
     })
 }
 
+/// Maximum bytes forwarded from `act`'s stderr per invocation (the pipe is still drained to
+/// EOF so `act` never blocks, but excess stderr is dropped).
+const MAX_ACT_STDERR_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum bytes buffered per stderr line before flushing (prevents unbounded RAM on a single
+/// line without `\n`).
+const MAX_STDERR_LINE_BYTES: usize = 64 * 1024;
+
+/// Drain `reader`, redact any secret in `forms`, and forward up to [`MAX_ACT_STDERR_BYTES`] to
+/// `writer`.
+fn forward_redacted_stderr(
+    reader: impl std::io::Read,
+    mut writer: impl std::io::Write,
+    forms: &[String],
+) {
+    use std::io::BufRead as _;
+    let mut br = BufReader::new(reader);
+    let mut total = 0usize;
+    let mut cut = false;
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = {
+            use std::io::Read as _;
+            (&mut br)
+                .take(MAX_STDERR_LINE_BYTES as u64)
+                .read_until(b'\n', &mut buf)
+        };
+        match n {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if total < MAX_ACT_STDERR_BYTES {
+                    let line = String::from_utf8_lossy(&buf);
+                    let safe = redact_with_forms(&line, forms);
+                    let _ = writer.write_all(safe.as_bytes());
+                    total += buf.len();
+                    if total >= MAX_ACT_STDERR_BYTES && !cut {
+                        cut = true;
+                        let _ = writer.write_all(b"\n[forge-runner: act stderr cut]\n");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Run act with `args`, streaming its JSON log, stopped after `limit`: SIGINT first (act then
 /// tears its containers down), SIGKILL 20 s later. `github_token` and `secrets` (environments'
-/// values) go in act's environment ([`act::command`]). Returns (results, timed out, crashed).
+/// values) go in act's environment ([`act::command`]); `redactions` are masked in act's stderr.
+/// Returns (results, timed out, crashed).
 fn run_act(
     cfg: &Config,
     args: &[String],
     github_token: &str,
     secrets: &[(String, String)],
+    redactions: &[String],
     limit: Duration,
 ) -> (Results, bool, bool) {
     let mut cmd = act::command(cfg, github_token, secrets);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+        .stderr(Stdio::piped());
     let Ok(mut child) = cmd.spawn() else {
         eprintln!("forge-runner: could not start act");
         return (Results::default(), false, true);
@@ -2000,6 +2234,12 @@ fn run_act(
         let _ = child.kill();
         return (Results::default(), false, true);
     };
+    let forms = redact_forms(redactions);
+    let err_reader = child.stderr.take().map(|stderr| {
+        std::thread::spawn(move || {
+            forward_redacted_stderr(stderr, std::io::stderr(), &forms);
+        })
+    });
     let reader = std::thread::spawn(move || {
         use std::io::BufRead as _;
         let mut r = Results::default();
@@ -2033,6 +2273,9 @@ fn run_act(
         std::thread::sleep(Duration::from_millis(250));
     };
     let results = reader.join().unwrap_or_default();
+    if let Some(t) = err_reader {
+        let _ = t.join();
+    }
     // act exits non-zero when a job fails; that is not a crash. A crash is an exit (or none)
     // with some job left without a result, which the caller sees as `Unfinished`.
     let crashed = !timed_out && status.is_none_or(|s| s.code().is_none());
@@ -2057,7 +2300,7 @@ fn sweep_containers(cfg: &Config) {
         return;
     }
     let docker = |args: &[&str]| -> Vec<String> {
-        let mut c = Command::new("docker");
+        let mut c = Command::new(&cfg.bin.docker);
         c.args(args);
         output(&mut c, "docker")
             .map(|o| {
@@ -2088,17 +2331,31 @@ fn sweep_containers(cfg: &Config) {
     }
 }
 
-/// Remove act's shared tool cache volume before a run, so one run's tools never reach the next
-/// (a job can write to it). Only on a daemon the runner owns.
-pub fn reset_toolcache(cfg: &Config) {
-    if cfg.sweep_after_timeout {
-        let _ = Command::new("docker")
-            .args(["volume", "rm", "-f", "act-toolcache"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+/// Remove act's shared `act-toolcache` Docker volume so one run's tools never reach the next
+/// (an untrusted PR or branch job could otherwise poison tools executed by later `trusted_refs`
+/// jobs). Enabled by default via [`Config::reset_toolcache`], independent of
+/// [`Config::sweep_after_timeout`].
+pub fn reset_toolcache(cfg: &Config) -> Result<()> {
+    if !cfg.reset_toolcache {
+        return Ok(());
     }
+    let out = Command::new(&cfg.bin.docker)
+        .args(["volume", "rm", "-f", "act-toolcache"])
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("{}: could not start to reset act-toolcache", cfg.bin.docker))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.to_ascii_lowercase().contains("no such volume") {
+            return Ok(());
+        }
+        bail!(
+            "resetting act-toolcache failed ({}): {}",
+            out.status,
+            err.trim()
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2814,7 +3071,7 @@ mod tests {
                 artifacts: None,
             },
         );
-        run_act(&c, &act_args, token, &env, Duration::from_secs(10));
+        run_act(&c, &act_args, token, &env, &[], Duration::from_secs(10));
         let argv = std::fs::read_to_string(argv_file).unwrap();
         assert!(!argv.contains("FAKE"), "{argv}");
         assert!(argv.lines().any(|l| l == "GITHUB_TOKEN"), "{argv}");
@@ -2839,13 +3096,14 @@ mod tests {
     #[test]
     fn a_hung_act_is_stopped_and_a_missing_act_is_a_crash() {
         let c = cfg("[bin]\nact = \"sleep\"");
-        let (_, timed_out, _) = run_act(&c, &["5".into()], "", &[], Duration::from_millis(600));
+        let (_, timed_out, _) =
+            run_act(&c, &["5".into()], "", &[], &[], Duration::from_millis(600));
         assert!(timed_out);
         let c = cfg("[bin]\nact = \"/nonexistent/act\"");
-        let (_, timed_out, crashed) = run_act(&c, &[], "", &[], Duration::from_secs(5));
+        let (_, timed_out, crashed) = run_act(&c, &[], "", &[], &[], Duration::from_secs(5));
         assert!(!timed_out && crashed);
         let c = cfg("[bin]\nact = \"false\"");
-        let (_, _, crashed) = run_act(&c, &[], "", &[], Duration::from_secs(5));
+        let (_, _, crashed) = run_act(&c, &[], "", &[], &[], Duration::from_secs(5));
         assert!(!crashed, "a non-zero exit (a failed job) is not a crash");
     }
 
@@ -3029,9 +3287,9 @@ mod tests {
             .windows(2)
             .any(|w| w == ["--members-branch", "refs/heads/sec/fix"]));
         assert!(a.windows(2).any(|w| w == ["--storage", "logs"]), "{a:?}");
-        assert!(!a
-            .iter()
-            .any(|x| x == "--summary" || x == "--artifact" || x == "--log"));
+        assert!(!a.iter().any(|x| {
+            x == "--summary" || x.starts_with("--summary=") || x == "--artifact" || x == "--log"
+        }));
         let a = report_args(
             &c,
             &Report {
@@ -3059,5 +3317,189 @@ mod tests {
         let rows = pull_rows(&v).unwrap();
         assert_eq!(rows.iter().map(|r| r.number).collect::<Vec<_>>(), [1, 3]);
         assert!(rows[0].is_public());
+    }
+
+    #[test]
+    fn oid_validation_accepts_only_40_or_64_lowercase_hex() {
+        assert!(is_valid_oid(&"a".repeat(40)));
+        assert!(is_valid_oid(&"0123456789abcdef".repeat(4)));
+        for bad in [
+            "",
+            "abc",
+            &"A".repeat(40),
+            &"a".repeat(39),
+            &"a".repeat(41),
+            &"a".repeat(63),
+            &"a".repeat(65),
+            &"g".repeat(40),
+            "--upload-pack=evil",
+            "-q",
+            "HEAD",
+        ] {
+            assert!(!is_valid_oid(bad), "{bad:?}");
+            assert!(validate_oid(bad, "test").is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn checkout_and_changed_paths_reject_invalid_oids_before_git() {
+        let c = cfg("[bin]\ngit = \"/nonexistent/git\"");
+        let err = checkout(&c, Path::new("/c"), "--exec=evil", Path::new("/d")).unwrap_err();
+        assert!(err.to_string().contains("lowercase hex commit id"), "{err}");
+        assert_eq!(
+            changed_paths(&c, Path::new("/c"), "--flag", &"a".repeat(40), false),
+            None
+        );
+        assert_eq!(
+            changed_paths(&c, Path::new("/c"), &"a".repeat(40), "--flag", true),
+            None
+        );
+    }
+
+    #[test]
+    fn report_args_binds_name_and_summary_with_equals() {
+        let r = Report {
+            repo: "a/b",
+            oid: &"a".repeat(40),
+            name: "--injected-flag".into(),
+            external_id: "x".into(),
+            status: "completed",
+            conclusion: Some("failure"),
+            summary: Some("--summary-flag".into()),
+            log: None,
+            artifacts: Vec::new(),
+            members_branch: None,
+        };
+        let a = report_args(&cfg(""), &r);
+        assert!(a.contains(&"--name=--injected-flag".to_string()), "{a:?}");
+        assert!(a.contains(&"--summary=--summary-flag".to_string()), "{a:?}");
+        assert!(!a.contains(&"--name".to_string()), "{a:?}");
+        assert!(!a.contains(&"--summary".to_string()), "{a:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reset_toolcache_runs_by_default_without_sweep_after_timeout() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("docker.log");
+        let fake = d.path().join("docker");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Default config: sweep_after_timeout = false, reset_toolcache = true.
+        let c = cfg(&format!("[bin]\ndocker = \"{}\"", fake.display()));
+        assert!(!c.sweep_after_timeout && c.reset_toolcache);
+        reset_toolcache(&c).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap().trim(),
+            "volume rm -f act-toolcache"
+        );
+
+        // Explicitly disabled: docker is not invoked.
+        std::fs::remove_file(&log).unwrap();
+        let off = cfg(&format!(
+            "reset_toolcache = false\n[bin]\ndocker = \"{}\"",
+            fake.display()
+        ));
+        reset_toolcache(&off).unwrap();
+        assert!(!log.exists());
+
+        // "No such volume" on older docker versions is treated as clean.
+        let missing = d.path().join("docker-missing");
+        std::fs::write(
+            &missing,
+            "#!/bin/sh\necho 'Error: No such volume: act-toolcache' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&missing, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let cm = cfg(&format!("[bin]\ndocker = \"{}\"", missing.display()));
+        reset_toolcache(&cm).unwrap();
+
+        // A busy volume fails closed instead of silently running against poisoned cache.
+        let busy = d.path().join("docker-busy");
+        std::fs::write(
+            &busy,
+            "#!/bin/sh\necho 'Error: volume is in use' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&busy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let cb = cfg(&format!("[bin]\ndocker = \"{}\"", busy.display()));
+        assert!(reset_toolcache(&cb).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workflow_dir_rejects_parent_symlink_traversal() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(outside.path().join("workflows")).unwrap();
+        let co = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), co.path().join(".forge")).unwrap();
+        assert_eq!(workflow_dir(&cfg(""), co.path()), None);
+
+        let co2 = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(co2.path().join(".forge/workflows")).unwrap();
+        assert_eq!(
+            workflow_dir(&cfg(""), co2.path()),
+            Some(co2.path().join(".forge/workflows"))
+        );
+    }
+
+    #[test]
+    fn read_secret_values_handles_single_quotes_and_godotenv_syntax() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("secrets");
+        std::fs::write(
+            &f,
+            "\u{feff}# leading comment\r\n\
+             SINGLE='single_secret_123' # trailing comment\r\n\
+             export EXPORTED='exp_secret_456'\n\
+             DOUBLE=\"esc\\\"quote\\\\slash\\nsecond_line\" # note\n\
+             MULTI=\"line_one\nline_two\"\n\
+             UNQUOTED=plain_secret_789 # comment\n\
+             COLON_KEY: colon_secret_321 # yaml style\n\
+             HASH_VAL=abc#1234\n\
+             GITHUB_TOKEN='ghs_single_quoted_token'\n",
+        )
+        .unwrap();
+        let pairs = read_secret_values(&f).unwrap();
+        let map: BTreeMap<String, String> = pairs.iter().cloned().collect();
+        assert_eq!(map["SINGLE"], "single_secret_123");
+        assert_eq!(map["EXPORTED"], "exp_secret_456");
+        assert_eq!(map["DOUBLE"], "esc\"quote\\slash\nsecond_line");
+        assert_eq!(map["MULTI"], "line_one\nline_two");
+        assert_eq!(map["UNQUOTED"], "plain_secret_789");
+        assert_eq!(map["COLON_KEY"], "colon_secret_321");
+        assert_eq!(map["HASH_VAL"], "abc#1234");
+        assert_eq!(github_token(&pairs), "ghs_single_quoted_token");
+
+        let m = masks(pairs.iter().map(|(_, v)| v.as_str()));
+        let out = redact(
+            "s=single_secret_123 e=exp_secret_456 l=second_line m=line_two c=colon_secret_321 g=ghs_single_quoted_token",
+            &m,
+        );
+        assert_eq!(out, "s=*** e=*** l=*** m=*** c=*** g=***");
+    }
+
+    #[test]
+    fn act_stderr_redacts_secrets_and_encoded_forms() {
+        use base64::Engine as _;
+        let secret = "super_secret_token_999".to_string();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&secret);
+        let forms = redact_forms(std::slice::from_ref(&secret));
+        let raw_stderr = format!("error: token={secret}\nauth: Basic {b64}\n");
+        let mut captured = Vec::new();
+        forward_redacted_stderr(raw_stderr.as_bytes(), &mut captured, &forms);
+        let text = String::from_utf8(captured).unwrap();
+        assert!(!text.contains(&secret), "{text}");
+        assert!(!text.contains(&b64), "{text}");
+        assert!(text.contains("token=***"), "{text}");
     }
 }

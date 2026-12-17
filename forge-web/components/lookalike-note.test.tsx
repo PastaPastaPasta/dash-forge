@@ -54,6 +54,14 @@ describe('LookalikeNote', () => {
     expect(note()?.textContent).toBe("Looks like dashpay/dashcore, another owner's repository you've visited. Compare the identity ids.")
   })
 
+  it("visiting a fork, then its parent, notes nothing on the parent", () => {
+    const parent: Subject = { kind: 'repo', name: 'w18-journey', identity: REAL, repoId: 'p1', label: 'maint/w18-journey', sameNameCounts: true }
+    act(() => root.render(<LookalikeNote subjects={[null, { kind: 'repo', name: 'w18-journey', identity: FAKE, repoId: 'f1', label: 'contrib/w18-journey', forkOf: 'p1' }]} />))
+    expect(note()).toBeNull()
+    act(() => root.render(<LookalikeNote subjects={[null, parent]} />))
+    expect(note()).toBeNull()
+  })
+
   it("never compares the viewer's own names", () => {
     rememberNames('devnet', [{ kind: 'owner', name: 'dashpay', identity: REAL, how: 'starred', at: 1 }])
     viewer = FAKE

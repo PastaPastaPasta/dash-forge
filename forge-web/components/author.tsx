@@ -17,10 +17,13 @@ export function Author({
   link = true,
   className,
   fallbackName,
+  nameOnly,
 }: {
   identityId: string
   link?: boolean
   className?: string
+  /** See {@link IdentityPill}: the short id only while no name shows. */
+  nameOnly?: boolean
   /** A self-chosen name (an organization's) shown, unlike a DPNS name, when the identity has none. */
   fallbackName?: string | null
 }): JSX.Element {
@@ -30,7 +33,7 @@ export function Author({
   // Inside a thread's bot scope only: a verified bot carries a badge.
   const operator = useBotOperator(identityId)
 
-  const pill = <IdentityPill identityId={identityId} name={name} chosenName={chosen !== undefined} className={className} />
+  const pill = <IdentityPill identityId={identityId} name={name} chosenName={chosen !== undefined} nameOnly={nameOnly} className={className} />
   const shown = !link ? (
     pill
   ) : (

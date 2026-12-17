@@ -48,9 +48,9 @@ test('s1. MinIO passes every browser check, and the profile is sealed in the vau
   const page = await signedIn(browser, 'MAINTAINER', '/settings/storage/')
   // A rerun: remove what an earlier run saved, so this one starts from an empty list.
   await expect(page.getByRole('heading', { name: 'Your storage' })).toBeVisible({ timeout: 30_000 })
-  page.on('dialog', (d) => void d.accept())
   while ((await page.getByRole('button', { name: /^remove /i }).count()) > 0) {
     await page.getByRole('button', { name: /^remove /i }).first().click()
+    await page.getByTestId('confirm-action').click()
     await page.waitForTimeout(500)
   }
   await shot(page, 'a-01-storage-empty')
@@ -147,7 +147,7 @@ test('s4. accessible, and usable at 390 px', async ({ browser }) => {
   await page.getByTestId('tile-r2').click()
   expect(await runAxe(page, 'storage wizard')).toEqual([])
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(page.getByText(/use a desktop browser for this step/i)).toBeVisible()
+  await expect(page.getByText(/set up storage on a desktop browser/i)).toBeVisible()
   await expect(page.getByTestId('tile-minio')).toBeVisible()
   await shot(page, 'a-06-mobile')
 })

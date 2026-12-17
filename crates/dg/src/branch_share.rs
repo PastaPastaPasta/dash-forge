@@ -54,8 +54,10 @@ async fn resolve_recipients(
         }
         let identity = s.client.fetch_identity(&id).await?;
         let keys = identity.public_keys();
-        let Some(pk) = forge_core::keyring::recipient_key(&keys, &s.repo.forge().core)
-            .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok())
+        let forge = s.repo.forge();
+        let Some(pk) =
+            forge_core::platform::best_encryption_key(&keys, &forge.core, forge.user.as_deref())
+                .and_then(|k| <[u8; 33]>::try_from(k.public_key.as_slice()).ok())
         else {
             return Err(nothing_shared(
                 codes::NO_ENCRYPTION_KEY,
@@ -140,7 +142,7 @@ pub async fn share(ctx: &Ctx, name: &str, to: &[String]) -> Result<()> {
             codes::NO_KEY_SHARED,
             format!("share {short}: no key has been shared with you yet, so you can't read its members-only branches"),
         )
-        .fix("ask a maintainer to run `dg repo members repair`")
+        .fix(format!("ask a maintainer to run `dg repo keys repair {}`", s.repo.display()))
         .into());
     }
 

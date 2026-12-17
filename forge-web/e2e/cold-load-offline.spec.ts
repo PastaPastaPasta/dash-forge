@@ -61,7 +61,7 @@ test.describe('cold load on a bad link', () => {
     expect(await page.evaluate(() => (window as unknown as { coldLoadMarker?: number }).coldLoadMarker)).toBe(1)
   })
 
-  test('cl-2. a download that receives nothing: says it stalled, then starts again by itself', async ({ page }) => {
+  test('cl-2. a download that receives nothing: says it stalled, then starts again by itself', { tag: '@slow' }, async ({ page }) => {
     test.setTimeout(4 * 60_000)
     let requests = 0
     await page.route(WASM, (route) => {

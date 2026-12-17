@@ -1,3 +1,4 @@
+import { isPublicHttpsUrl } from '../net'
 import { publicShareOf, type CeremonyConfig } from './ceremony'
 import type { OrgIdentity } from './identity'
 import type { RosterFields } from './platform'
@@ -48,7 +49,7 @@ export function rosterFromDoc(orgId: string, f: RosterFields): Roster | null {
     source: 'org',
     orgId,
     room: f.room,
-    relay: f.relay ?? null,
+    relay: f.relay !== undefined && isPublicHttpsUrl(f.relay) ? f.relay : null,
     cid: hex(f.cid),
     keyId: f.keyId,
     slot: ROSTER_SLOT,

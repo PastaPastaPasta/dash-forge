@@ -129,6 +129,42 @@ pub enum OriginCommand {
     Remove { origin: String },
 }
 
+fn status_list(items: impl Iterator<Item = String>) -> String {
+    let list = items.collect::<Vec<_>>();
+    if list.is_empty() {
+        "none".into()
+    } else {
+        list.join(", ")
+    }
+}
+
+fn status_strings(value: &serde_json::Value) -> String {
+    status_list(
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(forge_core::user_error::one_line)),
+    )
+}
+
+fn followed_names(value: &serde_json::Value) -> String {
+    status_list(
+        value["repo"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| {
+                Some(forge_core::user_error::one_line(&format!(
+                    "{}/{} ({})",
+                    r["owner"].as_str()?,
+                    r["name"].as_str()?,
+                    r["network"].as_str()?
+                )))
+            }),
+    )
+}
+
 pub async fn run(ctx: &Ctx, command: &IpfsCommand) -> Result<()> {
     match command {
         IpfsCommand::Up(args) => Box::pin(up(ctx, args)).await,
@@ -153,8 +189,14 @@ pub async fn run(ctx: &Ctx, command: &IpfsCommand) -> Result<()> {
                 );
                 println!("  Service: {}", value["service"].as_str().unwrap_or("?"));
                 println!(
-                    "  Stored: {} bytes; {} recursive pins",
-                    value["repoBytes"], value["recursivePins"]
+                    "  Stored: {}, {}",
+                    forge_core::storage::human_bytes(
+                        value["repoBytes"].as_u64().unwrap_or_default()
+                    ),
+                    crate::fmt::plural(
+                        value["recursivePins"].as_u64().unwrap_or_default(),
+                        "recursive pin"
+                    )
                 );
                 println!(
                     "  Reachability: {}",
@@ -163,9 +205,15 @@ pub async fn run(ctx: &Ctx, command: &IpfsCommand) -> Result<()> {
                 if let Some(fix) = value["fix"].as_str() {
                     println!("  Fix: {fix}");
                 }
-                println!("  Origins: {}", value["origins"]);
-                println!("  Listen addresses: {}", value["listenAddresses"]);
-                println!("  Followed repositories: {}", value["followed"]);
+                println!("  Origins: {}", status_strings(&value["origins"]));
+                println!(
+                    "  Listen addresses: {}",
+                    status_strings(&value["listenAddresses"])
+                );
+                println!(
+                    "  Followed repositories: {}",
+                    followed_names(&value["followed"])
+                );
             });
             Ok(())
         }
@@ -525,9 +573,9 @@ async fn down(ctx: &Ctx, purge: bool) -> Result<()> {
     let node = Node::load()?;
     let _guard = config::lock(&node.dir, "config.lock")?;
     if purge {
-        let size = directory_bytes(&node.repo())?;
+        let size = forge_core::storage::human_bytes(directory_bytes(&node.repo())?);
         ctx.confirm_or_cancel(&format!(
-            "Delete this IPFS node and its {size} stored bytes?"
+            "Delete this IPFS node and its {size} of stored data?"
         ))?;
     }
     service::uninstall(&node).await?;
@@ -682,6 +730,22 @@ fn print_connection(connection: &pair::Connection, opened: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_lists_show_names_and_networks_without_json() {
+        assert_eq!(
+            status_strings(&json!(["https://one.example", "https://two.example"])),
+            "https://one.example, https://two.example"
+        );
+        assert_eq!(status_strings(&json!([])), "none");
+        assert_eq!(followed_names(&json!({})), "none");
+        assert_eq!(
+            followed_names(
+                &json!({"repo": [{"network":"testnet","owner":"alice","name":"demo","blobs":5}]})
+            ),
+            "alice/demo (testnet)"
+        );
+    }
 
     #[cfg(unix)]
     #[tokio::test]

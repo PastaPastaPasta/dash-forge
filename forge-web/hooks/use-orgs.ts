@@ -11,7 +11,8 @@ import { loadOrg, membershipRecords, orgPortFor, type OrgView } from '@/lib/org/
 import type { OrgPort } from '@/lib/org/transport'
 import { connectedOrgs, lockAll, saveOrg, storedOrg, subscribeOrgs, subscribeUnlock, unlockGeneration, unlockedFor, type OrgRecord, type Unlocked } from '@/lib/org/store'
 import { ensureSdk } from '@/lib/sdk'
-import { POLL_MS } from '@/lib/view/inbox'
+import { FIRST_POLL_DELAY_MS, POLL_MS, isInboxPage } from '@/lib/view/inbox'
+import { runtimeBasePath } from '@/lib/short-url'
 import { errorMessage } from '@/lib/utils'
 
 /** A request this tab saw through to its last signature, for the "Done: …" line. */
@@ -26,10 +27,12 @@ interface OrgsState {
   readonly errors: Readonly<Record<string, string>>
   readonly polling: boolean
   readonly nudge: number
+  /** Bumped by a view that needs an organization read now, rather than after the first poll's delay. */
+  readonly wanted: number
   readonly finished: Readonly<Record<string, readonly FinishedNote[]>>
 }
 
-export const useOrgsStore = create<OrgsState>(() => ({ views: {}, errors: {}, polling: false, nudge: 0, finished: {} }))
+export const useOrgsStore = create<OrgsState>(() => ({ views: {}, errors: {}, polling: false, nudge: 0, wanted: 0, finished: {} }))
 
 /** How often the organizations are read again while one of this tab's requests is still being recorded. */
 export const RECORDING_POLL_MS = 5_000
@@ -61,6 +64,16 @@ export function useOrgRecords(): readonly OrgRecord[] {
     () => NONE,
   )
   return useMemo(() => recordsFor(all, identity), [all, identity])
+}
+
+/**
+ * Whether the signed-in viewer is a member of the organization `ownerId`, from the organizations
+ * remembered here (connected, or joined and saved by the poller): no read of its own.
+ */
+export function useOrgMember(ownerId: string): boolean {
+  const { identity } = useAuth()
+  const records = useOrgRecords()
+  return ORGS_ON && identity !== null && records.some((r) => r.orgId === ownerId)
 }
 
 export function useUnlocked(authPub: string | undefined): Unlocked | null {
@@ -107,15 +120,25 @@ export function useWaitingCount(): number {
 
 export function useOrgPoller(): void {
   const records = useOrgRecords()
-  const { identity } = useAuth()
+  const { identity, unlockScope } = useAuth()
   const forge = NETWORKS[DEFAULT_NETWORK].v2
   const signedIn = useRef(identity !== null)
+  const prevIdentity = useRef(identity)
+  const prevScope = useRef(unlockScope)
 
   useEffect(() => {
-    if (signedIn.current && identity === null) lockAll()
+    const locked = (signedIn.current && identity === null) || (prevScope.current === 'full' && unlockScope !== 'full')
+    const identityChanged = prevIdentity.current !== identity
+    if (locked) {
+      lockAll()
+    }
     signedIn.current = identity !== null
-    useOrgsStore.setState({ views: {}, errors: {} })
-  }, [identity])
+    prevIdentity.current = identity
+    prevScope.current = unlockScope
+    if (locked || identityChanged) {
+      useOrgsStore.setState({ views: {}, errors: {} })
+    }
+  }, [identity, unlockScope])
 
   useEffect(() => {
     if (!ORGS_ON || forge === null || (records.length === 0 && identity === null)) {
@@ -172,10 +195,24 @@ export function useOrgPoller(): void {
     }
     const off = useOrgsStore.subscribe((s, prev) => {
       if (s.nudge !== prev.nudge) void run(true)
+      else if (s.wanted !== prev.wanted) {
+        void run()
+        schedule()
+      }
       if (!cancelled && s.views !== prev.views && recordingAny(s.views) && !recordingAny(prev.views)) schedule()
     })
-    void run()
-    schedule()
+    // Like the inbox's, a page load's first read waits, unless this page shows the organizations
+    // (the notifications page's signature requests, or a view that bumped `wanted`).
+    if (useOrgsStore.getState().wanted > 0 || isInboxPage(window.location.pathname, runtimeBasePath())) {
+      void run()
+      schedule()
+    } else {
+      timer = setTimeout(() => {
+        void run().finally(() => {
+          if (!cancelled) schedule()
+        })
+      }, FIRST_POLL_DELAY_MS)
+    }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
@@ -211,6 +248,11 @@ export function useOrgView(orgId: string): { view: OrgView | null; error: string
   const error = useOrgsStore((s) => s.errors[orgId] ?? null)
   const polling = useOrgsStore((s) => s.polling)
   const reload = useCallback(() => refreshOrgs(), [])
+  const mine = useOrgRecords().some((r) => r.orgId === orgId)
+  const missing = view === null && mine
+  useEffect(() => {
+    if (missing) useOrgsStore.setState((s) => ({ wanted: s.wanted + 1 }))
+  }, [missing])
   return { view, error, polling, reload }
 }
 

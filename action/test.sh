@@ -137,6 +137,19 @@ expect out 'status=ok'
 expect out 'spent-dash=0'
 reject ann 'expires soon'
 
+# HTML escaping in GITHUB_STEP_SUMMARY: plain Markdown cells escape <, >, &; code spans
+# keep literal characters while neutralizing backticks so nothing breaks out of the span.
+case=summary-html-escape
+printf '{"status":"error","source":"a`<b>&c","repo":{"url":"dash://o/r`<img>"},"sourceLicense":"MIT & <custom>","error":"fail <img src=x> & boom","counts":{}}' \
+    >"$here/testdata/.xss.json"
+run_summary .xss.json || fail "exited non-zero"
+rm -f "$here/testdata/.xss.json"
+expect md '`a'\''<b>&c` → `dash://o/r'\''<img>`'
+expect md 'Source licence: MIT &amp; &lt;custom&gt;'
+expect md '**Error:** fail &lt;img src=x&gt; &amp; boom'
+reject md 'Source licence: MIT & <custom>'
+reject md '**Error:** fail <img'
+
 # validate.sh: every INPUT_* is set explicitly; one override per case.
 validate() {
     : >"$tmp/vout"
@@ -172,6 +185,7 @@ good INPUT_INSTALL=source INPUT_VERSION=latest
 good INPUT_INSTALL=false INPUT_VERSION=''
 good INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://x.r2.cloudflarestorage.com INPUT_S3_BUCKET=forge
 good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa
+good INPUT_STORAGE_KIND=ipfs-pinata
 bad INPUT_REPO='alice/project; rm -rf /'
 bad INPUT_REPO='$(id)'
 bad INPUT_REPO=$'alice/project\n--dry-run'
@@ -213,6 +227,58 @@ good INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://s3.us-east-1.amazonaws.com 
     INPUT_S3_VIRTUAL_HOSTED=true
 bad INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://x.example INPUT_S3_BUCKET=forge INPUT_S3_VIRTUAL_HOSTED=yes
 bad INPUT_S3_VIRTUAL_HOSTED=true
+# Tightened URL host validation: reject private/metadata IPs, non-canonical IPs, bad ports, and malformed hosts.
+for bad_u in \
+    https://169.254.169.254/latest/meta-data \
+    https://10.0.0.1/bucket \
+    https://172.16.0.1 \
+    https://172.31.255.255 \
+    https://192.168.1.1 \
+    https://127.0.0.1 \
+    https://100.100.100.200 \
+    https://0.0.0.0 \
+    https://224.0.0.1 \
+    https://localhost \
+    https://sub.localhost \
+    https://metadata.google.internal \
+    https://2852039166 \
+    https://0xa9fea9fe \
+    https://127.1 \
+    https://0251.0376.0251.0376 \
+    https://0xa9.0xfe.0xa9.0xfe \
+    https://a..b.example.com \
+    https://.example.com \
+    https://example.com. \
+    https://-bad.example.com \
+    https://singlelabel \
+    https://x.example:0 \
+    https://x.example:99999; do
+    bad INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT="$bad_u" INPUT_S3_BUCKET=forge
+done
+good INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://93.184.216.34 INPUT_S3_BUCKET=forge
+good INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://172.32.0.1:8443/v1 INPUT_S3_BUCKET=forge
+good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://127.0.0.1:5001
+good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://localhost:5001
+good INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=https://127.0.0.1:5001
+bad INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=https://169.254.169.254:5001
+bad INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://10.0.0.1:5001
+# Opt-in allow-private-endpoints allows self-hosted RFC1918/service-container hosts while still blocking metadata/malformed hosts.
+good INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://10.0.0.5:9000 INPUT_S3_BUCKET=forge
+good INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://minio:9000 INPUT_S3_BUCKET=forge
+good INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://ipfs:5001
+good INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://10.0.0.5:5001
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://8.8.8.8:5001
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa INPUT_IPFS_API=http://ipfs.example.com:5001
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://169.254.169.254/latest/meta-data INPUT_S3_BUCKET=forge
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://metadata.google.internal INPUT_S3_BUCKET=forge
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://metadata INPUT_S3_BUCKET=forge
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=true INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://0xa9fea9fe INPUT_S3_BUCKET=forge
+bad INPUT_ALLOW_PRIVATE_ENDPOINTS=maybe
+# Attestation input validation (default require; auto/skip for self-hosted/GHES runners).
+good INPUT_ATTESTATION=require
+good INPUT_ATTESTATION=auto
+good INPUT_ATTESTATION=skip
+bad INPUT_ATTESTATION=off
 
 # mirror.sh with stub binaries that record their arguments and environment.
 mkdir -p "$tmp/bin"
@@ -243,6 +309,32 @@ expect args '0.25'
 expect args '--devnet-name'
 expect args '--dry-run'
 reject args 'dash.storage'
+
+case="mirror dfk1 + dfrk1 repo key for private destination"
+rk_hex='0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' \
+    DASH_FORGE_REPO_KEY=" dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:$rk_hex " || fail "exited $?"
+expect log "::add-mask::$rk_hex"
+expect env "DASH_FORGE_REPO_KEY=dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:$rk_hex"
+
+case="mirror malformed dfrk1 repo key refused without leaking it"
+if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY="dfrk1:Repo1:0:not64hex"; then
+    fail "malformed dfrk1 was accepted"
+fi
+expect log 'DASH_FORGE_REPO_KEY is malformed'
+reject log 'not64hex'
+[ ! -e "$tmp/args" ] || fail "forge-import ran with malformed DASH_FORGE_REPO_KEY"
+if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY="rawsecretvalue"; then
+    fail "non-dfrk1 DASH_FORGE_REPO_KEY was accepted"
+fi
+expect log 'DASH_FORGE_REPO_KEY must start with dfrk1:'
+[ ! -e "$tmp/args" ] || fail "forge-import ran with non-dfrk1 DASH_FORGE_REPO_KEY"
+if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY="dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:$rk_hex:"; then
+    fail "trailing-colon dfrk1 was accepted"
+fi
+if mirror DASH_FORGE_KEY='dfk1:devnet:Id1:3:cWIFsecret' DASH_FORGE_REPO_KEY=$'dfrk1:EH24rjjpbREJ1y69DZwcGtDeSJq23BugwhWsXVZ6EFQk:0:'"$rk_hex"$'\nextra'; then
+    fail "multiline dfrk1 was accepted"
+fi
 
 case="mirror json refused without the opt-in"
 if mirror DASH_FORGE_KEY='{"identityId":"Id1","identityKeys":[{"privateKeyWif":"cJSONsecret"}]}'; then
@@ -330,15 +422,24 @@ case="mirror s3 without secrets"
 if mirror DASH_FORGE_KEY=dfk1:a:b:1:w INPUT_STORAGE_KIND=s3; then fail "accepted"; fi
 expect log 'S3_SECRET_ACCESS_KEY'
 
-# action.yml's defaults: a network Forge is deployed on (testnet, dg's default), and the
+case="mirror die escapes workflow command chars"
+if mirror DASH_FORGE_KEY=dfk1:a:b:1:w INPUT_DRY_RUN=false GITHUB_REPOSITORY_OWNER=bob \
+    INPUT_GITHUB_REPO=$'alice/proj%0A\n::add-mask::injected'; then
+    fail "accepted"
+fi
+! grep -q '^::add-mask::injected' "$tmp/log" || fail "mirror.sh ::error:: allowed workflow command injection: $(cat "$tmp/log")"
+[ "$(grep -c '^::' "$tmp/log")" = 2 ] || fail "mirror.sh emitted unexpected workflow commands: $(cat "$tmp/log")"
+expect log '%250A%0A::add-mask::injected'
+
+# action.yml's defaults: a network Forge is deployed on (mainnet, dg's default), and the
 # release cut from this commit (the workspace version), which install 'true' downloads.
 case="action.yml defaults"
 default_of() {
     awk -v want="  $1:" '$0 == want { found = 1; next } found && /^    default:/ { sub(/^    default: */, ""); gsub(/"/, ""); print; exit }' "$here/action.yml"
 }
-[ "$(default_of network)" = testnet ] || fail "network defaults to '$(default_of network)'"
-grep -q '"v2"' "$here/../forge-contracts/deployments/testnet.json" ||
-    fail "no forge-v2 deployment for the default network testnet"
+[ "$(default_of network)" = mainnet ] || fail "network defaults to '$(default_of network)'"
+grep -q '"v2"' "$here/../forge-contracts/deployments/mainnet.json" ||
+    fail "no forge-v2 deployment for the default network mainnet"
 devnet_default=$(default_of devnet-name)
 [ -z "$devnet_default" ] || fail "devnet-name defaults to '$devnet_default', not empty"
 [ "$(default_of install)" = true ] || fail "install defaults to '$(default_of install)'"
@@ -347,6 +448,11 @@ workspace_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/
 [[ -n "$workspace_version" && "$(default_of version)" == "$workspace_version" ]] ||
     fail "version defaults to '$(default_of version)', not the workspace version '$workspace_version' (bump both when cutting a release)"
 [ "$(default_of build-cache)" = true ] || fail "build-cache defaults to '$(default_of build-cache)'"
+[ "$(default_of attestation)" = require ] || fail "attestation input must default to require"
+[ "$(default_of allow-private-endpoints)" = false ] || fail "allow-private-endpoints input must default to false"
+grep -q 'DASH_FORGE_ATTESTATION: \${{ inputs\.attestation }}' "$here/action.yml" || fail "action.yml must pass inputs.attestation to DASH_FORGE_ATTESTATION"
+grep -q 'DASH_FORGE_ATTESTATION: auto' "$here/action.yml" && fail "DASH_FORGE_ATTESTATION must not hardcode auto"
+grep -q 'dash-forge-build@' "$here/action.yml" && fail "action.yml must not have broad dash-forge-build@ restore-keys"
 # The defaults pass validation as they are.
 good INPUT_NETWORK="$(default_of network)" INPUT_DEVNET_NAME="$devnet_default" INPUT_VERSION="$(default_of version)"
 expect vout "devnet-name="
@@ -503,6 +609,11 @@ case="install build: protoc for arm64 Linux"
 if install_forge build STUB_PROTOC=3.21.12 STUB_ARCH=aarch64; then fail "succeeded"; fi
 expect curl 'protoc-28.3-linux-aarch_64.zip'
 expect ilog 'protoc 28.3 checksum mismatch'
+
+case="install die escapes workflow command chars"
+if install_forge plan INPUT_INSTALL=$'bad%0A\n::add-mask::injected'; then fail "succeeded"; fi
+[ "$(grep -c '^::' "$tmp/ilog")" = 1 ] || fail "install-forge.sh ::error:: allowed workflow command injection: $(cat "$tmp/ilog")"
+expect ilog '%250A%0A::add-mask::injected'
 
 if [ "$fails" -ne 0 ]; then
     echo "$fails check(s) failed"

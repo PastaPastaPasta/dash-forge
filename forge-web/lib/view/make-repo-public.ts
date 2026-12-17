@@ -10,7 +10,7 @@ import { shortRef } from '../repo/ref-admin'
 import { errorMessage } from '../utils'
 import { plural } from './format'
 import { ACTIVE_NETWORK } from '../constants'
-import { dgNetworkFlags } from './repo-commands'
+import { dgNetworkFlags, shellWord } from './repo-commands'
 
 /** How the dialog names each mode. */
 export const MODE_LABEL: Readonly<Record<MakePublicMode, string>> = { codeOnly: 'Code only', everything: 'Everything' }
@@ -187,12 +187,12 @@ export function interruptedLine(label: string): string {
 
 /** The command that finishes it from a terminal. */
 export function resumeCommand(label: string): string {
-  return `dg repo make-public ${label} --resume`
+  return `dg repo make-public ${shellWord(label)} --resume ${dgNetworkFlags()}`
 }
 
 /** The command that starts a run again in place of one that can't be finished (`--start-over`). */
 export function startOverCommand(label: string, mode: MakePublicMode): string {
-  return `dg repo make-public ${label} ${mode === 'codeOnly' ? '--code-only' : '--everything'} --start-over`
+  return `dg repo make-public ${shellWord(label)} ${mode === 'codeOnly' ? '--code-only' : '--everything'} --start-over ${dgNetworkFlags()}`
 }
 
 /** What a maintainer reads when only the owner's history step is left. */

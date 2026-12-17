@@ -47,7 +47,13 @@ import { creditsAsDash } from './format'
 /** Which budget blocks a write, and by how much (credits): what the top-up / renew sheet shows. */
 export interface TopUpReason {
   readonly blocker: 'balance' | 'key-budget' | 'key-expiry' | 'key-disabled' | 'key-missing' | 'key-level'
+  readonly keyBlocker?: Exclude<TopUpReason['blocker'], 'balance'>
+  readonly measuredAdmission?: true
+  /** The balance a top-up in the sheet before this one confirmed, when the session's read may still lag it. */
+  readonly confirmedBalance?: bigint
   readonly shortfall?: bigint
+  /** What the write needs available in that budget (credits), when known: the sheet works out what is still short from it once the funds change. */
+  readonly need?: bigint
   /**
    * Opened ahead of any write (the low-funds banner, the funds pill, Settings' "Top up"): the
    * sheet then describes the funds as they stand, never "does not cover this write" (QW-047).
@@ -186,7 +192,7 @@ function refusalSentence(r: ConsensusRefusal): string {
 /** The sheet for `blocker`, with the shortfall when the figures name one (`required` above `has`). */
 function sheetFor(blocker: TopUpReason['blocker'], has: bigint | undefined, required: bigint | undefined): TopUpReason {
   if (has === undefined || required === undefined || required <= has) return { blocker }
-  return { blocker, shortfall: required - has }
+  return { blocker, shortfall: required - has, need: required, ...(blocker === 'balance' ? { measuredAdmission: true } : {}) }
 }
 
 /** `what` (a sentence start naming `has`), then what Platform needs; '' when a figure is missing. */

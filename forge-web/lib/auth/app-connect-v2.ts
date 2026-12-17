@@ -261,16 +261,15 @@ export async function appConnectV2Available(sdk: EvoSDK, network: Network): Prom
 }
 
 /**
- * The newest protocol a released DashPay build reads. DashPay for Android 11.9.2 and the 12.0.2
- * pre-release fail on testnet's protocol 15 (`UnexpectedVariant … found 2`, 2026-11-27); mainnet
- * runs 14. Raise it (and the sheet's "protocol 15" copy) once a released build signs in at a newer
- * protocol: until then the sheet keeps the wallet under Other ways there.
+ * At protocol 15, Android 11.9.2 and the 12.0.2 pre-release failed on testnet
+ * (`UnexpectedVariant … found 2`, 2026-11-27). The 12.1.0 testnet APK signed in on
+ * 2026-12-10. Mainnet store builds have only been verified through protocol 14.
  */
-export const RELEASED_WALLET_MAX_PROTOCOL = 14
+const RELEASED_WALLET_MAX_PROTOCOL = { mainnet: 14, testnet: 15, devnet: 14 } satisfies Record<Network, number>
 
 /** Whether released wallets sign in at `protocolVersion`. */
-export function releasedWalletReads(protocolVersion: number): boolean {
-  return protocolVersion <= RELEASED_WALLET_MAX_PROTOCOL
+export function releasedWalletReads(protocolVersion: number, network: Network): boolean {
+  return protocolVersion <= RELEASED_WALLET_MAX_PROTOCOL[network]
 }
 
 /**
@@ -281,7 +280,7 @@ export async function appConnectSupport(sdk: EvoSDK, network: Network): Promise<
   if (NETWORKS[network].v2 === null) return { v2: false, releasedWallet: false }
   const { protocolVersion } = await readChainClock(sdk)
   if (protocolVersion === null) return null
-  return { v2: protocolVersion >= APP_CONNECT_MIN_PROTOCOL, releasedWallet: releasedWalletReads(protocolVersion) }
+  return { v2: protocolVersion >= APP_CONNECT_MIN_PROTOCOL, releasedWallet: releasedWalletReads(protocolVersion, network) }
 }
 
 /** Why Forge refused a wallet's v2 answer, in a user's words. */

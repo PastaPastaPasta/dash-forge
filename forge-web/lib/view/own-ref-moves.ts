@@ -13,6 +13,9 @@ import { tipOidOf } from './refs'
 
 export const OWN_MOVE_WAIT_MS = 60_000
 
+/** Read attempts (1.5 s apart) a home read gets to show a ref this tab just moved (L-09). */
+export const OWN_MOVE_ATTEMPTS = 8
+
 const expected = new Map<string, Map<string, { readonly oid: string; readonly until: number }>>()
 
 onRepoContentWritten((repo, moved) => {
@@ -22,8 +25,13 @@ onRepoContentWritten((repo, moved) => {
   expected.set(repo.repoId, tips)
 })
 
-/** Whether this tab waits for any ref move to show. */
+/** Whether this tab waits for any ref move to show. Lapsed moves are forgotten first (no read may come to judge them). */
 export function awaitingOwnRefMoves(): boolean {
+  const now = Date.now()
+  for (const [repoId, tips] of expected) {
+    for (const [refName, { until }] of tips) if (now > until) tips.delete(refName)
+    if (tips.size === 0) expected.delete(repoId)
+  }
   return expected.size > 0
 }
 

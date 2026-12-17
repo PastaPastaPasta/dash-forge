@@ -17,7 +17,8 @@ import {
   type BlockId,
 } from './wire'
 import { browserDialable, IpfsPeer, type PeerNode } from './peer'
-import { ipfsCidOf, peerFirst, peerReadStats, resetPeerReads } from '.'
+import { memoryBlockStore } from './block-cache'
+import { ipfsCidOf, overridePeerReads, peerFirst, peerReadsOn, peerReadStats, resetPeerReads } from '.'
 
 function varint(out: number[], v: number): void {
   let n = v
@@ -218,16 +219,46 @@ describe('bitswap messages', () => {
 
 describe('browserDialable', () => {
   const id = '/p2p/12D3KooWStivEr79LLQWg8xH8ynEc8tit1GWrDFaxXtE6QNVBmQR'
-  it('takes WebSockets over TLS and WebTransport with certhashes', () => {
+  it('takes WebSockets over TLS and WebTransport with certhashes on public hosts', () => {
     expect(browserDialable(`/dns4/x.libp2p.direct/tcp/4001/tls/ws${id}`)).toBe(true)
     expect(browserDialable(`/dns4/x.example/tcp/443/wss${id}`)).toBe(true)
     expect(browserDialable(`/ip4/1.2.3.4/udp/4001/quic-v1/webtransport/certhash/uEiA${id}`)).toBe(true)
+    expect(browserDialable(`/ip6/2606:4700:4700::1111/udp/4001/quic-v1/webtransport/certhash/uEiA${id}`)).toBe(true)
   })
   it('refuses what a browser cannot dial', () => {
     expect(browserDialable(`/ip4/1.2.3.4/tcp/4001${id}`)).toBe(false)
     expect(browserDialable(`/ip4/1.2.3.4/tcp/4001/ws${id}`)).toBe(false)
     expect(browserDialable(`/ip4/1.2.3.4/udp/4001/quic-v1/webtransport${id}`)).toBe(false)
     expect(browserDialable('/dns4/x.libp2p.direct/tcp/4001/tls/ws')).toBe(false)
+  })
+  it('refuses private, loopback, link-local, special IPv6, and hostless multiaddrs', () => {
+    for (const addr of [
+      `/ip4/127.0.0.1/udp/4001/quic-v1/webtransport/certhash/uEiA${id}`,
+      `/ip4/10.0.0.1/tcp/4001/wss${id}`,
+      `/ip4/169.254.169.254/tcp/443/tls/ws${id}`,
+      `/ip4/192.168.1.5/tcp/4001/wss${id}`,
+      `/ip4/100.64.0.1/tcp/4001/wss${id}`,
+      `/ip4/224.0.0.1/tcp/4001/wss${id}`,
+      `/ip6/::1/udp/4001/quic-v1/webtransport/certhash/uEiA${id}`,
+      `/ip6/::7f00:1/tcp/4001/wss${id}`,
+      `/ip6/::ffff:127.0.0.1/tcp/4001/wss${id}`,
+      `/ip6/fe80::1/tcp/4001/tls/ws${id}`,
+      `/ip6/fc00::1/tcp/4001/wss${id}`,
+      `/ip6/fec0::1/tcp/4001/wss${id}`,
+      `/ip6/64:ff9b::a9fe:a9fe/tcp/4001/wss${id}`,
+      `/ip6/2002:c0a8:0101::1/tcp/4001/wss${id}`,
+      `/ip6/2001:0:4136:e378::1/tcp/4001/wss${id}`,
+      `/ip6zone/eth0/ip6/fe80::1/tcp/4001/wss${id}`,
+      `/dns/localhost/tcp/4001/wss${id}`,
+      `/dns4/nas.local/tcp/4001/tls/ws${id}`,
+      `/dns6/svc.internal/tcp/443/wss${id}`,
+      `/dnsaddr/localhost/tcp/443/wss${id}`,
+      `/dns4/2130706433/tcp/4001/wss${id}`,
+      `/ip4/127.0.0.1/tcp/4001/wss${id}/p2p-circuit/ip4/1.2.3.4/tcp/4001/wss${id}`,
+      `/p2p-circuit/wss${id}`,
+    ]) {
+      expect(browserDialable(addr), addr).toBe(false)
+    }
   })
 })
 
@@ -350,6 +381,57 @@ describe('peerFirst', () => {
     expect(peerReadStats().fellBack).toBe(0)
   })
 
+  it('counts reads a node stall overtook together as one failure', async () => {
+    vi.useFakeTimers()
+    overridePeerReads(true)
+    try {
+      const hang = (): Promise<string> => later(10_000, 'peer')
+      const all = Array.from({ length: 15 }, () => peerFirst(hang, () => later(100, 'gw'), { headStartMs: 1000, size: () => 1 }))
+      await vi.advanceTimersByTimeAsync(1200)
+      await expect(Promise.all(all)).resolves.toEqual(Array(15).fill('gw'))
+      expect(peerReadStats().fellBack).toBe(15)
+      expect(peerReadsOn()).toBe(true)
+      for (let i = 0; i < 2; i++) {
+        const one = peerFirst(hang, () => later(100, 'gw'), { headStartMs: 1000, size: () => 1 })
+        await vi.advanceTimersByTimeAsync(1200)
+        await expect(one).resolves.toBe('gw')
+      }
+      expect(peerReadsOn()).toBe(false)
+    } finally {
+      overridePeerReads(null)
+    }
+  })
+
+  it('does not hold a read against the peer when the gateway was as slow (the node behind both stalled)', async () => {
+    vi.useFakeTimers()
+    overridePeerReads(true)
+    try {
+      for (let i = 0; i < 4; i++) {
+        const one = peerFirst(() => later(10_000, 'peer'), () => later(900, 'gw'), { headStartMs: 1000, size: () => 1 })
+        await vi.advanceTimersByTimeAsync(2000)
+        await expect(one).resolves.toBe('gw')
+      }
+      expect(peerReadsOn()).toBe(true)
+    } finally {
+      overridePeerReads(null)
+    }
+  })
+
+  it('still holds a failed peer read against the peer when the gateway was slow', async () => {
+    vi.useFakeTimers()
+    overridePeerReads(true)
+    try {
+      for (let i = 0; i < 3; i++) {
+        const one = peerFirst(() => later(10, 'down', true), () => later(900, 'gw'), { headStartMs: 1000, size: () => 1 })
+        await vi.advanceTimersByTimeAsync(1000)
+        await expect(one).resolves.toBe('gw')
+      }
+      expect(peerReadsOn()).toBe(false)
+    } finally {
+      overridePeerReads(null)
+    }
+  })
+
   it('reports the gateway error when neither serves', async () => {
     vi.useFakeTimers()
     const got = peerFirst(() => later(10, 'peer down', true), () => later(10, 'gateway down', true), { headStartMs: 1000 })
@@ -363,13 +445,13 @@ const PEER_ID = '12D3KooWStivEr79LLQWg8xH8ynEc8tit1GWrDFaxXtE6QNVBmQR'
 const BOOTSTRAP = `/dns4/x.libp2p.direct/tcp/4001/tls/ws/p2p/${PEER_ID}`
 
 /** A kubo stand-in: serves `blocks` over bitswap, each message on an inbound stream of its own. */
-function fakeKubo(blocks: Map<string, Uint8Array>) {
+function fakeKubo(blocks: Map<string, Uint8Array>, peerId = PEER_ID) {
   const state = { dials: 0, failDials: 0, sendThrows: 0, silent: false, closedInbound: 0, wants: [] as string[], cancels: [] as string[] }
   let handler: ((stream: unknown, conn: unknown) => Promise<void>) | undefined
   const listeners: ((e: { detail: { toString: () => string } }) => void)[] = []
   const keyOf = (cid: Uint8Array): string => blockKey({ codec: cid[1] as number, digest: cid.slice(-32) })
   const conn = {
-    remotePeer: { toString: () => PEER_ID },
+    remotePeer: { toString: () => peerId },
     newStream: async () => ({
       send: (bytes: Uint8Array) => {
         if (state.sendThrows > 0) {
@@ -424,8 +506,26 @@ function fakeKubo(blocks: Map<string, Uint8Array>) {
       return conn
     },
   }
-  const disconnect = (): void => listeners.forEach((fn) => fn({ detail: { toString: () => PEER_ID } }))
+  const disconnect = (): void => listeners.forEach((fn) => fn({ detail: { toString: () => peerId } }))
   return { node: node as unknown as PeerNode, state, disconnect }
+}
+
+/** One libp2p node reaching several kubo stand-ins, each dialled by the `/p2p/<id>` of its multiaddr. */
+function kubosBehind(kubos: Record<string, ReturnType<typeof fakeKubo>>): PeerNode {
+  const nodes = Object.values(kubos).map((k) => k.node as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)
+  return {
+    handle: async (...a: unknown[]) => {
+      for (const n of nodes) await n.handle?.(...a)
+    },
+    addEventListener: (...a: unknown[]) => nodes.forEach((n) => void n.addEventListener?.(...a)),
+    stop: async () => undefined,
+    dial: async (mas: { toString(): string }[]) => {
+      const id = /\/p2p\/([^/]+)$/.exec(mas[0]?.toString() ?? '')?.[1] ?? ''
+      const k = kubos[id]
+      if (k === undefined) throw new Error('unknown peer')
+      return (k.node as unknown as { dial: () => Promise<unknown> }).dial()
+    },
+  } as unknown as PeerNode
 }
 
 function dontHaveMessage(cid: Uint8Array): Uint8Array {
@@ -510,6 +610,123 @@ describe('IpfsPeer against a kubo stand-in', () => {
     expect(peer.stats.routingLookups).toBe(0)
   })
 
+  it('reads blocks kept by an earlier visit without asking a peer, and never uses a kept block that does not hash to its CID', async () => {
+    const store = memoryBlockStore()
+    const first = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], store }, fakeKubo(dag.blocks).node)
+    expect(await first.readRange(root, 100_000, 400_000)).toEqual(pack.slice(100_000, 400_000))
+    expect(store.entries.size).toBe(3)
+    const kubo = fakeKubo(dag.blocks)
+    const again = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], store }, kubo.node)
+    expect(await again.readRange(root, 100_000, 400_000)).toEqual(pack.slice(100_000, 400_000))
+    expect(kubo.state.wants).toHaveLength(0)
+    expect(again.stats.storedBlocks).toBe(3)
+    for (const [key, bytes] of store.entries) store.entries.set(key, bytes.map((b) => b ^ 1))
+    const third = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], store }, kubo.node)
+    expect(await third.readRange(root, 100_000, 400_000)).toEqual(pack.slice(100_000, 400_000))
+    expect(kubo.state.wants).toHaveLength(3)
+  })
+
+  describe('block gateways', () => {
+    const asked: string[] = []
+    const gatewayFetch = (bad: string) =>
+      vi.fn(async (url: string) => {
+        asked.push(url)
+        const m = /^https:\/\/([^/]+)\/ipfs\/([^?]+)\?format=raw$/.exec(url)
+        if (m === null) return new Response(null, { status: 400 })
+        const c = CID.parse(m[2] as string)
+        const data = dag.blocks.get(blockKey({ codec: c.code, digest: c.multihash.digest }))
+        if (data === undefined) return new Response(null, { status: 404 })
+        return new Response((m[1] === bad ? data.map((b) => b ^ 1) : data) as BodyInit)
+      })
+    afterEach(() => {
+      asked.length = 0
+      vi.unstubAllGlobals()
+    })
+
+    it('asks the gateways for blocks a stalled peer has not served, and keeps only bytes that hash to the CID', async () => {
+      const kubo = fakeKubo(dag.blocks)
+      kubo.state.silent = true
+      vi.stubGlobal('fetch', gatewayFetch('a.example'))
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://a.example', 'https://b.example'] }, kubo.node)
+      expect(await peer.readRange(root, 100_000, 400_000)).toEqual(pack.slice(100_000, 400_000))
+      expect(asked.every((u) => u.endsWith('?format=raw'))).toBe(true)
+      expect(asked.some((u) => u.startsWith('https://b.example/'))).toBe(true)
+      expect(peer.stats.gatewayBlocks).toBeGreaterThan(0)
+      // The peer's wants for the blocks a gateway served are withdrawn.
+      expect(kubo.state.cancels.length).toBeGreaterThan(0)
+    })
+
+    it('does not let a gateway that never answers hold more blocks than it has slots for back from the next one', async () => {
+      const many = randomBytes(40 * 1024, 11)
+      const small = buildDag(many, 1024, 174)
+      const kubo = fakeKubo(small.blocks)
+      kubo.state.silent = true
+      const stalled: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          const m = /^https:\/\/([^/]+)\/ipfs\/([^?]+)\?format=raw$/.exec(url)
+          if (m === null) return new Response(null, { status: 400 })
+          if (m[1] === 'stall.example') {
+            stalled.push(url)
+            return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+          }
+          const c = CID.parse(m[2] as string)
+          const data = small.blocks.get(blockKey({ codec: c.code, digest: c.multihash.digest }))
+          return data === undefined ? new Response(null, { status: 404 }) : new Response(data as BodyInit)
+        }),
+      )
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://stall.example', 'https://b.example'] }, kubo.node)
+      const began = Date.now()
+      expect(await peer.readRange(CID.decode(cidBytes(small.root)).toString(), 0, many.length)).toEqual(many)
+      // Well inside the 10 s a stalled request holds its slot.
+      expect(Date.now() - began).toBeLessThan(6000)
+      expect(peer.stats.gatewayBlocks).toBeGreaterThan(8)
+    })
+
+    it('once a gateway served a block the peer was late on, asks the gateway that served first, at once', async () => {
+      const many = randomBytes(40 * 1024, 12)
+      const small = buildDag(many, 1024, 174)
+      const kubo = fakeKubo(small.blocks)
+      kubo.state.silent = true
+      const hosts: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          const m = /^https:\/\/([^/]+)\/ipfs\/([^?]+)\?format=raw$/.exec(url)
+          if (m === null) return new Response(null, { status: 400 })
+          hosts.push(m[1] as string)
+          if (m[1] === 'stall.example') {
+            return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))
+          }
+          const c = CID.parse(m[2] as string)
+          const data = small.blocks.get(blockKey({ codec: c.code, digest: c.multihash.digest }))
+          return data === undefined ? new Response(null, { status: 404 }) : new Response(data as BodyInit)
+        }),
+      )
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://stall.example', 'https://b.example'] }, kubo.node)
+      const root = CID.decode(cidBytes(small.root)).toString()
+      expect(await peer.readRange(root, 0, 10)).toEqual(many.slice(0, 10))
+      hosts.length = 0
+      const began = Date.now()
+      expect(await peer.readRange(root, 20_000, 20_010)).toEqual(many.slice(20_000, 20_010))
+      expect(Date.now() - began).toBeLessThan(450)
+      expect(hosts[0]).toBe('b.example')
+      expect(hosts).not.toContain('stall.example')
+    })
+
+    it('never asks a gateway when the peer serves in time', async () => {
+      const kubo = fakeKubo(dag.blocks)
+      const fetcher = gatewayFetch('')
+      vi.stubGlobal('fetch', fetcher)
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: [], gateways: ['https://a.example'] }, kubo.node)
+      expect(await peer.readRange(root, 300_000, 300_010)).toEqual(pack.slice(300_000, 300_010))
+      await new Promise((r) => setTimeout(r, 700))
+      expect(fetcher).not.toHaveBeenCalled()
+      expect(peer.stats.gatewayBlocks ?? 0).toBe(0)
+    })
+  })
+
   it('hurries every read waiting on a shared block, and one that joins after', async () => {
     const kubo = fakeKubo(new Map())
     let answer: (r: Response) => void = () => undefined
@@ -525,6 +742,129 @@ describe('IpfsPeer against a kubo stand-in', () => {
       answer(new Response('', { status: 404 }))
       await Promise.allSettled(reads)
       expect(slow.map((f) => f.mock.calls.length)).toEqual([1, 1, 1])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('asks a pinning service node when the bootstrap peer lacks a root, before any router, and asks it first next time', async () => {
+    const PINNER_ID = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
+    const PINNER = `/dns4/bitswap.pinner.example/tcp/443/wss/p2p/${PINNER_ID}`
+    const kubo = fakeKubo(new Map())
+    const pinner = fakeKubo(dag.blocks, PINNER_ID)
+    const router = vi.fn(() => Promise.resolve(new Response('{"Providers":[]}', { status: 200 })))
+    vi.stubGlobal('fetch', router)
+    try {
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: ['https://r.example'], providers: [PINNER] }, kubosBehind({ [PEER_ID]: kubo, [PINNER_ID]: pinner }))
+      const onSlow = vi.fn()
+      expect(await peer.readRange(root, 0, 10, { onSlow })).toEqual(pack.slice(0, 10))
+      expect(onSlow).toHaveBeenCalledTimes(1)
+      expect(router).not.toHaveBeenCalled()
+      const asked = kubo.state.wants.length
+      const later = vi.fn()
+      expect(await peer.readRange(root, 300_000, 400_000, { onSlow: later })).toEqual(pack.slice(300_000, 400_000))
+      expect(later).not.toHaveBeenCalled()
+      expect(kubo.state.wants).toHaveLength(asked)
+      expect(pinner.state.dials).toBe(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('asks the bootstrap peer first again when it only dropped a block a pinning service node then served', async () => {
+    const PINNER_ID = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
+    const kubo = fakeKubo(dag.blocks)
+    const pinner = fakeKubo(dag.blocks, PINNER_ID)
+    const peer = await IpfsPeer.start(
+      { bootstrap: [BOOTSTRAP], routers: [], providers: [`/dns4/bitswap.pinner.example/tcp/443/wss/p2p/${PINNER_ID}`] },
+      kubosBehind({ [PEER_ID]: kubo, [PINNER_ID]: pinner }),
+    )
+    kubo.state.sendThrows = 1
+    expect(await peer.readRange(root, 0, 10)).toEqual(pack.slice(0, 10))
+    expect(pinner.state.wants).toHaveLength(1)
+    expect(await peer.readRange(root, 300_000, 300_010)).toEqual(pack.slice(300_000, 300_010))
+    expect(pinner.state.wants).toHaveLength(1)
+  })
+
+  it('asks a bootstrap peer that could not be dialled first again, after a pinning service node served the block', async () => {
+    const OTHER_ID = '12D3KooWQYhTNQdmr3ArTeUHRYzFg94BKyTkoWBDWez9kSCVe2Xo'
+    const PINNER_ID = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
+    const kubo = fakeKubo(new Map())
+    const other = fakeKubo(dag.blocks, OTHER_ID)
+    other.state.failDials = 1
+    const pinner = fakeKubo(dag.blocks, PINNER_ID)
+    const peer = await IpfsPeer.start(
+      { bootstrap: [BOOTSTRAP, `/dns4/y.libp2p.direct/tcp/4001/tls/ws/p2p/${OTHER_ID}`], routers: [], providers: [`/dns4/bitswap.pinner.example/tcp/443/wss/p2p/${PINNER_ID}`] },
+      kubosBehind({ [PEER_ID]: kubo, [OTHER_ID]: other, [PINNER_ID]: pinner }),
+    )
+    expect(await peer.readRange(root, 0, 10)).toEqual(pack.slice(0, 10))
+    const fromPinner = pinner.state.wants.length
+    expect(fromPinner).toBeGreaterThan(0)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 11_000)
+    expect(await peer.readRange(root, 300_000, 300_010)).toEqual(pack.slice(300_000, 300_010))
+    expect(pinner.state.wants).toHaveLength(fromPinner)
+    expect(other.state.wants.length).toBeGreaterThan(0)
+  })
+
+  it('never dials a pinning service node for a block the bootstrap peer serves', async () => {
+    const PINNER_ID = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
+    const kubo = fakeKubo(dag.blocks)
+    const pinner = fakeKubo(dag.blocks, PINNER_ID)
+    const peer = await IpfsPeer.start(
+      { bootstrap: [BOOTSTRAP], routers: [], providers: [`/dns4/bitswap.pinner.example/tcp/443/wss/p2p/${PINNER_ID}`] },
+      kubosBehind({ [PEER_ID]: kubo, [PINNER_ID]: pinner }),
+    )
+    expect(await peer.readRange(root, 0, 400_000)).toEqual(pack.slice(0, 400_000))
+    expect(pinner.state.dials).toBe(0)
+  })
+
+  it('drops private multiaddrs from delegated routing before dialling and hardens router fetch', async () => {
+    const kubo = fakeKubo(new Map())
+    const dialed: string[][] = []
+    const origDial = kubo.node.dial
+    kubo.node.dial = (async (mas: { toString(): string }[]) => {
+      dialed.push(mas.map((m) => m.toString()))
+      return origDial(mas as never)
+    }) as typeof kubo.node.dial
+    let fetchInit: RequestInit | undefined
+    const otherPeer = '12D3KooWRn5f3P5m2r5vR9N5P3M7k5h5x8Y3y2w1u9t8s7r6q5p4'
+    vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchInit = init
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            Providers: [
+              {
+                ID: otherPeer,
+                Protocols: ['transport-bitswap'],
+                Addrs: [
+                  '/ip4/127.0.0.1/tcp/4001/wss',
+                  '/ip6/::1/tcp/4001/wss',
+                  '/dns4/internal.local/tcp/4001/tls/ws',
+                  `/dns4/192-168-1-5.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws`,
+                  `/ip4/1.2.3.4/tcp/4001/tls/sni/10-0-0-5.k51qzi5uqu5dl.libp2p.direct/ws`,
+                  `/dns6/fe80--1.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws`,
+                  `/dns6/--1.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws`,
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      )
+    })
+    try {
+      // Public dashhq AutoTLS peer remains dialable while private AutoTLS names are dropped.
+      expect(browserDialable(`/dns4/178-128-228-195.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws/p2p/${otherPeer}`)).toBe(true)
+      expect(browserDialable(`/dns4/192-168-1-5.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws/p2p/${otherPeer}`)).toBe(false)
+      expect(browserDialable(`/ip4/1.2.3.4/tcp/4001/tls/sni/10-0-0-5.k51qzi5uqu5dl.libp2p.direct/ws/p2p/${otherPeer}`)).toBe(false)
+      expect(browserDialable(`/dns6/fe80--1.k51qzi5uqu5dl.libp2p.direct/tcp/4001/tls/ws/p2p/${otherPeer}`)).toBe(false)
+      const peer = await IpfsPeer.start({ bootstrap: [BOOTSTRAP], routers: ['https://r.example'] }, kubo.node)
+      await expect(peer.readRange(root, 0, 10)).rejects.toThrow(/no IPFS peer served/)
+      expect(fetchInit).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })
+      // Only the bootstrap peer was dialled; none of the private provider addresses reached `node.dial`.
+      expect(dialed).toEqual([[BOOTSTRAP]])
     } finally {
       vi.unstubAllGlobals()
     }

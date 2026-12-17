@@ -19,11 +19,16 @@
 //! first wait checks it and gives up at once when it does not answer. A write keeps its
 //! nonce-spent probe before every re-send, so it cannot land twice.
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dash_sdk::dapi_client::{AddressList, DapiClientError};
+use dash_sdk::dpp::core_types::validator_set::v0::ValidatorSetV0Getters;
 use dash_sdk::error::ContextProviderError;
+use dash_sdk::platform::FetchUnproved;
+use dash_sdk::query_types::{CurrentQuorumsInfo, NoParamQuery};
+use dash_sdk::{RequestSettings, Sdk};
 use rs_sdk_trusted_context_provider::TrustedHttpContextProvider;
 
 /// The pauses between one loop's retries after a quorum miss: its pacing, within
@@ -295,6 +300,271 @@ pub(super) async fn wait_for_quorum(label: &str, waits: &[Duration], n: usize) -
     true
 }
 
+// ---------------------------------------------------------------------------
+// Two-source quorum key cross-check (parity with forge-web/lib/view/quorum-check.ts)
+// ---------------------------------------------------------------------------
+
+/// Minimum Platform protocol version accepted for a quorum cross-check second opinion.
+pub const MIN_QUORUM_CHECK_PROTOCOL: u32 = 14;
+
+/// Maximum age of a DAPI node's latest block before its quorum list is rejected as stale
+/// (31 minutes, matching the SDK's `DEFAULT_METADATA_TIME_TOLERANCE_MS`).
+pub const DAPI_METADATA_MAX_AGE_MS: u64 = 31 * 60 * 1000;
+
+/// Pauses before re-reading both lists after they disagreed on which quorums exist.
+const CROSS_CHECK_RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
+
+/// One quorum's threshold public key, both lowercase hex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuorumKey {
+    pub hash: String,
+    pub key: String,
+    pub height: u64,
+}
+
+/// Comparison between the primary trust anchor (quorum service) and an independent DAPI node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuorumComparison {
+    /// Every primary quorum appears in the second source with the identical threshold key.
+    Agree { overlap: usize },
+    /// Duplicate quorum hash in either list, or conflicting keys for a shared quorum hash.
+    Mismatch { quorums: Vec<String> },
+    /// Primary is empty or lists a quorum hash absent from the second source (e.g. rotation lag).
+    Unconfirmed { quorums: Vec<String> },
+}
+
+/// Outcome of a two-source quorum key cross-check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuorumCrossCheck {
+    /// Both sources answered and agree on every quorum listed by the primary anchor.
+    Agreed { primary: String, overlap: usize },
+    /// Only the primary answered (DAPI did not answer or its metadata was stale/incompatible).
+    Single { primary: String, reason: String },
+    /// The two sources disagreed on at least one quorum's threshold public key.
+    Mismatch {
+        primary: String,
+        quorums: Vec<String>,
+    },
+    /// The comparison could not complete (primary unreachable or lists stayed out of sync).
+    Unavailable { reason: String },
+}
+
+fn duplicate_hashes(list: &[QuorumKey]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut dupes = BTreeSet::new();
+    for item in list {
+        let h = item.hash.to_ascii_lowercase();
+        if !seen.insert(h.clone()) {
+            dupes.insert(h);
+        }
+    }
+    dupes.into_iter().collect()
+}
+
+/// Compare the primary anchor's quorum list with an independent DAPI node's list. Every primary
+/// quorum must appear in `second` with the identical threshold key; extra quorums in `second`
+/// are harmless; duplicate hashes on either side are reported as a mismatch.
+#[must_use]
+pub fn compare_quorum_keys(primary: &[QuorumKey], second: &[QuorumKey]) -> QuorumComparison {
+    let mut dupes: BTreeSet<String> = duplicate_hashes(primary).into_iter().collect();
+    dupes.extend(duplicate_hashes(second));
+    if !dupes.is_empty() {
+        return QuorumComparison::Mismatch {
+            quorums: dupes.into_iter().collect(),
+        };
+    }
+    let by_hash: HashMap<String, String> = second
+        .iter()
+        .map(|q| (q.hash.to_ascii_lowercase(), q.key.to_ascii_lowercase()))
+        .collect();
+    let mismatched: Vec<String> = primary
+        .iter()
+        .filter_map(|q| {
+            let h = q.hash.to_ascii_lowercase();
+            let k = q.key.to_ascii_lowercase();
+            by_hash
+                .get(&h)
+                .filter(|other| other.as_str() != k)
+                .map(|_| h)
+        })
+        .collect();
+    if !mismatched.is_empty() {
+        return QuorumComparison::Mismatch {
+            quorums: mismatched,
+        };
+    }
+    let unconfirmed: Vec<String> = primary
+        .iter()
+        .filter_map(|q| {
+            let h = q.hash.to_ascii_lowercase();
+            (!by_hash.contains_key(&h)).then_some(h)
+        })
+        .collect();
+    if !unconfirmed.is_empty() || primary.is_empty() {
+        return QuorumComparison::Unconfirmed {
+            quorums: unconfirmed,
+        };
+    }
+    QuorumComparison::Agree {
+        overlap: primary.len(),
+    }
+}
+
+/// Why a DAPI node's metadata disqualifies its answer as a fair second opinion, or `None` when
+/// acceptable. A block time ahead of `now_ms` is tolerated (local clock skew).
+#[must_use]
+pub fn metadata_fault(
+    protocol_version: u32,
+    time_ms: u64,
+    chain_id: &str,
+    now_ms: u64,
+    expected_chain_id: Option<&str>,
+) -> Option<String> {
+    if protocol_version != 0 && protocol_version < MIN_QUORUM_CHECK_PROTOCOL {
+        return Some(format!(
+            "node runs protocol {protocol_version}, below {MIN_QUORUM_CHECK_PROTOCOL}"
+        ));
+    }
+    if time_ms != 0 && now_ms.saturating_sub(time_ms) > DAPI_METADATA_MAX_AGE_MS {
+        let mins = now_ms.saturating_sub(time_ms) / 60_000;
+        return Some(format!("node's latest block is {mins} minutes old"));
+    }
+    if let Some(want) = expected_chain_id.filter(|s| !s.is_empty()) {
+        if !chain_id.is_empty() && chain_id != want {
+            return Some(format!("node reports chain {chain_id}, not {want}"));
+        }
+    }
+    None
+}
+
+fn quorum_host(url: &str) -> String {
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let authority = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(without_scheme);
+    if authority.is_empty() {
+        trimmed.to_string()
+    } else {
+        authority.to_string()
+    }
+}
+
+fn is_hex(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn now_epoch_ms() -> u64 {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    u64::try_from(millis).unwrap_or(u64::MAX)
+}
+
+async fn fetch_primary_keys(
+    provider: &TrustedHttpContextProvider,
+) -> std::result::Result<Vec<QuorumKey>, String> {
+    let resp = provider
+        .fetch_current_quorums()
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut keys = Vec::with_capacity(resp.data.len());
+    for q in resp.data {
+        if !is_hex(&q.quorum_hash) || q.key.len() != 96 || !is_hex(&q.key) {
+            return Err("quorum service returned a malformed quorum entry".into());
+        }
+        keys.push(QuorumKey {
+            hash: q.quorum_hash.to_ascii_lowercase(),
+            key: q.key.to_ascii_lowercase(),
+            height: q.height,
+        });
+    }
+    Ok(keys)
+}
+
+async fn fetch_dapi_keys(
+    sdk: &Sdk,
+    expected_chain_id: Option<&str>,
+) -> std::result::Result<Vec<QuorumKey>, String> {
+    let (maybe_info, meta) = CurrentQuorumsInfo::fetch_unproved_with_settings(
+        sdk,
+        NoParamQuery,
+        RequestSettings::default(),
+    )
+    .await
+    .map_err(|e| format!("DAPI getCurrentQuorumsInfo failed: {e}"))?;
+    if let Some(fault) = metadata_fault(
+        meta.protocol_version,
+        meta.time_ms,
+        &meta.chain_id,
+        now_epoch_ms(),
+        expected_chain_id,
+    ) {
+        return Err(fault);
+    }
+    let info = maybe_info.ok_or_else(|| "DAPI returned no quorum info".to_string())?;
+    let keys: Vec<QuorumKey> = info
+        .validator_sets
+        .iter()
+        .map(|vs| QuorumKey {
+            hash: hex::encode(vs.quorum_hash()),
+            key: hex::encode(vs.threshold_public_key().to_bytes()),
+            height: u64::from(vs.core_height()),
+        })
+        .collect();
+    if keys.is_empty() {
+        return Err("DAPI returned no validator sets".into());
+    }
+    Ok(keys)
+}
+
+/// Cross-check the configured quorum service against an independent DAPI `getCurrentQuorumsInfo`
+/// call, retrying briefly across a rotation boundary.
+pub(super) async fn cross_check(
+    sdk: &Sdk,
+    provider: &TrustedHttpContextProvider,
+    base_url: &str,
+    expected_chain_id: Option<&str>,
+) -> QuorumCrossCheck {
+    let primary = quorum_host(base_url);
+    for attempt in 0..=CROSS_CHECK_RETRIES.len() {
+        let first = match fetch_primary_keys(provider).await {
+            Ok(k) => k,
+            Err(e) => {
+                return QuorumCrossCheck::Unavailable {
+                    reason: format!("{primary} did not answer ({e})"),
+                };
+            }
+        };
+        let second = match fetch_dapi_keys(sdk, expected_chain_id).await {
+            Ok(k) => k,
+            Err(reason) => {
+                return QuorumCrossCheck::Single { primary, reason };
+            }
+        };
+        match compare_quorum_keys(&first, &second) {
+            QuorumComparison::Agree { overlap } => {
+                return QuorumCrossCheck::Agreed { primary, overlap };
+            }
+            QuorumComparison::Mismatch { quorums } => {
+                return QuorumCrossCheck::Mismatch { primary, quorums };
+            }
+            QuorumComparison::Unconfirmed { .. } => {
+                if let Some(&pause) = CROSS_CHECK_RETRIES.get(attempt) {
+                    tokio::time::sleep(pause).await;
+                }
+            }
+        }
+    }
+    QuorumCrossCheck::Unavailable {
+        reason: "the two key sources listed different quorums (a quorum rotation one of them had not caught up with)".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,5 +681,96 @@ mod tests {
         );
         let total: Duration = QUORUM_WAITS.iter().sum();
         assert!(total + Duration::from_secs(20) >= QUORUM_BUDGET);
+    }
+
+    #[test]
+    fn compare_quorum_keys_matches_web_semantics() {
+        let q = |h: &str, k: &str| QuorumKey {
+            hash: h.into(),
+            key: k.into(),
+            height: 100,
+        };
+        // Exact match (case-insensitive) and extra quorums on second side are fine.
+        assert_eq!(
+            compare_quorum_keys(
+                &[q("AA", "11"), q("BB", "22")],
+                &[q("aa", "11"), q("bb", "22"), q("cc", "33")],
+            ),
+            QuorumComparison::Agree { overlap: 2 }
+        );
+        // Key mismatch on a shared quorum hash.
+        assert_eq!(
+            compare_quorum_keys(&[q("aa", "11")], &[q("aa", "99")]),
+            QuorumComparison::Mismatch {
+                quorums: vec!["aa".into()]
+            }
+        );
+        // Duplicate hash on either side is a mismatch.
+        assert_eq!(
+            compare_quorum_keys(&[q("aa", "11"), q("AA", "11")], &[q("aa", "11")]),
+            QuorumComparison::Mismatch {
+                quorums: vec!["aa".into()]
+            }
+        );
+        assert_eq!(
+            compare_quorum_keys(&[q("aa", "11")], &[q("aa", "11"), q("aa", "22")]),
+            QuorumComparison::Mismatch {
+                quorums: vec!["aa".into()]
+            }
+        );
+        // Primary listing a quorum absent from second (rotation lag) or empty primary.
+        assert_eq!(
+            compare_quorum_keys(&[q("aa", "11"), q("bb", "22")], &[q("aa", "11")]),
+            QuorumComparison::Unconfirmed {
+                quorums: vec!["bb".into()]
+            }
+        );
+        assert_eq!(
+            compare_quorum_keys(&[], &[q("aa", "11")]),
+            QuorumComparison::Unconfirmed { quorums: vec![] }
+        );
+    }
+
+    #[test]
+    fn metadata_fault_rejects_old_protocol_stale_blocks_and_wrong_chain() {
+        let now = 1_800_000_000_000;
+        assert_eq!(
+            metadata_fault(14, now - 10_000, "evo1", now, Some("evo1")),
+            None
+        );
+        // Future block time is local clock skew, not a node fault.
+        assert_eq!(
+            metadata_fault(14, now + 120_000, "evo1", now, Some("evo1")),
+            None
+        );
+        assert!(metadata_fault(13, now, "evo1", now, Some("evo1"))
+            .unwrap()
+            .contains("below 14"));
+        assert!(metadata_fault(
+            14,
+            now - DAPI_METADATA_MAX_AGE_MS - 60_000,
+            "evo1",
+            now,
+            Some("evo1")
+        )
+        .unwrap()
+        .contains("minutes old"));
+        assert!(
+            metadata_fault(14, now, "dash-testnet-51", now, Some("evo1"))
+                .unwrap()
+                .contains("not evo1")
+        );
+    }
+
+    #[test]
+    fn quorum_host_extracts_authority() {
+        assert_eq!(
+            quorum_host("https://quorums.mainnet.networks.dash.org/"),
+            "quorums.mainnet.networks.dash.org"
+        );
+        assert_eq!(
+            quorum_host("http://127.0.0.1:3000/quorums?x=1"),
+            "127.0.0.1:3000"
+        );
     }
 }

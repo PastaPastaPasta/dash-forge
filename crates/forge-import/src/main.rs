@@ -1,6 +1,7 @@
-//! `forge-import`: mirror a GitHub repository or a GitLab project into forge-v2 (once, or
+//! `forge-import`: mirror a GitHub repository or a GitLab project into Dash Forge (once, or
 //! incrementally from CI), or run the gist author-claim check.
 
+use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -18,7 +19,7 @@ use forge_import::summary::{Status, Summary};
 #[command(
     name = "forge-import",
     version = env!("DASH_FORGE_VERSION"),
-    about = "Mirror a GitHub repository or a GitLab project into Dash Forge (forge-v2)",
+    about = "Mirror a GitHub repository or a GitLab project into Dash Forge",
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
@@ -37,7 +38,7 @@ struct Cli {
 #[derive(Debug, clap::Args)]
 #[allow(clippy::struct_excessive_bools)] // independent command-line flags
 struct RunArgs {
-    /// Destination forge-v2 repository: `owner/name`, `dash://owner/name`, a repo id, or a
+    /// Destination Dash Forge repository: `owner/name`, `dash://owner/name`, a repo id, or a
     /// bare name (yours). Created when missing and you are the owner. Default: the source's
     /// name.
     #[arg(long, alias = "repo-name")]
@@ -52,7 +53,7 @@ struct RunArgs {
     gitlab: source::GitlabOptions,
 
     /// Incremental state file: only items updated at the source since the last successful
-    /// run are read. Optional; what is already mirrored is always decided on chain. The
+    /// run are read. Optional; what is already mirrored is always checked on Dash Platform. The
     /// source read is also kept beside it (`<state>.source.json`, up to a day) until a run
     /// completes, so a restarted run reads only what changed since instead of everything.
     #[arg(long)]
@@ -120,7 +121,7 @@ struct NetArgs {
     #[arg(long, global = true)]
     identity: Option<PathBuf>,
 
-    /// Network (default: `DASH_FORGE_NETWORK`, else testnet).
+    /// Network (default: `DASH_FORGE_NETWORK`, else mainnet).
     #[arg(long, global = true, value_parser = ["testnet", "mainnet", "devnet"])]
     network: Option<String>,
 
@@ -135,7 +136,7 @@ struct NetArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Check a GitHub author claim (signed gist challenge).
+    /// Disabled until cryptographic on-chain author-claim verification is implemented (issue #915).
     Claim {
         /// The GitHub login being claimed.
         login: String,
@@ -191,8 +192,12 @@ fn finish(summary: &Summary, json: Option<&PathBuf>) -> ExitCode {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // Runs unattended (the Mirror Action): a sealed key file needs DASH_FORGE_PASSPHRASE.
-    forge_core::sealed::forbid_prompts();
+    // Unattended/CI runs (no interactive terminal, or CI env set) must never block on a
+    // passphrase prompt: a sealed key file needs DASH_FORGE_PASSPHRASE there. Interactive
+    // terminal runs may prompt cleanly.
+    if !std::io::stdin().is_terminal() || std::env::var_os("CI").is_some() {
+        forge_core::sealed::forbid_prompts();
+    }
     forge_core::logging::init_cli();
     match Box::pin(run(Cli::parse())).await {
         Ok(code) => code,
@@ -209,12 +214,10 @@ async fn main() -> ExitCode {
 async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Some(Command::Claim { login, gist }) => {
-            let c = forge_import::claim::verify(&login, &gist)?;
-            println!(
-                "author claim verified: github {} → dash identity {}",
-                c.github_login, c.identity_id
-            );
-            Ok(ExitCode::SUCCESS)
+            let Err(err) = forge_import::claim::verify(&login, &gist) else {
+                anyhow::bail!("{}", forge_import::claim::DISABLED_REASON);
+            };
+            Err(err)
         }
         None => {
             let spec = cli.source.context(
@@ -239,7 +242,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 key: key(&r.net),
                 concurrency: r.concurrency,
             };
-            forge_core::user_error::set_network(&cfg.network.network);
+            forge_core::user_error::set_network_target(&cfg.network);
             forge_core::fiat::initialize(&cfg.network.network, None, forge_core::fiat::Mode::Wait);
             Ok(finish(&importer::run(&cfg).await, r.summary_json.as_ref()))
         }
@@ -347,5 +350,18 @@ mod tests {
         ])
         .unwrap();
         assert!(source::parse("a/b", &allowed.run.gitlab).is_ok());
+    }
+
+    #[tokio::test]
+    async fn claim_subcommand_refuses_and_never_succeeds() {
+        let cli =
+            Cli::try_parse_from(["forge-import", "claim", "octocat", "--gist", "abc123"]).unwrap();
+        let err = run(cli).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("disabled"), "{msg}");
+        assert!(
+            msg.contains("https://github.com/PastaPastaPasta/dash-forge/issues/915"),
+            "{msg}"
+        );
     }
 }

@@ -145,6 +145,12 @@ fn real_main(cli: &Cli) -> Result<()> {
              check run cannot carry a log, so its logs are never uploaded"
         );
     }
+    if !cfg.reset_toolcache && cfg.repos.iter().any(|r| !r.trusted_refs.is_empty()) {
+        eprintln!(
+            "forge-runner: warning: reset_toolcache = false while trusted_refs is set; untrusted \
+             runs can poison act-toolcache for later trusted runs"
+        );
+    }
     match &cli.command {
         Cmd::Watch { once } => watch(&cfg, *once),
         Cmd::Run {
@@ -153,54 +159,15 @@ fn real_main(cli: &Cli) -> Result<()> {
             sha,
             pr,
             check,
-        } => {
-            let r = cfg
-                .repos
-                .iter()
-                .find(|r| &r.repo == repo)
-                .with_context(|| format!("{repo} is not in {}", cli.config.display()))?;
-            let trig = match (refname, sha, pr) {
-                (Some(refname), Some(sha), _) => run::Trigger::Push(watch::Push {
-                    refname: refname.clone(),
-                    oid: sha.to_ascii_lowercase(),
-                    before: None,
-                }),
-                (_, _, Some(n)) => {
-                    let mut pr = run::view_pull(&cfg, r, *n)?;
-                    anyhow::ensure!(pr.state == "open", "PR #{n} is {}, not open", pr.state);
-                    pr.head_oid = pr.head_oid.to_ascii_lowercase();
-                    let members = run::list_members(&cfg, r)?;
-                    run::Trigger::Pull {
-                        author: run::author_of(&members, &pr.author),
-                        event: Box::new(watch::PullEvent {
-                            action: "opened",
-                            before: None,
-                            pr,
-                        }),
-                    }
-                }
-                _ => anyhow::bail!("give --ref and --sha, or --pr"),
-            };
-            let opts = run::RunOpts {
-                only: check.clone(),
-                requested_by: None,
-                rerun: pr.is_some() && check.is_some(),
-            };
-            let ran = run_locked(&cfg, r, &trig, &opts)?;
-            for (name, conclusion) in &ran.checks {
-                println!("{name}\t{conclusion}");
-            }
-            // A report kept undelivered is resent only by a runner polling this state_dir.
-            let kept = pending::count(&cfg.state_dir, &r.repo);
-            if kept > 0 {
-                anyhow::bail!(
-                    "{kept} check report(s) of {} could not be delivered; they are kept in {} and resent by `forge-runner` polling this state_dir",
-                    r.repo,
-                    pending::path(&cfg.state_dir, &r.repo).display()
-                );
-            }
-            Ok(())
-        }
+        } => cmd_run(
+            &cfg,
+            &cli.config,
+            repo,
+            refname.as_deref(),
+            sha.as_deref(),
+            *pr,
+            check.as_deref(),
+        ),
         Cmd::Push {
             repo,
             branch,
@@ -229,6 +196,73 @@ fn real_main(cli: &Cli) -> Result<()> {
             )
         }
     }
+}
+
+/// Handle `forge-runner run` for a manual commit or pull request run.
+fn cmd_run(
+    cfg: &Config,
+    config_path: &std::path::Path,
+    repo: &str,
+    refname: Option<&str>,
+    sha: Option<&str>,
+    pr: Option<u64>,
+    check: Option<&str>,
+) -> Result<()> {
+    let r = cfg
+        .repos
+        .iter()
+        .find(|r| r.repo == repo)
+        .with_context(|| format!("{repo} is not in {}", config_path.display()))?;
+    let trig = match (refname, sha, pr) {
+        (Some(refname), Some(sha), _) => {
+            let oid = sha.to_ascii_lowercase();
+            run::validate_oid(&oid, "--sha")?;
+            run::Trigger::Push(watch::Push {
+                refname: refname.to_string(),
+                oid,
+                before: None,
+            })
+        }
+        (_, _, Some(n)) => {
+            let mut pr = run::view_pull(cfg, r, n)?;
+            anyhow::ensure!(pr.state == "open", "PR #{n} is {}, not open", pr.state);
+            pr.head_oid = pr.head_oid.to_ascii_lowercase();
+            run::validate_oid(&pr.head_oid, "PR head_oid")?;
+            if let Some(real) = pr.real_head_oid.as_mut() {
+                *real = real.to_ascii_lowercase();
+                run::validate_oid(real, "PR real_head_oid")?;
+            }
+            let members = run::list_members(cfg, r)?;
+            run::Trigger::Pull {
+                author: run::author_of(&members, &pr.author),
+                event: Box::new(watch::PullEvent {
+                    action: "opened",
+                    before: None,
+                    pr,
+                }),
+            }
+        }
+        _ => anyhow::bail!("give --ref and --sha, or --pr"),
+    };
+    let opts = run::RunOpts {
+        only: check.map(str::to_string),
+        requested_by: None,
+        rerun: pr.is_some() && check.is_some(),
+    };
+    let ran = run_locked(cfg, r, &trig, &opts)?;
+    for (name, conclusion) in &ran.checks {
+        println!("{name}\t{conclusion}");
+    }
+    // A report kept undelivered is resent only by a runner polling this state_dir.
+    let kept = pending::count(&cfg.state_dir, &r.repo);
+    if kept > 0 {
+        anyhow::bail!(
+            "{kept} check report(s) of {} could not be delivered; they are kept in {} and resent by `forge-runner` polling this state_dir",
+            r.repo,
+            pending::path(&cfg.state_dir, &r.repo).display()
+        );
+    }
+    Ok(())
 }
 
 /// A repository is never polled for a wake within this long of its last poll.
@@ -386,12 +420,15 @@ fn run_locked(
     opts: &run::RunOpts,
 ) -> Result<run::Ran> {
     locked(cfg, repo, |dir| {
-        run::reset_toolcache(cfg);
+        run::reset_toolcache(cfg)?;
         let run_dir = dir
             .join("runs")
             .join(format!("{}-{}", std::process::id(), run::now_ms()));
         std::fs::create_dir_all(&run_dir)?;
         let result = run::run(cfg, repo, trig, opts, &run_dir);
+        if let Err(e) = run::reset_toolcache(cfg) {
+            eprintln!("forge-runner: warning: post-run toolcache reset failed: {e:#}");
+        }
         let _ = std::fs::remove_dir_all(&run_dir);
         result
     })
@@ -919,6 +956,12 @@ fn rerun_triggers(
     members: &mut Option<run::Members>,
 ) -> Result<std::result::Result<RerunPlan, String>> {
     let sha = req.sha.to_ascii_lowercase();
+    if !run::is_valid_oid(&sha) {
+        return Ok(Err(format!(
+            "re-run request has invalid commit id {:?}",
+            req.sha
+        )));
+    }
     let mut pr = match run::view_pull(cfg, repo, req.number) {
         Ok(pr) => pr,
         // a members-only PR this identity cannot read: it never runs here, so nothing waits on it
@@ -928,6 +971,12 @@ fn rerun_triggers(
         Err(e) => return Err(e),
     };
     pr.head_oid = pr.head_oid.to_ascii_lowercase();
+    if !run::is_valid_oid(&pr.head_oid) {
+        return Ok(Err(format!(
+            "pull request has invalid head_oid {:?}",
+            pr.head_oid
+        )));
+    }
     if pr.state != "open" {
         return Ok(Err(format!("the pull request is {}", pr.state)));
     }

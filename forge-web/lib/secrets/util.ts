@@ -160,6 +160,11 @@ export function base58Decode(s: string): Uint8Array | null {
   return out
 }
 
+/** Single SHA-256. */
+export function sha256Bytes(data: Uint8Array): Uint8Array {
+  return sha256(data)
+}
+
 /** Double SHA-256. */
 export function sha256d(data: Uint8Array): Uint8Array {
   return sha256(sha256(data))

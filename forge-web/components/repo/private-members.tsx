@@ -15,6 +15,8 @@
  * needs the current key in this browser.
  */
 
+import { Ticked } from '@/components/ui/ticked'
+import { PrivateSettingsLink } from '@/components/private-settings-link'
 import { useEffect, useMemo, useState } from 'react'
 import { KeyRound } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
@@ -58,6 +60,7 @@ import { writeContractKind } from '@/lib/layout'
 import { DOC } from '@/lib/repo'
 import { previewDelete } from '@/lib/sdk'
 import { Author } from '@/components/author'
+import { OwnerAuthor } from '@/components/org/owner-author'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -136,7 +139,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
   const planned = (): PrivateWriteContext | null => (write.context === null ? null : { ...write.context, environmentsPlanned: envFlow.envsPlanned })
   const idError = person.error
   const keyCheck = useAsync(
-    () => hasUsableEncryptionKey(sdk!, repo.forge.core, trimmed),
+    () => hasUsableEncryptionKey(sdk!, repo.forge, trimmed),
     [ready, trimmed],
     { enabled: ready && sdk !== null && trimmed !== '' && idError === null },
   )
@@ -168,7 +171,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
     try {
       const exclude = effect === 'rotate-exclude' ? [removing.member] : []
       const from = chainFrom(session, removing.member, removing.role)
-      return { plan: planRotation(session, identity, exclude, repo.forge.core, write.context.ops.keyIds, from), error: null }
+      return { plan: planRotation(session, identity, exclude, repo.forge, write.context.ops.keyIds, from), error: null }
     } catch (e) {
       return { plan: null, error: e instanceof Error ? e.message : String(e) }
     }
@@ -199,7 +202,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
       <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
         {session.members.map((m) => (
           <div key={`${m.role}:${m.identity}`} className="flex items-center gap-3 border-b border-anvil-100 px-4 py-2.5 last:border-b-0 dark:border-anvil-850">
-            <Author identityId={m.identity} link={false} />
+            {m.identity === repo.ownerId ? <OwnerAuthor ownerId={m.identity} link={false} /> : <Author identityId={m.identity} link={false} />}
             <RoleBadge role={m.role} owner={m.identity === repo.ownerId} />
             {m.identity !== repo.ownerId && isOwner ? (
               <Button
@@ -247,13 +250,13 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
           <ResolvedPerson person={person} />
           {noKey ? (
             <p className="mt-2 text-[12px] text-caution-700 dark:text-caution-400" data-testid="member-no-key">
-              {noEncryptionKeyMessage(shortId(trimmed))}
+              <Ticked text={noEncryptionKeyMessage(shortId(trimmed))} />
             </p>
           ) : null}
           {keyCheck.error ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">Couldn&apos;t read that identity: {keyCheck.error}</p> : null}
           {awaiting !== trimmed ? <ConsentCheck identity={trimmed !== '' && idError === null ? trimmed : null} check={consent} /> : null}
           {locked ? (
-            <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">Unlock with your encryption key (Settings → Members-only and private content) to add or remove members.</p>
+            <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">To add or remove members, add or unlock your encryption key in <PrivateSettingsLink />.</p>
           ) : null}
           <Invitations
             repo={repo}
@@ -327,7 +330,7 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
               )
         }
         cost={
-          removing === null
+          removalPlan.error !== null ? 'pending' : removing === null
             ? null
             : envFlow.cost(
                 removalPlan.plan === null && memberDocOf(removing.role) === 'writer'
@@ -336,7 +339,9 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
               )
         }
         confirmLabel={envFlow.confirmLabel('Sign & remove', 'remove')}
-        blocked={envFlow.blocked}
+        blocked={removalPlan.error !== null
+          ? <p className="text-dense text-danger-700 dark:text-danger-400" role="alert">{removalPlan.error}</p>
+          : envFlow.blocked}
         onConfirm={async (intent) => {
           const context = planned()
           if (context === null || removing === null) throw new Error('unlock with your encryption key first')
@@ -351,18 +356,16 @@ export function PrivateMembers({ home, session }: { home: RepoHome; session: Pri
           }
         }}
       >
-        {/* The environments the removal saves again, what it can't, and what they could read. */}
+        {removing?.role === 'maintainer' ? <VanishingNote session={session} leaving={removing.member} /> : null}
+        {removing !== null && removalPlan.plan !== null && removalPlan.plan.unreachable.length > 0 ? (
+          <p className="text-[12px] text-caution-700 dark:text-caution-400">
+            {plural(removalPlan.plan.unreachable.length, 'remaining member')} {removalPlan.plan.unreachable.length === 1 ? 'has' : 'have'} no
+            encryption key and won&apos;t get the new key.
+          </p>
+        ) : null}
         <MemberEnvPlanView flow={envFlow} />
       </ConfirmDialog>
       <MemberEnvOutcomeView home={home} flow={envFlow} />
-      {removing?.role === 'maintainer' ? <VanishingNote session={session} leaving={removing.member} /> : null}
-      {removing !== null && removalPlan.error !== null ? <p className="text-[12px] text-danger-700 dark:text-danger-400">{removalPlan.error}</p> : null}
-      {removing !== null && removalPlan.plan !== null && removalPlan.plan.unreachable.length > 0 ? (
-        <p className="text-[12px] text-caution-700 dark:text-caution-400">
-          {plural(removalPlan.plan.unreachable.length, 'remaining member')} {removalPlan.plan.unreachable.length === 1 ? 'has' : 'have'} no
-          encryption key and won&apos;t get the new key.
-        </p>
-      ) : null}
       {steps.length > 0 ? (
         <ol className="space-y-0.5 text-[12px] text-anvil-500 dark:text-anvil-400" aria-live="polite">
           {steps.map((s, i) => (

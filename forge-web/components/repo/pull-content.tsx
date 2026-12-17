@@ -20,6 +20,8 @@
  * plaintext by design.
  */
 
+import { Ticked } from '@/components/ui/ticked'
+import { checkoutCommand, prMergeCommand } from '@/lib/view/repo-commands'
 import { aliasedReader } from '@/lib/view/blind-reader'
 import { membersLane } from '@/lib/repo'
 import { blindBook } from '@/lib/repo/members-blinds'
@@ -59,6 +61,7 @@ import {
   MessageSquareDashed,
 } from 'lucide-react'
 import { STATE_FILL, STATE_TEXT } from '@/lib/design/state'
+import { namedAction, stateChangeTitle, type SpendActionLabels, type TagSigner } from '@/lib/spend-toast'
 
 import type { PullThread, RepoHome, TimelineItem } from '@/lib/view'
 import type { HomeReloadOptions } from '@/hooks/use-repo'
@@ -74,7 +77,8 @@ import { setHidden } from '@/lib/repo/moderation'
 import { moderationBlocked } from '@/lib/repo/moderation-fold'
 import { isHiddenByHide } from '@/lib/view/issues-view'
 import type { HideReason } from '@/lib/rules/moderation'
-import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge } from '@/lib/view/pull-actions'
+import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge, verdictSummary } from '@/lib/view/pull-actions'
+import { nextStepTone, PullNextStep } from '@/components/repo/pull-next-step'
 import {
   baseRefReaders,
   openPullsOnBranch,
@@ -111,7 +115,7 @@ import {
   type VerdictInput,
 } from '@/lib/repo'
 import { checksPhrase, expectedChecks, readCheckRuns, requiredSources, summarizeChecks, type ChecksSummary } from '@/lib/repo/checks'
-import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, readBranchState, readBranchTip, readBranchUpdates, type BranchWrite } from '@/lib/repo/source-branch'
+import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, readBranchState, readBranchTip, readBranchUpdates, readPrivateBranchState, type BranchWrite } from '@/lib/repo/source-branch'
 import { probeBranch, refStateKey } from '@/lib/repo/head-probe'
 import type { Event, EventKind, Holdings, RefState } from '@/lib/rules'
 import { POST_AS_COMMENT, ROLE_LABEL, capabilitiesOf, memberMayWriteEvent, verdictRefusal } from '@/lib/rules/roles'
@@ -119,7 +123,7 @@ import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { isApprover, linkedIssues, RoleOracle, type ChecksState, type CodeOwnerStatus, type Policy, type PolicyStatus } from '@/lib/rules/v2'
 import { checksState } from '@/lib/rules/parity'
 import { pendingReruns, rerunCounts } from '@/lib/rules/ci-rerun'
-import { SupersededWriteError, UnconfirmedWriteError, previewCreate, previewCredits, previewDelete, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
+import { SupersededWriteError, UnconfirmedWriteError, addCosts, previewCreate, previewCredits, previewDelete, shownCredits, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
 import { commentEditDrops, pullSinceYourReview } from '@/lib/view/issues-view'
 import { totalHidden } from '@/lib/repo/private-content'
 import { ForwardButton } from '@/components/repo/letter-picker'
@@ -141,10 +145,13 @@ import { foldMirroredReviews, mirroredCommentText, nestThreadReplies } from '@/l
 import { shownHunk } from '@/lib/view/diff-hunk'
 import { BODY_MAX, utf8Length } from '@/lib/view/issue-query'
 import { readUntil, retryWhileMissing } from '@/lib/view/retry'
+import { announcePullChanged, onPullChanged, standingOf, STALE_AFTER_HIDDEN_MS, type PullStanding } from '@/lib/view/pull-changed'
 import { createdDraftGate, draftStillLanding, isJustCreatedPull } from '@/lib/view/created-pull'
 import { forgetShownOwnReviews, ownReviewScope, rememberOwnReview, unshownOwnReviews, type OwnReview } from '@/lib/view/own-reviews'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
+import { useMarkThreadSeen } from '@/hooks/use-inbox'
+import { threadSeenAt } from '@/lib/view/thread-seen'
 import { useHeadProbe } from '@/hooks/use-head-probe'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
@@ -312,6 +319,8 @@ export function PullContent({
   const refreshed = useRef(false)
   // Replies posted from the members-only page (a PR this reader cannot open), waited for alike.
   const replies = useRef<string[]>([])
+  // Another tab's change, waited for by the next read only (a newer one replaces it).
+  const otherTab = useRef<((t: PullThread) => boolean) | null>(null)
   const { data, loading, error, reload } = useAsync<PullThread | MembersOnlyTarget | null>(
     async (stop) => {
       current.current.aborted = true
@@ -322,7 +331,9 @@ export function PullContent({
         signal.aborted = true
       })
       const draftPlan = draftGate.plan()
-      const want = [...expectations.current, ...(draftPlan ? [draftPlan.want] : [])]
+      const remote = otherTab.current
+      otherTab.current = null
+      const want = [...expectations.current, ...(draftPlan ? [draftPlan.want] : []), ...(remote ? [remote] : [])]
       const loadOrTarget = () => loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: refreshed.current })
       const opened = await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal)
       // A members-only PR this reader cannot open: its public facts, re-read only for a reply posted from it.
@@ -342,6 +353,8 @@ export function PullContent({
       // One read on a cold load; re-reads only while a write this page made has not shown (L-77).
       const t = first === null ? null : await readUntil(load, want, { ...(waitFor.current ?? draftPlan?.wait ?? {}), signal, first })
       if (!signal.aborted && t !== null) {
+        // A write of this page's has shown: the other tabs showing this PR read it again.
+        if (expectations.current.some((w) => w(t))) announcePullChanged({ network, repoId: home.repo.repoId, number, state: standingOf(t.pull.state) })
         expectations.current = expectations.current.filter((w) => !w(t))
         if (expectations.current.length === 0) waitFor.current = null
         // Asked for once: a later read (a comment, a conversion to ready) never waits for it again.
@@ -353,6 +366,8 @@ export function PullContent({
     [ready, contentKey(home.repo), number, network],
     { enabled: ready && sdk !== null && Number.isFinite(number) },
   )
+  // Read here: its notifications are read too.
+  useMarkThreadSeen(home.repo.repoId, 'pull', number, useMemo(() => threadSeenAt(data), [data]))
   const refresh = useCallback(
     (want?: (t: PullThread) => boolean, wait?: { attempts: number; delayMs: number; backoff: number; maxDelayMs: number }) => {
       if (want) expectations.current.push(want)
@@ -365,6 +380,35 @@ export function PullContent({
     },
     [reload, draftGate],
   )
+  // Merged, closed or answered in another tab, or while this one was in the background: read it
+  // again, so a stale page never offers a Merge that is already done.
+  const shown = data !== null && !isMembersOnlyTarget(data) ? standingOf(data.pull.state) : null
+  const shownRef = useRef(shown)
+  shownRef.current = shown
+  useEffect(() => {
+    if (!ready) return
+    const reread = (now?: PullStanding): void => {
+      refreshed.current = true
+      otherTab.current = now !== undefined && shownRef.current !== null && now !== shownRef.current ? (t) => standingOf(t.pull.state) === now : null
+      reload()
+    }
+    const stop = onPullChanged((c) => {
+      if (c.network === network && c.repoId === home.repo.repoId && c.number === number) reread(c.state)
+    })
+    let hiddenAt: number | null = null
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now()
+      else if (hiddenAt !== null && Date.now() - hiddenAt >= STALE_AFTER_HIDDEN_MS) {
+        hiddenAt = null
+        reread()
+      } else hiddenAt = null
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [ready, network, home.repo.repoId, number, reload])
   // "Refresh" on the draft-still-landing note: wait for the mark again (bounded).
   const retryDraft = useCallback(() => {
     draftGate.retry()
@@ -485,11 +529,11 @@ function PullPage({
    * head. Refused (`deleteBranchProblem`) for the base or default branch, and when the branch
    * moved past the head that was merged.
    */
-  const deleteSourceBranch = async (src: RepoRef, refName: string, headOid: string): Promise<void> => {
+  const deleteSourceBranch = async (src: RepoRef, refName: string, headOid: string, tag?: TagSigner): Promise<void> => {
     if (!sdk || !signer) throw new Error('sign in to continue')
     // Read again now (the config may have changed since the page loaded); a failed read refuses.
     const defaultBranch = await readDefaultBranch(sdk, src).catch(() => null)
-    const state = await readBranchState(sdk, src, refName)
+    const state = src.visibility === 'private' ? await readPrivateBranchState(sdk, src, refName) : await readBranchState(sdk, src, refName)
     // Diverged: no single tip to delete from, and nothing is written (never reported as deleted).
     if (state?.state === 'diverged') throw new Error(`${shortBranch(refName)} has diverged heads; delete it with git`)
     const tip = state?.state === 'resolved' ? state.oid : null
@@ -497,7 +541,7 @@ function PullPage({
     if (problem !== null) throw new Error(problem)
     // Already gone (or never recorded): nothing to write, and it is deleted.
     if (tip === null) return
-    await writeRefUpdate(sdk, signer, src, { refName, newOid: '0'.repeat(headOid.length), prevOid: headOid }, { intent: `delete-branch:${src.repoId}:${refName}:${headOid}` })
+    await writeRefUpdate(sdk, tag ? tag(signer) : signer, src, { refName, newOid: '0'.repeat(headOid.length), prevOid: headOid }, { intent: `delete-branch:${src.repoId}:${refName}:${headOid}` })
   }
   /**
    * Restore a deleted source branch at the PR's head (GitHub's "Restore branch", QW3-052): a ref
@@ -744,6 +788,9 @@ function PullPage({
     checks: requiredChecks,
     codeOwners,
   })
+  // The author who cannot merge is told who acts next, in place of the merge box's refusal.
+  const authorNextStep =
+    isAuthor && open && !pull.state.draft && pull.stateComplete && !archived && holdings.data !== null && !capabilitiesOf(holdings.data.role).canMerge
   // An interrupted merge: the base moved to a commit that already makes this PR's changes, but no
   // merge was recorded. The merge check (git objects through the comparison's readers, no Platform
   // reads) runs only for a viewer who could record it.
@@ -1401,17 +1448,17 @@ function PullPage({
       }
       case 'mark-merged':
         return pending.bypass.length > 0
-          ? previewCredits(transitionCost.credits + previewCreate('event', { value: bypassValue(pending.bypass) }).credits)
+          ? addCosts(transitionCost, previewCreate('event', { value: bypassValue(pending.bypass) }))
           : transitionCost
       case 'state':
-        return pending.comment === undefined ? transitionCost : previewCredits(transitionCost.credits + composeCost(repo, 'comment', { body: pending.comment }, commentFirst, audience.audience, audience.preview?.recipients?.length).credits)
+        return pending.comment === undefined ? transitionCost : addCosts(transitionCost, composeCost(repo, 'comment', { body: pending.comment }, commentFirst, audience.audience, audience.preview?.recipients?.length))
       case 'draft':
       case 'lock':
         return transitionCost
       case 'hide': {
         const hide = hideCost(repo, pending)
         const extra = pending.closeAndLock ? (open ? 1 : 0) + (thread.locked ? 0 : 1) : 0
-        return previewCredits(hide.credits + extra * transitionCost.credits)
+        return previewCredits(hide.credits + extra * transitionCost.credits, undefined, shownCredits(hide) + extra * shownCredits(transitionCost))
       }
       case 'labels':
         return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => previewCreate('event', { value })))
@@ -1433,9 +1480,7 @@ function PullPage({
       case 'dismiss':
         return withAddressee(previewCreate('event', { value: pending.reason }, eventFirst))
       case 'define-label':
-        return previewCredits(
-          previewCreate('label', { name: pending.name, color: pending.color, description: pending.description }).credits + previewCreate('event', { value: pending.name }).credits,
-        )
+        return addCosts(previewCreate('label', { name: pending.name, color: pending.color, description: pending.description }), previewCreate('event', { value: pending.name }))
       case 'edit-pull':
         return editCost(repo, 'patch', { title: pending.title, body: pending.body })
       case 'edit-comment':
@@ -1514,10 +1559,10 @@ function PullPage({
     return {
       issues: issues.map((i) => ({ number: i.number, title: i.title })),
       omitted: Math.max(0, linked.length - LINKED_ISSUES_MAX),
-      close: async (n: number) => {
+      close: async (n: number, tag?: TagSigner) => {
         const i = issues.find((x) => x.number === n)
         if (i === undefined) throw new Error(`#${n} is not an open issue here`)
-        await setTargetState(sdk, signer, repo, {
+        await setTargetState(sdk, tag ? tag(signer) : signer, repo, {
           target: { id: i.id, number: i.number, type: 'issue', author: i.author },
           action: 'close',
           isMember: true,
@@ -2066,7 +2111,7 @@ function PullPage({
                   combined={unrecordedCheck.data.combined}
                   prPaths={cmp === null || cmp.truncated || cmp.fellBack === true ? null : cmp.changes.flatMap((c) => (c.oldPath ? [c.path, c.oldPath] : [c.path]))}
                   bypass={actions.unmetRules.length > 0}
-                  command={`dg pr merge ${repo.ownerId}/${repo.name} ${pull.number} --event-only --merge-oid ${unverifiedOid}${actions.unmetRules.length > 0 ? ' --override-policy' : ''}`}
+                  command={prMergeCommand(repo, pull.number, { oid: unverifiedOid, bypass: actions.unmetRules.length > 0 })}
                 />
               ) : null}
 
@@ -2134,7 +2179,7 @@ function PullPage({
                       ) : suggest.write.can && suggest.who === null ? (
                         <CommitIdentityPrompt what="update the branch" />
                       ) : (
-                        <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? 'Use `dg pr update-branch` for a private repo.' : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
+                        <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? <Ticked text="Use `dg pr update-branch` for a private repo." /> : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
                       )}
                     </section>
                   ) : null}
@@ -2145,6 +2190,14 @@ function PullPage({
                 </>
               )}
             </>
+          ) : null}
+          {authorNextStep ? (
+            <PullNextStep
+              tone={nextStepTone(verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null, actions.unmetRules.length)}
+              repoName={repo.name}
+              branch={pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)}
+              fromFork={crossRepo}
+            />
           ) : null}
           {/* The merge box: one slot for every tab, so a merge running in it (maybe waiting for a
               storage choice) survives a tab switch and can be finished (mergeBoxSlot). */}
@@ -2228,7 +2281,7 @@ function PullPage({
                     const label = `${sourcePrefix}${name.replace(/^refs\/heads\//, '')}`
                     if (offer.kind === 'explain') return { label, disabled: offer.reason }
                     const head = pull.headOid
-                    return { label, run: () => deleteSourceBranch(src, name, head) }
+                    return { label, run: (tag?: TagSigner) => deleteSourceBranch(src, name, head, tag) }
                   })(),
                 }}
               />
@@ -2253,7 +2306,7 @@ function PullPage({
                     <PrivateComposeNote reason={composeBlock} />
                   ) : (
                     <>
-                      <MarkdownEditor id="pr-comment" label="Comment" value={comment} onChange={setComment} placeholder="Leave a comment (markdown supported)…" links={links} onSubmit={writeBlocked ? undefined : () => void postComment()} submitLabel="comment" cost={commentCost} />
+                      <MarkdownEditor id="pr-comment" label="Comment" value={comment} onChange={setComment} placeholder="Leave a comment (markdown supported)…" links={links} onSubmit={writeBlocked ? undefined : () => void postComment()} submitLabel="comment" />
                       <SealedLimit repo={repo} kind="comment" text={comment.trim()} long={commentLong} />
                       <BodyCounter repo={repo} text={comment.trim()} field="comment" long={commentLong} members={audience.audience === 'members' ? 'comment' : undefined} />
                       <AudienceWarnings warnings={warnings} />
@@ -2344,7 +2397,7 @@ function PullPage({
                     {`The head commit is already on ${base}: "Mark as merged (done elsewhere)" records that merge. It moves no code, and it is final.`}
                     {actions.unmetRules.length > 0 ? ' The branch rules are not met, so recording it is a bypass, recorded on the PR.' : ''}
                   </p>
-                ) : actions.mergeHint !== null ? (
+                ) : actions.mergeHint !== null && !authorNextStep ? (
                   <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">{actions.mergeHint}</p>
                 ) : null}
                 {reopenBlocked !== null && actions.canCloseReopen ? (
@@ -2664,6 +2717,7 @@ function PullPage({
       </div>
 
       {quoteGate.dialog}
+      {suggest.confirmDialog}
       <MakePublicBundleDialog repo={repo} requests={bundleAsk} maintainer={isMaintainer} onClose={() => setBundleAsk(null)} onDone={() => refresh()} />
       <ConfirmDialog
         open={pending !== null}
@@ -2672,6 +2726,7 @@ function PullPage({
         description={confirm.description}
         cost={pendingCost}
         confirmLabel={confirm.label}
+        toast={pendingToast(pending, pull.number)}
         onConfirm={runPending}
         // The public line is public text: one that repeats members-only text is not posted (H8).
         blocked={
@@ -2729,6 +2784,7 @@ function TabButton({
       type="button"
       role="tab"
       aria-selected={on}
+      tabIndex={on ? 0 : -1}
       data-testid={`pr-tab-${id}`}
       onClick={() => onSelect(id)}
       className={cn(
@@ -2779,9 +2835,16 @@ function ChecksRow({ summary, headOid, onOpen }: { summary: ChecksSummary | null
   )
 }
 
+/** The toast of a close, reopen, draft, ready or new label, saying which it was; other writes keep their own titles. */
+function pendingToast(pending: Pending | null, number: number): SpendActionLabels | undefined {
+  if (pending?.kind === 'state' || pending?.kind === 'draft') return namedAction(stateChangeTitle('Pull request', number, pending.to))
+  if (pending?.kind === 'define-label') return namedAction(`Label "${pending.name}" created and added`)
+  return undefined
+}
+
 /** The confirm dialog's words for each pending write. */
 function confirmText(pending: Pending | null, number: number, isMember: boolean, head: string, base: string, madePublic: boolean): { title: string; description: string; label: string } {
-  const via = isMember ? 'a member event' : 'an author event (you opened this PR)'
+  const as = isMember ? 'as a member of this repo' : 'as its author'
   const move = isMember ? 'a state change as a member' : 'a state change as the PR author'
   switch (pending?.kind) {
     case 'state': {
@@ -2823,21 +2886,21 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
     case 'head':
       return {
         title: `Update PR #${number}'s head`,
-        description: `Appends a head update naming ${pending.oid.slice(0, 9)}, ${via}. The diff, the commits and the approvals then follow the new head; approvals on the old head become stale.`,
+        description: `Points the PR at ${pending.oid.slice(0, 9)}, ${as}. The diff, the commits and the approvals then follow the new head; approvals on the old head become stale.`,
         label: 'Sign & update head',
       }
     case 'request':
       return pending.remove
-        ? { title: 'Remove the review request', description: `Appends ${via} naming ${shortId(pending.who)}.`, label: 'Sign & remove' }
+        ? { title: 'Remove the review request', description: `Takes ${shortId(pending.who)} off the requested reviewers, ${as}.`, label: 'Sign & remove' }
         : {
             title: 'Request a review',
-            description: `Appends ${via} naming ${shortId(pending.who)} as a requested reviewer. They see it under "review requested"; nothing notifies them otherwise.`,
+            description: `Asks ${shortId(pending.who)} for a review, ${as}. They see it under "review requested"; nothing notifies them otherwise.`,
             label: 'Sign & request',
           }
     case 'dismiss':
       return {
         title: 'Dismiss this review',
-        description: `Appends a member event: the review no longer counts for or against the PR.${pending.reason ? ` The reason "${pending.reason}" is public, even in a private repo.` : ''}`,
+        description: `The review no longer counts for or against the PR.${pending.reason ? ` The reason "${pending.reason}" is public, even in a private repo.` : ''}`,
         label: 'Sign & dismiss',
       }
     case 'labels':
@@ -2846,8 +2909,8 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
       return assigneesConfirm(pending.change)
     case 'milestone':
       return pending.title === null
-        ? { title: 'Clear the milestone', description: 'Appends a milestone-clear event.', label: 'Sign & clear' }
-        : { title: `Set milestone "${pending.title}"`, description: 'Appends a milestone event naming it.', label: 'Sign & set' }
+        ? { title: 'Clear the milestone', description: 'Takes the PR out of its milestone.', label: 'Sign & clear' }
+        : { title: `Set milestone "${pending.title}"`, description: 'Puts the PR in this milestone.', label: 'Sign & set' }
     case 'restore-branch':
       return {
         title: `Restore branch ${pending.label}`,
@@ -2890,8 +2953,8 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
       return makePublicWords('pull request', pending.quoted, false, pending.letter)
     case 'resolve':
       return pending.resolve
-        ? { title: 'Resolve conversation', description: `Appends ${via} naming the thread. It collapses for everyone; anyone who can resolve it can unresolve it.`, label: 'Sign & resolve' }
-        : { title: 'Unresolve conversation', description: `Appends ${via} naming the thread.`, label: 'Sign & unresolve' }
+        ? { title: 'Resolve conversation', description: `Resolves the thread ${as}. It collapses for everyone; anyone who can resolve it can unresolve it.`, label: 'Sign & resolve' }
+        : { title: 'Unresolve conversation', description: `Opens the thread again ${as}.`, label: 'Sign & unresolve' }
     case 'rerun':
       return {
         title: pending.check === null ? `Re-run all checks on PR #${number}` : `Re-run ${pending.check}`,
@@ -3046,11 +3109,6 @@ function commentSlots({
       </div>
     ),
   }
-}
-
-/** The copy-to-shell checkout line, from the resolved repo (never the URL's own text). */
-export function checkoutCommand(repo: { readonly ownerId: string; readonly name: string }, number: number): string {
-  return `dg pr checkout ${repo.ownerId}/${repo.name} ${number}`
 }
 
 /**

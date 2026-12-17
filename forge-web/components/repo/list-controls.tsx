@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CheckMark, LabelChip } from '@/components/repo/issue-bits'
 import { cn } from '@/lib/utils'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 
 /** What a list tells {@link useListQuery} about its query grammar. */
 export interface ListGrammar<Q> {
@@ -312,6 +313,7 @@ export function StateTabs({ label, children }: { label: string; children: ReactN
         className="-m-1 flex items-center gap-x-3 overflow-x-auto p-1 [scrollbar-width:none] max-sm:w-[calc(100%+0.5rem)] max-sm:gap-x-2 max-sm:[&_svg]:hidden [&::-webkit-scrollbar]:hidden"
         role="tablist"
         aria-label={label}
+        onKeyDown={onTabListKeyDown}
       >
         {children}
       </div>
@@ -383,11 +385,24 @@ export function FilterBar({ active, sort, children }: { active: number; sort?: R
   )
 }
 
-export function StateTab({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }): JSX.Element {
+export function StateTab({
+  active,
+  fallbackTabStop = false,
+  onClick,
+  children,
+}: {
+  active: boolean
+  /** Keep this tab in the Tab order when none of the group's tabs match the current filter state (e.g. `is:unmerged`). */
+  fallbackTabStop?: boolean
+  onClick: () => void
+  children: ReactNode
+}): JSX.Element {
   return (
     <button
+      type="button"
       role="tab"
       aria-selected={active}
+      tabIndex={active || fallbackTabStop ? 0 : -1}
       onClick={onClick}
       className={cn(
         // min-h-6 / min-w-6: 24 px with a mouse too (WCAG 2.5.8, QW2-071).
@@ -461,8 +476,8 @@ export function LabelFilter({ labels, selected, onChange }: { labels: readonly L
 export function LabelsIncompleteNote({ complete }: { complete: boolean | undefined }): JSX.Element | null {
   if (complete !== false) return null
   return (
-    <p className="mt-2 text-[12px] text-danger-700 dark:text-danger-400" data-testid="labels-incomplete">
-      This repository has too many label definitions to read them all, so the label filter and label colours are unverified: some labels may be missing or out of date.
+    <p className="mt-2 text-[12px] text-caution-700 dark:text-caution-400" data-testid="labels-incomplete">
+      This repo has too many label definitions to read them all. The filter may omit labels or show out-of-date colours.
     </p>
   )
 }

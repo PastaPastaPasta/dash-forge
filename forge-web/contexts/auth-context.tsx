@@ -361,7 +361,7 @@ export function AuthProvider({
     return () => clearTimeout(timer)
   }, [keyLimits, clock])
   const funds = useMemo(
-    () => (session ? fundsState(BigInt(session.balance), keyLimits, clock) : null),
+    () => (session ? fundsState(BigInt(session.balance), keyLimits, clock, session.storage) : null),
     [session, keyLimits, clock],
   )
   // Re-read when a session opens (the controller records it) or the stored keys change (a

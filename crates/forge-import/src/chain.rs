@@ -455,7 +455,7 @@ impl Chain for CollabChain<'_> {
             repo,
             store: targets.as_ref().map(ReleaseTargets::store),
         };
-        let fetch = crate::assets::Https::default();
+        let fetch = crate::assets::Https::new()?;
         crate::sealed_release::sync(ledger, &dest, releases, &fetch).await
     }
 }

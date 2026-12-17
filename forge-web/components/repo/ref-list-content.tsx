@@ -265,7 +265,7 @@ export function RefListContent({
             return (
               <div
                 key={ref.refName}
-                className="flex items-center gap-3 border-b border-anvil-100 px-4 py-2.5 last:border-b-0 coarse:py-0 dark:border-anvil-850"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-anvil-100 px-4 py-2.5 last:border-b-0 coarse:py-0 sm:flex-nowrap dark:border-anvil-850"
               >
                 <Icon className="h-3.5 w-3.5 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
                 <Link
@@ -274,42 +274,44 @@ export function RefListContent({
                 >
                   {shortName}
                 </Link>
-                {isDefault ? (
-                  <span className="rounded-full border border-anvil-200 px-2 py-0.5 text-[11px] text-anvil-500 dark:border-anvil-700 dark:text-anvil-400">
-                    default
-                  </span>
-                ) : null}
-                {isDiverged(ref) ? (
-                  <span className="rounded-full border border-caution/40 bg-caution/5 px-2 py-0.5 text-[11px] text-caution-700 dark:text-caution-400">
-                    diverged
-                  </span>
-                ) : null}
-                {botPusher(ref)}
-                {/* GitHub's "Updated": the tip commit's (or the tag's) date, QW2-023; not when this ref document last moved. */}
-                {tip ? <RefDate key={`date:${tip}`} peeler={peeler} tip={tip} pushedAt={refUpdatedAt(ref)} /> : null}
-                {tip && !isDefault ? (
-                  // What this ref has that the default branch does not (L-30).
-                  <Link
-                    href={repoHref('/repo/compare', addr, { base: home.defaultBranch, head: browseRef || shortName })}
-                    className="hit-area shrink-0 text-[12px] text-anvil-500 hover:text-forge-800 dark:text-anvil-400 dark:hover:text-forge-400"
-                    aria-label={`Compare ${shortName} with ${home.defaultBranch}`}
-                  >
-                    Compare
-                  </Link>
-                ) : null}
-                {tip ? tipChip(tip) : null}
-                {home.repo.visibility === 'public' ? <ActivityLink addr={addr} kind={kind} name={shortName} /> : null}
-                {branchAdmin ? (
-                  <DeleteBranchButton
-                    home={home}
-                    admin={admin}
-                    branch={ref}
-                    onDeleted={(at) => {
-                      setDeletedHere((m) => void m.set(ref.refName, at))
-                      changed()
-                    }}
-                  />
-                ) : null}
+                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 coarse:pb-2.5 sm:contents">
+                  {isDefault ? (
+                    <span className="rounded-full border border-anvil-200 px-2 py-0.5 text-[11px] text-anvil-500 dark:border-anvil-700 dark:text-anvil-400">
+                      default
+                    </span>
+                  ) : null}
+                  {isDiverged(ref) ? (
+                    <span className="rounded-full border border-caution/40 bg-caution/5 px-2 py-0.5 text-[11px] text-caution-700 dark:text-caution-400">
+                      diverged
+                    </span>
+                  ) : null}
+                  {botPusher(ref)}
+                  {/* GitHub's "Updated": the tip commit's (or the tag's) date, QW2-023; not when this ref document last moved. */}
+                  {tip ? <RefDate key={`date:${tip}`} peeler={peeler} tip={tip} pushedAt={refUpdatedAt(ref)} /> : null}
+                  {tip && !isDefault ? (
+                    // What this ref has that the default branch does not (L-30).
+                    <Link
+                      href={repoHref('/repo/compare', addr, { base: home.defaultBranch, head: browseRef || shortName })}
+                      className="hit-area shrink-0 text-[12px] text-anvil-500 hover:text-forge-800 dark:text-anvil-400 dark:hover:text-forge-400"
+                      aria-label={`Compare ${shortName} with ${home.defaultBranch}`}
+                    >
+                      Compare
+                    </Link>
+                  ) : null}
+                  {tip ? tipChip(tip) : null}
+                  {home.repo.visibility === 'public' ? <ActivityLink addr={addr} kind={kind} name={shortName} /> : null}
+                  {branchAdmin ? (
+                    <DeleteBranchButton
+                      home={home}
+                      admin={admin}
+                      branch={ref}
+                      onDeleted={(at) => {
+                        setDeletedHere((m) => void m.set(ref.refName, at))
+                        changed()
+                      }}
+                    />
+                  ) : null}
+                </div>
               </div>
             )
           })}
@@ -435,28 +437,30 @@ export function RefListContent({
             {deleted.map((ref) => (
               <div
                 key={ref.refName}
-                className="flex items-center gap-3 border-b border-anvil-100 px-4 py-2.5 last:border-b-0 dark:border-anvil-850"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-anvil-100 px-4 py-2.5 last:border-b-0 sm:flex-nowrap dark:border-anvil-850"
               >
                 <Icon className="h-3.5 w-3.5 shrink-0 text-anvil-300 dark:text-anvil-600" aria-hidden />
                 <span className="min-w-0 flex-1 truncate font-mono text-dense text-anvil-500 dark:text-anvil-400 line-through decoration-anvil-300 dark:decoration-anvil-600">
                   {short(ref)}
                 </span>
-                <span className="rounded-full border border-anvil-200 px-2 py-0.5 text-[11px] text-anvil-500 dark:text-anvil-400 dark:border-anvil-700">
-                  deleted
-                </span>
-                {home.repo.visibility === 'public' ? <ActivityLink addr={addr} kind={kind} name={short(ref)} /> : null}
-                {branchAdmin && deletedHere.has(ref.refName) ? (
-                  <RestoreBranchButton
-                    home={home}
-                    admin={admin}
-                    refName={ref.refName}
-                    tip={deletedHere.get(ref.refName) as string}
-                    onRestored={() => {
-                      setDeletedHere((m) => void m.delete(ref.refName))
-                      changed()
-                    }}
-                  />
-                ) : null}
+                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 sm:contents">
+                  <span className="rounded-full border border-anvil-200 px-2 py-0.5 text-[11px] text-anvil-500 dark:text-anvil-400 dark:border-anvil-700">
+                    deleted
+                  </span>
+                  {home.repo.visibility === 'public' ? <ActivityLink addr={addr} kind={kind} name={short(ref)} /> : null}
+                  {branchAdmin && deletedHere.has(ref.refName) ? (
+                    <RestoreBranchButton
+                      home={home}
+                      admin={admin}
+                      refName={ref.refName}
+                      tip={deletedHere.get(ref.refName) as string}
+                      onRestored={() => {
+                        setDeletedHere((m) => void m.delete(ref.refName))
+                        changed()
+                      }}
+                    />
+                  ) : null}
+                </div>
               </div>
             ))}
           </div>

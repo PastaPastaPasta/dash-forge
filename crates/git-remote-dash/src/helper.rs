@@ -548,6 +548,10 @@ impl Helper {
         &self.target.network
     }
 
+    pub fn target(&self) -> &NetworkTarget {
+        &self.target
+    }
+
     /// Build a helper for `url`, reading the network config from the environment and git
     /// config ([`network_target`]). No identity is read here: see [`Self::ensure_signer`].
     pub fn new(url: DashUrl, remote: Option<String>, in_clone: bool) -> Result<Self> {
@@ -594,7 +598,13 @@ impl Helper {
             }
             let repo = match &self.url {
                 DashUrl::Named { owner, repo } => {
-                    forge_core::resolve::resolve_named(&client, owner, repo)
+                    let viewer = match HANDED_KEY.get() {
+                        Some(key) => BridgeIdentity::from_source_text(key.expose())
+                            .ok()
+                            .map(|b| b.identity_id),
+                        None => forge_core::keystore::configured_default_identity_id(),
+                    };
+                    forge_core::resolve::resolve_named_for(&client, owner, viewer.as_deref(), repo)
                         .await
                         .with_context(|| format!("resolving repo {owner}/{repo}"))?
                 }
@@ -731,8 +741,7 @@ impl Helper {
         {
             // a plain fetch asks nobody for a passphrase only to learn whether they are a member
             MembersKeys::Locked(
-                "your key is protected by a passphrase: fetch through dg, or set DASH_FORGE_PASSPHRASE"
-                    .to_owned(),
+                "your key needs a passphrase. Set DASH_FORGE_PASSPHRASE for this fetch.".to_owned(),
             )
         } else {
             self.open_members_keyring().await
@@ -1441,7 +1450,11 @@ impl Helper {
             tracing::warn!(error = %e, "could not read the member list; trying pack copies in time order");
             forge_core::repo::RoleMap::new()
         });
-        let reader = &svc.repo_reader(repo, &git_packs, roles).await;
+        let mut reader = svc.repo_reader(repo, &git_packs, roles).await;
+        if let Some(cap) = crate::git::max_pack_input()? {
+            reader = reader.with_max_body_bytes(cap);
+        }
+        let reader = &reader;
         // A repository made public (private-repos.md §18.2): its packs from the private era are
         // sealed, and only the keys its owner published open them. Such a pack is checked by
         // its first bytes and skipped without downloading it when none does. Any other public
@@ -1688,10 +1701,11 @@ impl Helper {
                 let writes =
                     usize::from(done.share_written) + done.granted.len() + done.revoked.len();
                 if writes > 0 {
+                    let estimate = writes as u64 * forge_core::user_sync::WRITE_ESTIMATE_CREDITS;
                     eprintln!(
-                        "dash: this repository's shared storage was updated for its maintainers (epoch {}; {writes} more Platform write{}, paid by this identity)",
-                        done.epoch,
-                        if writes == 1 { "" } else { "s" }
+                        "dash: updated shared storage for maintainers (epoch {}, {writes} more Platform {}, estimated {} DASH{})",
+                        done.epoch, members::plural(writes, "write", "writes"),
+                        dash(estimate), forge_core::fiat::note_credits(estimate)
                     );
                 }
                 // The stop line already points to the rotation guide.
@@ -6179,8 +6193,12 @@ fn external_targets(ctx: &PushContext<'_>) -> Result<Vec<ExternalTarget>> {
         .external
         .iter()
         .map(|(name, profile)| {
-            ExternalTarget::from_profile(name, profile, &http)
-                .with_context(|| format!("storage profile {name:?}"))
+            let target = if ctx.policy.shared_targets.contains(name) {
+                ExternalTarget::from_shared_profile(name, profile)
+            } else {
+                ExternalTarget::from_profile(name, profile, &http)
+            };
+            target.with_context(|| format!("storage profile {name:?}"))
         })
         .collect()
 }
@@ -6470,7 +6488,10 @@ async fn confirm_existing_manifest(
         ));
         return Ok(());
     }
-    let reader = PackReader::from_user_config();
+    let mut reader = PackReader::from_user_config();
+    if let Some(cap) = crate::git::max_pack_input()? {
+        reader = reader.with_max_body_bytes(cap);
+    }
     let contract = ctx.svc.repo_contract(ctx.repo).await?;
     let roles = ctx.svc.copy_roles(ctx.repo).await?;
     let refs: Vec<&forge_core::repo::PackManifestInfo> = copies.iter().collect();
@@ -6845,8 +6866,11 @@ async fn publish_history(ctx: &PushContext<'_>, history: PreparedHistory, stored
             tracing::info!(rows = p.rows, kind, "published the history index");
             ctx.progress.emit(
                 &format!(
-                    "dash: history index published ({kind}, {} paths, {} commits)",
-                    p.rows, p.commit_count
+                    "dash: history index published ({kind}, {} {}, {} {})",
+                    p.rows,
+                    members::plural(p.rows, "path", "paths"),
+                    p.commit_count,
+                    members::plural(p.commit_count, "commit", "commits")
                 ),
                 &serde_json::json!({
                     "event": "historyIndex",
@@ -6941,7 +6965,7 @@ fn oid_to_bytes(oid: &str) -> Result<Vec<u8>> {
 /// environment (`DASH_FORGE_NETWORK`, `DASH_FORGE_DEVNET_NAME`, `DASH_FORGE_DAPI_ADDRESSES`,
 /// `DASH_FORGE_QUORUM_URL` — what `dg` and forge-import set per invocation) > git config
 /// (`dash.network`, `dash.devnetName`, `dash.dapiAddresses`, `dash.quorumUrl`) > the network
-/// `dg auth new` / `dg auth login` saved in `config.toml` > the embedded deployment > testnet
+/// `dg auth new` / `dg auth login` saved in `config.toml` > the embedded deployment > mainnet
 /// (`NetworkSettings::for_git_helper`).
 pub(crate) fn network_target() -> Result<NetworkTarget> {
     resolve_network(NetworkSettings::for_git_helper(crate::git::config_get)?)
@@ -7120,8 +7144,7 @@ async fn require_private_key(
         identity,
         bridge,
     };
-    let enc = signer.encryption_keys(repo);
-    if enc.is_empty() {
+    if !signer.can_open_private(repo)? {
         return Err(forge_core::keyring::no_encryption_key_held(&format!(
             "private repo {}",
             repo.display()
@@ -8642,9 +8665,9 @@ mod tests {
     }
 
     #[test]
-    fn nothing_configured_is_testnet() {
+    fn nothing_configured_is_mainnet() {
         let none = NetworkSettings::default;
-        assert_eq!(network_key(none(), none(), none()), "testnet");
+        assert_eq!(network_key(none(), none(), none()), "mainnet");
     }
 
     #[test]

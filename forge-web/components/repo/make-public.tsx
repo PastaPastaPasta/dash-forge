@@ -30,6 +30,7 @@ import { listOf } from '@/lib/rules/roles'
 import { previewCredits } from '@/lib/sdk/cost'
 import { plural } from '@/lib/view/format'
 import { useSdk } from '@/hooks/use-sdk'
+import { useWriteGuard } from '@/hooks/use-write-guard'
 import { warningName } from '@/components/repo/audience'
 
 /** The "Make public" action beside an author's own members-only post. */
@@ -238,6 +239,7 @@ export function MakePublicBundleDialog({
 }): JSX.Element {
   const { sdk, network } = useSdk()
   const { signer } = useAuth()
+  const guard = useWriteGuard()
   const [history, setHistory] = useState(false)
   const key = requests === null ? '' : requests.map((r) => `${r.type}:${r.id}`).join(',')
   const planned = useAsync<BundlePlan>(
@@ -255,20 +257,25 @@ export function MakePublicBundleDialog({
   }
   let blocked: string | null = null
   if (signer === null) blocked = 'Sign in to make posts public.'
+  else if (guard.disabledReason !== null) blocked = guard.disabledReason
   else if (!maintainer) blocked = `${ASK_A_MAINTAINER}.`
   else if (planned.error !== null) blocked = planned.error
   else if (words?.nothing != null) blocked = words.nothing
+  const cost = plan === null || entries === 0 ? 'pending' : previewCredits(bundleCredits(entries))
   return (
     <ConfirmDialog
       open={requests !== null}
       onClose={close}
       title={words?.title ?? 'Make public?'}
       description={maintainer ? (words?.description ?? 'Reading the posts…') : ''}
-      cost={plan === null || entries === 0 ? 'pending' : previewCredits(bundleCredits(entries))}
+      cost={cost}
       confirmLabel={words?.label ?? 'Make public'}
       {...(blocked !== null ? { blocked } : {})}
       onConfirm={async (intent) => {
         if (sdk === null || signer === null || requests === null) throw new Error('sign in to continue')
+        if (cost !== 'pending' && !guard.check(cost, 'core', 'make posts public')) {
+          throw new Error(guard.disabledReason ?? 'Finish the step that opened, then try again.')
+        }
         await writeMakePublicBundle(sdk, signer, repo, requests, { history, intent })
         setHistory(false)
         onDone()

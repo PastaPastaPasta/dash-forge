@@ -4,7 +4,7 @@
  * the worse one wins; the UI says which one blocks.
  */
 
-import { CREDITS_PER_DASH, type CostPreview } from '../sdk/cost'
+import { CREDITS_PER_DASH, KEY_REGISTER_CREDITS, KEY_RENEW_CREDITS, type CostPreview } from '../sdk/cost'
 
 /** Below this balance the pill turns amber (0.01 DASH). */
 export const LOW_BALANCE_CREDITS = CREDITS_PER_DASH / 100
@@ -33,19 +33,31 @@ export interface FundsState {
   readonly spendable: bigint
 }
 
+export function keyFundsState(key: KeyLimits | null, now = Date.now()): { level: 'low' | 'empty'; reason: 'key-expiry' | 'key-budget' } | null {
+  if (key?.expiresAt != null && key.expiresAt <= now) return { level: 'empty', reason: 'key-expiry' }
+  if (key?.remaining != null && key.remaining <= 0n) return { level: 'empty', reason: 'key-budget' }
+  if (key?.remaining != null && key.total != null && Number(key.remaining) < Number(key.total) * LOW_KEY_FRACTION) {
+    return { level: 'low', reason: 'key-budget' }
+  }
+  if (key?.expiresAt != null && key.expiresAt - now < LOW_KEY_EXPIRY_MS) return { level: 'low', reason: 'key-expiry' }
+  return null
+}
+
+export function keySetupCredits(storage: string | null, blocker?: string): number {
+  return storage === 'session' || blocker === 'key-missing' || blocker === 'key-level' ? KEY_REGISTER_CREDITS : KEY_RENEW_CREDITS
+}
+
 /** Judge a balance (credits) and an optional key's limits. */
-export function fundsState(balance: bigint, key: KeyLimits | null = null, now = Date.now()): FundsState {
+export function fundsState(balance: bigint, key: KeyLimits | null = null, now = Date.now(), storage: string | null = null): FundsState {
+  const status = keyFundsState(key, now)
   const keyLeft = key?.remaining ?? null
   const spendable = keyLeft !== null && keyLeft < balance ? keyLeft : balance
-  if (key?.expiresAt != null && key.expiresAt <= now) return { level: 'empty', reason: 'key-expiry', spendable: 0n }
   if (balance <= 0n) return { level: 'empty', reason: 'balance', spendable: 0n }
-  if (keyLeft !== null && keyLeft <= 0n) return { level: 'empty', reason: 'key-budget', spendable: 0n }
-  if (balance < BigInt(LOW_BALANCE_CREDITS)) return { level: 'low', reason: 'balance', spendable }
-  if (keyLeft !== null && key?.total != null && key.total > 0n && Number(keyLeft) < Number(key.total) * LOW_KEY_FRACTION) {
-    return { level: 'low', reason: 'key-budget', spendable }
+  if (status?.level === 'empty') {
+    return { level: 'empty', reason: balance < BigInt(keySetupCredits(storage)) ? 'balance' : status.reason, spendable: 0n }
   }
-  if (key?.expiresAt != null && key.expiresAt - now < LOW_KEY_EXPIRY_MS) return { level: 'low', reason: 'key-expiry', spendable }
-  return { level: 'comfortable', reason: null, spendable }
+  if (balance < BigInt(LOW_BALANCE_CREDITS)) return { level: 'low', reason: 'balance', spendable }
+  return { level: status?.level ?? 'comfortable', reason: status?.reason ?? null, spendable }
 }
 
 /**
@@ -87,6 +99,48 @@ export function issueCoverageParts(spendable: bigint | null, issueCredits: numbe
 export function issueCoverage(spendable: bigint | null, issueCredits: number, dash: (credits: number) => string): string {
   const cost = issueCoverageParts(spendable, issueCredits)
   return `${cost.before}${dash(cost.credits)} DASH${cost.after}`
+}
+
+/** The top-up sheet's funds as they stand now (see {@link sheetFunds}). */
+export interface SheetFunds {
+  /** The balance to show: the session's, or a top-up's own answer while the session's read is behind it. */
+  readonly balance: bigint | null
+  /** What the blocked write still lacks; undefined when nothing (or nothing known). */
+  readonly shortfall: bigint | undefined
+  /**
+   * Once the funds changed: `covered`, the write fits now; `read`, a top-up landed but nothing
+   * says what the write needs, so the new balance and a retry (the write checks again). Null
+   * before, while the write is still short, or after a read that can't tell.
+   */
+  readonly after: 'covered' | 'read' | null
+}
+
+/**
+ * The top-up sheet recomputed once the funds changed (`fresh`: `landed`, a top-up from the sheet
+ * landed; `reread`, the balance was read again). Before that it keeps what it opened with:
+ * `balance` and `shortfall` as measured. After, the balance is the larger of the session's and
+ * the top-up's answer (a top-up only adds credits; the session's read may lag it), and the
+ * shortfall what `need`, the write's requirement, still lacks. Without a `need`, only a landed
+ * top-up moves the sheet on: a read alone can't tell whether anything arrived.
+ */
+export function sheetFunds({
+  shortfall,
+  need,
+  balance,
+  toppedUp,
+  fresh,
+}: {
+  readonly shortfall?: bigint
+  readonly need?: bigint
+  readonly balance: bigint | null
+  readonly toppedUp: bigint | null
+  readonly fresh: 'landed' | 'reread' | null
+}): SheetFunds {
+  if (fresh === null) return { balance, shortfall: shortfall !== undefined && shortfall > 0n ? shortfall : undefined, after: null }
+  const now = balance === null ? toppedUp : toppedUp === null || balance > toppedUp ? balance : toppedUp
+  if (need === undefined || now === null) return { balance: now, shortfall: undefined, after: fresh === 'landed' ? 'read' : null }
+  const left = need - now
+  return left > 0n ? { balance: now, shortfall: left, after: null } : { balance: now, shortfall: undefined, after: 'covered' }
 }
 
 /**
@@ -163,7 +217,7 @@ export function fundsNotice(
       key,
       fix: 'top-up',
       message: empty
-        ? 'Your balance is 0: writes are off until you top up. Reading still works.'
+        ? 'Top up your balance to write again. Reading still works while writes are off.'
         : `${threshold.before}${threshold.dash} DASH${threshold.after}`,
       threshold: empty ? undefined : threshold,
     }
@@ -199,7 +253,7 @@ export function nextFundsChange(key: KeyLimits | null, now = Date.now()): number
 }
 
 /** What a write needs available: its preview, or a bare estimate (then it needs that much). */
-export type WriteNeed = number | Pick<CostPreview, 'credits' | 'admit'>
+export type WriteNeed = number | Pick<CostPreview, 'credits' | 'expected' | 'admit'>
 
 /**
  * Whether a write fits, and if not, which budget blocks it (D-012). Platform accepts a write
@@ -212,7 +266,7 @@ export function affordability(
   need: WriteNeed,
   balance: bigint,
   key: KeyLimits | null = null,
-): { ok: true } | { ok: false; blocker: 'balance' | 'key-budget'; shortfall: bigint } {
+): { ok: true } | { ok: false; blocker: 'balance' | 'key-budget'; shortfall: bigint; need: bigint } {
   const credits = typeof need === 'number' ? need : need.credits
   if (credits <= 0) return { ok: true }
   const admit = typeof need === 'number' ? { budget: credits, balance: credits } : need.admit
@@ -221,8 +275,7 @@ export function affordability(
   const keyLeft = key?.remaining ?? null
   const keyShort = keyLeft !== null && keyLeft < budgetNeed
   const balanceShort = balance < balanceNeed
-  // Both short: name the one that leaves less (topping up the other alone would not help).
-  if (keyShort && (!balanceShort || keyLeft <= balance)) return { ok: false, blocker: 'key-budget', shortfall: budgetNeed - keyLeft }
-  if (balanceShort) return { ok: false, blocker: 'balance', shortfall: balanceNeed - balance }
+  if (balanceShort) return { ok: false, blocker: 'balance', shortfall: balanceNeed - balance, need: balanceNeed }
+  if (keyShort) return { ok: false, blocker: 'key-budget', shortfall: budgetNeed - keyLeft, need: budgetNeed }
   return { ok: true }
 }

@@ -2,7 +2,8 @@
  * A vault an older wallet sign-in (DashConnect, removed) left behind keeps working (DESIGN D27,
  * §4.8): its main wallet key, a grant for another contract and the encryption keys sealed beside
  * them unlock with one gesture after a reload, and a wrap to either encryption key opens. A
- * wallet sign-in now brings no encryption key, so one the vault cannot carry over is reported.
+ * wallet sign-in now brings the forge-user key, held as one more encryption key; one without it
+ * (or whose vault cannot carry an older key over) reports what it could not keep.
  * The chain is a fake; the vault is the real one (in-memory IndexedDB), behind a fake window whose
  * passkey counts its prompts.
  */
@@ -234,7 +235,27 @@ describe('a vault from an older wallet sign-in, and the encryption key (D27)', (
     expect(await storedEncryptionKeyIds(NET, ID)).toEqual([8, 6])
   }, 30_000)
 
-  it('a wallet sign-in over a vault whose encryption key cannot be carried over says so (it brings none of its own)', async () => {
+  it("a wallet sign-in holds the forge-user key it brings as the encryption key of an identity with none of its own", async () => {
+    const SYNC = new Uint8Array(32).fill(0x5a)
+    keys = [authKey(5, AUTH_WIF)]
+    const tab = make()
+    await tab.adoptWalletKeys(ID, [walletKey], PASSKEY, { origin: 'app-connect', syncKey: { keyId: 10, secret: new Uint8Array(SYNC) } })
+    expect(await encryptionKeyState(NET, ID)).toBe('open')
+    expect(await storedEncryptionKeyIds(NET, ID)).toEqual([10])
+    expect(await withEncryptionKey(NET, ID, async (k, s) => [k, bytesToHex(s)])).toEqual([10, bytesToHex(SYNC)])
+    const dump = JSON.stringify(await idbEntries('vault'), (_k, v: unknown) => (v instanceof Uint8Array ? bytesToHex(v) : v))
+    expect(dump).not.toContain(bytesToHex(SYNC))
+  }, 30_000)
+
+  it('an identity with an encryption key of its own keeps exactly the keys it had', async () => {
+    await olderVault()
+    const tab = make()
+    await tab.unlock(ID, 'passkey')
+    await tab.adoptWalletKeys(ID, [walletKey], PASSKEY, { origin: 'app-connect', syncKey: { keyId: 10, secret: new Uint8Array(32).fill(0x5a) } })
+    expect(await storedEncryptionKeyIds(NET, ID)).toEqual([8, 6])
+  }, 30_000)
+
+  it('a wallet sign-in over a vault whose encryption key cannot be carried over says so (it brought no forge-user key)', async () => {
     const OLD = new Uint8Array(32).fill(0x45)
     keys = [encKey(3, OLD), authKey(5, AUTH_WIF)]
     await storeInVault(NET, { identityId: ID, keyId: 9, wif: encodeWif(new Uint8Array(32).fill(9), NET) }, PASSKEY)

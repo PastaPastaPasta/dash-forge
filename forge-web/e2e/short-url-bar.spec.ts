@@ -13,7 +13,11 @@ import { collectPageErrors, shot } from './helpers'
  * (`hooks/use-route.ts`). `discovery-urls.spec.ts` g7 covers the whole flow on a devnet.
  */
 
-/** Hold the Platform SDK and every other host: no repo resolves, nothing errors. */
+/**
+ * Hold the Platform SDK and every other host: no repo resolves, nothing errors. A repo page starts
+ * the SDK at page start, so a held chunk keeps the first page's `load` from firing: navigations
+ * wait for `domcontentloaded` or `commit`, never `load`.
+ */
 async function offline(page: Page): Promise<void> {
   await page.route(
     (url) => url.hostname !== '127.0.0.1' || /evo-sdk|\.wasm$/.test(url.pathname),
@@ -62,13 +66,13 @@ test('sb-1. a short address bar: the page still reads its route; tabs, Back and 
   expect(await page.evaluate(() => history.length)).toBe(entries)
 
   // Back restores the short URL into the router: the page reads the route it stands for.
-  await page.goBack()
+  await page.goBack({ waitUntil: 'commit' })
   await expect(page).toHaveURL('/alice/project/issues?q=is%3Aclosed&page=2')
   await expect(tab(page, 'Issues')).toHaveAttribute('aria-current', 'page')
   await expect(tab(page, 'Code')).toHaveAttribute('href', '/repo/?owner=alice&name=project')
   await expect(page).toHaveTitle(/Issues · alice\/project/)
 
-  await page.goForward()
+  await page.goForward({ waitUntil: 'commit' })
   await expect(page).toHaveURL('/alice/project/pulls')
   await expect(tab(page, 'Pull requests')).toHaveAttribute('aria-current', 'page')
 
@@ -76,7 +80,7 @@ test('sb-1. a short address bar: the page still reads its route; tabs, Back and 
   await tab(page, 'Releases').click()
   await expect(page).toHaveURL('/repo/releases/?owner=alice&name=project')
   await expect(tab(page, 'Releases')).toHaveAttribute('aria-current', 'page')
-  await page.goBack()
+  await page.goBack({ waitUntil: 'commit' })
   await expect(page).toHaveURL('/alice/project/pulls')
   await expect(tab(page, 'Pull requests')).toHaveAttribute('aria-current', 'page')
   expect(await sameDocument(page), 'every step stayed in the page').toBe(true)

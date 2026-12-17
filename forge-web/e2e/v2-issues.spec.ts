@@ -165,7 +165,11 @@ test.describe('writes', () => {
     const page = await signedIn(browser, 'F1OWNER', repoUrl('issue', `&number=${number}`, SCRATCH))
     const label = `f1-${Date.now().toString(36).slice(-5)}`
     await page.getByRole('button', { name: /edit labels/i }).click()
-    await page.getByLabel('Filter or create a label').fill(label)
+    // The scratch repo has no labels on its first run: the picker then opens on "Create a label".
+    const createFirst = page.getByRole('button', { name: 'Create a label', exact: true })
+    await expect(createFirst.or(page.getByLabel('Filter or create a label'))).toBeVisible()
+    if (await createFirst.isVisible()) await createFirst.click()
+    await page.getByLabel(/^(Filter or create a label|Label name)$/).fill(label)
     await page.getByRole('radio', { name: 'Colour #0e8a16' }).click()
     await page.getByRole('button', { name: /create label/i }).click()
     await confirm(page, /sign & create/i)
