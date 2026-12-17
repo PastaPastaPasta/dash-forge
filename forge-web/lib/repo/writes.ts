@@ -1631,8 +1631,23 @@ export const CONSENT_LAG_RETRIES = 2
  * owner's pending invitations are the consents of identities that are not members yet.
  */
 export async function readConsents(sdk: EvoSDK, repo: RepoRef): Promise<string[]> {
+  return (await readConsentRows(sdk, repo)).map((c) => c.identity)
+}
+
+/** A `consent` document: who accepted, and when. */
+export interface ConsentRow {
+  readonly identity: string
+  readonly createdAt: number
+}
+
+/** {@link readConsents} with each consent's `$createdAt` (0 when a node leaves it out). */
+export async function readConsentRows(sdk: EvoSDK, repo: RepoRef): Promise<ConsentRow[]> {
   const docs = await queryAllDocuments(sdk, repoSource(repo).repoQuery(DOC.consent, { orderBy: [['$ownerId', 'asc']] }))
-  return docs.map((d) => d['$ownerId']).filter((id): id is string => typeof id === 'string')
+  return docs.flatMap((d) => {
+    const identity = d['$ownerId']
+    const at = d['$createdAt']
+    return typeof identity === 'string' ? [{ identity, createdAt: typeof at === 'number' && Number.isFinite(at) ? at : 0 }] : []
+  })
 }
 
 /**

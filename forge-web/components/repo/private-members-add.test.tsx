@@ -22,6 +22,7 @@ vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, netwo
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identityId: OWNER }, identity: OWNER, balance: '1000000000', keyLimits: null }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
 vi.mock('@/hooks/use-private-write', () => ({ usePrivateWrite: () => ({ context: { ops: { keyIds: [1] } }, done: () => undefined }) }))
+vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: (id: string) => (id === INVITEE ? 'invitee.dash' : undefined) }))
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
 vi.mock('@/components/org/owner-author', () => ({ OwnerAuthor: ({ ownerId }: { ownerId: string }) => <span>{ownerId}</span> }))
 vi.mock('@/components/repo/invite-banner', () => ({
@@ -29,6 +30,7 @@ vi.mock('@/components/repo/invite-banner', () => ({
   useInviteAccepted: (_repo: unknown, id: string | null) => ({ accepted: id === null ? null : accepted.value, checking: false, error: null, recheck: () => undefined }),
   ConsentCheck: ({ identity, check }: { identity: string | null; check: { accepted: boolean | null } }) =>
     identity !== null && check.accepted === false ? <p data-testid="consent-missing">not accepted</p> : null,
+  CopyInviteButton: ({ role }: { role: string }) => <button type="button" data-testid="copy-invite" data-role={role}>Copy invite link</button>,
   Invitations: ({ onPick }: { onPick: (id: string, role: 'writer' | 'maintainer') => void }) => (
     <button type="button" data-testid="pick" onClick={() => onPick(INVITEE, 'writer')}>
       Add as writer
@@ -85,7 +87,13 @@ describe('private repo: Add as … on an accepted invitation', () => {
     expect(host.querySelector<HTMLInputElement>('#member-id')!.value).toBe(INVITEE)
   })
 
-  it("keeps Add off for a typed identity that hasn't accepted (QW4-036), and the form says why", async () => {
+  it('names them in the confirm by their DPNS name', async () => {
+    keyOk.value = true
+    await pick()
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Gives invitee.dash Write access and shares the repo's key with them.")
+  })
+
+  it("offers the invite link, not a disabled Add, for a typed identity that hasn't accepted (QW4-036)", async () => {
     keyOk.value = true
     accepted.value = false
     await act(async () => {
@@ -98,8 +106,8 @@ describe('private repo: Add as … on an accepted invitation', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
       await new Promise((r) => setTimeout(r, 0))
     })
-    const add = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Add')!
-    expect(add.disabled).toBe(true)
+    expect([...host.querySelectorAll('button')].find((b) => b.textContent === 'Add')).toBeUndefined()
+    expect(host.querySelector('[data-testid="copy-invite"]')?.getAttribute('data-role')).toBe('writer')
     expect(host.querySelector('[data-testid="consent-missing"]')).not.toBeNull()
     accepted.value = true
   })

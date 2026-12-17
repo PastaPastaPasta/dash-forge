@@ -49,7 +49,7 @@ dg collab remove <owner>/<repo> <identity id or DPNS name> --role writer
 
 If the owner runs `dg collab add` before the invitee has accepted, it is refused before anything is signed: *"`<identity>` has not accepted membership of `<repo>` yet"*, with the fix to ask them to run `dg collab accept`, then add them again. `dg collab add <owner>/<repo> <identity id> --wait 300` instead waits (printing that it is waiting) up to that many seconds for the acceptance to land, then adds them; with no `--wait` it checks once. `dg collab accept --withdraw` withdraws an earlier acceptance (a membership already granted stands until the owner removes it).
 
-From the web app, the invitee opens the repository's **invite link** (Settings → Members, on public and private repos alike) and clicks **Accept invitation**; the owner's Settings → Members lists **Pending invitations** (accepted, not added yet) with a role picker (Read, Triage, Write and Maintain) and an **Add** button for each, and shows who is still waiting to accept after a refused add.
+From the web app, the invitee opens the repository's **invite link** (Settings → Members, on public and private repos alike) and clicks **Accept invitation**; the owner's home lists recent acceptances under **Needs you**, and Settings → Members lists them under **Ready to add**, each with **Add as…** (Read, Triage, Write or Maintain, then a confirm). Typing someone who hasn't accepted yet offers **Copy invite link** instead of Add.
 
 Adding or removing a member is a write by the repository owner, signed with the owner's HIGH key.
 

@@ -66,7 +66,7 @@ vi.mock('@/lib/repo', async (orig) => ({
 let consentLists: (string[] | 'throw' | { after: number; ids: string[] })[] = []
 let consentListCalls = 0
 
-import { ConsentCheck, INVITES_POLL_MAX_MS, INVITES_POLL_MS, InviteBanner, Invitations, invitedRole, useInviteAccepted } from './invite-banner'
+import { ConsentCheck, CopyInviteButton, INVITES_POLL_MAX_MS, INVITES_POLL_MS, InviteBanner, Invitations, invitedRole, useInviteAccepted } from './invite-banner'
 import { useUiStore } from '@/hooks/use-ui-store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -328,8 +328,9 @@ describe('invitedRole: the role an invite link suggests', () => {
 
 describe('a pending invitation picks its own role (QW4-034)', () => {
   const INVITEE = 'EA8HsynH63cw1i8xQLoARwk43sDf74HrKut1D4RV3L35'
+  const OTHER = 'DBL7NnqGZjyVHwo2jp3K1QD9oRBcbFZnSnB9kQ8bmoYu'
 
-  it('preselects no role, even when the page picker says writer, and adds with the role its row picks', async () => {
+  it('offers "Add as…" with every role and no preselected one, even when the page picker says writer', async () => {
     consentLists = [[INVITEE]]
     consentListCalls = 0
     const picks: [string, string][] = []
@@ -337,20 +338,39 @@ describe('a pending invitation picks its own role (QW4-034)', () => {
       root.render(<Invitations repo={repo} members={[]} awaiting={null} disabled={false} role="writer" onPick={(id, r) => picks.push([id, r])} />),
     )
     await flush()
+    expect(q('pending-invites')?.querySelector('h5')?.textContent).toBe('Ready to add')
     const row = q('pending-invite')!
-    const select = row.querySelector<HTMLSelectElement>('select')!
-    const add = row.querySelector<HTMLButtonElement>('button')!
-    expect(select.value).toBe('')
-    expect([...select.options].map((o) => o.value)).toEqual(['', 'reader', 'triage', 'writer', 'maintainer'])
-    expect(add.textContent).toBe('Add')
-    expect(add.disabled).toBe(true)
-    await act(async () => {
-      select.value = 'triage'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-    expect(add.textContent).toBe('Add with Triage access')
-    await act(async () => add.click())
+    const trigger = row.querySelector<HTMLButtonElement>('button')!
+    expect(trigger.textContent).toBe('Add as…')
+    expect(trigger.disabled).toBe(false)
+    expect(row.querySelector('select')).toBeNull()
+    expect(row.querySelector('[role="menu"]')).toBeNull()
+    await act(async () => trigger.click())
+    const items = [...row.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    expect(items.map((i) => i.textContent)).toEqual(['Read', 'Triage', 'Write', 'Maintain'])
+    expect(picks).toEqual([])
+    await act(async () => items[1]!.click())
     expect(picks).toEqual([[INVITEE, 'triage']])
+  })
+
+  it('brings the row the page was opened for into view', async () => {
+    consentLists = [[INVITEE, OTHER]]
+    consentListCalls = 0
+    const scrolled: string[] = []
+    const proto = HTMLElement.prototype as { scrollIntoView?: unknown }
+    const had = proto.scrollIntoView
+    proto.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.getAttribute('data-identity') ?? '')
+    }
+    try {
+      act(() => root.render(<Invitations repo={repo} members={[]} awaiting={null} disabled={false} role="writer" onPick={() => undefined} focus={OTHER} />))
+      await flush()
+      const rows = [...host.querySelectorAll('[data-testid="pending-invite"]')]
+      expect(rows.map((r) => r.getAttribute('data-focused'))).toEqual([null, 'true'])
+      expect(scrolled).toEqual([OTHER])
+    } finally {
+      proto.scrollIntoView = had
+    }
   })
 })
 
@@ -376,7 +396,7 @@ describe('useInviteAccepted: Add knows before it prices anything (QW4-036)', () 
     await flush(3000)
     expect(consentCalls).toBe(3)
     expect(accepted()).toBe('false')
-    expect(q('consent-missing')?.textContent).toMatch(/hasn.t accepted your invitation yet/)
+    expect(q('consent-missing')?.textContent).toMatch(/hasn.t accepted your invitation yet\. Send them the invite link; you can add them once they accept\./)
     await act(async () => (q('consent-missing')!.querySelector('button') as HTMLButtonElement).click())
     await flush()
     expect(accepted()).toBe('true')
@@ -411,17 +431,38 @@ describe('useInviteAccepted: Add knows before it prices anything (QW4-036)', () 
 
 describe('ConsentCheck for the signed-in member adding themselves', () => {
   const missing = { accepted: false, checking: false, error: null, recheck: () => undefined }
-  it('sends them to accept the invitation themselves, not to send an invite link', () => {
+  it('tells them to accept the invitation themselves (the form offers it), not to send an invite link', () => {
     act(() => root.render(<ConsentCheck identity={ME} check={missing} acceptHref="/repo/settings/?owner=o&name=demo&invite=maintainer#collaborators" />))
     const note = q('consent-missing-self')
     expect(note?.textContent).toContain('You need to accept the invitation before you can be added.')
-    expect(note?.querySelector('a')?.getAttribute('href')).toContain('invite=maintainer#collaborators')
+    expect(note?.textContent).not.toMatch(/invite link/)
     expect(q('consent-missing')).toBeNull()
   })
   it('keeps the invite-link wording for anyone else', () => {
     act(() => root.render(<ConsentCheck identity={ME} check={missing} />))
     expect(q('consent-missing')?.textContent).toContain("hasn't accepted your invitation yet")
     expect(q('consent-missing-self')).toBeNull()
+  })
+})
+
+describe('CopyInviteButton: the add form\'s action for someone who has not accepted', () => {
+  it('copies the invite link with the role picked in the form', async () => {
+    const writes: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => void writes.push(t) } })
+    try {
+      act(() => root.render(<CopyInviteButton repo={repo} role="triage" />))
+      const button = q('copy-invite') as HTMLButtonElement
+      expect(button.textContent).toBe('Copy invite link')
+      await act(async () => button.click())
+      expect(writes).toHaveLength(1)
+      const url = new URL(writes[0]!)
+      expect(url.pathname).toBe('/repo/')
+      expect(url.searchParams.get('owner')).toBe(OWNER)
+      expect(url.searchParams.get('invite')).toBe('triage')
+      expect(button.textContent).toBe('Copied')
+    } finally {
+      delete (navigator as { clipboard?: unknown }).clipboard
+    }
   })
 })
 
