@@ -42,7 +42,7 @@ import { MIN_STARGAZERS } from '@/lib/repo/trending'
 import { curates } from '@/lib/view/curation'
 import { parseJump } from '@/lib/view/jump'
 import { DOCS } from '@/lib/docs-links'
-import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
+import { isKnownEmpty, rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
 import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
 import { resolveOwner } from '@/lib/repo'
 import { orgResults, repoResults, searchBoxText, searchTerms } from '@/lib/view/search'
@@ -144,7 +144,8 @@ export function ExploreClient(): JSX.Element {
   // never shows in both.
   const moreRepos = useMemo(() => {
     const above = new Set(active.map((r) => r.key))
-    return recentShown.filter((r) => !above.has(r.key))
+    const now = Date.now()
+    return recentShown.filter((r) => !above.has(r.key) && !isKnownEmpty(r, now))
   }, [active, recentShown])
   // Nothing on the network but test fixtures (or nothing at all): say what Forge is and how to start.
   const quiet = recent.settled && !recent.hasMore && recentShown.length === 0
@@ -413,7 +414,7 @@ export function ExploreClient(): JSX.Element {
           // A short network's repos all fit Recently active: no skeleton for a section that then hides.
           hideWhileLoading={recent.settled && !recent.hasMore && recentShown.length <= TOP_N}
           skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton />}
-          note="Newest created first. Repos under Recently active are not repeated here."
+          note="Newest created first. Repos under Recently active are not repeated here, and new repos with nothing pushed yet are left out."
         >
           {(d) => (
             <>
