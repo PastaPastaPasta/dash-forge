@@ -97,6 +97,10 @@ import {
   MERGE_METHODS,
   writeRefUpdate,
   defineLabel,
+  ensureStandardLabels,
+  offeredStandardLabels,
+  standardLabelsToDefine,
+  type LabelDef,
   EVENT_KIND_CODE,
   postTargetEvent,
   readViewerPermissions,
@@ -262,7 +266,7 @@ type Pending =
   | { kind: 'request'; who: string; remove: boolean }
   | { kind: 'dismiss'; row: ReviewerCardRow; reason: string }
   /** A picker's change, applied together behind one confirm (QW2-046). */
-  | { kind: 'labels'; change: SetChange }
+  | { kind: 'labels'; change: SetChange; define?: readonly LabelDef[] }
   | { kind: 'assignees'; change: SetChange }
   | { kind: 'milestone'; title: string | null }
   /** Delete the source branch of a closed PR (QW2-057). */
@@ -1302,11 +1306,13 @@ function PullPage({
         await post('reviewDismiss', intent, { refId: p.row.dismissId, ...(p.reason ? { value: p.reason } : {}) })
         refresh((t) => t.review.dismissedReviews.some((d) => d.reviewId === p.row.dismissId))
         return
-      case 'labels':
+      case 'labels': {
+        const change = { ...p.change, add: await ensureStandardLabels(sdk, signer, repo, p.change.add, p.define ?? [], intent) }
         // One event per label (the contract's shape), one confirm for all of them.
-        await applySetChange(p.change, intent, (label, add, i) => setLabel(sdk, signer, repo, { target, label, add, intent: i }))
-        refresh((t) => setChangeShows(t.pull.state.labels, p.change))
+        await applySetChange(change, intent, (label, add, i) => setLabel(sdk, signer, repo, { target, label, add, intent: i }))
+        refresh((t) => setChangeShows(t.pull.state.labels, change))
         return
+      }
       case 'assignees':
         await applySetChange(p.change, intent, (who, add, i) => setAssignee(sdk, signer, repo, { target, assignee: who, assign: add, intent: i }))
         refresh((t) => setChangeShows(t.pull.state.assignees, p.change))
@@ -1461,7 +1467,10 @@ function PullPage({
         return previewCredits(hide.credits + extra * transitionCost.credits, undefined, shownCredits(hide) + extra * shownCredits(transitionCost))
       }
       case 'labels':
-        return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => previewCreate('event', { value })))
+        return sumPreviews([
+          ...(pending.define ?? []).map((d) => previewCreate('label', { name: d.name, color: d.color, description: d.description })),
+          ...[...pending.change.add, ...pending.change.remove].map((value) => previewCreate('event', { value })),
+        ])
       // These name an identity, a review or a thread in `refId` (QW4-039: previewed without it).
       case 'assignees':
         return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => withAddressee(previewCreate('event', { value }))))
@@ -2552,8 +2561,9 @@ function PullPage({
                 defs={thread.labels}
                 byName={new Map(thread.labels.map((l) => [l.name, l]))}
                 canEdit={canMember && caps.canLabel}
-                onApply={(change) => setPending({ kind: 'labels', change })}
+                onApply={(change) => setPending({ kind: 'labels', change, define: standardLabelsToDefine(change.add, offeredStandardLabels(thread.labels, repo.visibility)) })}
                 onDefine={(name, color, description) => setPending({ kind: 'define-label', name, color, description })}
+                standard={offeredStandardLabels(thread.labels, repo.visibility)}
                 manageHref={repoHref('/repo/labels', addr)}
               />
             </SidebarSection>
@@ -2904,7 +2914,7 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
         label: 'Sign & dismiss',
       }
     case 'labels':
-      return labelsConfirm(pending.change)
+      return labelsConfirm(pending.change, pending.define?.map((d) => d.name))
     case 'assignees':
       return assigneesConfirm(pending.change)
     case 'milestone':
