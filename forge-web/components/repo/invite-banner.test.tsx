@@ -23,6 +23,8 @@ let consentCalls = 0
 let members: Membership[] = []
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/repo/', useSearchParams: () => new URLSearchParams('owner=o&name=demo&invite=1') }))
+const ownerDpns = vi.hoisted(() => ({ name: undefined as string | undefined }))
+vi.mock('@/hooks/use-dpns-name', () => ({ useOwnerDpnsName: () => ownerDpns.name }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet' }) }))
 /** The viewer's session: signed in as ME unless a test signs out or locks. */
 type Auth = { identity: string | null; signer: { identityId: string } | null; locked: boolean; resuming: boolean; vaultsLoaded?: boolean; vaultsError?: string | null; lockedIdentity?: string | null }
@@ -475,6 +477,40 @@ describe('CopyInviteButton: the add form\'s action for someone who has not accep
       expect(url.searchParams.get('invite')).toBe('triage')
       expect(button.textContent).toBe('Copied')
     } finally {
+      delete (navigator as { clipboard?: unknown }).clipboard
+    }
+  })
+})
+
+describe('CopyInviteButton: the owner by name (w23)', () => {
+  it("writes a named owner's public repo link by name, pinned to the repo id", async () => {
+    const writes: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => void writes.push(t) } })
+    ownerDpns.name = 'alice.dash'
+    try {
+      act(() => root.render(<CopyInviteButton repo={repo} role="writer" />))
+      await act(async () => (q('copy-invite') as HTMLButtonElement).click())
+      const url = new URL(writes[0]!)
+      expect(url.pathname).toBe('/alice/demo')
+      expect(url.searchParams.get('repo')).toBe('R')
+      expect(url.searchParams.get('invite')).toBe('writer')
+      expect(url.toString()).not.toContain(OWNER)
+    } finally {
+      ownerDpns.name = undefined
+      delete (navigator as { clipboard?: unknown }).clipboard
+    }
+  })
+
+  it("keeps a private repo's link by identity id", async () => {
+    const writes: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => void writes.push(t) } })
+    ownerDpns.name = 'alice.dash'
+    try {
+      act(() => root.render(<CopyInviteButton repo={{ ...repo, visibility: 'private' } as RepoRef} role="writer" />))
+      await act(async () => (q('copy-invite') as HTMLButtonElement).click())
+      expect(new URL(writes[0]!).searchParams.get('owner')).toBe(OWNER)
+    } finally {
+      ownerDpns.name = undefined
       delete (navigator as { clipboard?: unknown }).clipboard
     }
   })
