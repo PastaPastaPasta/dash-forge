@@ -395,3 +395,30 @@ describe('a suggestion in Conversation (QW4-026)', () => {
     expect(button('Apply suggestion')).toBeUndefined()
   })
 })
+
+describe('which files have comments (large diffs held back)', () => {
+  function Probe({ seen }: { seen: (c: (path: string) => boolean) => void }): JSX.Element {
+    const inline = useContext(InlineCommentsContext)!
+    seen((path) => inline.commented?.(path) ?? false)
+    return <FakeDiff />
+  }
+  it('names a path with a thread on it, and one with an open composer', () => {
+    let commented: (path: string) => boolean = () => false
+    const render = (comments: CommentView[]): void =>
+      act(() =>
+        root.render(
+          <InlineCommentsProvider repo={repo} pullId="P" headOid={HEAD} comments={comments} changedPaths={new Set([FILE, 'other.txt'])} onPosted={() => undefined}>
+            <Probe seen={(c) => (commented = c)} />
+          </InlineCommentsProvider>,
+        ),
+      )
+    render([])
+    expect(commented(FILE)).toBe(false)
+    render([suggestion])
+    expect(commented(FILE)).toBe(true)
+    expect(commented('other.txt')).toBe(false)
+    render([])
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="line-2"]')!.click())
+    expect(commented(FILE)).toBe(true)
+  })
+})
