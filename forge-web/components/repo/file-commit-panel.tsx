@@ -13,7 +13,7 @@ import { useRouter } from 'next/navigation'
 import { GitBranch, GitCommit } from 'lucide-react'
 
 import { UnlockMore } from '@/components/auth/unlock-more'
-import { CommitIdentityPrompt, useCommitIdentity } from '@/components/repo/branch-commit-panel'
+import { useCommitIdentityFields } from '@/components/repo/branch-commit-panel'
 import { contributeHref, useForkParent } from '@/components/repo/fork-contribute'
 import {
   validateNewBranchName,
@@ -119,7 +119,7 @@ export function FileCommitPanel({
   const { signer, locked: sessionLocked } = useAuth()
   const guard = useWriteGuard()
   const router = useRouter()
-  const who = useCommitIdentity()
+  const identity = useCommitIdentityFields()
   const id = useId()
 
   const {
@@ -262,7 +262,6 @@ export function FileCommitPanel({
     !disabled &&
     summaryProblem === null &&
     branchProblem === null &&
-    who !== null &&
     !storageNeedsUnlock &&
     storageError === null &&
     (access.isInitial || reader !== null) &&
@@ -273,7 +272,6 @@ export function FileCommitPanel({
     : (disabledReason ??
       summaryProblem ??
       branchProblem ??
-      (who === null ? 'Set your commit name and email first.' : null) ??
       (storageNeedsUnlock ? 'Unlock this tab to use your storage settings.' : null) ??
       (storageError !== null ? 'Fix your storage settings first.' : null) ??
       (unlockFirst ? null : guard.disabledReason) ??
@@ -281,8 +279,10 @@ export function FileCommitPanel({
       (!access.isInitial && reader === null ? 'Loading the branch…' : null))
 
   const submit = useCallback(async (): Promise<void> => {
-    if (runningRef.current || disabled || summaryProblem !== null || branchProblem !== null || who === null) return
+    if (runningRef.current || disabled || summaryProblem !== null || branchProblem !== null) return
     if (storageNeedsUnlock || storageError !== null) return
+    const who = identity.take()
+    if (who === null) return
     if (!guard.check(clickCost, 'core', 'commit file changes') || !sdk || !signer) return
     if (upload === null) return
     if (!access.isInitial && reader === null) return
@@ -422,7 +422,7 @@ export function FileCommitPanel({
     disabled,
     summaryProblem,
     branchProblem,
-    who,
+    identity,
     storageNeedsUnlock,
     storageError,
     guard,
@@ -574,11 +574,7 @@ export function FileCommitPanel({
         </fieldset>
       )}
 
-      {who === null ? (
-        <div>
-          <CommitIdentityPrompt what="commit files" startOpen />
-        </div>
-      ) : null}
+      {identity.fields}
 
       {storageNeedsUnlock ? (
         <UnlockMore
