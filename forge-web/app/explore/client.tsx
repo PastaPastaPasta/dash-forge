@@ -42,7 +42,7 @@ import { MIN_STARGAZERS } from '@/lib/repo/trending'
 import { curates } from '@/lib/view/curation'
 import { parseJump } from '@/lib/view/jump'
 import { DOCS } from '@/lib/docs-links'
-import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
+import { isKnownEmpty, rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
 import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
 import { resolveOwner } from '@/lib/repo'
 import { orgResults, repoResults, searchBoxText, searchTerms } from '@/lib/view/search'
@@ -135,17 +135,29 @@ export function ExploreClient(): JSX.Element {
   const forkedShown = withoutFixtures(forked)
   // Pushes rode along with the repos already read; rank those by activity (the section says so).
   const pushesComplete = recent.pushesComplete && [starred.data, trending.data, forked.data].every((d) => d?.pushesComplete ?? true)
-  const active = useMemo(
-    () => recentlyActive([recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))], TOP_N, { now: Date.now() }),
+  const activityLists = useMemo(
+    () => [recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))],
     [recentShown, starred.data, trending.data, forked.data],
   )
+  const active = useMemo(() => recentlyActive(activityLists, TOP_N, { now: Date.now() }), [activityLists])
+  // The recent repos not known to be empty (pushes counted as known when any list read them whole, as Recently active does).
+  const recentWithPushes = useMemo(() => {
+    const known = new Set<string>()
+    const pushedAt = new Map<string, number>()
+    for (const r of activityLists.flat()) {
+      if (r.pushesKnown === true) known.add(r.key)
+      if (r.pushedAt != null) pushedAt.set(r.key, Math.max(pushedAt.get(r.key) ?? 0, r.pushedAt))
+    }
+    const now = Date.now()
+    return recentShown.filter((r) => !isKnownEmpty({ ...r, pushedAt: pushedAt.get(r.key) ?? r.pushedAt }, now, known.has(r.key)))
+  }, [activityLists, recentShown])
   const activeSection = activeState(recent, [starredShown, trendingShown, forkedShown], active)
   // "More repos" lists the recent repos Recently active does not, once it has settled, so a card
   // never shows in both.
   const moreRepos = useMemo(() => {
     const above = new Set(active.map((r) => r.key))
-    return recentShown.filter((r) => !above.has(r.key))
-  }, [active, recentShown])
+    return recentWithPushes.filter((r) => !above.has(r.key))
+  }, [active, recentWithPushes])
   // Nothing on the network but test fixtures (or nothing at all): say what Forge is and how to start.
   const quiet = recent.settled && !recent.hasMore && recentShown.length === 0
   // A page of nothing but fixtures would leave "Recent repos" a bare "Load more": read on by
@@ -153,7 +165,7 @@ export function ExploreClient(): JSX.Element {
   // has real repos to show.
   const [fills, setFills] = useState({ network, n: 0 })
   const autoFills = fills.network === network ? fills.n : 0
-  const filling = recent.settled && !recent.loading && recent.error === null && recent.hasMore && recentShown.length < FILL_SHOWN && autoFills < FILL_PAGES - 1
+  const filling = recent.settled && !recent.loading && recent.error === null && recent.hasMore && recentWithPushes.length < FILL_SHOWN && autoFills < FILL_PAGES - 1
   // Whether the page read in flight is one of those (not the reader's own "Load more").
   const autoRead = useRef(false)
   useEffect(() => {
@@ -411,14 +423,14 @@ export function ExploreClient(): JSX.Element {
           emptyAction={<NewRepoLink />}
           hideWhenEmpty={!quiet}
           // A short network's repos all fit Recently active: no skeleton for a section that then hides.
-          hideWhileLoading={recent.settled && !recent.hasMore && recentShown.length <= TOP_N}
+          hideWhileLoading={recent.settled && !recent.hasMore && recentWithPushes.length <= TOP_N}
           skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton />}
-          note="Newest created first. Repos under Recently active are not repeated here."
+          note="Newest created first. Repos under Recently active are not repeated here, and new repos with nothing pushed yet are left out."
         >
           {(d) => (
             <>
               <FallbackNote pages={recent} />
-              <PagedGrid repos={d} pages={recent} what="repos" hiddenNote={recentShown.length > 0 ? 'The newest repos are under Recently active above. Load more to see older ones.' : undefined} />
+              <PagedGrid repos={d} pages={recent} what="repos" hiddenNote={recentWithPushes.length > 0 ? 'The newest repos are under Recently active above. Load more to see older ones.' : recentShown.length > 0 ? 'The newest repos have nothing pushed yet. Load more to see older ones.' : undefined} />
             </>
           )}
           {(d) => d.length === 0 && !recent.hasMore}
