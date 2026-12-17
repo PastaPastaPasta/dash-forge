@@ -112,6 +112,8 @@ export interface TrialPack {
   readonly size: { readonly bytes: number; readonly objectCount: number } | null
   /** False until the trial for the current edits has run: the price may still grow. */
   readonly settled: boolean
+  /** Runs the trial for the current edits now and keeps it (the price shown then follows it). */
+  readonly measure: () => Promise<TrialPack['size']>
 }
 
 /**
@@ -136,7 +138,12 @@ export function useTrialPack(
       clearTimeout(timer)
     }
   }, [buildCommit])
-  return done?.build === buildCommit ? { size: done.size, settled: true } : { size: null, settled: false }
+  const measure = useCallback(async () => {
+    const size = await trialSize(buildCommit)
+    setDone({ build: buildCommit, size })
+    return size
+  }, [buildCommit])
+  return done?.build === buildCommit ? { size: done.size, settled: true, measure } : { size: null, settled: false, measure }
 }
 
 const EMPTY_READER: ObjectReader = {
@@ -292,7 +299,9 @@ export function FileCommitPanel({
     (size: TrialPack['size']) => {
       // The author and committer lines each carry the name and email; 256 covers the rest of the header.
       const enc = new TextEncoder()
-      const commitBytesLen = enc.encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 2 * enc.encode(`${who.name}${who.email}`).length + 256
+      const raw = enc.encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 2 * enc.encode(`${who.name}${who.email}`).length + 256
+      // zlib's worst case for incompressible text: 5 bytes per 16 KiB stored block, plus its header and checksum.
+      const commitBytesLen = raw + 5 * Math.ceil(raw / 16_383) + 11
       return {
         bytes: Math.max(estimatedBytes, 128, size?.bytes ?? 0) + commitBytesLen,
         objectCount: Math.max(estimatedObjects, 2, size?.objectCount ?? 0),
@@ -352,6 +361,16 @@ export function FileCommitPanel({
 
     runningRef.current = true
     setBusy(true)
+    // Clicked before the trial of these edits ran: measure them now. Over the amount shown, stop
+    // here: the amount shown grows to the measured one, and the next click agrees to it.
+    if (preAgreedCredits !== null && !trial.settled) {
+      const fresh = choiceFor(estimateFor(await trial.measure()))?.platformCredits ?? null
+      if (sessionClosed() || (fresh !== null && fresh > preAgreedCredits)) {
+        runningRef.current = false
+        setBusy(false)
+        return
+      }
+    }
     setError(null)
     setFailedActionKey(null)
     setStarted(true)
@@ -376,13 +395,7 @@ export function FileCommitPanel({
       setDetails({})
     }
 
-    // Clicked before the trial of these edits ran: price from one now, so the run never asks again.
-    let agreed = preAgreedCredits
-    if (agreed !== null && !trial.settled) {
-      const fresh = choiceFor(estimateFor(await trialSize(buildCommit)))
-      agreed = fresh !== null && fresh.platform.kind !== 'never' ? fresh.platformCredits : null
-    }
-    begin(agreed, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
+    begin(preAgreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
     const targetLabel = creatingBranch ? trimmedBranch : access.shortBranch
 
     try {
@@ -485,7 +498,7 @@ export function FileCommitPanel({
     }
   }, [
     disabled,
-    trial.settled,
+    trial,
     choiceFor,
     estimateFor,
     summaryProblem,
