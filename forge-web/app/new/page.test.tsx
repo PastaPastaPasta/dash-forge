@@ -58,10 +58,11 @@ const toast = vi.fn()
 vi.mock('@/hooks/use-toasts', () => ({ toast: (t: unknown) => toast(t) }))
 vi.mock('@/lib/auth/vault', () => ({ onEncryptionKeyChange: () => () => undefined, onSyncKeyChange: () => () => undefined, onVaultLock: () => () => undefined, heldSyncKeyId: async () => null, withSyncKey: async () => null }))
 const createRepo = vi.fn()
+let pending: unknown[] = []
 vi.mock('@/lib/repo', async (orig) => ({
   ...(await orig<typeof import('@/lib/repo')>()),
   createRepo: (...args: unknown[]) => createRepo(...args),
-  pendingRepoCreations: async () => [],
+  pendingRepoCreations: async () => pending,
   repoCreationFirsts: async () => ({ first: {}, rest: {} }),
 }))
 
@@ -78,6 +79,7 @@ beforeEach(() => {
   root = createRoot(host)
   held = ops
   unlockScope = 'full'
+  pending = []
   push.mockReset()
   toast.mockReset()
   createRepo.mockReset()
@@ -226,6 +228,23 @@ describe('/new: members-only content at creation', () => {
     expect(createRepo.mock.calls[0]?.[3]).toMatchObject({ name: 'demo', visibility: 'private' })
   })
 
+  it('a locked tab finishing an unfinished private creation unlocks in the confirmation first', async () => {
+    unlockScope = 'signing'
+    pending = [{ input: { name: 'half', visibility: 'private' }, done: ['repo'] }]
+    await render()
+    const finish = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Finish creating half') as HTMLButtonElement
+    act(() => finish.click())
+    await flush()
+    expect(q('new-unlock')?.textContent).toBe('Unlock to create a private repo')
+    expect((q('sign') as HTMLButtonElement).disabled).toBe(true)
+    unlockScope = 'full'
+    act(() => root.render(<NewRepoPage />))
+    await flush()
+    act(() => q('sign')!.click())
+    await flush()
+    expect(createRepo.mock.calls[0]?.[3]).toEqual({ name: 'half', visibility: 'private' })
+  })
+
   it('an unlocked tab asks for no unlock in the confirmation', async () => {
     await render()
     act(() => createButton().click())
@@ -234,7 +253,7 @@ describe('/new: members-only content at creation', () => {
     expect((q('sign') as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('a locked tab that turns out to hold no encryption key: the box it opened while checking closes again', async () => {
+  it('a locked tab that turns out to hold no encryption key: the box stays closed and says so', async () => {
     unlockScope = 'signing'
     held = null
     await render()
