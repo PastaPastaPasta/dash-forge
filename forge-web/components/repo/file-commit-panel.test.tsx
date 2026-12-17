@@ -346,8 +346,9 @@ describe('FileCommitPanel', () => {
         />,
       )
     })
-    act(() => {
+    await act(async () => {
       q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
     })
 
     // Vault locks while remote confirmation is in flight
@@ -407,8 +408,9 @@ describe('FileCommitPanel', () => {
         />,
       )
     })
-    act(() => {
+    await act(async () => {
       q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
     })
 
     // Vault locks while upload is in flight
