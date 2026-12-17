@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { checkLabelInput, contrastRatio, LABEL_COLORS, labelTextColor, newestLabels, offeredStandardLabels, STANDARD_LABELS, standardLabelsToDefine } from './labels'
+import { checkLabelInput, contrastRatio, LABEL_COLORS, labelTextColor, newestLabels, offeredStandardLabels, STANDARD_LABELS, standardLabelsToDefine, uniqueLabelNames } from './labels'
 
 describe('label definitions', () => {
   it('keeps the newest definition per name, sorted by name', () => {
@@ -74,5 +74,11 @@ describe('standard labels', () => {
   it('are defined only when used, in the order used', () => {
     expect(standardLabelsToDefine(['question', 'triage', 'bug'], STANDARD_LABELS).map((l) => l.name)).toEqual(['question', 'bug'])
     expect(standardLabelsToDefine(['bug'], [])).toEqual([])
+  })
+
+  it('drop case-insensitive repeats, spelled as the defined label is', () => {
+    const defined = [{ ...STANDARD_LABELS[0]!, name: 'Bug' }, STANDARD_LABELS[5]!]
+    expect(uniqueLabelNames(['bug', 'Question', 'Bug', 'question', 'triage', 'TRIAGE'], defined)).toEqual(['Bug', 'question', 'triage'])
+    expect(uniqueLabelNames(['x', 'X'])).toEqual(['x'])
   })
 })

@@ -44,7 +44,7 @@ import {
   utf8Length,
   type IssueListQuery,
 } from '@/lib/view/issue-query'
-import { createIssue, defineLabel, issueFirsts, offeredStandardLabels, queryIssues, readLabels, contentKey, repoContractIds, repoKey, rowFiltersOf, setLabel, standardLabelsToDefine, type IssueListPage, type IssueSelection, type LabelDef } from '@/lib/repo'
+import { createIssue, ensureStandardLabel, issueFirsts, offeredStandardLabels, queryIssues, readLabels, contentKey, repoContractIds, repoKey, rowFiltersOf, setLabel, standardLabelsToDefine, uniqueLabelNames, type IssueListPage, type IssueSelection, type LabelDef } from '@/lib/repo'
 import { SupersededWriteError, UnconfirmedWriteError, previewCreate, sumPreviews } from '@/lib/sdk'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { AudienceChip, AudienceWarnings, useAudienceWarnings, useComposerAudience, useMembersTexts, useQuoteGate } from '@/components/repo/audience'
@@ -527,13 +527,15 @@ function ComposeIssueDialog({
   // offered, applied with the issue when the author may label: each is one more event.
   const labelsToApply = useMemo(() => {
     if (!wantsLabels || labelDefs.data === null) return []
-    const defined = new Map([...labelDefs.data.filter((l) => !l.retired), ...standardLabels].map((l) => [l.name.toLowerCase(), l.name]))
-    return [...new Set((template?.labels ?? []).flatMap((n) => defined.get(n.toLowerCase()) ?? []))]
+    const defined = [...labelDefs.data.filter((l) => !l.retired), ...standardLabels]
+    const names = new Set(defined.map((l) => l.name.toLowerCase()))
+    return uniqueLabelNames((template?.labels ?? []).filter((n) => names.has(n.toLowerCase())), defined)
   }, [wantsLabels, labelDefs.data, standardLabels, template])
   // Submit waits for them, so a member's issue never opens without its template's or picked labels.
   const labelsLoading = (wantsLabels || (labelsPickable && picked.length > 0)) && labelDefs.data === null && labelDefs.error === null
   // A message to specific people takes no labels yet (a value on one is refused): none are applied.
-  const labelsWith = audience.audience === 'specificPeople' ? [] : [...new Set([...labelsToApply, ...pickedNow])]
+  const labelsWith = audience.audience === 'specificPeople' ? [] : uniqueLabelNames([...labelsToApply, ...pickedNow], labelChoices)
+  const pickedWith = audience.audience !== 'specificPeople' && pickedNow.length > 0
   // A standard label is defined before it is applied, so only the ones used are paid for.
   const labelsDefined = standardLabelsToDefine(labelsWith, standardLabels)
   const cost = sumPreviews([
@@ -564,31 +566,28 @@ function ComposeIssueDialog({
   }
 
   /**
-   * Apply the picked and the template's labels, defining each standard one first. The issue is
-   * open whatever happens here.
+   * Apply the picked (`picked`) and the template's labels, each standard one first defined unless
+   * the repo has it by now. The issue is open whatever happens here.
    */
-  const applyLabels = async (issue: { readonly documentId: string; readonly number: number }, labels: readonly string[], define: readonly LabelDef[]): Promise<void> => {
+  const applyLabels = async (issue: { readonly documentId: string; readonly number: number }, labels: readonly string[], define: readonly LabelDef[], picked: boolean): Promise<void> => {
     if (!sdk || !signer || labels.length === 0) return
     let failed = 0
-    // An unconfirmed write was sent: counted as done.
-    const attempt = async (write: () => Promise<unknown>): Promise<boolean> => {
+    // An unconfirmed write was sent: counted as done, with `sent` as its answer.
+    const attempt = async <T,>(write: () => Promise<T>, sent: T): Promise<T | null> => {
       try {
-        await write()
-        return true
+        return await write()
       } catch (e) {
-        if (e instanceof UnconfirmedWriteError) return true
+        if (e instanceof UnconfirmedWriteError) return sent
         failed++
-        return false
+        return null
       }
     }
-    const notDefined = new Set<string>()
-    for (const d of define) {
-      if (!(await attempt(() => defineLabel(sdk, signer, repo, { name: d.name, color: d.color, description: d.description, intent: `${draft.intent}:def:${d.name}` })))) notDefined.add(d.name)
+    const spelled = new Map<string, string | null>()
+    for (const d of define) spelled.set(d.name, await attempt(() => ensureStandardLabel(sdk, signer, repo, d, `${draft.intent}:def:${d.name}`), d.name))
+    for (const label of uniqueLabelNames(labels.flatMap((l) => (spelled.has(l) ? spelled.get(l) ?? [] : l)))) {
+      await attempt(() => setLabel(sdk, signer, repo, { target: { id: issue.documentId, number: issue.number }, label, add: true, intent: `${draft.intent}:label:${label}` }).then(() => true), true)
     }
-    for (const label of labels.filter((l) => !notDefined.has(l))) {
-      await attempt(() => setLabel(sdk, signer, repo, { target: { id: issue.documentId, number: issue.number }, label, add: true, intent: `${draft.intent}:label:${label}` }))
-    }
-    if (failed > 0) toast({ title: 'The labels were not all applied', tone: 'warn', detail: 'Add them from the issue’s Labels menu.' })
+    if (failed > 0) toast({ title: picked ? 'The labels were not all applied' : `The template's labels were not all applied`, tone: 'warn', detail: 'Add them from the issue’s Labels menu.' })
   }
 
   const submit = (): void => {
@@ -625,7 +624,7 @@ function ComposeIssueDialog({
         },
         (taken, next) => setNote(`Someone claimed #${taken} a moment ago; retrying as #${next}.`),
       )
-      await applyLabels(created, labelsWith, labelsDefined)
+      await applyLabels(created, labelsWith, labelsDefined, pickedWith)
       holdKept(false, null)
       setTitle('')
       setBody('')

@@ -219,6 +219,19 @@ describe('label picker with and without labels', () => {
     expect(host.querySelector('[data-testid="labels-standard"]')).toBeNull()
     expect(host.querySelectorAll('[data-testid="label-option"]')).toHaveLength(2)
   })
+
+  it('with labels applied but none defined, still offers the standard set, less the applied names', () => {
+    const onApply = vi.fn()
+    render(<LabelPicker applied={['Bug', 'triage']} defs={[]} byName={new Map()} canEdit onApply={onApply} onDefine={() => undefined} standard={STANDARD_LABELS} />)
+    click(button('Edit labels'))
+    expect(host.querySelector('[data-testid="labels-standard"]')).not.toBeNull()
+    const names = (): (string | null | undefined)[] => [...host.querySelectorAll('[data-testid="label-option"]')].map((o) => o.querySelector('[data-label]')?.getAttribute('data-label'))
+    expect(names()).toEqual(['Bug', 'triage', 'documentation', 'enhancement', 'good first issue', 'help wanted', 'question'])
+    click([...host.querySelectorAll('[data-testid="label-option"]')][2] as HTMLButtonElement)
+    click(button('Apply'))
+    expect(onApply).toHaveBeenCalledWith({ add: ['documentation'], remove: [] })
+    expectCleanButtons()
+  })
 })
 
 describe('labels confirm', () => {

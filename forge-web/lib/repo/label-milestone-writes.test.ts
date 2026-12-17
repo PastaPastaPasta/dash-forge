@@ -43,7 +43,7 @@ vi.mock('./writes', async (orig) => ({
   },
 }))
 
-const { deleteLabel } = await import('./labels')
+const { deleteLabel, ensureStandardLabel, ensureStandardLabels, STANDARD_LABELS } = await import('./labels')
 const { dayOf, defineMilestone, deleteMilestone, dueOnOf } = await import('./milestones')
 
 const REPO: RepoRef = {
@@ -60,6 +60,34 @@ beforeEach(() => {
   stored = {}
   created.length = 0
   deleted.length = 0
+})
+
+describe('ensureStandardLabel', () => {
+  const bug = STANDARD_LABELS[0]!
+  const question = STANDARD_LABELS[5]!
+
+  it('defines a standard label the repo still has no definition of', async () => {
+    expect(await ensureStandardLabel(sdk, AUTH, REPO, bug, 'i:def:bug')).toBe('bug')
+    expect(created).toEqual([{ type: 'label', data: expect.objectContaining({ name: 'bug', color: '#d73a4a', description: bug.description, retired: false }) }])
+  })
+
+  it('never replaces a definition made since the offer, in any case: it applies that name', async () => {
+    stored['label'] = [{ $id: 'o1', $ownerId: OTHER, $createdAt: 5, name: 'Bug', color: '#000000' }]
+    expect(await ensureStandardLabel(sdk, AUTH, REPO, bug)).toBe('Bug')
+    expect(created).toEqual([])
+  })
+
+  it('a retired definition counts too', async () => {
+    stored['label'] = [{ $id: 'o1', $ownerId: OTHER, $createdAt: 5, name: 'bug', retired: true }]
+    expect(await ensureStandardLabel(sdk, AUTH, REPO, bug)).toBe('bug')
+    expect(created).toEqual([])
+  })
+
+  it('maps the names to apply onto what the repo now has, defining only the missing ones', async () => {
+    stored['label'] = [{ $id: 'o1', $ownerId: OTHER, $createdAt: 5, name: 'BUG' }]
+    expect(await ensureStandardLabels(sdk, AUTH, REPO, ['bug', 'triage', 'question', 'Bug'], [bug, question], 'i')).toEqual(['BUG', 'triage', 'question'])
+    expect(created.map((c) => c.data['name'])).toEqual(['question'])
+  })
 })
 
 describe('deleteLabel', () => {

@@ -10,6 +10,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { IssueListPage, LabelDef } from '@/lib/repo'
+import type { IssueChooser, IssueTemplate } from '@/lib/view/issue-templates'
 
 vi.mock('next/link', async () => {
   const { forwardRef } = await import('react')
@@ -34,11 +35,25 @@ vi.mock('@/components/repo/use-milestones', () => ({ useMilestones: () => ({ dat
 vi.mock('@/components/repo/mirror-note', () => ({ MirrorNote: () => null, MirrorComposeHint: () => null }))
 vi.mock('@/components/repo/byline', () => ({ Byline: () => <span>someone</span> }))
 vi.mock('@/components/repo/target-href', () => ({ useRepoLinks: () => null }))
-vi.mock('@/components/repo/issue-templates', () => ({ useIssueChooser: () => null, useDefaultBranchReader: () => ({ reader: null, tip: null }), TemplatePicker: () => null, ContactLinks: () => null }))
+let chooser: IssueChooser | null = null
+vi.mock('@/components/repo/issue-templates', () => ({
+  useIssueChooser: () => chooser,
+  useDefaultBranchReader: () => ({ reader: null, tip: null }),
+  TemplatePicker: ({ templates, onPick }: { templates: readonly IssueTemplate[]; onPick: (t: IssueTemplate) => void }) => (
+    <>
+      {templates.map((t) => (
+        <button key={t.file} type="button" onClick={() => onPick(t)}>{`Template ${t.name}`}</button>
+      ))}
+    </>
+  ),
+  ContactLinks: () => null,
+}))
 const toasts: { title: string }[] = []
 vi.mock('@/hooks/use-toasts', async (orig) => ({ ...(await orig<typeof import('@/hooks/use-toasts')>()), toast: (t: { title: string }) => toasts.push(t) }))
 
 let defs: LabelDef[] = []
+/** The definitions a fresh read finds at submit (someone else's since the dialog read `defs`), when set. */
+let freshDefs: LabelDef[] | null = null
 const writes: string[] = []
 let failLabel: string | null = null
 let failDefine: string | null = null
@@ -54,10 +69,13 @@ vi.mock('@/lib/repo', async (importOriginal) => {
       writes.push('issue')
       return { documentId: 'D', number: 7 }
     },
-    defineLabel: async (_sdk: unknown, _auth: unknown, _repo: unknown, input: { name: string; color?: string }) => {
-      if (input.name === failDefine) throw new Error('refused')
-      writes.push(`define ${input.name} ${input.color}`)
-      return { documentId: `L-${input.name}` }
+    // `ensureStandardLabel`'s own rules are lib/repo/label-milestone-writes.test.ts's: a fresh read, then a definition only when none exists.
+    ensureStandardLabel: async (_sdk: unknown, _auth: unknown, _repo: unknown, label: LabelDef) => {
+      const held = (freshDefs ?? defs).find((l) => l.name.toLowerCase() === label.name.toLowerCase())
+      if (held !== undefined) return held.name
+      if (label.name === failDefine) throw new Error('refused')
+      writes.push(`define ${label.name} ${label.color}`)
+      return label.name
     },
     setLabel: async (_sdk: unknown, _auth: unknown, _repo: unknown, input: { label: string }) => {
       if (input.label === failLabel) throw new Error('refused')
@@ -81,6 +99,8 @@ beforeEach(() => {
   writes.length = 0
   toasts.length = 0
   defs = []
+  freshDefs = null
+  chooser = null
   role = 'maintainer'
   failLabel = null
   failDefine = null
@@ -176,6 +196,47 @@ describe('New issue Labels row', () => {
     expect(writes).toEqual(['issue', 'define question #d876e3', 'label question'])
     expect(toasts.map((t) => t.title)).toEqual(['The labels were not all applied'])
     expect(replaced.at(-1)).toContain('number=7')
+  })
+
+  it('never redefines a standard label someone defined since the offer: applies theirs instead', async () => {
+    await open()
+    act(() => button('Add')?.click())
+    act(() => option('bug')?.click())
+    act(() => option('question')?.click())
+    freshDefs = [def('Bug', '#000000')]
+    typeTitle('Crash on load')
+    await act(async () => button('Submit issue')?.click())
+    await settle()
+    expect(writes).toEqual(['issue', 'define question #d876e3', 'label Bug', 'label question'])
+    expect(toasts).toEqual([])
+  })
+
+  it('applies a label picked and asked for by the template in another case once, as a definition spells it', async () => {
+    defs = [def('bug'), def('Bug'), def('ui')]
+    chooser = { templates: [{ file: 'bug.md', name: 'Bug report', about: '', title: '', labels: ['BUG', 'ui'], body: '' }], blankIssuesEnabled: true, contactLinks: [] }
+    await open()
+    act(() => button('Template Bug report')?.click())
+    await settle()
+    act(() => button('Add')?.click())
+    act(() => option('bug')?.click())
+    typeTitle('Crash on load')
+    await act(async () => button('Submit issue')?.click())
+    await settle()
+    expect(writes).toEqual(['issue', 'label Bug', 'label ui'])
+  })
+
+  it("keeps the template's wording when only the template's labels failed", async () => {
+    defs = [def('triage')]
+    failLabel = 'triage'
+    chooser = { templates: [{ file: 'bug.md', name: 'Bug report', about: '', title: '', labels: ['triage'], body: '' }], blankIssuesEnabled: true, contactLinks: [] }
+    await open()
+    act(() => button('Template Bug report')?.click())
+    await settle()
+    typeTitle('Something')
+    await act(async () => button('Submit issue')?.click())
+    await settle()
+    expect(writes).toEqual(['issue'])
+    expect(toasts.map((t) => t.title)).toEqual(["The template's labels were not all applied"])
   })
 
   it('is not offered to someone who cannot label', async () => {

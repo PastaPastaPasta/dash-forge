@@ -370,7 +370,9 @@ export function LabelPicker({
   const newName = filter.trim()
   // Retired labels still count: the Labels page is where they are restored.
   const empty = defs.length === 0 && applied.length === 0
-  const suggested = empty ? standard : []
+  // A label can be applied without a definition: the standard set stays offered, less what is applied.
+  const suggested = defs.length === 0 ? standard.filter((d) => !applied.some((a) => a.toLowerCase() === d.name.toLowerCase())) : []
+  const shownSuggested = suggested.filter((d) => d.name.toLowerCase().includes(filter.trim().toLowerCase()))
   const canCreate = newName !== '' && [...newName].length <= LABEL_LIMITS.name && ![...names, ...suggested.map((d) => d.name)].some((n) => n.toLowerCase() === newName.toLowerCase())
   return (
     <div ref={picker.ref}>
@@ -422,6 +424,14 @@ export function LabelPicker({
                     {shown.map((n) => (
                       <LabelOption key={n} name={n} def={byName.get(n)} on={draft.has(n)} onToggle={() => picker.toggle(n)} />
                     ))}
+                    {shownSuggested.length > 0 ? (
+                      <>
+                        <p className="px-1.5 pt-1 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="labels-standard">No labels are defined in this repo yet. Start with one of these:</p>
+                        {shownSuggested.map((d) => (
+                          <LabelOption key={d.name} name={d.name} def={d} on={draft.has(d.name)} onToggle={() => picker.toggle(d.name)} />
+                        ))}
+                      </>
+                    ) : null}
                   </div>
                 </>
               )}

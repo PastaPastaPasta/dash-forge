@@ -97,6 +97,7 @@ import {
   MERGE_METHODS,
   writeRefUpdate,
   defineLabel,
+  ensureStandardLabels,
   offeredStandardLabels,
   standardLabelsToDefine,
   type LabelDef,
@@ -1305,12 +1306,13 @@ function PullPage({
         await post('reviewDismiss', intent, { refId: p.row.dismissId, ...(p.reason ? { value: p.reason } : {}) })
         refresh((t) => t.review.dismissedReviews.some((d) => d.reviewId === p.row.dismissId))
         return
-      case 'labels':
-        for (const d of p.define ?? []) await defineLabel(sdk, signer, repo, { name: d.name, color: d.color, description: d.description, intent: `${intent}:def:${d.name}` })
+      case 'labels': {
+        const change = { ...p.change, add: await ensureStandardLabels(sdk, signer, repo, p.change.add, p.define ?? [], intent) }
         // One event per label (the contract's shape), one confirm for all of them.
-        await applySetChange(p.change, intent, (label, add, i) => setLabel(sdk, signer, repo, { target, label, add, intent: i }))
-        refresh((t) => setChangeShows(t.pull.state.labels, p.change))
+        await applySetChange(change, intent, (label, add, i) => setLabel(sdk, signer, repo, { target, label, add, intent: i }))
+        refresh((t) => setChangeShows(t.pull.state.labels, change))
         return
+      }
       case 'assignees':
         await applySetChange(p.change, intent, (who, add, i) => setAssignee(sdk, signer, repo, { target, assignee: who, assign: add, intent: i }))
         refresh((t) => setChangeShows(t.pull.state.assignees, p.change))

@@ -52,6 +52,7 @@ import {
   createComment,
   defineLabel,
   deleteComment,
+  ensureStandardLabels,
   eventFirsts,
   offeredStandardLabels,
   standardLabelsToDefine,
@@ -470,7 +471,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
 
   const runPending = async (intent: string): Promise<void> => {
     if (!sdk || !signer || pending === null) throw new Error('sign in to continue')
-    const write = pending
+    let write: Pending = pending
     switch (pending.kind) {
       case 'state': {
         // The comment first, as GitHub posts it: it is part of why the issue closes.
@@ -494,11 +495,13 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
         }
         break
       }
-      case 'labels':
-        for (const d of pending.define ?? []) await defineLabel(sdk, signer, home.repo, { name: d.name, color: d.color, description: d.description, intent: `${intent}:def:${d.name}` })
+      case 'labels': {
+        const change = { ...pending.change, add: await ensureStandardLabels(sdk, signer, home.repo, pending.change.add, pending.define ?? [], intent) }
+        write = { ...pending, change }
         // One event per label (the contract's shape), one confirm for all of them.
-        await applySetChange(pending.change, intent, (label, add, i) => setLabel(sdk, signer, home.repo, { target, label, add, intent: i }))
+        await applySetChange(change, intent, (label, add, i) => setLabel(sdk, signer, home.repo, { target, label, add, intent: i }))
         break
+      }
       case 'assignees':
         await applySetChange(pending.change, intent, (who, add, i) => setAssignee(sdk, signer, home.repo, { target, assignee: who, assign: add, intent: i }))
         break
