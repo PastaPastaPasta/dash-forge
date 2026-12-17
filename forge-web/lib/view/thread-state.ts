@@ -172,6 +172,11 @@ export class RowStateCache {
     this.known.set(key, { state, newest, readAt, expires: readAt + ttl })
   }
 
+  /** Whether a read of `key` came back, with a state or none. */
+  has(key: string): boolean {
+    return this.known.has(key)
+  }
+
   get(key: string): RowState | undefined {
     return this.known.get(key)?.state ?? undefined
   }

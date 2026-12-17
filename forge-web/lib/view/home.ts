@@ -6,6 +6,7 @@
 import type { Network } from '../constants'
 import type { DiscoveredRepo } from './discovery'
 import type { InboxThread } from './inbox'
+import type { RowState } from './thread-state'
 
 /** The `localStorage` key `lib/auth/last-identity.ts` keeps (read only, never written here). */
 const LAST_IDENTITY_KEY = 'forge:last-identity:'
@@ -46,11 +47,43 @@ export function homeRepos(owned: readonly DiscoveredRepo[], member: readonly Dis
     .slice(0, max)
 }
 
-/** The unread threads and the most recent read ones, for the two lists. */
-export function homeThreads(threads: readonly InboxThread[], max = HOME_THREADS): { readonly unread: InboxThread[]; readonly unreadTotal: number; readonly recent: InboxThread[] } {
-  const unread = threads.filter((t) => t.unread > 0)
-  return { unread: unread.slice(0, max), unreadTotal: unread.length, recent: threads.filter((t) => t.unread === 0).slice(0, max) }
+/** Whether a thread's issue or PR is merged or closed: nothing in it waits on me any more. */
+export function threadFinished(t: InboxThread, states: ReadonlyMap<string, RowState>): boolean {
+  const s = t.target === undefined ? undefined : states.get(t.key)
+  return s === 'done' || s === 'closed'
 }
+
+/**
+ * The two lists: unread threads still open (`unread`, `needsTotal` past the cap), and the most
+ * recent of the rest, read or finished (`recent`). `unreadTotal` counts every unread thread, as
+ * the bell does.
+ */
+export function homeThreads(
+  threads: readonly InboxThread[],
+  states: ReadonlyMap<string, RowState> = new Map(),
+  max = HOME_THREADS,
+): { readonly unread: InboxThread[]; readonly unreadTotal: number; readonly needsTotal: number; readonly recent: InboxThread[] } {
+  const needs = threads.filter((t) => t.unread > 0 && !threadFinished(t, states))
+  return {
+    unread: needs.slice(0, max),
+    unreadTotal: threads.filter((t) => t.unread > 0).length,
+    needsTotal: needs.length,
+    recent: threads.filter((t) => t.unread === 0 || threadFinished(t, states)).slice(0, max),
+  }
+}
+
+/** The threads whose state the home reads: every unread one (it may be finished), and the read ones it can list. */
+export function homeStateThreads(threads: readonly InboxThread[], max = HOME_THREADS): InboxThread[] {
+  return [...threads.filter((t) => t.unread > 0), ...threads.filter((t) => t.unread === 0).slice(0, max)]
+}
+
+/** Whether an unread issue or PR thread's state is still unknown, so it may yet leave "Needs you". */
+export function homeStatesPending(threads: readonly InboxThread[], read: ReadonlySet<string>): boolean {
+  return threads.some((t) => t.unread > 0 && t.target !== undefined && !read.has(t.key))
+}
+
+/** How long the home's first lists wait at most for those states, so rows don't move after they show. */
+export const HOME_STATE_HOLD_MS = 2_500
 
 /**
  * The one primary action at the top of the home: what is new, else a new repo. A locked session

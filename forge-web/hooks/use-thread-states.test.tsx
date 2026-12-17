@@ -16,7 +16,7 @@ vi.mock('@/lib/view/thread-state', async (importOriginal) => ({
   readRowStates: vi.fn((_sdk: unknown, _forge: unknown, wants: RepoWants) => new Promise<Map<string, RowState>>((resolve) => reads.push({ wants, resolve }))),
 }))
 
-const { useThreadStates } = await import('./use-thread-states')
+const { useThreadStates, useThreadStatesRead } = await import('./use-thread-states')
 const { invalidateRepoFeed } = await import('@/lib/repo/issues')
 const { STATE_RECHECK_MS } = await import('@/lib/view/thread-state')
 const { NETWORKS } = await import('@/lib/constants')
@@ -91,5 +91,21 @@ describe('useThreadStates', () => {
     expect(reads).toHaveLength(3)
     await settle(2, 'done', t.key)
     expect(seen.get(t.key)).toBe('done')
+  })
+
+  it('names the threads whose read came back, with a state or none', async () => {
+    const a = thread('RC')
+    const b = thread('RD')
+    let got: ReadonlySet<string> = new Set()
+    function ReadProbe(): null {
+      got = useThreadStatesRead([a, b], null).read
+      return null
+    }
+    act(() => root.render(<ReadProbe />))
+    expect(got.size).toBe(0)
+    await act(async () => reads[0]!.resolve(new Map([[a.key, 'open']])))
+    expect([...got]).toEqual([a.key])
+    await act(async () => reads[1]!.resolve(new Map()))
+    expect([...got].sort()).toEqual([a.key, b.key].sort())
   })
 })
