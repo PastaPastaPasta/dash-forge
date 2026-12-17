@@ -602,6 +602,29 @@ describe('FileCommitPanel', () => {
       expect(prefsUpdate).not.toHaveBeenCalled()
     })
 
+    it('Commit with < or > in the name says so at the name field', async () => {
+      runKeyedBox.impl = vi.fn()
+      renderFirst()
+      act(() => setNativeValue(field('name'), 'Alice <a>'))
+      act(() => setNativeValue(field('email'), 'alice@example.com'))
+      await click()
+      expect(q('commit-identity-name-problem')?.textContent).toBe("A commit name can't contain < or >.")
+      expect(field('name')).toBe(document.activeElement)
+      expect(runKeyedBox.impl).not.toHaveBeenCalled()
+    })
+
+    it('keeps nothing when the write guard stops the commit (an unlock or top-up first)', async () => {
+      runKeyedBox.impl = vi.fn()
+      guardCheckMock.mockReturnValue(false)
+      renderFirst()
+      act(() => setNativeValue(field('name'), 'Alice Example'))
+      act(() => setNativeValue(field('email'), 'alice@example.com'))
+      await click()
+      expect(guardCheckMock).toHaveBeenCalled()
+      expect(prefsUpdate).not.toHaveBeenCalled()
+      expect(q('commit-identity-fields')).not.toBeNull()
+    })
+
     it('Commit with both set keeps them as Settings → Commit identity does and authors the commit with them', async () => {
       const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20) }) as unknown as FileCommit)
       runKeyedBox.impl = async (_runs, _key, baseTip, targetRef, build) => {
@@ -611,12 +634,15 @@ describe('FileCommitPanel', () => {
           run: { baseTip, targetRef, commitOid: 'bb'.repeat(20), done: ['verify', 'upload', 'manifest', 'index', 'ref'] },
         }
       }
+      prefsUpdate.mockImplementation((patch: Partial<typeof prefsBox>) => Object.assign(prefsBox, patch))
       renderFirst(buildCommit)
       act(() => setNativeValue(field('name'), '  Alice Example '))
       act(() => setNativeValue(field('email'), ' alice@example.com'))
       await click()
       expect(prefsUpdate).toHaveBeenCalledWith({ mergeName: 'Alice Example', mergeEmail: 'alice@example.com' })
       expect(buildCommit).toHaveBeenCalledWith({ name: 'Alice Example', email: 'alice@example.com' }, 'Update a.txt')
+      // Saved: the fields give way, as after Save.
+      expect(q('commit-identity-fields')).toBeNull()
     })
   })
 

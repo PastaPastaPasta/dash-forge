@@ -284,6 +284,7 @@ export function FileCommitPanel({
     const who = identity.take()
     if (who === null) return
     if (!guard.check(clickCost, 'core', 'commit file changes') || !sdk || !signer) return
+    identity.keep(who)
     if (upload === null) return
     if (!access.isInitial && reader === null) return
 
