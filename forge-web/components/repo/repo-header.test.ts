@@ -1,8 +1,25 @@
 /** Which repo tab a route lights (L-40: Stargazers lit Code). */
 
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { VIEWS_WITH_OWN_H1, activeRepoTab, settingsTabFor } from './repo-header'
+import { ArchivedBanner, VIEWS_WITH_OWN_H1, activeRepoTab, settingsTabFor } from './repo-header'
+
+describe('ArchivedBanner', () => {
+  const addr = { owner: 'alice', name: 'notes' }
+  it('gives a maintainer the way back: Settings, at the Danger zone', () => {
+    const html = renderToStaticMarkup(createElement(ArchivedBanner, { addr, maintainer: true }))
+    expect(html).toContain('This repo is archived: it is read-only.')
+    expect(html).toMatch(/href="\/repo\/settings\/?\?owner=alice&amp;name=notes#danger"/)
+  })
+
+  it('tells anyone else the same, with no link', () => {
+    const html = renderToStaticMarkup(createElement(ArchivedBanner, { addr, maintainer: false }))
+    expect(html).toContain('This repo is archived: it is read-only.')
+    expect(html).not.toContain('href')
+  })
+})
 
 describe('settingsTabFor', () => {
   it('gives a member of the owning organization Settings, as a maintainer, so Fork is not their primary button', () => {

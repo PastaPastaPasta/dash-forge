@@ -11,7 +11,7 @@
  */
 
 import Link from 'next/link'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Bell, CheckCheck, Lock, Plus, UserPlus, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Author } from '@/components/author'
@@ -30,10 +30,10 @@ import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
 import { usePendingInvites } from '@/hooks/use-pending-invites'
 import { repoHref } from '@/hooks/use-query-param'
 import { useSdk } from '@/hooks/use-sdk'
-import { useThreadStates } from '@/hooks/use-thread-states'
+import { useThreadStatesRead } from '@/hooks/use-thread-states'
 import { listReposByOwner, plural, timeAgo, type DiscoveredRepo } from '@/lib/view'
 import { INVITEE_PARAM, type PendingInviteRow } from '@/lib/view/home-invites'
-import { HOME_REPOS, RETURNING_ATTR, homeAction, homeRepos, homeThreads } from '@/lib/view/home'
+import { HOME_REPOS, HOME_STATE_HOLD_MS, RETURNING_ATTR, homeAction, homeRepos, homeStateThreads, homeStatesPending, homeThreads } from '@/lib/view/home'
 import { groupThreads, type InboxItem, type InboxThread, type ItemReason } from '@/lib/view/inbox'
 import type { RowState } from '@/lib/view/thread-state'
 import { cn } from '@/lib/utils'
@@ -78,7 +78,7 @@ function SignedInHome({ me, locked }: { me: string; locked: boolean }): JSX.Elem
       </header>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">
-          <Activity me={me} owned={mine.data?.owned ?? null} locked={locked} />
+          <Activity key={me} me={me} owned={mine.data?.owned ?? null} locked={locked} />
         </div>
         <YourRepos me={me} mine={mine} locked={locked} />
       </div>
@@ -97,8 +97,11 @@ function Activity({ me, owned, locked }: { me: string; owned: readonly Discovere
   const { items, subs, loaded, polling, lastPoll, error } = useInboxStore()
   const invites = usePendingInvites(me, owned, !locked)
   const { markRead, pollNow } = useInboxActions()
-  const { unread, unreadTotal, recent } = homeThreads(useMemo(() => groupThreads(items), [items]))
-  const states = useThreadStates([...unread, ...recent], subs)
+  const threads = useMemo(() => groupThreads(items), [items])
+  const known = useThreadStatesRead(homeStateThreads(threads), subs)
+  const { states } = known
+  const { unread, unreadTotal, needsTotal, recent } = homeThreads(threads, known)
+  const holding = useFirstListHold(!locked && loaded && (items.length > 0 || lastPoll !== null), homeStatesPending(threads, known))
   const onRead = (t: InboxThread): void => {
     const ids = t.items.filter((i) => !i.read).map((i) => i.id)
     if (ids.length > 0) void markRead(ids)
@@ -115,13 +118,14 @@ function Activity({ me, owned, locked }: { me: string; owned: readonly Discovere
       </p>
     )
   // Not "all caught up" before this browser's stored items are read, nor before a first check.
-  else if (!loaded || (items.length === 0 && lastPoll === null)) body = <Spinner label="Checking for activity" />
+  // Nor before the unread threads' states are read (a short while at most): a merged or closed one moves to Recent.
+  else if (!loaded || (items.length === 0 && lastPoll === null) || holding) body = <Spinner label="Checking for activity" />
   // An accepted invitation is something to do: not "all caught up" beside it.
   else if (unread.length === 0 && invites.rows.length > 0) body = null
   else if (unread.length === 0)
     body = (
       <p className="flex items-center gap-2 text-dense text-anvil-600 dark:text-anvil-300" data-testid="home-caught-up">
-        <CheckCheck className="h-4 w-4 text-forge-600 dark:text-forge-400" aria-hidden /> You&apos;re all caught up.
+        <CheckCheck className="h-4 w-4 text-forge-600 dark:text-forge-400" aria-hidden /> {unreadTotal > 0 ? 'Nothing needs you right now.' : <>You&apos;re all caught up.</>}
       </p>
     )
   else body = <ThreadList threads={unread} states={states} onRead={onRead} testId="home-needs-you" />
@@ -135,23 +139,42 @@ function Activity({ me, owned, locked }: { me: string; owned: readonly Discovere
           </h2>
           {locked ? null : (
             <Link href="/notifications/" className="hit-area text-dense text-forge-700 underline dark:text-forge-300">
-              {unreadTotal > unread.length ? `All notifications (${unreadTotal - unread.length} more)` : 'All notifications'}
+              {needsTotal > unread.length ? `All notifications (${needsTotal - unread.length} more)` : 'All notifications'}
             </Link>
           )}
         </div>
         {body}
         {invites.rows.length > 0 ? <InviteList rows={invites.rows} onDismiss={invites.dismiss} /> : null}
       </section>
-      {!locked && recent.length > 0 ? (
+      {!locked && !holding && recent.length > 0 ? (
         <section aria-labelledby="home-recent" className="space-y-3">
           <h2 id="home-recent" className="text-lg">
             Recent activity
           </h2>
-          <ThreadList threads={recent} states={states} testId="home-recent" />
+          <ThreadList threads={recent} states={states} onRead={onRead} testId="home-recent" />
         </section>
       ) : null}
     </>
   )
+}
+
+/**
+ * Whether the first lists wait for the unread threads' states (`pending`), from when the activity
+ * is `ready` until they are read or {@link HOME_STATE_HOLD_MS} pass. Once the lists show, a thread
+ * arriving later never hides them again.
+ */
+function useFirstListHold(ready: boolean, pending: boolean): boolean {
+  const [over, setOver] = useState(false)
+  useEffect(() => {
+    if (over || !ready) return
+    if (!pending) {
+      setOver(true)
+      return
+    }
+    const timer = setTimeout(() => setOver(true), HOME_STATE_HOLD_MS)
+    return () => clearTimeout(timer)
+  }, [over, ready, pending])
+  return !over && pending
 }
 
 function ThreadList({ threads, states, onRead, testId }: { threads: readonly InboxThread[]; states: ReadonlyMap<string, RowState>; onRead?: (t: InboxThread) => void; testId: string }): JSX.Element {

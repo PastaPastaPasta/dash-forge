@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { InboxItem } from '@/lib/view/inbox'
 
-const { auth, store, actions, repos, sdkState, chain } = vi.hoisted(() => ({
+const { auth, store, actions, repos, sdkState, chain, rows } = vi.hoisted(() => ({
+  rows: { states: new Map<string, string>(), readAll: true },
   chain: { consents: {} as Record<string, { identity: string; createdAt: number }[]>, members: {} as Record<string, string[]>, consentReads: 0 },
   auth: { identity: 'ME' as string | null, lockedIdentity: null as string | null, resuming: false, vaultsLoaded: true, vaultsError: null as string | null },
   store: { items: [] as InboxItem[], loaded: true, polling: false, lastPoll: 1_700_000_000_000 as number | null, error: null as string | null },
@@ -24,7 +25,9 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
 vi.mock('@/hooks/use-inbox', () => ({ useInboxStore: () => store, useInboxActions: () => actions }))
 vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => 'maint.dash' }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => sdkState }))
-vi.mock('@/hooks/use-thread-states', () => ({ useThreadStates: () => new Map() }))
+vi.mock('@/hooks/use-thread-states', () => ({
+  useThreadStatesRead: (threads: readonly { key: string }[]) => ({ states: rows.states, read: new Set(rows.readAll ? threads.map((t) => t.key) : []) }),
+}))
 vi.mock('@/components/ui/platform-status', () => ({ UnreachableBanner: () => <div data-testid="unreachable" />, DownloadProgressBar: () => null }))
 vi.mock('@/lib/view', async (importOriginal) => ({ ...(await importOriginal<object>()), listReposByOwner: vi.fn(async () => repos) }))
 vi.mock('@/lib/repo', async (importOriginal) => ({
@@ -37,6 +40,7 @@ vi.mock('@/lib/repo', async (importOriginal) => ({
 }))
 
 const { HomePage } = await import('./home-page')
+const { HOME_STATE_HOLD_MS } = await import('@/lib/view/home')
 const { resetInviteCache, loadInviteMarks } = await import('@/lib/view/home-invites')
 const { resetMemoryStores } = await import('@/lib/idb')
 
@@ -68,6 +72,8 @@ beforeEach(() => {
   resetInviteCache()
   resetMemoryStores()
   actions.markRead.mockClear()
+  rows.states = new Map()
+  rows.readAll = true
   host = document.createElement('div')
   // jsdom does not navigate: a row's link is followed by the app's router, not here.
   host.addEventListener('click', (e) => e.preventDefault())
@@ -128,10 +134,123 @@ describe('HomePage', () => {
     expect(actions.markRead).toHaveBeenCalledWith(['a'])
   })
 
+  it('moves a merged or closed thread out of Needs you, keeping the unread count and the way to mark it read', async () => {
+    store.items = [item('a', 11, false), item('b', 9, true), item('c', 7, false)]
+    rows.states = new Map([['R1:issue:11', 'done']])
+    await render()
+    expect(q('home-needs-you')?.textContent).not.toContain('#11')
+    expect(q('home-needs-you')?.textContent).toContain('#7')
+    expect([...(q('home-recent')?.querySelectorAll('[data-testid="home-thread"]') ?? [])].map((r) => r.textContent?.match(/#\d+/)?.[0])).toEqual(['#11', '#9'])
+    expect(q('home-primary')?.textContent).toContain('2 new notifications')
+    await act(async () => {
+      ;(q('home-recent')?.querySelector('a') as HTMLAnchorElement).click()
+    })
+    expect(actions.markRead).toHaveBeenCalledWith(['a'])
+
+    rows.states = new Map([
+      ['R1:issue:11', 'done'],
+      ['R1:issue:7', 'done'],
+    ])
+    await render()
+    expect(q('home-needs-you')).toBeNull()
+    expect(q('home-caught-up')?.textContent).toContain('Nothing needs you right now.')
+  })
+
+  it('holds the lists until the unread threads are read, a short while at most, and never again once shown', async () => {
+    vi.useFakeTimers()
+    try {
+      store.items = [item('a', 11, false), item('b', 9, true)]
+      rows.readAll = false
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      expect(host.textContent).toContain('Checking for activity')
+      expect(q('home-needs-you')).toBeNull()
+      expect(q('home-recent')).toBeNull()
+      await act(async () => {
+        vi.advanceTimersByTime(HOME_STATE_HOLD_MS)
+      })
+      expect(q('home-needs-you')?.textContent).toContain('#11')
+      expect(q('home-recent')?.textContent).toContain('#9')
+      store.items = [item('c', 12, false), ...store.items]
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      expect(q('home-needs-you')?.textContent).toContain('#12')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts the wait only once the first activity is known', async () => {
+    vi.useFakeTimers()
+    try {
+      store.lastPoll = null
+      rows.readAll = false
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(HOME_STATE_HOLD_MS * 2)
+      })
+      store.items = [item('a', 11, false)]
+      store.lastPoll = 1_700_000_000_000
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      expect(q('home-needs-you')).toBeNull()
+      expect(host.textContent).toContain('Checking for activity')
+      await act(async () => {
+        vi.advanceTimersByTime(HOME_STATE_HOLD_MS)
+      })
+      expect(q('home-needs-you')?.textContent).toContain('#11')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts the wait at unlock, not while locked', async () => {
+    vi.useFakeTimers()
+    try {
+      Object.assign(auth, { identity: null, lockedIdentity: 'ME' })
+      store.items = [item('a', 11, false)]
+      rows.readAll = false
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(HOME_STATE_HOLD_MS * 2)
+      })
+      Object.assign(auth, { identity: 'ME', lockedIdentity: null })
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      expect(q('home-needs-you')).toBeNull()
+      expect(host.textContent).toContain('Checking for activity')
+      rows.readAll = true
+      await act(async () => {
+        root.render(<HomePage />)
+      })
+      expect(q('home-needs-you')?.textContent).toContain('#11')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows the lists as soon as the states are read', async () => {
+    store.items = [item('a', 11, false)]
+    rows.readAll = false
+    await render()
+    expect(q('home-needs-you')).toBeNull()
+    rows.readAll = true
+    await render()
+    expect(q('home-needs-you')?.textContent).toContain('#11')
+  })
+
   it('says all caught up and offers a new repo when nothing is unread', async () => {
     store.items = [item('b', 9, true)]
     await render()
-    expect(q('home-caught-up')).not.toBeNull()
+    expect(q('home-caught-up')?.textContent).toContain('all caught up')
     expect(q('home-primary')?.textContent).toContain('New repository')
   })
 
