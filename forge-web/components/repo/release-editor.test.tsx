@@ -14,12 +14,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReleaseList, ReleaseView } from '@/lib/repo'
 import type { RepoHome } from '@/lib/view'
 
-const { publish, sealedManifest } = vi.hoisted(() => ({ publish: vi.fn(), sealedManifest: vi.fn() }))
+const { publish, sealedManifest, storage } = vi.hoisted(() => ({ publish: vi.fn(), sealedManifest: vi.fn(), storage: { needsUnlock: false } }))
 vi.mock('./sealed-release-assets', () => ({ useSealedManifest: sealedManifest }))
 vi.mock('@/lib/repo/new-release', async (orig) => ({ ...(await orig<typeof import('@/lib/repo/new-release')>()), publishRelease: publish }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identityId: 'M', network: 'devnet' } }) }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, network: 'devnet', ready: true }) }))
-vi.mock('@/hooks/use-storage-config', () => ({ useStorageConfig: () => ({ config: null, needsUnlock: false }) }))
+vi.mock('@/hooks/use-storage-config', () => ({ useStorageConfig: () => ({ config: null, needsUnlock: storage.needsUnlock }) }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role: 'maintainer', known: true }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
 vi.mock('@/hooks/use-query-param', async (orig) => ({ ...(await orig<typeof import('@/hooks/use-query-param')>()), useRepoAddress: () => ({ owner: 'o', repo: 'r' }) }))
@@ -27,6 +27,7 @@ vi.mock('@/components/repo/private-compose', () => ({ privateComposeBlock: () =>
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
 vi.mock('@/components/repo/byline', () => ({ Time: () => <span>now</span> }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
+vi.mock('@/components/auth/unlock-more', () => ({ UnlockMore: ({ testId }: { testId?: string }) => <div data-testid={testId} /> }))
 
 import { EditReleaseButton, useReleaseEditor } from './new-release'
 
@@ -111,6 +112,26 @@ describe('the sealed release editor', () => {
     })
     await act(async () => button(/Sign & publish/).click())
     expect(publish.mock.calls[0]![3]).toMatchObject({ name: null, notes: null })
+  })
+
+  it('asks to unlock storage, with no file picked, when notes continue in a new asset list', () => {
+    storage.needsUnlock = true
+    try {
+      act(() => root.render(<Page after={BEFORE} />))
+      act(() => button(/Edit release v1/).click())
+      const notes = document.querySelector<HTMLTextAreaElement>('#release-notes')!
+      const typeNotes = (text: string): void =>
+        act(() => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(notes, text)
+          notes.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+      typeNotes('Short notes')
+      expect(document.querySelector('[data-testid="release-storage-unlock"]')).toBeNull()
+      typeNotes('x'.repeat(3000))
+      expect(document.querySelector('[data-testid="release-storage-unlock"]')).not.toBeNull()
+    } finally {
+      storage.needsUnlock = false
+    }
   })
 
   it('keeps the dialog and its warnings when the edited card remounts under the new revision', async () => {

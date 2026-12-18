@@ -83,17 +83,34 @@ export function versionDesc(a: TagVersion, b: TagVersion): number {
  * with a parseable version ({@link tagVersion}) sorts by version, highest first (`v23.1.10`
  * before `v23.1.8`, not string order); a name without one falls back to natural sort ({@link
  * naturalRuns}: digit runs compare as numbers). Mixed lists put every versioned name ahead of
- * every unversioned one. Equal versions (and unversioned names) fall back to {@link
+ * every unversioned one, and plain versions (`v1.2.3`) ahead of prefixed ones (`vendor-v4.2.0`),
+ * each prefix's line together ({@link versionLine}). Equal versions (and unversioned names) fall back to {@link
  * compareRefNames}. Reused by the ref switcher and the tags page so both sort identically.
  * `releases.ts`'s `releaseOrder` deliberately does not use this — see its doc comment.
  */
 export function compareTagNames(a: string, b: string): number {
   const va = tagVersion(a)
   const vb = tagVersion(b)
-  if (va !== null && vb !== null) return versionDesc(va, vb) || compareRefNames(a, b)
+  if (va !== null && vb !== null) {
+    const la = versionLine(a)
+    const lb = versionLine(b)
+    if (la !== lb) return la === '' ? -1 : lb === '' ? 1 : compareRefNames(la, lb)
+    return versionDesc(va, vb) || compareRefNames(a, b)
+  }
   if (va !== null) return -1
   if (vb !== null) return 1
   return compareRefNames(a, b)
+}
+
+/**
+ * The text before a tag's version, without a trailing `v` or separator: `''` for `v1.2.3` and
+ * `1.2`, `vendor-sdk` for `vendor-sdk-v4.2.0`, `contracts-rc` for `contracts-rc1-frozen`. Plain
+ * version tags sort first, then each prefixed line by its prefix, so a side line never tops the
+ * project's own releases.
+ */
+function versionLine(tag: string): string {
+  const at = tag.search(/\d/)
+  return tag.slice(0, at).replace(/[vV]?[-._/]*$/, '').replace(/[-._/]+$/, '')
 }
 
 /**

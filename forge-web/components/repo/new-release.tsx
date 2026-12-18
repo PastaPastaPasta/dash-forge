@@ -244,7 +244,7 @@ function NewReleaseDialog({
   const [titleDraft, setTitle] = useState<string | null>(null)
   const [notesDraft, setNotes] = useState<string | null>(null)
   // Carried from the tag's newest revision until touched (a new tag starts unticked).
-  const [yankedChoice, setYanked] = useState<Carried>(null)
+  const [yankedPick, setYanked] = useState<Carried>(null)
   const [draftChoice, setDraftFlag] = useState<Carried>(null)
   const [prereleaseChoice, setPrerelease] = useState<Carried>(null)
   const [unpublish, setUnpublish] = useState(false)
@@ -322,6 +322,8 @@ function NewReleaseDialog({
     problem: longNotes && utf8Bytes(finalNotes) > LONG_BODY_MAX_BYTES ? `The notes hold at most ${LONG_BODY_MAX_BYTES} bytes.` : null,
     credits: longNotes && repo ? longBodyCredits(repo, utf8Bytes(finalNotes)) : 0,
   }
+  // No switch shows on a first release, so no earlier tick (made for another tag) carries into it.
+  const yankedChoice = existing === null ? null : yankedPick
   const yanked = yankedChoice ?? existing?.yanked ?? false
   const draftFlag = draftChoice ?? sealedExisting?.draft === true
   const prerelease = prereleaseChoice ?? sealedExisting?.prerelease === true
@@ -509,8 +511,8 @@ function NewReleaseDialog({
       title={fixedTag !== undefined ? (restoring ? `Restore release ${fixedTag}` : `Edit release ${fixedTag}`) : 'Publish a release'}
       description={
         sealedRepo
-          ? 'Maintainers only. Files are encrypted to this repo’s members in this tab, then uploaded to your storage.'
-          : 'Maintainers only. Files go to your own storage. The release itself is stored on Platform.'
+          ? 'Files are encrypted to this repo’s members in this tab, then uploaded to your storage.'
+          : 'Files go to your own storage. The release itself is stored on Platform.'
       }
       className="max-w-lg"
       footer={
@@ -551,7 +553,7 @@ function NewReleaseDialog({
         <Field
           label="Tag"
           htmlFor="release-tag"
-          hint={fixedTag !== undefined ? undefined : 'The tag this release is for, e.g. v1.2.0: an existing tag, or a new one that publishing creates on the branch you pick.'}
+          hint={fixedTag !== undefined ? undefined : 'An existing tag, or a new one (e.g. v1.2.0) created on a branch you pick.'}
         >
           <Input
             id="release-tag"
@@ -579,12 +581,12 @@ function NewReleaseDialog({
             <p className="flex items-start gap-1.5 text-anvil-700 dark:text-anvil-200">
               <Tag className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               <span>
-                <span className="font-mono">{trimmedTag}</span> is a new tag: publishing creates it (a lightweight tag) on the target below. Nothing is uploaded for it.
+                New tag <span className="font-mono">{trimmedTag}</span>, created when you publish.
               </span>
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <label htmlFor="release-tag-target" className="text-[12px] font-medium text-anvil-600 dark:text-anvil-300">
-                Target
+                On branch
               </label>
               <select
                 id="release-tag-target"
@@ -659,12 +661,15 @@ function NewReleaseDialog({
           <SealedBudget used={sealedPlan.used} limit={sealedPlan.limit} notesContinue={sealedPlan.notesContinue} storageMaybe={sealedPlan.storesList === 'maybe' && gap !== null} />
         ) : null}
         <LongComposeNote compose={longNotesCompose} text={finalNotes} />
+        {/* Yanking withdraws a release that is out: nothing to withdraw on a first publish. */}
+        {existing !== null ? (
         <label className="flex items-start gap-2 text-dense text-anvil-700 dark:text-anvil-200">
           <input type="checkbox" checked={yanked} onChange={(e) => setYanked(e.target.checked)} disabled={locked} className="mt-0.5" data-testid="release-yanked" />
           <span>
             Yanked: withdraw it (shown with a warning; its assets stay listed and downloadable).
           </span>
         </label>
+        ) : null}
           </>
         )}
         {sealedRepo ? (
@@ -699,11 +704,10 @@ function NewReleaseDialog({
             onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
             className="block w-full text-dense text-anvil-700 file:mr-3 file:rounded-md file:border file:border-anvil-300 file:bg-transparent file:px-3 file:py-1.5 file:text-dense dark:text-anvil-200 dark:file:border-anvil-700"
           />
-          {storageNeedsUnlock ? <UnlockMore title="Unlock to attach assets with your storage settings" testId="release-storage-unlock" /> : null}
+          {/* Storage is needed only for files (or a sealed revision's asset list): unlocking waits until then. */}
+          {storageNeedsUnlock && (files.length > 0 || (sealedPlan !== null && sealedPlan.storesList !== false)) ? <UnlockMore title="Unlock to upload these files with your storage settings" testId="release-storage-unlock" /> : null}
           <p id="release-assets-hint" className="text-[12px] text-anvil-500 dark:text-anvil-400">
-            {storageNeedsUnlock ? (
-              <>Your storage settings open after you unlock this tab.</>
-            ) : targets.length > 0 && sealedRepo ? (
+            {storageNeedsUnlock ? null : targets.length > 0 && sealedRepo ? (
               <>Encrypted in this tab, then uploaded to {targets.join(', ')} under the encrypted copy&apos;s hash and verified before the release is written. Up to 256 MiB per file.</>
             ) : targets.length > 0 ? (
               <>Uploaded to {targets.join(', ')} and verified before the release is written. Up to 256 MiB per file.</>
