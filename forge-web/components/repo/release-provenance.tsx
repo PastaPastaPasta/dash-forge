@@ -5,9 +5,8 @@
  * release was first published, who pushed it, whether the tag or the assets changed since, the
  * tag's signature, and whether tags are protected now. Red when the tag moved, was deleted or
  * races, the assets changed, or the release records another commit than the tag held at publish:
- * the code or files under this name are not what was published. Amber when the tag was moved back
- * or pushed late, tags are not protected, or a signature does not verify. Otherwise one folded
- * line: an unsigned tag is the usual case, not a warning.
+ * the code or files under this name are not what was published. Amber, folded or open neutral as
+ * {@link provenanceLook} says: an unsigned tag is the usual case, not a warning.
  * Everything is read from the chain (`lib/rules/releaseProvenance.ts`); the signature is checked
  * in the browser against the keys the repository's owner and members publish.
  */
@@ -36,7 +35,7 @@ import { plural } from '@/lib/view'
 import { cn } from '@/lib/utils'
 
 /** What the tag's tip says about its signature. */
-type TagSignature = { readonly kind: 'lightweight' } | { readonly kind: 'unsigned' } | { readonly kind: 'signed'; readonly state: SignatureState } | { readonly kind: 'unknown' }
+export type TagSignature = { readonly kind: 'lightweight' } | { readonly kind: 'unsigned' } | { readonly kind: 'signed'; readonly state: SignatureState } | { readonly kind: 'unknown' }
 
 /** The signature of the annotated tag `oid`, read from the repo's packs once they are browsable. */
 function useTagSignature(repo: RepoRef, oid: string | null): TagSignature | null {
@@ -110,6 +109,32 @@ function headline(p: ReleaseProvenance, tag: string): string {
   }
 }
 
+/**
+ * How the card shows: red when altered; amber when the tag was moved back or pushed late, tags are
+ * unprotected, or a signature fails (an unsigned tag is the usual case: New release makes a
+ * lightweight one); folded to one line once every row is known good (tags protected, the signature
+ * read); else open and neutral while something is still unknown.
+ */
+export function provenanceLook({
+  altered,
+  restored,
+  lateTag,
+  tagsProtected,
+  sig,
+}: {
+  altered: boolean
+  restored: boolean
+  lateTag: boolean
+  tagsProtected: boolean | null
+  sig: TagSignature | null
+}): 'altered' | 'caution' | 'folded' | 'open' {
+  if (altered) return 'altered'
+  const sigFailed = sig?.kind === 'signed' && sig.state !== 'checking' && (sig.state === 'error' || sig.state.status !== 'verified')
+  if (restored || lateTag || tagsProtected === false || sigFailed) return 'caution'
+  const sigSettled = sig !== null && sig.kind !== 'unknown' && !(sig.kind === 'signed' && sig.state === 'checking')
+  return tagsProtected === true && sigSettled ? 'folded' : 'open'
+}
+
 function Row({ label, children }: { label: string; children: React.ReactNode }): JSX.Element {
   return (
     <div className="flex flex-col gap-0.5 py-1.5 sm:flex-row sm:gap-3">
@@ -163,12 +188,9 @@ export function ReleaseProvenanceCard({ home, addr, list, tag }: { home: RepoHom
   const altered = provenanceAltered(p)
   const assets = assetSentence(p.assets)
   const tagsProtected = home.config === null ? null : matchesProtected(`refs/tags/${tag}`, home.config.protectedPatterns)
-  // An unsigned tag is the usual case (New release creates a lightweight one): only a signature that fails is a caution.
-  const sigFailed = sig?.kind === 'signed' && sig.state !== 'checking' && (sig.state === 'error' || sig.state.status !== 'verified')
-  const caution = !altered && (p.tag === 'restored' || p.lateTag || tagsProtected === false || sigFailed)
-  // Folded only once every row is known good: tags protected, and the signature read (a signed one verified).
-  const sigSettled = sig !== null && sig.kind !== 'unknown' && !(sig.kind === 'signed' && sig.state === 'checking')
-  const collapsible = !altered && !caution && tagsProtected === true && sigSettled
+  const look = provenanceLook({ altered, restored: p.tag === 'restored', lateTag: p.lateTag, tagsProtected, sig })
+  const caution = look === 'caution'
+  const collapsible = look === 'folded'
   const moved = p.current !== null && p.baseline !== null && p.current.oid !== p.baseline.oid
   const details = (
     <dl className="mt-2 divide-y divide-anvil-100 text-[13px] dark:divide-anvil-850">
