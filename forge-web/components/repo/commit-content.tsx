@@ -95,7 +95,7 @@ function Body({ reader, retry, oid, addr, home }: { reader: BrowseReader; retry:
   // The branch this commit was opened from (the log's links): its parents are looked for there too.
   const branch = useParam('branch')
   const { data, loading, error, cause } = useAsync(() => loadCommitChanges(reader, oid), [oid])
-  // Whether the commit is in the default branch's proven history, for the Verification card.
+  // Whether the commit is in the proven history of the branch it was opened from (else the default), for the Verification card.
   useCommitReachCheck(reader, home, oid, { loading, ...(data && !error ? { full: data.oid } : {}) })
   const sides = useMemo<DiffSides>(() => ({ base: reader, head: reader }), [reader])
   // The commit's Verified / Unverified badge (P1-7), when it is signed.
