@@ -622,7 +622,7 @@ test.describe('code browsing budgets on the dash mirror (QW-027, QW-028, QW-087)
     const dash = await showcaseRepo('DASHPAY', 'dash')
     const pages = [
       ['commits list', repoUrl('commits', '', dash), HISTORY_PAGE_BUDGET],
-      ['History of src/validation.cpp', repoUrl('commits', '&path=src/validation.cpp', dash), HISTORY_PAGE_BUDGET],
+      ['first-parent History of src/validation.cpp', repoUrl('commits', '&path=src/validation.cpp&first-parent=1', dash), HISTORY_PAGE_BUDGET],
       ['commit c41035f', repoUrl('commit', '&oid=c41035f7d801a45b337efa24e3052f069ff6ef56', dash), HISTORY_PAGE_BUDGET],
       ['commits list, 20 pages', repoUrl('commits', '&pages=20', dash), HISTORY_PAGE_BUDGET + 19 * RESTORED_PAGE_REQUESTS],
     ] as const

@@ -147,7 +147,7 @@ test.describe('history index (live)', () => {
     const { errors } = collectPageErrors(page)
     const counts = countDapi(page)
     const blocks = walkBlocks(page)
-    await page.goto(repoUrl('commits', `&path=${encodeURIComponent(HISTORY_PATH)}`, REPO), { waitUntil: 'domcontentloaded' })
+    await page.goto(repoUrl('commits', `&path=${encodeURIComponent(HISTORY_PATH)}&first-parent=1`, REPO), { waitUntil: 'domcontentloaded' })
     const log = page.getByTestId('commit-log')
     await expect(log).toBeVisible({ timeout: 90_000 })
     await expect(log).toHaveAttribute('data-source', 'index')

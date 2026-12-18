@@ -36,7 +36,7 @@ export function IssueLabelsField({
   // The opened list is brought into view within the dialog's scrolling body.
   useEffect(() => {
     if (open) list.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [open])
+  }, [open, loading])
   const byName = new Map(choices.map((d) => [d.name, d]))
   const toggle = (name: string): void => onChange(picked.includes(name) ? picked.filter((n) => n !== name) : [...picked, name])
   return (

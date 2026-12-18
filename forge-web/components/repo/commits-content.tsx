@@ -323,7 +323,7 @@ function LogBody({
       if (from === null || run.current !== null) return
       const stop = new AbortController()
       run.current = stop
-      setState((s) => ({ ...s, loading: true, error: null }))
+      setState((s) => ({ ...s, loading: true, error: null, partial: [] }))
       const page: Promise<LogPageOf> =
         firstParent && typeof from === 'string'
           ? pathVersions(reader, from, path, { walker, signal: stop.signal, withEntries: false })
@@ -422,10 +422,10 @@ function LogBody({
     )
   }
 
-  if (sealedRef && state.entries.length > 0) {
+  if (sealedRef && rows.length > 0) {
     sealMembersOids(
       addr,
-      state.entries.map((e) => e.oid).filter((o) => reader.isMembersOnlyObject(o)),
+      rows.map((e) => e.oid).filter((o) => reader.isMembersOnlyObject(o)),
     )
   }
 

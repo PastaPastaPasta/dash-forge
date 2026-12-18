@@ -34,7 +34,7 @@ import { useCommitReachCheck } from '@/hooks/use-commit-reach'
 import { ReadErrorState } from '@/components/repo/resolved-tip'
 import { Oid } from '@/components/ui/oid'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
-import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
+import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { LinkifiedText } from '@/components/markdown-view'
 import { sourceUrl, useRepoLinks } from '@/components/repo/target-href'
 import { cn } from '@/lib/utils'
@@ -92,6 +92,8 @@ function CodeUnreadable({ oid, repo, notice }: { oid: string; repo: RepoRef; not
 function Body({ reader, retry, oid, addr, home }: { reader: BrowseReader; retry: () => void; oid: string; addr: RepoAddress; home: RepoHome }): JSX.Element {
   const repo = home.repo
   const links = useRepoLinks(addr, home.description)
+  // The branch this commit was opened from (the log's links): its parents are looked for there too.
+  const branch = useParam('branch')
   const { data, loading, error, cause } = useAsync(() => loadCommitChanges(reader, oid), [oid])
   // Whether the commit is in the default branch's proven history, for the Verification card.
   useCommitReachCheck(reader, home, oid, { loading, ...(data && !error ? { full: data.oid } : {}) })
@@ -145,7 +147,7 @@ function Body({ reader, retry, oid, addr, home }: { reader: BrowseReader; retry:
                 parent <Oid value={p} chars={7} copyable={false} /> (not public)
               </span>
             ) : (
-              <Link key={p} href={repoHref('/repo/commit', addr, { oid: p })} className="hit-area flex items-center gap-1 hover:text-forge-800 dark:hover:text-forge-400">
+              <Link key={p} href={repoHref('/repo/commit', addr, branch !== '' ? { oid: p, branch } : { oid: p })} className="hit-area flex items-center gap-1 hover:text-forge-800 dark:hover:text-forge-400">
                 parent <Oid value={p} chars={7} copyable={false} />
               </Link>
             ),
