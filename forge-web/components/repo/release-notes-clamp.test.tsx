@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** The releases list links a card's full notes only when its line clamp cuts them. */
 
-import { act, useRef } from 'react'
+import { act, useRef, type MutableRefObject } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -24,7 +24,7 @@ afterEach(() => {
 })
 
 function Box({ scroll, client, on = true }: { scroll: number; client: number; on?: boolean }): JSX.Element {
-  const box = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement | null>(null) as MutableRefObject<HTMLDivElement | null>
   seen = useClamped(box, on, 'notes')
   return (
     <div
