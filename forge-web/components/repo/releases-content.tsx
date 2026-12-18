@@ -12,13 +12,11 @@
  */
 
 import { Time } from '@/components/repo/byline'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, CheckCircle2, Download, FileArchive, Loader2, Lock, Tag, XCircle } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import { formatBytes, plural, tipOidOf } from '@/lib/view'
-import { dgNetworkFlags } from '@/lib/view/repo-commands'
-import { ACTIVE_NETWORK } from '@/lib/constants'
 import type { ReleaseAssetView, ReleaseView, RepoRef } from '@/lib/repo'
 import {
   AssetHashMismatchError,
@@ -46,6 +44,7 @@ import { SealedAssets, useSealedManifest } from '@/components/repo/sealed-releas
 import { ReleaseProvenanceCard } from '@/components/repo/release-provenance'
 import { readAlteredReleaseTags } from '@/lib/repo/release-provenance'
 import { useAsync } from '@/hooks/use-async'
+import { parseLongBody } from '@/lib/rules/long-body'
 import { useSdk } from '@/hooks/use-sdk'
 import { invalidateSessionCache } from '@/lib/view/session-cache'
 import { repoContractIds, repoKey } from '@/lib/repo'
@@ -115,7 +114,7 @@ export function ReleasesContent({ home, addr }: { home: RepoHome; addr: RepoAddr
           <EmptyState
             icon={Tag}
             title={unpublished.length > 0 ? 'No published releases' : 'No releases yet'}
-            body={maintainer ? `Publish one with New release, or with dg release create ${home.repo.ownerId}/${home.repo.name} --tag v1 --asset ./dist/app.tar.gz ${dgNetworkFlags(ACTIVE_NETWORK)}.` : undefined}
+            body={maintainer ? 'A release names a tag and can carry files to download. Publish the first one with New release.' : undefined}
             action={maintainer ? undefined : (
               <Link href={repoHref('/repo/tags', addr)} className="hit-area text-dense text-forge-700 underline dark:text-forge-300" data-testid="releases-see-tags">
                 See tags
@@ -407,8 +406,11 @@ function ReleaseCard({
   const shown = shownNotes === null || r.sealed ? null : notesShown(shownNotes)
   const notes = shownNotes === null ? r.notesBody : (shown?.body ?? shownNotes)
   const omitted = shown?.omitted ?? r.omitted
-  // The list card links its full notes (L-79); the asset toggle below then keeps clear of that link on touch.
-  const notesLink = Boolean(notes) && !full && !previous
+  // The list card links its full notes when it cannot show them all (L-79): clamped, long or
+  // continued. The asset toggle below then keeps clear of that link on touch.
+  const notesBox = useRef<HTMLDivElement>(null)
+  const clamped = useClamped(notesBox, !full, notes)
+  const notesLink = Boolean(notes) && !full && !previous && (clamped || continued || parseLongBody(r.notes).kind !== 'plain')
   return (
     <article
       data-testid="release"
@@ -502,7 +504,7 @@ function ReleaseCard({
         )}
       </p>
       {notes && (full || !previous) ? (
-        <div className={cn('mt-3 text-prose', !full && 'line-clamp-6')}>
+        <div ref={notesBox} className={cn('mt-3 text-prose', !full && 'line-clamp-6')}>
           {/* A mirror's release notes are the source's (its import copied them): their mentions are that forge's. */}
           <MarkdownView source={notes} images={r.sealed || repo.visibility === 'private' ? 'ask' : 'auto'} links={links} imported={sourceUrl(links)} />
           {full ? (
@@ -899,4 +901,20 @@ function DirectDownload({ asset, linksShown = false }: { asset: ReleaseAssetView
       ) : null}
     </div>
   )
+}
+
+/** Whether `box` overflows its line clamp, measured before paint and again as it resizes; false when not `on`. */
+function useClamped(box: RefObject<HTMLElement | null>, on: boolean, text: string): boolean {
+  const [clamped, setClamped] = useState(false)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!on || el === null) return setClamped(false)
+    const measure = (): void => setClamped(el.scrollHeight > el.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [box, on, text])
+  return clamped
 }

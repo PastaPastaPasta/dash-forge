@@ -5,7 +5,9 @@
  * release was first published, who pushed it, whether the tag or the assets changed since, the
  * tag's signature, and whether tags are protected now. Red when the tag moved, was deleted or
  * races, the assets changed, or the release records another commit than the tag held at publish:
- * the code or files under this name are not what was published.
+ * the code or files under this name are not what was published. Amber when the tag was moved back
+ * or pushed late, tags are not protected, or a signature does not verify. Otherwise one folded
+ * line: an unsigned tag is the usual case, not a warning.
  * Everything is read from the chain (`lib/rules/releaseProvenance.ts`); the signature is checked
  * in the browser against the keys the repository's owner and members publish.
  */
@@ -161,11 +163,10 @@ export function ReleaseProvenanceCard({ home, addr, list, tag }: { home: RepoHom
   const altered = provenanceAltered(p)
   const assets = assetSentence(p.assets)
   const tagsProtected = home.config === null ? null : matchesProtected(`refs/tags/${tag}`, home.config.protectedPatterns)
-  const sigGood = sig?.kind === 'signed' && sig.state !== 'checking' && sig.state !== 'error' && sig.state.status === 'verified'
-  const sigPending = sig === null || (sig.kind === 'signed' && sig.state === 'checking')
-  const sigNotGood = !sigPending && !sigGood
-  const caution = !altered && (p.tag === 'restored' || p.lateTag || tagsProtected === false || sigNotGood)
-  const collapsible = !altered && !caution && sigGood && tagsProtected === true
+  // An unsigned tag is the usual case (New release creates a lightweight one): only a signature that fails is a caution.
+  const sigFailed = sig?.kind === 'signed' && sig.state !== 'checking' && (sig.state === 'error' || sig.state.status !== 'verified')
+  const caution = !altered && (p.tag === 'restored' || p.lateTag || tagsProtected === false || sigFailed)
+  const collapsible = !altered && !caution
   const moved = p.current !== null && p.baseline !== null && p.current.oid !== p.baseline.oid
   const details = (
     <dl className="mt-2 divide-y divide-anvil-100 text-[13px] dark:divide-anvil-850">

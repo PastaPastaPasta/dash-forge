@@ -77,11 +77,17 @@ describe('creating a tag from the release form', () => {
     expect((publish.mock.calls[0] as unknown[])[3]).not.toHaveProperty('createTag')
   })
 
+  it('offers no Yanked switch on a first release: nothing is out to withdraw', async () => {
+    const tag = await open()
+    act(() => type(tag, 'v2.0.0'))
+    expect(document.querySelector('[data-testid="release-yanked"]')).toBeNull()
+  })
+
   it('names a new tag, makes it on the default branch unless another is picked', async () => {
     const tag = await open()
     act(() => type(tag, 'v2.0.0'))
     const panel = document.querySelector('[data-testid="release-new-tag"]')
-    expect(panel?.textContent).toContain('v2.0.0 is a new tag')
+    expect(panel?.textContent).toContain('New tag v2.0.0')
     const target = document.querySelector('[data-testid="release-tag-target"]') as HTMLSelectElement
     expect(target.value).toBe('refs/heads/main')
     expect([...target.options].map((o) => o.textContent)).toEqual(['main', 'dev'])
