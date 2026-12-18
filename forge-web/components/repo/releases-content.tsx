@@ -904,7 +904,7 @@ function DirectDownload({ asset, linksShown = false }: { asset: ReleaseAssetView
 }
 
 /** Whether `box` overflows its line clamp, measured before paint and again as it resizes; false when not `on`. */
-function useClamped(box: RefObject<HTMLElement | null>, on: boolean, text: string): boolean {
+export function useClamped(box: RefObject<HTMLElement | null>, on: boolean, text: string): boolean {
   const [clamped, setClamped] = useState(false)
   useLayoutEffect(() => {
     const el = box.current

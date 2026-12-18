@@ -244,7 +244,7 @@ function NewReleaseDialog({
   const [titleDraft, setTitle] = useState<string | null>(null)
   const [notesDraft, setNotes] = useState<string | null>(null)
   // Carried from the tag's newest revision until touched (a new tag starts unticked).
-  const [yankedChoice, setYanked] = useState<Carried>(null)
+  const [yankedPick, setYanked] = useState<Carried>(null)
   const [draftChoice, setDraftFlag] = useState<Carried>(null)
   const [prereleaseChoice, setPrerelease] = useState<Carried>(null)
   const [unpublish, setUnpublish] = useState(false)
@@ -322,6 +322,8 @@ function NewReleaseDialog({
     problem: longNotes && utf8Bytes(finalNotes) > LONG_BODY_MAX_BYTES ? `The notes hold at most ${LONG_BODY_MAX_BYTES} bytes.` : null,
     credits: longNotes && repo ? longBodyCredits(repo, utf8Bytes(finalNotes)) : 0,
   }
+  // No switch shows on a first release, so no earlier tick (made for another tag) carries into it.
+  const yankedChoice = existing === null ? null : yankedPick
   const yanked = yankedChoice ?? existing?.yanked ?? false
   const draftFlag = draftChoice ?? sealedExisting?.draft === true
   const prerelease = prereleaseChoice ?? sealedExisting?.prerelease === true
@@ -702,8 +704,8 @@ function NewReleaseDialog({
             onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
             className="block w-full text-dense text-anvil-700 file:mr-3 file:rounded-md file:border file:border-anvil-300 file:bg-transparent file:px-3 file:py-1.5 file:text-dense dark:text-anvil-200 dark:file:border-anvil-700"
           />
-          {/* Storage is needed only for files: unlocking waits until some are picked. */}
-          {storageNeedsUnlock && files.length > 0 ? <UnlockMore title="Unlock to upload these files with your storage settings" testId="release-storage-unlock" /> : null}
+          {/* Storage is needed only for files (or a sealed revision's asset list): unlocking waits until then. */}
+          {storageNeedsUnlock && (files.length > 0 || (sealedPlan !== null && sealedPlan.storesList !== false)) ? <UnlockMore title="Unlock to upload these files with your storage settings" testId="release-storage-unlock" /> : null}
           <p id="release-assets-hint" className="text-[12px] text-anvil-500 dark:text-anvil-400">
             {storageNeedsUnlock ? null : targets.length > 0 && sealedRepo ? (
               <>Encrypted in this tab, then uploaded to {targets.join(', ')} under the encrypted copy&apos;s hash and verified before the release is written. Up to 256 MiB per file.</>

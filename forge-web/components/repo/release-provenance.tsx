@@ -166,7 +166,9 @@ export function ReleaseProvenanceCard({ home, addr, list, tag }: { home: RepoHom
   // An unsigned tag is the usual case (New release creates a lightweight one): only a signature that fails is a caution.
   const sigFailed = sig?.kind === 'signed' && sig.state !== 'checking' && (sig.state === 'error' || sig.state.status !== 'verified')
   const caution = !altered && (p.tag === 'restored' || p.lateTag || tagsProtected === false || sigFailed)
-  const collapsible = !altered && !caution
+  // Folded only once every row is known good: tags protected, and the signature read (a signed one verified).
+  const sigSettled = sig !== null && sig.kind !== 'unknown' && !(sig.kind === 'signed' && sig.state === 'checking')
+  const collapsible = !altered && !caution && tagsProtected === true && sigSettled
   const moved = p.current !== null && p.baseline !== null && p.current.oid !== p.baseline.oid
   const details = (
     <dl className="mt-2 divide-y divide-anvil-100 text-[13px] dark:divide-anvil-850">
