@@ -6,7 +6,7 @@
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BrowseReader } from '@/lib/browse'
 import type { ResolvedRef } from '@/lib/repo'
@@ -15,20 +15,27 @@ import { resetCommitReach } from '@/lib/view/commit-reach'
 import { Store } from '@/lib/view/diff-fixtures'
 import type { ObjectReader } from '@/lib/view/tree-nav'
 
+let search = ''
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/repo/commit/',
+  useSearchParams: () => new URLSearchParams(search),
+}))
+
 import { useCommitReach, useCommitReachCheck } from './use-commit-reach'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-// r ← a ← tip on main; `off` is no ancestor of tip.
+// r ← a ← tip on main; `off` is no ancestor of tip, but is of `side`'s tip.
 const s = new Store()
 const t = s.files({ 'f.txt': 'x' })
 const r = s.commit(t)
 const a = s.commit(t, [r])
 const tip = s.commit(t, [a])
 const off = s.commit(t, [r], 'off')
+const sideTip = s.commit(t, [off], 'side tip')
 
-const main: ResolvedRef = { refName: 'refs/heads/main', refNameHash: '', state: { state: 'resolved', oid: tip, author: 'x', createdAt: 1 } }
-const home = { repo: { repoId: 'repo' }, defaultBranch: 'main', branches: [main], tags: [] } as unknown as RepoHome
+const branch = (name: string, oid: string): ResolvedRef => ({ refName: `refs/heads/${name}`, refNameHash: '', state: { state: 'resolved', oid, author: 'x', createdAt: 1 } })
+const home = { repo: { repoId: 'repo' }, defaultBranch: 'main', branches: [branch('main', tip), branch('side', sideTip)], tags: [] } as unknown as RepoHome
 let SHORT = ''
 
 let root: Root
@@ -52,6 +59,7 @@ async function settle(): Promise<void> {
 }
 
 beforeEach(() => {
+  search = ''
   SHORT = a.slice(0, 7)
   el = document.createElement('div')
   root = createRoot(el)
@@ -83,6 +91,24 @@ describe('useCommitReach', () => {
     await render({ reader: s.reader(), loading: false, full: off })
     await settle()
     expect(card?.result).toEqual({ state: 'not-found', checked: 3, reason: 'end' })
+  })
+
+  it('looks in the branch the commit was opened from (?branch=), not the default branch', async () => {
+    SHORT = off.slice(0, 7)
+    search = 'branch=side'
+    await render({ reader: s.reader(), loading: false, full: off })
+    await settle()
+    expect(card?.name).toBe('side')
+    expect(card?.result).toEqual({ state: 'found', back: 1 })
+  })
+
+  it('looks in the default branch when ?branch= names none of the repo’s', async () => {
+    SHORT = a.slice(0, 7)
+    search = 'branch=gone'
+    await render({ reader: s.reader(), loading: false, full: a })
+    await settle()
+    expect(card?.name).toBe('main')
+    expect(card?.result).toEqual({ state: 'found', back: 1 })
   })
 
   it("never vouches for an annotated tag by the commit it peels to", async () => {

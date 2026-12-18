@@ -141,7 +141,7 @@ function CommitRows({ commits, at, signatures }: { commits: PrCommits; at: RepoA
                 </span>
               </div>
             </div>
-            {signatures !== null ? <SignatureBadge state={signatures.get(c.oid)} /> : null}
+            {signatures !== null ? <SignatureBadge state={signatures.get(c.oid)} inList /> : null}
             <Oid value={c.oid} chars={7} />
           </div>
         ))}

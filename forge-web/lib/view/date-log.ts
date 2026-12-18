@@ -121,12 +121,19 @@ export interface PathDateLogPage extends DateLogPage {
  * without the path: the commit that added it ends that line (an earlier life of the same path,
  * deleted then added again, is not listed, as the first-parent History does not list it), so a
  * History never walks the rest of the repository's past. At most `cap` commits are examined.
+ * `onFound` is told the page's entries so far each time one is found, so a slow walk shows them.
  */
 export async function pathDateOrderedPage(
   reader: ObjectReader,
   from: string | DateWalk,
   path: string,
-  { limit = LOG_PAGE, cap = PATH_WALK_CAP, walker = historyWalker(reader), signal }: WalkOptions & { readonly limit?: number; readonly cap?: number } = {},
+  {
+    limit = LOG_PAGE,
+    cap = PATH_WALK_CAP,
+    walker = historyWalker(reader),
+    signal,
+    onFound,
+  }: WalkOptions & { readonly limit?: number; readonly cap?: number; readonly onFound?: (found: readonly LogEntry[]) => void } = {},
 ): Promise<PathDateLogPage> {
   const entries: LogEntry[] = []
   let examined = 0
@@ -149,7 +156,10 @@ export async function pathDateOrderedPage(
       // Unchanged against a parent: not listed, and only that parent's line is followed.
       const follow = same >= 0 ? [commit.parents[same] as string] : commit.parents.filter((_, i) => there[i] !== null)
       // Changed against every parent (a deletion too); a root commit only when it has the path.
-      if (same < 0 && (here !== null || commit.parents.length > 0)) entries.push(logEntryOf(oid, commit))
+      if (same < 0 && (here !== null || commit.parents.length > 0)) {
+        entries.push(logEntryOf(oid, commit))
+        onFound?.([...entries])
+      }
       const fresh = follow.filter((p) => !seen.has(p))
       for (const p of fresh) seen.add(p)
       const parents = await Promise.all(fresh.map((p) => commitVia(reader, walker, p)))

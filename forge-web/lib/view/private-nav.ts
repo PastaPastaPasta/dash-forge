@@ -16,7 +16,7 @@ const TOKEN = /^~[0-9a-f]{16}$/
  * The params whose values are decrypted names in a private repo (`base` / `head`: a comparison's
  * refs), or text about its content (`query`: a code search, which names what the files hold).
  */
-export const SEALED_PARAMS: ReadonlySet<string> = new Set(['path', 'ref', 'oid', 'base', 'head', 'query'])
+export const SEALED_PARAMS: ReadonlySet<string> = new Set(['path', 'ref', 'oid', 'base', 'head', 'query', 'branch'])
 
 interface MembersRefTable {
   readonly membersBranches: Set<string>
@@ -222,7 +222,7 @@ export function sealParams(
 ): Record<string, string> {
   const shouldSeal =
     isSealedRepo(addr) ||
-    (['ref', 'base', 'head', 'oid'] as const).some((k) => {
+    (['ref', 'base', 'head', 'oid', 'branch'] as const).some((k) => {
       const v = extra[k]
       return v !== undefined && isSealedMembersRef(addr, v)
     })

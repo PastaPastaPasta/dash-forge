@@ -55,9 +55,16 @@ export function SignatureBadge({
   state,
   className,
   subject = 'commit',
+  inList = false,
 }: {
   state: SignatureState | undefined
   className?: string
+  /**
+   * A row of a list (the commit log, a PR's commits): a signature by a key on nobody's profile
+   * shows nothing there, as an unsigned commit does, since it says nothing about who signed (a
+   * mirror's whole history reads so). Its commit page still says it. Nor is the check shown.
+   */
+  inList?: boolean
   /** What was signed: a commit, or an annotated tag. */
   subject?: 'commit' | 'tag'
 }): JSX.Element | null {
@@ -96,6 +103,7 @@ export function SignatureBadge({
   }, [open])
 
   if (state === undefined) return null
+  if (inList && (state === 'checking' || (state !== 'error' && state.status !== 'verified' && state.service !== 'github' && state.reason === 'unknown_key'))) return null
   if (state === 'checking') {
     return (
       <span className={cn('rounded-full border border-anvil-200 px-2 text-[11px] text-anvil-500 dark:border-anvil-750 dark:text-anvil-400', className)} data-testid="signature-checking">
