@@ -32,7 +32,7 @@ export function IssueLabelsField({
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  useDismiss(open, ref, () => setOpen(false))
+  useDismiss(open, ref, () => setOpen(false), 'click')
   // The opened list is brought into view within the dialog's scrolling body.
   useEffect(() => {
     if (open) list.current?.scrollIntoView?.({ block: 'nearest' })

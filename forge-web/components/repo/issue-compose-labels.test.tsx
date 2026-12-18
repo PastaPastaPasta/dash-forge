@@ -156,6 +156,20 @@ describe('New issue Labels row', () => {
     expect(toasts).toEqual([])
   })
 
+  it('submits on the first press while the picker is open: a press outside does not close it under the pointer', async () => {
+    defs = [def('triage')]
+    await open()
+    typeTitle('Something')
+    act(() => button('Add')?.click())
+    act(() => option('triage')?.click())
+    const submit = button('Submit issue')!
+    act(() => submit.dispatchEvent(new Event('pointerdown', { bubbles: true })))
+    expect(document.querySelector('[data-testid="issue-labels-picker"]')).not.toBeNull()
+    await act(async () => submit.click())
+    await settle()
+    expect(writes).toEqual(['issue', 'label triage'])
+  })
+
   it("picks from the repo's own labels when it has some, defining nothing", async () => {
     defs = [def('triage'), def('old', '#000000'), { ...def('gone'), retired: true }]
     await open()

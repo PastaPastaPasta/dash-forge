@@ -77,18 +77,22 @@ export function stateToggleLabel(open: boolean, withComment: boolean, noun: 'iss
  * Close a popover on Escape and on a pointer press outside `ref` while it is open. Its Escape is
  * an escape layer: it never takes the Escape of a dialog opened over it.
  */
-export function useDismiss(open: boolean, ref: RefObject<HTMLElement>, onDismiss: () => void): void {
+/**
+ * `on`: the outside event that closes. `click` for a picker in a form's flow: closing it on the
+ * press would move what is under the pointer before the release (a footer button then gets no click).
+ */
+export function useDismiss(open: boolean, ref: RefObject<HTMLElement>, onDismiss: () => void, on: 'pointerdown' | 'click' = 'pointerdown'): void {
   const dismiss = useRef(onDismiss)
   dismiss.current = onDismiss
   useEscapeLayer(open, onDismiss, ref)
   useEffect(() => {
     if (!open) return
-    const onPointer = (e: PointerEvent): void => {
+    const onOutside = (e: Event): void => {
       if (ref.current !== null && e.target instanceof Node && !ref.current.contains(e.target)) dismiss.current()
     }
-    document.addEventListener('pointerdown', onPointer)
-    return () => document.removeEventListener('pointerdown', onPointer)
-  }, [open, ref])
+    document.addEventListener(on, onOutside)
+    return () => document.removeEventListener(on, onOutside)
+  }, [open, ref, on])
 }
 
 /**

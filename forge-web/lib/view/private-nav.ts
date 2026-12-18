@@ -222,10 +222,12 @@ export function sealParams(
 ): Record<string, string> {
   const shouldSeal =
     isSealedRepo(addr) ||
-    (['ref', 'base', 'head', 'oid', 'branch'] as const).some((k) => {
+    (['ref', 'base', 'head', 'oid'] as const).some((k) => {
       const v = extra[k]
       return v !== undefined && isSealedMembersRef(addr, v)
-    })
+    }) ||
+    // `branch` names a branch only: `tags/x` is a branch so named, not tag x.
+    (extra['branch'] !== undefined && extra['branch'] !== '' && isSealedMembersRef(addr, `refs/heads/${extra['branch']}`))
   if (!shouldSeal) return { ...extra }
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(extra)) out[k] = SEALED_PARAMS.has(k) && v !== '' ? tokenFor(v) : v
