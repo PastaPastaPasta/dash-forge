@@ -134,6 +134,16 @@ describe('a path’s full history (QW2-041)', () => {
     if (want !== null) expect([side, base]).toEqual(want[0])
   })
 
+  it('tells each entry as it is found, newest first', async () => {
+    const s = new Store()
+    const base = s.commitAt(s.files({ f: '1' }), [], 100, 'base')
+    const edit = s.commitAt(s.files({ f: '2' }), [base], 110, 'edit f')
+    const seen: string[][] = []
+    const page = await pathDateOrderedPage({ ...s.reader(), memoScope: {} }, edit, 'f', { onFound: (found) => seen.push(found.map((e) => e.oid)) })
+    expect(seen).toEqual([[edit], [edit, base]])
+    expect(page.entries.map((e) => e.oid)).toEqual([edit, base])
+  })
+
   it('stops at its cap and goes on from where it stopped', async () => {
     const s = new Store()
     let tip = s.commitAt(s.files({ f: 'start' }), [], 1)

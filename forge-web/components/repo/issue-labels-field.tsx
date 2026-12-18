@@ -6,7 +6,7 @@
  * repo defines none (`offeredStandardLabels`). The labels are applied once the issue is open.
  */
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import type { LabelDef } from '@/lib/repo'
 import { LabelChip } from '@/components/repo/issue-bits'
@@ -31,11 +31,16 @@ export function IssueLabelsField({
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  useDismiss(open, ref, () => setOpen(false))
+  const list = useRef<HTMLDivElement>(null)
+  useDismiss(open, ref, () => setOpen(false), 'click')
+  // The opened list is brought into view within the dialog's scrolling body.
+  useEffect(() => {
+    if (open) list.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, loading])
   const byName = new Map(choices.map((d) => [d.name, d]))
   const toggle = (name: string): void => onChange(picked.includes(name) ? picked.filter((n) => n !== name) : [...picked, name])
   return (
-    <div ref={ref} className="relative flex flex-wrap items-center gap-1.5" role="group" aria-label="Labels" data-testid="issue-labels">
+    <div ref={ref} className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Labels" data-testid="issue-labels">
       <span className="mr-1 text-dense font-medium text-anvil-700 dark:text-anvil-200">Labels</span>
       {picked.map((n) => (
         <LabelChip key={n} name={n} def={byName.get(n)}>
@@ -54,7 +59,8 @@ export function IssueLabelsField({
         <Plus className="h-3 w-3" aria-hidden /> {picked.length === 0 ? 'Add' : 'Edit'}
       </button>
       {open ? (
-        <div className="absolute inset-x-0 top-full z-20 mt-1 space-y-1 rounded-md border border-anvil-200 bg-white p-2 shadow-lg sm:right-auto sm:w-80 dark:border-anvil-750 dark:bg-anvil-950">
+        // In the form's flow, not floating: inside a dialog the list scrolls with the form and never covers its footer.
+        <div ref={list} className="mt-1 basis-full space-y-1 rounded-md border border-anvil-200 bg-white p-2 sm:max-w-80 dark:border-anvil-750 dark:bg-anvil-950" data-testid="issue-labels-picker">
           {loading ? (
             <p className="px-1.5 py-1 text-[12px] text-anvil-500 dark:text-anvil-400">Reading this repo’s labels…</p>
           ) : failed ? (

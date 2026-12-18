@@ -75,6 +75,21 @@ describe('SignatureBadge', () => {
     expect(button.className).not.toContain('danger')
   })
 
+  it('in a list, shows nothing for a key on nobody\'s profile or while checking, but still Verified, GitHub and a bad signature', () => {
+    const unknown = { status: 'unverified', reason: 'unknown_key', format: 'openpgp', key: 'C209DB5A73261B84', signer: null } as const
+    for (const state of [unknown, { ...unknown, format: 'ssh' as const }, 'checking' as const]) {
+      act(() => root.render(<SignatureBadge state={state} inList />))
+      expect(q('signature-badge')).toBeNull()
+      expect(q('signature-checking')).toBeNull()
+    }
+    act(() => root.render(<SignatureBadge state={{ ...unknown, service: 'github' }} inList />))
+    expect(q('signature-badge')?.getAttribute('data-service')).toBe('github')
+    act(() => root.render(<SignatureBadge state={{ ...unknown, reason: 'bad_signature' }} inList />))
+    expect(q('signature-badge')?.getAttribute('data-reason')).toBe('bad_signature')
+    act(() => root.render(<SignatureBadge state={{ status: 'verified', reason: null, format: 'ssh', key: 'SHA256:abc', signer: 'ada' }} inList />))
+    expect(q('signature-badge')?.getAttribute('data-status')).toBe('verified')
+  })
+
   it('reads "Signed by GitHub" for a signature that checks against its web-flow key', () => {
     act(() =>
       root.render(
