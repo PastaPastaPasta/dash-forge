@@ -21,7 +21,6 @@ const { ID, FORGE, v2, auth } = vi.hoisted(() => ({
   /** The App Connect v2 side of the fake chain and wallet. */
   v2: {
     available: false as boolean | null,
-    released: true,
     /** What the fake wallet answers: resolve it from a test, or reject it. */
     pending: null as { resolve: (g: unknown) => void; reject: (e: Error) => void } | null,
     trigger: null as { fire: () => void } | null,
@@ -55,7 +54,7 @@ vi.mock('@/lib/auth/connect', async (importOriginal) => ({
 }))
 vi.mock('@/lib/auth/app-connect-v2', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/app-connect-v2')>()),
-  appConnectSupport: async () => (v2.available === null ? null : { v2: v2.available, releasedWallet: v2.released }),
+  appConnectSupport: async () => (v2.available === null ? null : { v2: v2.available }),
   readChainClock: async () => ({ timeMs: 1_800_000_000_000, protocolVersion: 14 }),
   newV2LoginRequest: () => {
     v2.calls.push('request')
@@ -131,7 +130,6 @@ const endWalletRenewal = vi.fn()
 beforeEach(() => {
   adoptWalletKeys.mockReset()
   v2.available = false
-  v2.released = true
   v2.pending = null
   v2.trigger = null
   v2.awaited = 0
@@ -252,15 +250,6 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     expect(Boolean(linkFirst)).toBe(phone)
   })
 
-  it('at a protocol no released wallet reads, the code still shows and Details explains the upgrade', async () => {
-    v2.available = true
-    v2.released = false
-    act(() => root.render(<WalletConnectFlow onDone={vi.fn()} />))
-    await flush()
-    expect(q('qr-value')).not.toBeNull()
-    expect(q('wallet-support')!.textContent).toMatch(/Wallet sign-in is unverified on .* since its latest Platform upgrade/)
-  })
-
   it('offers the install step from the code only when the sheet gives one', async () => {
     v2.available = true
     const onGetDashPay = vi.fn()
@@ -268,12 +257,6 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
     await flush()
     act(() => (q('wallet-get-dashpay') as HTMLButtonElement).click())
     expect(onGetDashPay).toHaveBeenCalledOnce()
-    // Not where no released wallet reads the chain: the install step would lead to a wallet that can't sign in.
-    v2.released = false
-    act(() => root.render(<WalletConnectFlow key="unreleased" onDone={vi.fn()} onGetDashPay={onGetDashPay} />))
-    await flush()
-    expect(q('qr-value')).not.toBeNull()
-    expect(q('wallet-get-dashpay')).toBeNull()
     act(() => root.render(<WalletConnectFlow onDone={vi.fn()} />))
     await flush()
     expect(q('wallet-get-dashpay')).toBeNull()

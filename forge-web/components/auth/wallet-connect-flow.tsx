@@ -48,7 +48,7 @@ import { enrollPasskey, passkeyUserName, passkeysAvailable, type Protection } fr
 import { usePasskeyName } from '@/hooks/use-passkey-name'
 import type { UnlockKind } from '@/lib/auth/vault'
 import { shortId } from '@/lib/utils'
-import { ACTIVE_NETWORK, networkName } from '@/lib/constants'
+import { ACTIVE_NETWORK } from '@/lib/constants'
 import { creditsToDash } from '@/lib/sdk/cost'
 import {
   PollTrigger,
@@ -197,8 +197,6 @@ export function WalletConnectFlow({
   }, [])
   // What the request is waiting for before its QR can show.
   const [preparing, setPreparing] = useState(PHASE_TEXT.connecting)
-  /** Whether a released wallet reads this chain's protocol; null until checked. */
-  const [releasedWallet, setReleasedWallet] = useState<boolean | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [confirmed, setConfirmed] = useState(false)
   /** The protection picked on the protect step (after "That's me"). */
@@ -358,7 +356,6 @@ export function WalletConnectFlow({
       const support = await appConnectSupport(sdk, ACTIVE_NETWORK.network)
       if (support === null) throw new Error(UNREAD)
       if (!support.v2) throw new Error(NOT_OFFERED)
-      if (!signal.aborted) setReleasedWallet(support.releasedWallet)
       try {
         // Forge's own group check, before any code shows.
         return (await latest.current.controller.checkGroup()).notice
@@ -687,7 +684,7 @@ export function WalletConnectFlow({
         </div>
       ) : null}
       {request ? <ScanOnlyHere /> : null}
-      {request && mode === 'login' && onGetDashPay && releasedWallet === true ? (
+      {request && mode === 'login' && onGetDashPay ? (
         <p className="text-center text-dense">
           <button type="button" data-testid="wallet-get-dashpay" onClick={onGetDashPay} className="hit-area text-forge-700 underline dark:text-forge-400">
             No DashPay yet? Get it first
@@ -713,7 +710,7 @@ export function WalletConnectFlow({
               <ApprovalTerms budget={request.terms.budget} expiresAt={request.terms.expiresAt} />
             </p>
             <ScanSafety syncs={syncBinding.current && ACTIVE_NETWORK.v2?.user !== undefined} />
-            {mode === 'login' ? <WalletSupportNote releasedWallet={releasedWallet} /> : null}
+            {mode === 'login' ? <WalletSupportNote /> : null}
           </div>
         </details>
       ) : null}
@@ -843,23 +840,22 @@ const UNREAD = "Couldn't read Platform to check what your wallet can answer. Try
 const DASHPAY_TESTNET_RELEASE = 'https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0'
 
 /** Mainnet uses the store wallets. On testnet, DashPay 12.1.0 for Android reads protocol 15. */
-function WalletSupportNote({ releasedWallet }: { releasedWallet: boolean | null }): JSX.Element | null {
-  if (releasedWallet === null) return null
+function WalletSupportNote(): JSX.Element {
   return (
     <p data-testid="wallet-support" className="text-[12px] text-anvil-500 dark:text-anvil-400">
-      {!releasedWallet && ACTIVE_NETWORK.network !== 'devnet'
-        ? `Wallet sign-in is unverified on ${networkName()} since its latest Platform upgrade.`
-        : ACTIVE_NETWORK.network === 'testnet' ? (
-          <>
-            On testnet, install the Android testnet APK from{' '}
-            <a href={DASHPAY_TESTNET_RELEASE} target="_blank" rel="noreferrer" className="text-forge-700 underline dark:text-forge-400">
-              DashPay 12.1.0 (opens in a new tab)
-            </a>
-            . It installs beside the store app. In DashPay, open More → Tools → Connections to scan the code.
-          </>
-        ) : (
-          'Works with DashPay for Android 11.9.2 or later and Dash Wallet for iOS 9.1.4 or later (More → Tools → Connections), which read App Connect v2 dashpay://connect codes.'
-        )}
+      {ACTIVE_NETWORK.network === 'devnet' ? (
+        `Test wallets only on ${ACTIVE_NETWORK.key}: released Dash Wallet apps carry no devnet's settings.`
+      ) : ACTIVE_NETWORK.network === 'testnet' ? (
+        <>
+          On testnet, install the Android testnet APK from{' '}
+          <a href={DASHPAY_TESTNET_RELEASE} target="_blank" rel="noreferrer" className="text-forge-700 underline dark:text-forge-400">
+            DashPay 12.1.0 (opens in a new tab)
+          </a>
+          . It installs beside the store app. In DashPay, open More → Tools → Connections to scan the code.
+        </>
+      ) : (
+        'Works with DashPay for Android 11.9.2 or later and Dash Wallet for iOS 9.1.4 or later (More → Tools → Connections), which read App Connect v2 dashpay://connect codes.'
+      )}
     </p>
   )
 }
