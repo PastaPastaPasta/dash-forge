@@ -4,7 +4,9 @@
  * The page reads the repo's files through its browse reader (every blob hash-checked, as on any
  * page) and hands them here; this keeps them ({@link CodeIndexStore}), loads an index's files into
  * memory as text, and runs searches over them ({@link searchCorpus}) with no request of any kind.
- * One index is held at a time: a 100 MiB repo's text is the most a tab should carry.
+ * One index is held at a time: a 100 MiB repo's text is the most a tab should carry. While a first
+ * build runs, that one is the files it has added so far ({@link CodeIndexHost} `begin`), searched
+ * meanwhile and, once stored, loaded as it is.
  *
  * A loaded file is checked against its blob id first (the store is this browser's disk, not the
  * repo): one that fails is dropped, and an index missing any file is reported `incomplete`, so
@@ -53,6 +55,8 @@ export type CodeIndexRequest =
   | { readonly op: 'open'; readonly scope: string; readonly persist: boolean; readonly tip: string }
   | { readonly op: 'latest'; readonly scope: string; readonly persist: boolean; readonly ref: string }
   | { readonly op: 'stored'; readonly scope: string; readonly persist: boolean; readonly oids: readonly string[] }
+  /** A build of `tip` starts: its files are searchable as they are added, before the index is stored. */
+  | { readonly op: 'begin'; readonly scope: string; readonly persist: boolean; readonly tip: string; readonly files: CodeIndexRecord['files'] }
   | { readonly op: 'add'; readonly scope: string; readonly persist: boolean; readonly blobs: readonly AddedBlob[] }
   | { readonly op: 'commit'; readonly scope: string; readonly persist: boolean; readonly record: CodeIndexRecord; readonly keep: number }
   | { readonly op: 'search'; readonly scope: string; readonly tip: string; readonly query: string; readonly offset: number; readonly limit: number }
@@ -77,6 +81,16 @@ export class CodeIndexHost {
   private readonly memory: CodeIndexStore
   /** The index searched now. */
   private loaded: { readonly scope: string; readonly tip: string; readonly files: readonly CorpusFile[]; readonly summary: CodeIndexSummary } | null = null
+  /** The index being built: the text of each file added so far (checked by the page's reader), searched meanwhile. */
+  private building: {
+    readonly scope: string
+    readonly tip: string
+    readonly header: ReturnType<typeof headerLanguage>
+    /** Paths of each blob not added yet. */
+    readonly waiting: Map<string, string[]>
+    readonly texts: Map<string, string>
+    readonly files: CorpusFile[]
+  } | null = null
 
   constructor(stores?: { readonly persistent: CodeIndexStore; readonly memory: CodeIndexStore }) {
     this.persistent = stores?.persistent ?? (typeof indexedDB === 'undefined' ? new MemoryCodeIndexStore() : new IdbCodeIndexStore())
@@ -97,15 +111,18 @@ export class CodeIndexHost {
       }
       case 'stored':
         return [...(await this.store(req.persist).stored(req.scope, req.oids))] satisfies [string, StoredKind][]
+      case 'begin':
+        return this.begin(req.scope, req.persist, req.tip, req.files)
       case 'add':
         return this.add(req.scope, req.persist, req.blobs)
       case 'commit':
         await this.store(req.persist).putIndex(req.scope, req.record, req.keep)
-        return this.open(req.scope, req.persist, req.record.tip, true)
+        return this.built(req.scope, req.record) ?? this.open(req.scope, req.persist, req.record.tip, true)
       case 'search':
         return this.search(req.scope, req.tip, req.query, req.offset, req.limit)
       case 'drop':
         if (this.loaded?.scope === req.scope) this.loaded = null
+        if (this.building?.scope === req.scope) this.building = null
         await this.memory.dropScope(req.scope)
         return null
     }
@@ -118,7 +135,51 @@ export class CodeIndexHost {
       return [b.oid, { skip: b.skip ?? 'binary' }]
     })
     await this.store(persist).putBlobs(scope, rows)
+    if (this.building?.scope === scope) for (const b of blobs) if (b.bytes !== undefined && !isBinary(b.bytes)) this.take(b.oid, b.bytes)
     return null
+  }
+
+  /**
+   * Start a build of `tip`'s index: one index in memory at a time, so the one searched before goes.
+   * The files an earlier build kept are searchable at once (each checked against its id).
+   */
+  private async begin(scope: string, persist: boolean, tip: string, files: CodeIndexRecord['files']): Promise<null> {
+    this.loaded = null
+    const waiting = new Map<string, string[]>()
+    for (const [path, oid] of files) waiting.set(oid, [...(waiting.get(oid) ?? []), path])
+    this.building = { scope, tip, header: headerLanguage(files.map((f) => f[0])), waiting, texts: new Map(), files: [] }
+    const kept = await this.store(persist).getBlobs(scope, [...waiting.keys()])
+    for (const [oid, bytes] of kept) if (gitOidHex('blob', bytes) === oid) this.take(oid, bytes)
+    return null
+  }
+
+  /** A file of the index being built arrived: searchable from now on. */
+  private take(oid: string, bytes: Uint8Array): void {
+    const b = this.building
+    const paths = b?.waiting.get(oid)
+    if (b == null || paths === undefined) return
+    b.waiting.delete(oid)
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+    b.texts.set(oid, text)
+    for (const path of paths) b.files.push({ path, text, language: searchLanguageOf(path, b.header) })
+  }
+
+  /** The index just stored, loaded from the build's own files when it holds every one (no second read of the store). */
+  private built(scope: string, record: CodeIndexRecord): OpenResult | null {
+    const b = this.building
+    if (b === null || b.scope !== scope) return null
+    this.building = null
+    if (b.tip !== record.tip || !record.files.every((f) => b.texts.has(f[1]))) return null
+    const header = headerLanguage(record.files.map((f) => f[0]))
+    let bytes = 0
+    const files = record.files.map(([path, oid]): CorpusFile => {
+      const text = b.texts.get(oid) as string
+      bytes += text.length
+      return { path, text, language: searchLanguageOf(path, header) }
+    })
+    const summary = summaryOf(record, bytes)
+    this.loaded = { scope, tip: record.tip, files, summary }
+    return { state: 'ready', summary }
   }
 
   /**
@@ -131,8 +192,9 @@ export class CodeIndexHost {
     const store = this.store(persist)
     const record = await store.getIndex(scope, tip)
     if (record === undefined) return { state: 'none' }
-    // One index in memory at a time: let the one searched before go before this one loads.
+    // One index in memory at a time: let the one searched before (or being built) go before this one loads.
     this.loaded = null
+    if (this.building !== null && (this.building.scope !== scope || this.building.tip !== tip)) this.building = null
     const oids = [...new Set(record.files.map((f) => f[1]))]
     const blobs = await store.getBlobs(scope, oids)
     const missing: string[] = []
@@ -165,7 +227,9 @@ export class CodeIndexHost {
 
   private search(scope: string, tip: string, query: string, offset: number, limit: number): SearchResult {
     const loaded = this.loaded
-    if (loaded === null || loaded.scope !== scope || loaded.tip !== tip) throw new Error(NOT_LOADED)
-    return searchCorpus(loaded.files, parseCodeQuery(query), { offset, limit })
+    if (loaded !== null && loaded.scope === scope && loaded.tip === tip) return searchCorpus(loaded.files, parseCodeQuery(query), { offset, limit })
+    const b = this.building
+    if (b !== null && b.scope === scope && b.tip === tip) return searchCorpus(b.files, parseCodeQuery(query), { offset, limit })
+    throw new Error(NOT_LOADED)
   }
 }
