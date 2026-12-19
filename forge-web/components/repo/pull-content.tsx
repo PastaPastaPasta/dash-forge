@@ -762,9 +762,7 @@ function PullPage({
   // reported; named `requiredChecks` (set by `dg`) must each pass, from their pinned source when
   // the policy names one (`checksState`, forge-core `checks_state`: `dg pr merge` applies the same rule).
   const checksRequired = policyNow !== null && (policyNow.requireChecks === true || (policyNow.requiredChecks?.length ?? 0) > 0)
-  // The merge box's checks row, only where checks are part of this repo: runs on the head, a rule
-  // that requires them, or runners the repo has (a "No checks reported" row for a repo with no CI
-  // says nothing). The Checks tab still counts them.
+  // "No checks reported" only where the repo has checks: runs on the head, a rule, or runners.
   const noRuns = checks.data !== null && checks.data.runs.length === 0
   const runners = useAsync(() => readRunnersCached(sdk!, repo), [ready, repoKey(repo)], { enabled: ready && sdk !== null && noRuns && !checksRequired })
   const showChecksRow = !noRuns || checksRequired || (runners.data?.length ?? 0) > 0
@@ -851,7 +849,7 @@ function PullPage({
   const moderation = useThreadModeration(sdk, ready, repo, thread.moderationInput, thread.moderation)
   const threadHidden = moderation?.thread ?? null
   const threadCollapsed = threadHidden !== null && !threadRevealed
-  // The Conversation tab's approvals card, and the author's next step said inside it when it shows.
+  // The author's next step is said inside the approvals card when it shows.
   const approvalsCard =
     thread.approvals !== null &&
     !nobodyElseReviews({ reviews: thread.approvals.summary.rows.length + (thread.verdicts?.approvals ?? 0) + (thread.verdicts?.changesRequested ?? 0), policy: thread.approvals.policy, members: thread.members, author: pull.author })
@@ -2179,25 +2177,28 @@ function PullPage({
                   ) : null}
                   {open && baseTipOid !== '' && cmp !== null && cmp.upToDate !== true && cmp.comparedBaseOid !== baseTipOid && !membersSource && (suggest.write.can || isAuthor) ? (
                     <section aria-label="Update branch" className="space-y-2 px-1 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="update-branch">
-                      {/* No rule requires an up-to-date branch and the merge does not need one: a quiet line, its cost and button one click away. */}
                       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden />
                         <span>
                           This branch is behind <span className="font-mono">{base.replace(/^refs\/heads\//, '')}</span>.
                         </span>
-                        <button
-                          type="button"
-                          aria-expanded={updateOpen}
-                          onClick={() => setUpdateOpen((o) => !o)}
-                          className="hit-area font-medium text-forge-700 underline-offset-2 hover:underline dark:text-forge-400"
-                          data-testid="update-branch-toggle"
-                        >
-                          Bring it up to date
-                        </button>
+                        {repo.visibility === 'private' ? (
+                          <Ticked text="Use `dg pr update-branch` for a private repo." />
+                        ) : suggest.write.can ? (
+                          <button
+                            type="button"
+                            aria-expanded={updateOpen}
+                            onClick={() => setUpdateOpen((o) => !o)}
+                            className="hit-area font-medium text-forge-700 underline-offset-2 hover:underline dark:text-forge-400"
+                            data-testid="update-branch-toggle"
+                          >
+                            Bring it up to date
+                          </button>
+                        ) : null}
                       </p>
-                      {updateOpen ? (
+                      {updateOpen && suggest.write.can && repo.visibility !== 'private' ? (
                         <div className="flex flex-wrap items-center gap-3 pl-5 text-dense text-anvil-800 dark:text-anvil-100">
-                          {suggest.write.can && suggest.who !== null && repo.visibility === 'public' ? (
+                          {suggest.who !== null ? (
                             <>
                               <BranchCommitCost isMember={caps.canPush} storage="" />
                               <Button
@@ -2214,10 +2215,8 @@ function PullPage({
                                 Update branch
                               </Button>
                             </>
-                          ) : suggest.write.can && suggest.who === null ? (
-                            <CommitIdentityPrompt what="update the branch" />
                           ) : (
-                            <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? <Ticked text="Use `dg pr update-branch` for a private repo." /> : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
+                            <CommitIdentityPrompt what="update the branch" />
                           )}
                         </div>
                       ) : null}
@@ -2322,7 +2321,6 @@ function PullPage({
           )}
           {tab === 'conversation' ? (
             <>
-              {/* "Only maintainers can merge" is for members: anyone else can't merge whatever the branch. */}
               {!(open && pull.state.draft) && open && ((actions.baseProtected && isMember) || rules.status !== null) ? (
                 <BranchRules base={pull.mergeBaseRefName} baseProtected={actions.baseProtected && isMember} policy={rules.policy} status={rules.status} checks={requiredChecks} codeOwners={codeOwners} />
               ) : null}
@@ -2388,7 +2386,6 @@ function PullPage({
                     )}
                   </div>
                 </div>
-                {/* The author can't approve or request changes on their own PR: the Comment button above is theirs. */}
                 {open && viewer !== null && pull.headOid && !writeBlocked && !isAuthor ? (
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
                     {newerThanHead !== null ? <StaleHeadNote headOid={pull.headOid} newer={newerThanHead} testId="quick-review-stale-head" className="w-full" /> : null}

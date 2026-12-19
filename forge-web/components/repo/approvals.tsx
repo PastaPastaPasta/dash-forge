@@ -39,24 +39,16 @@ export function Approvals({
 }): JSX.Element {
   const { summary } = approvals
   const approved = approverPhrase(summary.approvedBy)
+  // Who requested changes is the headline (the fold's tone is "changes" exactly then), said once.
   const changesBy = summary.changesRequestedBy
-  // "Changes requested" is the headline's when the fold has requests: it names who, once.
-  const changesHeadline = changesBy.length > 0 && verdictSummary(approvals, proved, headOid)?.tone === 'changes'
-  // A counted request for changes is named above already; every other reviewer is listed.
   const rows = summary.rows.filter((r) => r.standing.kind !== 'changes')
   const byLines =
-    approved !== '' || (changesBy.length > 0 && !changesHeadline) || (approved === '' && changesBy.length === 0 && next === null) ? (
+    approved !== '' || (changesBy.length === 0 && next === null) ? (
       <div className="mt-2 space-y-1 border-t border-anvil-100 pt-2 dark:border-anvil-850">
         {approved !== '' ? (
           <p className="flex flex-wrap items-center gap-1.5 font-medium text-anvil-900 dark:text-anvil-50" data-testid="fold-approved">
             <Check className="h-4 w-4 text-verify-700 dark:text-verify-400" aria-hidden />
             Approved by {approved} on {headOid ? <Oid value={headOid} chars={7} copyable={false} /> : 'this head'}
-          </p>
-        ) : null}
-        {changesBy.length > 0 && !changesHeadline ? (
-          <p className="flex flex-wrap items-center gap-1.5 font-medium text-anvil-900 dark:text-anvil-50" data-testid="fold-changes">
-            <X className="h-4 w-4 text-danger-700 dark:text-danger-400" aria-hidden />
-            <ChangesRequestedBy ids={changesBy} />
           </p>
         ) : null}
         {approved === '' && changesBy.length === 0 && next === null ? (
@@ -73,7 +65,7 @@ export function Approvals({
         approvals={approvals}
         proved={proved}
         headOid={headOid}
-        {...(changesHeadline
+        {...(changesBy.length > 0
           ? {
               headline: (
                 <span className="inline-flex flex-wrap items-center gap-x-1" data-testid="fold-changes">
