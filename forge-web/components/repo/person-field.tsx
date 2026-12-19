@@ -7,7 +7,8 @@
  * says so in one line under the box.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Loader2 } from 'lucide-react'
 
 import { useSdk } from '@/hooks/use-sdk'
 import { NAME_LOOKUP_FAILED, NOT_A_PERSON, lookUpName, parsePersonInput } from '@/lib/repo/person-input'
@@ -36,6 +37,10 @@ export function PersonField({
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const errorId = useId()
+  // The picker's latest callback: ticks made while a name is looked up must not be lost to an older one.
+  const pick = useRef(onPick)
+  pick.current = onPick
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -44,7 +49,7 @@ export function PersonField({
     }
   }, [])
   const use = (id: string): void => {
-    const why = onPick(id)
+    const why = pick.current(id)
     if (!mounted.current) return
     setError(why)
     if (why === null) setText('')
@@ -88,16 +93,19 @@ export function PersonField({
           placeholder="name or identity id"
           autoComplete="off"
           spellCheck={false}
+          readOnly={busy}
           aria-invalid={error !== null}
+          aria-describedby={error !== null ? errorId : undefined}
           className="h-7 min-w-0 py-0 text-[12px]"
           data-testid="person-field"
         />
-        <Button variant="outline" size="sm" aria-label={actionLabel} title={actionLabel} loading={busy} onClick={() => void submit()} className="shrink-0">
-          {action}
+        <Button variant="outline" size="sm" aria-label={actionLabel} title={actionLabel} aria-busy={busy} onClick={() => void submit()} className="relative shrink-0">
+          <span className={busy ? 'invisible inline-flex items-center' : 'inline-flex items-center'}>{action}</span>
+          {busy ? <Loader2 className="absolute inset-0 m-auto h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
         </Button>
       </div>
       {error !== null ? (
-        <p role="alert" className="mt-1 text-[12px] text-danger-700 dark:text-danger-400" data-testid="person-field-error">
+        <p id={errorId} role="alert" className="mt-1 text-[12px] text-danger-700 dark:text-danger-400" data-testid="person-field-error">
           {error}
         </p>
       ) : null}

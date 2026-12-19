@@ -26,7 +26,7 @@ vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; chil
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
 
 const { AssigneePicker } = await import('./target-rail')
-const { ReviewersCard, AUTHOR_CANT_REVIEW } = await import('./reviewers-card')
+const { ReviewersCard, AUTHOR_CANT_REVIEW, ALREADY_REQUESTED } = await import('./reviewers-card')
 const { NOT_A_PERSON, NAME_LOOKUP_FAILED } = await import('@/lib/repo/person-input')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -141,6 +141,20 @@ describe('assignee picker', () => {
     expect(host.querySelector(`[data-identity="${ALICE}"]`)?.getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('a tick made while a name is looked up is kept', async () => {
+    let answer: (m: Map<string, string | null>) => void = () => undefined
+    resolve.mockReturnValue(new Promise((r) => (answer = r)))
+    openAssignees()
+    type('alice')
+    await pressAdd()
+    expect(field().readOnly).toBe(true)
+    act(() => (host.querySelector(`[data-identity="${OPENER}"]`) as HTMLButtonElement).click())
+    await settle(() => answer(new Map([['alice.dash', ALICE]])))
+    expect(host.querySelector(`[data-identity="${OPENER}"]`)?.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector(`[data-identity="${ALICE}"]`)?.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('[data-testid="picker-footer"]')?.textContent).toContain('2 changes')
+  })
+
   it('an empty or malformed box says what it takes', async () => {
     openAssignees()
     await pressAdd()
@@ -193,6 +207,48 @@ describe('reviewer request box', () => {
     await pressEnter()
     expect(asked).toEqual([])
     expect(error()).toBe('No one is named bob.dash on this network.')
+  })
+
+  it('someone already asked is said so, and not asked twice', async () => {
+    const asked: string[] = []
+    render(
+      <ReviewersCard
+        rows={[{ identity: ALICE, requested: true, state: 'awaiting' } as never]}
+        members={[{ identity: MAINT, role: 'maintainer' }] as never}
+        author={OPENER}
+        headOid={'0'.repeat(40)}
+        membersKnown
+        canRequest
+        canDismiss={false}
+        onRequest={(who) => asked.push(who)}
+        onDismiss={() => undefined}
+      />,
+    )
+    act(() => button('Request a review')?.click())
+    type(ALICE)
+    await pressEnter()
+    expect(asked).toEqual([])
+    expect(error()).toBe(ALREADY_REQUESTED)
+  })
+
+  it('leaves out an identity whose only reviews were imported (the mirror)', () => {
+    render(
+      <ReviewersCard
+        rows={[]}
+        members={[] as never}
+        participants={[COMMENTER, ALICE]}
+        mirrorOnly={new Set([ALICE])}
+        author={OPENER}
+        headOid={'0'.repeat(40)}
+        membersKnown
+        canRequest
+        canDismiss={false}
+        onRequest={() => undefined}
+        onDismiss={() => undefined}
+      />,
+    )
+    act(() => button('Request a review')?.click())
+    expect(options('reviewer-option')).toEqual([COMMENTER])
   })
 
   it('an identity id still works; the author is refused in words, not a disabled button', async () => {
