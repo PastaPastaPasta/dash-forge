@@ -9899,34 +9899,81 @@ pub fn release_order(a: &Release, b: &Release) -> std::cmp::Ordering {
 }
 
 /// Two tag names in [`release_order`]: with a version, highest first (a release above its
-/// pre-releases), before those without; those by name ([`natural`]). `dg repo view` lists
-/// tags in this order.
+/// pre-releases), before those without; those by name ([`natural`]). Lists of tag names use
+/// [`tag_name_order`] instead.
 pub fn tag_order(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (tag_version(a), tag_version(b)) {
-        (Some((pa, ra)), Some((pb, rb))) => {
-            let len = pa.len().max(pb.len());
-            let at = |p: &[u64], i: usize| p.get(i).copied().unwrap_or(0);
-            (0..len)
-                .map(|i| at(&pb, i).cmp(&at(&pa, i)))
-                .find(|o| o.is_ne())
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| match (ra.is_empty(), rb.is_empty()) {
-                    (true, true) => Ordering::Equal,
-                    (true, false) => Ordering::Less,
-                    (false, true) => Ordering::Greater,
-                    (false, false) => natural(&rb, &ra),
-                })
-        }
+        (Some(va), Some(vb)) => version_desc(&va, &vb),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => natural(a, b),
     }
 }
 
-/// `a` vs `b` by name, digit runs as numbers (`v0.9` before `v0.10`, `rc.9` before `rc.10`).
-pub fn natural_order(a: &str, b: &str) -> std::cmp::Ordering {
-    natural(a, b)
+/// Two tag names in the order a tag list shows them (`dg repo view`, `dg release create`'s
+/// known tags; parity: forge-web `compareTagNames`, the ref switcher and the tags page):
+/// versioned names first, plain versions (`v1.2.3`) ahead of each prefixed line
+/// ([`version_line`]) and the lines by name ([`compare_ref_names`]); inside a line highest
+/// version first, a release above its pre-releases; then [`compare_ref_names`]. Unversioned
+/// names last, by [`compare_ref_names`]. A total order, unlike [`tag_order`].
+pub fn tag_name_order(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (tag_version(a), tag_version(b)) {
+        (Some(va), Some(vb)) => {
+            let (la, lb) = (version_line(a), version_line(b));
+            if la != lb {
+                return match (la.is_empty(), lb.is_empty()) {
+                    (true, _) => Ordering::Less,
+                    (_, true) => Ordering::Greater,
+                    _ => compare_ref_names(la, lb),
+                };
+            }
+            version_desc(&va, &vb).then_with(|| compare_ref_names(a, b))
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => compare_ref_names(a, b),
+    }
+}
+
+/// Two [`tag_version`]s, highest first: parts as numbers (a missing part is 0), a release
+/// above its pre-releases, pre-releases by [`natural`] descending. Parity: forge-web
+/// `versionDesc`.
+fn version_desc(
+    (pa, ra): &(Vec<u64>, String),
+    (pb, rb): &(Vec<u64>, String),
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let at = |p: &[u64], i: usize| p.get(i).copied().unwrap_or(0);
+    (0..pa.len().max(pb.len()))
+        .map(|i| at(pb, i).cmp(&at(pa, i)))
+        .find(|o| o.is_ne())
+        .unwrap_or(Ordering::Equal)
+        .then_with(|| match (ra.is_empty(), rb.is_empty()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+            (false, false) => natural(rb, ra),
+        })
+}
+
+/// The text before a tag's version, without a trailing `v` or separator: `""` for `v1.2.3`
+/// and `1.2`, `vendor-sdk` for `vendor-sdk-v4.2.0`, `contracts-rc` for `contracts-rc1-frozen`.
+/// Parity: forge-web `versionLine`.
+fn version_line(tag: &str) -> &str {
+    const SEP: [char; 4] = ['-', '.', '_', '/'];
+    let head = &tag[..tag.find(|c: char| c.is_ascii_digit()).unwrap_or(tag.len())];
+    let head = head.trim_end_matches(SEP);
+    head.strip_suffix(['v', 'V'])
+        .unwrap_or(head)
+        .trim_end_matches(SEP)
+}
+
+/// `a` vs `b` by [`natural`], a tie (`foo-bar`, `foo_bar`, `Foo.bar`) broken by the raw
+/// names in UTF-16 code-unit order, so the order is total. Parity: forge-web `compareRefNames`.
+pub fn compare_ref_names(a: &str, b: &str) -> std::cmp::Ordering {
+    natural(a, b).then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
 }
 
 /// One run of a pre-release suffix: a number, or lower-cased text (separators dropped).

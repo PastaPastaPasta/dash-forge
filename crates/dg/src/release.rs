@@ -343,7 +343,7 @@ fn require_tag(
         .filter(|(_, st)| live(st))
         .filter_map(|(n, _)| n.strip_prefix("refs/tags/"))
         .collect();
-    tags.sort_unstable();
+    tags.sort_by(|a, b| forge_core::collab::v2::tag_name_order(a, b));
     let known = match tags.len() {
         0 => "it has no tags yet".to_string(),
         n if n <= SHOWN => format!("its tags: {}", crate::fmt::safe(&tags.join(", "))),
@@ -1733,6 +1733,26 @@ mod tag_tests {
         assert!(require_tag(&refs(), "o/r", "v0.0.9", false).is_err());
         // …but its existing release can still get a new revision (yank, notes)
         assert!(require_tag(&refs(), "o/r", "v0.0.9", true).is_ok());
+    }
+
+    /// The known tags are listed as the web's tags page lists them (forge-core
+    /// `tag_name_order`): plain versions highest first, then each prefixed line, then the rest.
+    #[test]
+    fn a_missing_tag_lists_the_known_tags_in_tag_list_order() {
+        let refs: Vec<_> = ["nightly", "v0.9.0", "sdk-v2.0.0", "v0.10.0", "v0.10.0-rc.1"]
+            .iter()
+            .map(|t| (format!("refs/tags/{t}"), tip()))
+            .collect();
+        let err = require_tag(&refs, "o/r", "v9.9.9", false).unwrap_err();
+        let u = forge_core::user_error::classify(
+            err.chain(),
+            &forge_core::user_error::ErrorContext::default(),
+        );
+        let cause = u.cause.unwrap();
+        assert!(
+            cause.contains("its tags: v0.10.0, v0.10.0-rc.1, v0.9.0, sdk-v2.0.0, nightly"),
+            "{cause}"
+        );
     }
 }
 

@@ -1,0 +1,27 @@
+{
+  "name": "release_above_prereleases",
+  "description": "A release sits above its pre-releases, rc.10 above rc.9; +build metadata is not a pre-release.",
+  "case": "tag_name_order",
+  "input": {
+    "names": [
+      "v24.0.0-rc.9",
+      "v1.0.0-rc.1",
+      "v24.0.0",
+      "v1.0.0+build.5",
+      "v24.0.0-rc.10",
+      "v23.2.0",
+      "v1.0.0"
+    ]
+  },
+  "expected": {
+    "order": [
+      "v24.0.0",
+      "v24.0.0-rc.10",
+      "v24.0.0-rc.9",
+      "v23.2.0",
+      "v1.0.0",
+      "v1.0.0+build.5",
+      "v1.0.0-rc.1"
+    ]
+  }
+}

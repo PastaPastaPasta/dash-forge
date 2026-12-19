@@ -1,0 +1,25 @@
+{
+  "name": "numeric_versions_desc",
+  "description": "Versions compare as numbers, highest first: v23.1.10 above v23.1.9, v0.10 above v0.9.",
+  "case": "tag_name_order",
+  "input": {
+    "names": [
+      "v23.1.2",
+      "v0.9",
+      "v23.1.10",
+      "v0.10",
+      "v23.1.8",
+      "v23.1.9"
+    ]
+  },
+  "expected": {
+    "order": [
+      "v23.1.10",
+      "v23.1.9",
+      "v23.1.8",
+      "v23.1.2",
+      "v0.10",
+      "v0.9"
+    ]
+  }
+}
