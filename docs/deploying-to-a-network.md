@@ -59,7 +59,7 @@ All of these come first. `deploy-v2.mjs` enforces the ones it can; the rest are 
 4. **Sign the sums.** `node forge-contracts/scripts/deploy-v2.mjs --print-sha256 --set mainnet` prints `sha256sum` lines for the set's files (every `--dry-run` prints them too). The owner signs exactly those lines after the rehearsal passes; they are the input to `--expect-sha256`. Registering into the live testnet or mainnet record is refused unless every file matches the signed sums.
 5. **Size headroom.** Every create transition must leave at least 2,000 bytes under the network's `max_state_transition_size` (20,480). The dry run prints each transition's size and checks it.
 6. **Chain id.** The script proves the chain id (a DPNS proof that agrees with the node's status) and requires the network's own (`dash-testnet-<n>`, or the mainnet one). It records it, and a later run against another chain stops.
-7. **Fresh DAPI seeds.** `node forge-contracts/scripts/refresh-dapi.mjs --network <network> --check` probes the recorded `dapiAddresses`; `--write` rebuilds them from the quorum service so they hold only nodes that run protocol 14 and are at the chain tip.
+7. **Fresh DAPI seeds.** `node forge-contracts/scripts/refresh-dapi.mjs --network <network> --check` probes the recorded `dapiAddresses`; `--write` rebuilds them from the quorum service so they hold only nodes that run protocol 14 or later and are at the chain tip.
 
 ## 3. Deployer custody
 
