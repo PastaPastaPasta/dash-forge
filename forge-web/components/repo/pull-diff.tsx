@@ -289,6 +289,8 @@ export interface ComparisonSpec {
 export interface ComparisonState {
   readonly spec: ComparisonSpec
   readonly sides: DiffSides | null
+  /** The base repo's own reader (see {@link ComparisonSides.baseOnly}). */
+  readonly baseOnly: ObjectReader | null
   /** The head repo's own reader (see {@link ComparisonSides.headOnly}). */
   readonly headOnly: ObjectReader | null
   readonly problems: readonly SideProblem[]
@@ -313,7 +315,7 @@ export interface ComparisonState {
  * tab read it, so the merge-base walk runs once.
  */
 export function usePullComparison(baseRepo: RepoRef, sourceId: string, spec: ComparisonSpec): ComparisonState {
-  const { sides, headOnly, problems, waiting, sidesKey, crossRepo, source, refresh } = useComparisonSides(baseRepo, sourceId)
+  const { sides, baseOnly, headOnly, problems, waiting, sidesKey, crossRepo, source, refresh } = useComparisonSides(baseRepo, sourceId)
   const { baseTipOid, baseOidAtOpen } = spec
   // The merge-base search can read tens of thousands of commits on a long-lived branch: it
   // reports how far it got, and "Stop" ends it (D-040).
@@ -347,7 +349,7 @@ export function usePullComparison(baseRepo: RepoRef, sourceId: string, spec: Com
     refresh()
     reload()
   }, [refresh, reload])
-  return { spec, sides, headOnly, problems, waiting, sidesKey, data, loading, error, cause, reload, tryAgain, commitsRead, stop, source }
+  return { spec, sides, baseOnly, headOnly, problems, waiting, sidesKey, data, loading, error, cause, reload, tryAgain, commitsRead, stop, source }
 }
 
 /** The base, head and flags of a PR's comparison. */
@@ -378,13 +380,13 @@ export function ComparisonDiff({
   onError?: (error: string | null) => void
   wrap?: (comparison: PullComparison, diff: ReactNode) => ReactNode
   /**
-   * Told the readers the comparison uses (e.g. to read the head commit), and a key that changes
-   * whenever either is replaced.
+   * Told the readers the comparison uses (e.g. to read the head commit), a key that changes
+   * whenever either is replaced, and the base repo's own reader (null while it is not loaded).
    */
-  onSides?: (sides: DiffSides | null, key: string) => void
+  onSides?: (sides: DiffSides | null, key: string, baseOnly: ObjectReader | null) => void
 }): JSX.Element {
   const state = usePullComparison(baseRepo, sourceId, spec)
-  const { sides, sidesKey } = state
+  const { sides, sidesKey, baseOnly } = state
   useEffect(() => {
     onResult?.(state.data)
     return () => onResult?.(null)
@@ -394,11 +396,11 @@ export function ComparisonDiff({
     return () => onError?.(null)
   }, [onError, state.error])
   useEffect(() => {
-    onSides?.(sides, sidesKey)
+    onSides?.(sides, sidesKey, baseOnly)
     // Taken back when they change or this comparison goes (another head picked): nothing may be
     // read for the next head through this one's readers.
-    return () => onSides?.(null, '')
-  }, [onSides, sides, sidesKey])
+    return () => onSides?.(null, '', null)
+  }, [onSides, sides, sidesKey, baseOnly])
   return <ComparisonView state={state} noHead={noHead} {...(wrap ? { wrap } : {})} />
 }
 

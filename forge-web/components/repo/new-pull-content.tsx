@@ -22,7 +22,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { DraftMarkError, createPatch, findForks, patchFirsts, postTargetEvent, readRefs, repoKey, type ResolvedRef, type RepoRef } from '@/lib/repo'
-import { ARCHIVED_REASON, branchName, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type RepoHome } from '@/lib/view'
+import { ARCHIVED_REASON, branchName, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type ObjectReader, type RepoHome } from '@/lib/view'
 import { ownerLabel } from '@/lib/page-title'
 import { useDpnsNames } from '@/hooks/use-dpns-name'
 import { preferring, type PullComparison } from '@/lib/view/pull-diff'
@@ -276,8 +276,8 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   // for the head picked now, through the readers the diff below uses, and again whenever those
   // are replaced (the source repo loaded, or a push reached it). A title filled in for another
   // head is cleared as soon as the head changes, never left behind.
-  const [sides, setSides] = useState<{ readonly sides: DiffSides; readonly key: string } | null>(null)
-  const onSides = useCallback((s: DiffSides | null, key: string) => setSides(s === null ? null : { sides: s, key }), [])
+  const [sides, setSides] = useState<{ readonly sides: DiffSides; readonly key: string; readonly baseOnly: ObjectReader | null } | null>(null)
+  const onSides = useCallback((s: DiffSides | null, key: string, baseOnly: ObjectReader | null) => setSides(s === null ? null : { sides: s, key, baseOnly }), [])
   const subject = useAsync(
     async () => commitSubject((await readCommit(preferring(sides!.sides.head, sides!.sides.base), head!.oid)).message),
     [head?.key ?? '', head?.oid ?? '', sides?.key ?? ''],
@@ -302,10 +302,11 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
       ? null
       : { title: title.trim(), body, baseRefName: base, sourceRepoId: head.repo.repoId, sourceRefName: head.refName, headOid: head.oid }
   // Code owners of the changed files (the base's CODEOWNERS), asked for review once the PR is
-  // open: a member's `event`, or the author's own `authorEvent` (kind 13 either way).
+  // open: a member's `event`, or the author's own `authorEvent` (kind 13 either way). Read through
+  // the base repo's own reader: the diff's base side is the fork's while the base repo loads.
   const owners = useOwnerRequests({
     repo,
-    reader: sides?.sides.base ?? null,
+    reader: sides?.baseOnly ?? null,
     readerKey: sides?.key ?? '',
     baseOid: baseTip,
     changes: comparison === null ? null : comparison.upToDate === true ? [] : comparison.changes,

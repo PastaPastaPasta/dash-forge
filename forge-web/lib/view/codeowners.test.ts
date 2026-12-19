@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { decidingRules, ownersOf } from '../rules/codeowners'
-import { changedPaths, clearCodeOwnersCache, readCodeOwners } from './codeowners'
+import { changedPaths, clearCodeOwnersCache, CodeOwnersUnreadableError, readCodeOwners } from './codeowners'
 import { Store } from './diff-fixtures'
 import type { FileChange } from './commit-log'
 
@@ -41,6 +41,27 @@ describe('readCodeOwners', () => {
     const reads = s.reads.length
     await readCodeOwners(s.reader(), tip)
     expect(s.reads.length).toBe(reads)
+  })
+
+  it('reads again through its own reader when a read through another one fails', async () => {
+    const s = new Store()
+    const tip = s.commit(s.files({ CODEOWNERS: '* @a\n' }))
+    const fork = s.reader(new Set())
+    const first = readCodeOwners(fork, tip)
+    const second = readCodeOwners(s.reader(), tip)
+    await expect(first).rejects.toThrow('object not in locator')
+    expect((await second)?.path).toBe('CODEOWNERS')
+  })
+
+  it('says when the file is there but will not read', async () => {
+    const s = new Store()
+    const tip = s.commit(s.files({ CODEOWNERS: '* @a\n' }))
+    const blob = s.blob('* @a\n')
+    const err = await readCodeOwners(s.reader(new Set([...s.snapshot()].filter((o) => o !== blob))), tip).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(CodeOwnersUnreadableError)
+    expect((err as CodeOwnersUnreadableError).path).toBe('CODEOWNERS')
+    clearCodeOwnersCache()
+    expect(await readCodeOwners(s.reader(new Set()), tip).catch((e: unknown) => e)).not.toBeInstanceOf(CodeOwnersUnreadableError)
   })
 })
 
