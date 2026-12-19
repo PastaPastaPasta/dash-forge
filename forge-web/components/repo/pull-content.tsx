@@ -78,7 +78,7 @@ import { moderationBlocked } from '@/lib/repo/moderation-fold'
 import { isHiddenByHide } from '@/lib/view/issues-view'
 import type { HideReason } from '@/lib/rules/moderation'
 import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge, verdictSummary } from '@/lib/view/pull-actions'
-import { nextStepTone, PullNextStep } from '@/components/repo/pull-next-step'
+import { nextStepCopy, nextStepTone, PullNextStep } from '@/components/repo/pull-next-step'
 import {
   baseRefReaders,
   openPullsOnBranch,
@@ -118,7 +118,7 @@ import {
   type RepoRef,
   type VerdictInput,
 } from '@/lib/repo'
-import { checksPhrase, expectedChecks, readCheckRuns, requiredSources, summarizeChecks, type ChecksSummary } from '@/lib/repo/checks'
+import { checksPhrase, expectedChecks, readCheckRuns, readRunnersCached, requiredSources, summarizeChecks, type ChecksSummary } from '@/lib/repo/checks'
 import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, readBranchState, readBranchTip, readBranchUpdates, readPrivateBranchState, type BranchWrite } from '@/lib/repo/source-branch'
 import { probeBranch, refStateKey } from '@/lib/repo/head-probe'
 import type { Event, EventKind, Holdings, RefState } from '@/lib/rules'
@@ -519,6 +519,7 @@ function PullPage({
   const postContext = { isMember, locked: thread.locked, role: viewerRole }
   // Why the viewer's approve or request changes was refused (DESIGN §10), with "Post as a comment".
   const [verdictRefused, setVerdictRefused] = useState<string | null>(null)
+  const [updateOpen, setUpdateOpen] = useState(false)
   const composeBlock = archived ? ARCHIVED_REASON : lockedOut(postContext) ? LOCKED_REASON : privateComposeBlock(home, pull.audience ?? 'public', pull.writtenWhilePrivate === true)
   const writeBlocked = composeBlock !== null
   // Who the composer's lock banner speaks to (a member keeps the composer).
@@ -761,6 +762,12 @@ function PullPage({
   // reported; named `requiredChecks` (set by `dg`) must each pass, from their pinned source when
   // the policy names one (`checksState`, forge-core `checks_state`: `dg pr merge` applies the same rule).
   const checksRequired = policyNow !== null && (policyNow.requireChecks === true || (policyNow.requiredChecks?.length ?? 0) > 0)
+  // The merge box's checks row, only where checks are part of this repo: runs on the head, a rule
+  // that requires them, or runners the repo has (a "No checks reported" row for a repo with no CI
+  // says nothing). The Checks tab still counts them.
+  const noRuns = checks.data !== null && checks.data.runs.length === 0
+  const runners = useAsync(() => readRunnersCached(sdk!, repo), [ready, repoKey(repo)], { enabled: ready && sdk !== null && noRuns && !checksRequired })
+  const showChecksRow = !noRuns || checksRequired || (runners.data?.length ?? 0) > 0
   // The required checks as they stand ('unknown' until the runs and the members are read: the
   // merge stays disabled meanwhile, fail closed).
   const requiredChecks =
@@ -844,6 +851,14 @@ function PullPage({
   const moderation = useThreadModeration(sdk, ready, repo, thread.moderationInput, thread.moderation)
   const threadHidden = moderation?.thread ?? null
   const threadCollapsed = threadHidden !== null && !threadRevealed
+  // The Conversation tab's approvals card, and the author's next step said inside it when it shows.
+  const approvalsCard =
+    thread.approvals !== null &&
+    !nobodyElseReviews({ reviews: thread.approvals.summary.rows.length + (thread.verdicts?.approvals ?? 0) + (thread.verdicts?.changesRequested ?? 0), policy: thread.approvals.policy, members: thread.members, author: pull.author })
+  const authorNextTone = nextStepTone(verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null, actions.unmetRules.length)
+  const authorNextBranch = pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)
+  const authorNext = nextStepCopy(authorNextTone, repo.name, authorNextBranch, crossRepo)
+  const nextInCard = authorNextStep && approvalsCard && tab === 'conversation' && !threadCollapsed
 
   // Who the comment or review text is for (DESIGN §10): the PR's audience, or Members when picked.
   // A message to specific people re-lists its people for every reply (DESIGN D26), and so does a
@@ -2150,46 +2165,62 @@ function PullPage({
                   {open ? (
                     <>
                       {thread.approvals !== null ? (
-                        nobodyElseReviews({ reviews: thread.approvals.summary.rows.length + (thread.verdicts?.approvals ?? 0) + (thread.verdicts?.changesRequested ?? 0), policy: thread.approvals.policy, members: thread.members, author: pull.author }) ? null : (
-                          <Approvals approvals={thread.approvals} proved={thread.verdicts} headOid={pull.headOid} />
-                        )
+                        approvalsCard ? (
+                          <Approvals approvals={thread.approvals} proved={thread.verdicts} headOid={pull.headOid} next={nextInCard ? authorNext.body : null} />
+                        ) : null
                       ) : thread.verdicts !== null ? (
                         // The members could not be read (no fold): the proved count alone, said to be an upper bound.
                         <section aria-label="Approvals" className="rounded-lg border border-anvil-200 px-4 py-3 text-dense dark:border-anvil-800">
                           <VerdictLine approvals={null} proved={thread.verdicts} headOid={pull.headOid} />
                         </section>
                       ) : null}
-                      <ChecksRow summary={checkSummary} headOid={gitHead} onOpen={() => setTab('checks')} />
+                      {showChecksRow ? <ChecksRow summary={checkSummary} headOid={gitHead} onOpen={() => setTab('checks')} /> : null}
                     </>
                   ) : null}
                   {open && baseTipOid !== '' && cmp !== null && cmp.upToDate !== true && cmp.comparedBaseOid !== baseTipOid && !membersSource && (suggest.write.can || isAuthor) ? (
-                    <section aria-label="Update branch" className="flex flex-wrap items-center gap-3 rounded-lg border border-anvil-200 px-4 py-2 text-dense dark:border-anvil-800" data-testid="update-branch">
-                      <RefreshCw className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden />
-                      <span className="min-w-0 flex-1">
-                        This branch is behind <span className="font-mono">{base.replace(/^refs\/heads\//, '')}</span>. Merge the latest changes into it.
-                      </span>
-                      {suggest.write.can && suggest.who !== null && repo.visibility === 'public' ? (
-                        <>
-                          <BranchCommitCost isMember={caps.canPush} storage="" />
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            loading={suggest.runner.busy}
-                            // The branch is past the head: its ref update would be refused (QW2-007); the banner above moves the head first.
-                            disabled={headReader === null || comparison.headOnly === null || guard.disabledReason !== null || sync?.kind === 'ahead'}
-                            onClick={() => {
-                              const who = suggest.who
-                              if (headReader !== null && who !== null) void suggest.runner.run(`update:${pull.headOid}:${baseTipOid}`, 'Update branch', () => buildUpdateBranch(headReader, pull, baseTipOid, who))
-                            }}
-                          >
-                            Update branch
-                          </Button>
-                        </>
-                      ) : suggest.write.can && suggest.who === null ? (
-                        <CommitIdentityPrompt what="update the branch" />
-                      ) : (
-                        <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? <Ticked text="Use `dg pr update-branch` for a private repo." /> : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
-                      )}
+                    <section aria-label="Update branch" className="space-y-2 px-1 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="update-branch">
+                      {/* No rule requires an up-to-date branch and the merge does not need one: a quiet line, its cost and button one click away. */}
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        <span>
+                          This branch is behind <span className="font-mono">{base.replace(/^refs\/heads\//, '')}</span>.
+                        </span>
+                        <button
+                          type="button"
+                          aria-expanded={updateOpen}
+                          onClick={() => setUpdateOpen((o) => !o)}
+                          className="hit-area font-medium text-forge-700 underline-offset-2 hover:underline dark:text-forge-400"
+                          data-testid="update-branch-toggle"
+                        >
+                          Bring it up to date
+                        </button>
+                      </p>
+                      {updateOpen ? (
+                        <div className="flex flex-wrap items-center gap-3 pl-5 text-dense text-anvil-800 dark:text-anvil-100">
+                          {suggest.write.can && suggest.who !== null && repo.visibility === 'public' ? (
+                            <>
+                              <BranchCommitCost isMember={caps.canPush} storage="" />
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                loading={suggest.runner.busy}
+                                // The branch is past the head: its ref update would be refused (QW2-007); the banner above moves the head first.
+                                disabled={headReader === null || comparison.headOnly === null || guard.disabledReason !== null || sync?.kind === 'ahead'}
+                                onClick={() => {
+                                  const who = suggest.who
+                                  if (headReader !== null && who !== null) void suggest.runner.run(`update:${pull.headOid}:${baseTipOid}`, 'Update branch', () => buildUpdateBranch(headReader, pull, baseTipOid, who))
+                                }}
+                              >
+                                Update branch
+                              </Button>
+                            </>
+                          ) : suggest.write.can && suggest.who === null ? (
+                            <CommitIdentityPrompt what="update the branch" />
+                          ) : (
+                            <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? <Ticked text="Use `dg pr update-branch` for a private repo." /> : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
+                          )}
+                        </div>
+                      ) : null}
                     </section>
                   ) : null}
                   {/* Every run but the batch's (the batch bar shows that one): Conversation does not
@@ -2200,14 +2231,7 @@ function PullPage({
               )}
             </>
           ) : null}
-          {authorNextStep ? (
-            <PullNextStep
-              tone={nextStepTone(verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null, actions.unmetRules.length)}
-              repoName={repo.name}
-              branch={pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)}
-              fromFork={crossRepo}
-            />
-          ) : null}
+          {authorNextStep && !nextInCard ? <PullNextStep tone={authorNextTone} repoName={repo.name} branch={authorNextBranch} fromFork={crossRepo} /> : null}
           {/* The merge box: one slot for every tab, so a merge running in it (maybe waiting for a
               storage choice) survives a tab switch and can be finished (mergeBoxSlot). */}
           {mergeSlot === 'none' ? null : (
@@ -2298,8 +2322,9 @@ function PullPage({
           )}
           {tab === 'conversation' ? (
             <>
-              {!(open && pull.state.draft) && open && (actions.baseProtected || rules.status !== null) ? (
-                <BranchRules base={pull.mergeBaseRefName} baseProtected={actions.baseProtected} policy={rules.policy} status={rules.status} checks={requiredChecks} codeOwners={codeOwners} />
+              {/* "Only maintainers can merge" is for members: anyone else can't merge whatever the branch. */}
+              {!(open && pull.state.draft) && open && ((actions.baseProtected && isMember) || rules.status !== null) ? (
+                <BranchRules base={pull.mergeBaseRefName} baseProtected={actions.baseProtected && isMember} policy={rules.policy} status={rules.status} checks={requiredChecks} codeOwners={codeOwners} />
               ) : null}
 
               {/* Composer */}
@@ -2363,13 +2388,14 @@ function PullPage({
                     )}
                   </div>
                 </div>
-                {open && viewer !== null && pull.headOid && !writeBlocked ? (
+                {/* The author can't approve or request changes on their own PR: the Comment button above is theirs. */}
+                {open && viewer !== null && pull.headOid && !writeBlocked && !isAuthor ? (
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
                     {newerThanHead !== null ? <StaleHeadNote headOid={pull.headOid} newer={newerThanHead} testId="quick-review-stale-head" className="w-full" /> : null}
                     <span className="text-dense text-anvil-500 dark:text-anvil-400">
                       Review head <span className="font-mono">{gitHead.slice(0, 9)}</span>:
                     </span>
-                    {(Object.keys(VERDICT_TEXT) as VerdictInput[]).filter((v) => !isAuthor || v === 'comment').map((v) => (
+                    {(Object.keys(VERDICT_TEXT) as VerdictInput[]).map((v) => (
                       <Button
                         key={v}
                         size="sm"
@@ -2381,11 +2407,7 @@ function PullPage({
                         {VERDICT_TEXT[v]}
                       </Button>
                     ))}
-                    {isAuthor ? (
-                      <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="author-review-note">
-                        You can&apos;t approve or request changes on your own pull request, so only a comment is offered.
-                      </span>
-                    ) : verdictRefused !== null ? (
+                    {verdictRefused !== null ? (
                       <span role="alert" className="flex flex-wrap items-center gap-2 text-dense text-anvil-800 dark:text-anvil-100" data-testid="verdict-refused">
                         {verdictRefused}
                         <Button size="sm" variant="outline" data-testid="post-as-comment" disabled={guard.disabledReason !== null} onClick={() => reviewAs('comment')}>

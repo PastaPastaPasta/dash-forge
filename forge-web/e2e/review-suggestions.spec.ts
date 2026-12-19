@@ -216,6 +216,7 @@ test('s3. the base moves; "Update branch" merges it into the PR branch', async (
   await waitForRepoResolved(page)
   const row = page.getByTestId('update-branch')
   await expect(row).toBeVisible({ timeout: 240_000 })
+  await row.getByTestId('update-branch-toggle').click()
   await row.getByRole('button', { name: 'Update branch' }).click()
   await answerStorageQuestion(page, page.getByTestId('branch-commit').locator('[data-step="upload"]:is([data-state="done"],[data-state="skipped"])'))
   await expect(page.getByTestId('branch-commit').locator('[data-step="head"]')).toHaveAttribute('data-state', 'done', { timeout: 300_000 })
