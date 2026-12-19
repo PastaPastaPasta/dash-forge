@@ -226,6 +226,8 @@ describe('WalletConnectFlow: App Connect v2 sign-in', () => {
       expect(q('wallet-support')!.querySelector('a')?.href).toBe('https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0')
       expect(q('wallet-support')!.textContent).toContain('Android testnet APK')
       expect(q('wallet-support')!.textContent).toContain('installs beside the store app')
+    } else if (ACTIVE_NETWORK.network === 'devnet') {
+      expect(q('wallet-support')!.textContent).toMatch(/Test wallets only on/)
     } else {
       expect(q('wallet-support')!.textContent).toMatch(/App Connect v2/)
     }

@@ -14,8 +14,9 @@
  *      master key signs one IdentityUpdate that registers a limited key for this browser, and is
  *      not stored; dg; and Use my Dash wallet — App Connect v2 (one approval covers all of Forge,
  *      with a budget and an expiry), shown where the chain supports it. The wallet leads, recommended,
- *      where a released wallet can answer (`walletSignInReady`: mainnet or testnet, at a protocol
- *      released wallets read; `lib/auth/sign-in-methods.ts`); elsewhere it is last, saying why.
+ *      on mainnet and testnet unless the chain says App Connect v2 is not on offer (`walletLeads`
+ *      in `lib/auth/sign-in-methods.ts`; no Platform version demotes it); on a devnet it is last,
+ *      saying why.
  *   Advanced: paste a raw key (developer path; this tab only; red warning).
  *
  * When this device already holds an encrypted key, the sheet opens on "Unlock" instead

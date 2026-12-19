@@ -802,7 +802,8 @@ describe('App Connect v2 in the sheet', () => {
     network.override = net
     auth.vaults = []
     act(() => useUiStore.getState().openLogin())
-    for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
+    // Past the failed connection, not just the first paint.
+    for (let i = 0; i < 20; i++) await flush()
     expect(tileOrder()[0]).toBe('tile-wallet')
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBeUndefined()
     expect(q('[data-testid="tile-wallet-badge"]')!.textContent).toBe('Recommended')
@@ -825,7 +826,7 @@ describe('App Connect v2 in the sheet', () => {
     platformUp = true
     v2Available = null
     act(() => useUiStore.getState().openLogin())
-    for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
+    for (let i = 0; i < 20; i++) await flush()
     expect(tileOrder()).toEqual(['tile-wallet', 'tile-create', 'tile-import', 'tile-dg'])
   })
 
