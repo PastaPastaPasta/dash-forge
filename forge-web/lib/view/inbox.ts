@@ -27,8 +27,10 @@
  *     an item for each that made my posts public (`./inbox-made-public`, mixed-visibility §4.6);
  *   - each public repo I belong to (not as its owner), checked once: whether it was made public,
  *     and when (`./inbox-repo-public`, mixed-visibility §4.10), "made this repo public".
- * A poll runs at most {@link ROUND_BUDGET} feeds, round-robin, so a big watch list is spread
- * over several minutes instead of bursting DAPI. My own documents never become items.
+ * A poll reads the priority feeds ({@link splitPriority}: new issues and PRs in my busiest repos,
+ * the reviews on my PRs) every time, and the rest round-robin ({@link planRound}), so a big watch
+ * list is spread over several minutes instead of bursting DAPI; Check now reads them all. My own
+ * documents never become items.
  *
  * State (items, per-feed cursors, subscriptions, prefs) lives in the IndexedDB `inbox` store,
  * keyed `<network>:<identity>:…`, so two identities on one device never mix.
@@ -49,6 +51,7 @@ import { contractOf } from '../repo/source'
 import { isLegalRefName, refNameHashMatches } from '../rules/oid'
 import { base64ToHex, queryDocumentsWithProof, type DocumentQuery, type PlainDocument } from '../sdk'
 import { listReposByOwner } from './discovery'
+import { plural } from './format'
 import { madePublicItems } from './inbox-made-public'
 import { repoPublicItems, type RepoPublicVerdict } from './inbox-repo-public'
 import { listParticipation, noteParticipation } from './participation'
@@ -147,8 +150,18 @@ export function inboxReachNote(hasService: boolean, pollMs: number = POLL_MS): s
 export const SUBS_TTL_MS = 15 * 60_000
 export const MAX_REPOS = 20
 export const MAX_THREADS = 30
-/** Feeds read per poll. */
+/** Feeds read per poll, the priority ones included, when the rotation keeps {@link MIN_ROTATION}. */
 export const ROUND_BUDGET = 12
+/**
+ * Repos whose new issues and PRs are read every poll ({@link splitPriority}): with the S2 feed, 9
+ * priority feeds at most, so a poll reads 16 at most (12 before), each one indexed query whose page
+ * is empty when nothing happened.
+ */
+export const PRIORITY_REPOS = 4
+/** Rotating feeds read per poll at least, however many priority ones there are. */
+export const MIN_ROTATION = 7
+/** Rotating feeds one Check now reads at most, one by one (a capped watch list holds a couple of hundred). */
+export const FULL_CHECK_MAX = 64
 /** Rows per feed query. */
 export const PAGE = 20
 /**
@@ -352,6 +365,49 @@ export function planFeeds(
     if (!repo.private && REPO_PUBLIC_REASONS.has(reason) && !repoPublicChecked.has(repo.id)) feeds.push({ kind: 'repoPublic', repo })
   }
   return feeds
+}
+
+/** The repo roles whose new issues and PRs may be priority feeds: mine, or one I belong to. */
+const PRIORITY_REASONS: ReadonlySet<RepoReason> = new Set<RepoReason>(['owner', 'maintainer', 'writer', 'triage', 'reader', 'bot'])
+
+/**
+ * `feeds` split into those read every poll (`first`) and those read in turn (`rest`): the new
+ * issues and PRs of the {@link PRIORITY_REPOS} repos I own or belong to whose newest issue or PR in
+ * `items` is newest (owned ones first on a tie), and the reviews on my PRs (S2). Both keep `feeds`' order;
+ * `of`: how many repos with new-item feeds could have been picked.
+ */
+export function splitPriority(feeds: readonly Feed[], subs: Subscriptions, items: readonly InboxItem[]): { first: Feed[]; rest: Feed[]; of: number } {
+  const latest = new Map<string, number>()
+  for (const i of items) if (i.kind === 'issue' || i.kind === 'pull') latest.set(i.repo.id, Math.max(latest.get(i.repo.id) ?? 0, i.at))
+  const planned = new Set(feeds.flatMap((f) => (f.kind === 'new' ? [f.repo.id] : [])))
+  const eligible = subs.repos.filter((r) => PRIORITY_REASONS.has(r.reason) && planned.has(r.repo.id))
+  const repos = new Set(
+    eligible
+      .map((r, i) => ({ id: r.repo.id, at: latest.get(r.repo.id) ?? 0, i }))
+      .sort((a, b) => b.at - a.at || a.i - b.i)
+      .slice(0, PRIORITY_REPOS)
+      .map((r) => r.id),
+  )
+  const first: Feed[] = []
+  const rest: Feed[] = []
+  for (const f of feeds) (f.kind === 'myReviews' || (f.kind === 'new' && repos.has(f.repo.id)) ? first : rest).push(f)
+  return { first, rest, of: eligible.length }
+}
+
+/** How many rotating feeds a regular poll reads beside `priority` priority ones. */
+export function rotationBudget(priority: number): number {
+  return Math.max(ROUND_BUDGET - priority, MIN_ROTATION)
+}
+
+/**
+ * This poll's feeds: every priority one, then the rotation's share from `offset` (all of it, up to
+ * {@link FULL_CHECK_MAX}, when `full`: Check now). `all`: the rotation was wholly read; `polls`: how
+ * many regular polls read the whole rotation.
+ */
+export function planRound<T>(first: readonly T[], rest: readonly T[], offset: number, full = false): { round: T[]; next: number; all: boolean; polls: number } {
+  const budget = rotationBudget(first.length)
+  const { round, next } = pickRound(rest, offset, full ? Math.max(FULL_CHECK_MAX, budget) : budget)
+  return { round: [...first, ...round], next, all: round.length === rest.length, polls: Math.max(1, Math.ceil(rest.length / budget)) }
 }
 
 /** This round's feeds: `budget` of them from `offset`, wrapping; and the next offset. */
@@ -1410,6 +1466,43 @@ export interface PollResult {
   readonly feedsTotal: number
   readonly failed: number
   readonly subs: Subscriptions
+  /** The feeds read every poll: how many, of how many repos of the `of` I belong to, and the reviews on my PRs ({@link splitPriority}). */
+  readonly priority?: { readonly feeds: number; readonly repos: number; readonly of: number; readonly reviews: boolean }
+  /** How many regular polls read every other feed ({@link planRound}). */
+  readonly polls?: number
+  /** Every feed was read this time. */
+  readonly all?: boolean
+}
+
+/** What the last poll read, as the notifications page tells it ({@link feedsNote}). */
+export interface FeedsRead {
+  readonly read: number
+  readonly total: number
+  readonly failed: number
+  readonly priority?: PollResult['priority']
+  readonly polls?: number
+  readonly all?: boolean
+}
+
+/**
+ * The notifications page's line on how fresh the inbox is: what every poll reads, how long the
+ * rest takes, and that Check now reads them all.
+ */
+export function feedsNote(f: FeedsRead): string {
+  const own = 'Your own actions never notify you.'
+  const failed = f.failed > 0 ? ` ${plural(f.failed, 'feed')} could not be read; retried at the next check.` : ''
+  if (f.total === 0) return own
+  const polls = f.polls ?? 1
+  if (polls <= 1) return `This tab reads all ${plural(f.total, 'feed')} every minute.${failed} ${own}`
+  const p = f.priority
+  const repos = p === undefined || p.repos === 0 ? null : p.repos < p.of ? `your ${plural(p.repos, 'busiest repo')}` : 'your repos'
+  const kinds = [repos === null ? null : `new issues and pull requests in ${repos}`, p?.reviews ? 'reviews on your pull requests' : null].filter((k) => k !== null)
+  const rest = f.total - (p?.feeds ?? 0)
+  const turn = `in turn, each about every ${plural(Math.ceil((polls * POLL_MS) / 60_000), 'minute')}`
+  const how = kinds.length > 0 ? `: ${kinds.join(' and ')} every minute, the other ${rest} ${turn}` : ` ${turn}`
+  const now = rest > FULL_CHECK_MAX ? `Check now reads ${FULL_CHECK_MAX} of them at once.` : 'Check now reads all of them.'
+  const last = f.all ? ' The last check read all of them.' : ''
+  return `This tab reads ${plural(f.total, 'feed')}${how}. ${now}${last}${failed} ${own}`
 }
 
 const roundOffsets = new Map<string, number>()
@@ -1424,8 +1517,8 @@ export async function pollOnce(
   network: Network,
   forge: ForgeIds,
   me: string,
-  /** `name`: my DPNS name, for mentions (`@name`); an id is always matched. */
-  opts: { now?: number; refreshSubs?: boolean; stop?: () => boolean; name?: string | null } = {},
+  /** `name`: my DPNS name, for mentions (`@name`); an id is always matched. `full`: read every feed (Check now). */
+  opts: { now?: number; refreshSubs?: boolean; stop?: () => boolean; name?: string | null; full?: boolean } = {},
 ): Promise<PollResult> {
   const now = opts.now ?? Date.now()
   const p = prefix(network, me)
@@ -1462,8 +1555,10 @@ export async function pollOnce(
   if (stopped()) return { added: 0, feedsRead: 0, feedsTotal: feeds.length, failed: 0, subs }
   await idbPut('inbox', `${p}seen`, seen)
   const liveReviewFeeds = new Set(feeds.flatMap((f) => (f.kind === 'reviews' ? [f.thread.id] : [])))
-  const { round, next } = pickRound(feeds, roundOffsets.get(p) ?? 0)
+  const { first, rest, of } = splitPriority(feeds, subs, stored)
+  const { round, next, all, polls } = planRound(first, rest, roundOffsets.get(p) ?? 0, opts.full === true)
   roundOffsets.set(p, next)
+  const priority = { feeds: first.length, repos: new Set(first.flatMap((f) => (f.kind === 'new' ? [f.repo.id] : []))).size, of, reviews: first.some((f) => f.kind === 'myReviews') }
 
   const existing = new Set(stored.map((i) => i.id))
   // When I last saw each thread (its page, or my own action on it): what happened before is read.
@@ -1657,7 +1752,7 @@ export async function pollOnce(
     subs = followMentions(subs, joined)
     await idbPut('inbox', `${p}subs`, subs)
   }
-  return { added, feedsRead: round.length - failed, feedsTotal: feeds.length, failed: failed + backfillsFailed, subs }
+  return { added, feedsRead: round.length - failed, feedsTotal: feeds.length, failed: failed + backfillsFailed, subs, priority, polls, all }
 }
 
 /** The roles whose repos' recent threads I follow ({@link withRepoThreads}): a member who acts on them. */
@@ -1774,6 +1869,43 @@ export function groupThreads(items: readonly InboxItem[]): InboxThread[] {
       return { key, repo: newest.repo, ...(target ? { target } : {}), items: sorted, unread: sorted.filter((i) => !i.read).length }
     })
     .sort((a, b) => (b.items[0] as InboxItem).at - (a.items[0] as InboxItem).at)
+}
+
+/**
+ * How far back a thread's headline looks within its newest actor's run of items: a review and the
+ * inline comments written after it, a comment and the close or merge it came with.
+ */
+export const HEADLINE_BURST_MS = 10 * 60_000
+
+/** State changes that say where a thread stands (a label, an assignee or a retarget does not). */
+const HEADLINE_STATES: ReadonlySet<string> = new Set(['reopened', 'marked draft', 'marked ready for review'])
+
+/**
+ * How much an item says about its thread: a verdict, merge or close; then something addressed to me;
+ * then another review, a new issue or PR, or a state it reached; a comment or a label least.
+ */
+function headlineWeight(i: InboxItem): number {
+  if (i.kind === 'review' && /approved|requested changes/.test(i.what)) return 4
+  if (i.kind === 'state' && (i.what === 'merged' || i.what === 'closed')) return 4
+  if (i.reason !== undefined && i.reason !== 'author') return 3
+  if (i.kind === 'state') return HEADLINE_STATES.has(i.what) ? 2 : 1
+  return i.kind === 'comment' ? 1 : 2
+}
+
+/**
+ * The item a thread's row names: the weightiest of its newest actor's latest run (no one else's
+ * item between, within {@link HEADLINE_BURST_MS} of the newest, none read when the newest is not),
+ * the newest of equals. So a review
+ * that requested changes heads its row, not the inline comment written a moment after it.
+ */
+export function headlineItem(thread: InboxThread): InboxItem {
+  const newest = thread.items[0] as InboxItem
+  let best = newest
+  for (const i of thread.items.slice(1)) {
+    if (i.actor !== newest.actor || newest.at - i.at > HEADLINE_BURST_MS || (i.read && !newest.read)) break
+    if (headlineWeight(i) > headlineWeight(best)) best = i
+  }
+  return best
 }
 
 // What the subscriptions are read from: repos owned, stars, issues and PRs opened, comments,

@@ -2,7 +2,7 @@ import { CheckCircle2, CircleDot } from 'lucide-react'
 import { pullWorkStateView } from '@/components/repo/pull-state'
 import { INBOX_ICON } from '@/components/inbox-href'
 import { STATE_TEXT } from '@/lib/design/state'
-import type { InboxItem, InboxThread } from '@/lib/view/inbox'
+import { headlineItem, type InboxThread } from '@/lib/view/inbox'
 import type { RowState } from '@/lib/view/thread-state'
 import { cn } from '@/lib/utils'
 
@@ -33,6 +33,6 @@ export function ThreadIcon({ thread, state }: { thread: InboxThread; state: RowS
       </span>
     )
   }
-  const Icon = INBOX_ICON[kind ?? (thread.items[0] as InboxItem).kind]
+  const Icon = INBOX_ICON[kind ?? headlineItem(thread).kind]
   return <Icon className={cn(box, 'text-anvil-500 dark:text-anvil-400')} aria-hidden />
 }

@@ -30,7 +30,9 @@ import {
   MAX_REPOS,
   MAX_REPO_THREADS,
   MAX_THREADS,
+  feedsNote,
   groupThreads,
+  headlineItem,
   inboxReachNote,
   matchesFilter,
   subsByThread,
@@ -302,7 +304,7 @@ export default function NotificationsPage(): JSX.Element {
               )}
               {lastFeeds ? (
                 <p>
-                  {lastFeeds.read} of {plural(lastFeeds.total, 'feed')} this round{lastFeeds.failed ? `, ${lastFeeds.failed} failed (retried next round)` : ''}. Your own actions never notify you.
+                  {feedsNote(lastFeeds)}
                 </p>
               ) : null}
             </div>
@@ -328,6 +330,7 @@ function ThreadRow({
   onRead: () => void
 }): JSX.Element {
   const latest = thread.items[0] as InboxItem
+  const head = headlineItem(thread)
   const more = thread.items.length - 1
   const unread = thread.unread > 0
   return (
@@ -346,8 +349,8 @@ function ThreadRow({
           ) : null}
         </Link>
         <p className="mt-0.5 text-[12px] leading-5 text-anvil-500 dark:text-anvil-400">
-          <Author identityId={latest.actor} link={false} className="align-middle" /> <WithAge text={latest.what} age={timeAgo(latest.at)} />
-          {more > 0 ? <span className="whitespace-nowrap"> · {plural(more, 'earlier event')}</span> : null}
+          <Author identityId={head.actor} link={false} className="align-middle" /> <WithAge text={head.what} age={timeAgo(head.at)} />
+          {more > 0 ? <span className="whitespace-nowrap"> · {plural(more, head === latest ? 'earlier event' : 'other event')}</span> : null}
           {reason !== null ? (
             <span className="ml-1.5 whitespace-nowrap rounded-full border border-anvil-200 px-1.5 align-middle text-[10px] text-anvil-600 dark:border-anvil-750 dark:text-anvil-300" data-testid="inbox-reason">
               {REASON_LABEL[reason]}

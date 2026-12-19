@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { InboxItem, Subscriptions } from '@/lib/view/inbox'
+import type { FeedsRead, InboxItem, Subscriptions } from '@/lib/view/inbox'
 
 const { store, actions } = vi.hoisted(() => ({
   store: {
@@ -13,7 +13,7 @@ const { store, actions } = vi.hoisted(() => ({
     prefs: { stars: true, pushes: false },
     polling: false,
     lastPoll: 1_700_000_000_000 as number | null,
-    lastFeeds: null,
+    lastFeeds: null as FeedsRead | null,
     error: null as string | null,
   },
   actions: {
@@ -66,6 +66,7 @@ beforeEach(() => {
   }
   store.error = null
   store.polling = false
+  store.lastFeeds = null
   actions.markRead.mockReset()
   actions.markAllRead.mockReset()
   actions.pollNow.mockReset()
@@ -122,5 +123,26 @@ describe('NotificationsPage', () => {
     const all = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Show"] button')].find((b) => b.textContent?.startsWith('All'))!
     act(() => all.click())
     expect(rows().every((r) => r.querySelector('[data-testid="inbox-new"]') !== null)).toBe(true)
+  })
+
+  it('heads a PR row with the review that requested changes, not the inline comment after it', () => {
+    const pr = { kind: 'pull' as const, number: 15, title: 'Add mul' }
+    const at = 1_700_000_000_000
+    store.items = [
+      { id: 'rv', kind: 'review', repo: REPO, actor: 'MAINT', what: 'requested changes', target: pr, at, read: false },
+      { id: 'cm', kind: 'comment', repo: REPO, actor: 'MAINT', what: 'commented', target: pr, at: at + 60_000, read: false },
+    ]
+    act(() => root.render(<NotificationsPage />))
+    const row = [...host.querySelectorAll('[data-testid="inbox-thread"]')].find((r) => r.textContent?.includes('Add mul'))!
+    expect(row.textContent).toContain('requested changes')
+    expect(row.textContent).not.toContain('commented')
+    expect(row.textContent).toContain('1 other event')
+  })
+
+  it('says how fresh the inbox is instead of a round count', () => {
+    store.lastFeeds = { read: 12, total: 34, failed: 0, priority: { feeds: 2, repos: 1, of: 1, reviews: false }, polls: 4 }
+    act(() => root.render(<NotificationsPage />))
+    expect(host.textContent).toContain('This tab reads 34 feeds: new issues and pull requests in your repos every minute, the other 32 in turn, each about every 4 minutes. Check now reads all of them.')
+    expect(host.textContent).not.toContain('this round')
   })
 })
