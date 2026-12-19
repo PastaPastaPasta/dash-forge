@@ -958,6 +958,7 @@ function PullPage({
   // meanwhile, and a page view costs no reads.
   const hasComments = thread.comments.length > 0
   const hasReviews = thread.reviews.length > 0
+  const pullParticipants = [pull.author, ...thread.comments.map((c) => c.author), ...thread.reviews.map((r) => r.reviewer)]
   const firstsReady = (comment !== '' || pending !== null) && ready && sdk !== null && identity !== null
   const commentFirst = useFirstWrite(() => commentFirsts(sdk!, repo, pull.id, identity!, hasComments), [pull.id, identity ?? '', hasComments], firstsReady)
   const reviewFirst = useFirstWrite(() => reviewFirsts(sdk!, repo, identity!, hasReviews), [pull.id, identity ?? '', hasReviews], firstsReady)
@@ -2537,6 +2538,7 @@ function PullPage({
                 imported={sourceReviewers.reviewers}
                 mirrorOnly={sourceReviewers.mirrorOnly}
                 members={thread.members}
+                participants={pullParticipants}
                 author={pull.author}
                 headOid={pull.headOid}
                 membersKnown={thread.approvals !== null}
@@ -2554,6 +2556,7 @@ function PullPage({
               <AssigneePicker
                 assignees={pull.state.assignees}
                 members={thread.members.map((m) => m.identity)}
+                participants={pullParticipants}
                 canEdit={canMember && caps.canAssign}
                 onApply={(change) => setPending({ kind: 'assignees', change })}
               />
