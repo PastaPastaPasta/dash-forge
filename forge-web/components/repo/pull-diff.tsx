@@ -196,6 +196,8 @@ export interface ComparisonSides {
    * use this and never the fallback.
    */
   readonly baseOnly: ObjectReader | null
+  /** The base repo's own reader is still resolving. */
+  readonly baseLoading: boolean
   /**
    * The head repo's OWN reader (the source repo's; the base repo's for a same-repo PR), or null
    * while it is not loaded: what proves a browser commit to the PR branch complete.
@@ -268,7 +270,7 @@ export function useComparisonSides(baseRepo: RepoRef, sourceId: string): Compari
         ? `${crossRepo ? 'Source repo: ' : ''}${headState.label}`
         : null
   const headOnly = crossRepo && source.kind !== 'found' ? null : headReader
-  return { sides, baseOnly: baseReader, headOnly, problems, waiting, sidesKey, crossRepo, source, refresh }
+  return { sides, baseOnly: baseReader, baseLoading: baseState.kind === 'loading', headOnly, problems, waiting, sidesKey, crossRepo, source, refresh }
 }
 
 /** What a comparison diffs: the base tips and the head, as {@link loadPullComparison} takes them. */
@@ -291,6 +293,7 @@ export interface ComparisonState {
   readonly sides: DiffSides | null
   /** The base repo's own reader (see {@link ComparisonSides.baseOnly}). */
   readonly baseOnly: ObjectReader | null
+  readonly baseLoading: boolean
   /** The head repo's own reader (see {@link ComparisonSides.headOnly}). */
   readonly headOnly: ObjectReader | null
   readonly problems: readonly SideProblem[]
@@ -315,7 +318,7 @@ export interface ComparisonState {
  * tab read it, so the merge-base walk runs once.
  */
 export function usePullComparison(baseRepo: RepoRef, sourceId: string, spec: ComparisonSpec): ComparisonState {
-  const { sides, baseOnly, headOnly, problems, waiting, sidesKey, crossRepo, source, refresh } = useComparisonSides(baseRepo, sourceId)
+  const { sides, baseOnly, baseLoading, headOnly, problems, waiting, sidesKey, crossRepo, source, refresh } = useComparisonSides(baseRepo, sourceId)
   const { baseTipOid, baseOidAtOpen } = spec
   // The merge-base search can read tens of thousands of commits on a long-lived branch: it
   // reports how far it got, and "Stop" ends it (D-040).
@@ -349,7 +352,7 @@ export function usePullComparison(baseRepo: RepoRef, sourceId: string, spec: Com
     refresh()
     reload()
   }, [refresh, reload])
-  return { spec, sides, baseOnly, headOnly, problems, waiting, sidesKey, data, loading, error, cause, reload, tryAgain, commitsRead, stop, source }
+  return { spec, sides, baseOnly, baseLoading, headOnly, problems, waiting, sidesKey, data, loading, error, cause, reload, tryAgain, commitsRead, stop, source }
 }
 
 /** The base, head and flags of a PR's comparison. */
@@ -390,7 +393,7 @@ export function ComparisonDiff({
 }): JSX.Element {
   const state = usePullComparison(baseRepo, sourceId, spec)
   const { sides, sidesKey, baseOnly } = state
-  const base: BaseSide = baseOnly ?? (state.waiting !== null ? 'loading' : 'unavailable')
+  const base: BaseSide = baseOnly ?? (state.baseLoading ? 'loading' : 'unavailable')
   useEffect(() => {
     onResult?.(state.data)
     return () => onResult?.(null)
