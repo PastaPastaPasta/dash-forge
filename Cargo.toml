@@ -48,7 +48,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # drive-proof-verifier and forge-core stops compiling. See docs/BUILDING.md.
 #
 # Bumping the tag: change PLATFORM_TAG below in ALL SEVEN entries together, run
-# `cargo update -p dash-sdk`, and commit the resulting Cargo.lock.
+# `cargo update -p dash-sdk`, and commit the resulting Cargo.lock. Then regenerate the wasm-sdk
+# license notice (build-support/licenses/generate-wasm.sh), move the CLARIFIED ranges in
+# forge-web/scripts/third-party-licenses.mjs once the release's LICENSE.md is read, and run
+# tools/check-sdk-pins.sh.
 # PLATFORM_TAG = v5.1.2
 # It speaks protocols 14 and 15 and learns which from the network; mainnet and testnet both run
 # 15. It moves in lockstep with forge-web's @dashevo/evo-sdk pin (tools/check-sdk-pins.sh fails CI

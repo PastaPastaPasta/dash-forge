@@ -4,10 +4,11 @@
 # The Platform version is written separately in seven manifests and six lockfiles: the seven git
 # deps of Cargo.toml (plus its PLATFORM_TAG line), tools/contract-validate/Cargo.toml, the npm pins
 # of forge-web (evo-sdk, wasm-sdk), forge-contracts/sdk-v2, tools/mint-identity and tools/org-vectors
-# (whose `evo-sdk-503` alias is the old SDK it compares against, on purpose not a pin), and the pnpm
-# minimumReleaseAgeExclude entries. A bump must move all of them together (see the bump steps in
-# Cargo.toml), because clients at different rs-dpp versions can disagree with each other and with
-# the network silently. Every source must be present: a pin that disappears fails as well as one
+# (whose `evo-sdk-503` alias is the old SDK it compares against, on purpose not a pin), the pnpm
+# minimumReleaseAgeExclude entries, the CLARIFIED license ranges of forge-web's notice script and the
+# tag the committed wasm-sdk license notice was generated for. A bump must move all of them together
+# (see the bump steps in Cargo.toml), because clients at different rs-dpp versions can disagree with
+# each other and with the network silently. Every source must be present: a pin that disappears fails as well as one
 # that differs. Run from anywhere; CI runs it in ci.yml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -61,7 +62,11 @@ for pkg in @dashevo/evo-sdk @dashevo/wasm-sdk; do
   expect "forge-web/pnpm-lock.yaml ($pkg)" 1 "$(pnpm_lock "$pkg")"
   expect "forge-web/pnpm-workspace.yaml ($pkg)" 1 \
     "$(sed -nE "s/^  - '$(sed 's/[/.]/\\&/g' <<<"$pkg")@([^']+)'\$/\1/p" forge-web/pnpm-workspace.yaml)"
+  expect "forge-web/scripts/third-party-licenses.mjs (CLARIFIED $pkg)" 1 \
+    "$(grep -F "'$pkg': {" forge-web/scripts/third-party-licenses.mjs | sed -nE 's/.*versions: \/\^([0-9\\.]+)\(.*/\1/p' | tr -d '\\')"
 done
+expect forge-web/scripts/third-party/wasm-sdk-licenses.txt 1 \
+  "$(sed -nE 's/^Platform tag: (.*)$/\1/p' forge-web/scripts/third-party/wasm-sdk-licenses.txt)"
 for dir in forge-contracts/sdk-v2 tools/mint-identity tools/org-vectors; do
   expect "$dir/package.json (@dashevo/evo-sdk)" 1 "$(npm_pin "$dir/package.json" @dashevo/evo-sdk)"
   for pkg in @dashevo/evo-sdk @dashevo/wasm-sdk; do

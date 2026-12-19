@@ -21,7 +21,7 @@ We reply within 3 working days, agree a disclosure date with you, and credit you
 
 ## Network
 
-Forge runs on Dash Platform mainnet and testnet (protocol 14). The contract ids are in [forge-contracts/deployments/](forge-contracts/deployments/). Test against testnet, not mainnet.
+Forge runs on Dash Platform mainnet and testnet (protocol 15). The contract ids are in [forge-contracts/deployments/](forge-contracts/deployments/). Test against testnet, not mainnet.
 
 ## Supported versions
 
