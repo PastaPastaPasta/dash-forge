@@ -198,7 +198,9 @@ export function useInboxPoller(): void {
         if (cancelled || useInboxStore.getState().owner !== owner) return
         const at = Date.now()
         writeLastPoll(network, identity, at, clearsAtStart)
-        set({ lastPoll: at, lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed, ...(r.priority ? { priority: r.priority } : {}), ...(r.polls !== undefined ? { polls: r.polls } : {}), ...(r.all !== undefined ? { all: r.all } : {}) }, error: null })
+        // A poll cut short (no round planned) leaves the last round's account.
+        const lastFeeds = r.polls === undefined ? useInboxStore.getState().lastFeeds : { read: r.feedsRead, total: r.feedsTotal, failed: r.failed, polls: r.polls, ...(r.priority ? { priority: r.priority } : {}), ...(r.all !== undefined ? { all: r.all } : {}) }
+        set({ lastPoll: at, lastFeeds, error: null })
         await readInboxBans(sdk, network, identity, await loadItems(network, identity)).catch(() => undefined)
         await reloadLocal(owner, network, identity)
       } catch (e) {

@@ -140,9 +140,9 @@ describe('NotificationsPage', () => {
   })
 
   it('says how fresh the inbox is instead of a round count', () => {
-    store.lastFeeds = { read: 12, total: 34, failed: 0, priority: { feeds: 2, repos: 1, reviews: false }, polls: 4 }
+    store.lastFeeds = { read: 12, total: 34, failed: 0, priority: { feeds: 2, repos: 1, of: 1, reviews: false }, polls: 4 }
     act(() => root.render(<NotificationsPage />))
-    expect(host.textContent).toContain('This tab reads 34 feeds: new issues and pull requests in your repos every minute, the other 32 in turn, each within 4 minutes. Check now reads all of them.')
+    expect(host.textContent).toContain('This tab reads 34 feeds: new issues and pull requests in your repos every minute, the other 32 in turn, each about every 4 minutes. Check now reads all of them.')
     expect(host.textContent).not.toContain('this round')
   })
 })

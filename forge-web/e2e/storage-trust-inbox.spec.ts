@@ -312,8 +312,8 @@ test('g4. a PR watched after it merged shows "merged" in the inbox, for one back
   const list = page.getByTestId('inbox-list')
   // How many threads CONTRIB watches (an identity reused across runs already watches some).
   const threads = async (): Promise<number> => Number(/(\d+) issues and pull requests you opened or commented on/.exec((await watching.textContent()) ?? '')?.[1] ?? NaN)
-  // How many polls read every feed: "each within N minutes" (one poll a minute), or all at once.
-  const pollsPerCycle = async (): Promise<number> => Number(/each within (\d+) minutes?/.exec((await watching.textContent()) ?? '')?.[1] ?? 1)
+  // How many polls read every feed: "each about every N minutes" (one poll a minute), or all at once.
+  const pollsPerCycle = async (): Promise<number> => Number(/each about every (\d+) minutes?/.exec((await watching.textContent()) ?? '')?.[1] ?? 1)
   // Every document read, and the state-feed backfills among them: `event`/`transition` reads keyed
   // by `targetId` (the feeds themselves read by `repoId`).
   let reads = 0

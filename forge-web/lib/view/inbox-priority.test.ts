@@ -34,6 +34,7 @@ import { base58Encode } from '../auth/base58'
 import { idbPut, resetMemoryStores } from '../idb'
 import {
   DEFAULT_PREFS,
+  FULL_CHECK_MAX,
   MIN_ROTATION,
   PRIORITY_REPOS,
   ROUND_BUDGET,
@@ -90,6 +91,7 @@ describe('splitPriority', () => {
     const ids = [...new Set(first.flatMap((f) => (f.kind === 'new' ? [f.repo.id] : [])))]
     expect(ids.sort()).toEqual([busy.id, repo(0x61).id, repo(0x62).id, repo(0x63).id].sort())
     expect(first).toHaveLength(2 * PRIORITY_REPOS)
+    expect(splitPriority(planFeeds(s, DEFAULT_PREFS, ME), s, []).of).toBe(6)
   })
 })
 
@@ -120,6 +122,11 @@ describe('planRound', () => {
     expect(new Set(r.round).size).toBe(31)
     expect(r.all).toBe(true)
     expect(planRound(['a'], rest, 7).all).toBe(false)
+    const big = Array.from({ length: 100 }, (_, i) => `g${i}`)
+    const capped = planRound(['a'], big, 0, true)
+    expect(capped.round).toHaveLength(1 + FULL_CHECK_MAX)
+    expect(capped.all).toBe(false)
+    expect(planRound(['a'], big, capped.next).round.slice(1)[0]).toBe(`g${FULL_CHECK_MAX}`)
   })
 })
 
@@ -153,17 +160,20 @@ describe('the poll', () => {
     expect(r.all).toBe(true)
     expect(r.feedsRead).toBe(r.feedsTotal)
     expect(new Set(reads).size).toBe(r.feedsTotal)
-    expect(r.priority).toEqual({ feeds: 2, repos: 1, reviews: false })
+    expect(r.priority).toEqual({ feeds: 2, repos: 1, of: 1, reviews: false })
   })
 })
 
 describe('feedsNote', () => {
   it('says what every poll reads, how long the rest takes, and what Check now does', () => {
-    expect(feedsNote({ read: 12, total: 34, failed: 0, priority: { feeds: 3, repos: 1, reviews: true }, polls: 4 })).toBe(
-      'This tab reads 34 feeds: new issues and pull requests in your repos and reviews on your pull requests every minute, the other 31 in turn, each within 4 minutes. Check now reads all of them. Your own actions never notify you.',
+    expect(feedsNote({ read: 12, total: 34, failed: 0, priority: { feeds: 3, repos: 1, of: 1, reviews: true }, polls: 4 })).toBe(
+      'This tab reads 34 feeds: new issues and pull requests in your repos and reviews on your pull requests every minute, the other 31 in turn, each about every 4 minutes. Check now reads all of them. Your own actions never notify you.',
     )
-    expect(feedsNote({ read: 34, total: 34, failed: 1, priority: { feeds: 0, repos: 0, reviews: false }, polls: 3, all: true })).toBe(
-      'This tab reads 34 feeds in turn, each within 3 minutes. Check now reads all of them. The last check read all of them. 1 feed could not be read; retried at the next check. Your own actions never notify you.',
+    expect(feedsNote({ read: 34, total: 34, failed: 1, priority: { feeds: 0, repos: 0, of: 0, reviews: false }, polls: 3, all: true })).toBe(
+      'This tab reads 34 feeds in turn, each about every 3 minutes. Check now reads all of them. The last check read all of them. 1 feed could not be read; retried at the next check. Your own actions never notify you.',
+    )
+    expect(feedsNote({ read: 16, total: 120, failed: 0, priority: { feeds: 8, repos: 4, of: 9, reviews: false }, polls: 15 })).toBe(
+      `This tab reads 120 feeds: new issues and pull requests in your 4 busiest repos every minute, the other 112 in turn, each about every 15 minutes. Check now reads ${FULL_CHECK_MAX} of them at once. Your own actions never notify you.`,
     )
     expect(feedsNote({ read: 9, total: 9, failed: 0, polls: 1 })).toBe('This tab reads all 9 feeds every minute. Your own actions never notify you.')
     expect(feedsNote({ read: 0, total: 0, failed: 0 })).toBe('Your own actions never notify you.')

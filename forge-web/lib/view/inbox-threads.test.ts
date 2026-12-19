@@ -79,8 +79,19 @@ describe('headlineItem', () => {
   it('the newest stays when someone else came after, it is long after, or it weighs as much', () => {
     expect(head(at('r', 100, 'review', 'requested changes'), at('c', 160, 'comment', 'commented', 'A'))).toBe('commented')
     expect(head(at('r', 100, 'review', 'requested changes'), at('c', 100 + HEADLINE_BURST_MS + 1, 'comment', 'commented'))).toBe('commented')
-    expect(head(at('r', 100, 'review', 'approved'), at('c', 160, 'comment', 'commented', 'M', { reason: 'mention' }))).toBe('commented')
     expect(head(at('r', 100, 'review', 'approved'), at('s', 160, 'state', 'merged'))).toBe('merged')
+    expect(head(at('c', 100, 'comment', 'commented'), at('l', 160, 'state', 'labelled bug'))).toBe('labelled bug')
+  })
+
+  it('a verdict over a mention in its inline comment; a mention or a reached state over a comment or label', () => {
+    expect(head(at('r', 100, 'review', 'requested changes'), at('c', 160, 'comment', 'commented', 'M', { reason: 'mention' }))).toBe('requested changes')
+    expect(head(at('c', 100, 'comment', 'commented', 'M', { reason: 'mention' }), at('l', 160, 'state', 'labelled bug'))).toBe('commented')
+    expect(head(at('d', 100, 'state', 'marked ready for review'), at('c', 160, 'comment', 'commented'))).toBe('marked ready for review')
+  })
+
+  it('an unread row never names an item already read', () => {
+    expect(head(at('r', 100, 'review', 'requested changes', 'M', { read: true }), at('c', 160, 'comment', 'commented'))).toBe('commented')
+    expect(head(at('r', 100, 'review', 'requested changes', 'M', { read: true }), at('c', 160, 'comment', 'commented', 'M', { read: true }))).toBe('requested changes')
   })
 
   it('stops at another actor’s item between', () => {
