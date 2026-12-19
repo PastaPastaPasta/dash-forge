@@ -1,0 +1,29 @@
+{
+  "name": "prefixed_lines_by_name",
+  "description": "Prefixed lines sort by their prefix name, each line highest version first; a trailing v and separator are not part of the line.",
+  "case": "tag_name_order",
+  "input": {
+    "names": [
+      "zeta-v1.0.0",
+      "alpha-v1.0.0",
+      "release/v3.0",
+      "alpha-v2.0.0",
+      "v0.1",
+      "jq-1.7.1",
+      "jqv1.6",
+      "jq-v1.8"
+    ]
+  },
+  "expected": {
+    "order": [
+      "v0.1",
+      "alpha-v2.0.0",
+      "alpha-v1.0.0",
+      "jq-v1.8",
+      "jq-1.7.1",
+      "jqv1.6",
+      "release/v3.0",
+      "zeta-v1.0.0"
+    ]
+  }
+}

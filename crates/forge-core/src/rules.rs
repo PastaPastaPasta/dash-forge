@@ -1566,6 +1566,12 @@ mod tests {
     }
 
     #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TagNamesInput {
+        names: Vec<String>,
+    }
+
+    #[derive(Deserialize)]
     struct VerdictInput {
         code: u64,
     }
@@ -1636,6 +1642,16 @@ mod tests {
                 let want: FlatIndex =
                     serde_json::from_value(v.expected.clone()).expect("overlay expected");
                 assert_eq!(got, want, "vector `{ctx}`");
+            }
+            "tag_name_order" => {
+                let inp: TagNamesInput =
+                    serde_json::from_value(v.input.clone()).expect("tag_name_order input");
+                let reversed: Vec<String> = inp.names.iter().rev().cloned().collect();
+                for mut names in [inp.names, reversed] {
+                    names.sort_by(|a, b| crate::collab::v2::tag_name_order(a, b));
+                    let got = serde_json::json!({ "order": names });
+                    assert_eq!(got, v.expected, "vector `{ctx}`");
+                }
             }
             other => panic!("vector `{ctx}`: unknown case `{other}`"),
         }

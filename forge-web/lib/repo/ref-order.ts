@@ -3,9 +3,11 @@
  * loaded standalone (e.g. by an e2e spec asserting against the real comparator) without pulling
  * in `lib/sdk` and its `import.meta`-using WASM loader, which Playwright's test loader cannot
  * transpile. Kept separate from `releases.ts` (which needs the SDK to read release documents) for
- * exactly that reason. Parity: forge-core `tag_version`, `natural`; `compareTagNames` here is what
- * the ref switcher and the tags page use, and it is *not* what `releases.ts`'s `releaseOrder`
- * uses (that sorts by publish date, L-78 — see its own doc comment for why they diverge).
+ * exactly that reason. Parity: forge-core `tag_version`, `natural`, `tag_name_order` (held by the
+ * shared `forge-contracts/vectors/tag_name_order__*` vectors); `compareTagNames` here is what the
+ * ref switcher, the tags page, `dg repo view` and `dg release create`'s known tags use, and it is
+ * *not* what `releases.ts`'s `releaseOrder` uses (that sorts by publish date, L-78 — see its own
+ * doc comment for why they diverge).
  */
 
 /**
@@ -86,6 +88,7 @@ export function versionDesc(a: TagVersion, b: TagVersion): number {
  * every unversioned one, and plain versions (`v1.2.3`) ahead of prefixed ones (`vendor-v4.2.0`),
  * each prefix's line together ({@link versionLine}). Equal versions (and unversioned names) fall back to {@link
  * compareRefNames}. Reused by the ref switcher and the tags page so both sort identically.
+ * Parity: forge-core `tag_name_order` (`dg repo view`'s tag list), not `tag_order`.
  * `releases.ts`'s `releaseOrder` deliberately does not use this — see its doc comment.
  */
 export function compareTagNames(a: string, b: string): number {
@@ -106,7 +109,7 @@ export function compareTagNames(a: string, b: string): number {
  * The text before a tag's version, without a trailing `v` or separator: `''` for `v1.2.3` and
  * `1.2`, `vendor-sdk` for `vendor-sdk-v4.2.0`, `contracts-rc` for `contracts-rc1-frozen`. Plain
  * version tags sort first, then each prefixed line by its prefix, so a side line never tops the
- * project's own releases.
+ * project's own releases. Parity: forge-core `version_line`.
  */
 function versionLine(tag: string): string {
   const at = tag.search(/\d/)
@@ -119,7 +122,8 @@ function versionLine(tag: string): string {
  * ("foo-bar"/"foo_bar"/"Foo.bar" all compare equal under `naturalRuns` alone) so the order is
  * fixed rather than whatever order the caller's list happened to arrive in. Shared by the ref
  * switcher's branch sort, `compareTagNames`'s tie-break, and the branches/tags pages' "name"
- * mode, so all three agree on unversioned order (L-53).
+ * mode, so all three agree on unversioned order (L-53). Parity: forge-core `compare_ref_names`
+ * (`dg repo view`'s branch list).
  */
 export function compareRefNames(a: string, b: string): number {
   return naturalRuns(a, b) || byRawString(a, b)

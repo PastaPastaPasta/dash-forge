@@ -37,6 +37,7 @@ import {
 import { planPinTargets, type PinInput } from '../storage/pin-targets'
 import { VERDICT_LABEL, verdictFromCode } from '../repo'
 import { refUpdateType } from '../repo/push'
+import { compareTagNames } from '../repo/ref-order'
 import { releaseProvenance, type ProvenanceInput } from './releaseProvenance'
 import { applyBans, banReasonLabel, standingBans, type Ban } from './bans'
 import { auditMerge, type MergeAuditInput } from './merge-audit'
@@ -221,6 +222,13 @@ function runCaseBase(v: Vector): void {
     }
     case 'default_protection': {
       expect(defaultProtectedPatterns((v.input as { readonly defaultBranch: string }).defaultBranch)).toEqual(v.expected)
+      break
+    }
+    case 'tag_name_order': {
+      onlyKeys(v, ['names'], {})
+      const names = (v.input as { readonly names: readonly string[] }).names
+      expect({ order: [...names].sort(compareTagNames) }).toEqual(v.expected)
+      expect({ order: [...names].reverse().sort(compareTagNames) }).toEqual(v.expected)
       break
     }
     case 'overlay': {
