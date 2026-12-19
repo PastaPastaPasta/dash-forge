@@ -152,7 +152,7 @@ test('s1. the maintainer suggests two changes; they render as diffs, with no App
 
 test('s2. after a reload, the author sets a commit identity in place and batches both into one commit; the head follows; "Applied in"', async ({ browser }) => {
   const page = await signedIn(browser, 'CONTRIB', '/settings/')
-  // No commit identity yet: it is asked for beside Apply (QW-065).
+  // No commit identity yet: it is typed beside Apply, and the Apply click saves it (QW-065, w25).
   await page.evaluate(() => {
     const raw = window.localStorage.getItem('forge.prefs.v1')
     const prefs = raw === null ? {} : (JSON.parse(raw) as Record<string, unknown>)
@@ -166,20 +166,19 @@ test('s2. after a reload, the author sets a commit identity in place and batches
   await waitForRepoResolved(page)
   const actions = page.getByTestId('suggestion-actions')
   await expect(actions).toHaveCount(2, { timeout: 180_000 })
-  await expect(actions.nth(0).getByRole('button', { name: 'Apply suggestion' })).toBeDisabled()
+  await expect(actions.nth(0).getByRole('button', { name: 'Apply suggestion' })).toBeEnabled()
   await actions.nth(0).getByRole('button', { name: 'Add to batch' }).click()
   await actions.nth(1).getByRole('button', { name: 'Add to batch' }).click()
   const bar = page.getByTestId('suggestion-batch')
   await expect(bar).toContainText('2 suggestions in the batch')
-  await expect(bar.getByRole('button', { name: 'Apply 2 suggestions in one commit' })).toBeDisabled()
+  await expect(bar.getByRole('button', { name: 'Apply 2 suggestions in one commit' })).toBeEnabled()
+  await expect(bar.getByTestId('commit-identity-fields')).toBeVisible()
   await shot(page, 'review-suggest-02a-identity-prompt')
-  await bar.getByRole('button', { name: 'Set name and email' }).click()
   await bar.getByLabel('Commit name').fill('E2E Contrib')
   await bar.getByLabel('Commit email').fill('contrib@e2e.forge.invalid')
-  await bar.getByRole('button', { name: 'Save' }).click()
-  await expect(bar.getByRole('button', { name: 'Apply 2 suggestions in one commit' })).toBeEnabled()
   await shot(page, 'review-suggest-02-batch')
   await bar.getByRole('button', { name: 'Apply 2 suggestions in one commit' }).click()
+  await expect(bar.getByTestId('commit-identity-fields')).toHaveCount(0)
   // The run shows in the batch bar, where it was started, with no unlock needed (none stored).
   const steps = bar.getByTestId('branch-commit')
   await answerStorageQuestion(page, steps.locator('[data-step="upload"]:is([data-state="done"],[data-state="skipped"])'))

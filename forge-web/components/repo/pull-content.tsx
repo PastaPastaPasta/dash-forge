@@ -194,7 +194,7 @@ import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { InlineCommentsProvider, SuggestedBody, type SuggestionActions, type ThreadActions } from '@/components/repo/inline-comments'
 import { LockToggle, LockedBanner, lockConfirm, lockStateText, lockViewerOf } from '@/components/repo/locked-banner'
 import { ReviewDrawer, StaleHeadNote, useReviewDraft, type NewerThanHead } from '@/components/repo/review-drawer'
-import { BranchCommitCost, BranchRunContext, CommitIdentityPrompt, buildUpdateBranch, useSourceWrite, useSuggestions } from '@/components/repo/branch-commit-panel'
+import { BranchCommitCost, BranchRunContext, buildUpdateBranch, useCommitIdentityFields, useSourceWrite, useSuggestions } from '@/components/repo/branch-commit-panel'
 import { PullMerge, useMergeSlot } from '@/components/repo/pull-merge'
 import { PullSourceCheckout } from '@/components/repo/pull-source-checkout'
 import type { CloseIssuesOption } from '@/components/repo/merge-panel'
@@ -1055,6 +1055,7 @@ function PullPage({
       />
     )
   }
+  const updateIdentity = useCommitIdentityFields()
   const suggest = useSuggestions({
     repo,
     source: sourceRef,
@@ -2168,8 +2169,9 @@ function PullPage({
                       <span className="min-w-0 flex-1">
                         This branch is behind <span className="font-mono">{base.replace(/^refs\/heads\//, '')}</span>. Merge the latest changes into it.
                       </span>
-                      {suggest.write.can && suggest.who !== null && repo.visibility === 'public' ? (
+                      {suggest.write.can && repo.visibility === 'public' ? (
                         <>
+                          {updateIdentity.fields}
                           <BranchCommitCost isMember={caps.canPush} storage="" />
                           <Button
                             size="sm"
@@ -2178,15 +2180,16 @@ function PullPage({
                             // The branch is past the head: its ref update would be refused (QW2-007); the banner above moves the head first.
                             disabled={headReader === null || comparison.headOnly === null || guard.disabledReason !== null || sync?.kind === 'ahead'}
                             onClick={() => {
-                              const who = suggest.who
-                              if (headReader !== null && who !== null) void suggest.runner.run(`update:${pull.headOid}:${baseTipOid}`, 'Update branch', () => buildUpdateBranch(headReader, pull, baseTipOid, who))
+                              if (headReader === null) return
+                              const who = updateIdentity.take()
+                              if (who === null) return
+                              updateIdentity.keep(who)
+                              void suggest.runner.run(`update:${pull.headOid}:${baseTipOid}`, 'Update branch', () => buildUpdateBranch(headReader, pull, baseTipOid, who))
                             }}
                           >
                             Update branch
                           </Button>
                         </>
-                      ) : suggest.write.can && suggest.who === null ? (
-                        <CommitIdentityPrompt what="update the branch" />
                       ) : (
                         <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? <Ticked text="Use `dg pr update-branch` for a private repo." /> : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
                       )}
