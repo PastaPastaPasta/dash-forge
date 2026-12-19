@@ -20,7 +20,6 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { releasedWalletReads } from '@/lib/auth/app-connect-v2'
 import { AlreadyStoredError, UnlockNeededError } from '@/lib/auth/controller'
 import { PasskeyError } from '@/lib/vendor/platform-auth/passkey-vault'
 import { platformPasskeyError, PlatformPasskeyError } from '@/lib/auth/passkey-vault/service'
@@ -56,7 +55,7 @@ const auth = {
 let journal: { depositAddress: string } | undefined
 
 /** The network the sheet renders for; null keeps the build's (testnet). */
-const network = vi.hoisted(() => ({ override: null as 'mainnet' | null }))
+const network = vi.hoisted(() => ({ override: null as 'mainnet' | 'testnet' | 'devnet' | null }))
 vi.mock('@/lib/constants', async (orig) => {
   const real = await orig<typeof import('@/lib/constants')>()
   const active = new Proxy(real.ACTIVE_NETWORK, {
@@ -69,8 +68,6 @@ vi.mock('@/lib/constants', async (orig) => {
 let platformUp = false
 /** Whether the chain supports App Connect v2. */
 let v2Available: boolean | null = false
-/** Whether a released wallet reads the chain's protocol. */
-let releasedWallet = true
 /** The operator's pause (writesPausedReason), or null. */
 let paused: string | null = null
 vi.mock('@/lib/devnet-notice', async (orig) => ({
@@ -83,7 +80,7 @@ vi.mock('@/lib/auth/connect', async (orig) => ({
 }))
 vi.mock('@/lib/auth/app-connect-v2', async (orig) => ({
   ...(await orig<typeof import('@/lib/auth/app-connect-v2')>()),
-  appConnectSupport: async () => (v2Available === null ? null : { v2: v2Available, releasedWallet }),
+  appConnectSupport: async () => (v2Available === null ? null : { v2: v2Available }),
 }))
 /** What the finished creation's deposit address still holds (duffs), or an Error when unreadable. */
 let leftover: number | Error | Promise<number> = 0
@@ -204,7 +201,6 @@ beforeEach(() => {
   balanceCalls.length = 0
   platformUp = false
   v2Available = false
-  releasedWallet = true
   paused = null
   network.override = null
   auth.importIdentity.mockReset()
@@ -228,9 +224,10 @@ afterEach(() => {
 
 describe('the sheet on a phone (QA wave 4)', () => {
   it('QW4-041: the muted wallet tile is dashed, not faded, so its helper text keeps its contrast', async () => {
+    // Muted only on a devnet, where released wallets carry no settings.
+    network.override = 'devnet'
     auth.vaults = []
     act(() => useUiStore.getState().openLogin())
-    // The wallet tile shows once Platform could not be asked (offline in tests): muted.
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
     expect(q('[data-testid="tile-wallet"]')!.dataset.muted).toBe('true')
     const tiles = [...host.ownerDocument.querySelectorAll<HTMLElement>('[data-testid^="tile-"]')]
@@ -713,7 +710,7 @@ describe('App Connect v2 in the sheet', () => {
   const shownTiles = (): (string | undefined)[] =>
     [...host.ownerDocument.querySelectorAll<HTMLElement>('button[data-testid^="tile-"]')].filter((t) => t.closest('[hidden]') === null).map((t) => t.dataset['testid'])
 
-  it('puts the wallet tile first where a released wallet answers v2, and says one approval covers Forge', async () => {
+  it('puts the wallet tile first where the chain offers v2, and says one approval covers Forge', async () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
@@ -748,11 +745,10 @@ describe('App Connect v2 in the sheet', () => {
     expect(shownTiles()).toEqual(['tile-wallet', 'tile-create', 'tile-import', 'tile-dg'])
   })
 
-  it('on testnet at protocol 15, the wallet leads and creating an identity shows right under it', async () => {
+  it('on testnet the wallet leads and creating an identity shows right under it', async () => {
     auth.vaults = []
     platformUp = true
     v2Available = true
-    releasedWallet = releasedWalletReads(15, 'testnet')
     act(() => useUiStore.getState().openLogin())
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
     expect(shownTiles()).toEqual(['tile-wallet', 'tile-create'])
@@ -802,46 +798,36 @@ describe('App Connect v2 in the sheet', () => {
     expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
   })
 
-  it('above the verified protocol on testnet, creating leads and the wallet tile says why, under Other ways', async () => {
+  it.each(['mainnet', 'testnet'] as const)('on %s the wallet leads, enabled and recommended, when Platform could not be asked', async (net) => {
+    network.override = net
+    auth.vaults = []
+    act(() => useUiStore.getState().openLogin())
+    // Past the failed connection, not just the first paint.
+    for (let i = 0; i < 20; i++) await flush()
+    expect(tileOrder()[0]).toBe('tile-wallet')
+    expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBeUndefined()
+    expect(q('[data-testid="tile-wallet-badge"]')!.textContent).toBe('Recommended')
+    expect(host.ownerDocument.body.textContent).not.toMatch(/Not available yet|unverified/)
+  })
+
+  it.each(['mainnet', 'testnet'] as const)('on %s the wallet leads before the chain answers, so the sheet does not reorder once it does', async (net) => {
+    network.override = net
     auth.vaults = []
     platformUp = true
     v2Available = true
-    releasedWallet = releasedWalletReads(16, 'testnet')
     act(() => useUiStore.getState().openLogin())
-    for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
-    expect(tileOrder()).toEqual(['tile-create', 'tile-import', 'tile-dg', 'tile-wallet'])
-    expect(q('[data-testid="tile-create-badge"]')!.textContent).toBe('Recommended')
-    expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBe('true')
-    expect(q('[data-testid="tile-wallet"]')!.textContent).toMatch(/Wallet sign-in is unverified on testnet since its latest Platform upgrade/)
-    expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
+    expect(tileOrder()[0]).toBe('tile-wallet')
+    for (let i = 0; i < 20; i++) await flush()
+    expect(tileOrder()[0]).toBe('tile-wallet')
   })
 
-  it('on mainnet without v2, creating stays first: there is no wallet to finish in yet', async () => {
-    network.override = 'mainnet'
-    auth.vaults = []
-    act(() => useUiStore.getState().openLogin())
-    for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
-    expect(tileOrder()).toEqual(['tile-create', 'tile-dg', 'tile-wallet'])
-    expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
-    expect(byText('Other ways to sign in', 'h3')).toBeNull()
-  })
-
-  it('keeps the wallet tile last, muted, when Platform could not be asked', async () => {
-    auth.vaults = []
-    act(() => useUiStore.getState().openLogin())
-    for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
-    expect(tileOrder()).toEqual(['tile-create', 'tile-import', 'tile-dg', 'tile-wallet'])
-    expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBe('true')
-    expect(q('[data-testid="tile-wallet"]')!.textContent).not.toMatch(/DashConnect|testnet only/)
-  })
-
-  it('keeps the wallet tile when Platform answered but its protocol could not be read', async () => {
+  it('keeps the wallet tile first when Platform answered but its protocol could not be read', async () => {
     auth.vaults = []
     platformUp = true
     v2Available = null
     act(() => useUiStore.getState().openLogin())
-    for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
-    expect(tileOrder()).toEqual(['tile-create', 'tile-import', 'tile-dg', 'tile-wallet'])
+    for (let i = 0; i < 20; i++) await flush()
+    expect(tileOrder()).toEqual(['tile-wallet', 'tile-create', 'tile-import', 'tile-dg'])
   })
 
   it('shows no wallet tile where the chain answered without App Connect v2 (no older code to offer)', async () => {
@@ -910,7 +896,7 @@ describe('Sign in with a passkey (passkeys that hold a key on Platform)', () => 
     await openChooser()
     for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
     const order = [...host.ownerDocument.querySelectorAll<HTMLElement>('button[data-testid^="tile-"]')].map((b) => b.dataset.testid)
-    expect(order.slice(0, 3)).toEqual(['tile-create', 'tile-passkey', 'tile-import'])
+    expect(order.slice(0, 3)).toEqual(['tile-wallet', 'tile-create', 'tile-passkey'])
     expect(q('[data-testid="tile-passkey"]')!.textContent).toMatch(/Sign in with a passkey/)
     expect(q('[data-testid="tile-passkey"]')!.textContent).toMatch(/It doesn't recover an account/)
   })

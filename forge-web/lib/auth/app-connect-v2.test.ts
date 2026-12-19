@@ -28,7 +28,7 @@ import {
   forgeV2Request,
   isSyncKey,
   newV2LoginRequest,
-  releasedWalletReads,
+  appConnectSupport,
   type V2LoginRequest,
 } from './app-connect-v2'
 import { APP_CONNECT_CONTRACT_ID, compareIds } from './app-connect-port'
@@ -51,11 +51,13 @@ const MALLORY = 'CJao2MVHL4x3f2Ko2xTUibnZ8G1t9exTPtvJnCbHAgDH'
 const CONNECTION = new Uint8Array(16).fill(7)
 const DAY = 24 * 60 * 60 * 1000
 
-it('keeps mainnet at protocol 14 when the testnet wallet reads protocol 15', () => {
-  expect(releasedWalletReads(14, 'mainnet')).toBe(true)
-  expect(releasedWalletReads(15, 'mainnet')).toBe(false)
-  expect(releasedWalletReads(15, 'testnet')).toBe(true)
-  expect(releasedWalletReads(16, 'testnet')).toBe(false)
+it('offers wallet sign-in from protocol 14 on, with no upper bound on mainnet or testnet', async () => {
+  const at = (protocolVersion: number): EvoSDK =>
+    ({ protocol: { versionUpgradeStateWithProof: async () => ({ metadata: { protocolVersion, timeMs: 1_800_000_000_000n } }) } }) as unknown as EvoSDK
+  for (const network of ['mainnet', 'testnet'] as const) {
+    expect(await appConnectSupport(at(13), network)).toEqual({ v2: false })
+    for (const version of [14, 15, 16, 40]) expect(await appConnectSupport(at(version), network)).toEqual({ v2: true })
+  }
 })
 
 /** The TLVs after the fixed header (version, key, app id, label), as [type, value]. */
