@@ -192,6 +192,82 @@ export function readAheadSource(
   }
 }
 
+/** A run of pack bytes `[start, end)` a bulk read asks for once ({@link spanSource}). */
+export interface PackSpan {
+  readonly packRef: number
+  readonly start: number
+  readonly end: number
+}
+
+/**
+ * A {@link PackSource} that answers every range inside one of `spans` from that span, fetched once
+ * (per copy) when a range in it is first asked for: for reading most objects of a stretch of a pack
+ * (every file of a tree, for code search), which would otherwise cost one request per object.
+ * `release` lets a span's bytes go once its objects are read; past `maxHeld` spans the oldest go.
+ * A range outside every span, or in a span that failed to load, is read on its own, so nothing
+ * readable before becomes unreadable; every object read through it is still hash-checked.
+ */
+export function spanSource(inner: PackSource, spans: readonly PackSpan[], maxHeld = 16): PackSource & { release(span: number): void } {
+  const byPack = new Map<number, number[]>()
+  spans.forEach((s, i) => {
+    const list = byPack.get(s.packRef) ?? []
+    list.push(i)
+    byPack.set(s.packRef, list)
+  })
+  for (const list of byPack.values()) list.sort((a, b) => (spans[a] as PackSpan).start - (spans[b] as PackSpan).start)
+  const held = new Map<string, Promise<Uint8Array>>()
+  const copyKeyOf = (packRef: number, copy: number | undefined): string => `${(inner.copyCount?.(packRef) ?? 1) === 1 ? 0 : copy ?? ''}`
+  /** The span holding `[start, end)` of `packRef`, or -1. */
+  const spanOf = (packRef: number, start: number, end: number): number => {
+    const list = byPack.get(packRef)
+    if (list === undefined) return -1
+    let lo = 0
+    let hi = list.length - 1
+    let found = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if ((spans[list[mid] as number] as PackSpan).start <= start) {
+        found = list[mid] as number
+        lo = mid + 1
+      } else hi = mid - 1
+    }
+    return found !== -1 && end <= (spans[found] as PackSpan).end ? found : -1
+  }
+  return {
+    async fetchRange(packRef, start, end, copy) {
+      const i = spanOf(packRef, start, end)
+      if (i === -1) return inner.fetchRange(packRef, start, end, copy)
+      const span = spans[i] as PackSpan
+      const key = `${i}:${copyKeyOf(packRef, copy)}`
+      let promise = held.get(key)
+      if (promise === undefined) {
+        promise = inner.fetchRange(packRef, span.start, span.end, copy)
+        const mine = promise
+        mine.catch(() => {
+          if (held.get(key) === mine) held.delete(key)
+        })
+        held.set(key, promise)
+        for (const k of held.keys()) {
+          if (held.size <= maxHeld) break
+          held.delete(k)
+        }
+      }
+      try {
+        const bytes = await promise
+        if (end - span.start <= bytes.length) return bytes.subarray(start - span.start, end - span.start)
+      } catch (e) {
+        if (isTransportError(e) || (e as { corrupt?: unknown } | null)?.corrupt === true) throw e
+      }
+      return inner.fetchRange(packRef, start, end, copy)
+    },
+    release(span) {
+      for (const k of [...held.keys()]) if (k.startsWith(`${span}:`)) held.delete(k)
+    },
+    ...(inner.copyCount ? { copyCount: (packRef: number) => inner.copyCount?.(packRef) ?? 1 } : {}),
+    ...(inner.sizeOf ? { sizeOf: (packRef: number) => inner.sizeOf?.(packRef) } : {}),
+  }
+}
+
 /**
  * How near its window's end a scan's stop must be to read as an entry the window cuts short (the
  * run goes on in the next block), not one that does not parse: a commit entry is far smaller.
@@ -678,6 +754,17 @@ export class BrowseReader {
    */
   forTreeWalk(): BrowseReader & { flush(): void } {
     return this.batchedWalker(this.index, this.packs)
+  }
+
+  /**
+   * A new reader over the same index, packs and memos for one read of most objects in `spans`
+   * (code search reading every file of a tree, in pack order): each span is fetched once, and
+   * every object inside it is read from those bytes ({@link spanSource}). `release` frees a span
+   * once its objects are read.
+   */
+  forSpans(spans: readonly PackSpan[]): BrowseReader & { flush(): void; release(span: number): void } {
+    const source = spanSource(this.packs, spans)
+    return Object.assign(this.batchedWalker(this.index, source), { release: (span: number) => source.release(span) })
   }
 
   /**

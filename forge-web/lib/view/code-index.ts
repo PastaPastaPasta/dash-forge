@@ -4,10 +4,11 @@
  * search it.
  *
  * Building reads every text file of the ref once, through the page's reader (each blob
- * hash-checked against its id, as on any page), in pack order so neighbouring files share their
- * chunk queries, and hands the bytes to the worker, which keeps them per repo (IndexedDB; memory
- * for a private repo). A later build of the repo reads only blobs it does not hold yet, so an index
- * of a new tip costs the files that changed; a build cut short keeps what it read.
+ * hash-checked against its id, as on any page), in pack order and in spans: neighbouring files of
+ * a pack are fetched in one range ({@link readSpans}), not one request each. It hands the bytes
+ * to the worker, which keeps them per repo (IndexedDB; memory for a private repo), and on a first
+ * build searches them as they arrive. A later build of the repo reads only blobs it does not hold
+ * yet, so an index of a new tip costs the files that changed; a build cut short keeps what it read.
  *
  * Bounded, and said so in the UI (`code-search-content.tsx`):
  * - files over {@link MAX_FILE_BYTES} (GitHub's code search skips large files too), binary files,
@@ -22,7 +23,7 @@
  */
 
 import { membersLane } from '../repo'
-import { ObjectTooLargeError, SPAN_SENTINEL } from '../browse'
+import { ObjectTooLargeError, SPAN_SENTINEL, type PackSpan } from '../browse'
 import { storedMaxBytes } from '../browse/pack'
 import { ACTIVE_NETWORK } from '../constants'
 import { repoKey, type RepoRef } from '../repo/contract'
@@ -53,8 +54,13 @@ export const AUTO_BUILD_BYTES = 4 * 1024 * 1024
 /** Indexes kept per repo: a few refs of a small repo; the default branch's one of a large repo. */
 const KEEP_INDEXES = 4
 const KEEP_INDEXES_LARGE = 1
-/** Blob reads in flight while building (neighbours in the pack share their chunk queries). */
+/** Blob reads in flight while building, per span (they wait on its one fetch, then inflate). */
 const READ_POOL = 16
+/** Spans fetched at once while building. */
+const SPAN_POOL = 4
+/** Files whose bytes lie this near each other in a pack are read in one span, of at most {@link SPAN_MAX_BYTES}. */
+const SPAN_GAP_BYTES = 64 * 1024
+export const SPAN_MAX_BYTES = 1024 * 1024
 /** Bytes, or files, handed to the worker at a time. */
 const ADD_BATCH_BYTES = 2 * 1024 * 1024
 const ADD_BATCH_FILES = 128
@@ -238,6 +244,8 @@ export interface PlanFile {
   readonly delta: boolean
   /** About how many bytes reading it takes (its entry, or a delta's whole chain); 0 when not known. */
   readonly read: number
+  /** Where in its pack reading it starts and ends, when located. */
+  readonly at?: PackSpan
 }
 
 export interface CodeIndexPlan {
@@ -337,7 +345,11 @@ export async function planCodeIndex(
       const entry = await reader.locate?.(f.oid).catch(() => null)
       const unsized = entry != null && entry.deltaDepth > 0 && entry.deltaChainSpan === SPAN_SENTINEL
       const read = entry == null ? f.size : entry.deltaDepth > 0 && !unsized ? entry.deltaChainSpan : entry.length
-      return { f: { ...f, read }, unsized, pack: entry?.packRef ?? Number.MAX_SAFE_INTEGER, offset: entry?.offset ?? 0 }
+      if (entry == null) return { f: { ...f, read }, unsized, pack: Number.MAX_SAFE_INTEGER, offset: 0 }
+      // A delta's chain is read as one span ending at its entry (the reader's own single read).
+      const end = entry.offset + entry.length
+      const start = read > entry.length && read <= SPAN_MAX_BYTES ? end - read : entry.offset
+      return { f: { ...f, read, at: { packRef: entry.packRef, start, end } }, unsized, pack: entry.packRef, offset: entry.offset }
     }),
   )
   located.sort((a, b) => a.pack - b.pack || a.offset - b.offset)
@@ -364,6 +376,42 @@ export async function planCodeIndex(
 // Build
 // ---------------------------------------------------------------------------
 
+/** Files read together: those inside `span` (an index into the spans), or -1 for files read one by one. */
+export interface ReadGroup {
+  readonly span: number
+  readonly files: readonly PlanFile[]
+}
+
+/**
+ * The files to read (in pack order), gathered into spans of their packs: neighbours no more than
+ * {@link SPAN_GAP_BYTES} apart share one fetch of at most {@link SPAN_MAX_BYTES}. Files not
+ * located are read one by one, last.
+ */
+export function readSpans(files: readonly PlanFile[]): { readonly spans: PackSpan[]; readonly groups: ReadGroup[] } {
+  const spans: { packRef: number; start: number; end: number }[] = []
+  const groups: { span: number; files: PlanFile[] }[] = []
+  const alone: PlanFile[] = []
+  for (const f of files) {
+    const at = f.at
+    if (at === undefined) {
+      alone.push(f)
+      continue
+    }
+    const cur = spans[spans.length - 1]
+    const near = cur !== undefined && cur.packRef === at.packRef && at.start <= cur.end + SPAN_GAP_BYTES && at.end >= cur.start - SPAN_GAP_BYTES
+    if (cur !== undefined && near && Math.max(cur.end, at.end) - Math.min(cur.start, at.start) <= SPAN_MAX_BYTES) {
+      cur.start = Math.min(cur.start, at.start)
+      cur.end = Math.max(cur.end, at.end)
+      groups[groups.length - 1]?.files.push(f)
+      continue
+    }
+    spans.push({ ...at })
+    groups.push({ span: spans.length - 1, files: [f] })
+  }
+  if (alone.length > 0) groups.push({ span: -1, files: alone })
+  return { spans, groups }
+}
+
 export interface BuildProgress {
   /** Files read, of {@link total}. */
   readonly files: number
@@ -389,6 +437,8 @@ interface BuildOptions {
   readonly now?: () => number
   /** The text cap ({@link MAX_TEXT_BYTES}; tests lower it). */
   readonly maxTextBytes?: number
+  /** Search the files as they are read, before the index is stored (the worker lets go of the index it searched). */
+  readonly searchable?: boolean
 }
 
 /**
@@ -400,7 +450,7 @@ interface BuildOptions {
 export async function buildCodeIndex(
   reader: ObjectReader,
   plan: CodeIndexPlan,
-  { onProgress, signal, indexPort = codeIndexPort(), now = Date.now, maxTextBytes = MAX_TEXT_BYTES }: BuildOptions = {},
+  { onProgress, signal, indexPort = codeIndexPort(), now = Date.now, maxTextBytes = MAX_TEXT_BYTES, searchable = false }: BuildOptions = {},
 ): Promise<CodeIndexSummary> {
   if (!planAllowed(plan)) {
     throw new CodeIndexRefusedError(
@@ -426,41 +476,55 @@ export async function buildCodeIndex(
     batchBytes = 0
     await indexPort.request({ op: 'add', scope: target.scope, persist: target.persist, blobs: sending }, sending.flatMap((b) => (b.bytes ? [b.bytes.buffer as ArrayBuffer] : [])))
   }
-  const walker = treeWalker(reader)
+  if (searchable) await indexPort.request({ op: 'begin', scope: target.scope, persist: target.persist, tip: target.tip, files: plan.files.map((f) => [f.path, f.oid] as const) })
+  const { spans, groups } = readSpans(plan.toRead)
+  const spanWalker = reader.forSpans?.(spans)
+  const walker = spanWalker ?? treeWalker(reader)
+  const readOne = async (f: PlanFile): Promise<void> => {
+    signal?.throwIfAborted()
+    if (capped) {
+      left.add(f.oid)
+      return
+    }
+    let added: AddedBlob
+    try {
+      const obj = await walker.readObject(f.oid, { maxBytes: MAX_FILE_BYTES })
+      // A copy: the reader keeps `obj.bytes` in its memo, and the transfer detaches what it sends.
+      const copy = obj.bytes.slice()
+      added = isBinary(copy) ? { oid: f.oid, skip: 'binary' } : { oid: f.oid, bytes: copy }
+    } catch (e) {
+      if (!(e instanceof ObjectTooLargeError)) throw e
+      added = { oid: f.oid, skip: 'large' }
+    }
+    if (added.bytes !== undefined && text + added.bytes.length > maxTextBytes) {
+      capped = true
+      left.add(f.oid)
+      return
+    }
+    text += added.bytes?.length ?? 0
+    if (added.skip !== undefined) {
+      skipped[added.skip] += 1
+      left.add(f.oid)
+    }
+    batch.push(added)
+    batchBytes += added.bytes?.length ?? 0
+    done += 1
+    bytes += f.read
+    onProgress?.({ files: done, total: plan.toRead.length, bytes, text })
+    if (batchBytes >= ADD_BATCH_BYTES || batch.length >= ADD_BATCH_FILES) await flush()
+  }
   try {
-    await mapPooled(plan.toRead, READ_POOL, async (f) => {
-      signal?.throwIfAborted()
-      if (capped) {
-        left.add(f.oid)
-        return
-      }
-      let added: AddedBlob
-      try {
-        const obj = await walker.readObject(f.oid, { maxBytes: MAX_FILE_BYTES })
-        // A copy: the reader keeps `obj.bytes` in its memo, and the transfer detaches what it sends.
-        const copy = obj.bytes.slice()
-        added = isBinary(copy) ? { oid: f.oid, skip: 'binary' } : { oid: f.oid, bytes: copy }
-      } catch (e) {
-        if (!(e instanceof ObjectTooLargeError)) throw e
-        added = { oid: f.oid, skip: 'large' }
-      }
-      if (added.bytes !== undefined && text + added.bytes.length > maxTextBytes) {
-        capped = true
-        left.add(f.oid)
-        return
-      }
-      text += added.bytes?.length ?? 0
-      if (added.skip !== undefined) {
-        skipped[added.skip] += 1
-        left.add(f.oid)
-      }
-      batch.push(added)
-      batchBytes += added.bytes?.length ?? 0
-      done += 1
-      bytes += f.read
-      onProgress?.({ files: done, total: plan.toRead.length, bytes, text })
-      if (batchBytes >= ADD_BATCH_BYTES || batch.length >= ADD_BATCH_FILES) await flush()
-    })
+    if (spanWalker === undefined) await mapPooled(plan.toRead, READ_POOL, readOne)
+    else {
+      // A few spans in flight; each one's files wait on its one fetch, then inflate from it.
+      await mapPooled(groups, SPAN_POOL, async (g) => {
+        try {
+          await mapPooled(g.files, READ_POOL, readOne)
+        } finally {
+          if (g.span >= 0) spanWalker.release(g.span)
+        }
+      })
+    }
   } finally {
     walker.flush?.()
     // What was read is kept even when the build stops: the next one starts from there.

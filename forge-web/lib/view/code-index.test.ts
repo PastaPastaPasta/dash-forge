@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest'
 import { ObjectTooLargeError } from '../browse'
 import type { RepoRef } from '../repo/contract'
 import { Store } from './diff-fixtures'
-import { buildCodeIndex, codeSearchTarget, LARGE_FILES, MAX_FILE_BYTES, planAllowed, planAutoBuilds, planCodeIndex, type CodeIndexPort, type CodeSearchTarget } from './code-index'
+import { buildCodeIndex, codeSearchTarget, LARGE_FILES, MAX_FILE_BYTES, planAllowed, planAutoBuilds, planCodeIndex, readSpans, SPAN_MAX_BYTES, type CodeIndexPort, type CodeSearchTarget, type PlanFile } from './code-index'
 import { CodeIndexHost, type CodeIndexRequest, type OpenResult } from './code-index-host'
 import { IdbCodeIndexStore, MemoryCodeIndexStore, type CodeIndexRecord } from './code-index-store'
 import type { SearchResult } from './code-match'
+import type { PackSpan } from '../browse'
 import type { ObjectReader } from './tree-nav'
 
 let dbs = 0
@@ -238,4 +239,101 @@ describe('code search store', () => {
       expect((await store.getBlobs('B', ['p1'])).get('p1')?.length).toBe(900)
     })
   }
+})
+
+describe('code search reads in spans', () => {
+  const file = (oid: string, packRef: number, start: number, end: number): PlanFile => ({ path: oid, oid, size: end - start, delta: false, read: end - start, at: { packRef, start, end } })
+
+  it('gathers neighbours of a pack into spans, and reads files not located alone', () => {
+    const { spans, groups } = readSpans([
+      file('a', 0, 0, 100),
+      file('b', 0, 150, 400),
+      // A delta whose chain starts before its neighbour's entry.
+      file('c', 0, 50, 500),
+      file('far', 0, 500 + 65 * 1024, 600 + 65 * 1024),
+      file('next-pack', 1, 0, 10),
+      file('big', 1, 20, 20 + SPAN_MAX_BYTES),
+      { path: 'x', oid: 'x', size: 1, delta: false, read: 1 },
+    ])
+    expect(spans).toEqual([
+      { packRef: 0, start: 0, end: 500 },
+      { packRef: 0, start: 500 + 65 * 1024, end: 600 + 65 * 1024 },
+      { packRef: 1, start: 0, end: 10 },
+      { packRef: 1, start: 20, end: 20 + SPAN_MAX_BYTES },
+    ])
+    expect(groups.map((g) => [g.span, g.files.map((f) => f.oid)])).toEqual([
+      [0, ['a', 'b', 'c']],
+      [1, ['far']],
+      [2, ['next-pack']],
+      [3, ['big']],
+      [-1, ['x']],
+    ])
+  })
+
+  it('builds through a span reader, releasing every span it read', async () => {
+    const { port } = setup()
+    const s = new Store()
+    const names: Record<string, string> = {}
+    for (let i = 0; i < 6; i++) names[`src/f${i}.c`] = `int f${i};\n`
+    const tip = s.commit(s.files(names))
+    const inner = capped(s)
+    const order = new Map<string, number>()
+    const opened: PackSpan[][] = []
+    const released: number[] = []
+    const reader: ObjectReader = {
+      readObject: inner.readObject,
+      locate: async (oid) => {
+        if (!order.has(oid)) order.set(oid, order.size)
+        const at = (order.get(oid) as number) * 100
+        return { packRef: 0, offset: at, length: 50, deltaChainSpan: 50, deltaDepth: 0 }
+      },
+      forSpans: (spans) => {
+        opened.push([...spans])
+        return { readObject: inner.readObject, flush: () => undefined, release: (i) => released.push(i) }
+      },
+    }
+    const r = repo()
+    const target = codeSearchTarget(r, tip, 'main', true)
+    const plan = await planCodeIndex(reader, r, target, { oid: tip, type: 'commit' }, { indexPort: port })
+    const summary = await buildCodeIndex(reader, plan, { indexPort: port })
+    expect(summary.files).toBe(6)
+    expect(opened).toHaveLength(1)
+    expect(opened[0]?.map((sp) => sp.packRef)).toEqual([0])
+    expect(released).toEqual([0])
+  })
+
+  it('searches a first build as its files arrive, and loads it from them once stored', async () => {
+    const persistent = new IdbCodeIndexStore(`code-search-test-${dbs++}`)
+    let blobReads = 0
+    const counted = Object.assign(Object.create(persistent) as IdbCodeIndexStore, {
+      getBlobs: (scope: string, oids: readonly string[]) => (blobReads++, persistent.getBlobs(scope, oids)),
+    })
+    const host = new CodeIndexHost({ persistent: counted, memory: new MemoryCodeIndexStore() })
+    const ops: string[] = []
+    const s = new Store()
+    const tip = s.commit(s.files({ 'a.txt': 'needle one\n', 'b.txt': 'needle two\n', 'c.txt': 'hay\n' }))
+    const inner = capped(s)
+    let seen: SearchResult | null = null
+    const r = repo()
+    const target = codeSearchTarget(r, tip, 'main', true)
+    const port: CodeIndexPort = {
+      request: async <T,>(req: CodeIndexRequest) => {
+        ops.push(req.op)
+        const out = (await host.handle(req)) as T
+        // After the first file is handed over, a search finds it before the index is stored.
+        if (req.op === 'add' && seen === null) seen = await search(port, target, 'needle')
+        return out
+      },
+    }
+    const plan = await planCodeIndex(inner, r, target, { oid: tip, type: 'commit' }, { indexPort: port })
+    const reads = blobReads
+    const before = await buildCodeIndex(inner, plan, { indexPort: port, searchable: true })
+    expect(before.files).toBe(3)
+    expect(seen).not.toBeNull()
+    expect((seen as unknown as SearchResult).files.map((f) => f.path).sort()).toEqual(['a.txt', 'b.txt'])
+    expect((await search(port, target, 'needle')).fileCount).toBe(2)
+    // The index was loaded from the build's own files: the store's blobs were read once, at begin.
+    expect(blobReads - reads).toBe(1)
+    expect(ops.slice(0, 3)).toEqual(['stored', 'begin', 'add'])
+  })
 })

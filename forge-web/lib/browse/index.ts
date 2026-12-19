@@ -53,6 +53,7 @@ export {
   MissingObjectError,
   READ_AHEAD_BLOCK,
   readAheadSource,
+  spanSource,
   type BrowseReaderOptions,
   type ReadObjectOptions,
   type ObjectVerdict,
@@ -60,4 +61,5 @@ export {
   readFailure,
   type ReadFailure,
   type PackSource,
+  type PackSpan,
 } from './reader'
