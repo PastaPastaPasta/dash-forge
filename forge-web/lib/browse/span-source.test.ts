@@ -44,17 +44,17 @@ describe('spanSource', () => {
     ])
   })
 
-  it('fetches a span again only after it is released', async () => {
+  it('fetches a span once: after it is released, a range in it is read exactly', async () => {
     const inner = source(1000)
     const ss = spanSource(inner, [{ packRef: 0, start: 0, end: 100 }])
     await ss.fetchRange(0, 0, 10)
     await ss.fetchRange(0, 0, 10, 0)
     expect(inner.calls).toHaveLength(1)
     ss.release(0)
-    await ss.fetchRange(0, 10, 20)
+    expect([...(await ss.fetchRange(0, 10, 20))]).toEqual(expected(10, 20))
     expect(inner.calls).toEqual([
       [0, 100, undefined],
-      [0, 100, undefined],
+      [10, 20, undefined],
     ])
   })
 
@@ -75,9 +75,12 @@ describe('spanSource', () => {
     inner.fail = new Error('span refused')
     const ss = spanSource(inner, [{ packRef: 0, start: 0, end: 100 }])
     expect([...(await ss.fetchRange(0, 5, 9))]).toEqual(expected(5, 9))
+    // A span that failed is not asked for again.
+    expect([...(await ss.fetchRange(0, 50, 60))]).toEqual(expected(50, 60))
     expect(inner.calls).toEqual([
       [0, 100, undefined],
       [5, 9, undefined],
+      [50, 60, undefined],
     ])
     const down = source(1000)
     down.fail = Object.assign(new TypeError('Failed to fetch'), { transport: true })

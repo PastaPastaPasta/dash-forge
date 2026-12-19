@@ -540,7 +540,13 @@ function Results({
   // A new query starts from the first page.
   const [paging, setPaging] = useState({ query, limit: PAGE })
   const limit = paging.query === query ? paging.limit : PAGE
-  const result = useAsync(() => searchCode(target, summary.tip, query, 0, limit), [target.scope, summary.tip, query, limit, partial], { enabled: query !== '' })
+  // While the index builds, the search runs again as it grows, once the one before has answered:
+  // searches queue in the worker ahead of the files the build hands it.
+  const [searchedAt, setSearchedAt] = useState(partial)
+  const result = useAsync(() => searchCode(target, summary.tip, query, 0, limit), [target.scope, summary.tip, query, limit, searchedAt], { enabled: query !== '' })
+  useEffect(() => {
+    if (!result.loading && partial !== searchedAt) setSearchedAt(partial)
+  }, [partial, searchedAt, result.loading])
   // While a search runs, the previous results stay (no flash of "Searching" per keystroke).
   // `useAsync` clears `data` when the query changes, so data in hand is this query's.
   const shown = useRef<{ readonly query: string; readonly data: SearchResult } | null>(null)

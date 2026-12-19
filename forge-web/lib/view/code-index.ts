@@ -61,6 +61,8 @@ const SPAN_POOL = 4
 /** Files whose bytes lie this near each other in a pack are read in one span, of at most {@link SPAN_MAX_BYTES}. */
 const SPAN_GAP_BYTES = 64 * 1024
 export const SPAN_MAX_BYTES = 1024 * 1024
+/** The longest entry the reader reads whole under {@link MAX_FILE_BYTES} (a longer one has its header read first). */
+const ENTRY_READ_WHOLE_BYTES = MAX_FILE_BYTES * 1.001 + 64
 /** Bytes, or files, handed to the worker at a time. */
 const ADD_BATCH_BYTES = 2 * 1024 * 1024
 const ADD_BATCH_FILES = 128
@@ -346,10 +348,13 @@ export async function planCodeIndex(
       const unsized = entry != null && entry.deltaDepth > 0 && entry.deltaChainSpan === SPAN_SENTINEL
       const read = entry == null ? f.size : entry.deltaDepth > 0 && !unsized ? entry.deltaChainSpan : entry.length
       if (entry == null) return { f: { ...f, read }, unsized, pack: Number.MAX_SAFE_INTEGER, offset: 0 }
-      // A delta's chain is read as one span ending at its entry (the reader's own single read).
+      // A delta's chain is read as one span ending at its entry (the reader's own single read). An
+      // entry too long to hold a file under the limit is read alone: the reader turns it away from
+      // its header, without the rest of its bytes.
       const end = entry.offset + entry.length
-      const start = read > entry.length && read <= SPAN_MAX_BYTES ? end - read : entry.offset
-      return { f: { ...f, read, at: { packRef: entry.packRef, start, end } }, unsized, pack: entry.packRef, offset: entry.offset }
+      const start = read > entry.length ? end - read : entry.offset
+      const spanned = entry.length <= ENTRY_READ_WHOLE_BYTES && end - start <= SPAN_MAX_BYTES
+      return { f: { ...f, read, ...(spanned ? { at: { packRef: entry.packRef, start, end } } : {}) }, unsized, pack: entry.packRef, offset: entry.offset }
     }),
   )
   located.sort((a, b) => a.pack - b.pack || a.offset - b.offset)

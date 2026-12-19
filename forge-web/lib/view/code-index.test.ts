@@ -10,6 +10,7 @@ import { CodeIndexHost, type CodeIndexRequest, type OpenResult } from './code-in
 import { IdbCodeIndexStore, MemoryCodeIndexStore, type CodeIndexRecord } from './code-index-store'
 import type { SearchResult } from './code-match'
 import type { PackSpan } from '../browse'
+import { gitOidHex } from '../browse/pack'
 import type { ObjectReader } from './tree-nav'
 
 let dbs = 0
@@ -285,7 +286,9 @@ describe('code search reads in spans', () => {
       locate: async (oid) => {
         if (!order.has(oid)) order.set(oid, order.size)
         const at = (order.get(oid) as number) * 100
-        return { packRef: 0, offset: at, length: 50, deltaChainSpan: 50, deltaDepth: 0 }
+        // The last one's entry is too long to hold a file under the limit: read alone, not spanned.
+        const length = at === 500 ? 2 * MAX_FILE_BYTES : 50
+        return { packRef: 0, offset: at, length, deltaChainSpan: length, deltaDepth: 0 }
       },
       forSpans: (spans) => {
         opened.push([...spans])
@@ -295,10 +298,10 @@ describe('code search reads in spans', () => {
     const r = repo()
     const target = codeSearchTarget(r, tip, 'main', true)
     const plan = await planCodeIndex(reader, r, target, { oid: tip, type: 'commit' }, { indexPort: port })
+    expect(plan.toRead.filter((f) => f.at === undefined)).toHaveLength(1)
     const summary = await buildCodeIndex(reader, plan, { indexPort: port })
     expect(summary.files).toBe(6)
-    expect(opened).toHaveLength(1)
-    expect(opened[0]?.map((sp) => sp.packRef)).toEqual([0])
+    expect(opened).toEqual([[{ packRef: 0, start: 0, end: 450 }]])
     expect(released).toEqual([0])
   })
 
@@ -336,4 +339,33 @@ describe('code search reads in spans', () => {
     expect(blobReads - reads).toBe(1)
     expect(ops.slice(0, 3)).toEqual(['stored', 'begin', 'add'])
   })
+
+  it('searches a stopped build, checks kept files at its start, and loads what it lacks from the store', async () => {
+    const memory = new MemoryCodeIndexStore()
+    const host = new CodeIndexHost({ persistent: new MemoryCodeIndexStore(), memory })
+    const enc = (t: string) => new TextEncoder().encode(t)
+    const a = enc('kept needle\n')
+    const b = enc('fresh needle\n')
+    const c = enc('tampered needle\n')
+    const [oa, ob, oc] = [a, b, c].map((x) => gitOidHex('blob', x)) as [string, string, string]
+    // Kept by an earlier build: `a` as it is, `c` with bytes that are not its blob.
+    await memory.putBlobs('S', [
+      [oa, { bytes: a }],
+      [oc, { bytes: enc('not c') }],
+    ])
+    const files = [['a.txt', oa], ['b.txt', ob], ['c.txt', oc]] as const
+    const find = async (tip: string) => ((await host.handle({ op: 'search', scope: 'S', tip, query: 'needle', offset: 0, limit: 20 })) as SearchResult).files.map((f) => f.path).sort()
+    await host.handle({ op: 'begin', scope: 'S', persist: false, tip: 't1', files })
+    expect(await find('t1')).toEqual(['a.txt'])
+    await host.handle({ op: 'add', scope: 'S', persist: false, blobs: [{ oid: ob, bytes: b }] })
+    // Stopped here: what was added stays searchable.
+    expect(await find('t1')).toEqual(['a.txt', 'b.txt'])
+    await expect(host.handle({ op: 'search', scope: 'S', tip: 't2', query: 'needle', offset: 0, limit: 20 })).rejects.toThrow()
+    // An index of another tip is not loaded from this build: it is opened from the store, which lacks c.
+    const rec: CodeIndexRecord = { tip: 't2', commit: null, tree: 'x', ref: 'main', files: files.map(([p, o]) => [p, o] as const), skipped: { binary: 0, large: 0, symlink: 0 }, truncated: false, capped: false, large: false, builtAt: 1 }
+    const opened = (await host.handle({ op: 'commit', scope: 'S', persist: false, record: rec, keep: 4 })) as OpenResult
+    expect(opened.state).toBe('incomplete')
+    await expect(host.handle({ op: 'search', scope: 'S', tip: 't1', query: 'needle', offset: 0, limit: 20 })).rejects.toThrow()
+  })
 })
+

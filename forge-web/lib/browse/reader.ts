@@ -204,8 +204,9 @@ export interface PackSpan {
  * (per copy) when a range in it is first asked for: for reading most objects of a stretch of a pack
  * (every file of a tree, for code search), which would otherwise cost one request per object.
  * `release` lets a span's bytes go once its objects are read; past `maxHeld` spans the oldest go.
- * A range outside every span, or in a span that failed to load, is read on its own, so nothing
- * readable before becomes unreadable; every object read through it is still hash-checked.
+ * A range outside every span, or in a span released or that failed to load, is read on its own (a
+ * span is fetched once at most), so nothing readable before becomes unreadable; every object read
+ * through it is still hash-checked.
  */
 export function spanSource(inner: PackSource, spans: readonly PackSpan[], maxHeld = 16): PackSource & { release(span: number): void } {
   const byPack = new Map<number, number[]>()
@@ -216,6 +217,9 @@ export function spanSource(inner: PackSource, spans: readonly PackSpan[], maxHel
   })
   for (const list of byPack.values()) list.sort((a, b) => (spans[a] as PackSpan).start - (spans[b] as PackSpan).start)
   const held = new Map<string, Promise<Uint8Array>>()
+  /** Spans released, and span copies that failed to load: never fetched (again). */
+  const released = new Set<number>()
+  const failed = new Set<string>()
   const copyKeyOf = (packRef: number, copy: number | undefined): string => `${(inner.copyCount?.(packRef) ?? 1) === 1 ? 0 : copy ?? ''}`
   /** The span holding `[start, end)` of `packRef`, or -1. */
   const spanOf = (packRef: number, start: number, end: number): number => {
@@ -236,14 +240,15 @@ export function spanSource(inner: PackSource, spans: readonly PackSpan[], maxHel
   return {
     async fetchRange(packRef, start, end, copy) {
       const i = spanOf(packRef, start, end)
-      if (i === -1) return inner.fetchRange(packRef, start, end, copy)
-      const span = spans[i] as PackSpan
       const key = `${i}:${copyKeyOf(packRef, copy)}`
+      if (i === -1 || released.has(i) || failed.has(key)) return inner.fetchRange(packRef, start, end, copy)
+      const span = spans[i] as PackSpan
       let promise = held.get(key)
       if (promise === undefined) {
         promise = inner.fetchRange(packRef, span.start, span.end, copy)
         const mine = promise
         mine.catch(() => {
+          failed.add(key)
           if (held.get(key) === mine) held.delete(key)
         })
         held.set(key, promise)
@@ -261,6 +266,7 @@ export function spanSource(inner: PackSource, spans: readonly PackSpan[], maxHel
       return inner.fetchRange(packRef, start, end, copy)
     },
     release(span) {
+      released.add(span)
       for (const k of [...held.keys()]) if (k.startsWith(`${span}:`)) held.delete(k)
     },
     ...(inner.copyCount ? { copyCount: (packRef: number) => inner.copyCount?.(packRef) ?? 1 } : {}),

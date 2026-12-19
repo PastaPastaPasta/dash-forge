@@ -192,8 +192,9 @@ export class CodeIndexHost {
     const store = this.store(persist)
     const record = await store.getIndex(scope, tip)
     if (record === undefined) return { state: 'none' }
-    // One index in memory at a time: let the one searched before go before this one loads.
+    // One index in memory at a time: let the one searched before (or being built) go before this one loads.
     this.loaded = null
+    if (this.building !== null && (this.building.scope !== scope || this.building.tip !== tip)) this.building = null
     const oids = [...new Set(record.files.map((f) => f[1]))]
     const blobs = await store.getBlobs(scope, oids)
     const missing: string[] = []
