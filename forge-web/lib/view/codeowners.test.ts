@@ -42,6 +42,16 @@ describe('readCodeOwners', () => {
     await readCodeOwners(s.reader(), tip)
     expect(s.reads.length).toBe(reads)
   })
+
+  it('reads again through its own reader when a read through another one fails', async () => {
+    const s = new Store()
+    const tip = s.commit(s.files({ CODEOWNERS: '* @a\n' }))
+    const fork = s.reader(new Set())
+    const first = readCodeOwners(fork, tip)
+    const second = readCodeOwners(s.reader(), tip)
+    await expect(first).rejects.toThrow('object not in locator')
+    expect((await second)?.path).toBe('CODEOWNERS')
+  })
 })
 
 describe('changedPaths and decidingRules', () => {
