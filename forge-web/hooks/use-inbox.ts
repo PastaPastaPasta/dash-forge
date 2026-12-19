@@ -40,6 +40,7 @@ import {
   threadKeyOf,
   visibleItems,
   withoutBanned,
+  type FeedsRead,
   type InboxItem,
   type InboxPrefs,
   type Subscriptions,
@@ -55,10 +56,10 @@ interface InboxState {
   readonly prefs: InboxPrefs | null
   readonly polling: boolean
   readonly lastPoll: number | null
-  readonly lastFeeds: { read: number; total: number; failed: number } | null
+  readonly lastFeeds: FeedsRead | null
   readonly error: string | null
-  /** Bumped to ask the poller for an immediate round (optionally recomputing subscriptions). */
-  readonly nudge: { n: number; refreshSubs: boolean }
+  /** Bumped to ask the poller for an immediate round (optionally recomputing subscriptions, or reading every feed). */
+  readonly nudge: { n: number; refreshSubs: boolean; full: boolean }
 }
 
 const initial: InboxState = {
@@ -71,7 +72,7 @@ const initial: InboxState = {
   lastPoll: null,
   lastFeeds: null,
   error: null,
-  nudge: { n: 0, refreshSubs: false },
+  nudge: { n: 0, refreshSubs: false, full: false },
 }
 
 export const useInboxStore = create<InboxState>(() => initial)
@@ -81,9 +82,9 @@ const set = (patch: Partial<InboxState>): void => useInboxStore.setState(patch)
 /** How long after one of this tab's writes the poller recomputes its subscriptions. */
 const PARTICIPATION_DELAY_MS = 2_000
 
-/** Ask the poller for a round now, recomputing subscriptions (queued if one is in flight). */
-function nudge(): void {
-  set({ nudge: { n: useInboxStore.getState().nudge.n + 1, refreshSubs: true } })
+/** Ask the poller for a round now, recomputing subscriptions (queued if one is in flight); `full`: every feed. */
+function nudge(full = false): void {
+  set({ nudge: { n: useInboxStore.getState().nudge.n + 1, refreshSubs: true, full } })
 }
 
 /** Threads with something unread, for the header badge (the list shows one row per thread). */
@@ -168,32 +169,36 @@ export function useInboxPoller(): void {
     let name: string | null | undefined
     // Per effect (so a new identity never waits on the old one's poll).
     let inFlight = false
-    let queued: { refreshSubs: boolean } | null = null
-    // A subscription refresh asked for while the tab was hidden: the next visible round does it.
+    let queued: { refreshSubs: boolean; full: boolean } | null = null
+    // A subscription refresh or full read asked for while the tab was hidden: the next visible round does it.
     let refreshWhenVisible = false
-    const run = async (asked: boolean): Promise<void> => {
+    let fullWhenVisible = false
+    const run = async (asked: boolean, wantFull = false): Promise<void> => {
       if (cancelled) return
       if (inFlight) {
-        queued = { refreshSubs: asked || (queued?.refreshSubs ?? false) }
+        queued = { refreshSubs: asked || (queued?.refreshSubs ?? false), full: wantFull || (queued?.full ?? false) }
         return
       }
       if (document.visibilityState !== 'visible') {
         refreshWhenVisible ||= asked
+        fullWhenVisible ||= wantFull
         return
       }
       const refreshSubs = asked || refreshWhenVisible
+      const full = wantFull || fullWhenVisible
       refreshWhenVisible = false
+      fullWhenVisible = false
       inFlight = true
       set({ polling: true })
       const clearsAtStart = inboxClears(network, identity)
       try {
         const sdk = await ensureSdk(network)
         if (name === undefined) name = await resolveDpnsName(sdk, identity, network)
-        const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, stop: () => cancelled, name: name ?? null })
+        const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, full, stop: () => cancelled, name: name ?? null })
         if (cancelled || useInboxStore.getState().owner !== owner) return
         const at = Date.now()
         writeLastPoll(network, identity, at, clearsAtStart)
-        set({ lastPoll: at, lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed }, error: null })
+        set({ lastPoll: at, lastFeeds: { read: r.feedsRead, total: r.feedsTotal, failed: r.failed, ...(r.priority ? { priority: r.priority } : {}), ...(r.polls !== undefined ? { polls: r.polls } : {}), ...(r.all !== undefined ? { all: r.all } : {}) }, error: null })
         await readInboxBans(sdk, network, identity, await loadItems(network, identity)).catch(() => undefined)
         await reloadLocal(owner, network, identity)
       } catch (e) {
@@ -203,7 +208,7 @@ export function useInboxPoller(): void {
         if (!cancelled) set({ polling: false })
         const next = queued
         queued = null
-        if (next !== null && !cancelled) void run(next.refreshSubs)
+        if (next !== null && !cancelled) void run(next.refreshSubs, next.full)
       }
     }
     const schedule = (wait: number = POLL_MS): void => {
@@ -217,7 +222,7 @@ export function useInboxPoller(): void {
       if (document.visibilityState === 'visible') void run(false)
     }
     const unsubscribe = useInboxStore.subscribe((state, prev) => {
-      if (state.nudge.n !== prev.nudge.n) void run(state.nudge.refreshSubs)
+      if (state.nudge.n !== prev.nudge.n) void run(state.nudge.refreshSubs, state.nudge.full)
     })
     // QW-066: a thread this identity just took part in (a comment, a new issue or PR, a watch
     // or star) is watched from the next round, not after the subscriptions' next
@@ -252,7 +257,7 @@ export function InboxPoller(): null {
   return null
 }
 
-/** Mark read, mark all read, change what is watched, poll now. */
+/** Mark read, mark all read, change what is watched, read every feed now. */
 export function useInboxActions(): {
   markRead: (ids: readonly string[]) => Promise<void>
   markAllRead: () => Promise<void>
@@ -282,7 +287,7 @@ export function useInboxActions(): {
       },
       [identity, network],
     ),
-    pollNow: useCallback(() => nudge(), []),
+    pollNow: useCallback(() => nudge(true), []),
   }
 }
 
