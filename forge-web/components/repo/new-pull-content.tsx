@@ -22,7 +22,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { DraftMarkError, createPatch, findForks, patchFirsts, postTargetEvent, readRefs, repoKey, type ResolvedRef, type RepoRef } from '@/lib/repo'
-import { ARCHIVED_REASON, branchName, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type ObjectReader, type RepoHome } from '@/lib/view'
+import { ARCHIVED_REASON, branchName, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type RepoHome } from '@/lib/view'
 import { ownerLabel } from '@/lib/page-title'
 import { useDpnsNames } from '@/hooks/use-dpns-name'
 import { preferring, type PullComparison } from '@/lib/view/pull-diff'
@@ -50,7 +50,7 @@ import { toast } from '@/hooks/use-toasts'
 import { useFirstWrite } from '@/hooks/use-first-write'
 import { CodeOwnerReviewers, useOwnerRequests } from '@/components/repo/code-owners'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
-import { ComparisonDiff } from '@/components/repo/pull-diff'
+import { ComparisonDiff, type BaseSide } from '@/components/repo/pull-diff'
 import { TemplatePicker, usePullTemplates } from '@/components/repo/issue-templates'
 import { applyTemplate } from '@/lib/view/issue-templates'
 import { namedTemplate, type PullTemplate } from '@/lib/view/pull-templates'
@@ -276,8 +276,12 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   // for the head picked now, through the readers the diff below uses, and again whenever those
   // are replaced (the source repo loaded, or a push reached it). A title filled in for another
   // head is cleared as soon as the head changes, never left behind.
-  const [sides, setSides] = useState<{ readonly sides: DiffSides; readonly key: string; readonly baseOnly: ObjectReader | null } | null>(null)
-  const onSides = useCallback((s: DiffSides | null, key: string, baseOnly: ObjectReader | null) => setSides(s === null ? null : { sides: s, key, baseOnly }), [])
+  const [sides, setSides] = useState<{ readonly sides: DiffSides; readonly key: string } | null>(null)
+  const [baseSide, setBaseSide] = useState<BaseSide>('loading')
+  const onSides = useCallback((s: DiffSides | null, key: string, base: BaseSide) => {
+    setSides(s === null ? null : { sides: s, key })
+    setBaseSide(base)
+  }, [])
   const subject = useAsync(
     async () => commitSubject((await readCommit(preferring(sides!.sides.head, sides!.sides.base), head!.oid)).message),
     [head?.key ?? '', head?.oid ?? '', sides?.key ?? ''],
@@ -306,7 +310,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   // the base repo's own reader: the diff's base side is the fork's while the base repo loads.
   const owners = useOwnerRequests({
     repo,
-    reader: sides?.baseOnly ?? null,
+    reader: head === null || sameBranch || noBase ? null : baseSide,
     readerKey: sides?.key ?? '',
     baseOid: baseTip,
     changes: comparison === null ? null : comparison.upToDate === true ? [] : comparison.changes,

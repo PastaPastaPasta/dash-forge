@@ -18,31 +18,19 @@ export interface CodeOwnersFile {
 }
 
 /** Parsed files by commit oid: a commit's content never changes, whichever repo holds it. */
-const byCommit = new Map<string, { readonly reader: ObjectReader; readonly read: Promise<CodeOwnersFile | null> }>()
+const byCommit = new Map<string, { readonly reader: ObjectReader | null; readonly read: Promise<CodeOwnersFile | null> }>()
 const CACHE_MAX = 32
-
-/** A code owners file is at `path` but its contents could not be read. */
-export class CodeOwnersUnreadableError extends Error {
-  constructor(
-    readonly path: string,
-    cause: unknown,
-  ) {
-    super(`${path} could not be read (${cause instanceof Error ? cause.message : String(cause)})`)
-    this.name = 'CodeOwnersUnreadableError'
-  }
-}
 
 /**
  * The code owners file at `commitOid`: the first of {@link CODEOWNERS_PATHS} that is a regular
  * text file of at most {@link MAX_CODEOWNERS_BYTES}, or null when there is none. A larger or
- * binary file counts as none, as on GitHub. Read failures reject (and are not cached); one of the
- * file found is a {@link CodeOwnersUnreadableError}. A read already running through another
- * reader is shared, and made again through `reader` if it fails: that reader may not hold the
- * commit (a fork's, standing in for a base repo still loading).
+ * binary file counts as none, as on GitHub. Read failures reject (and are not cached). A read
+ * still running through another reader is shared, and made again through `reader` if it fails:
+ * the other reader may not hold the commit.
  */
 export function readCodeOwners(reader: ObjectReader, commitOid: string): Promise<CodeOwnersFile | null> {
   const cached = byCommit.get(commitOid)
-  if (cached !== undefined) return cached.reader === reader ? cached.read : cached.read.catch(() => readCodeOwners(reader, commitOid))
+  if (cached !== undefined) return cached.reader === null || cached.reader === reader ? cached.read : cached.read.catch(() => readCodeOwners(reader, commitOid))
   const read = (async (): Promise<CodeOwnersFile | null> => {
     const { tree } = await commitRootTree(reader, commitOid)
     // Every candidate is at the root or one directory down: the root is read once, and each
@@ -64,7 +52,7 @@ export function readCodeOwners(reader: ObjectReader, commitOid: string): Promise
         bytes = await readBlob(reader, entry.oid, MAX_CODEOWNERS_BYTES)
       } catch (e) {
         if (e instanceof ObjectTooLargeError) return null
-        throw new CodeOwnersUnreadableError(path, e)
+        throw e
       }
       const text = decodeTextBlob(bytes)
       return text === null ? null : { path, owners: parseCodeOwners(text) }
@@ -73,9 +61,15 @@ export function readCodeOwners(reader: ObjectReader, commitOid: string): Promise
   })()
   byCommit.set(commitOid, { reader, read })
   if (byCommit.size > CACHE_MAX) byCommit.delete(byCommit.keys().next().value as string)
-  read.catch(() => {
-    if (byCommit.get(commitOid)?.read === read) byCommit.delete(commitOid)
-  })
+  // Settled, the file is the commit's whoever reads it: the reader is no longer held.
+  read.then(
+    () => {
+      if (byCommit.get(commitOid)?.read === read) byCommit.set(commitOid, { reader: null, read })
+    },
+    () => {
+      if (byCommit.get(commitOid)?.read === read) byCommit.delete(commitOid)
+    },
+  )
   return read
 }
 

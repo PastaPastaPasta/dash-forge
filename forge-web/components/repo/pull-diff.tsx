@@ -359,6 +359,9 @@ export function pullSpec(pull: PullView, home: RepoHome, sourceBaseOid = ''): Co
   return { baseTipOid, baseOidAtOpen, baseOidAtMerge, headOid: pull.headOid, merged: pull.state.merged, imported: pull.imported, importedUrl: pull.importedUrl, sourceBaseOid }
 }
 
+/** The base repo's own reader, `'loading'` while it resolves, or `'unavailable'` when it did not (the diff then reads the head's repo). */
+export type BaseSide = ObjectReader | 'loading' | 'unavailable'
+
 /** A head compared with its merge base against a base branch, across two repos. */
 export function ComparisonDiff({
   baseRepo,
@@ -381,12 +384,13 @@ export function ComparisonDiff({
   wrap?: (comparison: PullComparison, diff: ReactNode) => ReactNode
   /**
    * Told the readers the comparison uses (e.g. to read the head commit), a key that changes
-   * whenever either is replaced, and the base repo's own reader (null while it is not loaded).
+   * whenever either is replaced, and the base repo's own reader ({@link BaseSide}).
    */
-  onSides?: (sides: DiffSides | null, key: string, baseOnly: ObjectReader | null) => void
+  onSides?: (sides: DiffSides | null, key: string, base: BaseSide) => void
 }): JSX.Element {
   const state = usePullComparison(baseRepo, sourceId, spec)
   const { sides, sidesKey, baseOnly } = state
+  const base: BaseSide = baseOnly ?? (state.waiting !== null ? 'loading' : 'unavailable')
   useEffect(() => {
     onResult?.(state.data)
     return () => onResult?.(null)
@@ -396,11 +400,11 @@ export function ComparisonDiff({
     return () => onError?.(null)
   }, [onError, state.error])
   useEffect(() => {
-    onSides?.(sides, sidesKey, baseOnly)
+    onSides?.(sides, sidesKey, base)
     // Taken back when they change or this comparison goes (another head picked): nothing may be
     // read for the next head through this one's readers.
-    return () => onSides?.(null, '', null)
-  }, [onSides, sides, sidesKey, baseOnly])
+    return () => onSides?.(null, '', 'loading')
+  }, [onSides, sides, sidesKey, base])
   return <ComparisonView state={state} noHead={noHead} {...(wrap ? { wrap } : {})} />
 }
 

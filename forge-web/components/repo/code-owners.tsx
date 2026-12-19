@@ -37,7 +37,7 @@ import {
   type Policy,
   type SkipReason,
 } from '@/lib/rules/v2'
-import { changedPaths, CodeOwnersUnreadableError, readCodeOwners, type CodeOwnersFile } from '@/lib/view/codeowners'
+import { changedPaths, readCodeOwners, type CodeOwnersFile } from '@/lib/view/codeowners'
 import type { FileChange } from '@/lib/view/commit-log'
 import { resolveDpnsIds, sameDpnsName } from '@/lib/view/dpns'
 import type { ObjectReader } from '@/lib/view/tree-nav'
@@ -171,8 +171,9 @@ export interface OwnerReviewers {
 /**
  * The code owner review requests of a new PR whose changes are `changes` (null until the
  * comparison is made; `changesFailed` says why it never will be), compared against base tip
- * `baseOid` read through `reader`. Names resolve through DPNS (one batched read), and only
- * current maintainers and role-1 writers are asked (the members read, session-cached).
+ * `baseOid` read through `reader`: the base repo's own (null: no comparison to read for). Names
+ * resolve through DPNS (one batched read), and only current maintainers and role-1 writers are
+ * asked (the members read, session-cached).
  */
 export function useOwnerRequests({
   repo,
@@ -184,7 +185,7 @@ export function useOwnerRequests({
   author,
 }: {
   repo: RepoRef
-  reader: ObjectReader | null
+  reader: ObjectReader | 'loading' | 'unavailable' | null
   readerKey: string
   baseOid: string
   changes: readonly FileChange[] | null
@@ -194,7 +195,8 @@ export function useOwnerRequests({
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   // Read as soon as there is a reader: a base with a code owners file holds the form until the
   // changed files are listed, so a PR never opens before its owners are known.
-  const file = useCodeOwners(author === null ? null : reader, baseOid, readerKey)
+  const reading = author !== null && baseOid !== ''
+  const file = useCodeOwners(reading && typeof reader === 'object' ? reader : null, baseOid, readerKey)
   const tokens = useMemo(() => (file.data == null || changes === null ? [] : ownersOfPaths(file.data.owners, changedPaths(changes))), [file.data, changes])
   const requests = useAsync(
     async () => {
@@ -206,15 +208,20 @@ export function useOwnerRequests({
     { enabled: ready && sdk !== null && tokens.length > 0 && author !== null },
   )
   const waitingForChanges = file.data != null && changes === null
-  // A base whose commit or tree would not read says nothing of a code owners file: the form opens
-  // as for a base without one. Only a file found but unread is worth a word.
-  const fileError = file.cause instanceof CodeOwnersUnreadableError ? file.error : null
   return {
     file: file.data?.path ?? null,
     requests: tokens.length === 0 ? (file.settled && !waitingForChanges ? { request: [], skipped: [] } : null) : requests.data,
     // Until whom to ask is known (the form waits for it, so a PR never opens without them).
-    loading: file.loading || (waitingForChanges && changesFailed === null) || (tokens.length > 0 && requests.data === null && requests.error === null),
-    error: fileError ?? (waitingForChanges && changesFailed !== null ? `the changed files could not be listed: ${changesFailed}` : null) ?? requests.error,
+    loading:
+      (reading && reader === 'loading') ||
+      file.loading ||
+      (waitingForChanges && changesFailed === null) ||
+      (tokens.length > 0 && requests.data === null && requests.error === null),
+    error:
+      (reading && reader === 'unavailable' ? 'the base repo could not be loaded' : null) ??
+      file.error ??
+      (waitingForChanges && changesFailed !== null ? `the changed files could not be listed: ${changesFailed}` : null) ??
+      requests.error,
   }
 }
 
