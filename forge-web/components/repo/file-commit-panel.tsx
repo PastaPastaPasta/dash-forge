@@ -48,7 +48,7 @@ import { BRANCH_PREFIX } from '@/lib/repo/ref-admin'
 import { matchesProtected } from '@/lib/rules'
 import { EXISTING, previewCreate, previewCredits, sumPreviews } from '@/lib/sdk'
 import { spendAction } from '@/lib/spend-toast'
-import type { ObjectReader, RepoHome } from '@/lib/view'
+import { creditsAsDash, formatDash, type ObjectReader, type RepoHome } from '@/lib/view'
 import { savePrDraft } from '@/lib/view/pr-draft'
 
 const NEW_REF = { repo: false } as const
@@ -212,6 +212,8 @@ export function FileCommitPanel({
   const [details, setDetails] = useState<Partial<Record<CommitStepId, string>>>({})
   const [error, setError] = useState<string | null>(null)
   const [failedActionKey, setFailedActionKey] = useState<string | null>(null)
+  const [waiting, setWaiting] = useState(false)
+  const [rose, setRose] = useState<number | null>(null)
   const savedRuns = useRef<FileCommitRuns>(new Map())
   const runningRef = useRef(false)
   const privateSessionGenRef = useRef(0)
@@ -350,10 +352,13 @@ export function FileCommitPanel({
     if (storageNeedsUnlock || storageError !== null) return
     const who = identity.take()
     if (who === null) return
-    if (!guard.check(clickCost, 'core', 'commit file changes') || !sdk || !signer) return
+    if (!guard.check(clickCost, 'core', 'commit file changes') || !signer) return
     identity.keep(who)
-    if (upload === null) return
-    if (!access.isInitial && reader === null) return
+    if (!sdk || upload === null || (!access.isInitial && reader === null)) {
+      setWaiting(true)
+      return
+    }
+    setWaiting(false)
 
     const sessionGen = privateSessionGenRef.current
     const sessionClosed = (): boolean =>
@@ -362,15 +367,20 @@ export function FileCommitPanel({
     runningRef.current = true
     setBusy(true)
     // Clicked before the trial of these edits ran: measure them now. Over the amount shown, stop
-    // here: the amount shown grows to the measured one, and the next click agrees to it.
+    // here and say so: the amount shown grows to the measured one, and the next click agrees to it.
+    let agreedCredits = preAgreedCredits
     if (preAgreedCredits !== null && !trial.settled) {
       const fresh = choiceFor(estimateFor(await trial.measure()))?.platformCredits ?? null
-      if (sessionClosed() || (fresh !== null && fresh > preAgreedCredits)) {
+      const grew = fresh !== null && fresh > preAgreedCredits
+      if (sessionClosed() || (grew && creditsAsDash(fresh) !== creditsAsDash(preAgreedCredits))) {
+        if (!sessionClosed() && fresh !== null) setRose(fresh)
         runningRef.current = false
         setBusy(false)
         return
       }
+      if (grew) agreedCredits = fresh
     }
+    setRose(null)
     setError(null)
     setFailedActionKey(null)
     setStarted(true)
@@ -395,7 +405,7 @@ export function FileCommitPanel({
       setDetails({})
     }
 
-    begin(preAgreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
+    begin(agreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
     const targetLabel = creatingBranch ? trimmedBranch : access.shortBranch
 
     try {
@@ -532,7 +542,25 @@ export function FileCommitPanel({
     forkParent,
   ])
 
+  useEffect(() => {
+    if (waiting && sdk && upload !== null && (access.isInitial || reader !== null)) {
+      setWaiting(false)
+      void submit()
+    }
+  }, [waiting, sdk, upload, access.isInitial, reader, submit])
+
   const buttonText = creatingBranch && proposeLabel ? proposeLabel : submitLabel
+  const waitingReason = !waiting
+    ? null
+    : !sdk
+      ? 'Connecting to Dash Platform…'
+      : upload === null
+        ? 'Reading your storage settings…'
+        : 'Loading the branch…'
+  const roseNote =
+    rose !== null && rose === preAgreedCredits && !busy && !waiting
+      ? `The price went up to ~${capInTotal ? formatDash(cost.dash) : creditsAsDash(rose)} DASH. Click ${buttonText} again to go ahead.`
+      : null
   const stepList = useMemo(() => commitSteps(creatingBranch), [creatingBranch])
 
   return (
@@ -712,7 +740,7 @@ export function FileCommitPanel({
         <Button
           type="button"
           variant={submitVariant}
-          loading={busy}
+          loading={busy || waiting}
           disabled={!canSubmit}
           title={blockedReason ?? undefined}
           onClick={() => void submit()}
@@ -729,6 +757,14 @@ export function FileCommitPanel({
         {blockedReason && !busy ? (
           <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="file-commit-disabled-reason">
             {blockedReason}
+          </span>
+        ) : waitingReason !== null ? (
+          <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="file-commit-waiting">
+            {waitingReason}
+          </span>
+        ) : roseNote !== null ? (
+          <span role="status" className="text-[12px] text-anvil-700 dark:text-anvil-200" data-testid="file-commit-price-rose">
+            {roseNote}
           </span>
         ) : null}
       </div>
