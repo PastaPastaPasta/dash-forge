@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
  * Suggestions on the PR diff:
- * - QW-065: with no commit name and email set, Apply and "Add to batch" still show (Apply
- *   disabled), and the name and email are set right there, not by a trip to Settings that would
- *   lose the batch;
+ * - QW-065, w25: with no commit name and email set, Apply stays enabled and "Add to batch" shows;
+ *   Apply opens the name and email fields right there (no Save of their own, no trip to Settings
+ *   that would lose the batch), and the next Apply saves them and applies;
  * - QW4-026: in Conversation, a review comment's suggestion offers the same Apply and "Add to
  *   batch", not only "View in Files changed";
  * - QW-067: the line composer offers "Insert a suggestion" (pre-filled with the lines) and a
@@ -60,7 +60,6 @@ function actions(patch: Partial<SuggestionActions> = {}): SuggestionActions {
   return {
     canApply: true,
     why: null,
-    needsIdentity: false,
     ready: true,
     original: (a: SuggestionAnchor) => linesAt(TEXT, a, HEAD),
     want,
@@ -132,23 +131,30 @@ afterEach(() => {
   host.remove()
 })
 
-describe('applying a suggestion with no commit name and email set (QW-065)', () => {
-  it('shows Apply (disabled) and Add to batch, and sets the name and email in place', () => {
-    show({ comments: [suggestion], suggestions: actions({ needsIdentity: true, ready: false }) })
-    const bar = host.querySelector('[data-testid="suggestion-actions"]')!
-    expect(button('Apply suggestion')?.disabled).toBe(true)
+describe('applying a suggestion with no commit name and email set (QW-065, w25)', () => {
+  it('keeps Apply enabled; Apply asks for the name and email in place, then saves them and applies', () => {
+    const onApply = vi.fn()
+    show({ comments: [suggestion], suggestions: actions({ onApply }) })
+    expect(button('Apply suggestion')?.disabled).toBe(false)
     expect(button('Add to batch')?.disabled).toBe(false)
-    expect(bar.textContent).toContain('set them to apply suggestions')
-    act(() => button('Set name and email')!.click())
-    const form = host.querySelector<HTMLFormElement>('[data-testid="commit-identity-form"]')!
-    const [name, email] = [...form.querySelectorAll('input')]
-    act(() => type(name!, 'Alice Example'))
-    act(() => type(email!, 'alice@example.com'))
-    act(() => form.requestSubmit())
+    expect(host.querySelector('[data-testid="commit-identity-fields"]')).toBeNull()
+    expect(button('Set name and email')).toBeUndefined()
+    act(() => button('Apply suggestion')!.click())
+    expect(onApply).not.toHaveBeenCalled()
+    const fields = host.querySelector('[data-testid="commit-identity-fields"]')!
+    expect(fields.textContent).toContain('Enter your commit name.')
+    const name = host.querySelector<HTMLInputElement>('[data-testid="commit-identity-name"]')!
+    const email = host.querySelector<HTMLInputElement>('[data-testid="commit-identity-email"]')!
+    expect(document.activeElement).toBe(name)
+    expect([...fields.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Save')
+    act(() => type(name, 'Alice Example'))
+    act(() => type(email, 'alice@example.com'))
+    act(() => button('Apply suggestion')!.click())
+    expect(onApply).toHaveBeenCalledWith(suggestion, { name: 'Alice Example', email: 'alice@example.com' })
     const saved = JSON.parse(window.localStorage.getItem(PREFS_KEY)!)
     expect(saved.mergeName).toBe('Alice Example')
     expect(saved.mergeEmail).toBe('alice@example.com')
-    expect(host.querySelector('[data-testid="commit-identity-form"]')).toBeNull()
+    expect(host.querySelector('[data-testid="commit-identity-fields"]')).toBeNull()
   })
 
   it('still says why when the viewer can never apply', () => {
@@ -375,6 +381,7 @@ describe('a suggestion in Conversation (QW4-026)', () => {
   it('offers Apply and Add to batch, and applies and batches', () => {
     const onApply = vi.fn()
     const onToggleBatch = vi.fn()
+    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ mergeName: 'Alice Example', mergeEmail: 'alice@example.com' }))
     // The text the page shows (a mirrored comment's, its banner stripped) still carries the suggestion.
     act(() => root.render(<SuggestedBody comment={suggestion} suggestions={actions({ onApply, onToggleBatch })} source={`Mirrored.\n\n${suggestion.body}`} />))
     expect(host.textContent).toContain('Mirrored.')
@@ -382,7 +389,7 @@ describe('a suggestion in Conversation (QW4-026)', () => {
     expect(host.textContent).toContain('echo "HELLO, $name"')
     expect(host.textContent).toContain('echo "HELLO, $name!"')
     act(() => button('Apply suggestion')!.click())
-    expect(onApply).toHaveBeenCalledWith(suggestion)
+    expect(onApply).toHaveBeenCalledWith(suggestion, { name: 'Alice Example', email: 'alice@example.com' })
     act(() => button('Add to batch')!.click())
     expect(onToggleBatch).toHaveBeenCalledWith(suggestion)
   })

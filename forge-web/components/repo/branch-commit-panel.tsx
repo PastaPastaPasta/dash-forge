@@ -354,12 +354,6 @@ export function BranchRunSlot({ at }: { at: BranchRunAt }): JSX.Element | null {
   return run.at === at && run.view !== null ? <div className="mt-2 w-full">{run.view}</div> : null
 }
 
-/** The merge identity a browser commit is authored with, or null when not set (Settings). */
-export function useCommitIdentity(): { name: string; email: string } | null {
-  const [prefs] = usePrefs()
-  return mergeIdentityValid(prefs) ? { name: prefs.mergeName.trim(), email: prefs.mergeEmail.trim() } : null
-}
-
 /** What is wrong with a commit name or email, as `mergeIdentityValid` judges them; null when usable. */
 function commitNameProblem(name: string): string | null {
   return name.trim() === '' ? 'Enter your commit name.' : /[<>\n]/.test(name) ? "A commit name can't contain < or >." : null
@@ -373,9 +367,9 @@ function commitEmailProblem(email: string): string | null {
  * of it, with no Save of their own. As Commit is clicked, `take()` returns the identity saved in
  * this browser, or the typed one once it is usable (else says what is wrong at the field and
  * focuses it); `keep()` then saves a typed one as Settings → Commit identity does. `fields` is null
- * once an identity is saved.
+ * once an identity is saved, and with `untilTried` also until the first click (one per suggestion).
  */
-export function useCommitIdentityFields(): {
+export function useCommitIdentityFields({ untilTried = false }: { untilTried?: boolean } = {}): {
   readonly fields: JSX.Element | null
   readonly take: () => { name: string; email: string } | null
   readonly keep: (who: { name: string; email: string }) => void
@@ -416,7 +410,7 @@ export function useCommitIdentityFields(): {
     if (saved === null) update({ mergeName: who.name, mergeEmail: who.email })
   }
   const fields =
-    saved !== null ? null : (
+    saved !== null || (untilTried && !tried) ? null : (
       <div className="w-full space-y-2 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="commit-identity-fields">
         <p id={`${id}-why`} className="text-dense text-anvil-700 dark:text-anvil-200">
           A browser commit is authored with your name and email.
@@ -482,80 +476,6 @@ export function useCommitIdentityFields(): {
       </div>
     )
   return { fields, take, keep, current: saved ?? { name, email } }
-}
-
-/**
- * Where a browser commit needs the viewer's name and email and none are set (QW-065): says so, and
- * opens a form right here (kept in this browser, the same setting as Settings → Commit identity),
- * so a batch collected on the page is not lost to a trip to Settings.
- */
-export function CommitIdentityPrompt({
-  what,
-  lead = 'A browser commit is authored with your name and email',
-}: {
-  what: string
-  lead?: string
-}): JSX.Element {
-  const [prefs, update] = usePrefs()
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState(prefs.mergeName)
-  const [email, setEmail] = useState(prefs.mergeEmail)
-  const id = useId()
-  const valid = mergeIdentityValid({ mergeName: name, mergeEmail: email })
-  if (!open) {
-    return (
-      <span className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="commit-identity-prompt">
-        {lead}: set them to {what}.{' '}
-        <button
-          type="button"
-          className="font-medium underline"
-          onClick={() => {
-            setName(prefs.mergeName)
-            setEmail(prefs.mergeEmail)
-            setOpen(true)
-          }}
-        >
-          Set name and email
-        </button>
-      </span>
-    )
-  }
-  return (
-    <form
-      className="w-full space-y-2 rounded-md border border-anvil-200 p-3 dark:border-anvil-750"
-      data-testid="commit-identity-form"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!valid) return
-        update({ mergeName: name.trim(), mergeEmail: email.trim() })
-        setOpen(false)
-      }}
-    >
-      <div className="flex flex-wrap items-end gap-2">
-        <label htmlFor={`${id}-name`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
-          Commit name
-          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Alice Example" className="h-8 w-48" autoFocus />
-        </label>
-        <label htmlFor={`${id}-email`} className="grid gap-1 text-[12px] text-anvil-600 dark:text-anvil-300">
-          Commit email
-          <Input id={`${id}-email`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="alice@example.com" className="h-8 w-56" />
-        </label>
-        <Button type="submit" size="sm" variant="primary" disabled={!valid}>
-          Save
-        </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
-      </div>
-      <p className="text-[11px] text-anvil-500 dark:text-anvil-400">
-        Kept in this browser, like git&apos;s user.name and user.email (also in{' '}
-        <Link href="/settings/" className="underline">
-          Settings
-        </Link>{' '}
-        → Commit identity).
-      </p>
-    </form>
-  )
 }
 
 /** Build the commit applying `comments`' suggestions on the PR head, reviewer names from DPNS. */
@@ -715,12 +635,11 @@ export function useSuggestions({
   write: { can: boolean; known: boolean }
   /** Write access to the source branch alone (deleting it after a merge needs only this). */
   branchWrite: { can: boolean; known: boolean }
-  who: { name: string; email: string } | null
 } {
   const { sdk, network } = useSdk()
   const [confirm, confirmDialog] = useConfirmAction()
   const [batch, setBatch] = useState<ReadonlySet<string>>(new Set())
-  const who = useCommitIdentity()
+  const batchIdentity = useCommitIdentityFields()
   const branchWrite = useSourceWrite(pull.state.open ? source ?? (pull.sourceId === repo.repoId ? repo : null) : null, pull.sourceRefName)
   const headRoute = isAuthor || isMember
   const write = { can: branchWrite.can && headRoute, known: branchWrite.known }
@@ -747,8 +666,8 @@ export function useSuggestions({
   )
   const texts = useHeadTexts(headReader, pull.headOid, paths)
   const privateRepo = repo.visibility === 'private' || target?.visibility === 'private'
-  // Why this viewer can never apply here (the commit identity is not such a reason: it is set
-  // right beside the Apply button).
+  // Why this viewer can never apply here (the commit identity is not such a reason: Apply asks
+  // for it).
   const why = !signedIn
     ? 'Sign in to apply suggestions.'
     : privateRepo
@@ -763,13 +682,13 @@ export function useSuggestions({
             ? "The branch has moved past this PR's head: update the PR head (above) first."
             : null
   const canApply = signedIn && !privateRepo && pull.state.open && write.can && !branchAhead
-  // Apply needs the name and email, the head's objects, and no other commit running.
-  const ready = who !== null && headReader !== null && headOnly !== null && !runner.busy
+  // Apply needs the head's objects and no other commit running (the name and email it asks for).
+  const ready = headReader !== null && headOnly !== null && !runner.busy
   // Apply reads the latest reader, identity and suggestions through a ref: the actions object
   // below stays the same between renders unless what it shows changes (the diff's lines are
   // re-rendered only then).
-  const runConfirmedRef = useRef<(confirmed: readonly SuggestionComment[], expectedHead: string, at: BranchRunAt) => void>(() => undefined)
-  runConfirmedRef.current = (confirmed, expectedHead, at) => {
+  const runConfirmedRef = useRef<(confirmed: readonly SuggestionComment[], expectedHead: string, at: BranchRunAt, who: { name: string; email: string }) => void>(() => undefined)
+  runConfirmedRef.current = (confirmed, expectedHead, at, who) => {
     if (pull.headOid !== expectedHead) {
       toast({ tone: 'warn', title: 'The branch moved; review the suggestion again.' })
       return
@@ -786,13 +705,13 @@ export function useSuggestions({
       toast({ tone: 'warn', title: 'The suggestion changed; review it again.' })
       return
     }
-    if (headReader === null || who === null || sdk === null || runner.busy) return
+    if (headReader === null || sdk === null || runner.busy) return
     const key = `suggest:${pull.headOid}:${confirmed.map((c) => c.id).sort().join(',')}`
     void runner.run(key, `Apply ${confirmed.length} suggestion${confirmed.length === 1 ? '' : 's'}`, () => buildSuggestionCommit(sdk, network, headReader, pull.headOid, confirmed, who), at)
   }
-  const applyRef = useRef<(ids: readonly string[], at: BranchRunAt) => void>(() => undefined)
-  applyRef.current = (ids, at) => {
-    if (!canApply || headReader === null || who === null || sdk === null) return
+  const applyRef = useRef<(ids: readonly string[], at: BranchRunAt, who: { name: string; email: string }) => void>(() => undefined)
+  applyRef.current = (ids, at, who) => {
+    if (!canApply || headReader === null || sdk === null) return
     const chosen = suggestive.filter((c) => ids.includes(c.id)).map(asSuggestion)
     if (chosen.length === 0) return
     const expectedHead = pull.headOid
@@ -804,17 +723,16 @@ export function useSuggestions({
         confirmLabel: chosen.length === 1 ? 'Apply suggestion' : `Apply ${chosen.length} suggestions`,
         tone: 'primary',
       }).then((ok) => {
-        if (ok) runConfirmedRef.current(chosen, expectedHead, at)
+        if (ok) runConfirmedRef.current(chosen, expectedHead, at, who)
       })
       return
     }
-    runConfirmedRef.current(chosen, expectedHead, at)
+    runConfirmedRef.current(chosen, expectedHead, at, who)
   }
   const actions = useMemo<SuggestionActions>(
     () => ({
       canApply,
       why,
-      needsIdentity: who === null,
       ready,
       original: (a) => linesAt(texts.get(a.path), a, pull.headOid),
       want,
@@ -828,9 +746,9 @@ export function useSuggestions({
           else next.add(c.id)
           return next
         }),
-      onApply: (c) => applyRef.current([c.id], `comment:${c.id}`),
+      onApply: (c, who) => applyRef.current([c.id], `comment:${c.id}`, who),
     }),
-    [canApply, why, who, ready, pull.headOid, texts, want, applied, batch],
+    [canApply, why, ready, pull.headOid, texts, want, applied, batch],
   )
   // The bar stays while its run is shown (a batch that just landed is empty: its result stays).
   const barRun = runner.at === 'batch' ? runner.view : null
@@ -841,6 +759,7 @@ export function useSuggestions({
         data-testid="suggestion-batch"
       >
         {barRun}
+        {batch.size > 0 && canApply ? batchIdentity.fields : null}
         {batch.size > 0 ? (
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-dense font-medium">
@@ -851,13 +770,23 @@ export function useSuggestions({
             <Button size="sm" variant="ghost" onClick={() => setBatch(new Set())} disabled={runner.busy}>
               Clear
             </Button>
-            <Button size="sm" variant="primary" onClick={() => applyRef.current([...batch], 'batch')} loading={runner.busy} disabled={!canApply || !ready}>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                const who = batchIdentity.take()
+                if (who === null) return
+                batchIdentity.keep(who)
+                applyRef.current([...batch], 'batch', who)
+              }}
+              loading={runner.busy}
+              disabled={!canApply || !ready}
+            >
               Apply {batch.size} suggestion{batch.size === 1 ? '' : 's'} in one commit
             </Button>
-            {canApply && who === null ? <CommitIdentityPrompt what="apply the batch" /> : null}
           </div>
         ) : null}
       </div>
     )
-  return { actions, bar, confirmDialog, runner, write, branchWrite, who }
+  return { actions, bar, confirmDialog, runner, write, branchWrite }
 }

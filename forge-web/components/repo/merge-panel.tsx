@@ -57,16 +57,15 @@ import { StorageRow, useMergeUpload } from '@/components/repo/merge-upload'
 import { StepRow, type StepState } from '@/components/repo/step-list'
 import { widenEstimate, type PackEstimate } from '@/lib/storage/merge-choice'
 import { UnlockMore } from '@/components/auth/unlock-more'
-import { mergeIdentityValid } from '@/lib/view/prefs'
 import { MERGE_UNCONFIRMED } from '@/lib/view/merge-recheck'
-import { CommitIdentityPrompt } from '@/components/repo/branch-commit-panel'
+import { useCommitIdentityFields } from '@/components/repo/branch-commit-panel'
 import { PublishDialog } from '@/components/repo/publish-dialog'
 import { authorName, historyChanges, namesBranch, readAllowList, scanChanges, withCoAuthors, type PublishScan } from '@/lib/view/publish'
 import type { FileChange } from '@/lib/view/commit-log'
 import { useAsync } from '@/hooks/use-async'
 import { branchName, headOidsOf, readCommit, type DiffSides, type ObjectReader } from '@/lib/view'
 import { useSdk } from '@/hooks/use-sdk'
-import { useMinWidth, usePrefs } from '@/hooks/use-prefs'
+import { useMinWidth } from '@/hooks/use-prefs'
 import { useAuth } from '@/contexts/auth-context'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Button } from '@/components/ui/button'
@@ -248,7 +247,9 @@ export function MergePanel({
   // A locked member sees the merge box as it stands; the button unlocks first (QW2-033).
   const unlockFirst = signer === null && sessionLocked
   const guard = useWriteGuard()
-  const [prefs] = usePrefs()
+  // The merger's name and email, as saved or typed so far (asked for in the box; saved on click).
+  const identity = useCommitIdentityFields()
+  const author = { name: identity.current.name.trim(), email: identity.current.email.trim() }
   const wide = useMinWidth(1024)
   const { upload, question: storageQuestion, questionStep, choiceFor, begin, storageNeedsUnlock, ownerStorageUnset } = useMergeUpload(repo)
   // The check sizes the pack (an upper bound): the Storage row prices it before the merge starts.
@@ -304,7 +305,7 @@ export function MergePanel({
   // Publishing offers Squash and publish, or Publish with history (the plan's merge): no other.
   const pickedHere = publish !== undefined && (picked === 'no-ff' || picked === 'rebase') ? null : picked
   const method: Method = pickedHere === 'no-ff' && !ffPossible ? 'merge' : pickedHere ?? preferred
-  const committer = `${prefs.mergeName.trim()} <${prefs.mergeEmail.trim()}>`
+  const committer = `${author.name} <${author.email}>`
   const [squashText, setSquashText] = useState<string | null>(null)
   const squash = squashDraft(pull, squashAuthors, committer, squashText)
   // Publishing: no co-author lines unless the publisher opts in (their emails become public).
@@ -343,14 +344,14 @@ export function MergePanel({
       title: publicTitle,
       // Only an edited message: the default is the engine's own (the same bytes).
       ...(mergeText !== null && writesMergeCommit ? { message: mergeText } : {}),
-      author: { name: prefs.mergeName.trim(), email: prefs.mergeEmail.trim() },
+      author: { name: author.name, email: author.email },
       headInBase: sameRepo,
       // The PR's author authors the squash; the merger commits it (QW4-008).
       ...(method === 'squash' ? { squash: { message: squashMsg, ...(squashByName !== null && squashByEmail !== null ? { author: { name: squashByName, email: squashByEmail } } : {}) } } : {}),
       ...(method === 'no-ff' ? { noFastForward: true as const } : {}),
       ...(method === 'rebase' ? { rebase: true as const } : {}),
     }),
-    [baseTipOid, head, pull.number, sourceLabel, publicTitle, mergeText, writesMergeCommit, prefs.mergeName, prefs.mergeEmail, sameRepo, method, squashMsg, squashByName, squashByEmail],
+    [baseTipOid, head, pull.number, sourceLabel, publicTitle, mergeText, writesMergeCommit, author.name, author.email, sameRepo, method, squashMsg, squashByName, squashByEmail],
   )
   // Widened for the real commit's identity (author and committer) and the squash message as it
   // is now: the check used a placeholder identity and the message of the moment.
@@ -490,7 +491,7 @@ export function MergePanel({
               `Can't rebase: ${sized.reason ?? 'a commit does not apply cleanly'} (${sized.conflictPaths.slice(0, 5).join(', ')}${sized.conflictPaths.length > 5 ? ', …' : ''}). git's rebase stops there too: pick another method, or rebase the PR's branch yourself (\`dg pr checkout\`).`
             : `Can't rebase in the browser: ${sized?.reason ?? rebaseCheck}. Rebase with \`dg pr merge --rebase\`, or pick another method.`
   // Only a written commit is authored; a fast-forward (a rebase's included) writes none.
-  const identityOk = (button.kind !== 'merge-commit' && method === 'merge') || (method === 'rebase' && rebaseCheck === 'fast-forward') || mergeIdentityValid(prefs)
+  const needsIdentity = !((button.kind !== 'merge-commit' && method === 'merge') || (method === 'rebase' && rebaseCheck === 'fast-forward'))
   // The plan's own method bit (ff 1, merge commit 2), squash (4) or rebase (8): what the policy is checked against.
   const planBit = method === 'rebase' ? 8 : method === 'no-ff' ? 2 : button.kind === 'fast-forward' ? 1 : button.kind === 'merge-commit' ? 2 : 0
   const mergeMsgProblem = writesMergeCommit && mergeMsg.trim() === '' ? 'Write a commit message to merge.' : null
@@ -645,6 +646,12 @@ export function MergePanel({
       guard.check(agreedCost, 'core', 'merge this pull request')
       return
     }
+    // The name and email typed in the box are checked and saved by this click, which goes on.
+    if (needsIdentity) {
+      const who = identity.take()
+      if (who === null) return
+      identity.keep(who)
+    }
     // A retry resumes the merge it started with (and its bypass, already confirmed).
     if (failure !== null) void start(bypassed)
     else if (publish !== undefined) setPublishing(true)
@@ -731,7 +738,7 @@ export function MergePanel({
                 variant={gate.bypassing && failure === null ? 'danger' : 'primary'}
                 onClick={onMergeClick}
                 loading={busy}
-                disabled={!unlockFirst && ((!gate.enabled && failure === null) || !identityOk || !methodAllowed || busy || newTip !== null || guard.disabledReason !== null || publicReader === null)}
+                disabled={!unlockFirst && ((!gate.enabled && failure === null) || !methodAllowed || busy || newTip !== null || guard.disabledReason !== null || publicReader === null)}
                 aria-describedby={gate.reason !== null ? 'merge-gate-reason' : undefined}
                 data-testid="merge-submit"
               >
@@ -894,17 +901,11 @@ export function MergePanel({
           ) : null}
         </fieldset>
       ) : null}
-      {mergeable && !identityOk ? (
-        // Set right here, as the suggestion batch and "Update branch" do (QW4-027): a trip to
-        // Settings would leave the page and the merge box's choices.
-        <div className="mt-2" data-testid="merge-identity">
-          {method === 'squash' ? (
-            <CommitIdentityPrompt what="squash and merge" lead="A browser squash is committed with your name and email" />
-          ) : method === 'rebase' ? (
-            <CommitIdentityPrompt what="rebase and merge" lead="A browser rebase commits each of the PR's commits again with your name and email" />
-          ) : (
-            <CommitIdentityPrompt what="merge" lead="A browser merge commit is authored with your name and email" />
-          )}
+      {mergeable && needsIdentity && newTip === null && identity.fields !== null ? (
+        // Typed right here, as the file editor's commit does (QW4-027): a trip to Settings would
+        // leave the page and the merge box's choices.
+        <div className="mt-3" data-testid="merge-identity">
+          {identity.fields}
         </div>
       ) : null}
       {mergeable && storageNeedsUnlock ? (
