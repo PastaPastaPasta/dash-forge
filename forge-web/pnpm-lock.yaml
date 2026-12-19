@@ -12,11 +12,11 @@ importers:
         specifier: ^8.0.1
         version: 8.0.1
       '@dashevo/evo-sdk':
-        specifier: 5.1.0
-        version: 5.1.0
+        specifier: 5.1.2
+        version: 5.1.2
       '@dashevo/wasm-sdk':
-        specifier: 5.1.0
-        version: 5.1.0
+        specifier: 5.1.2
+        version: 5.1.2
       '@libp2p/interface':
         specifier: ^3.4.0
         version: 3.4.0
@@ -216,12 +216,12 @@ packages:
     resolution: {integrity: sha512-Vd/9EVDiu6PPJt9yAh6roZP6El1xHrdvIVGjyBsHR0RYwNHgL7FJPyIIW4fANJNG6FtyZfvlRPpFI4ZM/lubvw==}
     engines: {node: '>=18'}
 
-  '@dashevo/evo-sdk@5.1.0':
-    resolution: {integrity: sha512-kzLw7y4mG1oyy/MTgYmRtEIH2Tq4NN8dTv4HzJ5nNIbHgxLm6IKhVM+2rrTWo5RDNnrhiUBqA96J0y9ACQ3tpw==}
+  '@dashevo/evo-sdk@5.1.2':
+    resolution: {integrity: sha512-5IPP4QOJzdOyXEZXjac7iln3ie1yGNll3HqX8Ij+vz3k3apqfQ6O8mnXaL4Ze/HQ7WA+fZojI7w9hYaWIh02Ow==}
     engines: {node: '>=22'}
 
-  '@dashevo/wasm-sdk@5.1.0':
-    resolution: {integrity: sha512-il/S+oIYYZE57G8hyjEaNUi5g7f8SqNQ0MKG3F9RCDST241a+CjNeP4aBYKtCt7EKqhbNKrB5aq1GUSUvIVYgw==}
+  '@dashevo/wasm-sdk@5.1.2':
+    resolution: {integrity: sha512-M7fCefKHDOb/EwTJrYxOeQEB+pGAvlaHUgcKapLFodZ5HU9vgIDM3jBVH3dx3EHkNy2TREZ4EXlVfbRYGG3GNg==}
     engines: {node: '>=22'}
 
   '@dnsquery/dns-packet@6.1.1':
@@ -3030,11 +3030,11 @@ snapshots:
 
   '@csstools/css-tokenizer@3.0.4': {}
 
-  '@dashevo/evo-sdk@5.1.0':
+  '@dashevo/evo-sdk@5.1.2':
     dependencies:
-      '@dashevo/wasm-sdk': 5.1.0
+      '@dashevo/wasm-sdk': 5.1.2
 
-  '@dashevo/wasm-sdk@5.1.0': {}
+  '@dashevo/wasm-sdk@5.1.2': {}
 
   '@dnsquery/dns-packet@6.1.1':
     dependencies:

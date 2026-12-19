@@ -130,7 +130,7 @@ Protocol reference: `dash-threshold-identity` `docs/PROTOCOL.md` and `src/{util,
 
 **Same bytes from both clients.** A transition is built the way evo-sdk builds it: document base transition version 1, identifier and byte properties as plain byte arrays, integers as 64-bit. What is proven, for every write Forge signs (`repo` create and replace, `maintainer`, `writer`, `topic` and `runner` create and delete, `config` create, `profile` create and replace, which covers repository creation, member changes, role changes, listing edits, topics, runners and profiles):
 
-- forge-web's builder (`lib/org/transition.ts`) gives byte-identical unsigned bytes and bytes to sign under evo-sdk 5.0.3 and Forge's pin (5.1.0), and each SDK decodes and re-encodes the other's bytes, unsigned and signed, to the same bytes (`tools/org-vectors`, CI job `org-vectors`).
+- forge-web's builder (`lib/org/transition.ts`) gives byte-identical unsigned bytes and bytes to sign under evo-sdk 5.0.3 and Forge's pin (5.1.0 when this was checked; the CI job runs against the current pin), and each SDK decodes and re-encodes the other's bytes, unsigned and signed, to the same bytes (`tools/org-vectors`, CI job `org-vectors`).
 - The bytes do not depend on the protocol version: 5.1.0 builds the same bytes at protocol 14 (mainnet) and 15 (testnet). evo-sdk 5.0.3 does not know protocol 15: it builds the same bytes for every delete and replace at it, and refuses to build a create at it ("unknown platform version: 15").
 - dg (forge-core `platform::org`) rebuilds every one of them byte for byte from its intent, at protocols 14 and 15, and produces the same intent `document`.
 

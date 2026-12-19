@@ -1119,16 +1119,16 @@ fn security_policy_in(dir: &Path, commit: &str) -> Result<Option<&'static str>> 
 const VIEW_REFS_SHOWN: usize = 10;
 
 /// `repo view`'s refs (QW4-063: every ref, unsorted, 606 lines for dashpay/dash): the
-/// branches, the default one first and the rest by name (digit runs as numbers), and the tags
-/// in release order (`forge_core::collab::v2::tag_order`, as `dg release list` and the web
-/// order them), each up to [`VIEW_REFS_SHOWN`] with the rest counted; other refs (a mirror's
-/// PR heads) only counted. A diverged ref is always listed, wherever it falls: it is the one
+/// branches, the default one first and the rest by short name (`compare_ref_names`), and the
+/// tags in tag-list order (`tag_name_order`: plain versions, then each prefixed line, highest
+/// first), as the web's ref switcher and branches/tags pages order them, each up to
+/// [`VIEW_REFS_SHOWN`] with the rest counted; other refs (a mirror's PR heads) only counted. A diverged ref is always listed, wherever it falls: it is the one
 /// that needs action. `--json` lists every ref.
 fn ref_summary(
     refs: &[(String, forge_core::rules::RefState)],
     default_branch: Option<&str>,
 ) -> Vec<String> {
-    use forge_core::collab::v2::{natural_order, tag_order};
+    use forge_core::collab::v2::{compare_ref_names, tag_name_order};
     use forge_core::rules::RefState;
     type Ref = (String, RefState);
     let diverged = |r: &&Ref| matches!(r.1, RefState::Diverged { .. });
@@ -1141,13 +1141,15 @@ fn ref_summary(
     branches.sort_by(|a, b| {
         (Some(&a.0) != default_ref.as_ref())
             .cmp(&(Some(&b.0) != default_ref.as_ref()))
-            .then_with(|| natural_order(&a.0, &b.0))
+            .then_with(|| {
+                compare_ref_names(&short(&a.0, "refs/heads/"), &short(&b.0, "refs/heads/"))
+            })
     });
     let mut tags: Vec<&Ref> = refs
         .iter()
         .filter(|(n, _)| n.starts_with("refs/tags/"))
         .collect();
-    tags.sort_by(|a, b| tag_order(&short(&a.0, "refs/tags/"), &short(&b.0, "refs/tags/")));
+    tags.sort_by(|a, b| tag_name_order(&short(&a.0, "refs/tags/"), &short(&b.0, "refs/tags/")));
     let others: Vec<&Ref> = refs
         .iter()
         .filter(|(n, _)| !n.starts_with("refs/heads/") && !n.starts_with("refs/tags/"))
@@ -1584,23 +1586,29 @@ mod tests {
         let mut refs = vec![
             at("refs/tags/v0.1"),
             at("refs/heads/zeta"),
+            at("refs/heads/_wip"),
+            at("refs/heads/abc"),
             at("refs/heads/master"),
         ];
         refs.extend((0..15).map(|i| at(&format!("refs/tags/v1.{i:02}"))));
         refs.extend((0..30).map(|i| at(&format!("refs/mirror/pull/{i}/head"))));
         let lines = ref_summary(&refs, Some("master"));
-        assert_eq!(lines[0], "  branches:       2");
+        assert_eq!(lines[0], "  branches:       4");
         assert_eq!(lines[1], "    master  aaaaaaaaaaaa");
-        assert_eq!(lines[2], "    zeta  aaaaaaaaaaaa");
-        assert_eq!(lines[3], "  tags:           16");
-        assert_eq!(lines[4], "    v1.14  aaaaaaaaaaaa");
-        assert_eq!(lines[14], "    … and 6 more");
-        assert_eq!(lines[15], "  other refs:     30");
-        assert!(lines[16].contains("`--json` lists every ref"));
-        assert_eq!(lines.len(), 17);
+        // by short name, as the web: `abc` before `_wip` (separators dropped)
+        assert_eq!(lines[2], "    abc  aaaaaaaaaaaa");
+        assert_eq!(lines[3], "    _wip  aaaaaaaaaaaa");
+        assert_eq!(lines[4], "    zeta  aaaaaaaaaaaa");
+        assert_eq!(lines[5], "  tags:           16");
+        assert_eq!(lines[6], "    v1.14  aaaaaaaaaaaa");
+        assert_eq!(lines[16], "    … and 6 more");
+        assert_eq!(lines[17], "  other refs:     30");
+        assert!(lines[18].contains("`--json` lists every ref"));
+        assert_eq!(lines.len(), 19);
 
-        // Release order: a release above its pre-releases, `v0.10` above `v0.9`, a hyphen
-        // before the version (`jq-1.7.1`) read as the name, not a pre-release.
+        // Tag-list order: a release above its pre-releases, `v0.10` above `v0.9`, a hyphen
+        // before the version (`jq-1.7.1`) read as the name, not a pre-release, and plain
+        // versions ahead of a prefixed line (`jq-`), as the web lists them.
         let names = [
             "v24.0.0-rc.2",
             "v0.9",
@@ -1625,10 +1633,10 @@ mod tests {
                 "v24.0.0",
                 "v24.0.0-rc.10",
                 "v24.0.0-rc.2",
-                "jq-1.7.1",
-                "jq-1.7.1-rc1",
                 "v0.10",
-                "v0.9"
+                "v0.9",
+                "jq-1.7.1",
+                "jq-1.7.1-rc1"
             ]
         );
 

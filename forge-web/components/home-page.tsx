@@ -34,7 +34,7 @@ import { useThreadStatesRead } from '@/hooks/use-thread-states'
 import { listReposByOwner, plural, timeAgo, type DiscoveredRepo } from '@/lib/view'
 import { INVITEE_PARAM, type PendingInviteRow } from '@/lib/view/home-invites'
 import { HOME_REPOS, HOME_STATE_HOLD_MS, RETURNING_ATTR, homeAction, homeRepos, homeStateThreads, homeStatesPending, homeThreads } from '@/lib/view/home'
-import { groupThreads, type InboxItem, type InboxThread, type ItemReason } from '@/lib/view/inbox'
+import { groupThreads, headlineItem, type InboxThread, type ItemReason } from '@/lib/view/inbox'
 import type { RowState } from '@/lib/view/thread-state'
 import { cn } from '@/lib/utils'
 
@@ -181,7 +181,7 @@ function ThreadList({ threads, states, onRead, testId }: { threads: readonly Inb
   return (
     <ul className="divide-y divide-anvil-200 overflow-hidden rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid={testId}>
       {threads.map((t) => {
-        const latest = t.items[0] as InboxItem
+        const latest = headlineItem(t)
         const why = t.items.map((i) => (i.reason ? REASON[i.reason] : undefined)).find((r) => r !== undefined)
         return (
           <li key={t.key} className="relative flex items-start gap-3 px-3 py-2.5 sm:px-4" data-testid="home-thread">

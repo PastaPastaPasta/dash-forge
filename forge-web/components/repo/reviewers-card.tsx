@@ -14,12 +14,13 @@ import { Check, Clock, Eye, MessageSquare, MinusCircle, RotateCcw, X, XCircle } 
 import type { Membership } from '@/lib/rules/v2'
 import { standingLabel, type ImportedReviewer, type ReviewerCardRow, type Standing } from '@/lib/view/review-fold'
 import type { ImportedVerdict } from '@/lib/repo/provenance'
-import { isIdentityId, shortId } from '@/lib/utils'
+import { shortId } from '@/lib/utils'
 import { Author } from '@/components/author'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Oid } from '@/components/ui/oid'
 import { CheckMark } from '@/components/repo/issue-bits'
+import { PersonField } from '@/components/repo/person-field'
 import { cn } from '@/lib/utils'
 
 function StandingIcon({ state }: { state: Standing }): JSX.Element {
@@ -74,11 +75,15 @@ function ImportedReviewers({ reviewers }: { reviewers: readonly ImportedReviewer
   )
 }
 
+export const AUTHOR_CANT_REVIEW = "The pull request's author can't review it."
+export const ALREADY_REQUESTED = 'Already asked to review.'
+
 export function ReviewersCard({
   rows: allRows,
   imported = [],
   mirrorOnly,
   members,
+  participants = [],
   author,
   headOid,
   membersKnown,
@@ -93,6 +98,8 @@ export function ReviewersCard({
   /** Signers all of whose reviews were imported (the mirror identity): their row is left out unless requested. */
   mirrorOnly?: ReadonlySet<string>
   members: readonly Membership[]
+  /** The PR's commenters and reviewers, offered after the members. */
+  participants?: readonly string[]
   author: string
   headOid: string
   /** The membership was read (else standings are not shown). */
@@ -109,11 +116,14 @@ export function ReviewersCard({
   // Keyed by the review being dismissed, not the reviewer (QW2-047): once it is dismissed, the
   // reviewer's older verdict that resurfaces is another review, and the form does not follow it.
   const [dismissing, setDismissing] = useState<{ id: string; reason: string } | null>(null)
-  const [other, setOther] = useState('')
   const rows = mirrorOnly === undefined ? allRows : allRows.filter((r) => r.requested || !mirrorOnly.has(r.identity))
   const listed = new Set(rows.filter((r) => r.requested).map((r) => r.identity))
   // Members first (their approvals count), never the author.
-  const candidates = [...members].sort((a, b) => (a.role === b.role ? 0 : a.role === 'maintainer' ? -1 : 1)).filter((m) => m.identity !== author)
+  const memberIds = new Set(members.map((m) => m.identity))
+  const candidates: readonly { identity: string; role: string | null }[] = [
+    ...[...members].sort((a, b) => (a.role === b.role ? 0 : a.role === 'maintainer' ? -1 : 1)),
+    ...[...new Set(participants)].filter((p) => p !== '' && !memberIds.has(p) && mirrorOnly?.has(p) !== true).map((identity) => ({ identity, role: null })),
+  ].filter((m) => m.identity !== author)
   return (
     <div data-testid="reviewers-card">
       {!membersKnown ? <p className="text-anvil-500 dark:text-anvil-400">Couldn&apos;t read the members, so standings are unknown.</p> : null}
@@ -200,45 +210,43 @@ export function ReviewersCard({
           </button>
           {picking ? (
             <div className="mt-2 space-y-1 rounded-md border border-anvil-200 p-2 dark:border-anvil-750" role="group" aria-label="Request a reviewer">
-              {candidates.map((m) => {
-                const on = listed.has(m.identity)
-                return (
-                  <button
-                    key={m.identity}
-                    type="button"
-                    aria-pressed={on}
-                    // The picker closes on a choice (QW3-049): the request then shows in the list above.
-                    onClick={() => {
-                      setPicking(false)
-                      onRequest(m.identity, on)
-                    }}
-                    title={on ? 'Remove the review request' : 'Request a review'}
-                    className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
-                    data-testid="reviewer-option"
-                    data-identity={m.identity}
-                  >
-                    <CheckMark on={on} />
-                    <Author identityId={m.identity} link={false} />
-                    <span className="text-[11px] text-anvil-500 dark:text-anvil-400">{m.role}</span>
-                    {on ? <span className="ml-auto text-[11px] text-anvil-500 dark:text-anvil-400">Requested</span> : null}
-                  </button>
-                )
-              })}
-              <div className="flex gap-1 pt-1">
-                <Input aria-label="Request identity id" value={other} onChange={(e) => setOther(e.target.value)} placeholder="identity id" className="h-7 py-0 font-mono text-[12px]" />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={!isIdentityId(other.trim()) || other.trim() === author || listed.has(other.trim())}
-                  onClick={() => {
-                    const who = other.trim()
-                    setPicking(false)
-                    onRequest(who, false)
-                  }}
-                >
-                  Request
-                </Button>
+              <div className="max-h-56 space-y-1 overflow-auto">
+                {candidates.map((m) => {
+                  const on = listed.has(m.identity)
+                  return (
+                    <button
+                      key={m.identity}
+                      type="button"
+                      aria-pressed={on}
+                      // The picker closes on a choice (QW3-049): the request then shows in the list above.
+                      onClick={() => {
+                        setPicking(false)
+                        onRequest(m.identity, on)
+                      }}
+                      title={on ? 'Remove the review request' : 'Request a review'}
+                      className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
+                      data-testid="reviewer-option"
+                      data-identity={m.identity}
+                    >
+                      <CheckMark on={on} />
+                      <Author identityId={m.identity} link={false} />
+                      {m.role !== null ? <span className="text-[11px] text-anvil-500 dark:text-anvil-400">{m.role}</span> : null}
+                      {on ? <span className="ml-auto text-[11px] text-anvil-500 dark:text-anvil-400">Requested</span> : null}
+                    </button>
+                  )
+                })}
               </div>
+              <PersonField
+                label="Request a review by name or identity id"
+                action="Request"
+                onPick={(id) => {
+                  if (id === author) return AUTHOR_CANT_REVIEW
+                  if (listed.has(id)) return ALREADY_REQUESTED
+                  setPicking(false)
+                  onRequest(id, false)
+                  return null
+                }}
+              />
               <p className="text-[11px] text-anvil-500 dark:text-anvil-400">Only maintainers&apos; and writers&apos; approvals count.</p>
             </div>
           ) : null}

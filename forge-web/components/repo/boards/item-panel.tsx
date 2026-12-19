@@ -51,6 +51,7 @@ interface ItemDetail {
   readonly body: string
   readonly labels: readonly LabelDef[]
   readonly members: readonly string[]
+  readonly participants: readonly string[]
 }
 
 /** A labels or assignees change awaiting its confirm. */
@@ -183,10 +184,14 @@ function ItemBody({ state, spec, item, placement, home, addr, labels, onClose }:
       const repo = itemRepo.repo as RepoRef
       if (item.kind === 'issue') {
         const t = await loadIssueThread(sdk!, repo, item.number, network)
-        return t === null ? null : { body: t.issue.body, labels: t.labels, members: t.members.map((m) => m.identity) }
+        return t === null
+          ? null
+          : { body: t.issue.body, labels: t.labels, members: t.members.map((m) => m.identity), participants: [t.issue.author, ...t.timeline.flatMap((x) => (x.kind === 'comment' ? [x.comment.author] : []))] }
       }
       const t = await loadPullThread(sdk!, repo, item.number, network)
-      return t === null ? null : { body: t.pull.body, labels: t.labels, members: t.members.map((m) => m.identity) }
+      return t === null
+        ? null
+        : { body: t.pull.body, labels: t.labels, members: t.members.map((m) => m.identity), participants: [t.pull.author, ...t.comments.map((c) => c.author), ...t.reviews.map((r) => r.reviewer)] }
     },
     // Read again when the board's items show other labels or assignees (a change made here, or by someone else).
     [ready, item.id, itemRepo.repo?.repoId ?? '', item.labels.join('\n'), item.assignees.join(',')],
@@ -262,7 +267,7 @@ function ItemBody({ state, spec, item, placement, home, addr, labels, onClose }:
         <h3 id="item-panel-assignees" className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-anvil-500 dark:text-anvil-400">
           Assignees
         </h3>
-        <AssigneePicker assignees={item.assignees} members={detail.data?.members ?? []} canEdit={editMeta && caps.canAssign && detail.data != null} onApply={(change) => setPending({ kind: 'assignees', change })} />
+        <AssigneePicker assignees={item.assignees} members={detail.data?.members ?? []} participants={detail.data?.participants ?? [item.author]} canEdit={editMeta && caps.canAssign && detail.data != null} onApply={(change) => setPending({ kind: 'assignees', change })} />
       </section>
       {!atHome && signer !== null ? <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Labels and assignees of another repo&apos;s item are changed on its page.</p> : null}
 

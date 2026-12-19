@@ -112,8 +112,9 @@ function headline(p: ReleaseProvenance, tag: string): string {
 /**
  * How the card shows: red when altered; amber when the tag was moved back or pushed late, tags are
  * unprotected, or a signature fails (an unsigned tag is the usual case: New release makes a
- * lightweight one); folded to one line once every row is known good (tags protected, the signature
- * read); else open and neutral while something is still unknown.
+ * lightweight one); folded to one line when tags are protected, from the first paint: a signature
+ * still being read opens the card only if it then fails; else open and neutral while protection is
+ * unknown or the tag object could not be read.
  */
 export function provenanceLook({
   altered,
@@ -131,8 +132,12 @@ export function provenanceLook({
   if (altered) return 'altered'
   const sigFailed = sig?.kind === 'signed' && sig.state !== 'checking' && (sig.state === 'error' || sig.state.status !== 'verified')
   if (restored || lateTag || tagsProtected === false || sigFailed) return 'caution'
-  const sigSettled = sig !== null && sig.kind !== 'unknown' && !(sig.kind === 'signed' && sig.state === 'checking')
-  return tagsProtected === true && sigSettled ? 'folded' : 'open'
+  return tagsProtected === true && sig?.kind !== 'unknown' ? 'folded' : 'open'
+}
+
+/** The folded summary's quiet note while the signature is still being read. */
+export function foldedSignatureNote(sig: TagSignature | null): string | null {
+  return sig === null || (sig.kind === 'signed' && sig.state === 'checking') ? 'Checking the signature…' : null
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }): JSX.Element {
@@ -191,6 +196,7 @@ export function ReleaseProvenanceCard({ home, addr, list, tag }: { home: RepoHom
   const look = provenanceLook({ altered, restored: p.tag === 'restored', lateTag: p.lateTag, tagsProtected, sig })
   const caution = look === 'caution'
   const collapsible = look === 'folded'
+  const sigNote = collapsible && p.current !== null ? foldedSignatureNote(sig) : null
   const moved = p.current !== null && p.baseline !== null && p.current.oid !== p.baseline.oid
   const details = (
     <dl className="mt-2 divide-y divide-anvil-100 text-[13px] dark:divide-anvil-850">
@@ -273,6 +279,11 @@ export function ReleaseProvenanceCard({ home, addr, list, tag }: { home: RepoHom
             {headline(p, tag)}
             {assets !== null ? <> {assets}</> : null}
           </span>
+          {sigNote !== null ? (
+            <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="provenance-signature-note">
+              {sigNote}
+            </span>
+          ) : null}
         </summary>
         {details}
       </details>

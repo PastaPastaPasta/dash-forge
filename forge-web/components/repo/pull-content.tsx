@@ -194,7 +194,7 @@ import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { InlineCommentsProvider, SuggestedBody, type SuggestionActions, type ThreadActions } from '@/components/repo/inline-comments'
 import { LockToggle, LockedBanner, lockConfirm, lockStateText, lockViewerOf } from '@/components/repo/locked-banner'
 import { ReviewDrawer, StaleHeadNote, useReviewDraft, type NewerThanHead } from '@/components/repo/review-drawer'
-import { BranchCommitCost, BranchRunContext, CommitIdentityPrompt, buildUpdateBranch, useSourceWrite, useSuggestions } from '@/components/repo/branch-commit-panel'
+import { BranchCommitCost, BranchRunContext, buildUpdateBranch, useCommitIdentityFields, useSourceWrite, useSuggestions } from '@/components/repo/branch-commit-panel'
 import { PullMerge, useMergeSlot } from '@/components/repo/pull-merge'
 import { PullSourceCheckout } from '@/components/repo/pull-source-checkout'
 import type { CloseIssuesOption } from '@/components/repo/merge-panel'
@@ -971,6 +971,7 @@ function PullPage({
   // meanwhile, and a page view costs no reads.
   const hasComments = thread.comments.length > 0
   const hasReviews = thread.reviews.length > 0
+  const pullParticipants = [pull.author, ...thread.comments.map((c) => c.author), ...thread.reviews.map((r) => r.reviewer)]
   const firstsReady = (comment !== '' || pending !== null) && ready && sdk !== null && identity !== null
   const commentFirst = useFirstWrite(() => commentFirsts(sdk!, repo, pull.id, identity!, hasComments), [pull.id, identity ?? '', hasComments], firstsReady)
   const reviewFirst = useFirstWrite(() => reviewFirsts(sdk!, repo, identity!, hasReviews), [pull.id, identity ?? '', hasReviews], firstsReady)
@@ -1068,6 +1069,7 @@ function PullPage({
       />
     )
   }
+  const updateIdentity = useCommitIdentityFields()
   const suggest = useSuggestions({
     repo,
     source: sourceRef,
@@ -2198,26 +2200,24 @@ function PullPage({
                       </p>
                       {updateOpen && suggest.write.can && repo.visibility !== 'private' ? (
                         <div className="flex flex-wrap items-center gap-3 pl-5 text-dense text-anvil-800 dark:text-anvil-100">
-                          {suggest.who !== null ? (
-                            <>
-                              <BranchCommitCost isMember={caps.canPush} storage="" />
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                loading={suggest.runner.busy}
-                                // The branch is past the head: its ref update would be refused (QW2-007); the banner above moves the head first.
-                                disabled={headReader === null || comparison.headOnly === null || guard.disabledReason !== null || sync?.kind === 'ahead'}
-                                onClick={() => {
-                                  const who = suggest.who
-                                  if (headReader !== null && who !== null) void suggest.runner.run(`update:${pull.headOid}:${baseTipOid}`, 'Update branch', () => buildUpdateBranch(headReader, pull, baseTipOid, who))
-                                }}
-                              >
-                                Update branch
-                              </Button>
-                            </>
-                          ) : (
-                            <CommitIdentityPrompt what="update the branch" />
-                          )}
+                          {updateIdentity.fields}
+                          <BranchCommitCost isMember={caps.canPush} storage="" />
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            loading={suggest.runner.busy}
+                            // The branch is past the head: its ref update would be refused (QW2-007); the banner above moves the head first.
+                            disabled={headReader === null || comparison.headOnly === null || guard.disabledReason !== null || sync?.kind === 'ahead'}
+                            onClick={() => {
+                              if (headReader === null) return
+                              const who = updateIdentity.take()
+                              if (who === null) return
+                              updateIdentity.keep(who)
+                              void suggest.runner.run(`update:${pull.headOid}:${baseTipOid}`, 'Update branch', () => buildUpdateBranch(headReader, pull, baseTipOid, who))
+                            }}
+                          >
+                            Update branch
+                          </Button>
                         </div>
                       ) : null}
                     </section>
@@ -2553,6 +2553,7 @@ function PullPage({
                 imported={sourceReviewers.reviewers}
                 mirrorOnly={sourceReviewers.mirrorOnly}
                 members={thread.members}
+                participants={pullParticipants}
                 author={pull.author}
                 headOid={pull.headOid}
                 membersKnown={thread.approvals !== null}
@@ -2570,6 +2571,7 @@ function PullPage({
               <AssigneePicker
                 assignees={pull.state.assignees}
                 members={thread.members.map((m) => m.identity)}
+                participants={pullParticipants}
                 canEdit={canMember && caps.canAssign}
                 onApply={(change) => setPending({ kind: 'assignees', change })}
               />

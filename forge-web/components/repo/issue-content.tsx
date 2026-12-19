@@ -922,6 +922,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
           <AssigneePicker
             assignees={issue.state.assignees}
             members={members.map((m) => m.identity)}
+            participants={[issue.author, ...comments.map((c) => c.author)]}
             canEdit={caps.canAssign && !archived && guard.disabledReason === null}
             onApply={(change) => setPending({ kind: 'assignees', change })}
           />

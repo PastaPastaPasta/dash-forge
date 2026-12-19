@@ -14,12 +14,13 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import Link from 'next/link'
 import { Plus, Settings2, X, type LucideIcon } from 'lucide-react'
 import { LABEL_COLORS, LABEL_LIMITS, type LabelDef } from '@/lib/repo'
-import { isIdentityId, shortId } from '@/lib/utils'
+import { shortId } from '@/lib/utils'
 import { Author } from '@/components/author'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useEscapeLayer } from '@/components/ui/dialog'
 import { CheckMark, LabelChip } from '@/components/repo/issue-bits'
+import { PersonField } from '@/components/repo/person-field'
 import { cn } from '@/lib/utils'
 import type { Milestone } from '@/lib/rules/parity'
 import { onRadioGroupKeyDown, radioTabIndex } from '@/components/ui/radio-group'
@@ -240,23 +241,25 @@ export function MilestonePicker({
   )
 }
 
-/** The assignees, and for members a picker of the repo’s members (assign / unassign). */
+/** The assignees, and for members a picker of the repo’s members and the thread’s people (assign / unassign). */
 export function AssigneePicker({
   assignees,
   members,
+  participants = [],
   canEdit,
   onApply,
 }: {
   assignees: readonly string[]
   members: readonly string[]
+  /** The thread's author and commenters, offered after the members. */
+  participants?: readonly string[]
   canEdit: boolean
   /** The assignees to add and remove, together (one confirm). */
   onApply: (change: SetChange) => void
 }): JSX.Element {
   const picker = useDraftPicker(assignees, onApply)
   const { open, draft } = picker
-  const [other, setOther] = useState('')
-  const candidates = [...new Set([...assignees, ...members, ...draft])]
+  const candidates = [...new Set([...assignees, ...members, ...participants, ...draft])].filter((x) => x !== '')
   return (
     <div ref={picker.ref}>
       {assignees.length === 0 ? <p className="text-anvil-500 dark:text-anvil-400">No one assigned</p> : null}
@@ -274,39 +277,34 @@ export function AssigneePicker({
           </button>
           {open ? (
             <div className="mt-2 space-y-1 rounded-md border border-anvil-200 p-2 dark:border-anvil-750" role="group" aria-label="Choose assignees">
-              {candidates.map((m) => {
-                const on = draft.has(m)
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => picker.toggle(m)}
-                    className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
-                    data-testid="assignee-option"
-                    data-identity={m}
-                  >
-                    <CheckMark on={on} />
-                    <Author identityId={m} link={false} />
-                  </button>
-                )
-              })}
-              <div className="flex gap-1 pt-1">
-                <Input aria-label="Assign identity id" value={other} onChange={(e) => setOther(e.target.value)} placeholder="identity id" className="h-7 py-0 font-mono text-[12px]" />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label="Add this identity"
-                  title="Add"
-                  disabled={!isIdentityId(other.trim())}
-                  onClick={() => {
-                    picker.add(other.trim())
-                    setOther('')
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden />
-                </Button>
+              <div className="max-h-56 space-y-1 overflow-auto">
+                {candidates.map((m) => {
+                  const on = draft.has(m)
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => picker.toggle(m)}
+                      className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
+                      data-testid="assignee-option"
+                      data-identity={m}
+                    >
+                      <CheckMark on={on} />
+                      <Author identityId={m} link={false} />
+                    </button>
+                  )
+                })}
               </div>
+              <PersonField
+                label="Assign by name or identity id"
+                action={<Plus className="h-3.5 w-3.5" aria-hidden />}
+                actionLabel="Add this identity"
+                onPick={(id) => {
+                  picker.add(id)
+                  return null
+                }}
+              />
               <DraftFooter change={picker.change} onApply={picker.close} onCancel={picker.cancel} />
             </div>
           ) : null}

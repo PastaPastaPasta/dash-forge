@@ -7,7 +7,7 @@
  * hash-verified by the reader before it is returned, so a tampered pack byte fails the read.
  */
 
-import type { BrowseReader, GitObject, LocatorEntry, ReadObjectOptions } from '../browse'
+import type { BrowseReader, GitObject, LocatorEntry, PackSpan, ReadObjectOptions } from '../browse'
 import { MODE_TREE, ObjectTooLargeError } from '../browse'
 import { commitSubject, MalformedObjectError, parseCommit, parseTag, parseTree, type CommitObject, type TagObject, type TreeEntry } from './git-objects'
 
@@ -36,6 +36,8 @@ export interface ObjectReader {
   forHistoryWalk?(): ObjectReader & { flush(): void }
   /** A new reader of the same objects for one walk over many trees ({@link BrowseReader.forTreeWalk}). */
   forTreeWalk?(): ObjectReader & { flush(): void }
+  /** A new reader of the same objects that reads each of `spans` once ({@link BrowseReader.forSpans}). */
+  forSpans?(spans: readonly PackSpan[]): ObjectReader & { flush(): void; release(span: number): void }
   /** Shared by readers of the same objects and memos ({@link BrowseReader.memoScope}). */
   readonly memoScope?: object
   /** Whether `oidHex` lives only in a members-only pack overlay ({@link BrowseReader.isMembersOnlyObject}). */

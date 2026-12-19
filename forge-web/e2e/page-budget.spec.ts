@@ -321,12 +321,13 @@ test.describe('page request budget (S-1)', () => {
       const dapi = recordDapi(page)
       await page.goto(repoUrl(path, '', { owner, name }), { waitUntil: 'domcontentloaded' })
       await expect(page.getByTestId('signature-badge').first()).toBeVisible({ timeout: 120_000 })
-      await expect(page.getByTestId('signature-checking')).toHaveCount(0, { timeout: 60_000 })
+      // A list hides its badges while they check, so wait for the signers' read itself.
+      const profileReads = (): number => dapi.all().filter((r) => r.method === 'getDocuments' && decodeDocumentsRequest(r.body)?.documentType === 'profile').length
+      await expect.poll(profileReads, { timeout: 60_000 }).toBeGreaterThan(0)
       await settle(page)
       const all = dapi.all()
       test.info().annotations.push({ type: 'dapi', description: `signed ${path}, cold: ${all.length} ${summary(all)}` })
-      const profiles = all.filter((r) => r.method === 'getDocuments' && decodeDocumentsRequest(r.body)?.documentType === 'profile')
-      expect(profiles.length, 'the signers are read once').toBe(1)
+      expect(profileReads(), 'the signers are read once').toBe(1)
       expect(all.length, summary(all)).toBeLessThanOrEqual(COLD_BUDGET)
       await shot(page, `sg-02-${path}-badges`)
       await context.close()

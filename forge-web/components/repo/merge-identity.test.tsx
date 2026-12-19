@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
- * QW4-027: a merge commit needs the merger's commit name and email. With none set, the merge box
- * asks for them in place (as the suggestion batch and "Update branch" do), never by sending the
- * merger to Settings and away from the box; once saved, the merge button enables.
+ * QW4-027, w25: a merge commit needs the merger's commit name and email. With none set, the merge
+ * box shows the fields in place (as the file editor's commit does), never by sending the merger to
+ * Settings and away from the box. The merge button stays enabled: its click checks the fields,
+ * saves them and merges, with no Save of their own.
  */
 
 import { act, useSyncExternalStore } from 'react'
@@ -86,28 +87,70 @@ afterEach(() => {
 })
 
 const buttons = (): HTMLButtonElement[] => [...host.querySelectorAll('button')]
-const mergeButton = (): HTMLButtonElement | undefined => buttons().find((b) => /merge/i.test(b.textContent ?? '') && b.closest('[data-testid="merge-identity"]') === null)
+const mergeButton = (): HTMLButtonElement => host.querySelector<HTMLButtonElement>('[data-testid="merge-submit"]')!
+const field = (id: string): HTMLInputElement => host.querySelector<HTMLInputElement>(`[data-testid="${id}"]`)!
 function type(el: HTMLInputElement, value: string): void {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
   el.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-describe('the merge box with no commit name and email (QW4-027)', () => {
-  it('sets them in place, and then the merge can start', async () => {
-    await act(async () => root.render(<PullMerge recheckMembers={async () => null} repo={repo} home={home} pull={pull} canMerge isMaintainer checkout="dg pr checkout 1" onMerged={() => undefined} />))
-    await act(async () => undefined)
+// The merge's first step re-reads the members; stopping there shows the click went on to merge.
+const recheckMembers = vi.fn(async () => 'stopped for the test')
+async function render(): Promise<void> {
+  recheckMembers.mockClear()
+  await act(async () => root.render(<PullMerge recheckMembers={recheckMembers} repo={repo} home={home} pull={pull} canMerge isMaintainer checkout="dg pr checkout 1" onMerged={() => undefined} />))
+  await act(async () => undefined)
+}
+
+describe('the merge box with no commit name and email (QW4-027, w25)', () => {
+  it('keeps the merge button enabled, with the fields open beside it and no Save', async () => {
+    await render()
     const ask = host.querySelector('[data-testid="merge-identity"]')
     expect(ask).not.toBeNull()
-    expect(ask!.textContent).toContain('set them to merge')
-    expect(mergeButton()?.disabled).toBe(true)
-    await act(async () => buttons().find((b) => b.textContent === 'Set name and email')!.click())
-    const form = host.querySelector<HTMLFormElement>('[data-testid="commit-identity-form"]')!
-    const [name, email] = [...form.querySelectorAll('input')]
-    await act(async () => type(name!, 'QA Owner'))
-    await act(async () => type(email!, 'owner@example.invalid'))
-    await act(async () => form.requestSubmit())
+    expect(ask!.querySelector('[data-testid="commit-identity-fields"]')).not.toBeNull()
+    expect(mergeButton().disabled).toBe(false)
+    expect(buttons().map((b) => b.textContent)).not.toContain('Save')
+    expect(buttons().map((b) => b.textContent)).not.toContain('Set name and email')
+  })
+
+  it('a click with empty fields says what is missing at the field and does not merge', async () => {
+    await render()
+    await act(async () => mergeButton().click())
+    expect(field('commit-identity-name-problem').textContent).toBe('Enter your commit name.')
+    expect(field('commit-identity-email-problem').textContent).toBe('Enter your commit email.')
+    expect(document.activeElement).toBe(field('commit-identity-name'))
+    expect(recheckMembers).not.toHaveBeenCalled()
+    expect(prefs.value).toMatchObject({ mergeName: '', mergeEmail: '' })
+  })
+
+  it('a click with a bad email focuses the email and does not merge', async () => {
+    await render()
+    await act(async () => type(field('commit-identity-name'), 'QA Owner'))
+    await act(async () => type(field('commit-identity-email'), 'not-an-email'))
+    await act(async () => mergeButton().click())
+    expect(host.querySelector('[data-testid="commit-identity-name-problem"]')).toBeNull()
+    expect(field('commit-identity-email-problem').textContent).toBe('Enter an email like alice@example.com.')
+    expect(document.activeElement).toBe(field('commit-identity-email'))
+    expect(recheckMembers).not.toHaveBeenCalled()
+  })
+
+  it('a click with the fields filled saves them and merges in the same click', async () => {
+    await render()
+    await act(async () => type(field('commit-identity-name'), ' QA Owner '))
+    await act(async () => type(field('commit-identity-email'), 'owner@example.invalid'))
+    await act(async () => mergeButton().click())
     expect(prefs.value).toMatchObject({ mergeName: 'QA Owner', mergeEmail: 'owner@example.invalid' })
+    expect(recheckMembers).toHaveBeenCalledTimes(1)
     expect(host.querySelector('[data-testid="merge-identity"]')).toBeNull()
-    expect(mergeButton()?.disabled).toBe(false)
+    expect(host.textContent).toContain('Merge stopped. stopped for the test')
+  })
+
+  it('with a name and email saved, shows no fields and merges as before', async () => {
+    setPrefs({ mergeName: 'Saved One', mergeEmail: 'saved@example.invalid' })
+    await render()
+    expect(host.querySelector('[data-testid="merge-identity"]')).toBeNull()
+    await act(async () => mergeButton().click())
+    expect(recheckMembers).toHaveBeenCalledTimes(1)
+    expect(prefs.value).toMatchObject({ mergeName: 'Saved One', mergeEmail: 'saved@example.invalid' })
   })
 })
