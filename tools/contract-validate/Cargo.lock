@@ -729,8 +729,8 @@ dependencies = [
 
 [[package]]
 name = "dpp"
-version = "5.1.0"
-source = "git+https://github.com/dashpay/platform.git?tag=v5.1.0#3dce832c4b4e2ea1e51a89b99d2e8e315d99a4f5"
+version = "5.1.2"
+source = "git+https://github.com/dashpay/platform.git?tag=v5.1.2#e3e594cec3c711c499b503353fe64d1d5d130ed6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -783,8 +783,8 @@ dependencies = [
 
 [[package]]
 name = "dpp-json-convertible-derive"
-version = "5.1.0"
-source = "git+https://github.com/dashpay/platform.git?tag=v5.1.0#3dce832c4b4e2ea1e51a89b99d2e8e315d99a4f5"
+version = "5.1.2"
+source = "git+https://github.com/dashpay/platform.git?tag=v5.1.2#e3e594cec3c711c499b503353fe64d1d5d130ed6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1320,8 +1320,8 @@ dependencies = [
 
 [[package]]
 name = "json-schema-compatibility-validator"
-version = "5.1.0"
-source = "git+https://github.com/dashpay/platform.git?tag=v5.1.0#3dce832c4b4e2ea1e51a89b99d2e8e315d99a4f5"
+version = "5.1.2"
+source = "git+https://github.com/dashpay/platform.git?tag=v5.1.2#e3e594cec3c711c499b503353fe64d1d5d130ed6"
 dependencies = [
  "json-patch",
  "once_cell",
@@ -1581,8 +1581,8 @@ dependencies = [
 
 [[package]]
 name = "platform-serialization"
-version = "5.1.0"
-source = "git+https://github.com/dashpay/platform.git?tag=v5.1.0#3dce832c4b4e2ea1e51a89b99d2e8e315d99a4f5"
+version = "5.1.2"
+source = "git+https://github.com/dashpay/platform.git?tag=v5.1.2#e3e594cec3c711c499b503353fe64d1d5d130ed6"
 dependencies = [
  "grovedb-bincode",
  "platform-version",
@@ -1590,8 +1590,8 @@ dependencies = [
 
 [[package]]
 name = "platform-serialization-derive"
-version = "5.1.0"
-source = "git+https://github.com/dashpay/platform.git?tag=v5.1.0#3dce832c4b4e2ea1e51a89b99d2e8e315d99a4f5"
+version = "5.1.2"
+source = "git+https://github.com/dashpay/platform.git?tag=v5.1.2#e3e594cec3c711c499b503353fe64d1d5d130ed6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1601,8 +1601,8 @@ dependencies = [
 
 [[package]]
 name = "platform-value"
-version = "5.1.0"
-source = "git+https://github.com/dashpay/platform.git?tag=v5.1.0#3dce832c4b4e2ea1e51a89b99d2e8e315d99a4f5"
+version = "5.1.2"
+source = "git+https://github.com/dashpay/platform.git?tag=v5.1.2#e3e594cec3c711c499b503353fe64d1d5d130ed6"
 dependencies = [
  "base64 0.22.1",
  "bs58",
@@ -1620,8 +1620,8 @@ dependencies = [
 
 [[package]]
 name = "platform-version"
-version = "5.1.0"
-source = "git+https://github.com/dashpay/platform.git?tag=v5.1.0#3dce832c4b4e2ea1e51a89b99d2e8e315d99a4f5"
+version = "5.1.2"
+source = "git+https://github.com/dashpay/platform.git?tag=v5.1.2#e3e594cec3c711c499b503353fe64d1d5d130ed6"
 dependencies = [
  "grovedb-bincode",
  "grovedb-version",
@@ -1631,8 +1631,8 @@ dependencies = [
 
 [[package]]
 name = "platform-versioning"
-version = "5.1.0"
-source = "git+https://github.com/dashpay/platform.git?tag=v5.1.0#3dce832c4b4e2ea1e51a89b99d2e8e315d99a4f5"
+version = "5.1.2"
+source = "git+https://github.com/dashpay/platform.git?tag=v5.1.2#e3e594cec3c711c499b503353fe64d1d5d130ed6"
 dependencies = [
  "proc-macro2",
  "quote",
