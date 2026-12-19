@@ -3,7 +3,7 @@
  * Suggestions on the PR diff:
  * - QW-065, w25: with no commit name and email set, Apply stays enabled and "Add to batch" shows;
  *   Apply opens the name and email fields right there (no Save of their own, no trip to Settings
- *   that would lose the batch), and the next Apply saves them and applies;
+ *   that would lose the batch), and an Apply with them filled saves them and applies;
  * - QW4-026: in Conversation, a review comment's suggestion offers the same Apply and "Add to
  *   batch", not only "View in Files changed";
  * - QW-067: the line composer offers "Insert a suggestion" (pre-filled with the lines) and a
@@ -142,11 +142,14 @@ describe('applying a suggestion with no commit name and email set (QW-065, w25)'
     act(() => button('Apply suggestion')!.click())
     expect(onApply).not.toHaveBeenCalled()
     const fields = host.querySelector('[data-testid="commit-identity-fields"]')!
-    expect(fields.textContent).toContain('Enter your commit name.')
+    expect(fields.textContent).not.toContain('Enter your commit name.')
     const name = host.querySelector<HTMLInputElement>('[data-testid="commit-identity-name"]')!
     const email = host.querySelector<HTMLInputElement>('[data-testid="commit-identity-email"]')!
     expect(document.activeElement).toBe(name)
     expect([...fields.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Save')
+    act(() => button('Apply suggestion')!.click())
+    expect(fields.textContent).toContain('Enter your commit name.')
+    expect(onApply).not.toHaveBeenCalled()
     act(() => type(name, 'Alice Example'))
     act(() => type(email, 'alice@example.com'))
     act(() => button('Apply suggestion')!.click())

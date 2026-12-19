@@ -14,7 +14,7 @@
  */
 
 import { Ticked } from '@/components/ui/ticked'
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { GitCommit } from 'lucide-react'
@@ -362,12 +362,29 @@ function commitEmailProblem(email: string): string | null {
   return email.trim() === '' ? 'Enter your commit email.' : mergeIdentityValid({ mergeName: 'x', mergeEmail: email }) ? null : 'Enter an email like alice@example.com.'
 }
 
+// The name and email typed so far, shared by every set of fields on the page (the merge box and
+// "Update branch" ask for the same identity); dropped once none is shown or one is saved.
+let identityDraft: { readonly name: string; readonly email: string } | null = null
+const identityDraftListeners = new Set<() => void>()
+function setIdentityDraft(next: { readonly name: string; readonly email: string } | null): void {
+  identityDraft = next
+  for (const l of identityDraftListeners) l()
+}
+function subscribeIdentityDraft(listener: () => void): () => void {
+  identityDraftListeners.add(listener)
+  return () => {
+    identityDraftListeners.delete(listener)
+    if (identityDraftListeners.size === 0) identityDraft = null
+  }
+}
+
 /**
  * A first browser commit's name and email (w18, w22): the fields sit in the commit panel as a step
  * of it, with no Save of their own. As Commit is clicked, `take()` returns the identity saved in
  * this browser, or the typed one once it is usable (else says what is wrong at the field and
  * focuses it); `keep()` then saves a typed one as Settings → Commit identity does. `fields` is null
- * once an identity is saved, and with `untilTried` also until the first click (one per suggestion).
+ * once an identity is saved, and with `untilTried` also until the first click opens them (one per
+ * suggestion: that click only opens them, focused, with nothing marked wrong yet).
  */
 export function useCommitIdentityFields({ untilTried = false }: { untilTried?: boolean } = {}): {
   readonly fields: JSX.Element | null
@@ -378,14 +395,11 @@ export function useCommitIdentityFields({ untilTried = false }: { untilTried?: b
 } {
   const [prefs, update] = usePrefs()
   const saved = mergeIdentityValid(prefs) ? { name: prefs.mergeName.trim(), email: prefs.mergeEmail.trim() } : null
-  const [name, setName] = useState(prefs.mergeName)
-  const [email, setEmail] = useState(prefs.mergeEmail)
-  const [typed, setTyped] = useState(false)
-  useEffect(() => {
-    if (typed) return
-    setName(prefs.mergeName)
-    setEmail(prefs.mergeEmail)
-  }, [typed, prefs.mergeName, prefs.mergeEmail])
+  const draft = useSyncExternalStore(subscribeIdentityDraft, () => identityDraft, () => null)
+  const name = draft?.name ?? prefs.mergeName
+  const email = draft?.email ?? prefs.mergeEmail
+  const typeDraft = (patch: { name: string } | { email: string }): void => setIdentityDraft({ ...(identityDraft ?? { name: prefs.mergeName, email: prefs.mergeEmail }), ...patch })
+  const [open, setOpen] = useState(!untilTried)
   const [tried, setTried] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   const emailRef = useRef<HTMLInputElement>(null)
@@ -394,6 +408,11 @@ export function useCommitIdentityFields({ untilTried = false }: { untilTried?: b
   const emailProblem = tried ? commitEmailProblem(email) : null
   const take = (): { name: string; email: string } | null => {
     if (saved !== null) return saved
+    if (!open) {
+      flushSync(() => setOpen(true))
+      nameRef.current?.focus()
+      return null
+    }
     // Rendered before the focus moves, so the field is announced with its problem.
     flushSync(() => setTried(true))
     if (commitNameProblem(name) !== null) {
@@ -407,10 +426,12 @@ export function useCommitIdentityFields({ untilTried = false }: { untilTried?: b
     return { name: name.trim(), email: email.trim() }
   }
   const keep = (who: { name: string; email: string }): void => {
-    if (saved === null) update({ mergeName: who.name, mergeEmail: who.email })
+    if (saved !== null) return
+    update({ mergeName: who.name, mergeEmail: who.email })
+    setIdentityDraft(null)
   }
   const fields =
-    saved !== null || (untilTried && !tried) ? null : (
+    saved !== null || !open ? null : (
       <div className="w-full space-y-2 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="commit-identity-fields">
         <p id={`${id}-why`} className="text-dense text-anvil-700 dark:text-anvil-200">
           A browser commit is authored with your name and email.
@@ -423,10 +444,8 @@ export function useCommitIdentityFields({ untilTried = false }: { untilTried?: b
                 id={`${id}-name`}
                 ref={nameRef}
                 value={name}
-                onChange={(e) => {
-                  setTyped(true)
-                  setName(e.target.value)
-                }}
+                onChange={(e) => typeDraft({ name: e.target.value })}
+                maxLength={200}
                 placeholder="Alice Example"
                 className="h-8 w-48"
                 aria-invalid={nameProblem !== null || undefined}
@@ -448,10 +467,8 @@ export function useCommitIdentityFields({ untilTried = false }: { untilTried?: b
                 ref={emailRef}
                 type="email"
                 value={email}
-                onChange={(e) => {
-                  setTyped(true)
-                  setEmail(e.target.value)
-                }}
+                onChange={(e) => typeDraft({ email: e.target.value })}
+                maxLength={200}
                 placeholder="alice@example.com"
                 className="h-8 w-56"
                 aria-invalid={emailProblem !== null || undefined}

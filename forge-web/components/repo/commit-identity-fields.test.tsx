@@ -3,7 +3,8 @@
  * w25: a browser commit's button ("Update branch", Apply) is never disabled for a missing commit
  * name and email. The fields show beside it (open from the start, or after the first click with
  * `untilTried`, one per suggestion), with no Save of their own: the click checks them, saves them
- * and goes on in the same click.
+ * and goes on in the same click. What is typed in one set of fields is what every other set on the
+ * page has (the merge box and "Update branch" ask for the same identity).
  */
 
 import { act } from 'react'
@@ -18,14 +19,14 @@ vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; chil
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const action = vi.fn()
-function UpdateBranch({ untilTried = false }: { untilTried?: boolean }): JSX.Element {
+function UpdateBranch({ untilTried = false, id = 'go' }: { untilTried?: boolean; id?: string }): JSX.Element {
   const identity = useCommitIdentityFields({ untilTried })
   return (
     <div>
       {identity.fields}
       <button
         type="button"
-        data-testid="go"
+        data-testid={id}
         onClick={() => {
           const who = identity.take()
           if (who === null) return
@@ -91,12 +92,42 @@ describe('the commit identity fields beside a browser commit button (w25)', () =
     expect(action).toHaveBeenCalledWith({ name: 'Saved', email: 'saved@example.com' })
   })
 
-  it('with untilTried, opens only at the first click, focused on the name', () => {
+  it('with untilTried, the first click only opens them, focused on the name with nothing marked wrong', () => {
     act(() => root.render(<UpdateBranch untilTried />))
     expect(q('commit-identity-fields')).toBeNull()
     act(() => go().click())
     expect(q('commit-identity-fields')).not.toBeNull()
     expect(document.activeElement).toBe(q('commit-identity-name'))
+    expect(q('commit-identity-name-problem')).toBeNull()
     expect(action).not.toHaveBeenCalled()
+    act(() => go().click())
+    expect(q('commit-identity-name-problem')!.textContent).toBe('Enter your commit name.')
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  it('shares what is typed: filled in one set of fields, another button commits with it', () => {
+    act(() =>
+      root.render(
+        <>
+          <UpdateBranch id="merge" />
+          <UpdateBranch id="update" />
+        </>,
+      ),
+    )
+    const [name, email] = [host.querySelectorAll<HTMLInputElement>('[data-testid="commit-identity-name"]'), host.querySelectorAll<HTMLInputElement>('[data-testid="commit-identity-email"]')]
+    act(() => type(name[0]!, 'Alice Example'))
+    act(() => type(email[0]!, 'alice@example.com'))
+    expect(name[1]!.value).toBe('Alice Example')
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="update"]')!.click())
+    expect(action).toHaveBeenCalledWith({ name: 'Alice Example', email: 'alice@example.com' })
+    expect(q('commit-identity-fields')).toBeNull()
+  })
+
+  it('drops what was typed once no fields are shown', () => {
+    act(() => root.render(<UpdateBranch />))
+    act(() => type(q('commit-identity-name')!, 'Half typed'))
+    act(() => root.render(<></>))
+    act(() => root.render(<UpdateBranch />))
+    expect(q('commit-identity-name')!.value).toBe('')
   })
 })
