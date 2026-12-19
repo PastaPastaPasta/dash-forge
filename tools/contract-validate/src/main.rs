@@ -1,5 +1,5 @@
-//! Offline validation of the forge-v2 data contracts against Dash Platform protocol 14
-//! (rs-dpp v5.0.0-rc.4, the tag Cargo.toml pins).
+//! Offline validation of the forge-v2 data contracts against Dash Platform protocol 15, what
+//! mainnet and testnet run (rs-dpp at the tag Cargo.toml pins).
 //!
 //!   cargo run --manifest-path tools/contract-validate/Cargo.toml -- \
 //!       --vectors forge-contracts/vectors/rc1 \
@@ -8,7 +8,7 @@
 //!       forge-contracts/contracts/forge-community.json [forge-meta.json]
 //!
 //! `--previous <file>` after a contract also reports whether a `DataContractUpdate` from that
-//! (registered) schema to this one passes rs-dpp's `validate_update` under protocol 14.
+//! (registered) schema to this one passes rs-dpp's `validate_update` under protocol 15.
 //! `--expect-update <file>` is the same check made a failure when the update is refused: CI runs
 //! it for forge-core, which only ever changes by an in-place update (platform-parity-spec §6).
 //!
@@ -16,12 +16,14 @@
 //!   1. derives the contract id the deploy script will get (placeholder owner, nonce 1) and, for
 //!      a later contract, substitutes the ids of the earlier ones for their placeholders
 //!      (`FORGE_CORE_CONTRACT_ID`), exactly as `forge-contracts/scripts/deploy-v2.mjs` does;
-//!   2. parses it with FULL validation under `PlatformVersion::get(14)` — the meta-schema, every
+//!   2. parses it with FULL validation under `PlatformVersion::get(15)` — the meta-schema, every
 //!      document type, index, `refersTo`/`ownerRefersTo`/`findBy`/`where`, `immutable`, `encryptedFor`,
 //!      `maxBytes`, typed-array and `indexOnly` rule the create transition's action transform
-//!      runs on a node;
+//!      runs on a node, then, as a create's action transform does from protocol 15, holds every
+//!      object's `required` list to one a document can meet (`validate_gained_requirements`);
 //!   3. runs the create transition's state-free basic-structure rules (version, keywords,
-//!      description, contract-group registration and memberships);
+//!      description, contract-group registration and memberships, and from protocol 15 every
+//!      object listing its members at consecutive positions in map order);
 //!   4. runs the registration-time reference checks on every `refersTo` leaf (a port of
 //!      drive-abci `validate_data_contract_references` v0), resolving references into another
 //!      contract against the earlier contracts held in memory, which a node would fetch from state;
@@ -55,6 +57,7 @@ use dpp::data_contract::accessors::v1::DataContractV1Getters;
 use dpp::data_contract::conversion::json::DataContractJsonConversionMethodsV0;
 use dpp::data_contract::document_type::accessors::{DocumentTypeV0Getters, DocumentTypeV2Getters};
 use dpp::data_contract::document_type::property_constraints::DocumentSystemValues;
+use dpp::data_contract::document_type::schema::{MemberPositionOrder, MemberPositionOrderError};
 use dpp::data_contract::document_type::{
     is_referenced_system_agreement_property, is_referring_system_agreement_property, is_transient,
     DocumentPropertyReferenceTarget, DocumentPropertyType, DocumentTypeRef, PropertyReference,
@@ -76,7 +79,7 @@ use serde_json::Value as Json;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-const PROTOCOL_VERSION: u32 = 14;
+const PROTOCOL_VERSION: u32 = 15;
 /// A stand-in owner. Contract ids derive from it, so the ids printed here are not the ones a
 /// real deploy gets; the sizes are identical because every id is 32 bytes.
 const PLACEHOLDER_OWNER: [u8; 32] = [7u8; 32];
@@ -226,18 +229,26 @@ fn validate_one(
     limit: u64,
 ) -> Result<DataContract> {
     // (2) full structural validation, as the node's action transform runs it
-    let contract = load_contract(&entry.path, nonce, owner, placeholders, pv)?;
+    let contract = load_contract(&entry.path, nonce, owner, placeholders, true, pv)?;
     println!(
         "   parse (full validation, protocol {}): ok",
         pv.protocol_version
     );
+    let gained = contract
+        .validate_gained_requirements(None, pv)
+        .map_err(|e| anyhow!("{e}"))?;
+    if let Some(error) = gained.errors.first() {
+        bail!("{name}: a create refuses its required lists: {error}");
+    }
 
     // (2b) optional: would a DataContractUpdate from the previously registered schema to this
     // one pass the protocol's update rules? With `--previous` informational (the answer decides
     // between updating the registered contract in place and registering a new one); with
     // `--expect-update` a refusal fails the contract.
     if let Some(previous) = &entry.previous {
-        let old = load_contract(previous, nonce, owner, placeholders, pv)?;
+        // Parsed as a node reads a stored contract: the rules it was registered under were
+        // checked then, and a later protocol's registration rules do not apply to it again.
+        let old = load_contract(previous, nonce, owner, placeholders, false, pv)?;
         let mut updated = contract.clone();
         updated.set_version(2);
         let result = old
@@ -283,6 +294,14 @@ fn validate_one(
     let serialization: DataContractInSerializationFormat = (&contract)
         .try_into_platform_versioned(pv)
         .map_err(|e| anyhow!("{e}"))?;
+    if let Some(
+        MemberPositionOrderError::ListedOutOfPositionOrder(details)
+        | MemberPositionOrderError::AddedBeforeExistingMembers(details),
+    ) = MemberPositionOrder::new(None, serialization.schema_defs(), pv)
+        .first_error_of_registration(serialization.document_schemas().values())
+    {
+        bail!("{name}: a create refuses its member order: {details}");
+    }
     let memberships = vec![ContractGroupMembership {
         contract_group_id: group_id,
         member: ContractGroupMember::Contract,
@@ -303,7 +322,7 @@ fn validate_one(
     }
     .into();
     basic_structure(&contract, registration.as_ref(), &memberships, pv)?;
-    println!("   create-transition basic structure (v2 rules): ok");
+    println!("   create-transition basic structure (v3 rules): ok");
 
     // (4) the registration-time reference validation, against state held in memory
     let (local, foreign, keys) = registration_references(&contract, known, pv)?;
@@ -424,12 +443,14 @@ fn validate_one(
 }
 
 /// Read a contract file, substitute the ids of earlier contracts for their placeholders, give it
-/// the id the deploy script derives (placeholder owner, `nonce`) and parse it with full validation.
+/// the id the deploy script derives (placeholder owner, `nonce`) and parse it, with full validation
+/// unless it is a contract already stored.
 fn load_contract(
     path: &std::path::Path,
     nonce: u64,
     owner: Identifier,
     placeholders: &BTreeMap<String, String>,
+    full_validation: bool,
     pv: &PlatformVersion,
 ) -> Result<DataContract> {
     let mut text =
@@ -447,12 +468,13 @@ fn load_contract(
         Json::String(contract_id.to_string(dpp::platform_value::string_encoding::Encoding::Base58));
     json["ownerId"] =
         Json::String(owner.to_string(dpp::platform_value::string_encoding::Encoding::Base58));
-    DataContract::from_json(json, true, pv).map_err(|e| anyhow!("{e}"))
+    DataContract::from_json(json, full_validation, pv).map_err(|e| anyhow!("{e}"))
 }
 
 /// The create transition's unpaid structure rules that depend on the transition alone
 /// (drive-abci `data_contract_create/basic_structure` v0..v2), restated for the fields this
-/// contract uses. Only a node runs the real ones, so each is restated here, not imported.
+/// contract uses. Only a node runs the real ones, so each is restated here, not imported; v3's
+/// member order check is rs-dpp's own, run by the caller.
 fn basic_structure(
     contract: &DataContract,
     registration: Option<&ContractGroupRegistration>,
