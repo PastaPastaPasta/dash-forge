@@ -900,6 +900,7 @@ describe('FileCommitPanel', () => {
     runKeyedBox.impl = run as unknown as RunKeyedHandler
     beginSpy.mockReset()
     const home = makeHome('public')
+    const onBusy = vi.fn()
     const panel = (): JSX.Element => (
       <FileCommitPanel
         home={home}
@@ -912,6 +913,7 @@ describe('FileCommitPanel', () => {
         draftKey="d12"
         buildCommit={vi.fn()}
         onCommitted={vi.fn()}
+        onBusyChange={onBusy}
       />
     )
     act(() => root.render(panel()))
@@ -923,6 +925,8 @@ describe('FileCommitPanel', () => {
     expect(run).not.toHaveBeenCalled()
     expect(q('file-commit-waiting')?.textContent).toBe('Connecting to Dash Platform…')
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+    expect((q('commit-summary') as HTMLInputElement).disabled).toBe(true)
+    expect(onBusy).toHaveBeenLastCalledWith(true)
     sdkBox.sdk = {}
     await act(async () => {
       root.render(panel())

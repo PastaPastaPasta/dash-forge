@@ -114,7 +114,7 @@ function headline(p: ReleaseProvenance, tag: string): string {
  * unprotected, or a signature fails (an unsigned tag is the usual case: New release makes a
  * lightweight one); folded to one line when tags are protected, from the first paint: a signature
  * still being read opens the card only if it then fails; else open and neutral while protection is
- * unknown.
+ * unknown or the tag object could not be read.
  */
 export function provenanceLook({
   altered,
@@ -132,13 +132,12 @@ export function provenanceLook({
   if (altered) return 'altered'
   const sigFailed = sig?.kind === 'signed' && sig.state !== 'checking' && (sig.state === 'error' || sig.state.status !== 'verified')
   if (restored || lateTag || tagsProtected === false || sigFailed) return 'caution'
-  return tagsProtected === true ? 'folded' : 'open'
+  return tagsProtected === true && sig?.kind !== 'unknown' ? 'folded' : 'open'
 }
 
-/** The folded summary's quiet note on the signature: while it is read, or when it could not be. */
+/** The folded summary's quiet note while the signature is still being read. */
 export function foldedSignatureNote(sig: TagSignature | null): string | null {
-  if (sig === null || (sig.kind === 'signed' && sig.state === 'checking')) return 'Checking the signature…'
-  return sig.kind === 'unknown' ? 'Signature not checked.' : null
+  return sig === null || (sig.kind === 'signed' && sig.state === 'checking') ? 'Checking the signature…' : null
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }): JSX.Element {

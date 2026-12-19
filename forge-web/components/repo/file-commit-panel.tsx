@@ -245,9 +245,10 @@ export function FileCommitPanel({
     })
   }, [home.repo.visibility])
 
+  const held = busy || waiting
   useEffect(() => {
-    onBusyChange?.(busy)
-  }, [busy, onBusyChange])
+    onBusyChange?.(held)
+  }, [held, onBusyChange])
 
   const trimmedSummary = summary.trim()
   const trimmedDesc = description.trim()
@@ -322,6 +323,11 @@ export function FileCommitPanel({
     () => (capInTotal && preAgreedCredits !== null && !uploadPaid ? sumPreviews([previewCredits(preAgreedCredits), writesCost]) : writesCost),
     [capInTotal, preAgreedCredits, uploadPaid, writesCost],
   )
+  /** The figure the panel shows for a storage cap of `credits`: the total when the cap is in it, else the cap. */
+  const shownPrice = useCallback(
+    (credits: number) => (capInTotal && !uploadPaid ? formatDash(sumPreviews([previewCredits(credits), writesCost]).dash) : creditsAsDash(credits)),
+    [capInTotal, uploadPaid, writesCost],
+  )
 
   const clickCost = savedDone?.includes('verify') ? writesCost : cost
   const unlockFirst = signer === null && sessionLocked
@@ -372,7 +378,7 @@ export function FileCommitPanel({
     if (preAgreedCredits !== null && !trial.settled) {
       const fresh = choiceFor(estimateFor(await trial.measure()))?.platformCredits ?? null
       const grew = fresh !== null && fresh > preAgreedCredits
-      if (sessionClosed() || (grew && creditsAsDash(fresh) !== creditsAsDash(preAgreedCredits))) {
+      if (sessionClosed() || (grew && shownPrice(fresh) !== shownPrice(preAgreedCredits))) {
         if (!sessionClosed() && fresh !== null) setRose(fresh)
         runningRef.current = false
         setBusy(false)
@@ -519,6 +525,7 @@ export function FileCommitPanel({
     guard,
     clickCost,
     writesCost,
+    shownPrice,
     sdk,
     signer,
     upload,
@@ -557,10 +564,11 @@ export function FileCommitPanel({
       : upload === null
         ? 'Reading your storage settings…'
         : 'Loading the branch…'
+  useEffect(() => {
+    if (rose !== null && rose !== preAgreedCredits) setRose(null)
+  }, [rose, preAgreedCredits])
   const roseNote =
-    rose !== null && rose === preAgreedCredits && !busy && !waiting
-      ? `The price went up to ~${capInTotal ? formatDash(cost.dash) : creditsAsDash(rose)} DASH. Click ${buttonText} again to go ahead.`
-      : null
+    rose !== null && rose === preAgreedCredits && !held ? `The price went up to ~${shownPrice(rose)} DASH. Click ${buttonText} again to go ahead.` : null
   const stepList = useMemo(() => commitSteps(creatingBranch), [creatingBranch])
 
   return (
@@ -574,7 +582,7 @@ export function FileCommitPanel({
           <Input
             id={`${id}-summary`}
             value={summary}
-            disabled={busy}
+            disabled={held}
             placeholder={defaultSummary}
             onChange={(e) => {
               setSummaryTouched(true)
@@ -587,7 +595,7 @@ export function FileCommitPanel({
           <Textarea
             id={`${id}-description`}
             value={description}
-            disabled={busy}
+            disabled={held}
             placeholder="Add more context for this change"
             className="min-h-[72px]"
             onChange={(e) => setDescription(e.target.value)}
@@ -602,7 +610,7 @@ export function FileCommitPanel({
           Creates the initial commit on <span className="font-mono text-anvil-900 dark:text-anvil-50">{access.shortBranch}</span>.
         </p>
       ) : (
-        <fieldset disabled={busy} className="space-y-2 border-0 p-0">
+        <fieldset disabled={held} className="space-y-2 border-0 p-0">
           <legend className="sr-only">Target branch</legend>
           {access.canDirect ? (
             <label className="flex cursor-pointer items-start gap-2 text-dense text-anvil-800 coarse:min-h-11 dark:text-anvil-100">
@@ -663,7 +671,7 @@ export function FileCommitPanel({
                   <Input
                     id={`${id}-branch`}
                     value={newBranch}
-                    disabled={busy}
+                    disabled={held}
                     onChange={(e) => {
                       setBranchTouched(true)
                       setNewBranch(e.target.value)
@@ -703,7 +711,7 @@ export function FileCommitPanel({
           choice={choice}
           allowed={allowPlatform}
           onAllow={setAllowTouched}
-          disabled={busy}
+          disabled={held}
           ownerUnset={ownerStorageUnset}
           noun="commit"
           priceChip={choice?.platform.kind === 'fallback'}

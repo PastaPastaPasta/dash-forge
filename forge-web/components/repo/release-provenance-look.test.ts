@@ -14,16 +14,15 @@ describe('provenanceLook', () => {
   it('folds from the first paint on protected tags while the signature is still read, so the card never opens then folds (w25)', () => {
     expect(provenanceLook({ ...base, sig: null })).toBe('folded')
     expect(provenanceLook({ ...base, sig: { kind: 'signed', state: 'checking' } })).toBe('folded')
-    expect(provenanceLook({ ...base, sig: { kind: 'unknown' } })).toBe('folded')
   })
-  it('stays open while protection is unknown', () => {
+  it('stays open while protection is unknown, or when the tag object could not be read', () => {
+    expect(provenanceLook({ ...base, sig: { kind: 'unknown' } })).toBe('open')
     expect(provenanceLook({ ...base, tagsProtected: null })).toBe('open')
     expect(provenanceLook({ ...base, tagsProtected: null, sig: null })).toBe('open')
   })
-  it('notes in the folded line a signature still being read, or not read', () => {
+  it('notes in the folded line a signature still being read', () => {
     expect(foldedSignatureNote(null)).toBe('Checking the signature…')
     expect(foldedSignatureNote({ kind: 'signed', state: 'checking' })).toBe('Checking the signature…')
-    expect(foldedSignatureNote({ kind: 'unknown' })).toBe('Signature not checked.')
     expect(foldedSignatureNote({ kind: 'lightweight' })).toBeNull()
     expect(foldedSignatureNote({ kind: 'unsigned' })).toBeNull()
     expect(foldedSignatureNote({ kind: 'signed', state: { ...unknownKey, status: 'verified', reason: null, signer: 'M' } })).toBeNull()
