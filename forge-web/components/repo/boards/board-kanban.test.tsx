@@ -13,6 +13,7 @@ import type { RepoRef } from '@/lib/repo'
 import { type Placement, foldBoard } from '@/lib/rules/boards'
 
 import { CARDS, HOME, ITEMS, ME, NOW, OTHER_REPO, SPEC, hookState, id } from './layout-fixture'
+import type { BoardCard } from '@/lib/repo'
 import type { BoardLayoutProps } from './layout-props'
 
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
@@ -26,7 +27,7 @@ const resolveAnyRepoWith = vi.fn()
 vi.mock('@/lib/repo/resolveRepo', async (orig) => ({ ...(await orig<typeof import('@/lib/repo/resolveRepo')>()), resolveAnyRepoWith: (...a: unknown[]) => resolveAnyRepoWith(...a) }))
 
 const { BoardKanban } = await import('./board-kanban')
-const { quickAddPlan } = await import('./quick-add')
+const { quickAddEffect, quickAddPlan } = await import('./quick-add')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -287,6 +288,119 @@ describe('quick add', () => {
     expect(p.state.add).toHaveBeenCalledWith([{ id: id('y'), repoId: OTHER_REPO }], 1, { confirmCrossRepo: true })
     await submit(input, 'alice/tools#6')
     expect(el.querySelector('[data-testid="quick-add-error"]')?.textContent).toBe('No issue or pull request #6 in alice/tools.')
+  })
+
+  const hint = (col: number): string | null | undefined => columns()[col]?.querySelector('[data-testid="quick-add-hint"]')?.textContent
+  const submitButton = (col: number): HTMLButtonElement => columns()[col]?.querySelector('[data-testid="quick-add"] button[type="submit"]') as HTMLButtonElement
+
+  it('says a closed item already in Done stays there, and charges nothing for it', async () => {
+    const p = props()
+    await render(p)
+    const input = await openIn(0)
+    act(() => type(input, '#4'))
+    expect(hint(0)).toBe('#4 is already on this board, in Done. Closed items stay in Done.')
+    expect(columns()[0]?.querySelector('[data-testid="cost-preview"]')).toBeNull()
+    expect(submitButton(0).disabled).toBe(false)
+    await act(async () => input.form?.requestSubmit())
+    await settle()
+    expect(hint(0)).toBe('#4 is already on this board, in Done. Closed items stay in Done. Nothing to change.')
+    expect(resolveItemByNumber).not.toHaveBeenCalled()
+    expect(p.state.add).not.toHaveBeenCalled()
+    expect(p.state.write).not.toHaveBeenCalled()
+  })
+
+  it('says an item already in this column is there, without writing', async () => {
+    const p = props()
+    await render(p)
+    await submit(await openIn(0), '#1')
+    expect(hint(0)).toBe('#1 is already on this board, in Todo. Nothing to change.')
+    expect(p.state.add).not.toHaveBeenCalled()
+  })
+
+  it('moves an open item from another column here, and says from where', async () => {
+    resolveItemByNumber.mockResolvedValue({ id: id('b'), kind: 'issue' })
+    const p = props()
+    await render(p)
+    const input = await openIn(0)
+    act(() => type(input, '#2'))
+    expect(hint(0)).toBe('#2 is in In progress. Moves it to Todo.')
+    expect(submitButton(0).textContent).toBe('Move here')
+    expect(columns()[0]?.querySelector('[data-testid="cost-preview"]')).not.toBeNull()
+    await act(async () => input.form?.requestSubmit())
+    await settle()
+    expect(p.state.add).toHaveBeenCalledWith([{ id: id('b'), repoId: HOME }], 1, { confirmCrossRepo: true })
+  })
+
+  it('checks another repo’s item once found, and writes nothing when it is already here', async () => {
+    resolveAnyRepoWith.mockResolvedValue({ repo: OTHER_REF })
+    resolveItemByNumber.mockResolvedValue({ id: id('e'), kind: 'issue' })
+    const p = props()
+    await render(p)
+    await submit(await openIn(0), 'alice/tools#5')
+    expect(hint(0)).toBe('alice/tools#5 is already on this board, in Todo. Nothing to change.')
+    expect(p.state.add).not.toHaveBeenCalled()
+  })
+
+  it('puts a closed item not on the board in Done, and says so', () => {
+    const target = { col: 1, fields: {}, column: [], name: 'Todo' }
+    expect(quickAddEffect(SPEC, null, ITEMS[3], target)).toEqual({ kind: 'add', to: 'Done' })
+    expect(quickAddEffect(SPEC, null, ITEMS[0], target)).toEqual({ kind: 'add', to: 'Todo' })
+    expect(quickAddEffect(SPEC, fold, ITEMS[3], { ...target, col: 3, name: 'Done' })).toEqual({ kind: 'here' })
+  })
+
+  it('still looks a pull request’s number up, which may name an issue not read here', async () => {
+    resolveItemByNumber.mockResolvedValue({ id: id('z'), kind: 'issue' })
+    const p = props()
+    await render(p)
+    await submit(await openIn(1), '#3')
+    expect(resolveItemByNumber).toHaveBeenCalledWith({}, HOME_REF, 3)
+    expect(p.state.add).toHaveBeenCalledWith([{ id: id('z'), repoId: HOME }], 2, { confirmCrossRepo: true })
+  })
+
+  it('in the "No …" column of a field, clears that field of an item already on the board', async () => {
+    resolveItemByNumber.mockResolvedValue({ id: id('a'), kind: 'issue' })
+    const p = props({}, { view: { id: 1, name: 'Board', layout: 'board', q: '', group: 'f1' } })
+    await render(p)
+    const none = columns().findIndex((c) => c.getAttribute('aria-label')?.startsWith('No '))
+    const input = await openIn(none)
+    act(() => type(input, '#1'))
+    expect(hint(none)).toMatch(/^Moves #1 to No /)
+    await act(async () => input.form?.requestSubmit())
+    await settle()
+    expect(p.state.write).toHaveBeenCalledWith({ id: id('a'), repoId: HOME }, { state: 0, fields: { 1: null } }, { confirmCrossRepo: true })
+  })
+
+  describe('what placing an existing item changes', () => {
+    const at = (col: number | null, fields: Record<number, number | null> = {}, name = 'Todo') => ({ col, fields, column: [], name })
+    const cardOf = (c: string, col: number, state = 0): BoardCard => ({ id: id(c.toUpperCase()), ownerId: ME, updatedAt: NOW, item: id(c), col, rank: null, f: null, state })
+    const foldWith = (spec = SPEC, cards: readonly BoardCard[] = CARDS) => foldBoard({ spec, home: HOME, items: ITEMS, cards, now: NOW })
+
+    it('sets a lane’s field without a column move, and leaves an item already in its lane alone', () => {
+      expect(quickAddEffect(SPEC, fold, ITEMS[0], at(1, { 1: 2 }))).toEqual({ kind: 'move', from: null, to: 'Todo', redirected: false })
+      expect(quickAddEffect(SPEC, fold, ITEMS[0], at(1, { 1: 1 }))).toEqual({ kind: 'here' })
+    })
+
+    it('in a column of a field, a "No …" column moves an item with a value and leaves one without', () => {
+      expect(quickAddEffect(SPEC, fold, ITEMS[0], at(null, { 1: null }, 'No Priority'))).toEqual({ kind: 'move', from: null, to: 'Todo', redirected: false })
+      expect(quickAddEffect(SPEC, fold, ITEMS[4], at(null, { 1: null }, 'No Priority'))).toEqual({ kind: 'here' })
+    })
+
+    it('adds an archived item back (its write makes the card active)', () => {
+      expect(quickAddEffect(SPEC, foldWith(SPEC, [...CARDS, cardOf('d', 3, 1)]), ITEMS[3], at(3, {}, 'Done'))).toEqual({ kind: 'add', to: 'Done' })
+    })
+
+    it('keeps a closed item past Done where the column order lets it', () => {
+      const spec = { ...SPEC, columns: [...SPEC.columns, { id: 4, name: 'Released' }] }
+      const f = foldWith(spec, [...CARDS, cardOf('d', 4)])
+      expect(quickAddEffect(spec, f, ITEMS[3], at(4, {}, 'Released'))).toEqual({ kind: 'here' })
+      expect(quickAddEffect(spec, f, ITEMS[3], at(3, {}, 'Done'))).toEqual({ kind: 'move', from: 'Released', to: 'Done', redirected: false })
+      expect(quickAddEffect(spec, f, ITEMS[3], at(1))).toEqual({ kind: 'move', from: 'Released', to: 'Done', redirected: true })
+    })
+
+    it('moves a closed item freely on a board without a Done column', () => {
+      const spec = { ...SPEC, done: 0 }
+      expect(quickAddEffect(spec, foldWith(spec, [...CARDS, cardOf('d', 1)]), ITEMS[3], at(2, {}, 'In progress'))).toEqual({ kind: 'move', from: 'Todo', to: 'In progress', redirected: false })
+    })
   })
 
   it('asks first when a private repo’s board would name another repo’s item', async () => {
