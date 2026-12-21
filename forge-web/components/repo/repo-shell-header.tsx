@@ -15,7 +15,7 @@
 import Link from 'next/link'
 import { usePathname } from '@/hooks/use-route'
 import { Code2, GitPullRequest, KanbanSquare, MessageSquare, Tag } from 'lucide-react'
-import { activeRepoTab } from '@/components/repo/repo-header'
+import { activeRepoTab, showsBoardsTab } from '@/components/repo/repo-header'
 import { DEFAULT_NETWORK, NETWORKS } from '@/lib/constants'
 import { useKnownBoardsDeployed } from '@/hooks/use-board'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
@@ -34,9 +34,8 @@ const BOARDS_TAB = { key: 'boards', label: 'Boards', path: '/repo/boards', icon:
 export function RepoShellHeader({ addr, description }: { addr: RepoAddress; description?: string }): JSX.Element {
   const current = activeRepoTab(usePathname())
   const refParam = useParam('ref')
-  // Boards where this session already read that the network has them (the real header asks), and
-  // always on a boards page, so the tab the page is under shows from the first paint.
-  const boards = useKnownBoardsDeployed(NETWORKS[DEFAULT_NETWORK].v2?.meta) === true || current === 'boards'
+  // Boards as this session already read the network has them (the real header asks).
+  const boards = showsBoardsTab(useKnownBoardsDeployed(NETWORKS[DEFAULT_NETWORK].v2?.meta), current)
   const tabs = boards ? [...TABS.slice(0, 3), BOARDS_TAB, ...TABS.slice(3)] : TABS
   return (
     <div className="mb-5" data-testid="repo-shell-header">
