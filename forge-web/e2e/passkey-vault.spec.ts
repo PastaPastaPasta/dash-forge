@@ -1,6 +1,6 @@
 import { test, expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
-import { E2E_NETWORK, PASSPHRASE, idFile, importIdentity, shot, unlock, showOtherWays, usePassword } from './helpers'
+import { E2E_NETWORK, PASSPHRASE, idFile, importIdentity, openKeyActions, shot, unlock, showOtherWays, usePassword } from './helpers'
 
 /**
  * Passkeys that hold a key on Platform (docs/security/passkey-vault.md): the sign-in sheet's
@@ -244,7 +244,7 @@ test.describe('live (real spend)', () => {
     expect(keyId).not.toBeNull()
 
     // Forget this browser: nothing of the key is left here.
-    await page.getByRole('button', { name: /sign out & forget key/i }).click()
+    await page.getByTestId('key-sign-out').click()
     await page.getByTestId('confirm-action').click()
     await expect(page.getByRole('banner').getByRole('button', { name: /^sign in$/i }).first()).toBeVisible({ timeout: 60_000 })
 
@@ -257,6 +257,7 @@ test.describe('live (real spend)', () => {
     await shot(page, 'passkey-vault-04-signed-in-with-passkey')
 
     // Renew with the identity file: the key changes, and this device's passkey is re-sealed to it.
+    await openKeyActions(page)
     await page.getByRole('button', { name: /^renew key$|renew with identity file/i }).first().click()
     await page.setInputFiles('input[type="file"]', idFile('RELAY'))
     await usePassword(page)
@@ -271,7 +272,7 @@ test.describe('live (real spend)', () => {
     }
     await expect(page.getByTestId('key-id')).not.toHaveAttribute('data-key-id', keyId!, { timeout: 180_000 })
     // Client-side, not a reload: the re-seal runs in this tab after the renewal and a reload could cut it off.
-    await page.getByTestId('devices-keys-link').click()
+    await page.getByTestId('settings-keys-link').click()
     await expect(page.getByTestId('passkeys-section')).toBeVisible({ timeout: 60_000 })
     await expect(mine).toHaveCount(1, { timeout: 60_000 })
     await expect(mine).not.toContainText(/needs update/i, { timeout: 120_000 })

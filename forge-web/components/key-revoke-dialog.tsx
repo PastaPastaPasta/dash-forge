@@ -89,7 +89,7 @@ export function KeyRevokeDialog({ unlimited, onClose }: { unlimited: boolean; on
               <p className="font-medium">Disconnect Dash Forge in your wallet</p>
               <p className="text-anvil-600 dark:text-anvil-300">
                 Your wallet gave this browser its key. In DashPay for Android, open More → Tools → Connections and disconnect Dash Forge: that disables
-                the key on Platform, with no recovery phrase. Then use Sign out &amp; forget key here.
+                the key on Platform, with no recovery phrase. Then use Sign out here.
               </p>
             </div>
             <p className="font-medium" data-testid="revoke-with-phrase-heading">
@@ -107,7 +107,7 @@ export function KeyRevokeDialog({ unlimited, onClose }: { unlimited: boolean; on
           {FORGET_DELETES}
         </p>
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
-          Only need this browser to stop signing? Sign out &amp; forget key instead: nothing is sent, and the key stays valid on Platform until it
+          Only need this browser to stop signing? Sign out instead: nothing is sent, and the key stays valid on Platform until it
           expires.
         </p>
         {stays !== null ? (

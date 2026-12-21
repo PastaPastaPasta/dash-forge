@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DEMO, E2E_NETWORK, PASSPHRASE, shot, skipWithoutFixture, usePassword } from './helpers'
+import { DEMO, E2E_NETWORK, PASSPHRASE, openKeyActions, shot, skipWithoutFixture, usePassword } from './helpers'
 import { deploymentFilePath, sdkOptions } from './network'
 
 // needs the read fixture seeded on this network (e2e/network.ts)
@@ -121,6 +121,7 @@ test("k1. import: this browser's key is registered and shown in Settings → Key
 test('k2. renew, and close the page once Platform accepts the update, before the commit', async () => {
   test.skip(firstKey < 0, 'k1 did not register a key')
   // Settings → Keys → Renew key: the import sheet, as a renewal of the signed-in identity.
+  await openKeyActions(page)
   await page.getByRole('button', { name: /renew key/i }).click()
   // The response to the broadcast is the moment the update is accepted: the page is closed
   // there, so whatever runs after it (the commit to the main record) never does.

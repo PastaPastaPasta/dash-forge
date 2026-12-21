@@ -126,3 +126,50 @@ describe('PatchLines gutter', () => {
     expect(start).toHaveBeenCalledWith('f.txt', 1, 2, false)
   })
 })
+
+describe('PatchLines: the "+" on a hovered line', () => {
+  let root: Root
+  let el: HTMLDivElement
+  const start = vi.fn()
+  const mount = (inline: InlineComments): void => {
+    window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia
+    el = document.createElement('div')
+    document.body.append(el)
+    root = createRoot(el)
+    act(() =>
+      root.render(
+        <InlineCommentsContext.Provider value={inline}>
+          <PatchLines path="f.txt" full={LINES} />
+        </InlineCommentsContext.Provider>,
+      ),
+    )
+  }
+  afterEach(() => {
+    act(() => root.unmount())
+    el.remove()
+    start.mockReset()
+  })
+  const pluses = (): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('[data-testid="diff-line-plus"]')]
+  const sideOf = (plus: HTMLElement): string | undefined => plus.closest<HTMLButtonElement>('button[data-gutter-side]')?.dataset['gutterSide']
+
+  it('puts one "+" on each unified row: the new side, the old side for a deleted line', () => {
+    mount({ render: () => null, canComment: true, offer: true, start, report: () => undefined })
+    expect(pluses().map(sideOf)).toEqual(['1', '0', '1', '1'])
+    expect(pluses().every((p) => p.getAttribute('aria-hidden') === 'true' && p.dataset['on'] === 'row')).toBe(true)
+  })
+
+  it('opens the same composer as the line number', () => {
+    mount({ render: () => null, canComment: true, offer: true, start, report: () => undefined })
+    act(() => pluses()[1]!.click())
+    expect(start).toHaveBeenCalledWith('f.txt', 0, 2, false)
+  })
+
+  it('offers no "+" where commenting would not work (signed out, or blocked)', () => {
+    mount({ render: () => null, canComment: true, start, report: () => undefined })
+    expect(pluses()).toEqual([])
+    act(() => root.unmount())
+    el.remove()
+    mount({ render: () => null, canComment: false, offer: false, start, report: () => undefined })
+    expect(pluses()).toEqual([])
+  })
+})

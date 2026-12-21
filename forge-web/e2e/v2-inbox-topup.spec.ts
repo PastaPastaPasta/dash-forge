@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { SCREENSHOT_DIR, idFile, idOrEmpty, runAxe, shot, signedIn, unlock, skipWithoutRegistration } from './helpers'
+import { SCREENSHOT_DIR, idFile, idOrEmpty, openKeyActions, runAxe, shot, signedIn, unlock, skipWithoutRegistration } from './helpers'
 import { E2E_NETWORK, E2E_TARGET_NAME, sdkOptions } from './network'
 
 // needs the forge-v2 registration recorded for this network (e2e/network.ts)
@@ -162,6 +162,7 @@ test('t3. top up this browser key by +0.01 DASH, same key on chain', async ({ br
   const page = await signedIn(browser, 'CI-RUNNER', '/settings/')
   await expect(page.getByTestId('key-budget')).toBeVisible({ timeout: 60_000 })
   const before = await budgets()
+  await openKeyActions(page)
   await page.getByRole('button', { name: 'Top up key budget' }).click()
   const dialog = page.getByRole('dialog', { name: "Top up this browser's key" })
   await expect(dialog).toContainText('signs this one update and is not stored')

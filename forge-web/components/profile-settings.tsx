@@ -10,8 +10,8 @@
  */
 
 import Link from 'next/link'
-import { useMemo, useState } from 'react'
-import { Globe, Shuffle } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Globe, Plus, Shuffle } from 'lucide-react'
 
 import { NETWORKS } from '@/lib/constants'
 import { writeContractKind } from '@/lib/layout'
@@ -59,7 +59,7 @@ export function draftOf(fields: ProfileFields, maxLinks: number = MAX_LINKS): Dr
   const config = fields.avatarConfig ?? ''
   const spec = avatarSpec(config, '')
   const links = [...(fields.links ?? [])]
-  while (links.length < maxLinks) links.push('')
+  if (links.length < maxLinks) links.push('')
   return {
     displayName: fields.displayName ?? '',
     bio: fields.bio ?? '',
@@ -94,6 +94,23 @@ export function inputOf(d: Draft): ProfileInput {
     avatarConfig,
   }
 }
+
+/** The id of the field to focus for the first of `problems`, in the form's order, or null when there are none. */
+export function problemTarget(problems: Partial<Record<ProfileField, string>>, draft: Draft): string | null {
+  if (problems.displayName) return 'profile-name'
+  if (problems.bio) return 'profile-bio'
+  if (problems.company) return 'profile-company'
+  if (problems.location) return 'profile-location'
+  if (problems.links) {
+    const bad = draft.links.findIndex((l) => profileProblems({ links: [withScheme(l)] }).links !== undefined)
+    return `profile-link-${Math.max(0, bad)}`
+  }
+  if (problems.avatarConfig) return draft.avatar === 'url' ? 'profile-avatar-url' : 'profile-avatar'
+  return null
+}
+
+export const FILL_IN = 'Add a bio or any other field first.'
+export const NOTHING_CHANGED = 'Nothing changed.'
 
 /** A fresh identicon seed: 8 random base-36 characters. */
 function randomSeed(): string {
@@ -157,6 +174,12 @@ export function ProfileFieldsEditor({
   copy?: ProfileCopy
   maxLinks?: number
 }): JSX.Element {
+  const focusLink = useRef<number | null>(null)
+  useEffect(() => {
+    if (focusLink.current === null) return
+    document.getElementById(`profile-link-${focusLink.current}`)?.focus()
+    focusLink.current = null
+  }, [draft.links.length])
   const err = (f: ProfileField): JSX.Element | null =>
     problems[f] ? (
       <p className="text-[12px] text-danger-700 dark:text-danger-400" role="alert" data-testid={`profile-error-${f}`}>
@@ -205,6 +228,7 @@ export function ProfileFieldsEditor({
         {draft.links.map((l, i) => (
           <Input
             key={i}
+            id={`profile-link-${i}`}
             aria-label={`Link ${i + 1}`}
             value={l}
             inputMode="url"
@@ -212,11 +236,24 @@ export function ProfileFieldsEditor({
             onChange={(e) => set('links', draft.links.map((x, j) => (j === i ? e.target.value : x)))}
           />
         ))}
+        {draft.links.length < maxLinks ? (
+          <button
+            type="button"
+            className="hit-area inline-flex items-center gap-1 text-dense font-medium text-forge-700 hover:underline dark:text-forge-400"
+            onClick={() => {
+              focusLink.current = draft.links.length
+              set('links', [...draft.links, ''])
+            }}
+            data-testid="profile-add-link"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden /> Add a link
+          </button>
+        ) : null}
         {err('links')}
       </fieldset>
       <fieldset className="space-y-2">
         <legend className="text-dense font-medium text-anvil-700 dark:text-anvil-200">Avatar</legend>
-        <div role="radiogroup" aria-label="Avatar" className="flex flex-wrap gap-2" onKeyDown={onRadioGroupKeyDown}>
+        <div id="profile-avatar" tabIndex={-1} role="radiogroup" aria-label="Avatar" className="flex flex-wrap gap-2" onKeyDown={onRadioGroupKeyDown}>
           {choices.map((c, i) => {
             const checked = draft.avatar === c.id
             return (
@@ -249,7 +286,7 @@ export function ProfileFieldsEditor({
         ) : null}
         {draft.avatar === 'url' ? (
           <div className="space-y-1.5">
-            <Input aria-label="Avatar image link" value={draft.avatarUrl} inputMode="url" placeholder="https://example.com/me.png" onChange={(e) => set('avatarUrl', e.target.value)} />
+            <Input id="profile-avatar-url" aria-label="Avatar image link" value={draft.avatarUrl} inputMode="url" placeholder="https://example.com/me.png" onChange={(e) => set('avatarUrl', e.target.value)} />
             <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
               Forge stores the link, not the image. Visitors see {copy.initialOwner} initial until they choose to load images from its host, which then learns their IP address.
             </p>
@@ -312,7 +349,11 @@ function ProfileForm({
   const guard = useWriteGuard()
   const [draft, setDraft] = useState<Draft>(() => draftOf(stored?.fields ?? {}))
   const [confirm, setConfirm] = useState<'save' | 'delete' | null>(null)
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => setDraft((d) => ({ ...d, [k]: v }))
+  const [note, setNote] = useState<{ text: string; seq: number } | null>(null)
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => {
+    setNote(null)
+    setDraft((d) => ({ ...d, [k]: v }))
+  }
 
   const input = useMemo(() => inputOf(draft), [draft])
   const problems = useMemo(() => profileProblems(input), [input])
@@ -348,18 +389,30 @@ function ProfileForm({
           className="min-w-0 space-y-4"
           onSubmit={(e) => {
             e.preventDefault()
-            if (changed && cost !== null && guard.check(cost, writeContractKind(forge, DOC.profile), 'save your profile')) setConfirm('save')
+            const target = problemTarget(problems, draft)
+            if (target !== null) {
+              document.getElementById(target)?.focus()
+              return
+            }
+            if (!changed || cost === null) {
+              setNote((n) => ({ text: stored === null ? FILL_IN : NOTHING_CHANGED, seq: (n?.seq ?? 0) + 1 }))
+              if (stored === null) document.getElementById('profile-bio')?.focus()
+              return
+            }
+            if (guard.check(cost, writeContractKind(forge, DOC.profile), 'save your profile')) setConfirm('save')
           }}
         >
           <ProfileFieldsEditor draft={draft} set={set} problems={problems} name={name} />
 
           <div className="flex flex-wrap items-center gap-2 border-t border-anvil-100 pt-4 dark:border-anvil-850">
-            <Button type="submit" variant="primary" disabled={!ready || !changed || guard.disabledReason !== null} data-testid="profile-save">
+            <Button type="submit" variant="primary" data-testid="profile-save">
               {stored === null ? 'Create profile' : 'Save profile'}
             </Button>
             {changed && cost !== null ? <CostPreview cost={cost} /> : null}
-            {!changed && valid ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{stored === null ? 'Fill in a field to create your profile.' : 'No changes.'}</span> : null}
-            <Link href={identityHref(identity)} className="hit-area ml-auto text-dense text-forge-700 underline dark:text-forge-400">
+            <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="profile-save-note">
+              {note !== null ? <span key={note.seq}>{note.text}</span> : null}
+            </span>
+            <Link href={identityHref(identity)} className="hit-area ml-auto w-full text-right text-dense text-forge-700 underline dark:text-forge-400 sm:w-auto">
               View your profile
             </Link>
           </div>

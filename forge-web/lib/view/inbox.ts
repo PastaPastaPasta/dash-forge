@@ -1272,7 +1272,7 @@ const clears = new Map<string, number>()
 
 /**
  * Delete this browser's notifications inbox for `me` (items, cursors, subscriptions, prefs):
- * "Sign out & forget key" leaves no record of the identity here (QW2-028).
+ * "Sign out" leaves no record of the identity here (QW2-028).
  */
 export async function clearInbox(network: Network, me: string): Promise<void> {
   // A poll of this identity still running (started before the clear) sees this and writes no

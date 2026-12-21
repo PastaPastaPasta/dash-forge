@@ -5,15 +5,15 @@
  * its budget, when it expires, and how to extend it. **Top up** raises this key's budget and
  * expiry in place (`IdentityKeyLimitsUpdate`; same key). **Renew** registers a fresh limited key
  * and disables this one. Both need the master key once (identity file or phrase), which is not
- * stored. Also: lock now, and sign out + forget.
+ * stored; they sit in one disclosure, open when renewing is the next step. Also: lock now, and sign
+ * out (which forgets the key).
  *
  * A key from a wallet's older code (DashConnect, removed) still signs where its bounds allow, but
  * has no limits and may cover only part of Forge: "Replace with a limited key" offers one approval
  * in the wallet (App Connect v2) first, and the identity file or recovery phrase beside it.
  */
 
-import { useState } from 'react'
-import Link from 'next/link'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, BatteryCharging, Lock, LogOut, RefreshCw, ShieldOff, Wallet } from 'lucide-react'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { KeyBudgetText } from '@/components/funds-summary'
@@ -27,7 +27,7 @@ import { ACTIVE_NETWORK } from '@/lib/constants'
 import { FORGET_DELETES, topUpStays } from '@/components/top-up-stays'
 import { KeyTopUpDialog } from '@/components/key-top-up-dialog'
 import { canDisconnectInWallet, KeyRevokeDialog } from '@/components/key-revoke-dialog'
-import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
+import { phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import { PendingRenewal } from '@/components/pending-renewal'
 import { useConfirmAction, type ConfirmActionOptions } from '@/components/ui/confirm-action'
 
@@ -102,6 +102,13 @@ export function KeysPanel(): JSX.Element {
   const walletMade = storage === 'vault' && renewableInWallet(origin)
   const from = keyOriginLabel(storage, origin, unlimitedKey && !keyLimits)
   const replace = storage === 'vault' && (unlimitedKey || partial)
+  // Renew is the next step here only off mainnet, for a key not made by a wallet: the disclosure
+  // opens once it is due, and is never closed for the user.
+  const renewDue = low && !walletMade && !replace && !phraseIsAdvanced()
+  const [actionsOpen, setActionsOpen] = useState(renewDue)
+  useEffect(() => {
+    if (renewDue) setActionsOpen(true)
+  }, [renewDue])
 
   return (
     <div className="space-y-4 text-dense" data-testid="keys-panel">
@@ -200,7 +207,7 @@ export function KeysPanel(): JSX.Element {
             <Button variant="primary" size="sm" onClick={() => openLogin(phraseIsAdvanced() ? 'wallet' : 'import')}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Use a limited key instead
             </Button>
-            <Button variant="danger" size="sm" onClick={signOut}>
+            <Button variant="outline" size="sm" onClick={signOut} data-testid="key-sign-out">
               <LogOut className="h-3.5 w-3.5" aria-hidden /> Sign out
             </Button>
           </>
@@ -209,8 +216,8 @@ export function KeysPanel(): JSX.Element {
             <Button variant="outline" size="sm" onClick={() => logout()}>
               <Lock className="h-3.5 w-3.5" aria-hidden /> Lock
             </Button>
-            <Button variant="danger" size="sm" onClick={signOut}>
-              <LogOut className="h-3.5 w-3.5" aria-hidden /> Sign out &amp; forget key
+            <Button variant="outline" size="sm" onClick={signOut} data-testid="key-sign-out">
+              <LogOut className="h-3.5 w-3.5" aria-hidden /> Sign out
             </Button>
           </>
         )}
@@ -219,46 +226,40 @@ export function KeysPanel(): JSX.Element {
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400">To disable this key in DashPay for Android, open More → Tools → Connections and disconnect Dash Forge.</p>
       ) : null}
       {storage === 'vault' ? (
-        <PhraseAdvanced testId="key-master-actions">
-          <div className="flex flex-wrap gap-2">
-            {canTopUp ? (
-              <Button variant="outline" size="sm" onClick={() => setTopUpOpen(true)}>
-                <BatteryCharging className="h-3.5 w-3.5" aria-hidden /> Top up key budget
+        <details data-testid="key-master-actions" open={actionsOpen} onToggle={(e) => setActionsOpen(e.currentTarget.open)} className="text-dense">
+          <summary className="cursor-pointer text-[12px] text-anvil-500 hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100 coarse:flex coarse:min-h-11 coarse:items-center">
+            {canTopUp ? 'Top up, renew or revoke this key' : 'Renew or revoke this key'}
+            {phraseIsAdvanced() ? ' (needs your recovery phrase or identity file)' : ''}
+          </summary>
+          <div className="mt-2 space-y-2">
+            <div className="flex flex-wrap gap-2">
+              {canTopUp ? (
+                <Button variant="outline" size="sm" onClick={() => setTopUpOpen(true)}>
+                  <BatteryCharging className="h-3.5 w-3.5" aria-hidden /> Top up key budget
+                </Button>
+              ) : null}
+              {replace ? null : (
+                <Button
+                  variant={renewDue ? 'primary' : 'outline'}
+                  size="sm"
+                  onClick={() => openLogin('renew')}
+                  data-testid="key-renew"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden /> {walletMade ? 'Renew with identity file' : 'Renew key'}
+                </Button>
+              )}
+              <Button variant="danger" size="sm" loading={isLoading} onClick={() => setRevokeOpen(true)} data-testid="key-revoke">
+                <ShieldOff className="h-3.5 w-3.5" aria-hidden /> {unlimitedKey ? 'Disable key on Platform' : 'Revoke on Platform'}
               </Button>
-            ) : null}
-            {replace ? null : (
-              <Button
-                variant={low && !walletMade && !phraseIsAdvanced() ? 'primary' : 'outline'}
-                size="sm"
-                onClick={() => openLogin('renew')}
-                data-testid="key-renew"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden /> {walletMade ? 'Renew with identity file' : 'Renew key'}
-              </Button>
-            )}
-            <Button variant="danger" size="sm" loading={isLoading} onClick={() => setRevokeOpen(true)} data-testid="key-revoke">
-              <ShieldOff className="h-3.5 w-3.5" aria-hidden /> {unlimitedKey ? 'Disable key on Platform' : 'Revoke on Platform'}
-            </Button>
+            </div>
+            <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
+              {canTopUp ? 'Top-up keeps this key and adds budget. ' : ''}Renew replaces it and disables this one. Revoke disables it on Platform. Each uses your
+              master key once and does not store it.
+            </p>
           </div>
-          <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
-            {canTopUp ? 'Top-up keeps this key and adds budget. ' : ''}Renew replaces it and disables this one. Revoke disables it on Platform. Each uses your
-            master key once and does not store it.
-          </p>
-        </PhraseAdvanced>
+        </details>
       ) : null}
-      {pasted ? (
-        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Forge doesn&apos;t renew or revoke a pasted key.</p>
-      ) : (
-        <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Forgetting deletes the key from this device only.</p>
-      )}
-      {storage !== 'session' ? (
-        <p className="text-[12px]">
-          <Link href="/settings/keys/" className="hit-area text-forge-700 underline dark:text-forge-400" data-testid="devices-keys-link">
-            Devices &amp; keys
-          </Link>
-          <span className="text-anvil-500 dark:text-anvil-400">: every key on your identity. Disable a lost device&apos;s key there.</span>
-        </p>
-      ) : null}
+      {pasted ? <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Forge doesn&apos;t renew or revoke a pasted key.</p> : null}
       {topUpOpen ? <KeyTopUpDialog onClose={() => setTopUpOpen(false)} /> : null}
       {revokeOpen ? <KeyRevokeDialog unlimited={unlimitedKey} onClose={() => setRevokeOpen(false)} /> : null}
       {signOutDialog}

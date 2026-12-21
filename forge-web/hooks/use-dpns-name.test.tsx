@@ -18,8 +18,9 @@ vi.mock('@/lib/sdk', () => ({ queryDocuments: query }))
 const resolveOwner = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/repo', () => ({ resolveOwner }))
 
-import { clearDpnsCache, DPNS_FAILURE_TTL_MS } from '@/lib/view/dpns'
-import { useOwnerDpnsName, useSettledDpnsName } from './use-dpns-name'
+import { clearDpnsCache, DPNS_FAILURE_TTL_MS, noteRegisteredDpnsName } from '@/lib/view/dpns'
+import { shortId } from '@/lib/utils'
+import { useOwnerDpnsName, usePersonLabels, useSettledDpnsName } from './use-dpns-name'
 
 const domain = { label: 'alice', normalizedParentDomainName: 'dash', records: { identity: ID } }
 
@@ -122,5 +123,34 @@ describe('useOwnerDpnsName: the name of the identity the owner names', () => {
     await mount('nobody')
     await settle()
     expect(seen.owner).toBeUndefined()
+  })
+})
+
+describe('usePersonLabels: people named in a sentence', () => {
+  const OTHER = 'BbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbB'
+  let labels: string[][]
+  function People({ ids }: { ids: string[] }): null {
+    const nameOf = usePersonLabels(ids)
+    labels.push(ids.map(nameOf))
+    return null
+  }
+
+  it('names a person the page has read already from the first render, and a short id for one without a name', async () => {
+    labels = []
+    query.mockResolvedValue([])
+    noteRegisteredDpnsName('devnet', ID, 'alice')
+    await act(async () => root.render(<People ids={[ID, OTHER]} />))
+    await settle()
+    expect(labels[0]).toEqual(['alice.dash', shortId(OTHER)])
+    expect(labels.at(-1)).toEqual(['alice.dash', shortId(OTHER)])
+  })
+
+  it('shows the short id while a name is read, then the name', async () => {
+    labels = []
+    query.mockResolvedValue([domain])
+    await act(async () => root.render(<People ids={[ID]} />))
+    expect(labels[0]).toEqual([shortId(ID)])
+    await settle()
+    expect(labels.at(-1)).toEqual(['alice.dash'])
   })
 })

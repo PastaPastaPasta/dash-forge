@@ -689,3 +689,10 @@ export async function ownerIs(id: string): Promise<string> {
   }
   return `owner=(?:${[...forms].join('|')})`
 }
+
+/** Settings → This browser's key: open "Top up, renew or revoke this key" unless it is open already. */
+export async function openKeyActions(page: Page): Promise<void> {
+  const actions = page.getByTestId('key-master-actions')
+  await expect(actions).toBeVisible({ timeout: 60_000 })
+  if (!(await actions.evaluate((el) => (el as HTMLDetailsElement).open))) await actions.locator('summary').click()
+}

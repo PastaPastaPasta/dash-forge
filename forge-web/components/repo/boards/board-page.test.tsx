@@ -24,7 +24,7 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/repo/board/', useRouter
 vi.mock('@/hooks/use-route', () => ({ useSearchParams: () => params, usePathname: () => '/repo/board/' }))
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet', status: { phase: 'ready' } }) }))
-vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => undefined }))
+vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => undefined, usePersonLabels: () => (id: string) => id }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identityId: ME }, identity: ME, balance: '100000000000', keyLimits: null }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role: 'maintainer', known: true, failed: false, retry: () => undefined }) }))

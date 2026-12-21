@@ -26,6 +26,8 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
 
+export const PASTE_A_KEY = 'Paste a public key above first.'
+
 type Pending = { readonly kind: 'add' | 'remove'; readonly keys: readonly string[]; readonly label: string }
 
 export function SigningKeysSection({ identity, stored, onSaved }: { identity: string; stored: Profile | null; onSaved: () => void }): JSX.Element {
@@ -37,6 +39,7 @@ export function SigningKeysSection({ identity, stored, onSaved }: { identity: st
   const [views, setViews] = useState<PubkeyEntryView[]>([])
   const [pasted, setPasted] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
+  const [hint, setHint] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
 
   useEffect(() => {
@@ -49,6 +52,11 @@ export function SigningKeysSection({ identity, stored, onSaved }: { identity: st
 
   const propose = async (): Promise<void> => {
     setProblem(null)
+    if (pasted.trim() === '') {
+      setHint(PASTE_A_KEY)
+      document.getElementById('signing-key-paste')?.focus()
+      return
+    }
     try {
       const entry = await keyEntry(pasted)
       const next = await withKey(keys, entry)
@@ -112,8 +120,12 @@ export function SigningKeysSection({ identity, stored, onSaved }: { identity: st
           </label>
           <Textarea
             id="signing-key-paste"
+            aria-describedby={hint !== null ? 'signing-key-hint' : undefined}
             value={pasted}
-            onChange={(e) => setPasted(e.target.value)}
+            onChange={(e) => {
+              setPasted(e.target.value)
+              setHint(null)
+            }}
             className="min-h-[72px] font-mono text-[12px]"
             placeholder={'ssh-ed25519 AAAA… you@laptop\nor -----BEGIN PGP PUBLIC KEY BLOCK----- … (gpg --armor --export <key id>)'}
           />
@@ -122,9 +134,14 @@ export function SigningKeysSection({ identity, stored, onSaved }: { identity: st
               {problem}
             </p>
           ) : null}
-          <Button size="sm" disabled={pasted.trim() === ''} onClick={() => void propose()} data-testid="signing-key-add">
-            Add key
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => void propose()} data-testid="signing-key-add">
+              Add key
+            </Button>
+            <span id="signing-key-hint" role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="signing-key-hint">
+              {hint}
+            </span>
+          </div>
         </div>
       ) : (
         <p className="mt-3 text-[12px] text-anvil-500 dark:text-anvil-400">A profile lists at most {MAX_KEYS} keys: remove one to add another.</p>

@@ -9,8 +9,8 @@
 import { PrivateSettingsLink } from '@/components/private-settings-link'
 import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import Link from 'next/link'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Copy, HardDrive, KeyRound, LifeBuoy, Pencil, ShieldOff } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronRight, Copy, HardDrive, KeyRound, LifeBuoy, Pencil, ShieldOff } from 'lucide-react'
 import { KeyBudgetText } from '@/components/funds-summary'
 import { useAuth } from '@/contexts/auth-context'
 import { Dialog } from '@/components/ui/dialog'
@@ -26,12 +26,14 @@ import { Spinner } from '@/components/ui/states'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { DOCS } from '@/lib/docs-links'
 import { useCopy } from '@/hooks/use-copy'
-import { KIND_TEXT, MAX_KEYS_PER_UPDATE, ROLE_TEXT, chunkKeyIds, disableRefusal, otherKeysToDisable, readKeyLabels, requestPersistence, storagePersistence, writeKeyLabel, type KeyRow, type StoragePersistence } from '@/lib/auth/devices'
+import { KIND_TEXT, MAX_KEYS_PER_UPDATE, ROLE_TEXT, chunkKeyIds, disableRefusal, groupKeyRows, otherKeysToDisable, readKeyLabels, requestPersistence, storagePersistence, writeKeyLabel, type KeyRow, type StoragePersistence } from '@/lib/auth/devices'
 import { keyKind } from '@/lib/auth/key-watch'
 import { IdentityUpdateNotSentError, WrongMasterKeyError } from '@/lib/auth/limited-key'
 import { KEY_DISABLE_CREDITS, previewCredits } from '@/lib/sdk'
+import { creditsToDash } from '@/lib/sdk/cost'
+import { FiatNote } from '@/components/ui/fiat-note'
 import { readLedger } from '@/lib/spend'
-import { formatDate } from '@/lib/view/format'
+import { creditsAsDash, formatDate } from '@/lib/view/format'
 import { cn, errorMessage } from '@/lib/utils'
 
 export function DevicesKeys(): JSX.Element {
@@ -41,6 +43,7 @@ export function DevicesKeys(): JSX.Element {
   const [labels, setLabels] = useState<Record<number, string>>({})
   const [disabling, setDisabling] = useState<KeyRow | null>(null)
   const [disablingOthers, setDisablingOthers] = useState(false)
+  const [lastDisabled, setLastDisabled] = useState<number | null>(null)
   // Mainnet: disabling a key needs the master key, so the buttons show only once asked for.
   // Opened at once when the page was reached to disable a key (the new-key alert, a scan warning).
   const [arrivedToDisable] = useState(() => typeof window !== 'undefined' && window.location.hash === '#disable')
@@ -76,25 +79,70 @@ export function DevicesKeys(): JSX.Element {
   }, [identity, load])
   const isNew = (id: number): boolean => newKeys.some((k) => k.keyId === id)
   const others = rows === null ? [] : otherKeysToDisable(rows)
+  const groups = rows === null ? null : groupKeyRows(rows, isNew)
 
   if (identity === null) return <></>
+  const forgeRow = (r: KeyRow): JSX.Element => (
+    <ForgeKeyRow
+      key={r.keyId}
+      row={r}
+      label={labels[r.keyId] ?? ''}
+      fresh={isNew(r.keyId)}
+      onLabel={(text) => setLabels(writeKeyLabel(ACTIVE_NETWORK.network, identity, r.keyId, text))}
+      onDisable={masterActions ? () => setDisabling(r) : null}
+    />
+  )
   return (
     <div className="space-y-5" data-testid="devices-keys">
       {error !== null ? <StepFailed error={`Couldn't read your keys: ${error}`} onRetry={load} /> : null}
       {rows === null && error === null ? <Spinner label="Reading your keys" /> : null}
-      {rows !== null ? (
-        <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800" data-testid="key-rows">
-          {rows.map((r) => (
-            <KeyRowItem
-              key={r.keyId}
-              row={r}
-              label={labels[r.keyId] ?? ''}
-              fresh={isNew(r.keyId)}
-              onLabel={(text) => setLabels(writeKeyLabel(ACTIVE_NETWORK.network, identity, r.keyId, text))}
-              onDisable={masterActions ? () => setDisabling(r) : null}
-            />
-          ))}
-        </ul>
+      {groups !== null ? (
+        <div className="space-y-3" data-testid="key-rows">
+          {groups.forge.length + groups.retired.length > 0 ? (
+            <section aria-labelledby="forge-keys-title" className="rounded-lg border border-anvil-200 dark:border-anvil-800" data-testid="forge-keys">
+              <div className="border-b border-anvil-200 px-3 py-2 dark:border-anvil-800">
+                <h2 id="forge-keys-title" className="flex items-center gap-2 text-dense font-medium">
+                  <KeyRound className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden /> Forge keys ({groups.forge.length + groups.retired.length})
+                </h2>
+                <p className="text-[12px] text-anvil-500 dark:text-anvil-400">One per browser, dg, CI runner or wallet sign-in.</p>
+              </div>
+              {groups.forge.length > 0 ? <ul className="divide-y divide-anvil-200 dark:divide-anvil-800">{groups.forge.map(forgeRow)}</ul> : null}
+              {groups.retired.length > 0 ? (
+                <details
+                  className={cn('group', groups.forge.length > 0 && 'border-t border-anvil-200 dark:border-anvil-800')}
+                  open={groups.retired.some((r) => r.keyId === lastDisabled) || undefined}
+                  data-testid="key-rows-retired"
+                >
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-[12px] text-anvil-500 hover:text-anvil-800 coarse:min-h-11 dark:text-anvil-400 dark:hover:text-anvil-100 [&::-webkit-details-marker]:hidden">
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
+                    {groups.retired.length} expired or disabled
+                  </summary>
+                  <ul className="divide-y divide-anvil-200 border-t border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800">{groups.retired.map(forgeRow)}</ul>
+                </details>
+              ) : null}
+            </section>
+          ) : null}
+          {groups.other.length > 0 ? (
+            <details className="group rounded-lg border border-anvil-200 dark:border-anvil-800" open={groups.other.some((r) => isNew(r.keyId)) || undefined} data-testid="other-keys">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-dense font-medium hover:text-anvil-800 coarse:min-h-11 dark:hover:text-anvil-100 [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="h-4 w-4 shrink-0 text-anvil-500 transition-transform group-open:rotate-90 dark:text-anvil-400" aria-hidden />
+                Other keys on your identity ({groups.other.length})
+              </summary>
+              <ul className="divide-y divide-anvil-200 border-t border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800">
+                {groups.other.map((r) => (
+                  <KeyRowItem
+                    key={r.keyId}
+                    row={r}
+                    label={labels[r.keyId] ?? ''}
+                    fresh={isNew(r.keyId)}
+                    onLabel={(text) => setLabels(writeKeyLabel(ACTIVE_NETWORK.network, identity, r.keyId, text))}
+                    onDisable={masterActions ? () => setDisabling(r) : null}
+                  />
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </div>
       ) : null}
       {phraseIsAdvanced() ? (
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="keys-wallet-hint">
@@ -139,6 +187,7 @@ export function DevicesKeys(): JSX.Element {
           label={labels[disabling.keyId] ?? ''}
           onClose={() => setDisabling(null)}
           onDone={() => {
+            setLastDisabled(disabling.keyId)
             setDisabling(null)
             load()
           }}
@@ -162,8 +211,6 @@ function KeyRowItem({
   /** Null while disabling is not on offer (mainnet, until asked for). */
   onDisable: (() => void) | null
 }): JSX.Element {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(label)
   const refusal = disableRefusal(row)
   const disabled = row.disabledAt !== null
   const expired = row.expiresAt !== null && row.expiresAt <= Date.now()
@@ -172,38 +219,8 @@ function KeyRowItem({
       <div className="flex flex-wrap items-center gap-2">
         <KeyRound className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden />
         <span className="font-mono font-medium">#{row.keyId}</span>
-        {editing ? (
-          <form
-            className="flex items-center gap-1"
-            onSubmit={(e) => {
-              e.preventDefault()
-              onLabel(draft)
-              setEditing(false)
-            }}
-          >
-            <Input aria-label={`Label for key #${row.keyId}`} value={draft} maxLength={40} onChange={(e) => setDraft(e.target.value)} className="h-7 w-44" autoFocus />
-            <Button type="submit" size="sm" variant="outline">
-              Save
-            </Button>
-          </form>
-        ) : (
-          <>
-            {label ? <span className="font-medium">{label}</span> : null}
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(label)
-                setEditing(true)
-              }}
-              className="hit-area inline-flex items-center gap-1 text-[12px] text-anvil-600 underline dark:text-anvil-300"
-            >
-              <Pencil className="h-3 w-3" aria-hidden /> {label ? 'Rename' : 'Name it'}
-            </button>
-          </>
-        )}
-        {row.thisBrowser ? <Chip tone="accent">This browser</Chip> : null}
-        {fresh ? <Chip tone="danger">New</Chip> : null}
-        {disabled ? <Chip tone="muted">Disabled {formatDate(row.disabledAt as number)}</Chip> : expired ? <Chip tone="muted">Expired</Chip> : null}
+        <KeyLabel keyId={row.keyId} label={label} onLabel={onLabel} />
+        <KeyChips row={row} fresh={fresh} expired={expired} />
       </div>
       <p className="text-anvil-600 dark:text-anvil-300">
         {ROLE_TEXT[row.role]} <span className="text-anvil-500 dark:text-anvil-400">({keyKind(row)})</span>
@@ -227,6 +244,125 @@ function KeyRowItem({
         )
       ) : null}
     </li>
+  )
+}
+
+/** A Forge key on one line (two on a phone): id, label, chips, budget and expiry, then Disable. */
+function ForgeKeyRow({
+  row,
+  label,
+  fresh,
+  onLabel,
+  onDisable,
+}: {
+  row: KeyRow
+  label: string
+  fresh: boolean
+  onLabel: (text: string) => void
+  /** Null while disabling is not on offer (mainnet, until asked for). */
+  onDisable: (() => void) | null
+}): JSX.Element {
+  const refusal = disableRefusal(row)
+  const disabled = row.disabledAt !== null
+  const expired = row.expiresAt !== null && row.expiresAt <= Date.now()
+  const meta = [
+    row.kind !== 'forge-limited' ? KIND_TEXT[row.kind] : null,
+    row.role === 'forge-contract' ? row.bounds : null,
+    row.budgetTotal !== null ? (
+      <>
+        {row.budgetLeft === null ? '?' : creditsAsDash(Number(row.budgetLeft))} of {creditsAsDash(Number(row.budgetTotal))} DASH left
+        {row.budgetLeft !== null ? <FiatNote dash={creditsToDash(Number(row.budgetLeft))} /> : null}
+      </>
+    ) : 'no budget',
+    row.expiresAt !== null ? `${expired ? 'expired' : 'expires'} ${formatDate(row.expiresAt)}` : 'never expires',
+  ].filter((x) => x !== null)
+  return (
+    <li
+      className={cn(
+        'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-3 py-2 text-dense sm:flex',
+        disabled && 'opacity-70',
+      )}
+      data-testid="key-row"
+      data-key-id={row.keyId}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:max-w-[45%] sm:shrink-0">
+        <span className="font-mono font-medium">#{row.keyId}</span>
+        <KeyLabel keyId={row.keyId} label={label} onLabel={onLabel} />
+        <KeyChips row={row} fresh={fresh} expired={expired} />
+      </div>
+      <p className="col-span-2 text-[12px] text-anvil-600 dark:text-anvil-300 sm:min-w-0 sm:flex-1 sm:text-right" data-testid="key-row-meta">
+        {meta.map((m, i) => (
+          <Fragment key={i}>
+            {i > 0 ? ' ' : null}
+            <span className="sm:whitespace-nowrap">
+              {i > 0 ? '· ' : null}
+              {m}
+            </span>
+          </Fragment>
+        ))}
+      </p>
+      {!disabled && onDisable !== null ? (
+        <div className="col-start-2 row-start-1 justify-self-end sm:shrink-0">
+          {refusal === null ? (
+            <Button size="sm" variant="outline" onClick={onDisable} data-testid="key-disable">
+              <ShieldOff className="h-3.5 w-3.5" aria-hidden /> Disable
+            </Button>
+          ) : (
+            <Link prefetch={false} href="/settings/" title={refusal} className="hit-area text-[12px] text-anvil-600 underline dark:text-anvil-300" data-testid="key-revoke-link">
+              Revoke in Settings
+            </Link>
+          )}
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+/** A key's local label ("work laptop"), edited in place. */
+function KeyLabel({ keyId, label, onLabel }: { keyId: number; label: string; onLabel: (text: string) => void }): JSX.Element {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(label)
+  if (editing) {
+    return (
+      <form
+        className="flex items-center gap-1"
+        onSubmit={(e) => {
+          e.preventDefault()
+          onLabel(draft)
+          setEditing(false)
+        }}
+      >
+        <Input aria-label={`Label for key #${keyId}`} value={draft} maxLength={40} onChange={(e) => setDraft(e.target.value)} className="h-7 w-44" autoFocus />
+        <Button type="submit" size="sm" variant="outline">
+          Save
+        </Button>
+      </form>
+    )
+  }
+  return (
+    <>
+      {label ? <span className="font-medium">{label}</span> : null}
+      <button
+        type="button"
+        onClick={() => {
+          setDraft(label)
+          setEditing(true)
+        }}
+        className="hit-area inline-flex items-center gap-1 text-[12px] text-anvil-600 underline dark:text-anvil-300"
+      >
+        <Pencil className="h-3 w-3" aria-hidden /> {label ? 'Rename' : 'Name it'}
+      </button>
+    </>
+  )
+}
+
+function KeyChips({ row, fresh, expired }: { row: KeyRow; fresh: boolean; expired: boolean }): JSX.Element {
+  return (
+    <>
+      {row.thisBrowser ? <Chip tone="accent">This browser</Chip> : null}
+      {fresh ? <Chip tone="danger">New</Chip> : null}
+      {row.disabledAt !== null ? <Chip tone="muted">Disabled {formatDate(row.disabledAt)}</Chip> : expired ? <Chip tone="muted">Expired</Chip> : null}
+    </>
   )
 }
 

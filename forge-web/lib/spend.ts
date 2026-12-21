@@ -38,8 +38,8 @@ function baselineKey(network: Network, identityId: string): string {
 }
 
 /**
- * Delete this browser's spend ledger for `identityId` (its rows and baseline): "Sign out &
- * forget key" leaves no record of what the identity spent here (QW2-028).
+ * Delete this browser's spend ledger for `identityId` (its rows and baseline): "Sign out"
+ * leaves no record of what the identity spent here (QW2-028).
  */
 export async function clearLedger(network: Network, identityId: string): Promise<void> {
   await Promise.allSettled([...storingNow])

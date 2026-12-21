@@ -110,7 +110,7 @@ export default function SettingsPage(): JSX.Element {
 
         <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <IdentityPill identityId={identity} name={username ?? undefined} />
+            <IdentityPill identityId={identity} name={username ?? undefined} nameOnly />
             <NetworkBadge always />
           </div>
           <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t border-anvil-100 pt-3 dark:border-anvil-850">
@@ -152,7 +152,7 @@ export default function SettingsPage(): JSX.Element {
           <Link data-testid="settings-keys-link" href="/settings/keys/" className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-anvil-50 coarse:min-h-11 dark:hover:bg-anvil-900">
             <div>
               <div className="text-dense font-medium">Devices &amp; keys</div>
-              <div className="text-[12px] text-anvil-500 dark:text-anvil-400">Keys and passkeys on your identity</div>
+              <div className="text-[12px] text-anvil-500 dark:text-anvil-400">Every key and passkey on your identity. Disable a lost device’s key here.</div>
             </div>
             <ChevronRight className="h-4 w-4 shrink-0 text-anvil-400" aria-hidden />
           </Link>
@@ -199,10 +199,7 @@ export default function SettingsPage(): JSX.Element {
           <DisplayPrefsPanel />
         </section>
 
-        <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
-          <h2 className="mb-3 text-dense font-medium text-anvil-500 dark:text-anvil-400">Stars</h2>
-          <TrendingPrefPanel />
-        </section>
+        <TrendingPrefPanel />
 
         {advanced}
       </div>
