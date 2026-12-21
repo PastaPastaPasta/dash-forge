@@ -714,8 +714,8 @@ describe('startFallback with external-storage packs', () => {
     const run = startFallback(sdk, testRepo('fallback-cancel-stalled'), [missing, stalled, external])
     run.catch(() => undefined)
     await vi.waitFor(() => expect(aborted).toBe(true))
-    release()
     await expect(run).rejects.toThrow(/missing chunk/)
+    release()
   })
 
   it('reports download progress that never goes back', async () => {

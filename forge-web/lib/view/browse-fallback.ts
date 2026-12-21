@@ -274,6 +274,10 @@ async function downloadPacks(
   // bytes, and a large pack would otherwise keep downloading in the background.
   const abandon = new AbortController()
   let fatal = null as { readonly error: unknown } | null
+  // Settles (rejects) on the first fatal Platform pack, so the clone fails at once rather than after its siblings' reads.
+  let failNow: (e: unknown) => void = () => undefined
+  const failed = new Promise<never>((_, reject) => (failNow = reject))
+  failed.catch(() => undefined)
   const external = new Map(
     livePacks
       .filter((m) => m.storage !== 0)
@@ -311,7 +315,10 @@ async function downloadPacks(
       // A repository made public's pack this reader cannot open is skipped, as an unserved
       // external pack is: never fatal by itself.
       if (e instanceof PackSkippedError) return { manifest, unavailable: { ...unavailableOf(e), packHash: manifest.packHash } }
-      fatal ??= { error: e }
+      if (fatal === null) {
+        fatal = { error: e }
+        failNow(e)
+      }
       abandon.abort()
       throw e
     }
@@ -322,7 +329,9 @@ async function downloadPacks(
     const platform = livePacks.filter((m) => !external.has(m))
     const small = platform.filter((m) => m.sizeBytes <= POOLED_PACK_MAX_BYTES)
     const large = platform.filter((m) => m.sizeBytes > POOLED_PACK_MAX_BYTES)
-    const [smallOut, largeOut] = await Promise.all([mapPooled(small, PLATFORM_PACK_POOL, platformPack), mapPooled(large, 1, platformPack)])
+    const pools = Promise.all([mapPooled(small, PLATFORM_PACK_POOL, platformPack), mapPooled(large, 1, platformPack)])
+    pools.catch(() => undefined)
+    const [smallOut, largeOut] = await Promise.race([pools, failed])
     const byManifest = new Map([...small.map((m, i) => [m, smallOut[i] ?? null] as const), ...large.map((m, i) => [m, largeOut[i] ?? null] as const)])
     const outcomes: PackOutcome[] = []
     for (const manifest of livePacks) {
