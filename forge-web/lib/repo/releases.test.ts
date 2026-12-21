@@ -129,6 +129,11 @@ describe('compareTagNames', () => {
     expect([...names].sort(compareTagNames)).toEqual(['alpha-v1.0.0', 'zeta-v1.0.0'])
   })
 
+  it('puts plain version tags ahead of prefixed lines, each line together', () => {
+    const names = ['vendor-sdk-v4.2.0-beta.6', 'contracts-rc1-frozen', 'v0.3.2', 'v0.1.0', 'vendor-sdk-v4.1.0', '1.0.0', 'nightly']
+    expect([...names].sort(compareTagNames)).toEqual(['1.0.0', 'v0.3.2', 'v0.1.0', 'contracts-rc1-frozen', 'vendor-sdk-v4.2.0-beta.6', 'vendor-sdk-v4.1.0', 'nightly'])
+  })
+
   // compareTagNames (name-only, for the ref switcher and tags/branches pages) sorts by version;
   // releaseOrder (ReleaseView-based, for the releases page, L-78) sorts by publish date instead —
   // the two intentionally disagree whenever a tag's version order and its real publish date

@@ -9,6 +9,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { ReleaseView } from '@/lib/repo'
 import type { RepoHome } from '@/lib/view'
 
 const { publish } = vi.hoisted(() => ({ publish: vi.fn(async () => ({ release: { documentId: 'd' }, assets: [] })) }))
@@ -59,8 +60,12 @@ function type(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-async function open(): Promise<HTMLInputElement> {
-  act(() => root.render(<NewReleaseButton home={home} releases={{ current: [], previous: [] }} onPublished={() => undefined} />))
+const V1 = {
+  id: 'R1', tagName: 'v1.0.0', name: 'One', notes: '', notesBody: '', omitted: null, published: null, yanked: false, delta: 0, assets: [], badAssets: 0, publisher: 'M', createdAt: 1,
+} as unknown as ReleaseView
+
+async function open(current: readonly ReleaseView[] = []): Promise<HTMLInputElement> {
+  act(() => root.render(<NewReleaseButton home={home} releases={{ current: [...current], previous: [] }} onPublished={() => undefined} />))
   act(() => (document.querySelector('[data-testid="new-release"]') as HTMLButtonElement).click())
   return document.getElementById('release-tag') as HTMLInputElement
 }
@@ -77,11 +82,27 @@ describe('creating a tag from the release form', () => {
     expect((publish.mock.calls[0] as unknown[])[3]).not.toHaveProperty('createTag')
   })
 
+  it('offers no Yanked switch on a first release: nothing is out to withdraw', async () => {
+    const tag = await open()
+    act(() => type(tag, 'v2.0.0'))
+    expect(document.querySelector('[data-testid="release-yanked"]')).toBeNull()
+  })
+
+  it('never publishes a first release yanked by a tick made for another tag', async () => {
+    const tag = await open([V1])
+    act(() => type(tag, 'v1.0.0'))
+    act(() => (document.querySelector('[data-testid="release-yanked"]') as HTMLInputElement).click())
+    act(() => type(tag, 'v2.0.0'))
+    expect(document.querySelector('[data-testid="release-yanked"]')).toBeNull()
+    await act(async () => publishButton().click())
+    expect((publish.mock.calls[0] as unknown[])[3]).toMatchObject({ tagName: 'v2.0.0', yanked: false })
+  })
+
   it('names a new tag, makes it on the default branch unless another is picked', async () => {
     const tag = await open()
     act(() => type(tag, 'v2.0.0'))
     const panel = document.querySelector('[data-testid="release-new-tag"]')
-    expect(panel?.textContent).toContain('v2.0.0 is a new tag')
+    expect(panel?.textContent).toContain('New tag v2.0.0')
     const target = document.querySelector('[data-testid="release-tag-target"]') as HTMLSelectElement
     expect(target.value).toBe('refs/heads/main')
     expect([...target.options].map((o) => o.textContent)).toEqual(['main', 'dev'])

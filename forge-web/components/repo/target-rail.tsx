@@ -14,12 +14,13 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import Link from 'next/link'
 import { Plus, Settings2, X, type LucideIcon } from 'lucide-react'
 import { LABEL_COLORS, LABEL_LIMITS, type LabelDef } from '@/lib/repo'
-import { isIdentityId, shortId } from '@/lib/utils'
+import { shortId } from '@/lib/utils'
 import { Author } from '@/components/author'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useEscapeLayer } from '@/components/ui/dialog'
 import { CheckMark, LabelChip } from '@/components/repo/issue-bits'
+import { PersonField } from '@/components/repo/person-field'
 import { cn } from '@/lib/utils'
 import type { Milestone } from '@/lib/rules/parity'
 import { onRadioGroupKeyDown, radioTabIndex } from '@/components/ui/radio-group'
@@ -77,18 +78,22 @@ export function stateToggleLabel(open: boolean, withComment: boolean, noun: 'iss
  * Close a popover on Escape and on a pointer press outside `ref` while it is open. Its Escape is
  * an escape layer: it never takes the Escape of a dialog opened over it.
  */
-export function useDismiss(open: boolean, ref: RefObject<HTMLElement>, onDismiss: () => void): void {
+/**
+ * `on`: the outside event that closes. `click` for a picker in a form's flow: closing it on the
+ * press would move what is under the pointer before the release (a footer button then gets no click).
+ */
+export function useDismiss(open: boolean, ref: RefObject<HTMLElement>, onDismiss: () => void, on: 'pointerdown' | 'click' = 'pointerdown'): void {
   const dismiss = useRef(onDismiss)
   dismiss.current = onDismiss
   useEscapeLayer(open, onDismiss, ref)
   useEffect(() => {
     if (!open) return
-    const onPointer = (e: PointerEvent): void => {
+    const onOutside = (e: Event): void => {
       if (ref.current !== null && e.target instanceof Node && !ref.current.contains(e.target)) dismiss.current()
     }
-    document.addEventListener('pointerdown', onPointer)
-    return () => document.removeEventListener('pointerdown', onPointer)
-  }, [open, ref])
+    document.addEventListener(on, onOutside)
+    return () => document.removeEventListener(on, onOutside)
+  }, [open, ref, on])
 }
 
 /**
@@ -236,23 +241,25 @@ export function MilestonePicker({
   )
 }
 
-/** The assignees, and for members a picker of the repo’s members (assign / unassign). */
+/** The assignees, and for members a picker of the repo’s members and the thread’s people (assign / unassign). */
 export function AssigneePicker({
   assignees,
   members,
+  participants = [],
   canEdit,
   onApply,
 }: {
   assignees: readonly string[]
   members: readonly string[]
+  /** The thread's author and commenters, offered after the members. */
+  participants?: readonly string[]
   canEdit: boolean
   /** The assignees to add and remove, together (one confirm). */
   onApply: (change: SetChange) => void
 }): JSX.Element {
   const picker = useDraftPicker(assignees, onApply)
   const { open, draft } = picker
-  const [other, setOther] = useState('')
-  const candidates = [...new Set([...assignees, ...members, ...draft])]
+  const candidates = [...new Set([...assignees, ...members, ...participants, ...draft])].filter((x) => x !== '')
   return (
     <div ref={picker.ref}>
       {assignees.length === 0 ? <p className="text-anvil-500 dark:text-anvil-400">No one assigned</p> : null}
@@ -270,45 +277,57 @@ export function AssigneePicker({
           </button>
           {open ? (
             <div className="mt-2 space-y-1 rounded-md border border-anvil-200 p-2 dark:border-anvil-750" role="group" aria-label="Choose assignees">
-              {candidates.map((m) => {
-                const on = draft.has(m)
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => picker.toggle(m)}
-                    className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
-                    data-testid="assignee-option"
-                    data-identity={m}
-                  >
-                    <CheckMark on={on} />
-                    <Author identityId={m} link={false} />
-                  </button>
-                )
-              })}
-              <div className="flex gap-1 pt-1">
-                <Input aria-label="Assign identity id" value={other} onChange={(e) => setOther(e.target.value)} placeholder="identity id" className="h-7 py-0 font-mono text-[12px]" />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label="Add this identity"
-                  title="Add"
-                  disabled={!isIdentityId(other.trim())}
-                  onClick={() => {
-                    picker.add(other.trim())
-                    setOther('')
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden />
-                </Button>
+              <div className="max-h-56 space-y-1 overflow-auto">
+                {candidates.map((m) => {
+                  const on = draft.has(m)
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => picker.toggle(m)}
+                      className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
+                      data-testid="assignee-option"
+                      data-identity={m}
+                    >
+                      <CheckMark on={on} />
+                      <Author identityId={m} link={false} />
+                    </button>
+                  )
+                })}
               </div>
+              <PersonField
+                label="Assign by name or identity id"
+                action={<Plus className="h-3.5 w-3.5" aria-hidden />}
+                actionLabel="Add this identity"
+                onPick={(id) => {
+                  picker.add(id)
+                  return null
+                }}
+              />
               <DraftFooter change={picker.change} onApply={picker.close} onCancel={picker.cancel} />
             </div>
           ) : null}
         </div>
       ) : null}
     </div>
+  )
+}
+
+/** One label in a picker: a tick, its chip and its description. */
+export function LabelOption({ name, def, on, onToggle }: { name: string; def: LabelDef | undefined; on: boolean; onToggle: () => void }): JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onToggle}
+      className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
+      data-testid="label-option"
+    >
+      <CheckMark on={on} />
+      <LabelChip name={name} def={def} className="max-w-full shrink-0" />
+      {def?.description ? <span className="min-w-0 truncate text-[11px] text-anvil-500 dark:text-anvil-400">{def.description}</span> : null}
+    </button>
   )
 }
 
@@ -321,6 +340,7 @@ export function LabelPicker({
   onApply,
   onDefine,
   manageHref,
+  standard = [],
 }: {
   applied: readonly string[]
   defs: readonly LabelDef[]
@@ -331,6 +351,8 @@ export function LabelPicker({
   onDefine: (name: string, color: string, description: string) => void
   /** The repo's Labels page (QW-019): rename-free edits, colours, descriptions and deletes. */
   manageHref?: string
+  /** Labels offered while the repo has none (`offeredStandardLabels`): the page defines each one ticked before applying it. */
+  standard?: readonly LabelDef[]
 }): JSX.Element {
   const picker = useDraftPicker(applied, onApply)
   const { open, draft } = picker
@@ -350,7 +372,10 @@ export function LabelPicker({
   const newName = filter.trim()
   // Retired labels still count: the Labels page is where they are restored.
   const empty = defs.length === 0 && applied.length === 0
-  const canCreate = newName !== '' && [...newName].length <= LABEL_LIMITS.name && !names.some((n) => n.toLowerCase() === newName.toLowerCase())
+  // A label can be applied without a definition: the standard set stays offered, less what is applied.
+  const suggested = defs.length === 0 ? standard.filter((d) => !applied.some((a) => a.toLowerCase() === d.name.toLowerCase())) : []
+  const shownSuggested = suggested.filter((d) => d.name.toLowerCase().includes(filter.trim().toLowerCase()))
+  const canCreate = newName !== '' && [...newName].length <= LABEL_LIMITS.name && ![...names, ...suggested.map((d) => d.name)].some((n) => n.toLowerCase() === newName.toLowerCase())
   return (
     <div ref={picker.ref}>
       {applied.length === 0 ? <p className="text-anvil-500 dark:text-anvil-400">None yet</p> : null}
@@ -374,7 +399,18 @@ export function LabelPicker({
             <div className="mt-2 space-y-2 rounded-md border border-anvil-200 p-2 dark:border-anvil-750">
               {empty ? (
                 <>
-                  <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="labels-empty">No labels in this repo yet</p>
+                  {suggested.length > 0 ? (
+                    <>
+                      <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="labels-standard">No labels in this repo yet. Start with one of these:</p>
+                      <div className="space-y-0.5" role="group" aria-label="Choose labels">
+                        {suggested.map((d) => (
+                          <LabelOption key={d.name} name={d.name} def={d} on={draft.has(d.name)} onToggle={() => picker.toggle(d.name)} />
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="labels-empty">No labels in this repo yet</p>
+                  )}
                   {creating ? (
                     <Input aria-label="Label name" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Label name" className="h-7 py-0 text-[12px]" maxLength={LABEL_LIMITS.name} autoFocus />
                   ) : (
@@ -387,24 +423,17 @@ export function LabelPicker({
                 <>
                   <Input aria-label="Filter or create a label" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter or new label" className="h-7 py-0 text-[12px]" maxLength={LABEL_LIMITS.name} />
                   <div className="max-h-56 space-y-0.5 overflow-auto" role="group" aria-label="Choose labels">
-                    {shown.map((n) => {
-                      const on = draft.has(n)
-                      const def = byName.get(n)
-                      return (
-                        <button
-                          key={n}
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() => picker.toggle(n)}
-                          className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-anvil-100 dark:hover:bg-anvil-850 coarse:min-h-11"
-                          data-testid="label-option"
-                        >
-                          <CheckMark on={on} />
-                          <LabelChip name={n} def={def} />
-                          {def?.description ? <span className="truncate text-[11px] text-anvil-500 dark:text-anvil-400">{def.description}</span> : null}
-                        </button>
-                      )
-                    })}
+                    {shown.map((n) => (
+                      <LabelOption key={n} name={n} def={byName.get(n)} on={draft.has(n)} onToggle={() => picker.toggle(n)} />
+                    ))}
+                    {shownSuggested.length > 0 ? (
+                      <>
+                        <p className="px-1.5 pt-1 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="labels-standard">No labels are defined in this repo yet. Start with one of these:</p>
+                        {shownSuggested.map((d) => (
+                          <LabelOption key={d.name} name={d.name} def={d} on={draft.has(d.name)} onToggle={() => picker.toggle(d.name)} />
+                        ))}
+                      </>
+                    ) : null}
                   </div>
                 </>
               )}
@@ -463,16 +492,20 @@ function nameList(xs: readonly string[], show: (x: string) => string): string {
   return xs.length > 3 ? `${shown.join(', ')} and ${xs.length - 3} more` : shown.join(', ')
 }
 
-/** The confirm for a label picker's change: every label added and removed, one event each. */
-export function labelsConfirm(change: SetChange): { title: string; description: string; label: string } {
+/**
+ * The confirm for a label picker's change: every label added and removed, one event each, and
+ * the standard labels (`created`) first defined for the repo.
+ */
+export function labelsConfirm(change: SetChange, created: readonly string[] = []): { title: string; description: string; label: string } {
   const n = change.add.length + change.remove.length
   const parts = [
     change.add.length > 0 ? `adds ${nameList(change.add, (l) => `"${l}"`)}` : null,
     change.remove.length > 0 ? `removes ${nameList(change.remove, (l) => `"${l}"`)}` : null,
   ].filter((x) => x !== null)
+  const creates = created.length === 0 ? '' : ` It first creates ${nameList(created, (l) => `"${l}"`)} for this repo.`
   return {
     title: n === 1 ? `${change.add.length === 1 ? 'Add' : 'Remove'} label "${change.add[0] ?? change.remove[0]}"` : `Change ${n} labels`,
-    description: `${n === 1 ? 'One label event' : `${n} label events, signed together,`} ${parts.join(' and ')}. Only ${whoCan('canLabel')} can label.`,
+    description: `${n === 1 ? 'One label event' : `${n} label events, signed together,`} ${parts.join(' and ')}.${creates} Only ${whoCan('canLabel')} can label.`,
     label: n === 1 ? 'Sign & label' : `Sign ${n} changes`,
   }
 }

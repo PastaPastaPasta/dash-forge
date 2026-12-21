@@ -171,8 +171,9 @@ export interface OwnerReviewers {
 /**
  * The code owner review requests of a new PR whose changes are `changes` (null until the
  * comparison is made; `changesFailed` says why it never will be), compared against base tip
- * `baseOid` read through `reader`. Names resolve through DPNS (one batched read), and only
- * current maintainers and role-1 writers are asked (the members read, session-cached).
+ * `baseOid` read through `reader`: the base repo's own (null: no comparison to read for). Names
+ * resolve through DPNS (one batched read), and only current maintainers and role-1 writers are
+ * asked (the members read, session-cached).
  */
 export function useOwnerRequests({
   repo,
@@ -184,7 +185,7 @@ export function useOwnerRequests({
   author,
 }: {
   repo: RepoRef
-  reader: ObjectReader | null
+  reader: ObjectReader | 'loading' | 'unavailable' | null
   readerKey: string
   baseOid: string
   changes: readonly FileChange[] | null
@@ -194,7 +195,8 @@ export function useOwnerRequests({
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   // Read as soon as there is a reader: a base with a code owners file holds the form until the
   // changed files are listed, so a PR never opens before its owners are known.
-  const file = useCodeOwners(author === null ? null : reader, baseOid, readerKey)
+  const reading = author !== null && baseOid !== ''
+  const file = useCodeOwners(reading && typeof reader === 'object' ? reader : null, baseOid, readerKey)
   const tokens = useMemo(() => (file.data == null || changes === null ? [] : ownersOfPaths(file.data.owners, changedPaths(changes))), [file.data, changes])
   const requests = useAsync(
     async () => {
@@ -210,8 +212,16 @@ export function useOwnerRequests({
     file: file.data?.path ?? null,
     requests: tokens.length === 0 ? (file.settled && !waitingForChanges ? { request: [], skipped: [] } : null) : requests.data,
     // Until whom to ask is known (the form waits for it, so a PR never opens without them).
-    loading: file.loading || (waitingForChanges && changesFailed === null) || (tokens.length > 0 && requests.data === null && requests.error === null),
-    error: file.error ?? (waitingForChanges && changesFailed !== null ? `the changed files could not be listed: ${changesFailed}` : null) ?? requests.error,
+    loading:
+      (reading && reader === 'loading') ||
+      file.loading ||
+      (waitingForChanges && changesFailed === null) ||
+      (tokens.length > 0 && requests.data === null && requests.error === null),
+    error:
+      (reading && reader === 'unavailable' ? 'the base repo could not be loaded' : null) ??
+      file.error ??
+      (waitingForChanges && changesFailed !== null ? `the changed files could not be listed: ${changesFailed}` : null) ??
+      requests.error,
   }
 }
 
@@ -343,8 +353,8 @@ export function CodeOwnerReviewers({
   const { file, requests } = owners
   if (owners.error !== null) {
     return (
-      <p role="status" className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="code-owners-error">
-        The code owners could not be read ({owners.error}), so none will be asked for review. Request reviewers on the pull request once it is open.
+      <p role="status" className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="code-owners-error">
+        Code owners can&apos;t be asked for review from here, so request reviewers once the pull request is open.
       </p>
     )
   }

@@ -1,0 +1,25 @@
+{
+  "name": "prerelease_suffixes",
+  "description": "Pre-release suffixes by their runs, highest first: numbers as numbers, case and separators ignored, a number below text.",
+  "case": "tag_name_order",
+  "input": {
+    "names": [
+      "1.0.0-beta",
+      "1.0.0-1",
+      "1.0.0-rc.2",
+      "1.0.0-RC1",
+      "1.0.0-rc10",
+      "1.0.0-alpha"
+    ]
+  },
+  "expected": {
+    "order": [
+      "1.0.0-rc10",
+      "1.0.0-rc.2",
+      "1.0.0-RC1",
+      "1.0.0-beta",
+      "1.0.0-alpha",
+      "1.0.0-1"
+    ]
+  }
+}

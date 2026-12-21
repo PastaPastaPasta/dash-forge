@@ -17,7 +17,8 @@ import { shortId } from '@/lib/utils'
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
 
-const { AssigneePicker, LabelPicker, MilestonePicker } = await import('./target-rail')
+const { AssigneePicker, LabelPicker, MilestonePicker, labelsConfirm } = await import('./target-rail')
+const { STANDARD_LABELS } = await import('@/lib/repo')
 const { AssigneeAvatars } = await import('./issue-bits')
 const { LabelFilter } = await import('./list-controls')
 const { ReviewersCard } = await import('./reviewers-card')
@@ -193,5 +194,49 @@ describe('label picker with and without labels', () => {
     click(button('Edit labels'))
     expect(host.querySelector('[data-testid="labels-empty"]')).toBeNull()
     expect(host.querySelectorAll('[data-testid="label-option"]')).toHaveLength(1)
+  })
+
+  it('in a public repo with no labels: offers the standard set to tick, and hands the ticks over on Apply', () => {
+    const onApply = vi.fn()
+    render(<LabelPicker applied={[]} defs={[]} byName={new Map()} canEdit onApply={onApply} onDefine={() => undefined} standard={STANDARD_LABELS} />)
+    click(button('Edit labels'))
+    expect(host.querySelector('[data-testid="labels-empty"]')).toBeNull()
+    expect(host.querySelector('[data-testid="labels-standard"]')?.textContent).toContain('No labels in this repo yet')
+    const options = [...host.querySelectorAll('[data-testid="label-option"]')]
+    expect(options.map((o) => o.querySelector('[data-label]')?.getAttribute('data-label'))).toEqual(['bug', 'documentation', 'enhancement', 'good first issue', 'help wanted', 'question'])
+    expect(options[0]?.textContent).toContain('Something isn’t working')
+    expect(button('Create a label')).toBeDefined()
+    click(options[0] as HTMLButtonElement)
+    click(options[4] as HTMLButtonElement)
+    click(button('Apply'))
+    expect(onApply).toHaveBeenCalledWith({ add: ['bug', 'help wanted'], remove: [] })
+    expectCleanButtons()
+  })
+
+  it('once the repo defines a label, the standard set is no longer offered', () => {
+    render(<LabelPicker applied={[]} defs={labels} byName={new Map(labels.map((l) => [l.name, l]))} canEdit onApply={() => undefined} onDefine={() => undefined} standard={STANDARD_LABELS} />)
+    click(button('Edit labels'))
+    expect(host.querySelector('[data-testid="labels-standard"]')).toBeNull()
+    expect(host.querySelectorAll('[data-testid="label-option"]')).toHaveLength(2)
+  })
+
+  it('with labels applied but none defined, still offers the standard set, less the applied names', () => {
+    const onApply = vi.fn()
+    render(<LabelPicker applied={['Bug', 'triage']} defs={[]} byName={new Map()} canEdit onApply={onApply} onDefine={() => undefined} standard={STANDARD_LABELS} />)
+    click(button('Edit labels'))
+    expect(host.querySelector('[data-testid="labels-standard"]')).not.toBeNull()
+    const names = (): (string | null | undefined)[] => [...host.querySelectorAll('[data-testid="label-option"]')].map((o) => o.querySelector('[data-label]')?.getAttribute('data-label'))
+    expect(names()).toEqual(['Bug', 'triage', 'documentation', 'enhancement', 'good first issue', 'help wanted', 'question'])
+    click([...host.querySelectorAll('[data-testid="label-option"]')][2] as HTMLButtonElement)
+    click(button('Apply'))
+    expect(onApply).toHaveBeenCalledWith({ add: ['documentation'], remove: [] })
+    expectCleanButtons()
+  })
+})
+
+describe('labels confirm', () => {
+  it('names the standard labels it creates first', () => {
+    expect(labelsConfirm({ add: ['bug', 'triage'], remove: [] }, ['bug']).description).toContain('It first creates "bug" for this repo.')
+    expect(labelsConfirm({ add: ['bug'], remove: [] }).description).not.toContain('creates')
   })
 })

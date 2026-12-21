@@ -23,7 +23,8 @@ import { CONSENT_LAG_RETRIES, acceptInvite, findConsent, readConsents, readMembe
 import type { Role } from '@/lib/rules/v2'
 import { ROLE_LABEL, ROLE_SUMMARY, grantableRoles } from '@/lib/rules/roles'
 import { repoHref } from '@/hooks/use-query-param'
-import { withBasePath } from '@/lib/short-url'
+import { BASE_PATH, shortRouteFor, withBasePath } from '@/lib/short-url'
+import { useOwnerDpnsName } from '@/hooks/use-dpns-name'
 import { CopyRow } from '@/components/ui/copy-row'
 import { previewCreate } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
@@ -59,15 +60,24 @@ export function suggestedRoleWords(role: Role | null): string {
   return role === null ? '' : ` (the invite suggests ${ROLE_LABEL[role]} access)`
 }
 
-/** The repo's invite link, suggesting `role` (empty outside a browser). */
-export function inviteUrl(repo: RepoRef, role: Role): string {
+/**
+ * The repo's invite link, suggesting `role` (empty outside a browser). A public repo whose owner has
+ * a DPNS name gets its short form by that name (`/alice/project?repo=…&invite=writer`), pinned to the
+ * repo by id so the name cannot lead anywhere else; otherwise the owner is written by identity id.
+ */
+export function inviteUrl(repo: RepoRef, role: Role, ownerName?: string | null): string {
   if (typeof window === 'undefined') return ''
-  return new URL(withBasePath(repoHref('/repo', { owner: repo.ownerId, name: repo.name }, { [INVITE_PARAM]: role })), window.location.origin).toString()
+  const named = repo.visibility === 'public' && typeof ownerName === 'string' && ownerName !== ''
+  const href = repoHref('/repo', { owner: repo.ownerId, name: repo.name, ...(named ? { repoId: repo.repoId } : {}) }, { [INVITE_PARAM]: role })
+  const at = href.indexOf('?')
+  const short = named ? shortRouteFor(href.slice(0, at), href.slice(at + 1), ownerName) : null
+  return new URL(short !== null ? `${BASE_PATH}${short}` : withBasePath(href), window.location.origin).toString()
 }
 
 /** The add form's action for someone who hasn't accepted yet: copy the invite link to send them. */
 export function CopyInviteButton({ repo, role }: { repo: RepoRef; role: Role }): JSX.Element {
-  const [copied, copy] = useCopy(() => inviteUrl(repo, role))
+  const ownerName = useOwnerDpnsName(repo.ownerId)
+  const [copied, copy] = useCopy(() => inviteUrl(repo, role, ownerName))
   return (
     <Button variant="primary" onClick={() => void copy()} data-testid="copy-invite">
       {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
@@ -237,6 +247,7 @@ export function Invitations({
   focus?: string
 }): JSX.Element {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
+  const ownerName = useOwnerDpnsName(repo.ownerId)
   // Every consent this page has read, per network and repo: a re-read that reaches a node without
   // a fresh accept keeps it listed, and a re-read that fails keeps the list rather than blanking
   // it. Merged after each read lands, so reads that overlap never drop one another's. (A consent
@@ -295,7 +306,7 @@ export function Invitations({
     }
   }, [polling, reload, known])
   const pending = members === null ? [] : (consents.data ?? []).filter((id) => id !== repo.ownerId && !members.includes(id))
-  const link = inviteUrl(repo, role)
+  const link = inviteUrl(repo, role, ownerName)
   return (
     <>
       {awaiting !== null ? (

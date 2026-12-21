@@ -18,6 +18,7 @@ import {
   pinnedAt,
   readGatewaysFor,
   subscribeContentChecks,
+  type PinnedReach,
   type RepoHome,
   type Sealed,
   type SelectedRef,
@@ -29,11 +30,16 @@ import { knownMembersKey } from '@/lib/repo/members-key-cache'
 import { useSdk } from '@/hooks/use-sdk'
 import { useQuorumCheck } from '@/hooks/use-quorum-check'
 import { useTrustView } from '@/hooks/use-trust-view'
+import { useCommitReach } from '@/hooks/use-commit-reach'
 
-/** A pinned commit, with the ref whose proven tip it is, if any (QW3-043). */
-function pinnedTip(pinned: string, home: RepoHome): TrustInputs['tip'] {
+/**
+ * A pinned commit, with the ref whose proven tip it is, if any (QW3-043), else what a walk of the
+ * default branch's history found ({@link useCommitReach}), when the page ran one.
+ */
+function pinnedTip(pinned: string, home: RepoHome, reach: PinnedReach | undefined): TrustInputs['tip'] {
   const at = pinnedAt(pinned, home.branches, home.tags, home.defaultBranch)
-  return at === undefined ? { pinned } : { pinned, at }
+  if (at !== undefined) return { pinned, at }
+  return reach === undefined ? { pinned } : { pinned, reach }
 }
 
 /**
@@ -64,12 +70,13 @@ export function useRepoTrust(home: RepoHome, selected: SelectedRef): TrustReport
     () => NO_CONTENT_CHECKS,
   )
   const sealed = sealedOf(home)
+  const reach = useCommitReach(home, selected.pinned)
   return deriveTrust({
     network,
     connection,
     quorum,
     refName: selected.name,
-    tip: selected.pinned ? pinnedTip(selected.pinned, home) : selected.ref?.state ?? 'missing',
+    tip: selected.pinned ? pinnedTip(selected.pinned, home, reach) : selected.ref?.state ?? 'missing',
     checks,
     configuredBackend: home.backend.kind,
     configuredUris: home.backend.uris,

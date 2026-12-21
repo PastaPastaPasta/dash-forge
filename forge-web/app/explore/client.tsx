@@ -20,7 +20,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Award, CircleDot, Compass, Flame, Hash, Info, GitBranch, GitFork, GitPullRequest, History, Package, Search, Star, UserCheck, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { SignInButton } from '@/components/sign-in-button'
@@ -42,7 +42,7 @@ import { MIN_STARGAZERS } from '@/lib/repo/trending'
 import { curates } from '@/lib/view/curation'
 import { parseJump } from '@/lib/view/jump'
 import { DOCS } from '@/lib/docs-links'
-import { rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
+import { isKnownEmpty, rankedRepos, recentReposPage, recentlyActive, reposWithTopic, searchRepos, PUSH_WINDOW_MS, REPO_PAGE, TOPIC_PAGE, type RankedRepos } from '@/lib/view/discovery'
 import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
 import { resolveOwner } from '@/lib/repo'
 import { orgResults, repoResults, searchBoxText, searchTerms } from '@/lib/view/search'
@@ -107,6 +107,7 @@ export function ExploreClient(): JSX.Element {
   const { identity, locked, resuming } = useAuth()
   const forge = NETWORKS[network].v2
   const on = ready && sdk !== null && forge !== null
+  const [searching, setSearching] = useState(false)
 
   const recent = useRepoPages<number>((after) => recentReposPage(sdk!, { network, after }), network, on)
   // QW-045: the network's showcase repos lead Explore too, as on the landing page (one read).
@@ -135,17 +136,29 @@ export function ExploreClient(): JSX.Element {
   const forkedShown = withoutFixtures(forked)
   // Pushes rode along with the repos already read; rank those by activity (the section says so).
   const pushesComplete = recent.pushesComplete && [starred.data, trending.data, forked.data].every((d) => d?.pushesComplete ?? true)
-  const active = useMemo(
-    () => recentlyActive([recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))], TOP_N, { now: Date.now() }),
+  const activityLists = useMemo(
+    () => [recentShown, ...[starred.data, trending.data, forked.data].map((d) => dropTestFixtures(d?.repos ?? []))],
     [recentShown, starred.data, trending.data, forked.data],
   )
+  const active = useMemo(() => recentlyActive(activityLists, TOP_N, { now: Date.now() }), [activityLists])
+  // The recent repos not known to be empty (pushes counted as known when any list read them whole, as Recently active does).
+  const recentWithPushes = useMemo(() => {
+    const known = new Set<string>()
+    const pushedAt = new Map<string, number>()
+    for (const r of activityLists.flat()) {
+      if (r.pushesKnown === true) known.add(r.key)
+      if (r.pushedAt != null) pushedAt.set(r.key, Math.max(pushedAt.get(r.key) ?? 0, r.pushedAt))
+    }
+    const now = Date.now()
+    return recentShown.filter((r) => !isKnownEmpty({ ...r, pushedAt: pushedAt.get(r.key) ?? r.pushedAt }, now, known.has(r.key)))
+  }, [activityLists, recentShown])
   const activeSection = activeState(recent, [starredShown, trendingShown, forkedShown], active)
   // "More repos" lists the recent repos Recently active does not, once it has settled, so a card
   // never shows in both.
   const moreRepos = useMemo(() => {
     const above = new Set(active.map((r) => r.key))
-    return recentShown.filter((r) => !above.has(r.key))
-  }, [active, recentShown])
+    return recentWithPushes.filter((r) => !above.has(r.key))
+  }, [active, recentWithPushes])
   // Nothing on the network but test fixtures (or nothing at all): say what Forge is and how to start.
   const quiet = recent.settled && !recent.hasMore && recentShown.length === 0
   // A page of nothing but fixtures would leave "Recent repos" a bare "Load more": read on by
@@ -153,7 +166,7 @@ export function ExploreClient(): JSX.Element {
   // has real repos to show.
   const [fills, setFills] = useState({ network, n: 0 })
   const autoFills = fills.network === network ? fills.n : 0
-  const filling = recent.settled && !recent.loading && recent.error === null && recent.hasMore && recentShown.length < FILL_SHOWN && autoFills < FILL_PAGES - 1
+  const filling = recent.settled && !recent.loading && recent.error === null && recent.hasMore && recentWithPushes.length < FILL_SHOWN && autoFills < FILL_PAGES - 1
   // Whether the page read in flight is one of those (not the reader's own "Load more").
   const autoRead = useRef(false)
   useEffect(() => {
@@ -249,209 +262,213 @@ export function ExploreClient(): JSX.Element {
         {sdkStatus.phase === 'error' ? <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={recent.settled} /> : null}
 
         <Suspense fallback={null}>
-          <ExploreSearch on={on} network={network} known={known} knownSettled={knownSettled} knownFailed={knownFailed} />
+          <ExploreSearch on={on} network={network} known={known} knownSettled={knownSettled} knownFailed={knownFailed} onSearching={setSearching} />
         </Suspense>
 
-        {hasShowcase ? (
+        {/* While a search shows its results, the lists below step aside (they still read: search looks through them too). */}
+        <div className={searching ? 'hidden' : 'space-y-8'} data-testid="explore-lists">
+
+          {hasShowcase ? (
+            <Section
+              title="Featured"
+              testId="explore-featured"
+              icon={Award}
+              state={featured}
+              empty="None of the featured repos could be read on this network."
+              note="Picked by the Dash Forge maintainers for this network."
+            >
+              {(d) => <RepoGrid repos={d} />}
+              {(d) => d.length === 0}
+            </Section>
+          ) : null}
+
+          {quiet ? <ForgeIntro title="No projects on this network yet" heading="h2" testId="explore-intro" /> : null}
+
           <Section
-            title="Featured"
-            testId="explore-featured"
-            icon={Award}
-            state={featured}
-            empty="None of the featured repos could be read on this network."
-            note="Picked by the Dash Forge maintainers for this network."
+            title="Recently active"
+            testId="explore-recently-updated"
+            icon={History}
+            state={activeSection}
+            skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
+            empty="No repos to show yet."
+            note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created.${recent.fallback ? '' : ' New repos read in full with no push are left out.'} Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
+              pushesComplete ? '' : ' Each read looks at the newest 100 pushes of its repos; a push past those 100 is not counted here.'
+            }`}
+            partial={() =>
+              recent.fallback ? 'This node refused the combined read, so recent repos came without their pushes and are ranked by when they were created.' : null
+            }
           >
-            {(d) => <RepoGrid repos={d} />}
+            {(d) => <FirstCards repos={d} pending={reading} />}
             {(d) => d.length === 0}
           </Section>
-        ) : null}
 
-        {quiet ? <ForgeIntro title="No projects on this network yet" heading="h2" testId="explore-intro" /> : null}
+          <Section
+            title={trendWindow === 'week' ? 'Trending this week' : 'Trending today (UTC)'}
+            testId="explore-trending"
+            icon={Flame}
+            state={trendingShown}
+            headerAction={
+              <TrendWindowToggle
+                value={trendWindow}
+                onChange={(w) => {
+                  setTrendPicked(true)
+                  setTrendWindow(w)
+                }}
+              />
+            }
+            hideWhenEmpty={trendWindow === 'week'}
+            hideWhileLoading={!trendPicked}
+            empty={onlyFixtures(trending) ? ONLY_FIXTURES : trendWindow === 'week' ? `No repo has ${MIN_STARGAZERS} new stars in the last week.` : `No repo has ${MIN_STARGAZERS} new stars since ${todayStart ?? '00:00 UTC'} yet.`}
+            note={`${trendNote} ${TRENDING_FLOOR}`}
+            partial={missingNote}
+          >
+            {(d) => <RankedGrid repos={d.repos} unit="new star" />}
+            {(d) => d.repos.length === 0}
+          </Section>
 
-        <Section
-          title="Recently active"
-          testId="explore-recently-updated"
-          icon={History}
-          state={activeSection}
-          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
-          empty="No repos to show yet."
-          note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created.${recent.fallback ? '' : ' New repos read in full with no push are left out.'} Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
-            pushesComplete ? '' : ' Each read looks at the newest 100 pushes of its repos; a push past those 100 is not counted here.'
-          }`}
-          partial={() =>
-            recent.fallback ? 'This node refused the combined read, so recent repos came without their pushes and are ranked by when they were created.' : null
-          }
-        >
-          {(d) => <FirstCards repos={d} pending={reading} />}
-          {(d) => d.length === 0}
-        </Section>
+          <Section
+            title="Most starred"
+            testId="explore-most-starred"
+            icon={Star}
+            state={starredShown}
+            hideWhenEmpty
+            empty={onlyFixtures(starred) ? ONLY_FIXTURES : `No repo on this network has ${MIN_STARGAZERS} stars yet.`}
+            note={`All time, over every star on the network, proved by the ranked star index. ${STARRED_FLOOR}`}
+            partial={missingNote}
+          >
+            {(d) => <RankedGrid repos={d.repos} unit="star" />}
+            {(d) => d.repos.length === 0}
+          </Section>
 
-        <Section
-          title={trendWindow === 'week' ? 'Trending this week' : 'Trending today (UTC)'}
-          testId="explore-trending"
-          icon={Flame}
-          state={trendingShown}
-          headerAction={
-            <TrendWindowToggle
-              value={trendWindow}
-              onChange={(w) => {
-                setTrendPicked(true)
-                setTrendWindow(w)
-              }}
-            />
-          }
-          hideWhenEmpty={trendWindow === 'week'}
-          hideWhileLoading={!trendPicked}
-          empty={onlyFixtures(trending) ? ONLY_FIXTURES : trendWindow === 'week' ? `No repo has ${MIN_STARGAZERS} new stars in the last week.` : `No repo has ${MIN_STARGAZERS} new stars since ${todayStart ?? '00:00 UTC'} yet.`}
-          note={`${trendNote} ${TRENDING_FLOOR}`}
-          partial={missingNote}
-        >
-          {(d) => <RankedGrid repos={d.repos} unit="new star" />}
-          {(d) => d.repos.length === 0}
-        </Section>
-
-        <Section
-          title="Most starred"
-          testId="explore-most-starred"
-          icon={Star}
-          state={starredShown}
-          hideWhenEmpty
-          empty={onlyFixtures(starred) ? ONLY_FIXTURES : `No repo on this network has ${MIN_STARGAZERS} stars yet.`}
-          note={`All time, over every star on the network, proved by the ranked star index. ${STARRED_FLOOR}`}
-          partial={missingNote}
-        >
-          {(d) => <RankedGrid repos={d.repos} unit="star" />}
-          {(d) => d.repos.length === 0}
-        </Section>
-
-        <Section
-          title="Most forked"
-          testId="explore-most-forked"
-          icon={GitFork}
-          state={forkedShown}
-          hideWhenEmpty
-          empty={onlyFixtures(forked) ? ONLY_FIXTURES : 'No repo on this network has been forked yet.'}
-          note="All time, ranked by how many different identities forked a repo, not by how many forks exist. A fork counts when it exists; forks are not checked for a push. Counts are unweighted."
-          partial={(d) =>
-            missingNote(d) ??
-            (d.approximate ? 'A repo with more than 100 forks is counted from its first 100, so its count is a lower bound.' : null) ??
-            (d.incomplete ? 'Only the most forked repos by raw fork count were examined, so one with fewer forks from more different owners may be missing.' : null)
-          }
-        >
-          {(d) => <RankedGrid repos={d.repos} unit="fork" />}
-          {(d) => d.repos.length === 0}
-        </Section>
+          <Section
+            title="Most forked"
+            testId="explore-most-forked"
+            icon={GitFork}
+            state={forkedShown}
+            hideWhenEmpty
+            empty={onlyFixtures(forked) ? ONLY_FIXTURES : 'No repo on this network has been forked yet.'}
+            note="All time, ranked by how many different identities forked a repo, not by how many forks exist. A fork counts when it exists; forks are not checked for a push. Counts are unweighted."
+            partial={(d) =>
+              missingNote(d) ??
+              (d.approximate ? 'A repo with more than 100 forks is counted from its first 100, so its count is a lower bound.' : null) ??
+              (d.incomplete ? 'Only the most forked repos by raw fork count were examined, so one with fewer forks from more different owners may be missing.' : null)
+            }
+          >
+            {(d) => <RankedGrid repos={d.repos} unit="fork" />}
+            {(d) => d.repos.length === 0}
+          </Section>
 
 
-        {signedIn ? (
-          <div id="mine" className="scroll-mt-20 space-y-8" data-testid="explore-mine">
-            <Section title="My repos" icon={GitBranch} state={mine} empty="You don't own any repos yet." emptyAction={<NewRepoLink />}>
-              {() => (
-                <>
-                  <RepoGrid repos={owned} />
-                  <FirstN shown={owned.length} cap={MY_REPOS_MAX} what="repos" order="by name" />
-                </>
-              )}
-              {() => owned.length === 0}
-            </Section>
-            <Section title="Repos I maintain or write to" icon={UserCheck} state={mine} empty="No one has added you as a maintainer or writer.">
-              {(d) => (
-                <>
-                  <RepoGrid repos={d.member} />
-                  <FirstN shown={d.member.length} cap={MY_REPOS_MAX} what="memberships" order="newest first" />
-                </>
-              )}
-              {(d) => d.member.length === 0}
-            </Section>
-            <Section title="My issues" icon={CircleDot} state={issues} empty="You haven't opened an issue.">
-              {(d) => <TargetList rows={d.rows} more={d.more} />}
-              {(d) => d.rows.length === 0}
-            </Section>
-            <Section title="My pull requests" icon={GitPullRequest} state={pulls} empty="You haven't opened a pull request.">
-              {(d) => <TargetList rows={d.rows} more={d.more} />}
-              {(d) => d.rows.length === 0}
-            </Section>
-            <Section title="Starred" icon={Star} state={stars} empty="You haven't starred a repo.">
-              {(d) => <RepoLinks repos={d.repos} more={d.more} />}
-              {(d) => d.repos.length === 0}
-            </Section>
-            <Section
-              title="Assigned to me or mentioning me"
-              icon={Info}
-              state={scan}
-              empty="Nothing assigned to you or mentioning you in the recent activity of your repos."
-              note={`Recent issues and pull requests in ${
-                watched.length < memberOf.length ? `${watched.length} of your ${plural(memberOf.length, 'repo')}` : `your ${plural(watched.length, 'repo')}`
-              }. Comments aren't searched yet.`}
-              partial={(d) => (d.failed > 0 ? `${d.failed} of ${plural(d.reposScanned, 'repo')} could not be read; results cover the rest.` : null)}
-            >
-              {(d) => (
-                <div className="space-y-4">
-                  {d.assigned.length > 0 ? <TargetList label="Assigned to you" rows={d.assigned} more={false} /> : null}
-                  {d.mentioned.length > 0 ? <TargetList label="Mentions you" rows={d.mentioned} more={false} /> : null}
-                </div>
-              )}
-              {(d) => d.assigned.length + d.mentioned.length === 0}
-            </Section>
-          </div>
-        ) : identity === null && !resuming ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-anvil-200 px-4 py-2.5 text-dense dark:border-anvil-800">
-            <span className="text-anvil-600 dark:text-anvil-300">{locked ? 'Unlock' : 'Sign in'} to see your repos, issues, pull requests and stars.</span>
-            <SignInButton size="sm" variant="outline" />
-          </div>
-        ) : null}
+          {signedIn ? (
+            <div id="mine" className="scroll-mt-20 space-y-8" data-testid="explore-mine">
+              <Section title="My repos" icon={GitBranch} state={mine} empty="You don't own any repos yet." emptyAction={<NewRepoLink />}>
+                {() => (
+                  <>
+                    <RepoGrid repos={owned} />
+                    <FirstN shown={owned.length} cap={MY_REPOS_MAX} what="repos" order="by name" />
+                  </>
+                )}
+                {() => owned.length === 0}
+              </Section>
+              <Section title="Repos I maintain or write to" icon={UserCheck} state={mine} empty="No one has added you as a maintainer or writer.">
+                {(d) => (
+                  <>
+                    <RepoGrid repos={d.member} />
+                    <FirstN shown={d.member.length} cap={MY_REPOS_MAX} what="memberships" order="newest first" />
+                  </>
+                )}
+                {(d) => d.member.length === 0}
+              </Section>
+              <Section title="My issues" icon={CircleDot} state={issues} empty="You haven't opened an issue.">
+                {(d) => <TargetList rows={d.rows} more={d.more} />}
+                {(d) => d.rows.length === 0}
+              </Section>
+              <Section title="My pull requests" icon={GitPullRequest} state={pulls} empty="You haven't opened a pull request.">
+                {(d) => <TargetList rows={d.rows} more={d.more} />}
+                {(d) => d.rows.length === 0}
+              </Section>
+              <Section title="Starred" icon={Star} state={stars} empty="You haven't starred a repo.">
+                {(d) => <RepoLinks repos={d.repos} more={d.more} />}
+                {(d) => d.repos.length === 0}
+              </Section>
+              <Section
+                title="Assigned to me or mentioning me"
+                icon={Info}
+                state={scan}
+                empty="Nothing assigned to you or mentioning you in the recent activity of your repos."
+                note={`Recent issues and pull requests in ${
+                  watched.length < memberOf.length ? `${watched.length} of your ${plural(memberOf.length, 'repo')}` : `your ${plural(watched.length, 'repo')}`
+                }. Comments aren't searched yet.`}
+                partial={(d) => (d.failed > 0 ? `${d.failed} of ${plural(d.reposScanned, 'repo')} could not be read; results cover the rest.` : null)}
+              >
+                {(d) => (
+                  <div className="space-y-4">
+                    {d.assigned.length > 0 ? <TargetList label="Assigned to you" rows={d.assigned} more={false} /> : null}
+                    {d.mentioned.length > 0 ? <TargetList label="Mentions you" rows={d.mentioned} more={false} /> : null}
+                  </div>
+                )}
+                {(d) => d.assigned.length + d.mentioned.length === 0}
+              </Section>
+            </div>
+          ) : identity === null && !resuming ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-anvil-200 px-4 py-2.5 text-dense dark:border-anvil-800">
+              <span className="text-anvil-600 dark:text-anvil-300">{locked ? 'Unlock' : 'Sign in'} to see your repos, issues, pull requests and stars.</span>
+              <SignInButton size="sm" variant="outline" />
+            </div>
+          ) : null}
 
-        <span hidden data-testid="explore-recent-read" data-read={recent.repos.length} data-pages={1 + autoFills} data-first={recentRepos.length} data-settled={String(activeSection.data !== null && !reading)} />
-        <Section
-          title="More repos"
-          testId="explore-recent-repos"
-          icon={GitBranch}
-          state={activeSection.data === null ? { ...pagesState(recent), data: null } : pagesState(recent, moreRepos)}
-          empty="No repos on this network yet."
-          emptyAction={<NewRepoLink />}
-          hideWhenEmpty={!quiet}
-          // A short network's repos all fit Recently active: no skeleton for a section that then hides.
-          hideWhileLoading={recent.settled && !recent.hasMore && recentShown.length <= TOP_N}
-          skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton />}
-          note="Newest created first. Repos under Recently active are not repeated here."
-        >
-          {(d) => (
-            <>
-              <FallbackNote pages={recent} />
-              <PagedGrid repos={d} pages={recent} what="repos" hiddenNote={recentShown.length > 0 ? 'The newest repos are under Recently active above. Load more to see older ones.' : undefined} />
-            </>
-          )}
-          {(d) => d.length === 0 && !recent.hasMore}
-        </Section>
+          <span hidden data-testid="explore-recent-read" data-read={recent.repos.length} data-pages={1 + autoFills} data-first={recentRepos.length} data-settled={String(activeSection.data !== null && !reading)} />
+          <Section
+            title="More repos"
+            testId="explore-recent-repos"
+            icon={GitBranch}
+            state={activeSection.data === null ? { ...pagesState(recent), data: null } : pagesState(recent, moreRepos)}
+            empty="No repos on this network yet."
+            emptyAction={<NewRepoLink />}
+            hideWhenEmpty={!quiet}
+            // A short network's repos all fit Recently active: no skeleton for a section that then hides.
+            hideWhileLoading={recent.settled && !recent.hasMore && recentWithPushes.length <= TOP_N}
+            skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton />}
+            note="Newest created first. Repos under Recently active are not repeated here, and new repos with nothing pushed yet are left out."
+          >
+            {(d) => (
+              <>
+                <FallbackNote pages={recent} />
+                <PagedGrid repos={d} pages={recent} what="repos" hiddenNote={recentWithPushes.length > 0 ? 'The newest repos are under Recently active above. Load more to see older ones.' : recentShown.length > 0 ? 'The newest repos have nothing pushed yet. Load more to see older ones.' : undefined} />
+              </>
+            )}
+            {(d) => d.length === 0 && !recent.hasMore}
+          </Section>
 
-        <Section
-          title="Recently released"
-          icon={Package}
-          state={releases}
-          hideWhenEmpty
-          empty="None of the 24 newest repos has published a release."
-          note="Releases have no cross-repo index, so this lists the newest release of each of the 24 newest repos. A full feed needs an indexer."
-          partial={(d) => (d.failed > 0 ? `${d.failed} of ${plural(d.total, 'repo')} could not be read; their releases are not shown.` : null)}
-        >
-          {(d) => (
-            <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800">
-              {d.rows.map((r) => (
-                <li key={`${r.repo.id}:${r.tagName}`} data-testid="release-row" className="flex flex-wrap items-center gap-2 px-4 py-2 text-dense">
-                  <Package className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden />
-                  <Link
-                    href={repoHref('/repo/release', { owner: r.repo.ownerId, name: r.repo.name, repoId: r.repo.id }, { tag: r.tagName })}
-                    className="hit-area font-mono hover:underline"
-                  >
-                    {r.repo.name} {r.tagName}
-                  </Link>
-                  {r.name && r.name !== r.tagName ? <span className="text-anvil-600 dark:text-anvil-300">{r.name}</span> : null}
-                  <span className="ml-auto text-[12px] text-anvil-500 dark:text-anvil-400">{timeAgo(r.createdAt)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {(d) => d.rows.length === 0}
-        </Section>
+          <Section
+            title="Recently released"
+            icon={Package}
+            state={releases}
+            hideWhenEmpty
+            empty="None of the 24 newest repos has published a release."
+            note="Releases have no cross-repo index, so this lists the newest release of each of the 24 newest repos. A full feed needs an indexer."
+            partial={(d) => (d.failed > 0 ? `${d.failed} of ${plural(d.total, 'repo')} could not be read; their releases are not shown.` : null)}
+          >
+            {(d) => (
+              <ul className="divide-y divide-anvil-200 rounded-lg border border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800">
+                {d.rows.map((r) => (
+                  <li key={`${r.repo.id}:${r.tagName}`} data-testid="release-row" className="flex flex-wrap items-center gap-2 px-4 py-2 text-dense">
+                    <Package className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden />
+                    <Link
+                      href={repoHref('/repo/release', { owner: r.repo.ownerId, name: r.repo.name, repoId: r.repo.id }, { tag: r.tagName })}
+                      className="hit-area font-mono hover:underline"
+                    >
+                      {r.repo.name} {r.tagName}
+                    </Link>
+                    {r.name && r.name !== r.tagName ? <span className="text-anvil-600 dark:text-anvil-300">{r.name}</span> : null}
+                    <span className="ml-auto text-[12px] text-anvil-500 dark:text-anvil-400">{timeAgo(r.createdAt)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(d) => d.rows.length === 0}
+          </Section>
+        </div>
       </div>
     </AppShell>
   )
@@ -468,12 +485,15 @@ function ExploreSearch({
   known,
   knownSettled,
   knownFailed,
+  onSearching,
 }: {
   on: boolean
   network: Network
   known: readonly DiscoveredRepo[]
   knownSettled: boolean
   knownFailed: boolean
+  /** Told whether a search is shown, before paint. */
+  onSearching: (searching: boolean) => void
 }): JSX.Element {
   const { sdk } = useSdk()
   // Search lives in the URL (`?q=`), so a search can be shared and survives a reload.
@@ -482,6 +502,7 @@ function ExploreSearch({
   const params = useSearchParams()
   const q = (params.get('q') ?? '').trim()
   const terms = useMemo(() => searchTerms(q), [q])
+  useLayoutEffect(() => onSearching(q !== ''), [q, onSearching])
   const { prefix, dpnsLabel, identityId } = terms
   const search = useRepoPages<string>((after) => searchRepos(sdk!, prefix ?? '', { network, after }), `${network}:${prefix}`, on && prefix !== null)
   const named = useAsync(() => resolveOwner(sdk!, dpnsLabel!), [network, dpnsLabel], { enabled: on && dpnsLabel !== null && identityId === null })

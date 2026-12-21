@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { groupThreads, refreshesSubscriptions, threadKey, type InboxItem } from './inbox'
+import { HEADLINE_BURST_MS, groupThreads, headlineItem, refreshesSubscriptions, threadKey, type InboxItem } from './inbox'
 
 const repo = { id: 'R', ownerId: 'O', name: 'demo', private: false }
 const other = { id: 'S', ownerId: 'O', name: 'other', private: false }
@@ -57,5 +57,44 @@ describe('refreshesSubscriptions', () => {
     for (const k of ['create:refUpdate', 'key:register', 'create:release', 'create:writer', 'refused:comment', 'create']) {
       expect(refreshesSubscriptions(k), k).toBe(false)
     }
+  })
+})
+
+describe('headlineItem', () => {
+  const pr = { kind: 'pull' as const, number: 15, title: 'Add mul' }
+  const at = (id: string, t: number, kind: InboxItem['kind'], what: string, actor = 'M', extra: Partial<InboxItem> = {}): InboxItem => ({ id, kind, repo, target: pr, what, actor, at: t, read: false, ...extra })
+  const head = (...items: InboxItem[]): string => headlineItem(groupThreads(items)[0]!).what
+
+  it('a review and the inline comment written after it: the verdict heads the row', () => {
+    expect(head(at('r', 100, 'review', 'requested changes'), at('c', 160, 'comment', 'commented'))).toBe('requested changes')
+    expect(head(at('r', 100, 'review', 'approved in a members-only review'), at('c', 160, 'comment', 'commented'))).toBe('approved in a members-only review')
+    expect(head(at('r', 100, 'review', 'reviewed'), at('c', 160, 'comment', 'commented'))).toBe('reviewed')
+  })
+
+  it('a close or merge over the comment it came with', () => {
+    expect(head(at('c', 100, 'comment', 'commented'), at('s', 110, 'state', 'merged'))).toBe('merged')
+    expect(head(at('s', 100, 'state', 'closed'), at('c', 110, 'comment', 'commented'))).toBe('closed')
+  })
+
+  it('the newest stays when someone else came after, it is long after, or it weighs as much', () => {
+    expect(head(at('r', 100, 'review', 'requested changes'), at('c', 160, 'comment', 'commented', 'A'))).toBe('commented')
+    expect(head(at('r', 100, 'review', 'requested changes'), at('c', 100 + HEADLINE_BURST_MS + 1, 'comment', 'commented'))).toBe('commented')
+    expect(head(at('r', 100, 'review', 'approved'), at('s', 160, 'state', 'merged'))).toBe('merged')
+    expect(head(at('c', 100, 'comment', 'commented'), at('l', 160, 'state', 'labelled bug'))).toBe('labelled bug')
+  })
+
+  it('a verdict over a mention in its inline comment; a mention or a reached state over a comment or label', () => {
+    expect(head(at('r', 100, 'review', 'requested changes'), at('c', 160, 'comment', 'commented', 'M', { reason: 'mention' }))).toBe('requested changes')
+    expect(head(at('c', 100, 'comment', 'commented', 'M', { reason: 'mention' }), at('l', 160, 'state', 'labelled bug'))).toBe('commented')
+    expect(head(at('d', 100, 'state', 'marked ready for review'), at('c', 160, 'comment', 'commented'))).toBe('marked ready for review')
+  })
+
+  it('an unread row never names an item already read', () => {
+    expect(head(at('r', 100, 'review', 'requested changes', 'M', { read: true }), at('c', 160, 'comment', 'commented'))).toBe('commented')
+    expect(head(at('r', 100, 'review', 'requested changes', 'M', { read: true }), at('c', 160, 'comment', 'commented', 'M', { read: true }))).toBe('requested changes')
+  })
+
+  it('stops at another actor’s item between', () => {
+    expect(head(at('r', 100, 'review', 'requested changes'), at('x', 120, 'comment', 'commented', 'A'), at('c', 160, 'comment', 'commented'))).toBe('commented')
   })
 })

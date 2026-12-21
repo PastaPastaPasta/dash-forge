@@ -78,7 +78,7 @@ import { moderationBlocked } from '@/lib/repo/moderation-fold'
 import { isHiddenByHide } from '@/lib/view/issues-view'
 import type { HideReason } from '@/lib/rules/moderation'
 import { bypassValue, codeOwnersLine, deleteBranchOffer, deleteBranchProblem, prLinkedIssues, requiredChecksLine, unrecordedMerge, unrecordedMergeCandidate, unverifiedMerge, verdictSummary } from '@/lib/view/pull-actions'
-import { nextStepTone, PullNextStep } from '@/components/repo/pull-next-step'
+import { nextStepCopy, nextStepTone, PullNextStep } from '@/components/repo/pull-next-step'
 import {
   baseRefReaders,
   openPullsOnBranch,
@@ -97,6 +97,10 @@ import {
   MERGE_METHODS,
   writeRefUpdate,
   defineLabel,
+  ensureStandardLabels,
+  offeredStandardLabels,
+  standardLabelsToDefine,
+  type LabelDef,
   EVENT_KIND_CODE,
   postTargetEvent,
   readViewerPermissions,
@@ -114,7 +118,7 @@ import {
   type RepoRef,
   type VerdictInput,
 } from '@/lib/repo'
-import { checksPhrase, expectedChecks, readCheckRuns, requiredSources, summarizeChecks, type ChecksSummary } from '@/lib/repo/checks'
+import { checksPhrase, expectedChecks, readCheckRuns, readRunnersCached, requiredSources, summarizeChecks, type ChecksSummary } from '@/lib/repo/checks'
 import { branchShown, branchWriteSeen, headSync, headUpdateRefusal, readBranchState, readBranchTip, readBranchUpdates, readPrivateBranchState, type BranchWrite } from '@/lib/repo/source-branch'
 import { probeBranch, refStateKey } from '@/lib/repo/head-probe'
 import type { Event, EventKind, Holdings, RefState } from '@/lib/rules'
@@ -190,7 +194,7 @@ import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { InlineCommentsProvider, SuggestedBody, type SuggestionActions, type ThreadActions } from '@/components/repo/inline-comments'
 import { LockToggle, LockedBanner, lockConfirm, lockStateText, lockViewerOf } from '@/components/repo/locked-banner'
 import { ReviewDrawer, StaleHeadNote, useReviewDraft, type NewerThanHead } from '@/components/repo/review-drawer'
-import { BranchCommitCost, BranchRunContext, CommitIdentityPrompt, buildUpdateBranch, useSourceWrite, useSuggestions } from '@/components/repo/branch-commit-panel'
+import { BranchCommitCost, BranchRunContext, buildUpdateBranch, useCommitIdentityFields, useSourceWrite, useSuggestions } from '@/components/repo/branch-commit-panel'
 import { PullMerge, useMergeSlot } from '@/components/repo/pull-merge'
 import { PullSourceCheckout } from '@/components/repo/pull-source-checkout'
 import type { CloseIssuesOption } from '@/components/repo/merge-panel'
@@ -262,7 +266,7 @@ type Pending =
   | { kind: 'request'; who: string; remove: boolean }
   | { kind: 'dismiss'; row: ReviewerCardRow; reason: string }
   /** A picker's change, applied together behind one confirm (QW2-046). */
-  | { kind: 'labels'; change: SetChange }
+  | { kind: 'labels'; change: SetChange; define?: readonly LabelDef[] }
   | { kind: 'assignees'; change: SetChange }
   | { kind: 'milestone'; title: string | null }
   /** Delete the source branch of a closed PR (QW2-057). */
@@ -515,6 +519,7 @@ function PullPage({
   const postContext = { isMember, locked: thread.locked, role: viewerRole }
   // Why the viewer's approve or request changes was refused (DESIGN §10), with "Post as a comment".
   const [verdictRefused, setVerdictRefused] = useState<string | null>(null)
+  const [updateOpen, setUpdateOpen] = useState(false)
   const composeBlock = archived ? ARCHIVED_REASON : lockedOut(postContext) ? LOCKED_REASON : privateComposeBlock(home, pull.audience ?? 'public', pull.writtenWhilePrivate === true)
   const writeBlocked = composeBlock !== null
   // Who the composer's lock banner speaks to (a member keeps the composer).
@@ -757,6 +762,10 @@ function PullPage({
   // reported; named `requiredChecks` (set by `dg`) must each pass, from their pinned source when
   // the policy names one (`checksState`, forge-core `checks_state`: `dg pr merge` applies the same rule).
   const checksRequired = policyNow !== null && (policyNow.requireChecks === true || (policyNow.requiredChecks?.length ?? 0) > 0)
+  // "No checks reported" only where the repo has checks: runs on the head, a rule, or runners.
+  const noRuns = checks.data !== null && checks.data.runs.length === 0
+  const runners = useAsync(() => readRunnersCached(sdk!, repo), [ready, repoKey(repo)], { enabled: ready && sdk !== null && noRuns && !checksRequired })
+  const showChecksRow = !noRuns || checksRequired || (runners.data?.length ?? 0) > 0
   // The required checks as they stand ('unknown' until the runs and the members are read: the
   // merge stays disabled meanwhile, fail closed).
   const requiredChecks =
@@ -840,6 +849,14 @@ function PullPage({
   const moderation = useThreadModeration(sdk, ready, repo, thread.moderationInput, thread.moderation)
   const threadHidden = moderation?.thread ?? null
   const threadCollapsed = threadHidden !== null && !threadRevealed
+  // The author's next step is said inside the approvals card when it shows.
+  const approvalsCard =
+    thread.approvals !== null &&
+    !nobodyElseReviews({ reviews: thread.approvals.summary.rows.length + (thread.verdicts?.approvals ?? 0) + (thread.verdicts?.changesRequested ?? 0), policy: thread.approvals.policy, members: thread.members, author: pull.author })
+  const authorNextTone = nextStepTone(verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null, actions.unmetRules.length)
+  const authorNextBranch = pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)
+  const authorNext = nextStepCopy(authorNextTone, repo.name, authorNextBranch, crossRepo)
+  const nextInCard = authorNextStep && approvalsCard && tab === 'conversation' && !threadCollapsed
 
   // Who the comment or review text is for (DESIGN §10): the PR's audience, or Members when picked.
   // A message to specific people re-lists its people for every reply (DESIGN D26), and so does a
@@ -954,6 +971,7 @@ function PullPage({
   // meanwhile, and a page view costs no reads.
   const hasComments = thread.comments.length > 0
   const hasReviews = thread.reviews.length > 0
+  const pullParticipants = [pull.author, ...thread.comments.map((c) => c.author), ...thread.reviews.map((r) => r.reviewer)]
   const firstsReady = (comment !== '' || pending !== null) && ready && sdk !== null && identity !== null
   const commentFirst = useFirstWrite(() => commentFirsts(sdk!, repo, pull.id, identity!, hasComments), [pull.id, identity ?? '', hasComments], firstsReady)
   const reviewFirst = useFirstWrite(() => reviewFirsts(sdk!, repo, identity!, hasReviews), [pull.id, identity ?? '', hasReviews], firstsReady)
@@ -1051,6 +1069,7 @@ function PullPage({
       />
     )
   }
+  const updateIdentity = useCommitIdentityFields()
   const suggest = useSuggestions({
     repo,
     source: sourceRef,
@@ -1302,11 +1321,13 @@ function PullPage({
         await post('reviewDismiss', intent, { refId: p.row.dismissId, ...(p.reason ? { value: p.reason } : {}) })
         refresh((t) => t.review.dismissedReviews.some((d) => d.reviewId === p.row.dismissId))
         return
-      case 'labels':
+      case 'labels': {
+        const change = { ...p.change, add: await ensureStandardLabels(sdk, signer, repo, p.change.add, p.define ?? [], intent) }
         // One event per label (the contract's shape), one confirm for all of them.
-        await applySetChange(p.change, intent, (label, add, i) => setLabel(sdk, signer, repo, { target, label, add, intent: i }))
-        refresh((t) => setChangeShows(t.pull.state.labels, p.change))
+        await applySetChange(change, intent, (label, add, i) => setLabel(sdk, signer, repo, { target, label, add, intent: i }))
+        refresh((t) => setChangeShows(t.pull.state.labels, change))
         return
+      }
       case 'assignees':
         await applySetChange(p.change, intent, (who, add, i) => setAssignee(sdk, signer, repo, { target, assignee: who, assign: add, intent: i }))
         refresh((t) => setChangeShows(t.pull.state.assignees, p.change))
@@ -1461,7 +1482,10 @@ function PullPage({
         return previewCredits(hide.credits + extra * transitionCost.credits, undefined, shownCredits(hide) + extra * shownCredits(transitionCost))
       }
       case 'labels':
-        return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => previewCreate('event', { value })))
+        return sumPreviews([
+          ...(pending.define ?? []).map((d) => previewCreate('label', { name: d.name, color: d.color, description: d.description })),
+          ...[...pending.change.add, ...pending.change.remove].map((value) => previewCreate('event', { value })),
+        ])
       // These name an identity, a review or a thread in `refId` (QW4-039: previewed without it).
       case 'assignees':
         return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => withAddressee(previewCreate('event', { value }))))
@@ -2141,26 +2165,42 @@ function PullPage({
                   {open ? (
                     <>
                       {thread.approvals !== null ? (
-                        nobodyElseReviews({ reviews: thread.approvals.summary.rows.length + (thread.verdicts?.approvals ?? 0) + (thread.verdicts?.changesRequested ?? 0), policy: thread.approvals.policy, members: thread.members, author: pull.author }) ? null : (
-                          <Approvals approvals={thread.approvals} proved={thread.verdicts} headOid={pull.headOid} />
-                        )
+                        approvalsCard ? (
+                          <Approvals approvals={thread.approvals} proved={thread.verdicts} headOid={pull.headOid} next={nextInCard ? authorNext.body : null} />
+                        ) : null
                       ) : thread.verdicts !== null ? (
                         // The members could not be read (no fold): the proved count alone, said to be an upper bound.
                         <section aria-label="Approvals" className="rounded-lg border border-anvil-200 px-4 py-3 text-dense dark:border-anvil-800">
                           <VerdictLine approvals={null} proved={thread.verdicts} headOid={pull.headOid} />
                         </section>
                       ) : null}
-                      <ChecksRow summary={checkSummary} headOid={gitHead} onOpen={() => setTab('checks')} />
+                      {showChecksRow ? <ChecksRow summary={checkSummary} headOid={gitHead} onOpen={() => setTab('checks')} /> : null}
                     </>
                   ) : null}
                   {open && baseTipOid !== '' && cmp !== null && cmp.upToDate !== true && cmp.comparedBaseOid !== baseTipOid && !membersSource && (suggest.write.can || isAuthor) ? (
-                    <section aria-label="Update branch" className="flex flex-wrap items-center gap-3 rounded-lg border border-anvil-200 px-4 py-2 text-dense dark:border-anvil-800" data-testid="update-branch">
-                      <RefreshCw className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden />
-                      <span className="min-w-0 flex-1">
-                        This branch is behind <span className="font-mono">{base.replace(/^refs\/heads\//, '')}</span>. Merge the latest changes into it.
-                      </span>
-                      {suggest.write.can && suggest.who !== null && repo.visibility === 'public' ? (
-                        <>
+                    <section aria-label="Update branch" className="space-y-2 px-1 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="update-branch">
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        <span>
+                          This branch is behind <span className="font-mono">{base.replace(/^refs\/heads\//, '')}</span>.
+                        </span>
+                        {repo.visibility === 'private' ? (
+                          <Ticked text="Use `dg pr update-branch` for a private repo." />
+                        ) : suggest.write.can ? (
+                          <button
+                            type="button"
+                            aria-expanded={updateOpen}
+                            onClick={() => setUpdateOpen((o) => !o)}
+                            className="hit-area font-medium text-forge-700 underline-offset-2 hover:underline dark:text-forge-400"
+                            data-testid="update-branch-toggle"
+                          >
+                            Bring it up to date
+                          </button>
+                        ) : null}
+                      </p>
+                      {updateOpen && suggest.write.can && repo.visibility !== 'private' ? (
+                        <div className="flex flex-wrap items-center gap-3 pl-5 text-dense text-anvil-800 dark:text-anvil-100">
+                          {updateIdentity.fields}
                           <BranchCommitCost isMember={caps.canPush} storage="" />
                           <Button
                             size="sm"
@@ -2169,18 +2209,17 @@ function PullPage({
                             // The branch is past the head: its ref update would be refused (QW2-007); the banner above moves the head first.
                             disabled={headReader === null || comparison.headOnly === null || guard.disabledReason !== null || sync?.kind === 'ahead'}
                             onClick={() => {
-                              const who = suggest.who
-                              if (headReader !== null && who !== null) void suggest.runner.run(`update:${pull.headOid}:${baseTipOid}`, 'Update branch', () => buildUpdateBranch(headReader, pull, baseTipOid, who))
+                              if (headReader === null) return
+                              const who = updateIdentity.take()
+                              if (who === null) return
+                              updateIdentity.keep(who)
+                              void suggest.runner.run(`update:${pull.headOid}:${baseTipOid}`, 'Update branch', () => buildUpdateBranch(headReader, pull, baseTipOid, who))
                             }}
                           >
                             Update branch
                           </Button>
-                        </>
-                      ) : suggest.write.can && suggest.who === null ? (
-                        <CommitIdentityPrompt what="update the branch" />
-                      ) : (
-                        <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{repo.visibility === 'private' ? <Ticked text="Use `dg pr update-branch` for a private repo." /> : 'Only the PR author or a maintainer, with write access to the source branch, can update it.'}</span>
-                      )}
+                        </div>
+                      ) : null}
                     </section>
                   ) : null}
                   {/* Every run but the batch's (the batch bar shows that one): Conversation does not
@@ -2191,14 +2230,7 @@ function PullPage({
               )}
             </>
           ) : null}
-          {authorNextStep ? (
-            <PullNextStep
-              tone={nextStepTone(verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null, actions.unmetRules.length)}
-              repoName={repo.name}
-              branch={pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)}
-              fromFork={crossRepo}
-            />
-          ) : null}
+          {authorNextStep && !nextInCard ? <PullNextStep tone={authorNextTone} repoName={repo.name} branch={authorNextBranch} fromFork={crossRepo} /> : null}
           {/* The merge box: one slot for every tab, so a merge running in it (maybe waiting for a
               storage choice) survives a tab switch and can be finished (mergeBoxSlot). */}
           {mergeSlot === 'none' ? null : (
@@ -2289,8 +2321,8 @@ function PullPage({
           )}
           {tab === 'conversation' ? (
             <>
-              {!(open && pull.state.draft) && open && (actions.baseProtected || rules.status !== null) ? (
-                <BranchRules base={pull.mergeBaseRefName} baseProtected={actions.baseProtected} policy={rules.policy} status={rules.status} checks={requiredChecks} codeOwners={codeOwners} />
+              {!(open && pull.state.draft) && open && ((actions.baseProtected && isMember) || rules.status !== null) ? (
+                <BranchRules base={pull.mergeBaseRefName} baseProtected={actions.baseProtected && isMember} policy={rules.policy} status={rules.status} checks={requiredChecks} codeOwners={codeOwners} />
               ) : null}
 
               {/* Composer */}
@@ -2354,13 +2386,13 @@ function PullPage({
                     )}
                   </div>
                 </div>
-                {open && viewer !== null && pull.headOid && !writeBlocked ? (
+                {open && viewer !== null && pull.headOid && !writeBlocked && !isAuthor ? (
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
                     {newerThanHead !== null ? <StaleHeadNote headOid={pull.headOid} newer={newerThanHead} testId="quick-review-stale-head" className="w-full" /> : null}
                     <span className="text-dense text-anvil-500 dark:text-anvil-400">
                       Review head <span className="font-mono">{gitHead.slice(0, 9)}</span>:
                     </span>
-                    {(Object.keys(VERDICT_TEXT) as VerdictInput[]).filter((v) => !isAuthor || v === 'comment').map((v) => (
+                    {(Object.keys(VERDICT_TEXT) as VerdictInput[]).map((v) => (
                       <Button
                         key={v}
                         size="sm"
@@ -2372,11 +2404,7 @@ function PullPage({
                         {VERDICT_TEXT[v]}
                       </Button>
                     ))}
-                    {isAuthor ? (
-                      <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="author-review-note">
-                        You can&apos;t approve or request changes on your own pull request, so only a comment is offered.
-                      </span>
-                    ) : verdictRefused !== null ? (
+                    {verdictRefused !== null ? (
                       <span role="alert" className="flex flex-wrap items-center gap-2 text-dense text-anvil-800 dark:text-anvil-100" data-testid="verdict-refused">
                         {verdictRefused}
                         <Button size="sm" variant="outline" data-testid="post-as-comment" disabled={guard.disabledReason !== null} onClick={() => reviewAs('comment')}>
@@ -2525,6 +2553,7 @@ function PullPage({
                 imported={sourceReviewers.reviewers}
                 mirrorOnly={sourceReviewers.mirrorOnly}
                 members={thread.members}
+                participants={pullParticipants}
                 author={pull.author}
                 headOid={pull.headOid}
                 membersKnown={thread.approvals !== null}
@@ -2542,6 +2571,7 @@ function PullPage({
               <AssigneePicker
                 assignees={pull.state.assignees}
                 members={thread.members.map((m) => m.identity)}
+                participants={pullParticipants}
                 canEdit={canMember && caps.canAssign}
                 onApply={(change) => setPending({ kind: 'assignees', change })}
               />
@@ -2552,8 +2582,9 @@ function PullPage({
                 defs={thread.labels}
                 byName={new Map(thread.labels.map((l) => [l.name, l]))}
                 canEdit={canMember && caps.canLabel}
-                onApply={(change) => setPending({ kind: 'labels', change })}
+                onApply={(change) => setPending({ kind: 'labels', change, define: standardLabelsToDefine(change.add, offeredStandardLabels(thread.labels, repo.visibility)) })}
                 onDefine={(name, color, description) => setPending({ kind: 'define-label', name, color, description })}
+                standard={offeredStandardLabels(thread.labels, repo.visibility)}
                 manageHref={repoHref('/repo/labels', addr)}
               />
             </SidebarSection>
@@ -2904,7 +2935,7 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
         label: 'Sign & dismiss',
       }
     case 'labels':
-      return labelsConfirm(pending.change)
+      return labelsConfirm(pending.change, pending.define?.map((d) => d.name))
     case 'assignees':
       return assigneesConfirm(pending.change)
     case 'milestone':

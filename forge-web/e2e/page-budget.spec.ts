@@ -321,12 +321,13 @@ test.describe('page request budget (S-1)', () => {
       const dapi = recordDapi(page)
       await page.goto(repoUrl(path, '', { owner, name }), { waitUntil: 'domcontentloaded' })
       await expect(page.getByTestId('signature-badge').first()).toBeVisible({ timeout: 120_000 })
-      await expect(page.getByTestId('signature-checking')).toHaveCount(0, { timeout: 60_000 })
+      // A list hides its badges while they check, so wait for the signers' read itself.
+      const profileReads = (): number => dapi.all().filter((r) => r.method === 'getDocuments' && decodeDocumentsRequest(r.body)?.documentType === 'profile').length
+      await expect.poll(profileReads, { timeout: 60_000 }).toBeGreaterThan(0)
       await settle(page)
       const all = dapi.all()
       test.info().annotations.push({ type: 'dapi', description: `signed ${path}, cold: ${all.length} ${summary(all)}` })
-      const profiles = all.filter((r) => r.method === 'getDocuments' && decodeDocumentsRequest(r.body)?.documentType === 'profile')
-      expect(profiles.length, 'the signers are read once').toBe(1)
+      expect(profileReads(), 'the signers are read once').toBe(1)
       expect(all.length, summary(all)).toBeLessThanOrEqual(COLD_BUDGET)
       await shot(page, `sg-02-${path}-badges`)
       await context.close()
@@ -622,7 +623,7 @@ test.describe('code browsing budgets on the dash mirror (QW-027, QW-028, QW-087)
     const dash = await showcaseRepo('DASHPAY', 'dash')
     const pages = [
       ['commits list', repoUrl('commits', '', dash), HISTORY_PAGE_BUDGET],
-      ['History of src/validation.cpp', repoUrl('commits', '&path=src/validation.cpp', dash), HISTORY_PAGE_BUDGET],
+      ['first-parent History of src/validation.cpp', repoUrl('commits', '&path=src/validation.cpp&first-parent=1', dash), HISTORY_PAGE_BUDGET],
       ['commit c41035f', repoUrl('commit', '&oid=c41035f7d801a45b337efa24e3052f069ff6ef56', dash), HISTORY_PAGE_BUDGET],
       ['commits list, 20 pages', repoUrl('commits', '&pages=20', dash), HISTORY_PAGE_BUDGET + 19 * RESTORED_PAGE_REQUESTS],
     ] as const

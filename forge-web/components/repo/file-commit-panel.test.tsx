@@ -47,6 +47,11 @@ const { pushMock, savePrDraftMock, forgetPrivateHomeMock, guardCheckMock, privat
     },
   }))
 
+const priceBox = vi.hoisted(() => ({ byBytes: false, perByte: 1 }))
+const sdkBox = vi.hoisted(() => ({ sdk: {} as object | null }))
+const beginSpy = vi.hoisted(() => vi.fn())
+const estimates = vi.hoisted(() => [] as ({ bytes: number; objectCount: number } | null)[])
+
 const searchBox = vi.hoisted(() => ({ params: new URLSearchParams() }))
 
 vi.mock('next/navigation', () => ({
@@ -72,7 +77,7 @@ vi.mock('@/contexts/auth-context', () => ({
 }))
 
 vi.mock('@/hooks/use-sdk', () => ({
-  useSdk: () => ({ sdk: {}, ready: true, network: 'testnet' }),
+  useSdk: () => ({ sdk: sdkBox.sdk, ready: sdkBox.sdk !== null, network: 'testnet' }),
 }))
 
 vi.mock('@/hooks/use-write-guard', () => ({
@@ -103,7 +108,7 @@ vi.mock('@/lib/spend-toast', () => ({
 vi.mock('@/components/repo/merge-upload', () => ({
   useMergeUpload: () => ({
     upload: vi.fn(async () => ({ storage: 1 as const, chunkCount: 0, uris: ['https://example.test/p'] })),
-    choiceFor: () => ({
+    choiceFor: (estimate: { bytes: number; objectCount: number } | null) => (estimates.push(estimate), priceBox.byBytes ? { label: 'Dash Platform', platform: { kind: platformKind.kind, reason: 'Default' }, platformCredits: (estimate?.bytes ?? 0) * priceBox.perByte, allowByDefault: true } : {
       label: 'Dash Platform',
       platform: { kind: platformKind.kind, reason: 'Default' },
       platformCredits: 1000,
@@ -111,7 +116,7 @@ vi.mock('@/components/repo/merge-upload', () => ({
     }),
     question: null,
     questionStep: 'upload' as const,
-    begin: vi.fn(),
+    begin: beginSpy,
     storageNeedsUnlock: false,
     storageError: null,
     ownerStorageUnset: false,
@@ -206,6 +211,9 @@ beforeEach(() => {
   prefsBox.mergeName = 'Alice Example'
   forkParentBox.parent = null
   platformKind.kind = 'only'
+  priceBox.byBytes = false
+  priceBox.perByte = 1
+  sdkBox.sdk = {}
   prefsBox.mergeEmail = 'alice@example.com'
   privateCloseListeners.clear()
   host = document.createElement('div')
@@ -343,9 +351,9 @@ describe('FileCommitPanel', () => {
         />,
       )
     })
-
-    act(() => {
+    await act(async () => {
       q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
     })
 
     // Vault locks while remote confirmation is in flight
@@ -405,9 +413,9 @@ describe('FileCommitPanel', () => {
         />,
       )
     })
-
-    act(() => {
+    await act(async () => {
       q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
     })
 
     // Vault locks while upload is in flight
@@ -724,5 +732,246 @@ describe('FileCommitPanel', () => {
       )
     })
     expect(q('file-commit-disabled-reason')?.textContent).toBe('Loading the branch…')
+  })
+
+  it('prices storage from a trial build, so the rewritten folders are inside the agreed amount (w23)', async () => {
+    vi.useFakeTimers()
+    try {
+      const pack = { bytes: new Uint8Array(5000), objectCount: 6, packHash: 'h' }
+      const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack, files: ['a/b/c.txt'] }))
+      estimates.length = 0
+      act(() => {
+        root.render(
+          <FileCommitPanel
+            home={makeHome('public')}
+            addr={addr}
+            access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+            reader={{ readObject: vi.fn() }}
+            defaultSummary="Update a/b/c.txt"
+            submitLabel="Commit changes"
+            estimatedBytes={10}
+            estimatedObjects={5}
+            draftKey="d8"
+            buildCommit={buildCommit}
+            onCommitted={vi.fn()}
+          />,
+        )
+      })
+      expect(estimates.at(-1)?.bytes).toBeLessThan(5000)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400)
+      })
+      expect(buildCommit).toHaveBeenCalledTimes(1)
+      const short = estimates.at(-1)!.bytes
+      expect(short).toBeGreaterThan(5000)
+      expect(estimates.at(-1)?.objectCount).toBe(6)
+      prefsBox.mergeName = 'N'.repeat(200)
+      act(() => {
+        root.render(
+          <FileCommitPanel
+            home={makeHome('public')}
+            addr={addr}
+            access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+            reader={{ readObject: vi.fn() }}
+            defaultSummary="Update a/b/c.txt"
+            submitLabel="Commit changes"
+            estimatedBytes={10}
+            estimatedObjects={5}
+            draftKey="d8"
+            buildCommit={buildCommit}
+            onCommitted={vi.fn()}
+          />,
+        )
+      })
+      expect(estimates.at(-1)!.bytes - short).toBe(2 * (200 - 'Alice Example'.length))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a Commit clicked before the trial ran prices from a trial of its own (w23)', async () => {
+    const pack = { bytes: new Uint8Array(9000), objectCount: 7, packHash: 'h' }
+    const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack, files: ['a/b/c.txt'] }))
+    runKeyedBox.impl = vi.fn(() => new Promise(() => undefined)) as unknown as RunKeyedHandler
+    beginSpy.mockReset()
+    estimates.length = 0
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Update a/b/c.txt"
+          submitLabel="Commit changes"
+          estimatedBytes={10}
+          draftKey="d9"
+          buildCommit={buildCommit}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(beginSpy).toHaveBeenCalledTimes(1)
+    expect(estimates.some((e) => (e?.bytes ?? 0) > 9000 && e?.objectCount === 7)).toBe(true)
+  })
+
+  it('a Commit clicked before the trial ran, priced over the amount shown, says so and waits for a second click (w23, w25)', async () => {
+    priceBox.byBytes = true
+    priceBox.perByte = 1000
+    const pack = { bytes: new Uint8Array(9000), objectCount: 7, packHash: 'h' }
+    const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack, files: ['a/b/c.txt'] }))
+    const run = vi.fn(() => new Promise(() => undefined))
+    runKeyedBox.impl = run as unknown as RunKeyedHandler
+    beginSpy.mockReset()
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Update a/b/c.txt"
+          submitLabel="Commit changes"
+          estimatedBytes={10}
+          draftKey="d10"
+          buildCommit={buildCommit}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(beginSpy).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(false)
+    const shown = q('cost-preview')?.querySelector('.font-mono')?.textContent?.replace(/^~/, '').replace(/ DASH$/, '')
+    expect(q('file-commit-price-rose')?.textContent).toBe(`The price went up to ~${shown} DASH. Click Commit changes again to go ahead.`)
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(beginSpy).toHaveBeenCalledTimes(1)
+    expect((beginSpy.mock.calls[0] as unknown[])[0]).toBeGreaterThan(9000 * 1000)
+    expect(q('file-commit-price-rose')).toBeNull()
+  })
+
+  it('a Commit clicked before the trial ran, priced over the amount but showing the same DASH, carries on at the measured price (w25)', async () => {
+    priceBox.byBytes = true
+    const pack = { bytes: new Uint8Array(9000), objectCount: 7, packHash: 'h' }
+    const buildCommit = vi.fn(async () => ({ commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack, files: ['a/b/c.txt'] }))
+    const run = vi.fn(() => new Promise(() => undefined))
+    runKeyedBox.impl = run as unknown as RunKeyedHandler
+    beginSpy.mockReset()
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('public')}
+          addr={addr}
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Update a/b/c.txt"
+          submitLabel="Commit changes"
+          estimatedBytes={10}
+          draftKey="d10b"
+          buildCommit={buildCommit}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(beginSpy).toHaveBeenCalledTimes(1)
+    expect((beginSpy.mock.calls[0] as unknown[])[0]).toBeGreaterThan(9000)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(q('file-commit-price-rose')).toBeNull()
+  })
+
+  it('a Commit clicked while the SDK still loads waits for it and carries on, saying what it waits for (w25)', async () => {
+    sdkBox.sdk = null
+    const run = vi.fn(() => new Promise(() => undefined))
+    runKeyedBox.impl = run as unknown as RunKeyedHandler
+    beginSpy.mockReset()
+    const home = makeHome('public')
+    const onBusy = vi.fn()
+    const panel = (): JSX.Element => (
+      <FileCommitPanel
+        home={home}
+        addr={addr}
+        access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+        reader={{ readObject: vi.fn() }}
+        defaultSummary="Update a.txt"
+        submitLabel="Commit changes"
+        estimatedBytes={10}
+        draftKey="d12"
+        buildCommit={vi.fn()}
+        onCommitted={vi.fn()}
+        onBusyChange={onBusy}
+      />
+    )
+    act(() => root.render(panel()))
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(false)
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(run).not.toHaveBeenCalled()
+    expect(q('file-commit-waiting')?.textContent).toBe('Connecting to Dash Platform…')
+    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+    expect((q('commit-summary') as HTMLInputElement).disabled).toBe(true)
+    expect(onBusy).toHaveBeenLastCalledWith(true)
+    sdkBox.sdk = {}
+    await act(async () => {
+      root.render(panel())
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(beginSpy).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(q('file-commit-waiting')).toBeNull()
+  })
+
+  it('a private session closed while the click measures the trial starts nothing (w23)', async () => {
+    let finish!: () => void
+    const pack = { bytes: new Uint8Array(100), objectCount: 3, packHash: 'h' }
+    const buildCommit = vi.fn(() => new Promise<FileCommit>((resolve) => (finish = () => resolve({ commit: 'bb'.repeat(20), tree: 'cc'.repeat(20), pack, files: ['a.txt'] }))))
+    const run = vi.fn(() => new Promise(() => undefined))
+    runKeyedBox.impl = run as unknown as RunKeyedHandler
+    beginSpy.mockReset()
+    act(() => {
+      root.render(
+        <FileCommitPanel
+          home={makeHome('private')}
+          addr={addr}
+          access={makeAccess({ role: 'maintainer', canDirect: true, defaultMode: 'direct' })}
+          reader={{ readObject: vi.fn() }}
+          defaultSummary="Secret"
+          submitLabel="Commit changes"
+          estimatedBytes={10}
+          draftKey="d11"
+          buildCommit={buildCommit}
+          onCommitted={vi.fn()}
+        />,
+      )
+    })
+    await act(async () => {
+      q('file-commit-submit')?.click()
+      await Promise.resolve()
+    })
+    act(() => {
+      for (const l of privateCloseListeners) l()
+    })
+    await act(async () => {
+      finish()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(beginSpy).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
   })
 })

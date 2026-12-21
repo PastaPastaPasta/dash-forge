@@ -31,7 +31,7 @@ vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role: 'maint
 vi.mock('@/hooks/use-board', () => ({ useBoard: () => board, useBoardsDeployed: () => true, useBoards: () => ({ data: [], loading: false, error: null, cause: null, settled: true, reload: () => undefined, role: null, can: { place: false, edit: false }, create: async () => ({}) }) }))
 const readLabels = vi.fn(async () => [{ name: 'bug', color: '#d73a4a', description: '', retired: false, createdAt: 1, id: 'l1' }])
 vi.mock('@/lib/repo', async (orig) => ({ ...(await orig<typeof import('@/lib/repo')>()), readLabels: () => readLabels() }))
-const loadIssueThread = vi.fn(async () => ({ issue: { body: 'The parser drops **comments**.' }, labels: [], members: [] }))
+const loadIssueThread = vi.fn(async () => ({ issue: { author: 'A', body: 'The parser drops **comments**.' }, timeline: [], labels: [], members: [] }))
 vi.mock('@/lib/view', async (orig) => ({ ...(await orig<typeof import('@/lib/view')>()), loadIssueThread: () => loadIssueThread() }))
 
 const { BoardPage, filterPlaceholder } = await import('./board-page')

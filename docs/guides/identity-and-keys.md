@@ -262,7 +262,7 @@ On a computer where `dg` is signed in, a browser can get its key without the rec
 
 When the page knows your identity (a renewal, or a key this browser already holds), the command carries `--for-identity <id>` and `--replace <key>`, and `dg` refuses before signing if it would make the key for another identity. The printed line is sealed to the tab that showed the request: anyone else who sees it cannot open it, and it opens on that network only. `--replace <id>` (filled in by Renew) disables the browser's old key in the same update; `--with-encryption-key` hands over the identity's encryption key too, for private repos. This computer keeps signing with its own key. A key that came from `dg` renews with `dg` by default, so renewing never asks for the recovery phrase.
 
-Open **Sign in** on mainnet or testnet. Where Forge can recommend a released wallet, **Use my Dash wallet** comes first. On testnet **Create a new identity** follows it; on mainnet **No DashPay yet? Get it first** does. **Sign in with a passkey** comes next where available. On mainnet, open **Other ways to sign in → Advanced** to create one in the browser. Where Forge cannot recommend a released wallet, it shows **Create a new identity** first.
+Open **Sign in** on mainnet or testnet. **Use my Dash wallet** comes first. On testnet **Create a new identity** follows it; on mainnet **No DashPay yet? Get it first** does. **Sign in with a passkey** comes next where available. On mainnet, open **Other ways to sign in → Advanced** to create one in the browser. A Platform upgrade does not move the wallet down. **Create a new identity** comes first only on a devnet, or where the network does not offer App Connect v2 (protocol 13 or earlier).
 
 | Route | What happens |
 |---|---|

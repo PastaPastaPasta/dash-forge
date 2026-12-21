@@ -12,7 +12,7 @@ import { IPFS_GATEWAYS, NETWORKS, QUORUM_KEY_ENDPOINT } from '../constants'
 import type { RefState } from '../rules'
 import { NO_CONTENT_CHECKS, type ContentChecks } from './content-checks'
 import type { QuorumCrossCheck } from './quorum-check'
-import { connectionTrust, deriveConnectionTrust, deriveTrust, failedRows, TRUST_LABEL, worstOf, type TrustInputs } from './trust'
+import { connectionTrust, deriveConnectionTrust, deriveTrust, failedRows, isChecking, TRUST_LABEL, worstOf, type PinnedReach, type TrustInputs } from './trust'
 
 const NOW = Date.now()
 const RESOLVED: RefState = { state: 'resolved', oid: '8f3e2a1'.padEnd(40, '0'), author: 'alice'.padEnd(44, 'x'), createdAt: NOW - 2 * 3600_000 }
@@ -387,7 +387,8 @@ describe('a permalink to a ref\'s proven tip (QW3-043)', () => {
   it('is Verified as that ref, not "partly verified"', () => {
     const r = deriveTrust(inputs({ tip: { pinned: oid, at: { name: 'master', state: RESOLVED } } }))
     expect(r.tip.state).toBe('verified')
-    expect(r.tip.name).toBe('8f3e2a1')
+    expect(r.tip.name).toBe('master')
+    expect(r.tip.lead).toBe('Commit `8f3e2a1`, opened by its id, is the tip of `master`.')
     expect(r.tip.detail).toContain('is the tip of `master`')
     expect(r.overall).not.toBe('partial')
   })
@@ -399,6 +400,76 @@ describe('a permalink to a ref\'s proven tip (QW3-043)', () => {
   it('relies on the ref\'s proof, so disputed quorum keys unverify it like the ref', () => {
     const r = deriveTrust(inputs({ quorum: MISMATCH, tip: { pinned: oid, at: { name: 'master', state: RESOLVED } } }))
     expect(r.tip.state).toBe('unverified')
+  })
+})
+
+describe('a commit found in a proven branch\'s history', () => {
+  const pinned = 'cd'.repeat(20)
+  const MISMATCH: QuorumCrossCheck = { state: 'mismatch', primary: 'q', secondary: 'd', quorums: ['5e5397c17bb1'.padEnd(64, '0')] }
+  const reach = (result: PinnedReach['result'], state: RefState = RESOLVED): PinnedReach => ({ name: 'main', state, result })
+  const tip = (result: PinnedReach['result'], state?: RefState): TrustInputs['tip'] => ({ pinned, reach: reach(result, state) })
+  const read = checks({ objectsVerified: 24, sources: ['platform'] })
+
+  it('reachable within the cap is Verified, and says how far back and by which signed update', () => {
+    const r = deriveTrust(inputs({ checks: read, tip: tip({ state: 'found', back: 3 }) }))
+    expect(r.tip.state).toBe('verified')
+    expect(r.tip.name).toBe('main')
+    expect(r.tip.lead).toBe('Commit `cdcdcdc`, opened by its id, is in the history of `main` (3 commits back).')
+    expect(r.tip.detail).toMatch(/^Commit `cdcdcdc`, opened by its id, is in the history of `main` \(3 commits back\)\. `main` = `8f3e2a1`, the latest signed update by/)
+    expect(r.tip.note).toMatch(/matched its git hash when read, so the tip's proof covers this one too/)
+    expect(r.overall).toBe('verified')
+    expect(r.summary).toMatch(/^Verified · refs by proof/)
+  })
+
+  it('beyond the cap stays Partly verified with the old sentence, saying how much was walked', () => {
+    const r = deriveTrust(inputs({ checks: read, tip: tip({ state: 'not-found', checked: 1000, reason: 'cap' }) }))
+    expect(r.tip.state).toBe('partial')
+    expect(r.tip.detail).toBe('Commit `cdcdcdc`, opened by its id. Its files are verified, but no branch or tag was checked to point at it.')
+    expect(r.tip.note).toBe('It is not among the 1,000 commits nearest the tip of `main`; older history was not walked.')
+    expect(r.overall).toBe('partial')
+  })
+
+  it('not an ancestor stays Partly verified', () => {
+    const r = deriveTrust(inputs({ tip: tip({ state: 'not-found', checked: 12, reason: 'end' }) }))
+    expect(r.tip.state).toBe('partial')
+    expect(r.tip.note).toBe('It is not in the history of `main` (12 commits, all checked).')
+    expect(deriveTrust(inputs({ tip: tip({ state: 'not-found', checked: 4, reason: 'unread' }) })).tip.state).toBe('partial')
+  })
+
+  it('found from a diverged branch is only as good as the branch: Partly verified', () => {
+    const r = deriveTrust(inputs({ tip: tip({ state: 'found', back: 1 }, DIVERGED) }))
+    expect(r.tip.state).toBe('partial')
+    expect(r.tip.detail).toContain('`main` diverged')
+  })
+
+  it('relies on the branch\'s proof: disputed quorum keys unverify it, and offline it is not re-checked', () => {
+    expect(deriveTrust(inputs({ quorum: MISMATCH, tip: tip({ state: 'found', back: 2 }) })).tip.state).toBe('unverified')
+    expect(deriveTrust(inputs({ connection: 'offline', tip: tip({ state: 'found', back: 2 }) })).tip.state).toBe('partial')
+    expect(deriveTrust(inputs({ connection: 'untrusted', tip: tip({ state: 'found', back: 2 }) })).tip.state).toBe('unverified')
+    // Not found, it relies on no ref: the row stands as before.
+    expect(deriveTrust(inputs({ quorum: MISMATCH, tip: tip({ state: 'not-found', checked: 3, reason: 'end' }) })).tip.state).toBe('partial')
+  })
+
+  it('reads Checking… while the walk runs, never green and never Partly verified for a moment', () => {
+    const r = deriveTrust(inputs({ checks: read, tip: tip({ state: 'checking' }) }))
+    expect(r.tip.state).toBe('pending')
+    expect(r.tip.checking).toBe(true)
+    expect(r.overall).toBe('pending')
+    expect(r.summary).toBe('Checking…')
+    expect(isChecking(r)).toBe(true)
+  })
+
+  it('a worse row still wins the headline while the walk runs', () => {
+    const r = deriveTrust(inputs({ quorum: MISMATCH, tip: tip({ state: 'checking' }) }))
+    expect(r.overall).toBe('failed')
+    expect(isChecking(r)).toBe(false)
+    expect(deriveTrust(inputs({ checks: checks({ objectsVerified: 2, objectsFailed: 1 }), tip: tip({ state: 'checking' }) })).overall).toBe('failed')
+  })
+
+  it('with no walk on the page, it says what it said before', () => {
+    const r = deriveTrust(inputs({ tip: { pinned } }))
+    expect(r.tip.state).toBe('partial')
+    expect(r.tip.note).toBeUndefined()
   })
 })
 

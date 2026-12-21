@@ -44,6 +44,13 @@ describe('private route params', () => {
     expect(isExpiredToken('path', 'src/main.rs')).toBe(false)
   })
 
+  it('seals ?branch= by the branch it names, even one named like a tag (tags/x)', () => {
+    sealMembersRefs(PUBLIC, ['refs/heads/tags/secret', 'refs/heads/embargo-fix'], [])
+    expect(sealParams(PUBLIC, { oid: 'ab'.repeat(20), branch: 'tags/secret' })['branch']).not.toBe('tags/secret')
+    expect(sealParams(PUBLIC, { oid: 'ab'.repeat(20), branch: 'embargo-fix' })['branch']).not.toBe('embargo-fix')
+    expect(sealParams(PUBLIC, { oid: 'ab'.repeat(20), branch: 'main' })['branch']).toBe('main')
+  })
+
   it('seals members-only branch, tag, compare, ancestry, and tip/historical OID routes on a public repo while leaving public branches shareable', () => {
     const tip = 'cd'.repeat(20)
     const older = 'ab'.repeat(20)

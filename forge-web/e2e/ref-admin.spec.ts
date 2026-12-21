@@ -156,7 +156,7 @@ test('ra-4. a release on a new tag creates the tag at the target branch', async 
   await waitForRepoResolved(page)
   await page.getByTestId('new-release').click({ timeout: 120_000 })
   await page.locator('#release-tag').fill('v1.0.0')
-  await expect(page.getByTestId('release-new-tag')).toContainText('v1.0.0 is a new tag')
+  await expect(page.getByTestId('release-new-tag')).toContainText('New tag v1.0.0')
   await expect(page.getByTestId('release-tag-target')).toHaveValue('refs/heads/main')
   await page.getByRole('button', { name: /Sign & publish/ }).click()
   await expect(page.getByTestId('release-done')).toBeVisible({ timeout: 180_000 })

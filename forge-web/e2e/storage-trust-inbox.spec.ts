@@ -218,11 +218,12 @@ test('g2. a release asset uploads on that default; without one the dialog says w
   await page.getByRole('button', { name: /new release/i }).click({ timeout: 90_000 })
   const dialog = page.getByRole('dialog')
   const hint = dialog.locator('#release-assets-hint')
+  // The storage unlock is asked for only once a file is picked.
+  await dialog.locator('input[type="file"]').setInputFiles({ name: `${TAG}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`asset for ${TAG}\n`) })
   await unlockAll(page, hint.getByText(`Uploaded to ${PROFILE}`))
   await expect(hint).toContainText(`Uploaded to ${PROFILE}`, { timeout: 30_000 })
   await dialog.getByLabel('Tag').fill(TAG)
   await dialog.getByLabel('Title (optional)').fill(`Release ${TAG}`)
-  await dialog.locator('input[type="file"]').setInputFiles({ name: `${TAG}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`asset for ${TAG}\n`) })
   const publish = dialog.getByRole('button', { name: /sign & publish/i })
   await expect(publish).toBeEnabled()
   await publish.click()
@@ -264,6 +265,7 @@ test('g2. a release asset uploads on that default; without one the dialog says w
   await unlock(page)
   await page.getByRole('button', { name: /new release/i }).click({ timeout: 90_000 })
   const gap = page.getByRole('dialog').getByTestId('release-storage-gap')
+  await page.getByRole('dialog').locator('input[type="file"]').setInputFiles({ name: 'gap.txt', mimeType: 'text/plain', buffer: Buffer.from('gap\n') })
   await unlockAll(page, gap)
   await expect(gap).toHaveAttribute('data-reason', 'platform-only', { timeout: 30_000 })
   await expect(gap).toContainText("This repo's storage choice has only Platform")
@@ -310,7 +312,8 @@ test('g4. a PR watched after it merged shows "merged" in the inbox, for one back
   const list = page.getByTestId('inbox-list')
   // How many threads CONTRIB watches (an identity reused across runs already watches some).
   const threads = async (): Promise<number> => Number(/(\d+) issues and pull requests you opened or commented on/.exec((await watching.textContent()) ?? '')?.[1] ?? NaN)
-  const feedsTotal = async (): Promise<number> => Number(/of (\d+) feeds this round/.exec((await watching.textContent()) ?? '')?.[1] ?? 12)
+  // How many polls read every feed: "each about every N minutes" (one poll a minute), or all at once.
+  const pollsPerCycle = async (): Promise<number> => Number(/each about every (\d+) minutes?/.exec((await watching.textContent()) ?? '')?.[1] ?? 1)
   // Every document read, and the state-feed backfills among them: `event`/`transition` reads keyed
   // by `targetId` (the feeds themselves read by `repoId`).
   let reads = 0
@@ -331,7 +334,7 @@ test('g4. a PR watched after it merged shows "merged" in the inbox, for one back
   }
   /** Enough polls for the round-robin to read every feed at least once. */
   const pollAll = async (): Promise<void> => {
-    const rounds = Math.ceil((await feedsTotal()) / 12) + 1
+    const rounds = (await pollsPerCycle()) + 1
     for (let i = 0; i < rounds; i++) await poll()
   }
   await expect(page.getByText(/Last checked/)).toBeVisible({ timeout: 180_000 })

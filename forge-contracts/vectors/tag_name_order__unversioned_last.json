@@ -1,0 +1,25 @@
+{
+  "name": "unversioned_last",
+  "description": "Names without a number come after every versioned name, by natural order with a raw-string tie-break (Edge before edge).",
+  "case": "tag_name_order",
+  "input": {
+    "names": [
+      "nightly",
+      "v1.2.0",
+      "edge",
+      "v1.10.0",
+      "main",
+      "Edge"
+    ]
+  },
+  "expected": {
+    "order": [
+      "v1.10.0",
+      "v1.2.0",
+      "Edge",
+      "edge",
+      "main",
+      "nightly"
+    ]
+  }
+}

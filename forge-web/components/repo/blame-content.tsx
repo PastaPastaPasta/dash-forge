@@ -490,7 +490,8 @@ export function BlameTable({
     <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-[12px] text-anvil-500 dark:border-anvil-800 dark:bg-anvil-900 dark:text-anvil-400" data-testid="blame-summary">
         <span title="Computed in your browser from the file’s history. For authoritative results on repeated or moved lines, run git blame --first-parent.">
-          {plural(lines.length, 'line')} · {plural(owning, 'commit')} · {plural(result.versions, 'version')} compared
+          {plural(lines.length, 'line')} · {plural(owning, 'commit')}
+          {result.versions > 0 ? ` · ${plural(result.versions, 'version')} compared` : null}
         </span>
         {boundary !== null ? (
           <span className="text-caution-700 dark:text-caution-400" data-testid={stopped ? 'blame-stopped' : 'blame-partial'}>

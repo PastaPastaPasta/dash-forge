@@ -48,7 +48,7 @@ import { BRANCH_PREFIX } from '@/lib/repo/ref-admin'
 import { matchesProtected } from '@/lib/rules'
 import { EXISTING, previewCreate, previewCredits, sumPreviews } from '@/lib/sdk'
 import { spendAction } from '@/lib/spend-toast'
-import type { ObjectReader, RepoHome } from '@/lib/view'
+import { creditsAsDash, formatDash, type ObjectReader, type RepoHome } from '@/lib/view'
 import { savePrDraft } from '@/lib/view/pr-draft'
 
 const NEW_REF = { repo: false } as const
@@ -87,6 +87,63 @@ export interface FileCommitPanelProps {
   readonly onCancel?: () => void
   /** Leaves the page after a commit that opens a pull request (default `router.push`). */
   readonly navigate?: (href: string) => void
+}
+
+/** The author and message of {@link useTrialPack}'s build: the real ones are priced on top of it. */
+const TRIAL_WHO = { name: 'x', email: 'x' }
+
+/** How long the edits rest before the trial build runs again. */
+export const TRIAL_PACK_DELAY_MS = 300
+
+/** The pack `buildCommit` makes with a placeholder author and message (null: it refused the edits). */
+async function trialSize(
+  buildCommit: (who: { name: string; email: string }, message: string) => Promise<FileCommit>,
+): Promise<TrialPack['size']> {
+  try {
+    const built = await buildCommit(TRIAL_WHO, 'x')
+    return { bytes: built.pack.bytes.length, objectCount: built.pack.objectCount }
+  } catch {
+    return null
+  }
+}
+
+/** The size of a trial build, for the edits `build` makes (null size: the build refused them). */
+export interface TrialPack {
+  readonly size: { readonly bytes: number; readonly objectCount: number } | null
+  /** False until the trial for the current edits has run: the price may still grow. */
+  readonly settled: boolean
+  /** Runs the trial for the current edits now and keeps it (the price shown then follows it). */
+  readonly measure: () => Promise<TrialPack['size']>
+}
+
+/**
+ * The size of the pack these edits make, from a trial build (`buildCommit` with a placeholder author
+ * and message): the rewritten folder trees count too, so the Platform price agreed up front covers the
+ * pack and its browse index, and the run never stops to ask again. Not settled until the trial for
+ * the current `buildCommit` has run; a size whose build refused the edits is null.
+ */
+export function useTrialPack(
+  buildCommit: (who: { name: string; email: string }, message: string) => Promise<FileCommit>,
+): TrialPack {
+  const [done, setDone] = useState<{ readonly build: typeof buildCommit; readonly size: TrialPack['size'] } | null>(null)
+  useEffect(() => {
+    let live = true
+    const timer = setTimeout(() => {
+      void trialSize(buildCommit).then((size) => {
+        if (live) setDone({ build: buildCommit, size })
+      })
+    }, TRIAL_PACK_DELAY_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [buildCommit])
+  const measure = useCallback(async () => {
+    const size = await trialSize(buildCommit)
+    setDone({ build: buildCommit, size })
+    return size
+  }, [buildCommit])
+  return done?.build === buildCommit ? { size: done.size, settled: true, measure } : { size: null, settled: false, measure }
 }
 
 const EMPTY_READER: ObjectReader = {
@@ -155,6 +212,8 @@ export function FileCommitPanel({
   const [details, setDetails] = useState<Partial<Record<CommitStepId, string>>>({})
   const [error, setError] = useState<string | null>(null)
   const [failedActionKey, setFailedActionKey] = useState<string | null>(null)
+  const [waiting, setWaiting] = useState(false)
+  const [rose, setRose] = useState<number | null>(null)
   const savedRuns = useRef<FileCommitRuns>(new Map())
   const runningRef = useRef(false)
   const privateSessionGenRef = useRef(0)
@@ -186,9 +245,10 @@ export function FileCommitPanel({
     })
   }, [home.repo.visibility])
 
+  const held = busy || waiting
   useEffect(() => {
-    onBusyChange?.(busy)
-  }, [busy, onBusyChange])
+    onBusyChange?.(held)
+  }, [held, onBusyChange])
 
   const trimmedSummary = summary.trim()
   const trimmedDesc = description.trim()
@@ -236,13 +296,23 @@ export function FileCommitPanel({
   const writesCost = savedDone?.includes('manifest') === true ? refUpdateCost : manifestAndRefCost
   const uploadPaid = savedDone?.includes('upload') === true
 
-  const packEstimate = useMemo(() => {
-    const commitBytesLen = new TextEncoder().encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 256
-    return {
-      bytes: Math.max(estimatedBytes, 128) + commitBytesLen,
-      objectCount: Math.max(estimatedObjects, 2),
-    }
-  }, [estimatedBytes, estimatedObjects, trimmedSummary, trimmedDesc])
+  const trial = useTrialPack(buildCommit)
+  const who = identity.current
+  const estimateFor = useCallback(
+    (size: TrialPack['size']) => {
+      // The author and committer lines each carry the name and email; 256 covers the rest of the header.
+      const enc = new TextEncoder()
+      const raw = enc.encode(`${trimmedSummary}\n\n${trimmedDesc}`).length + 2 * enc.encode(`${who.name}${who.email}`).length + 256
+      // zlib's worst case for incompressible text: 5 bytes per 16 KiB stored block, plus its header and checksum.
+      const commitBytesLen = raw + 5 * Math.ceil(raw / 16_383) + 11
+      return {
+        bytes: Math.max(estimatedBytes, 128, size?.bytes ?? 0) + commitBytesLen,
+        objectCount: Math.max(estimatedObjects, 2, size?.objectCount ?? 0),
+      }
+    },
+    [estimatedBytes, estimatedObjects, trimmedSummary, trimmedDesc, who.name, who.email],
+  )
+  const packEstimate = useMemo(() => estimateFor(trial.size), [estimateFor, trial.size])
 
   const choice = choiceFor(packEstimate)
   const allowPlatform = allowTouched ?? choice?.allowByDefault ?? false
@@ -252,6 +322,11 @@ export function FileCommitPanel({
   const cost = useMemo(
     () => (capInTotal && preAgreedCredits !== null && !uploadPaid ? sumPreviews([previewCredits(preAgreedCredits), writesCost]) : writesCost),
     [capInTotal, preAgreedCredits, uploadPaid, writesCost],
+  )
+  /** The figure the panel shows for a storage cap of `credits`: the total when the cap is in it, else the cap. */
+  const shownPrice = useCallback(
+    (credits: number) => (capInTotal && !uploadPaid ? formatDash(sumPreviews([previewCredits(credits), writesCost]).dash) : creditsAsDash(credits)),
+    [capInTotal, uploadPaid, writesCost],
   )
 
   const clickCost = savedDone?.includes('verify') ? writesCost : cost
@@ -283,10 +358,13 @@ export function FileCommitPanel({
     if (storageNeedsUnlock || storageError !== null) return
     const who = identity.take()
     if (who === null) return
-    if (!guard.check(clickCost, 'core', 'commit file changes') || !sdk || !signer) return
+    if (!guard.check(clickCost, 'core', 'commit file changes') || !signer) return
     identity.keep(who)
-    if (upload === null) return
-    if (!access.isInitial && reader === null) return
+    if (!sdk || upload === null || (!access.isInitial && reader === null)) {
+      setWaiting(true)
+      return
+    }
+    setWaiting(false)
 
     const sessionGen = privateSessionGenRef.current
     const sessionClosed = (): boolean =>
@@ -294,6 +372,21 @@ export function FileCommitPanel({
 
     runningRef.current = true
     setBusy(true)
+    // Clicked before the trial of these edits ran: measure them now. Over the amount shown, stop
+    // here and say so: the amount shown grows to the measured one, and the next click agrees to it.
+    let agreedCredits = preAgreedCredits
+    if (preAgreedCredits !== null && !trial.settled) {
+      const fresh = choiceFor(estimateFor(await trial.measure()))?.platformCredits ?? null
+      const grew = fresh !== null && fresh > preAgreedCredits
+      if (sessionClosed() || (grew && shownPrice(fresh) !== shownPrice(preAgreedCredits))) {
+        if (!sessionClosed() && fresh !== null) setRose(fresh)
+        runningRef.current = false
+        setBusy(false)
+        return
+      }
+      if (grew) agreedCredits = fresh
+    }
+    setRose(null)
     setError(null)
     setFailedActionKey(null)
     setStarted(true)
@@ -318,7 +411,7 @@ export function FileCommitPanel({
       setDetails({})
     }
 
-    begin(preAgreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
+    begin(agreedCredits, (credits) => guard.check(sumPreviews([previewCredits(credits), writesCost]), 'core'))
     const targetLabel = creatingBranch ? trimmedBranch : access.shortBranch
 
     try {
@@ -421,6 +514,9 @@ export function FileCommitPanel({
     }
   }, [
     disabled,
+    trial,
+    choiceFor,
+    estimateFor,
     summaryProblem,
     branchProblem,
     identity,
@@ -429,6 +525,7 @@ export function FileCommitPanel({
     guard,
     clickCost,
     writesCost,
+    shownPrice,
     sdk,
     signer,
     upload,
@@ -452,7 +549,26 @@ export function FileCommitPanel({
     forkParent,
   ])
 
+  useEffect(() => {
+    if (waiting && sdk && upload !== null && (access.isInitial || reader !== null)) {
+      setWaiting(false)
+      void submit()
+    }
+  }, [waiting, sdk, upload, access.isInitial, reader, submit])
+
   const buttonText = creatingBranch && proposeLabel ? proposeLabel : submitLabel
+  const waitingReason = !waiting
+    ? null
+    : !sdk
+      ? 'Connecting to Dash Platform…'
+      : upload === null
+        ? 'Reading your storage settings…'
+        : 'Loading the branch…'
+  useEffect(() => {
+    if (rose !== null && rose !== preAgreedCredits) setRose(null)
+  }, [rose, preAgreedCredits])
+  const roseNote =
+    rose !== null && rose === preAgreedCredits && !held ? `The price went up to ~${shownPrice(rose)} DASH. Click ${buttonText} again to go ahead.` : null
   const stepList = useMemo(() => commitSteps(creatingBranch), [creatingBranch])
 
   return (
@@ -466,7 +582,7 @@ export function FileCommitPanel({
           <Input
             id={`${id}-summary`}
             value={summary}
-            disabled={busy}
+            disabled={held}
             placeholder={defaultSummary}
             onChange={(e) => {
               setSummaryTouched(true)
@@ -479,7 +595,7 @@ export function FileCommitPanel({
           <Textarea
             id={`${id}-description`}
             value={description}
-            disabled={busy}
+            disabled={held}
             placeholder="Add more context for this change"
             className="min-h-[72px]"
             onChange={(e) => setDescription(e.target.value)}
@@ -494,7 +610,7 @@ export function FileCommitPanel({
           Creates the initial commit on <span className="font-mono text-anvil-900 dark:text-anvil-50">{access.shortBranch}</span>.
         </p>
       ) : (
-        <fieldset disabled={busy} className="space-y-2 border-0 p-0">
+        <fieldset disabled={held} className="space-y-2 border-0 p-0">
           <legend className="sr-only">Target branch</legend>
           {access.canDirect ? (
             <label className="flex cursor-pointer items-start gap-2 text-dense text-anvil-800 coarse:min-h-11 dark:text-anvil-100">
@@ -555,7 +671,7 @@ export function FileCommitPanel({
                   <Input
                     id={`${id}-branch`}
                     value={newBranch}
-                    disabled={busy}
+                    disabled={held}
                     onChange={(e) => {
                       setBranchTouched(true)
                       setNewBranch(e.target.value)
@@ -595,7 +711,7 @@ export function FileCommitPanel({
           choice={choice}
           allowed={allowPlatform}
           onAllow={setAllowTouched}
-          disabled={busy}
+          disabled={held}
           ownerUnset={ownerStorageUnset}
           noun="commit"
           priceChip={choice?.platform.kind === 'fallback'}
@@ -632,7 +748,7 @@ export function FileCommitPanel({
         <Button
           type="button"
           variant={submitVariant}
-          loading={busy}
+          loading={busy || waiting}
           disabled={!canSubmit}
           title={blockedReason ?? undefined}
           onClick={() => void submit()}
@@ -649,6 +765,14 @@ export function FileCommitPanel({
         {blockedReason && !busy ? (
           <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="file-commit-disabled-reason">
             {blockedReason}
+          </span>
+        ) : waitingReason !== null ? (
+          <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="file-commit-waiting">
+            {waitingReason}
+          </span>
+        ) : roseNote !== null ? (
+          <span role="status" className="text-[12px] text-anvil-700 dark:text-anvil-200" data-testid="file-commit-price-rose">
+            {roseNote}
           </span>
         ) : null}
       </div>

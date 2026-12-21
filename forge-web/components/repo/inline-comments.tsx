@@ -48,7 +48,7 @@ import { MarkdownView, type MarkdownLinks } from '@/components/markdown-view'
 import { LongBodyNote } from '@/components/repo/long-body'
 import { Button } from '@/components/ui/button'
 import { MarkdownEditor } from '@/components/repo/markdown-editor'
-import { BranchRunContext, BranchRunSlot, CommitIdentityPrompt } from '@/components/repo/branch-commit-panel'
+import { BranchRunContext, BranchRunSlot, useCommitIdentityFields } from '@/components/repo/branch-commit-panel'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { BodyCounter, PrivateComposeNote, SealedLimit, composeCost, composeTooLong } from '@/components/repo/private-compose'
 import { EditedMarker } from '@/components/repo/issue-bits'
@@ -100,9 +100,7 @@ export interface SuggestionActions {
   /** The viewer can move the PR branch (a writer of the source repo); else why not. */
   readonly canApply: boolean
   readonly why: string | null
-  /** The browser commit's name and email are not set yet (asked for beside Apply). */
-  readonly needsIdentity: boolean
-  /** Apply can run now: the identity is set, the head is read, no other commit is running. */
+  /** Apply can run now: the head is read, no other commit is running. */
   readonly ready: boolean
   /** The file lines a suggestion on `a` would replace (the head's text), or null when unknown. */
   readonly original: (a: SuggestionAnchor) => readonly string[] | null
@@ -114,7 +112,8 @@ export interface SuggestionActions {
   readonly applied: ReadonlyMap<string, string>
   readonly batch: ReadonlySet<string>
   readonly onToggleBatch: (c: CommentView) => void
-  readonly onApply: (c: CommentView) => void
+  /** Apply `c`'s suggestion in a commit authored by `who`. */
+  readonly onApply: (c: CommentView, who: { name: string; email: string }) => void
 }
 
 /** The viewer's pending review, as the diff needs it. */
@@ -228,6 +227,14 @@ export function InlineCommentsProvider({
     }
     return m
   }, [pending?.comments])
+  // Paths with a current thread or a pending comment: their diffs are never held back behind "Load diff".
+  const commentedPaths = useMemo(() => {
+    const at = new Set<string>()
+    for (const threads of placed.current.values()) for (const t of threads) at.add(t.root.anchor.path)
+    for (const t of placed.fileLevel) at.add(t.root.anchor.path)
+    for (const c of pending?.comments ?? []) at.add(c.anchor.path)
+    return at
+  }, [placed, pending?.comments])
   // Current threads whose line is not on screen right now: listed above the diff, never lost.
   const unshown = [...placed.current.entries()]
     .filter(([key]) => {
@@ -271,6 +278,7 @@ export function InlineCommentsProvider({
         return ranges.has(lineKey(path, side, line)) ? 'range' : null
       },
       report,
+      commented: (path) => commentedPaths.has(path) || (selection !== null && selection.path === path),
       render: (path, side, line) => {
         const key = lineKey(path, side, line)
         const threads = placed.current.get(key) ?? []
@@ -308,7 +316,7 @@ export function InlineCommentsProvider({
     }),
     // threadProps is rebuilt from the listed values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [placed, selection, ranges, pendingAt, pending, repo, pullId, headOid, onPosted, report, writeBlock, actions, suggestions, unsent],
+    [placed, selection, ranges, pendingAt, pending, repo, pullId, headOid, onPosted, report, writeBlock, actions, suggestions, unsent, commentedPaths],
   )
 
   return (
@@ -639,15 +647,7 @@ export function SuggestedBody({
         ) : refused !== null ? (
           <span className="text-anvil-500 dark:text-anvil-400">{refused}</span>
         ) : suggestions.canApply ? (
-          <>
-            <Button size="sm" variant="primary" onClick={() => suggestions.onApply(c)} disabled={!suggestions.ready}>
-              Apply suggestion
-            </Button>
-            <Button size="sm" variant="outline" aria-pressed={inBatch} onClick={() => suggestions.onToggleBatch(c)}>
-              {inBatch ? 'Remove from batch' : 'Add to batch'}
-            </Button>
-            {suggestions.needsIdentity ? <CommitIdentityPrompt what="apply suggestions" /> : null}
-          </>
+          <ApplySuggestion comment={c} suggestions={suggestions} inBatch={inBatch} />
         ) : (
           <span className="text-anvil-500 dark:text-anvil-400" title={suggestions.why ?? undefined}>
             <Ticked text={suggestions.why ?? ''} />
@@ -655,6 +655,36 @@ export function SuggestedBody({
         )}
         <BranchRunSlot at={`comment:${c.id}`} />
       </div>
+    </>
+  )
+}
+
+/**
+ * Apply / Add to batch for one comment's suggestion. With no commit name and email saved, the
+ * first Apply opens the fields below it (the batch bar shows them from the start); the next Apply
+ * saves them and commits.
+ */
+function ApplySuggestion({ comment: c, suggestions, inBatch }: { comment: CommentView; suggestions: SuggestionActions; inBatch: boolean }): JSX.Element {
+  const identity = useCommitIdentityFields({ untilTried: true })
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="primary"
+        onClick={() => {
+          const who = identity.take()
+          if (who === null) return
+          identity.keep(who)
+          suggestions.onApply(c, who)
+        }}
+        disabled={!suggestions.ready}
+      >
+        Apply suggestion
+      </Button>
+      <Button size="sm" variant="outline" aria-pressed={inBatch} onClick={() => suggestions.onToggleBatch(c)}>
+        {inBatch ? 'Remove from batch' : 'Add to batch'}
+      </Button>
+      {identity.fields}
     </>
   )
 }

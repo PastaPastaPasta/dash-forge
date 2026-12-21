@@ -52,7 +52,11 @@ import {
   createComment,
   defineLabel,
   deleteComment,
+  ensureStandardLabels,
   eventFirsts,
+  offeredStandardLabels,
+  standardLabelsToDefine,
+  type LabelDef,
   readViewerPermissions,
   repoContractIds,
   contentKey,
@@ -133,7 +137,7 @@ type Pending =
    */
   | { kind: 'state'; comment?: string; closedAs?: ClosedAs }
   /** The label picker's change, applied together behind one confirm (QW2-046). */
-  | { kind: 'labels'; change: SetChange }
+  | { kind: 'labels'; change: SetChange; define?: readonly LabelDef[] }
   | { kind: 'assignees'; change: SetChange }
   | { kind: 'flag'; flag: 'pin' | 'lock'; on: boolean }
   | { kind: 'milestone'; title: string | null }
@@ -419,6 +423,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
     setComment(text)
   }
   const labelDefs = new Map(labels.map((l) => [l.name, l]))
+  const standardLabels = offeredStandardLabels(labels, home.repo.visibility)
 
   const postComment = async (confirmed = false): Promise<void> => {
     // A locked session's "Unlock to comment" opens the unlock before there is any text to post.
@@ -466,7 +471,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
 
   const runPending = async (intent: string): Promise<void> => {
     if (!sdk || !signer || pending === null) throw new Error('sign in to continue')
-    const write = pending
+    let write: Pending = pending
     switch (pending.kind) {
       case 'state': {
         // The comment first, as GitHub posts it: it is part of why the issue closes.
@@ -490,10 +495,13 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
         }
         break
       }
-      case 'labels':
+      case 'labels': {
+        const change = { ...pending.change, add: await ensureStandardLabels(sdk, signer, home.repo, pending.change.add, pending.define ?? [], intent) }
+        write = { ...pending, change }
         // One event per label (the contract's shape), one confirm for all of them.
-        await applySetChange(pending.change, intent, (label, add, i) => setLabel(sdk, signer, home.repo, { target, label, add, intent: i }))
+        await applySetChange(change, intent, (label, add, i) => setLabel(sdk, signer, home.repo, { target, label, add, intent: i }))
         break
+      }
       case 'assignees':
         await applySetChange(pending.change, intent, (who, add, i) => setAssignee(sdk, signer, home.repo, { target, assignee: who, assign: add, intent: i }))
         break
@@ -598,7 +606,10 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
       case 'state':
         return pending.comment === undefined ? stateCost : sumPreviews([composeCost(home.repo, 'comment', { body: pending.comment }, commentFirst, audience.audience, audience.preview?.recipients?.length), stateCost])
       case 'labels':
-        return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => composeCost(home.repo, 'event', { value }, eventFirst)))
+        return sumPreviews([
+          ...(pending.define ?? []).map((d) => previewCreate('label', { name: d.name, color: d.color, description: d.description })),
+          ...[...pending.change.add, ...pending.change.remove].map((value) => composeCost(home.repo, 'event', { value }, eventFirst)),
+        ])
       case 'assignees':
         // An assignee is also the event's `refId` (QW4-039).
         return sumPreviews([...pending.change.add, ...pending.change.remove].map((value) => withAddressee(composeCost(home.repo, 'event', { value }, eventFirst))))
@@ -911,6 +922,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
           <AssigneePicker
             assignees={issue.state.assignees}
             members={members.map((m) => m.identity)}
+            participants={[issue.author, ...comments.map((c) => c.author)]}
             canEdit={caps.canAssign && !archived && guard.disabledReason === null}
             onApply={(change) => setPending({ kind: 'assignees', change })}
           />
@@ -965,8 +977,9 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
             defs={labels}
             byName={labelDefs}
             canEdit={caps.canLabel && !archived && guard.disabledReason === null}
-            onApply={(change) => setPending({ kind: 'labels', change })}
+            onApply={(change) => setPending({ kind: 'labels', change, define: standardLabelsToDefine(change.add, standardLabels) })}
             onDefine={(name, color, description) => setPending({ kind: 'defineLabel', name, color, description, apply: true })}
+            standard={standardLabels}
             {...(addr ? { manageHref: repoHref('/repo/labels', addr) } : {})}
           />
           {isPrivate ? <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">The labels on this issue are encrypted; the label definitions (names, colours, descriptions) are not.</p> : null}
@@ -1056,7 +1069,7 @@ function confirmText(pending: Pending, number: number, open: boolean, isMember: 
     case 'hide':
       return hideConfirm(pending, `issue #${number}`)
     case 'labels':
-      return labelsConfirm(pending.change)
+      return labelsConfirm(pending.change, pending.define?.map((d) => d.name))
     case 'assignees':
       return assigneesConfirm(pending.change)
     case 'flag':

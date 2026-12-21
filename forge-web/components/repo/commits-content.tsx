@@ -5,10 +5,11 @@
  * where the last page stopped): every commit reachable from the tip in `git log`'s order
  * ({@link dateOrderedPage}, QW-006), or with `?first-parent=1` the first-parent log alone (the
  * commits made on the branch itself, merges standing for what they brought in), labelled so. With
- * `path`, a file's or a directory's History: by default the first-parent commits that changed it
- * ({@link pathVersions}: from the push-time history index when one covers the tip, with no walk),
- * labelled first-parent too; with `?first-parent=0` every commit that changed it, as
- * `git log -- <path>` lists them ({@link pathDateOrderedPage}, QW2-041: always a walk). Pages walk one shared read-ahead walker
+ * `path`, a file's or a directory's History: by default every commit that changed it, as
+ * `git log -- <path>` lists them ({@link pathDateOrderedPage}, QW2-041: always a walk, its rows
+ * shown as the walk finds them), merged branches' own commits included; with `?first-parent=1`
+ * the first-parent commits that changed it ({@link pathVersions}: from the push-time history
+ * index when one covers the tip, with no walk), labelled first-parent too. Pages walk one shared read-ahead walker
  * and the session memo of `lib/view/path-history.ts`, so an older page reads only what it adds.
  *
  * How many pages are shown is in the URL (`?pages=3`, L-31), and the scroll position is kept for
@@ -64,7 +65,7 @@ export function CommitsContent({
   /** The `?first-parent=` value ({@link isFirstParent}). */
   firstParentParam?: string
 }): JSX.Element {
-  const firstParent = isFirstParent(path, firstParentParam)
+  const firstParent = isFirstParent(firstParentParam)
   const selected = selectRef(home.branches, home.tags, home.defaultBranch, refParam)
   const unknown = unknownRefState(home, addr, selected, refParam, path)
   if (unknown !== null) return unknown
@@ -104,6 +105,7 @@ export function CommitsContent({
                   path={path}
                   firstParent={firstParent}
                   sealedRef={sealedRef}
+                  branch={!selected.isTag && selected.pinned === undefined && selected.name !== home.defaultBranch ? selected.name : ''}
                 />
               )
             }}
@@ -139,6 +141,8 @@ export interface LogState {
   readonly indexed: number
   /** Pages loaded so far. */
   readonly pages: number
+  /** What the page being walked has found so far, shown after `entries` until the page is in. */
+  readonly partial?: readonly LogEntry[]
 }
 
 /** A log before its first page. */
@@ -156,21 +160,21 @@ export function pagesParam(raw: string | null): number {
 }
 
 /**
- * `?first-parent=`: `1` lists the first-parent log instead of every commit; a path's History is
- * first-parent unless it is `0` (the history index answers that one without a walk).
+ * `?first-parent=`: `1` lists the first-parent log instead of every commit, for the whole log and
+ * a path's History alike (`0`, which older links carry for a path, is every commit too).
  */
 export const FIRST_PARENT_PARAM = 'first-parent'
 
-/** Whether a log lists first-parent commits only: the whole log with `?first-parent=1`, a path's History unless `?first-parent=0`. */
-export function isFirstParent(path: string, param: string): boolean {
-  return path === '' ? param === '1' : param !== '0'
+/** Whether a log lists first-parent commits only: with `?first-parent=1`. */
+export function isFirstParent(param: string): boolean {
+  return param === '1'
 }
 
 /**
  * The footer's count (L-35): what is shown, and of how many when that is known; for a path's
  * History, what changed it. A first-parent list says so (QW-006): it is not the whole history.
  */
-export function logStatus(state: Pick<LogState, 'entries' | 'next'>, total: number | null, path = '', firstParent = path !== ''): string {
+export function logStatus(state: Pick<LogState, 'entries' | 'next'>, total: number | null, path = '', firstParent = false): string {
   const n = state.entries.length
   const fp = firstParent ? 'first-parent ' : ''
   if (path) {
@@ -194,6 +198,7 @@ export function withPage(state: LogState, page: LogPageOf): LogState {
     capped: page.capped,
     indexed: state.indexed + page.indexed,
     pages: state.pages + 1,
+    partial: [],
   }
 }
 
@@ -205,10 +210,9 @@ function OrderToggle({ firstParent, path, pathname, params }: { firstParent: boo
   const hrefFor = (fp: boolean): string => {
     const q = new URLSearchParams(params.toString())
     q.delete('pages')
-    // Each log's default is its bare URL: every commit for the whole log, first-parent for a path.
-    const value = path === '' ? (fp ? '1' : null) : fp ? null : '0'
-    if (value === null) q.delete(FIRST_PARENT_PARAM)
-    else q.set(FIRST_PARENT_PARAM, value)
+    // Every commit is the bare URL.
+    if (fp) q.set(FIRST_PARENT_PARAM, '1')
+    else q.delete(FIRST_PARENT_PARAM)
     return `${pathname}?${q.toString()}`
   }
   const option = (fp: boolean, label: string, title: string): JSX.Element => {
@@ -274,6 +278,7 @@ function LogBody({
   path,
   firstParent,
   sealedRef,
+  branch,
 }: {
   repo: RepoRef
   reader: BrowseReader
@@ -283,6 +288,8 @@ function LogBody({
   path: string
   firstParent: boolean
   sealedRef: boolean
+  /** The branch whose history this is, when not the default: its commits' pages look for them there (Verification). */
+  branch: string
 }): JSX.Element {
   // One read-ahead walker for every page of this log, so an older page reuses its blocks.
   const walker = useMemo(() => historyWalker(reader), [reader])
@@ -316,12 +323,18 @@ function LogBody({
       if (from === null || run.current !== null) return
       const stop = new AbortController()
       run.current = stop
-      setState((s) => ({ ...s, loading: true, error: null }))
+      setState((s) => ({ ...s, loading: true, error: null, partial: [] }))
       const page: Promise<LogPageOf> =
         firstParent && typeof from === 'string'
           ? pathVersions(reader, from, path, { walker, signal: stop.signal, withEntries: false })
           : path !== ''
-            ? pathDateOrderedPage(reader, from, path, { walker, signal: stop.signal }).then((p) => ({ ...p, indexed: 0 }))
+            ? pathDateOrderedPage(reader, from, path, {
+                walker,
+                signal: stop.signal,
+                onFound: (found) => {
+                  if (!stop.signal.aborted) setState((s) => ({ ...s, partial: found }))
+                },
+              }).then((p) => ({ ...p, indexed: 0 }))
             : dateOrderedPage(reader, from, { walker, signal: stop.signal }).then((p) => ({ ...p, capped: false, indexed: 0 }))
       page.then(
         (page) => {
@@ -384,9 +397,11 @@ function LogBody({
     }
   }
 
+  // A path walk's rows show as it finds them (the newest changes first), before its page is in.
+  const rows = state.loading && state.partial !== undefined && state.partial.length > 0 ? [...state.entries, ...state.partial] : state.entries
   if (state.error !== null && state.entries.length === 0) return <ErrorState message={state.error} onRetry={retry} />
-  if (state.entries.length === 0 && state.loading) return <LoadingBlock label={path ? `Walking the history of ${path}` : 'Walking history'} />
-  if (state.entries.length === 0) {
+  if (rows.length === 0 && state.loading) return <LoadingBlock label={path ? `Walking the history of ${path}` : 'Walking history'} />
+  if (rows.length === 0) {
     return (
       <div className="space-y-3">
         {/* The other order stays one click away (the first-parent History has the index). */}
@@ -407,10 +422,10 @@ function LogBody({
     )
   }
 
-  if (sealedRef && state.entries.length > 0) {
+  if (sealedRef && rows.length > 0) {
     sealMembersOids(
       addr,
-      state.entries.map((e) => e.oid).filter((o) => reader.isMembersOnlyObject(o)),
+      rows.map((e) => e.oid).filter((o) => reader.isMembersOnlyObject(o)),
     )
   }
 
@@ -424,7 +439,7 @@ function LogBody({
         data-source={state.indexed > 0 ? 'index' : 'walk'}
         onClickCapture={keepScroll}
       >
-        {dayRuns(state.entries, dayOf).flatMap((run, r) => [
+        {dayRuns(rows, dayOf).flatMap((run, r) => [
           // QW-061c: "Commits on <day>", as GitHub groups its list.
           <h2 key={`day-${r}-${run.day}`} className="border-b border-anvil-100 bg-anvil-50 px-4 py-1.5 text-[12px] font-medium text-anvil-600 dark:border-anvil-850 dark:bg-anvil-900 dark:text-anvil-300" data-testid="commit-day">
             {run.day === '' ? 'Commits of unknown date' : `Commits on ${formatDate(run.at)}`}
@@ -441,7 +456,7 @@ function LogBody({
                 and copy buttons are positioned later, so they stay on top of it, and the phone
                 row gap keeps their 44px hit areas off the message line. */}
             <div className="col-span-2 row-start-1 flex min-w-0 items-center gap-1.5 sm:col-span-1">
-              <Link href={repoHref('/repo/commit', addr, { oid: entry.oid })} className="block min-w-0 truncate text-dense font-medium text-anvil-900 hover:text-forge-800 coarse:after:absolute coarse:after:inset-0 coarse:after:content-[''] dark:text-anvil-50 dark:hover:text-forge-400">
+              <Link href={repoHref('/repo/commit', addr, branch !== '' ? { oid: entry.oid, branch } : { oid: entry.oid })} className="block min-w-0 truncate text-dense font-medium text-anvil-900 hover:text-forge-800 coarse:after:absolute coarse:after:inset-0 coarse:after:content-[''] dark:text-anvil-50 dark:hover:text-forge-400">
                 {entry.subject || '(no message)'}
               </Link>
               <CheckDot counts={outcomes.get(entry.oid)} />
@@ -453,7 +468,7 @@ function LogBody({
               </span>
             </div>
             <div className="col-start-2 row-start-2 flex items-center gap-3 sm:row-span-2 sm:row-start-1">
-              <SignatureBadge state={signatures.get(entry.oid)} />
+              <SignatureBadge state={signatures.get(entry.oid)} inList />
               <Oid value={entry.oid} chars={7} />
             </div>
           </div>
@@ -465,7 +480,7 @@ function LogBody({
           data-testid="log-status"
           title={state.indexed > 0 ? 'Listed by the history index published on the last push' : undefined}
         >
-          {logStatus(state, total.data, path, firstParent)}
+          {logStatus({ entries: rows, next: state.next }, total.data, path, firstParent)}
           {path && state.capped ? ` · searched the last ${plural(state.examined, 'commit')} (up to ${PATH_WALK_CAP} a page)` : ''}
         </span>
         {state.error !== null ? <span className="text-danger-700 dark:text-danger-400">{state.error}</span> : null}

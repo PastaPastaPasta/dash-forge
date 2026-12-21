@@ -14,8 +14,9 @@
  *      master key signs one IdentityUpdate that registers a limited key for this browser, and is
  *      not stored; dg; and Use my Dash wallet — App Connect v2 (one approval covers all of Forge,
  *      with a budget and an expiry), shown where the chain supports it. The wallet leads, recommended,
- *      where a released wallet can answer (`walletSignInReady`: mainnet or testnet, at a protocol
- *      released wallets read; `lib/auth/sign-in-methods.ts`); elsewhere it is last, saying why.
+ *      on mainnet and testnet unless the chain says App Connect v2 is not on offer (`walletLeads`
+ *      in `lib/auth/sign-in-methods.ts`; no Platform version demotes it); on a devnet it is last,
+ *      saying why.
  *   Advanced: paste a raw key (developer path; this tab only; red warning).
  *
  * When this device already holds an encrypted key, the sheet opens on "Unlock" instead
@@ -286,7 +287,7 @@ function KeyLimitsNote(): JSX.Element {
 function ChooseView({ onPick, onDone }: { onPick: (v: View) => void; onDone: () => void }): JSX.Element {
   const { limitedKeys } = useAuth()
   const closeLogin = useUiStore((s) => s.closeLogin)
-  const { available: walletAvailable, v2: walletV2, releasedWallet } = useWalletAvailability(limitedKeys)
+  const walletV2 = useWalletV2(limitedKeys)
   const [advanced, setAdvanced] = useState(false)
   const [more, setMore] = useState(false)
   const creating = useCreationInProgress()
@@ -296,10 +297,10 @@ function ChooseView({ onPick, onDone }: { onPick: (v: View) => void; onDone: () 
   // No forge-v2 here means no contract group to bind a key to: nothing to sign in to.
   if (!limitedKeys) return <NotDeployedState />
   const network = ACTIVE_NETWORK.network
-  const methods = signInMethods({ network, walletAvailable, walletV2, releasedWallet, creating: creating !== null })
-  // The wallet leads only where a wallet a newcomer can install answers; elsewhere it is last,
-  // saying why, so the first thing a newcomer tries is not a dead end (F3).
-  const walletFirst = walletLeads({ network, walletV2, releasedWallet })
+  const methods = signInMethods({ network, walletV2, creating: creating !== null })
+  // The wallet leads on mainnet and testnet; on a devnet it is last, saying why, so the first
+  // thing a newcomer tries is not a dead end (F3).
+  const walletFirst = walletLeads({ network, walletV2 })
   const recommended = { label: 'Recommended', tone: 'recommended' } as const
   const tile = ({ id, recommended: isRecommended }: SignInMethod): ReactNode => {
     switch (id) {
@@ -332,11 +333,7 @@ function ChooseView({ onPick, onDone }: { onPick: (v: View) => void; onDone: () 
                 ? network === 'testnet'
                   ? "Use the DashPay 12.1.0 Android testnet build. Scan the QR code or open the link on your phone and approve once for all of Forge."
                   : 'DashPay (Dash Wallet) on your phone: scan a QR code (or tap a link on the phone) and approve once for all of Forge.'
-                : network === 'devnet'
-                  ? `Test wallets only on ${ACTIVE_NETWORK.key}: released Dash Wallet apps carry no devnet's settings.`
-                  : walletV2 && !releasedWallet
-                    ? `Wallet sign-in is unverified on ${networkName()} since its latest Platform upgrade. Choose another way.`
-                    : "Wallet sign-in isn't available here right now. Use another way."
+                : `Test wallets only on ${ACTIVE_NETWORK.key}: released Dash Wallet apps carry no devnet's settings.`
             }
             muted={!walletFirst}
             badge={walletFirst ? (isRecommended ? recommended : null) : { label: 'Not available yet', tone: 'waiting' }}
@@ -604,31 +601,27 @@ function useCreationInProgress(): { readonly address: string; readonly funded: b
 }
 
 /**
- * Whether the wallet tile applies here: the chain supports App Connect v2 (`v2`: one approval for
- * all of Forge), the only wallet sign-in left. When Platform cannot be reached to check, the tile
- * shows anyway (`available` without `v2`): the flow behind it names what failed and offers "Try
- * again", where hiding it would fail silently.
+ * Whether the chain offers App Connect v2 (`true`: one approval for all of Forge), the only wallet
+ * sign-in left; null until it answers, and when it cannot be read. The tile shows unless the chain
+ * says no: the flow behind it names what failed and offers "Try again", where hiding it would fail
+ * silently.
  */
-function useWalletAvailability(limitedKeys: boolean): { readonly available: boolean; readonly v2: boolean; readonly releasedWallet: boolean } {
-  const [state, setState] = useState({ available: false, v2: false, releasedWallet: false })
+function useWalletV2(limitedKeys: boolean): boolean | null {
+  const [v2, setV2] = useState<boolean | null>(null)
   useEffect(() => {
     if (!limitedKeys) return
     let cancelled = false
     connectPlatform(ACTIVE_NETWORK.network)
-      .then(async (sdk) => {
-        // A check that could not finish shows the tile anyway (see above).
-        const support = await withTimeout(appConnectSupport(sdk, ACTIVE_NETWORK.network), PLATFORM_READ_MS, 'Checking what your wallet can answer').catch(() => null)
-        return { available: support?.v2 !== false, v2: support?.v2 === true, releasedWallet: support?.releasedWallet === true }
-      })
+      .then((sdk) => withTimeout(appConnectSupport(sdk, ACTIVE_NETWORK.network), PLATFORM_READ_MS, 'Checking what your wallet can answer'))
       .then(
-        (next) => !cancelled && setState(next),
-        () => !cancelled && setState({ available: true, v2: false, releasedWallet: false }),
+        (support) => !cancelled && setV2(support?.v2 ?? null),
+        () => !cancelled && setV2(null),
       )
     return () => {
       cancelled = true
     }
   }, [limitedKeys])
-  return state
+  return v2
 }
 
 /** The store pages of DashPay (Android, `hashengineering.darkcoin.wallet`) and of DashPay – Dash Wallet (iOS). */

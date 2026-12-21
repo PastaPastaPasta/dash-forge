@@ -3,7 +3,7 @@
 /**
  * Approvals — the forge-v2 approval fold, shown exactly (`countApprovals`, `forge-v2.md` §6,
  * ux-dx-spec §5.7). The headline says what counts on the current head ("Approved by 2
- * maintainers on 8f3e2a1", "Changes requested by bob"); every reviewer is listed with their
+ * maintainers on 8f3e2a1", "Changes requested by bob"); every other reviewer is listed with their
  * standing, including the ones that do not count and why: a verdict on an older head is
  * "stale — new commits since", a reviewer who is not a maintainer or writer "doesn't count" (a
  * Read or Triage member's "Read access; doesn't count", DESIGN §10),
@@ -25,12 +25,25 @@ import { EnforcedBy } from '@/components/ui/enforced-by'
 import { Oid } from '@/components/ui/oid'
 import { cn } from '@/lib/utils'
 
-export function Approvals({ approvals, headOid, proved }: { approvals: PullApprovals; headOid: string; proved: ProvedVerdicts | null }): JSX.Element {
+export function Approvals({
+  approvals,
+  headOid,
+  proved,
+  next = null,
+}: {
+  approvals: PullApprovals
+  headOid: string
+  proved: ProvedVerdicts | null
+  /** What the PR author does next ({@link PullNextStep}'s words), said here instead of in a box of its own. */
+  next?: string | null
+}): JSX.Element {
   const { summary } = approvals
   const approved = approverPhrase(summary.approvedBy)
-  return (
-    <section aria-label="Approvals" data-testid="review-fold" className="rounded-lg border border-anvil-200 px-4 py-3 text-dense dark:border-anvil-800">
-      <VerdictLine approvals={approvals} proved={proved} headOid={headOid} />
+  // Who requested changes is the headline (the fold's tone is "changes" exactly then), said once.
+  const changesBy = summary.changesRequestedBy
+  const rows = summary.rows.filter((r) => r.standing.kind !== 'changes')
+  const byLines =
+    approved !== '' || (changesBy.length === 0 && next === null) ? (
       <div className="mt-2 space-y-1 border-t border-anvil-100 pt-2 dark:border-anvil-850">
         {approved !== '' ? (
           <p className="flex flex-wrap items-center gap-1.5 font-medium text-anvil-900 dark:text-anvil-50" data-testid="fold-approved">
@@ -38,37 +51,63 @@ export function Approvals({ approvals, headOid, proved }: { approvals: PullAppro
             Approved by {approved} on {headOid ? <Oid value={headOid} chars={7} copyable={false} /> : 'this head'}
           </p>
         ) : null}
-        {summary.changesRequestedBy.length > 0 ? (
-          <p className="flex flex-wrap items-center gap-1.5 font-medium text-anvil-900 dark:text-anvil-50" data-testid="fold-changes">
-            <X className="h-4 w-4 text-danger-700 dark:text-danger-400" aria-hidden />
-            Changes requested by{' '}
-            {summary.changesRequestedBy.map((id, i) => (
-              <span key={id} className="inline-flex items-center gap-1">
-                {i > 0 ? ', ' : ''}
-                <Author identityId={id} link={false} />
-              </span>
-            ))}
-          </p>
-        ) : null}
-        {approved === '' && summary.changesRequestedBy.length === 0 ? (
+        {approved === '' && changesBy.length === 0 && next === null ? (
           <p className="text-anvil-600 dark:text-anvil-300">
             No maintainer or writer has approved or requested changes on{' '}
             {headOid ? <Oid value={headOid} chars={7} copyable={false} /> : 'this head'} yet.
           </p>
         ) : null}
       </div>
-      {summary.rows.length > 0 ? (
+    ) : null
+  return (
+    <section aria-label="Approvals" data-testid="review-fold" className="rounded-lg border border-anvil-200 px-4 py-3 text-dense dark:border-anvil-800">
+      <VerdictLine
+        approvals={approvals}
+        proved={proved}
+        headOid={headOid}
+        {...(changesBy.length > 0
+          ? {
+              headline: (
+                <span className="inline-flex flex-wrap items-center gap-x-1" data-testid="fold-changes">
+                  <ChangesRequestedBy ids={changesBy} />
+                </span>
+              ),
+            }
+          : {})}
+      />
+      {byLines}
+      {rows.length > 0 ? (
         <ul className="mt-2 space-y-1.5 border-t border-anvil-100 pt-2 dark:border-anvil-850">
-          {summary.rows.map((row) => (
+          {rows.map((row) => (
             <Row key={row.reviewer} row={row} />
           ))}
         </ul>
       ) : null}
-      <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-anvil-600 dark:text-anvil-400">
-        <span>Counts each maintainer&apos;s and writer&apos;s latest review of this commit.</span>
-        <EnforcedBy by="apps" />
-      </p>
+      {next !== null ? (
+        <p className="mt-2 text-anvil-600 dark:text-anvil-300" data-testid="pull-next-step">
+          {next}
+        </p>
+      ) : (
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-anvil-600 dark:text-anvil-400">
+          <span>Counts each maintainer&apos;s and writer&apos;s latest review of this commit.</span>
+          <EnforcedBy by="apps" />
+        </p>
+      )}
     </section>
+  )
+}
+
+function ChangesRequestedBy({ ids }: { ids: readonly string[] }): JSX.Element {
+  return (
+    <>
+      Changes requested by{' '}
+      {ids.map((id, i) => (
+        <span key={id} className="inline-flex items-center gap-1">
+          {i > 0 ? ', ' : ''}
+          <Author identityId={id} link={false} />
+        </span>
+      ))}
+    </>
   )
 }
 
@@ -84,7 +123,18 @@ const TONE: Record<VerdictSummary['tone'], { readonly icon: LucideIcon; readonly
   none: { icon: CircleDot, className: 'text-anvil-500 dark:text-anvil-400' },
 }
 
-export function VerdictLine({ approvals, proved, headOid }: { approvals: PullApprovals | null; proved: ProvedVerdicts | null; headOid: string }): JSX.Element | null {
+export function VerdictLine({
+  approvals,
+  proved,
+  headOid,
+  headline,
+}: {
+  approvals: PullApprovals | null
+  proved: ProvedVerdicts | null
+  headOid: string
+  /** Said in place of the summary's headline ("Changes requested by bob" for "Changes requested"). */
+  headline?: React.ReactNode
+}): JSX.Element | null {
   const line = verdictSummary(approvals, proved, headOid)
   if (line === null) return null
   const { icon: Icon, className } = TONE[line.tone]
@@ -93,7 +143,7 @@ export function VerdictLine({ approvals, proved, headOid }: { approvals: PullApp
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Icon className={cn('h-4 w-4 shrink-0', className)} aria-hidden />
         <span className="font-semibold text-anvil-900 dark:text-anvil-50" data-testid="merge-verdicts-headline">
-          {line.headline}
+          {headline ?? line.headline}
         </span>
         {line.detail !== null ? <span className="text-anvil-600 dark:text-anvil-300">{line.detail}</span> : null}
         {line.proved ? (

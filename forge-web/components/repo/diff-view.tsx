@@ -14,12 +14,16 @@
  * {@link AUTO_COUNT} files are counted as soon as the view opens, a bigger change on request.
  * A renamed file is one row, old path → new path (L-24). "⋯ N unchanged lines" expands (L-69).
  * Hide whitespace is kept in the URL as `?w=1` (L-71), falling back to the reader's preference.
+ *
+ * As on GitHub, a file with more than {@link LARGE_DIFF} changed lines, and a lock file or generated
+ * output (`isGeneratedPath`), shows its header and counts with a "Load diff" button instead of its
+ * lines, unless it has inline comments. Picking it in the file list, or a `#diff-file-N` link, loads it.
  */
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, FileDiff } from 'lucide-react'
 import {
   diffTotals,
@@ -38,6 +42,7 @@ import { createBatcher } from '@/lib/view/batcher'
 import { DIFF_PALETTES, type DiffPalette } from '@/lib/view/prefs'
 import { highlightDiff, lineHtml, wordsOnly, type DiffHighlight, type DiffSide } from '@/lib/view/diff-highlight'
 import { lineKey } from '@/lib/view/inline-threads'
+import { isGeneratedPath } from '@/lib/view/generated'
 import { useMinWidth, usePrefs } from '@/hooks/use-prefs'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/states'
@@ -63,6 +68,8 @@ export interface InlineComments {
   mark?(path: string, side: 0 | 1, line: number): 'selected' | 'range' | null
   /** Told which lines a file's patch shows (`lineKey`s), or null once it shows none. */
   report(path: string, keys: ReadonlySet<string> | null): void
+  /** Whether a path has a thread, a pending comment or an open composer: its diff is never held back. */
+  commented?(path: string): boolean
 }
 
 export const InlineCommentsContext = createContext<InlineComments | null>(null)
@@ -73,6 +80,8 @@ const FILE_PAGE = 25
 const AUTO_COUNT = 300
 /** Rows a file renders before a "show more lines" button. */
 const LINE_PAGE = 400
+/** A file with more changed lines than this shows a "Load diff" button instead of its lines. */
+export const LARGE_DIFF = 400
 /**
  * Patch reads in flight at once: those of files on screen, and of a whole change set being counted
  * (QW-027). Blob reads that run side by side share their chunk queries (`queueChunkSeqs`), so a
@@ -130,6 +139,20 @@ function useIgnoreWhitespace(): [boolean, (on: boolean) => void] {
 
 const anchorId = (index: number): string => `diff-file-${index}`
 
+/** The file a `#diff-file-N` fragment names, or null. */
+export function fileIndexOfHash(hash: string): number | null {
+  const m = /^#diff-file-(\d+)$/.exec(hash)
+  return m === null ? null : Number(m[1])
+}
+
+/** Why a file's lines are held back behind "Load diff", or null to show them. */
+export function deferReason(change: FileChange, patch: FilePatch | undefined): 'generated' | 'large' | null {
+  if (patch?.kind === 'placeholder') return null
+  if (isGeneratedPath(change.path)) return 'generated'
+  if (patch !== undefined && patch.added + patch.deleted > LARGE_DIFF) return 'large'
+  return null
+}
+
 export function DiffView({
   sides,
   changes,
@@ -157,6 +180,8 @@ export function DiffView({
   const [loaded, setPatches] = useState<ReadonlyMap<string, FilePatch>>(() => new Map())
   const patches = { get: (path: string): FilePatch | undefined => loaded.get(keyOf(path)) }
   const [scrollTo, setScrollTo] = useState<number | null>(null)
+  // Files picked from the list or a link, by path: each pick opens the file and loads its diff.
+  const [reveals, setReveals] = useState<ReadonlyMap<string, number>>(() => new Map())
   const requested = useRef(new Set<string>())
   const mounted = useRef(true)
   // Patches land one by one; committing each would re-render the whole list per file. The
@@ -189,12 +214,43 @@ export function DiffView({
     })
   }, [changes, shown, countAll, sides, ignoreWhitespace, batcher])
 
-  // Jump to a file picked from the list once it has rendered (it may be past `shown`).
+  const pick = useCallback(
+    (index: number): void => {
+      const path = changes[index]?.path
+      if (path === undefined) return
+      setShown((n) => (index < n ? n : Math.min(changes.length, Math.ceil((index + 1) / FILE_PAGE) * FILE_PAGE)))
+      setReveals((prev) => new Map(prev).set(path, (prev.get(path) ?? 0) + 1))
+      setScrollTo(index)
+    },
+    [changes],
+  )
+
+  // A `#diff-file-N` link, on arrival or followed on the page, opens that file. Once per arrival:
+  // a re-read list of the same changes does not jump back to it.
+  const latestPick = useRef(pick)
+  useEffect(() => {
+    latestPick.current = pick
+  }, [pick])
+  useEffect(() => {
+    const follow = (): void => {
+      const index = fileIndexOfHash(window.location.hash)
+      if (index !== null) latestPick.current(index)
+    }
+    follow()
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  }, [])
+
+  // Jump to a file picked from the list once it has rendered (it may be past `shown`), and once
+  // the files above it have their patches: a link opened on arrival would otherwise land on a
+  // spot the patches loading above it then push down.
   useEffect(() => {
     if (scrollTo === null || scrollTo >= shown) return
+    const mode = ignoreWhitespace ? 'w' : 'x'
+    if (changes.slice(0, scrollTo).some((c) => !loaded.has(`${mode}:${c.path}`))) return
     document.getElementById(anchorId(scrollTo))?.scrollIntoView({ block: 'start' })
     setScrollTo(null)
-  }, [scrollTo, shown])
+  }, [scrollTo, shown, changes, loaded, ignoreWhitespace])
 
   const totals = diffTotals(changes, (c) => patches.get(c.path))
 
@@ -227,11 +283,6 @@ export function DiffView({
       .then((patch) => {
         if (mounted.current) setPatches((prev) => new Map(prev).set(key, patch))
       })
-  }
-
-  const pick = (index: number): void => {
-    if (index >= shown) setShown(Math.min(changes.length, Math.ceil((index + 1) / FILE_PAGE) * FILE_PAGE))
-    setScrollTo(index)
   }
 
   return (
@@ -321,6 +372,7 @@ export function DiffView({
           href={fileHref && change.status !== 'deleted' ? fileHref(change.path) : undefined}
           onLoadAnyway={() => loadAnyway(change)}
           ignoreWhitespace={ignoreWhitespace}
+          reveal={reveals.get(change.path) ?? 0}
         />
       ))}
 
@@ -392,6 +444,7 @@ function FilePatchView({
   href,
   onLoadAnyway,
   ignoreWhitespace,
+  reveal,
 }: {
   id: string
   change: FileChange
@@ -399,9 +452,22 @@ function FilePatchView({
   href: string | undefined
   onLoadAnyway: () => void
   ignoreWhitespace: boolean
+  /** How many times the file was picked from the list or a link: each pick opens it and loads its diff. */
+  reveal: number
 }): JSX.Element {
   // Deleted files start collapsed: their patch is the whole old file in red.
-  const [open, setOpen] = useState(change.status !== 'deleted')
+  const [open, setOpen] = useState(reveal > 0 || change.status !== 'deleted')
+  // The reader asked for a held-back diff ("Load diff", the chevron, a pick or a link).
+  const [wanted, setWanted] = useState(reveal > 0)
+  const [seenReveal, setSeenReveal] = useState(reveal)
+  if (reveal !== seenReveal) {
+    setSeenReveal(reveal)
+    setOpen(true)
+    setWanted(true)
+  }
+  const inline = useContext(InlineCommentsContext)
+  const commented = inline?.commented !== undefined && (inline.commented(change.path) || (change.oldPath !== undefined && inline.commented(change.oldPath)))
+  const deferred = wanted || commented ? null : deferReason(change, patch)
   // The code owners line under the header (a PR's Files tab provides the owners).
   const [ownersOpen, setOwnersOpen] = useState(false)
   const [{ palette }] = usePrefs()
@@ -414,7 +480,10 @@ function FilePatchView({
       <div className="flex items-center gap-2 bg-anvil-50 px-3 py-2 text-dense coarse:min-h-11 coarse:py-0 dark:bg-anvil-900">
         <button
           type="button"
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => {
+            if (!open) setWanted(true)
+            setOpen(!open)
+          }}
           aria-expanded={open}
           aria-label={`${open ? 'Collapse' : 'Expand'} ${change.path}`}
           className="rounded p-0.5 text-anvil-500 dark:text-anvil-400 hover:bg-anvil-200 hover:text-anvil-700 coarse:-ml-3 coarse:p-3.5 dark:hover:bg-anvil-800 dark:hover:text-anvil-200"
@@ -444,7 +513,16 @@ function FilePatchView({
       {ownersOpen ? <FileOwnersLine path={change.path} /> : null}
       {open ? (
         <div className="border-t border-anvil-200 dark:border-anvil-800">
-          {patch === undefined ? (
+          {deferred !== null ? (
+            <div className="flex flex-col items-center gap-2 px-4 py-4 text-center" data-testid="diff-deferred">
+              <p className="text-dense text-anvil-500 dark:text-anvil-400">
+                {deferred === 'generated' ? 'Generated files are not shown by default.' : 'Large diffs are not shown by default.'}
+              </p>
+              <Button size="sm" onClick={() => setWanted(true)} aria-label={`Load diff of ${change.path}`}>
+                Load diff
+              </Button>
+            </div>
+          ) : patch === undefined ? (
             <div className="px-4 py-4">
               <Spinner label="Reading file" />
             </div>

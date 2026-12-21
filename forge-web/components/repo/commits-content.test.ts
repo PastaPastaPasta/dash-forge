@@ -64,14 +64,14 @@ describe('logStatus', () => {
   it('as the whole history once the walk reached the root', () => {
     expect(logStatus(withPage(shown, page(['c1'], null)), null)).toBe('The whole history: 3 commits')
   })
-  it("as a path's History, which is first-parent and says so", () => {
-    expect(logStatus(shown, 99, 'src/a.c')).toBe('Showing 2 first-parent commits that changed src/a.c')
-    expect(logStatus(withPage(shown, page(['c1'], null)), null, 'src/a.c')).toBe('The first-parent history of src/a.c: 3 commits')
+  it("as a path's first-parent History (`?first-parent=1`), which says so", () => {
+    expect(logStatus(shown, 99, 'src/a.c', true)).toBe('Showing 2 first-parent commits that changed src/a.c')
+    expect(logStatus(withPage(shown, page(['c1'], null)), null, 'src/a.c', true)).toBe('The first-parent history of src/a.c: 3 commits')
   })
-  // QW2-041: a path's History with every commit (`?first-parent=0`).
+  // QW2-041: a path's History lists every commit by default.
   it("as a path's full History, not called first-parent", () => {
-    expect(logStatus(shown, null, 'src/a.c', false)).toBe('Showing 2 commits that changed src/a.c')
-    expect(logStatus(withPage(shown, page(['c1'], null)), null, 'src/a.c', false)).toBe('The history of src/a.c: 3 commits')
+    expect(logStatus(shown, null, 'src/a.c')).toBe('Showing 2 commits that changed src/a.c')
+    expect(logStatus(withPage(shown, page(['c1'], null)), null, 'src/a.c')).toBe('The history of src/a.c: 3 commits')
   })
   // QW-006: the first-parent log ended with "The whole history: 8,366 commits" on a repo of 34,007.
   it('never calls the first-parent log the whole history', () => {
@@ -81,6 +81,13 @@ describe('logStatus', () => {
     expect(logStatus(shown, 8366, '', true)).toBe('Showing 2 of 8,366 first-parent commits')
     expect(logStatus(shown, null, '', true)).toBe('Showing the newest 2 first-parent commits')
     expect(logStatus(shown, 34007)).toBe('Showing 2 of 34,007 commits')
+  })
+})
+
+describe('a page being walked', () => {
+  it('drops what it found so far once the page is in', () => {
+    const s = { ...freshLog('c3'), partial: [entry('c3')] }
+    expect(withPage(s, page(['c3', 'c2'], null)).partial).toEqual([])
   })
 })
 
@@ -94,9 +101,8 @@ describe('the full log’s pages', () => {
 })
 
 describe('?first-parent= (QW2-041)', () => {
-  it('the whole log lists every commit unless it is 1; a path’s History is first-parent unless it is 0', () => {
-    expect([isFirstParent('', ''), isFirstParent('', '1'), isFirstParent('', '0')]).toEqual([false, true, false])
-    expect([isFirstParent('src/a.c', ''), isFirstParent('src/a.c', '1'), isFirstParent('src/a.c', '0')]).toEqual([true, true, false])
+  it('lists every commit unless it is 1, for the whole log and a path’s History alike (older links’ 0 too)', () => {
+    expect([isFirstParent(''), isFirstParent('1'), isFirstParent('0')]).toEqual([false, true, false])
   })
 })
 

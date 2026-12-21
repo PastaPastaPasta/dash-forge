@@ -1,0 +1,35 @@
+{
+  "name": "case_separator_ties",
+  "description": "Names equal but for case or separators get a fixed order from the raw names, for lines, equal versions and unversioned names alike.",
+  "case": "tag_name_order",
+  "input": {
+    "names": [
+      "rel_v1.0",
+      "foo_bar",
+      "2.0-rc1",
+      "v1.0.0",
+      "rel-v1.0",
+      "V1.0",
+      "Foo.bar",
+      "Rel.v1.0",
+      "2.0-rc.1",
+      "v1.0",
+      "foo-bar"
+    ]
+  },
+  "expected": {
+    "order": [
+      "2.0-rc.1",
+      "2.0-rc1",
+      "V1.0",
+      "v1.0",
+      "v1.0.0",
+      "Rel.v1.0",
+      "rel-v1.0",
+      "rel_v1.0",
+      "Foo.bar",
+      "foo-bar",
+      "foo_bar"
+    ]
+  }
+}

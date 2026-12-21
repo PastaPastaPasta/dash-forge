@@ -261,26 +261,15 @@ export async function appConnectV2Available(sdk: EvoSDK, network: Network): Prom
 }
 
 /**
- * At protocol 15, Android 11.9.2 and the 12.0.2 pre-release failed on testnet
- * (`UnexpectedVariant … found 2`, 2026-11-27). The 12.1.0 testnet APK signed in on
- * 2026-12-10. Mainnet store builds have only been verified through protocol 14.
+ * Whether App Connect v2 is on offer here (protocol {@link APP_CONNECT_MIN_PROTOCOL} or later, with
+ * Forge deployed); null when Platform could not be read. No upper protocol bound: an upgrade never
+ * turns wallet sign-in off.
  */
-const RELEASED_WALLET_MAX_PROTOCOL = { mainnet: 14, testnet: 15, devnet: 14 } satisfies Record<Network, number>
-
-/** Whether released wallets sign in at `protocolVersion`. */
-export function releasedWalletReads(protocolVersion: number, network: Network): boolean {
-  return protocolVersion <= RELEASED_WALLET_MAX_PROTOCOL[network]
-}
-
-/**
- * {@link appConnectV2Available}, and whether a released wallet can answer here
- * ({@link releasedWalletReads}); null when Platform could not be read.
- */
-export async function appConnectSupport(sdk: EvoSDK, network: Network): Promise<{ readonly v2: boolean; readonly releasedWallet: boolean } | null> {
-  if (NETWORKS[network].v2 === null) return { v2: false, releasedWallet: false }
+export async function appConnectSupport(sdk: EvoSDK, network: Network): Promise<{ readonly v2: boolean } | null> {
+  if (NETWORKS[network].v2 === null) return { v2: false }
   const { protocolVersion } = await readChainClock(sdk)
   if (protocolVersion === null) return null
-  return { v2: protocolVersion >= APP_CONNECT_MIN_PROTOCOL, releasedWallet: releasedWalletReads(protocolVersion, network) }
+  return { v2: protocolVersion >= APP_CONNECT_MIN_PROTOCOL }
 }
 
 /** Why Forge refused a wallet's v2 answer, in a user's words. */

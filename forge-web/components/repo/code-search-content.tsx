@@ -5,9 +5,10 @@
  *
  * The ref's index is opened from the search worker first (no read at all when this browser built
  * it before). Without one, the page plans it (the tree walk Go to file shares, no blob read),
- * then builds it — at once when it reads little, else when the viewer says so, showing what it
- * reads and how far it has got. A large repo is searched on its default branch only. Once built,
- * every search runs in the worker and sends no request.
+ * then builds it — at once when it reads little, else when the viewer says so, showing how many
+ * files it has read of how many. A first build is searched while it reads, over the files indexed
+ * so far. A large repo is searched on its default branch only. Once built, every search runs in
+ * the worker and sends no request.
  *
  * When the ref moved since its index was built, the older index is searched meanwhile, said so,
  * with "Update index" (which reads only the files that changed).
@@ -58,6 +59,14 @@ const PAGE = 20
 const COLLAPSED_MATCHES = 3
 /** Typing pauses this long before the search runs (it runs in the worker, with no request). */
 const TYPE_DELAY_MS = 200
+/** While an index builds, a search shown is run again this often over the files indexed since. */
+const PARTIAL_REFRESH_MS = 1500
+
+/** An index being built, searched meanwhile: its files to search, and a count that moves as more are indexed. */
+interface PartialIndex {
+  readonly total: number
+  readonly tick: number
+}
 
 /** The index the page searches, and how it got it. */
 type IndexState =
@@ -125,6 +134,8 @@ function SearchView({
   const defaultBranch = home.defaultBranch
   /** The viewer asked to build (or update) the index. */
   const [building, setBuilding] = useState(false)
+  /** A first build, searched while it reads. */
+  const [partial, setPartial] = useState<PartialIndex | null>(null)
 
   // The kept index of this tip, else the ref's newest at an older tip (searched meanwhile).
   useEffect(() => {
@@ -250,6 +261,7 @@ function SearchView({
                   missing={index.phase === 'none' ? index.missing : 0}
                   confirmed={building}
                   onConfirm={() => setBuilding(true)}
+                  onSearchable={index.phase === 'none' ? setPartial : undefined}
                   onBuilt={(summary) => {
                     setBuilding(false)
                     setIndex({ phase: 'ready', summary, stale: false })
@@ -261,7 +273,17 @@ function SearchView({
         </BrowseBoundary>
       ) : null}
 
-      {ready !== null ? <Results target={target} summary={ready.summary} stale={ready.stale} query={query} addr={addr} refParam={refParam} /> : null}
+      {ready !== null || partial !== null ? (
+        <Results
+          target={target}
+          summary={ready?.summary ?? { tip: target.tip, commit: null, ref: target.ref, files: partial?.total ?? 0 }}
+          stale={ready?.stale ?? false}
+          partial={ready === null ? partial?.tick : undefined}
+          query={query}
+          addr={addr}
+          refParam={refParam}
+        />
+      ) : null}
     </div>
   )
 }
@@ -357,6 +379,7 @@ function IndexBuilder({
   missing,
   confirmed,
   onConfirm,
+  onSearchable,
   onBuilt,
 }: {
   reader: BrowseReader
@@ -369,6 +392,8 @@ function IndexBuilder({
   missing: number
   confirmed: boolean
   onConfirm: () => void
+  /** Told as files are indexed, when the index is searched while it builds (a first build). */
+  onSearchable?: (partial: PartialIndex) => void
   onBuilt: (summary: CodeIndexSummary) => void
 }): JSX.Element {
   const [attempt, setAttempt] = useState(0)
@@ -385,7 +410,16 @@ function IndexBuilder({
     const abort = new AbortController()
     controller.current = abort
     setProgress({ files: 0, total: p.toRead.length, bytes: 0, text: 0 })
-    buildCodeIndex(reader, p, { signal: abort.signal, onProgress: setProgress })
+    let shown = 0
+    const onProgress = (next: BuildProgress): void => {
+      setProgress(next)
+      const now = Date.now()
+      if (onSearchable === undefined || (now - shown < PARTIAL_REFRESH_MS && next.files < next.total)) return
+      shown = now
+      onSearchable({ total: p.files.length, tick: next.files })
+    }
+    onSearchable?.({ total: p.files.length, tick: 0 })
+    buildCodeIndex(reader, p, { signal: abort.signal, onProgress, searchable: onSearchable !== undefined })
       .then((summary) => {
         if (!abort.signal.aborted) onBuilt(summary)
       })
@@ -425,11 +459,13 @@ function IndexBuilder({
   }
   if (go && progress !== null) {
     const pct = progress.total === 0 ? 100 : Math.round((progress.files / progress.total) * 100)
+    const saving = progress.files >= progress.total
     return (
       <div className="space-y-2 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" data-testid="code-search-building">
         <p className="text-dense text-anvil-700 dark:text-anvil-200">
-          Indexing {target.ref}: {progress.files.toLocaleString('en-US')} of {plural(progress.total, 'file')} read
-          {p.readBytes > 0 ? ` · ${formatBytes(progress.bytes)} of about ${formatBytes(p.readBytes)}` : ''}
+          {saving
+            ? `Indexing ${target.ref}: saving the index`
+            : `Indexing ${target.ref}: ${progress.files.toLocaleString('en-US')} of ${plural(progress.total, 'file')}${onSearchable !== undefined ? '. You can search while it runs.' : ''}`}
         </p>
         <div
           role="progressbar"
@@ -480,18 +516,44 @@ function IndexBuilder({
   )
 }
 
-/** The results of `query` over the loaded index: no request. */
-function Results({ target, summary, stale, query, addr, refParam }: { target: CodeSearchTarget; summary: CodeIndexSummary; stale: boolean; query: string; addr: RepoAddress; refParam: string }): JSX.Element | null {
+/**
+ * The results of `query` over the loaded index: no request. `partial`: the index is still being
+ * built; the search runs again as it moves, over the files indexed so far.
+ */
+function Results({
+  target,
+  summary,
+  stale,
+  partial,
+  query,
+  addr,
+  refParam,
+}: {
+  target: CodeSearchTarget
+  summary: Pick<CodeIndexSummary, 'tip' | 'commit' | 'ref' | 'files'>
+  stale: boolean
+  partial?: number
+  query: string
+  addr: RepoAddress
+  refParam: string
+}): JSX.Element | null {
   // A new query starts from the first page.
   const [paging, setPaging] = useState({ query, limit: PAGE })
   const limit = paging.query === query ? paging.limit : PAGE
-  const result = useAsync(() => searchCode(target, summary.tip, query, 0, limit), [target.scope, summary.tip, query, limit], { enabled: query !== '' })
+  // While the index builds, the search runs again as it grows, once the one before has answered:
+  // searches queue in the worker ahead of the files the build hands it.
+  const [searchedAt, setSearchedAt] = useState(partial)
+  const result = useAsync(() => searchCode(target, summary.tip, query, 0, limit), [target.scope, summary.tip, query, limit, searchedAt], { enabled: query !== '' })
+  useEffect(() => {
+    if (!result.loading && partial !== searchedAt) setSearchedAt(partial)
+  }, [partial, searchedAt, result.loading])
   // While a search runs, the previous results stay (no flash of "Searching" per keystroke).
   // `useAsync` clears `data` when the query changes, so data in hand is this query's.
   const shown = useRef<{ readonly query: string; readonly data: SearchResult } | null>(null)
   if (result.data !== null) shown.current = { query, data: result.data }
+  const building = partial !== undefined
   if (query === '') {
-    return <p className="text-dense text-anvil-600 dark:text-anvil-400">Type to search {plural(summary.files, 'file')} of {summary.ref}.</p>
+    return <p className="text-dense text-anvil-600 dark:text-anvil-400">{building ? `Type to search the files of ${summary.ref} indexed so far.` : `Type to search ${plural(summary.files, 'file')} of ${summary.ref}.`}</p>
   }
   if (result.error !== null) return <ErrorState title="The search failed" message={result.error} onRetry={result.reload} />
   if (shown.current === null) return <Spinner label="Searching" />
@@ -507,7 +569,7 @@ function Results({ target, summary, stale, query, addr, refParam }: { target: Co
         data-query={shownQuery}
         title={`${Math.max(1, Math.round(data.ms))} ms in this browser`}
       >
-        {data.fileCount === 0 ? 'No files match.' : `${plural(data.fileCount, 'file')}`}
+        {data.fileCount === 0 ? (building ? 'No files match yet.' : 'No files match.') : `${plural(data.fileCount, 'file')}${building ? ' so far' : ''}`}
         {data.stopped ? ' (stopped after 5 s; refine query for all matches)' : ''}
       </p>
       {data.unknownLanguages.length > 0 ? (
