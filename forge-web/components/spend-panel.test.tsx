@@ -86,6 +86,8 @@ const render = async (): Promise<void> => {
   await act(async () => undefined)
 }
 const q = (id: string): Element | null => host.querySelector(`[data-testid="${id}"]`)
+const reconciled = (): boolean => q('spend-panel')?.getAttribute('data-reconciled') === 'true'
+const unexplained = (): string | null | undefined => q('spend-panel')?.getAttribute('data-unexplained')
 
 describe('the spend reconciliation after a reload', () => {
   it('waits on the kept balance, reads it again, then shows the line (never "top-ups")', async () => {
@@ -94,13 +96,14 @@ describe('the spend reconciliation after a reload', () => {
     auth.balanceReadAt = null
     refreshes = [{ balance: '850', readAt: 250 }]
     await render()
-    expect(q('spend-reconcile')).toBeNull()
+    expect(reconciled()).toBe(false)
     expect(host.textContent).not.toMatch(/top-ups/)
-    expect(q('spend-reconcile-pending')).not.toBeNull()
     await flush()
     expect(refreshBalance).toHaveBeenCalledTimes(1)
-    expect(q('spend-reconcile')?.textContent).toMatch(/all of it recorded here/)
-    expect(q('spend-reconcile-pending')).toBeNull()
+    expect(reconciled()).toBe(true)
+    expect(unexplained()).toBe('0')
+    // Everything was spent here: no line.
+    expect(q('spend-reconcile')).toBeNull()
     // Settled: no further reads.
     await flush(60_000)
     expect(refreshBalance).toHaveBeenCalledTimes(1)
@@ -133,7 +136,7 @@ describe('the spend reconciliation after a reload', () => {
     await render()
     await flush(60_000)
     expect(refreshBalance).toHaveBeenCalledTimes(1)
-    expect(q('spend-reconcile-pending')).not.toBeNull()
+    expect(reconciled()).toBe(false)
   })
 
   it('waits while a write is still measuring its charge', async () => {
@@ -141,17 +144,16 @@ describe('the spend reconciliation after a reload', () => {
     auth.balanceReadAt = 250
     measuring.now = true
     await render()
-    expect(q('spend-reconcile')).toBeNull()
+    expect(reconciled()).toBe(false)
     measuring.now = false
     await act(async () => rerender())
-    expect(q('spend-reconcile')).not.toBeNull()
+    expect(reconciled()).toBe(true)
   })
 
   it('a write while the panel is open never reconciles the new balance against the old rows', async () => {
     auth.balance = '850'
     auth.balanceReadAt = 250
     await render()
-    const unexplained = (): string | null | undefined => q('spend-reconcile')?.getAttribute('data-unexplained')
     expect(unexplained()).toBe('0')
     // A 30-credit write: its row lands, then the balance is read (onSpend's order). The ledger
     // read for the new balance is slow: until it lands, the line shown before stays (never +30
@@ -174,18 +176,18 @@ describe('the spend reconciliation after a reload', () => {
       await act(async () => release())
       await flush()
       expect(unexplained()).toBe('0')
-      expect(q('spend-reconcile')?.textContent).toMatch(/Since this browser began recording/)
+      expect(q('spend-reconcile')).toBeNull()
     } finally {
       ledger.rows = rowsBefore
       slow.mockRestore()
     }
   })
 
-  it('shows the line at once for a balance read after the last row', async () => {
+  it('reconciles at once for a balance read after the last row', async () => {
     auth.balance = '850'
     auth.balanceReadAt = 250
     await render()
-    expect(q('spend-reconcile')?.textContent).toMatch(/all of it recorded here/)
+    expect(reconciled()).toBe(true)
     await flush(60_000)
     expect(refreshBalance).not.toHaveBeenCalled()
   })
@@ -202,11 +204,9 @@ describe('the spend reconciliation after a reload', () => {
       auth.balance = String(100_000_000_000 - 27_400_000 + 999_970_000_000)
       auth.balanceReadAt = 250
       await render()
-      const line = q('spend-reconcile')?.textContent ?? ''
-      expect(line).toMatch(/Since this browser began recording: spent 0\.000274 DASH here, topped up 9\.9997 DASH here/)
-      expect(line).toMatch(/balance up 9\.99\d* DASH ·/)
-      expect(line).toMatch(/all of it recorded here/)
-      expect(line).not.toMatch(/−9\.99/)
+      expect(unexplained()).toBe('0')
+      expect(q('spend-reconcile')).toBeNull()
+      expect(host.textContent).not.toMatch(/−9\.99/)
       expect(host.textContent).toMatch(/All time \(1 write\)/)
       expect(q('spend-rows')?.textContent).toMatch(/Top up identity.*\+9\.9997 DASH.*credited/)
       // A top-up made elsewhere is what the ledger does not explain, and says so.
@@ -214,14 +214,14 @@ describe('the spend reconciliation after a reload', () => {
       auth.balanceReadAt = 260
       await act(async () => rerender())
       await flush()
-      expect(q('spend-reconcile')?.textContent).toMatch(/0\.5 DASH added elsewhere \(a top-up not made here\)/)
+      expect(q('spend-reconcile')?.textContent).toMatch(/0\.5 DASH was added from outside this browser \(a top-up made elsewhere\)/)
       // Spent elsewhere (dg, another device): the balance fell by more than this browser spent.
       auth.balance = String(100_000_000_000 - 27_400_000 + 999_970_000_000 - 1_262_300_000)
       auth.balanceReadAt = 270
       await act(async () => rerender())
       await flush()
       const spentElsewhere = q('spend-reconcile')?.textContent ?? ''
-      expect(spentElsewhere).toMatch(/0\.012623 DASH spent outside this browser \(dg, other devices or apps\)/)
+      expect(spentElsewhere).toMatch(/0\.012623 DASH more was spent outside this browser \(dg, other devices or apps\)/)
       expect(spentElsewhere).not.toMatch(/−|not in the ledger/)
     } finally {
       ledger.rows = rowsBefore

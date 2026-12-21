@@ -148,7 +148,7 @@ test('w6. owner approves the fixture PR, then removes the writer', async ({ brow
   await settings.getByRole('link', { name: /settings & spend/i }).click()
   // The ledger names the write for people since #84 (`spendKindLabel`: delete:writer → "delete writer").
   await expect(settings.getByTestId('spend-panel')).toContainText('delete writer', { timeout: 30_000 })
-  await expect(settings.getByTestId('spend-reconcile')).toBeVisible()
+  await expect(settings.getByTestId('spend-panel')).toHaveAttribute('data-reconciled', 'true')
   await shot(settings, 'v2w-06-spend')
 })
 

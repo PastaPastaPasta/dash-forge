@@ -4,8 +4,8 @@
  * Settings → Spend (`ux-dx-spec.md` §4 rule 3): this device's ledger of confirmed writes and
  * Forge's own identity updates (key register, renew, top-up, revoke) — month and all-time
  * totals, per-repo totals (names read from Platform, the repo id when a name does not resolve),
- * estimates that missed by more than 25 %, and the reconciliation line against the identity's
- * balance change since the ledger began.
+ * estimates that missed by more than 25 %, and, when the identity's balance moved by more than
+ * this device recorded since the ledger began, how much was spent or added elsewhere.
  *
  * Both lists are stacked rows rather than wide tables, so they read on a 320 px phone.
  */
@@ -50,12 +50,6 @@ function Dash({ credits, signed = false, balance = false }: { credits: number; s
       <span className="whitespace-nowrap">{sign}{amount} DASH</span><FiatNote dash={creditsToDash(Math.abs(credits))} balance={balance} />
     </span>
   )
-}
-
-/** How the balance moved since the ledger began, before its unsigned amount. */
-function balanceMove(change: number): string {
-  if (creditsAsDash(Math.abs(change)) === '0') return 'balance unchanged'
-  return change < 0 ? 'balance down ' : 'balance up '
 }
 
 /** A write's preview as it was shown: its range (steady to upper bound), or its one figure. */
@@ -188,7 +182,7 @@ export function SpendPanel(): JSX.Element {
   }
 
   return (
-    <div className="space-y-3 text-dense" data-testid="spend-panel">
+    <div className="space-y-3 text-dense" data-testid="spend-panel" data-reconciled={rec !== null} data-unexplained={rec?.unexplained}>
       <div className="grid grid-cols-2 gap-3">
         <div>
           <div className="text-[12px] text-anvil-500 dark:text-anvil-400">This month</div>
@@ -204,31 +198,17 @@ export function SpendPanel(): JSX.Element {
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden /> {plural(s.missed, 'estimate')} missed by more than 25 %.
         </p>
       ) : null}
-      {rec ? (
+      {rec !== null && creditsAsDash(Math.abs(rec.unexplained)) !== '0' ? (
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="spend-reconcile" data-unexplained={rec.unexplained}>
-          Since this browser began recording: {(since?.allTime ?? 0) < 0 ? 'refunded' : 'spent'} <Dash credits={Math.abs(since?.allTime ?? 0)} /> here
-          {since !== null && since.credited > 0 ? (
+          {rec.unexplained > 0 ? (
             <>
-              , topped up <Dash credits={since.credited} balance /> here
-            </>
-          ) : null}{' '}
-          · {balanceMove(rec.balanceChange)}
-          {creditsAsDash(Math.abs(rec.balanceChange)) === '0' ? null : <Dash credits={Math.abs(rec.balanceChange)} balance />} ·{' '}
-          {creditsAsDash(Math.abs(rec.unexplained)) === '0' ? (
-            'all of it recorded here'
-          ) : rec.unexplained > 0 ? (
-            <>
-              <Dash credits={rec.unexplained} balance /> added elsewhere (a top-up not made here)
+              <Dash credits={rec.unexplained} balance /> was added from outside this browser (a top-up made elsewhere).
             </>
           ) : (
             <>
-              <Dash credits={-rec.unexplained} balance /> spent outside this browser (dg, other devices or apps)
+              <Dash credits={-rec.unexplained} balance /> more was spent outside this browser (dg, other devices or apps).
             </>
           )}
-        </p>
-      ) : !settled && baseline !== null ? (
-        <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="spend-reconcile-pending">
-          Ledger <Dash credits={s.allTime} /> · reading the balance to reconcile…
         </p>
       ) : null}
 
