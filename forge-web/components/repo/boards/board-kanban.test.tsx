@@ -86,6 +86,9 @@ describe('board layout', () => {
     expect(card(5).querySelector('[title="project#5"]')).not.toBeNull()
     // The column sums the view's first number field.
     expect(cols[1]?.querySelector('[data-testid="column-sum"]')?.textContent).toBe('Estimate 7')
+    // On touch screens the card keeps a left gutter for its 44 px grip, clear of the title.
+    expect(card(1).firstElementChild?.className).toContain('coarse:pl-11')
+    expect(card(1).querySelector('[data-testid="card-grip"]')?.className).toMatch(/coarse:left-0 coarse:h-11 coarse:w-11/)
     // No card in Done has an estimate: no "Estimate 0".
     expect(cols[2]?.querySelector('[data-testid="column-sum"]')).toBeNull()
   })
@@ -173,6 +176,7 @@ describe('board layout', () => {
     const p = props({ can: { place: false, edit: false } })
     await render(p)
     expect(el.querySelector('[data-testid="card-grip"]')).toBeNull()
+    expect(card(1).firstElementChild?.className).not.toContain('coarse:pl-11')
     expect(el.querySelector('[data-testid="quick-add-open"]')).toBeNull()
     expect(el.querySelector('[aria-label$="column actions"]')).toBeNull()
     await key(card(1), ' ')

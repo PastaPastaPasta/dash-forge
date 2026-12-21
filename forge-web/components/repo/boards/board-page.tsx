@@ -297,7 +297,7 @@ function BoardLoaded({ home, addr, state, spec }: { home: RepoHome; addr: RepoAd
   })
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [optionsOpen, setOptionsOpen] = useState(false)
-  const changedOptions = changedViewOptions(spec, view, archived)
+  const changedOptions = changedViewOptions(spec, view, base, archived)
 
   const refusal = state.refusal
   const rerankCol = refusal?.error instanceof BoardWriteError && refusal.error.refusal === 're-rank' ? refusal.error.column : undefined
@@ -662,13 +662,24 @@ function BoardWriteCost({ sealed }: { sealed: boolean }): JSX.Element {
   )
 }
 
-/** How many of the view options the phone folds away differ from a plain board: shown on their toggle. */
-export function changedViewOptions(spec: BoardSpec, view: SavedView, archived: boolean): number {
+/**
+ * How many of the view options the phone folds away are in force, shown on their toggle: a layout
+ * other than the saved view's, and grouping, swimlanes, sort, roadmap dates or Only archived other
+ * than a plain board's.
+ */
+export function changedViewOptions(spec: BoardSpec, view: SavedView, base: SavedView, archived: boolean): number {
   const board = view.layout === 'board'
-  const grouped = view.layout !== 'roadmap' && (board ? boardGroupOf(spec, view) !== 'status' : (view.group ?? '') !== '')
+  const roadmap = view.layout === 'roadmap'
+  const datesKey = (v: SavedView): string => {
+    const d = roadmapDates(spec, v)
+    return d === null ? '' : d.kind === 'iter' ? String(d.field.id) : `${d.start.id},${d.end.id}`
+  }
+  const relaid = view.layout !== base.layout
+  const grouped = !roadmap && (board ? boardGroupOf(spec, view) !== 'status' : (view.group ?? '') !== '')
   const laned = board && boardLaneOf(spec, view) !== null
-  const sorted = view.layout !== 'roadmap' && view.sort !== undefined && view.sort !== '' && view.sort !== 'rank'
-  return [grouped, laned, sorted, archived].filter(Boolean).length
+  const sorted = !roadmap && view.sort !== undefined && view.sort !== '' && view.sort !== 'rank'
+  const dated = roadmap && datesKey(view) !== datesKey({ ...view, date: undefined })
+  return [relaid, grouped, laned, sorted, dated, archived].filter(Boolean).length
 }
 
 const PICKER = 'rounded-md border border-anvil-300 bg-white px-2 py-1 text-dense dark:border-anvil-700 dark:bg-anvil-950 coarse:h-11'
@@ -822,6 +833,7 @@ function IterationStrip({ spec, view, state, onMove }: { spec: BoardSpec; view: 
   const plan = nextIterationPlan(spec, field.id, state.items.items, state.fold.items, state.now)
   const next = iterationRange(field, k + 1)
   const pointsName = points === null ? null : (fieldById(spec, points)?.name ?? null)
+  const pointsSet = points !== null && rows.some((r) => r.placement.fields[String(field.id)] === k && typeof r.placement.fields[String(points)] === 'number')
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-anvil-200 px-3 py-2 text-dense dark:border-anvil-800" data-testid="iteration-strip">
       <span className="inline-flex items-center gap-1.5 font-medium text-anvil-900 dark:text-anvil-50">
@@ -835,7 +847,7 @@ function IterationStrip({ spec, view, state, onMove }: { spec: BoardSpec; view: 
         </span>
         <span className="tabular-nums" data-testid="iteration-progress">
           {p.done} of {p.total} done
-          {p.points !== null && p.points > 0 && pointsName !== null ? ` · ${p.donePoints ?? 0} of ${p.points} ${pointsName}` : ''}
+          {pointsSet && p.points !== null && pointsName !== null ? ` · ${p.donePoints ?? 0} of ${p.points} ${pointsName}` : ''}
         </span>
       </span>
       {state.can.place && plan !== null && plan.items.length > 0 && next !== null ? (

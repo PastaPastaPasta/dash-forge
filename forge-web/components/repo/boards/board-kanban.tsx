@@ -775,7 +775,7 @@ export function BoardKanban(props: BoardLayoutProps): JSX.Element {
       {sorted && canPlace ? <p className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">This view is sorted, so a card dragged into a column goes where the sort puts it.</p> : null}
       {carried !== undefined ? (
         <div ref={ghostRef} aria-hidden className={cn('pointer-events-none fixed left-0 top-0 z-50 rotate-1 opacity-95 shadow-xl', drag?.invalid != null && 'opacity-60')} style={{ width: 0, visibility: 'hidden' }}>
-          <CardFace item={carried} placement={placements.get(carried.id) as Placement} spec={spec} cols={view.cols} hidden={hidden?.has(carried.id) === true} multiRepo={multiRepo} labels={labels} />
+          <CardFace item={carried} placement={placements.get(carried.id) as Placement} spec={spec} cols={view.cols} hidden={hidden?.has(carried.id) === true} multiRepo={multiRepo} labels={labels} gutter={canPlace} />
           {drag?.invalid != null ? <p className="mt-1 rounded bg-anvil-900 px-2 py-1 text-[11px] text-white dark:bg-anvil-700">{drag.invalid}</p> : null}
         </div>
       ) : null}
@@ -841,6 +841,8 @@ interface CardFaceProps {
   readonly hidden: boolean
   readonly multiRepo: boolean
   readonly labels?: ReadonlyMap<string, LabelDef> | undefined
+  /** On touch screens, room on the left for the drag grip. */
+  readonly gutter?: boolean
 }
 
 /** The field chips a card shows: the view's `cols` fields, or with none every field the card has a value for. */
@@ -866,10 +868,10 @@ function repoPrefix(item: BoardItem, multiRepo: boolean): string {
 }
 
 /** What a card shows (shared by the card and the drag ghost). */
-function CardFace({ item, placement, spec, cols, hidden, multiRepo, labels }: CardFaceProps): JSX.Element {
+function CardFace({ item, placement, spec, cols, hidden, multiRepo, labels, gutter = false }: CardFaceProps): JSX.Element {
   if (hidden) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-dashed border-anvil-300 bg-white px-3 py-2 text-dense text-anvil-500 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-400">
+      <div className={cn('flex items-center gap-2 rounded-md border border-dashed border-anvil-300 bg-white px-3 py-2 text-dense text-anvil-500 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-400', gutter && 'coarse:pl-11')}>
         <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> A private item
       </div>
     )
@@ -880,6 +882,7 @@ function CardFace({ item, placement, spec, cols, hidden, multiRepo, labels }: Ca
     <div
       className={cn(
         'rounded-md border bg-white px-3 py-2 shadow-sm dark:bg-anvil-900',
+        gutter && 'coarse:pl-11',
         placement.archived !== null ? 'border-dashed border-anvil-300 dark:border-anvil-700' : 'border-anvil-200 group-hover:border-anvil-300 dark:border-anvil-800 dark:group-hover:border-anvil-700',
       )}
     >
@@ -961,7 +964,7 @@ function KanbanCard(
         carried === 'keyboard' && 'ring-2 ring-focus ring-offset-2 ring-offset-anvil-50 dark:ring-offset-anvil-950',
       )}
     >
-      <CardFace {...props} />
+      <CardFace {...props} gutter={canPlace} />
       {canPlace ? (
         <span
           aria-hidden
@@ -969,7 +972,7 @@ function KanbanCard(
             e.stopPropagation()
             props.onPointerDown(e, true)
           }}
-          className="absolute -left-0.5 top-1/2 hidden h-8 w-4 coarse:after:absolute coarse:after:left-1/2 coarse:after:top-1/2 coarse:after:h-11 coarse:after:w-11 coarse:after:-translate-x-1/2 coarse:after:-translate-y-1/2 coarse:after:content-[''] -translate-y-1/2 cursor-grab touch-none items-center justify-center text-anvil-500 group-hover:flex coarse:flex dark:text-anvil-400"
+          className="absolute -left-0.5 top-1/2 hidden h-8 w-4 -translate-y-1/2 coarse:left-0 coarse:h-11 coarse:w-11 cursor-grab touch-none items-center justify-center text-anvil-500 group-hover:flex coarse:flex dark:text-anvil-400"
           data-testid="card-grip"
         >
           <GripVertical className="h-3.5 w-3.5" />

@@ -114,16 +114,29 @@ describe('board page', () => {
     expect(options.className.split(' ')).not.toContain('hidden')
     await render('q=is%3Aarchived&sort=-f2')
     expect(el.querySelector('[data-testid="view-options-changed"]')?.textContent).toBe('2 changed')
+    // The Board tab shown as a table: the layout is a hidden change.
+    await render('layout=table')
+    expect(el.querySelector('[data-testid="view-options-changed"]')?.textContent).toBe('1 changed')
+    // The Roadmap tab plotting Start to Target instead of its iteration.
+    await render('view=3&date=4%2C5')
+    expect(el.querySelector('[data-testid="view-options-changed"]')?.textContent).toBe('1 changed')
+    await render('view=3')
+    expect(el.querySelector('[data-testid="view-options-changed"]')).toBeNull()
   })
 
-  it('counts the view options that differ from a plain board', () => {
+  it('counts the view options in force: the layout against the saved view, the rest against a plain board', () => {
     const view = { id: 1, name: 'Board', layout: 'board', q: '' } as const
-    expect(changedViewOptions(SPEC, view, false)).toBe(0)
-    expect(changedViewOptions(SPEC, { ...view, sort: 'rank' }, false)).toBe(0)
-    expect(changedViewOptions(SPEC, { ...view, group: 'f1', lane: 'assignee', sort: 'f2' }, true)).toBe(4)
-    expect(changedViewOptions(SPEC, { ...view, layout: 'table', group: '' }, false)).toBe(0)
-    expect(changedViewOptions(SPEC, { ...view, layout: 'table', group: 'status' }, false)).toBe(1)
-    expect(changedViewOptions(SPEC, { ...view, layout: 'roadmap', sort: 'f2' }, false)).toBe(0)
+    const table = { ...view, id: 2, layout: 'table' } as const
+    const roadmap = { ...view, id: 3, layout: 'roadmap', date: [3] } as const
+    expect(changedViewOptions(SPEC, view, view, false)).toBe(0)
+    expect(changedViewOptions(SPEC, { ...view, sort: 'rank' }, view, false)).toBe(0)
+    expect(changedViewOptions(SPEC, { ...view, group: 'f1', lane: 'assignee', sort: 'f2' }, view, true)).toBe(4)
+    expect(changedViewOptions(SPEC, { ...table, group: '' }, table, false)).toBe(0)
+    expect(changedViewOptions(SPEC, { ...table, group: 'status' }, table, false)).toBe(1)
+    expect(changedViewOptions(SPEC, table, view, false)).toBe(1)
+    expect(changedViewOptions(SPEC, { ...roadmap, sort: 'f2' }, roadmap, false)).toBe(0)
+    expect(changedViewOptions(SPEC, { ...roadmap, date: [4, 5] }, roadmap, false)).toBe(1)
+    expect(changedViewOptions(SPEC, { ...view, layout: 'roadmap' }, view, false)).toBe(1)
   })
 
   it('shows the current iteration’s progress only when it holds items, and its points only when set', async () => {
@@ -133,10 +146,20 @@ describe('board page', () => {
     board = { ...board, cards: unplanned, fold: foldBoard({ spec: SPEC, home: HOME, items: ITEMS, cards: unplanned, now: NOW }) }
     await render('')
     expect(el.querySelector('[data-testid="iteration-strip"]')).toBeNull()
-    const pointless = CARDS.map((c) => (c.f === null ? c : { ...c, f: JSON.stringify({ ...JSON.parse(c.f), 2: undefined }) }))
-    board = { ...board, cards: pointless, fold: foldBoard({ spec: SPEC, home: HOME, items: ITEMS, cards: pointless, now: NOW }) }
-    await render('')
-    expect(el.querySelector('[data-testid="iteration-progress"]')?.textContent).toBe('0 of 1 done')
+    const withEstimate = async (estimate: number | undefined): Promise<string | null | undefined> => {
+      const cards = CARDS.map((c) => (c.f === null ? c : { ...c, f: JSON.stringify({ ...JSON.parse(c.f), 2: estimate }) }))
+      board = { ...board, cards, fold: foldBoard({ spec: SPEC, home: HOME, items: ITEMS, cards, now: NOW }) }
+      await render('')
+      return el.querySelector('[data-testid="iteration-progress"]')?.textContent
+    }
+    expect(await withEstimate(undefined)).toBe('0 of 1 done')
+    // An estimate set to zero or below is still an estimate.
+    expect(await withEstimate(0)).toBe('0 of 1 done · 0 of 0 Estimate')
+    expect(await withEstimate(-3)).toBe('0 of 1 done · 0 of -3 Estimate')
+    // The strip counts the whole iteration, whatever the filter shows.
+    board = { ...board, cards: CARDS, fold }
+    await render('q=label%3Anope')
+    expect(el.querySelector('[data-testid="iteration-progress"]')?.textContent).toBe('0 of 1 done · 0 of 3 Estimate')
   })
 
   it('filters by the query in the URL, @me as the signed-in identity', async () => {
