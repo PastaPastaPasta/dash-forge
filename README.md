@@ -8,7 +8,7 @@
 |---|---|
 | **Mainnet** | Live since 2026-11-24 at **[forge.dashhq.org](https://forge.dashhq.org)**. Real DASH. |
 | **Testnet** | Live at **[testnet-forge.dashhq.org](https://testnet-forge.dashhq.org)**. Free test DASH; the network can be reset. |
-| **Binaries** | The latest release, [v0.4.0](https://github.com/PastaPastaPasta/dash-forge/releases/tag/v0.4.0) (2026-12-17), works on **mainnet** and **testnet**. Mainnet is now its default network; v0.3.2 used testnet ([release notes](docs/releases/v0.4.0.md#upgrading-from-v032)). |
+| **Binaries** | The latest release, [v0.4.0](https://github.com/PastaPastaPasta/dash-forge/releases/tag/v0.4.0) (2026-12-21), works on **mainnet** and **testnet**. Mainnet is now its default network; v0.3.2 used testnet ([release notes](docs/releases/v0.4.0.md#upgrading-from-v032)). |
 
 [Networks](docs/networks.md) has contract ids and history.
 
