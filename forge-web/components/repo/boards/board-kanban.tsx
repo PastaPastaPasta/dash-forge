@@ -897,7 +897,7 @@ function CardFace({ item, placement, spec, cols, hidden, multiRepo, labels }: Ca
         <div className="mt-1.5 flex flex-wrap gap-1">
           {item.labels.map((l) => {
             const def = labels?.get(l)
-            return <LabelChip key={l} name={l} {...(def ? { def } : {})} />
+            return <LabelChip key={l} name={l} {...(def ? { def } : {})} className="coarse:max-w-full coarse:[overflow-wrap:anywhere]" />
           })}
         </div>
       ) : null}
@@ -980,7 +980,7 @@ function KanbanCard(
         </span>
       ) : null}
       {pending ? (
-        <span className="absolute right-1.5 top-1.5" title="Saving">
+        <span className="absolute right-1.5 top-1.5 coarse:pointer-events-none" title="Saving">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-anvil-500 dark:text-anvil-400" aria-hidden />
           <span className="sr-only">Saving</span>
         </span>
