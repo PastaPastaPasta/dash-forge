@@ -114,8 +114,16 @@ describe('Boards list', () => {
     const dialog = document.querySelector('[role="dialog"]') as HTMLElement
     expect(dialog.textContent).toContain('New board')
     expect(dialog.querySelector('[data-testid="cost-preview"]')).not.toBeNull()
-    expect(button(/Sign & create/)?.disabled).toBe(true)
+    // No name yet: the button still works, and asks for one by the field instead of signing.
+    expect(button(/Sign & create/)?.disabled).toBe(false)
+    await act(async () => button(/Sign & create/)?.click())
+    await settle()
+    expect(create).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-testid="new-board-name-needed"]')?.textContent).toBe('Name the board.')
+    expect(document.activeElement).toBe(document.querySelector('[data-testid="new-board-name"]'))
+    expect(dialog.textContent).toContain('on it from the start')
     type(document.querySelector('[data-testid="new-board-name"]') as HTMLInputElement, '  Sprints ')
+    expect(document.querySelector('[data-testid="new-board-name-needed"]')).toBeNull()
     act(() => (document.querySelector('[data-testid="template-sprint"]') as HTMLButtonElement).click())
     expect(document.querySelector('[data-testid="template-sprint"]')?.getAttribute('aria-checked')).toBe('true')
     await act(async () => button(/Sign & create/)?.click())

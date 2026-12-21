@@ -6,7 +6,7 @@
  * pattern asks: on open it lands on the first `autoFocus` field (else the panel), Tab and
  * Shift+Tab wrap inside the panel, and on close it returns to the element that opened it.
  * Only the topmost of stacked dialogs handles keys. `aria-modal` + labelled title keep it
- * screen-reader correct.
+ * screen-reader correct. A panel taller than the screen scrolls, its footer kept in view.
  */
 
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
@@ -181,7 +181,7 @@ export function Dialog({
         </div>
         <div className="px-5 py-4">{children}</div>
         {footer ? (
-          <div className="flex items-center justify-end gap-2 border-t border-anvil-200 px-5 py-3 dark:border-anvil-800">
+          <div className="sticky -bottom-4 flex items-center justify-end gap-2 rounded-b-lg border-t border-anvil-200 bg-white px-5 py-3 dark:border-anvil-800 dark:bg-anvil-900">
             {footer}
           </div>
         ) : null}
