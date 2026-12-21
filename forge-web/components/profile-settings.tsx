@@ -17,7 +17,7 @@ import { NETWORKS } from '@/lib/constants'
 import { writeContractKind } from '@/lib/layout'
 import { DOC } from '@/lib/repo/contract'
 import { deleteProfile, normalizeProfile, profileCost, profileDeleteRefund, readProfile, saveProfile, sameProfile, type Profile } from '@/lib/repo/profile'
-import { avatarSpec, isProfileLink, MAX_LINKS, PROFILE_LIMITS, profileProblems, type ProfileField, type ProfileFields, type ProfileInput } from '@/lib/rules/profile'
+import { avatarSpec, MAX_LINKS, PROFILE_LIMITS, profileProblems, type ProfileField, type ProfileFields, type ProfileInput } from '@/lib/rules/profile'
 import { identityHref } from '@/lib/view/profile-links'
 import { retryWhileMissing } from '@/lib/view/retry'
 import { cn } from '@/lib/utils'
@@ -102,7 +102,7 @@ export function problemTarget(problems: Partial<Record<ProfileField, string>>, d
   if (problems.company) return 'profile-company'
   if (problems.location) return 'profile-location'
   if (problems.links) {
-    const bad = draft.links.findIndex((l) => withScheme(l) !== '' && !isProfileLink(withScheme(l)))
+    const bad = draft.links.findIndex((l) => profileProblems({ links: [withScheme(l)] }).links !== undefined)
     return `profile-link-${Math.max(0, bad)}`
   }
   if (problems.avatarConfig) return draft.avatar === 'url' ? 'profile-avatar-url' : 'profile-avatar'
@@ -349,7 +349,7 @@ function ProfileForm({
   const guard = useWriteGuard()
   const [draft, setDraft] = useState<Draft>(() => draftOf(stored?.fields ?? {}))
   const [confirm, setConfirm] = useState<'save' | 'delete' | null>(null)
-  const [note, setNote] = useState<string | null>(null)
+  const [note, setNote] = useState<{ text: string; seq: number } | null>(null)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => {
     setNote(null)
     setDraft((d) => ({ ...d, [k]: v }))
@@ -395,7 +395,7 @@ function ProfileForm({
               return
             }
             if (!changed || cost === null) {
-              setNote(stored === null ? FILL_IN : NOTHING_CHANGED)
+              setNote((n) => ({ text: stored === null ? FILL_IN : NOTHING_CHANGED, seq: (n?.seq ?? 0) + 1 }))
               if (stored === null) document.getElementById('profile-bio')?.focus()
               return
             }
@@ -410,7 +410,7 @@ function ProfileForm({
             </Button>
             {changed && cost !== null ? <CostPreview cost={cost} /> : null}
             <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="profile-save-note">
-              {note}
+              {note !== null ? <span key={note.seq}>{note.text}</span> : null}
             </span>
             <Link href={identityHref(identity)} className="hit-area ml-auto w-full text-right text-dense text-forge-700 underline dark:text-forge-400 sm:w-auto">
               View your profile

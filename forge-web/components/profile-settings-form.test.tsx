@@ -89,6 +89,10 @@ describe('the profile Save button', () => {
     const note = q('[data-testid="profile-save-note"]')
     expect(note.textContent).toBe(NOTHING_CHANGED)
     expect(note.className).not.toMatch(/danger/)
+    const first = note.firstElementChild
+    save()
+    expect(note.textContent).toBe(NOTHING_CHANGED)
+    expect(note.firstElementChild).not.toBe(first)
     expect(h.check).not.toHaveBeenCalled()
   })
 
@@ -143,6 +147,7 @@ describe('profile links', () => {
   it('problemTarget points at the first broken link box', () => {
     const d = { ...draftOf({}), links: ['https://ok.dev', '', 'http://bad.dev', ''] }
     expect(problemTarget({ links: 'x' }, d)).toBe('profile-link-2')
+    expect(problemTarget({ links: 'x' }, { ...d, links: ['https://ok.dev\u0085', 'http://bad.dev'] })).toBe('profile-link-1')
     expect(problemTarget({ bio: 'x', links: 'x' }, d)).toBe('profile-bio')
     expect(problemTarget({}, d)).toBeNull()
   })
