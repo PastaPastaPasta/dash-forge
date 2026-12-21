@@ -537,11 +537,15 @@ export function BoardKanban(props: BoardLayoutProps): JSX.Element {
 
   if (fold === null) return <div />
 
-  const columnTotalsOf = (col: KanbanColumn): { count: number; sum: number | null } =>
-    totals(
+  /** The column's count and sum; the sum is null when no card in it has the field set. */
+  const columnTotalsOf = (col: KanbanColumn): { count: number; sum: number | null } => {
+    const t = totals(
       col.items.map((id) => ({ item: byId.get(id) as BoardItem, placement: placements.get(id) as Placement })),
       sumField,
     )
+    const anySet = sumField !== null && col.items.some((id) => typeof placements.get(id)?.fields[String(sumField)] === 'number')
+    return anySet ? t : { count: t.count, sum: null }
+  }
   /** The whole column's count (any filter aside), for its WIP limit. */
   const wipCount = (col: KanbanColumn): number => (col.key.kind === 'status' ? statusColumnItems(fold, col.key).length : col.items.length)
 
@@ -792,7 +796,7 @@ function LaneTitle({ lane, laneKey, spec, items, labels }: { lane: string; laneK
   return <GroupHeading spec={spec} by={lane} groupKey={laneKey} items={items} />
 }
 
-/** A column's menu: re-rank it (§2.6), archive what it shows (the Done column). */
+/** A column's menu: re-rank it ("Make room between cards", §2.6), archive what it shows (the Done column). */
 function ColumnMenu({ name, canRerank, canArchive, onPick }: { name: string; canRerank: boolean; canArchive: boolean; onPick: (a: 'rerank' | 'archive') => void }): JSX.Element | null {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -815,7 +819,7 @@ function ColumnMenu({ name, canRerank, canArchive, onPick }: { name: string; can
         <div role="menu" aria-label={`${name} column actions`} className="absolute right-0 top-7 z-20 w-48 rounded-md border border-anvil-200 bg-white p-1 shadow-lg dark:border-anvil-750 dark:bg-anvil-900">
           {canRerank ? (
             <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); onPick('rerank') }}>
-              Re-rank column
+              Make room between cards
             </button>
           ) : null}
           {canArchive ? (
@@ -965,7 +969,7 @@ function KanbanCard(
             e.stopPropagation()
             props.onPointerDown(e, true)
           }}
-          className="absolute -left-0.5 top-1/2 hidden h-8 w-4 -translate-y-1/2 cursor-grab touch-none items-center justify-center text-anvil-500 group-hover:flex coarse:flex dark:text-anvil-400"
+          className="absolute -left-0.5 top-1/2 hidden h-8 w-4 coarse:after:absolute coarse:after:left-1/2 coarse:after:top-1/2 coarse:after:h-11 coarse:after:w-11 coarse:after:-translate-x-1/2 coarse:after:-translate-y-1/2 coarse:after:content-[''] -translate-y-1/2 cursor-grab touch-none items-center justify-center text-anvil-500 group-hover:flex coarse:flex dark:text-anvil-400"
           data-testid="card-grip"
         >
           <GripVertical className="h-3.5 w-3.5" />

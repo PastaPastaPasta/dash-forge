@@ -13,7 +13,8 @@
  *   (`is:archived`), and "Load older closed items";
  * - the current iteration's dates and progress, with "Move open items to the next iteration"
  *   (§5.4, priced first);
- * - a refused write's reason (the card is back where it was), with the re-rank it may need;
+ * - a refused write's reason (the card is back where it was), with the re-rank it may need
+ *   ("Make room between cards");
  * - the item panel (§5.5), deep-linked as `&item=<id>`.
  *
  * It filters the items and hands the layout the view, the shown items and their placements
@@ -24,7 +25,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle, ArrowDownUp, CalendarRange, KanbanSquare, Lock, RefreshCw, Search, Settings2, Table2, X } from 'lucide-react'
+import { AlertTriangle, ArrowDownUp, CalendarRange, ChevronDown, KanbanSquare, Lock, RefreshCw, Search, Settings2, SlidersHorizontal, Table2, X } from 'lucide-react'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button, buttonClass } from '@/components/ui/button'
@@ -36,6 +37,7 @@ import { useAuth } from '@/contexts/auth-context'
 import { useAsync } from '@/hooks/use-async'
 import { useBoard, useBoardsDeployed, type BoardHookState } from '@/hooks/use-board'
 import { BoardsUnavailable } from './boards-list'
+import { useMinWidth } from '@/hooks/use-prefs'
 import { useParam, withTrailingSlash, type RepoAddress } from '@/hooks/use-query-param'
 import { useSearchParams } from '@/hooks/use-route'
 import { useSdk } from '@/hooks/use-sdk'
@@ -294,6 +296,8 @@ function BoardLoaded({ home, addr, state, spec }: { home: RepoHome; addr: RepoAd
     }
   })
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const changedOptions = changedViewOptions(spec, view, archived)
 
   const refusal = state.refusal
   const rerankCol = refusal?.error instanceof BoardWriteError && refusal.error.refusal === 're-rank' ? refusal.error.column : undefined
@@ -413,20 +417,40 @@ function BoardLoaded({ home, addr, state, spec }: { home: RepoHome; addr: RepoAd
       {usesMe && identity === null ? <p className="-mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">Sign in to filter by @me.</p> : null}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-dense">
-        {!viewsCoverLayouts(spec) || view.layout !== base.layout ? (
-          <LayoutPicker value={view.layout} onChange={(layout) => setParams({ layout: layout === base.layout ? null : layout })} />
-        ) : null}
-        {view.layout !== 'roadmap' ? <GroupPicker spec={spec} view={view} onChange={(group) => onViewChange({ group })} /> : null}
-        {view.layout === 'board' ? <LanePicker spec={spec} view={view} onChange={(lane) => onViewChange({ lane })} /> : null}
-        {view.layout !== 'roadmap' ? <SortPicker spec={spec} value={view.sort} onChange={(sort) => onViewChange({ sort })} /> : null}
-        {view.layout === 'roadmap' ? <DatesPicker spec={spec} view={view} onChange={(date) => onViewChange({ date })} /> : null}
-        <label className="inline-flex items-center gap-1.5 text-anvil-600 dark:text-anvil-300 coarse:min-h-11">
-          <input type="checkbox" checked={archived} onChange={(e) => setParams({ q: withArchived(view.q, e.target.checked) })} className="accent-forge-600" data-testid="show-archived" />
-          Only archived
-        </label>
-        <span className="ml-auto text-[12px] tabular-nums text-anvil-500 dark:text-anvil-400" data-testid="board-shown-count">
+        <button
+          type="button"
+          aria-expanded={optionsOpen}
+          aria-controls="board-view-options"
+          onClick={() => setOptionsOpen((o) => !o)}
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-anvil-300 px-2.5 text-anvil-700 dark:border-anvil-700 dark:text-anvil-200 coarse:min-h-11 sm:hidden"
+          data-testid="view-options-toggle"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+          View options
+          {changedOptions > 0 ? (
+            <span className="rounded-full bg-forge-500/15 px-1.5 text-[11px] font-medium tabular-nums text-forge-800 dark:text-forge-300" data-testid="view-options-changed">
+              {changedOptions}
+              <span className="sr-only"> changed</span>
+            </span>
+          ) : null}
+          <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', optionsOpen && 'rotate-180')} aria-hidden />
+        </button>
+        <span className="ml-auto text-[12px] tabular-nums text-anvil-500 dark:text-anvil-400 sm:order-last" data-testid="board-shown-count">
           {rows.length === 1 ? '1 item' : `${rows.length} items`}
         </span>
+        <div id="board-view-options" className={cn('basis-full flex-wrap items-center gap-x-3 gap-y-2 sm:contents', optionsOpen ? 'flex' : 'hidden')} data-testid="view-options">
+          {!viewsCoverLayouts(spec) || view.layout !== base.layout ? (
+            <LayoutPicker value={view.layout} onChange={(layout) => setParams({ layout: layout === base.layout ? null : layout })} />
+          ) : null}
+          {view.layout !== 'roadmap' ? <GroupPicker spec={spec} view={view} onChange={(group) => onViewChange({ group })} /> : null}
+          {view.layout === 'board' ? <LanePicker spec={spec} view={view} onChange={(lane) => onViewChange({ lane })} /> : null}
+          {view.layout !== 'roadmap' ? <SortPicker spec={spec} value={view.sort} onChange={(sort) => onViewChange({ sort })} /> : null}
+          {view.layout === 'roadmap' ? <DatesPicker spec={spec} view={view} onChange={(date) => onViewChange({ date })} /> : null}
+          <label className="inline-flex items-center gap-1.5 text-anvil-600 dark:text-anvil-300 coarse:min-h-11">
+            <input type="checkbox" checked={archived} onChange={(e) => setParams({ q: withArchived(view.q, e.target.checked) })} className="accent-forge-600" data-testid="show-archived" />
+            Only archived
+          </label>
+        </div>
       </div>
 
       <IterationStrip spec={spec} view={view} state={state} onMove={setBulk} />
@@ -447,7 +471,7 @@ function BoardLoaded({ home, addr, state, spec }: { home: RepoHome; addr: RepoAd
                 setBulk(rerankAction(state, name, ranked.map((c) => ({ id: c.id, repoId: itemById(c.id)?.repoId ?? '' }))))
               }}
             >
-              Re-rank column
+              Make room between cards
             </Button>
           ) : null}
           <button type="button" aria-label="Dismiss" onClick={state.dismissRefusal} className="hit-area rounded p-0.5 hover:bg-danger/10">
@@ -568,6 +592,7 @@ export function filterPlaceholder(spec: BoardSpec): string {
 
 /** The query box: filters as you type (the URL follows a moment later). */
 function FilterBox({ q, placeholder, onChange }: { q: string; placeholder: string; onChange: (q: string) => void }): JSX.Element {
+  const wide = useMinWidth(640)
   const [draft, setDraft] = useState(q)
   const last = useRef(q)
   const changeRef = useRef(onChange)
@@ -602,7 +627,7 @@ function FilterBox({ q, placeholder, onChange }: { q: string; placeholder: strin
       </label>
       <div className="relative flex-1">
         <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden />
-        <Input id="board-filter" value={draft} onChange={(e) => setDraft(e.target.value)} className="pl-8 font-mono text-[13px] placeholder:font-sans placeholder:italic" placeholder={`e.g. ${placeholder}`} data-testid="board-filter" />
+        <Input id="board-filter" value={draft} onChange={(e) => setDraft(e.target.value)} className="pl-8 font-mono text-[13px] placeholder:font-sans placeholder:italic" placeholder={wide ? `e.g. ${placeholder}` : 'Filter'} data-testid="board-filter" />
       </div>
       {draft !== '' ? (
         <Button
@@ -622,15 +647,28 @@ function FilterBox({ q, placeholder, onChange }: { q: string; placeholder: strin
   )
 }
 
-/** The price cue for the writes a drag or a quick add signs at once, with no confirm (F17). */
+/**
+ * The price cue for the writes a drag or a quick add signs at once, with no confirm (F17): the
+ * signer's first write to a card creates it, later ones replace it.
+ */
 function BoardWriteCost({ sealed }: { sealed: boolean }): JSX.Element {
-  const move = priceBoardWrites(1, 0, { sealed })
+  const first = priceBoardWrites(1, 0, { sealed })
+  const later = priceBoardWrites(0, 1, { sealed })
   return (
     <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="board-write-cost">
-      Moving or adding a card writes to Dash Platform at once: about {formatDash(move.dash)} DASH
-      <FiatNote dash={move.dash} /> each. Add item with a title also creates an issue (its cost shows as you type).
+      Your first change to a card ~{formatDash(first.dash)} DASH
+      <FiatNote dash={first.dash} />, later ones ~{formatDash(later.dash)} DASH
     </p>
   )
+}
+
+/** How many of the view options the phone folds away differ from a plain board: shown on their toggle. */
+export function changedViewOptions(spec: BoardSpec, view: SavedView, archived: boolean): number {
+  const board = view.layout === 'board'
+  const grouped = view.layout !== 'roadmap' && (board ? boardGroupOf(spec, view) !== 'status' : (view.group ?? '') !== '')
+  const laned = board && boardLaneOf(spec, view) !== null
+  const sorted = view.layout !== 'roadmap' && view.sort !== undefined && view.sort !== '' && view.sort !== 'rank'
+  return [grouped, laned, sorted, archived].filter(Boolean).length
 }
 
 const PICKER = 'rounded-md border border-anvil-300 bg-white px-2 py-1 text-dense dark:border-anvil-700 dark:bg-anvil-950 coarse:h-11'
@@ -779,7 +817,8 @@ function IterationStrip({ spec, view, state, onMove }: { spec: BoardSpec; view: 
   const rows: BoardRow[] = state.fold.items.filter((p) => p.on && p.archived === null && byId.has(p.id)).map((p) => ({ item: byId.get(p.id)!, placement: p }))
   const points = sumFieldOf(spec, view)
   const p = iterationProgress(rows, spec, field.id, k, points)
-  const pct = p.total === 0 ? 0 : Math.round((p.done / p.total) * 100)
+  if (p.total === 0) return null
+  const pct = Math.round((p.done / p.total) * 100)
   const plan = nextIterationPlan(spec, field.id, state.items.items, state.fold.items, state.now)
   const next = iterationRange(field, k + 1)
   const pointsName = points === null ? null : (fieldById(spec, points)?.name ?? null)
@@ -796,7 +835,7 @@ function IterationStrip({ spec, view, state, onMove }: { spec: BoardSpec; view: 
         </span>
         <span className="tabular-nums" data-testid="iteration-progress">
           {p.done} of {p.total} done
-          {p.points !== null && pointsName !== null ? ` · ${p.donePoints ?? 0} of ${p.points} ${pointsName}` : ''}
+          {p.points !== null && p.points > 0 && pointsName !== null ? ` · ${p.donePoints ?? 0} of ${p.points} ${pointsName}` : ''}
         </span>
       </span>
       {state.can.place && plan !== null && plan.items.length > 0 && next !== null ? (

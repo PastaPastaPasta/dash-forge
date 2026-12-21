@@ -86,6 +86,8 @@ describe('board layout', () => {
     expect(card(5).querySelector('[title="project#5"]')).not.toBeNull()
     // The column sums the view's first number field.
     expect(cols[1]?.querySelector('[data-testid="column-sum"]')?.textContent).toBe('Estimate 7')
+    // No card in Done has an estimate: no "Estimate 0".
+    expect(cols[2]?.querySelector('[data-testid="column-sum"]')).toBeNull()
   })
 
   it('shows a column over its WIP limit in red, with words for screen readers', async () => {
