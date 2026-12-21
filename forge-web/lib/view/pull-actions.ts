@@ -418,27 +418,21 @@ export function policyOf(
  * (`countApprovals` on the head, dismissed reviews out, members at review time; `meetsPolicy`
  * for "N of M"), the same fold {@link pullActions} gates a writer's merge on (its `policy`
  * input is `approvals.policyStatus`). The proved count (`readProvedVerdicts`, RC1 R-16) is
- * display only: an upper bound that folds nothing (re-reviews, dismissals and removed members
- * all count), so where it disagrees with the fold the fold's number stands and the proved one is
- * named "on chain" beside it. Only when the members could not be read (no fold, and the merge is
- * withheld from writers anyway) does the line fall back to the proved count, said to be one.
+ * display only and folds nothing (re-reviews, dismissals and removed members all count): it marks
+ * the fold "verified" where the two agree, and is not shown where they differ, since the fold's
+ * number is the one that gates. Only when the members could not be read (no fold, and the merge
+ * is withheld from writers anyway) does the line fall back to the proved count, and says it may
+ * include reviews that no longer count.
  */
 export interface VerdictSummary {
   readonly tone: 'approved' | 'changes' | 'required' | 'none'
   readonly headline: string
   /** The other counts, e.g. "1 approval" beside "Changes requested"; null when there are none. */
   readonly detail: string | null
-  /** The proved count where it differs from (or stands in for) the fold; null otherwise. */
+  /** Why the count may be high, when the proved count stands in for an unread fold; null otherwise. */
   readonly onChain: string | null
   /** The proved count was read for this head and agrees with the fold. */
   readonly proved: boolean
-}
-
-/** "3 member approvals and 1 change request". */
-function verdictCounts(approvals: number, changes: number): string {
-  const parts = [plural(approvals, 'member approval')]
-  if (changes > 0) parts.push(plural(changes, 'change request'))
-  return parts.join(' and ')
 }
 
 /** The headline for a count alone: "Changes requested", "N approvals" or "No approvals yet". */
@@ -463,7 +457,7 @@ export function verdictSummary(
     return {
       ...countHeadline(chain.approvals, chain.changesRequested > 0),
       detail: null,
-      onChain: `${verdictCounts(chain.approvals, chain.changesRequested)} on Platform. The members couldn't be read, so this is an upper bound: re-reviews, dismissed reviews and members removed since all count.`,
+      onChain: "Couldn't check reviewers' access, so this may count reviews that no longer apply.",
       proved: false,
     }
   }
@@ -471,14 +465,7 @@ export function verdictSummary(
   const c = approvals.changesRequested.length
   const status = approvals.policyStatus === 'unknown' ? null : approvals.policyStatus
   const required = status !== null && status.need > 0 ? `${status.have} of ${plural(status.need, 'required approval')}` : null
-  const agrees = chain !== null && chain.approvals === a && chain.changesRequested === c
-  // A count below the fold's is a node not caught up yet (L-37, or this page's own new review): no
-  // upper bound, so it is not shown.
-  const covers = chain !== null && chain.approvals >= a && chain.changesRequested >= c
-  const base = {
-    onChain: chain !== null && !agrees && covers ?`${verdictCounts(chain.approvals, chain.changesRequested)} on Platform (an upper bound: re-reviews, dismissed reviews and members removed since count there, not here)` : null,
-    proved: agrees,
-  }
+  const base = { onChain: null, proved: chain !== null && chain.approvals === a && chain.changesRequested === c }
   if (c > 0) {
     const others = [a > 0 ? plural(a, 'approval') : '', required ?? ''].filter((x) => x !== '')
     return { ...base, tone: 'changes', headline: 'Changes requested', detail: others.length > 0 ? others.join(' · ') : null }

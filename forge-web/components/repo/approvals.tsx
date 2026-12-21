@@ -113,7 +113,7 @@ function ChangesRequestedBy({ ids }: { ids: readonly string[] }): JSX.Element {
 
 /**
  * The merge box's review count ("2 approvals", "1 of 2 required approvals", "Changes requested"),
- * from the fold, with the proved count where it differs or stands in for an unread fold
+ * from the fold, or from the proved count, with a note, when the fold could not be read
  * (`verdictSummary`). Renders nothing when neither is known.
  */
 const TONE: Record<VerdictSummary['tone'], { readonly icon: LucideIcon; readonly className: string }> = {

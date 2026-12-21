@@ -558,10 +558,8 @@ describe('the merge box review line (RC1 R-16): the fold gates, the proved count
     expect(verdictSummary(fold([]), proved(0), HEAD)).toMatchObject({ tone: 'none', headline: 'No approvals yet', proved: true })
   })
 
-  it('says "N of M required approvals" from the fold, and names a larger proved count "on chain"', () => {
-    const line = verdictSummary(fold([MAINTAINER], [], { requiredApprovals: 2 }), proved(3), HEAD)
-    expect(line).toMatchObject({ tone: 'required', headline: '1 of 2 required approvals', proved: false })
-    expect(line?.onChain).toMatch(/^3 member approvals on Platform \(an upper bound/)
+  it('says "N of M required approvals" from the fold, with no second count when the proved one is larger', () => {
+    expect(verdictSummary(fold([MAINTAINER], [], { requiredApprovals: 2 }), proved(3), HEAD)).toMatchObject({ tone: 'required', headline: '1 of 2 required approvals', onChain: null, proved: false })
     expect(verdictSummary(fold([MAINTAINER, WRITER], [], { requiredApprovals: 2 }), proved(2), HEAD)).toMatchObject({ tone: 'approved', headline: '2 of 2 required approvals', onChain: null })
     // Maintainers only: the writer's approval is in the fold but not in the policy's count.
     expect(verdictSummary(fold([MAINTAINER, WRITER], [], { requiredApprovals: 2 }, 1), null, HEAD)).toMatchObject({ headline: '1 of 2 required approvals', detail: '2 approvals in all' })
@@ -585,10 +583,11 @@ describe('the merge box review line (RC1 R-16): the fold gates, the proved count
     expect(verdictSummary(fold([MAINTAINER]), proved(5, 0, 'ef'.repeat(20)), HEAD)).toMatchObject({ headline: '1 approval', onChain: null, proved: false })
   })
 
-  it('falls back to the proved count, said to be an upper bound, only when the members could not be read', () => {
+  it('falls back to the proved count, in plain words, only when the members could not be read', () => {
     const line = verdictSummary(null, proved(2, 1), HEAD.toUpperCase())
     expect(line).toMatchObject({ tone: 'changes', headline: 'Changes requested', proved: false })
-    expect(line?.onChain).toMatch(/^2 member approvals and 1 change request on Platform\. The members couldn't be read/)
+    expect(line?.onChain).toBe("Couldn't check reviewers' access, so this may count reviews that no longer apply.")
+    expect(line?.onChain).not.toMatch(/upper bound/)
     expect(verdictSummary(null, null, HEAD)).toBeNull()
   })
 })
