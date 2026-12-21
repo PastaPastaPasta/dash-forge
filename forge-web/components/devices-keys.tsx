@@ -9,8 +9,8 @@
 import { PrivateSettingsLink } from '@/components/private-settings-link'
 import { PhraseAdvanced, phraseIsAdvanced } from '@/components/auth/phrase-advanced'
 import Link from 'next/link'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Copy, HardDrive, KeyRound, LifeBuoy, Pencil, ShieldOff } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronRight, Copy, HardDrive, KeyRound, LifeBuoy, Pencil, ShieldOff } from 'lucide-react'
 import { KeyBudgetText } from '@/components/funds-summary'
 import { useAuth } from '@/contexts/auth-context'
 import { Dialog } from '@/components/ui/dialog'
@@ -30,8 +30,10 @@ import { KIND_TEXT, MAX_KEYS_PER_UPDATE, ROLE_TEXT, chunkKeyIds, disableRefusal,
 import { keyKind } from '@/lib/auth/key-watch'
 import { IdentityUpdateNotSentError, WrongMasterKeyError } from '@/lib/auth/limited-key'
 import { KEY_DISABLE_CREDITS, previewCredits } from '@/lib/sdk'
+import { creditsToDash } from '@/lib/sdk/cost'
+import { FiatNote } from '@/components/ui/fiat-note'
 import { readLedger } from '@/lib/spend'
-import { formatDate } from '@/lib/view/format'
+import { creditsAsDash, formatDate } from '@/lib/view/format'
 import { cn, errorMessage } from '@/lib/utils'
 
 export function DevicesKeys(): JSX.Element {
@@ -41,6 +43,7 @@ export function DevicesKeys(): JSX.Element {
   const [labels, setLabels] = useState<Record<number, string>>({})
   const [disabling, setDisabling] = useState<KeyRow | null>(null)
   const [disablingOthers, setDisablingOthers] = useState(false)
+  const [lastDisabled, setLastDisabled] = useState<number | null>(null)
   // Mainnet: disabling a key needs the master key, so the buttons show only once asked for.
   // Opened at once when the page was reached to disable a key (the new-key alert, a scan warning).
   const [arrivedToDisable] = useState(() => typeof window !== 'undefined' && window.location.hash === '#disable')
@@ -101,12 +104,17 @@ export function DevicesKeys(): JSX.Element {
                 <h2 id="forge-keys-title" className="flex items-center gap-2 text-dense font-medium">
                   <KeyRound className="h-4 w-4 text-anvil-500 dark:text-anvil-400" aria-hidden /> Forge keys ({groups.forge.length + groups.retired.length})
                 </h2>
-                <p className="text-[12px] text-anvil-500 dark:text-anvil-400">One per browser, dg or CI runner, each with a budget and an expiry.</p>
+                <p className="text-[12px] text-anvil-500 dark:text-anvil-400">One per browser, dg, CI runner or wallet sign-in.</p>
               </div>
               {groups.forge.length > 0 ? <ul className="divide-y divide-anvil-200 dark:divide-anvil-800">{groups.forge.map(forgeRow)}</ul> : null}
               {groups.retired.length > 0 ? (
-                <details className={cn(groups.forge.length > 0 && 'border-t border-anvil-200 dark:border-anvil-800')} data-testid="key-rows-retired">
-                  <summary className="cursor-pointer px-3 py-2 text-[12px] text-anvil-500 hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100 coarse:flex coarse:min-h-11 coarse:items-center">
+                <details
+                  className={cn('group', groups.forge.length > 0 && 'border-t border-anvil-200 dark:border-anvil-800')}
+                  open={groups.retired.some((r) => r.keyId === lastDisabled) || undefined}
+                  data-testid="key-rows-retired"
+                >
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-[12px] text-anvil-500 hover:text-anvil-800 coarse:min-h-11 dark:text-anvil-400 dark:hover:text-anvil-100 [&::-webkit-details-marker]:hidden">
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
                     {groups.retired.length} expired or disabled
                   </summary>
                   <ul className="divide-y divide-anvil-200 border-t border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800">{groups.retired.map(forgeRow)}</ul>
@@ -115,8 +123,9 @@ export function DevicesKeys(): JSX.Element {
             </section>
           ) : null}
           {groups.other.length > 0 ? (
-            <details className="rounded-lg border border-anvil-200 dark:border-anvil-800" open={groups.other.some((r) => isNew(r.keyId)) || undefined} data-testid="other-keys">
-              <summary className="cursor-pointer px-3 py-2 text-dense font-medium hover:text-anvil-800 dark:hover:text-anvil-100 coarse:flex coarse:min-h-11 coarse:items-center">
+            <details className="group rounded-lg border border-anvil-200 dark:border-anvil-800" open={groups.other.some((r) => isNew(r.keyId)) || undefined} data-testid="other-keys">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-dense font-medium hover:text-anvil-800 coarse:min-h-11 dark:hover:text-anvil-100 [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="h-4 w-4 shrink-0 text-anvil-500 transition-transform group-open:rotate-90 dark:text-anvil-400" aria-hidden />
                 Other keys on your identity ({groups.other.length})
               </summary>
               <ul className="divide-y divide-anvil-200 border-t border-anvil-200 dark:divide-anvil-800 dark:border-anvil-800">
@@ -178,6 +187,7 @@ export function DevicesKeys(): JSX.Element {
           label={labels[disabling.keyId] ?? ''}
           onClose={() => setDisabling(null)}
           onDone={() => {
+            setLastDisabled(disabling.keyId)
             setDisabling(null)
             load()
           }}
@@ -256,34 +266,43 @@ function ForgeKeyRow({
   const disabled = row.disabledAt !== null
   const expired = row.expiresAt !== null && row.expiresAt <= Date.now()
   const meta = [
+    row.kind !== 'forge-limited' ? KIND_TEXT[row.kind] : null,
     row.role === 'forge-contract' ? row.bounds : null,
-    row.budgetTotal !== null ? <><KeyBudgetText remaining={row.budgetLeft} total={row.budgetTotal} /> left</> : null,
-    row.expiresAt !== null ? `${expired ? 'expired' : 'expires'} ${formatDate(row.expiresAt)}` : null,
+    row.budgetTotal !== null ? (
+      <>
+        {row.budgetLeft === null ? '?' : creditsAsDash(Number(row.budgetLeft))} of {creditsAsDash(Number(row.budgetTotal))} DASH left
+        {row.budgetLeft !== null ? <FiatNote dash={creditsToDash(Number(row.budgetLeft))} /> : null}
+      </>
+    ) : 'no budget',
+    row.expiresAt !== null ? `${expired ? 'expired' : 'expires'} ${formatDate(row.expiresAt)}` : 'never expires',
   ].filter((x) => x !== null)
   return (
     <li
       className={cn(
-        'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-3 py-2 text-dense sm:grid-cols-[13rem_minmax(0,1fr)_auto]',
+        'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-3 py-2 text-dense sm:flex',
         disabled && 'opacity-70',
       )}
       data-testid="key-row"
       data-key-id={row.keyId}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:max-w-[45%] sm:shrink-0">
         <span className="font-mono font-medium">#{row.keyId}</span>
         <KeyLabel keyId={row.keyId} label={label} onLabel={onLabel} />
         <KeyChips row={row} fresh={fresh} expired={expired} />
       </div>
-      <p className="col-start-1 text-[12px] text-anvil-600 dark:text-anvil-300 sm:col-start-2 sm:row-start-1" data-testid="key-row-meta">
+      <p className="col-span-2 text-[12px] text-anvil-600 dark:text-anvil-300 sm:min-w-0 sm:flex-1 sm:text-right" data-testid="key-row-meta">
         {meta.map((m, i) => (
-          <span key={i}>
-            {i > 0 ? ' · ' : null}
-            {m}
-          </span>
+          <Fragment key={i}>
+            {i > 0 ? ' ' : null}
+            <span className="sm:whitespace-nowrap">
+              {i > 0 ? '· ' : null}
+              {m}
+            </span>
+          </Fragment>
         ))}
       </p>
       {!disabled && onDisable !== null ? (
-        <div className="col-start-2 row-span-2 row-start-1 justify-self-end sm:col-start-3 sm:row-span-1">
+        <div className="col-start-2 row-start-1 justify-self-end sm:shrink-0">
           {refusal === null ? (
             <Button size="sm" variant="outline" onClick={onDisable} data-testid="key-disable">
               <ShieldOff className="h-3.5 w-3.5" aria-hidden /> Disable

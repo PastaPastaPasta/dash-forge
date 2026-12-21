@@ -269,4 +269,25 @@ describe('Key list layout', () => {
     expect(ids('[data-testid="other-keys"]')[0]).toBe('14')
     expect(host.querySelector('[data-key-id="14"]')!.textContent).toMatch(/New/)
   })
+
+  it('says when a Forge key has no budget or never expires, and what kind it is', async () => {
+    await render()
+    expect(host.querySelector('[data-key-id="10"] [data-testid="key-row-meta"]')!.textContent).toBe('no budget · never expires')
+    expect(host.querySelector('[data-key-id="11"] [data-testid="key-row-meta"]')!.textContent).toBe('wallet sign-in · Forge contract group · no budget · never expires')
+  })
+
+  it('opens the expired and disabled keys after disabling one, so it does not vanish', async () => {
+    await render()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-key-id="10"] [data-testid="key-disable"]')!.click())
+    auth.identityKeys.mockResolvedValueOnce(rows.map((r) => (r.keyId === 10 ? { ...r, disabledAt: 6 } : r)))
+    act(() => button(/^Recovery phrase$/).click())
+    act(() => type(document.querySelector('[data-testid="disable-key-dialog"] textarea')!, WORDS))
+    await act(async () => button(/Sign once & disable/).click())
+    await act(async () => {
+      await Promise.resolve()
+    })
+    const retired = host.querySelector<HTMLDetailsElement>('[data-testid="key-rows-retired"]')!
+    expect(ids('[data-testid="key-rows-retired"]')).toEqual(['12', '10'])
+    expect(retired.open).toBe(true)
+  })
 })

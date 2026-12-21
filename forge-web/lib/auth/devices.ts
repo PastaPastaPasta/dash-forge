@@ -136,14 +136,14 @@ export function keyRows(keys: readonly WasmKey[], budgets: ReadonlyMap<number, b
 export interface KeyGroups {
   /** Forge keys: this browser's first, then new keys, then the live ones newest first. */
   readonly forge: KeyRow[]
-  /** Forge keys that expired or were disabled (this browser's and new keys stay in `forge`). */
+  /** Forge keys that expired or were disabled (this browser's live key and new keys stay in `forge`). */
   readonly retired: KeyRow[]
   /** The identity's other keys (master, wallet, encryption, transfer, other apps'), new ones first. */
   readonly other: KeyRow[]
 }
 
 export function groupKeyRows(rows: readonly KeyRow[], fresh: (keyId: number) => boolean, now: number = Date.now()): KeyGroups {
-  const rank = (r: KeyRow): number => (r.thisBrowser ? 0 : fresh(r.keyId) ? 1 : 2)
+  const rank = (r: KeyRow): number => (r.thisBrowser && r.disabledAt === null ? 0 : fresh(r.keyId) ? 1 : 2)
   const forge: KeyRow[] = []
   const retired: KeyRow[] = []
   const other: KeyRow[] = []

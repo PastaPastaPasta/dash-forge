@@ -147,6 +147,7 @@ describe('Devices & keys', () => {
       r(19, 'forge', { expiresAt: NOW - 1 }),
       r(18, 'forge-contract'),
       r(17, 'forge', { thisBrowser: true }),
+      r(16, 'forge', { thisBrowser: true, disabledAt: 5 }),
       r(15, 'forge'),
       r(14, 'forge', { disabledAt: 5 }),
       r(13, 'forge', { expiresAt: NOW - 1 }),
@@ -157,7 +158,7 @@ describe('Devices & keys', () => {
     ]
     const g = groupKeyRows(rows, (id) => id === 13 || id === 15 || id === 2, NOW)
     expect(g.forge.map((x) => x.keyId)).toEqual([17, 15, 13, 20, 18])
-    expect(g.retired.map((x) => x.keyId)).toEqual([19, 14])
+    expect(g.retired.map((x) => x.keyId)).toEqual([19, 16, 14])
     expect(g.other.map((x) => x.keyId)).toEqual([2, 4, 3, 0])
     expect(groupKeyRows(rows, () => false, NOW).other.map((x) => x.keyId)).toEqual([4, 3, 2, 0])
   })
