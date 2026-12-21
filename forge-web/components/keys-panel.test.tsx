@@ -73,6 +73,7 @@ async function show(): Promise<void> {
   await act(async () => root.render(<KeysPanel />))
 }
 const button = (testId: string): HTMLButtonElement | null => host.querySelector(`[data-testid="${testId}"]`)
+const masterActions = (): HTMLDetailsElement => host.querySelector<HTMLDetailsElement>('[data-testid="key-master-actions"]')!
 const primaries = (): string[] =>
   [...host.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.className.includes('bg-forge-700')).map((b) => b.textContent?.trim() ?? '')
 
@@ -82,12 +83,18 @@ describe('renewal (fresh key made in this browser)', () => {
     expect(button('key-renew-in-wallet')).toBeNull()
     expect(primaries()).toEqual([])
     expect(button('key-renew')?.textContent).toMatch(/Renew key/)
+    // Top up, renew and revoke wait in one closed disclosure; Lock and Sign out stay in view.
+    expect(masterActions().open).toBe(false)
+    expect(masterActions().querySelector('summary')?.textContent).toBe('Top up, renew or revoke this key')
+    expect(masterActions().contains(button('key-renew'))).toBe(true)
+    expect(masterActions().contains(button('key-sign-out'))).toBe(false)
   })
 
   it('makes "Renew key" the next step once due, with the wallet as the quieter way', async () => {
     session.low = true
     await show()
     expect(primaries()).toEqual(['Renew key'])
+    expect(masterActions().open).toBe(true)
     expect(button('key-renew-in-wallet')?.className).not.toMatch(/bg-forge-700/)
     act(() => button('key-renew')!.click())
     expect(useUiStore.getState().loginView).toBe('renew')
@@ -136,7 +143,7 @@ describe('renewal (unlimited wallet key)', () => {
 describe('sign out', () => {
   it('asks first, then forgets the key', async () => {
     await show()
-    const signOut = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Sign out & forget key'))!
+    const signOut = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Sign out')!
     await act(async () => signOut.click())
     await act(async () => Promise.resolve())
     const confirm = document.querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')
