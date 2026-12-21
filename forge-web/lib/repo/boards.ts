@@ -387,18 +387,21 @@ async function sidebarHomes(sdk: EvoSDK, repo: RepoRef): Promise<Map<string, Rep
  * The boards issue or PR `itemId` of `repo` has a card on, whose home is `repo` or another
  * public repository of the same owner (§5.6: a stranger's board naming the issue is never read,
  * nor a private repository's, sealed with a key this page does not hold). The owner's
- * repositories are read first ({@link sidebarHomes}). Then `card.onItem` is read with `item ==`
- * and `repoId ==` the item's repository, so strangers' cards naming the item never crowd out its
- * own boards; and, when the owner has other public repositories, once more with `item ==` alone
- * ({@link ITEM_CARD_PAGES} pages), keeping only theirs. Drive accepts an `in` clause only on an
- * index's last two properties, and `repoId` is second of `onItem`'s four, so `repoId in` is not a
- * query it answers. Deleted boards are left out; closed ones are kept (read-only). Ordered by
- * home repository (`repo` first), then key.
+ * repositories ({@link sidebarHomes}) and `card.onItem` with `item ==` and `repoId ==` the item's
+ * repository are read at once, so strangers' cards naming the item never crowd out its own
+ * boards; then, when the owner has other public repositories, `card.onItem` once more with
+ * `item ==` alone ({@link ITEM_CARD_PAGES} pages), keeping only theirs. Drive accepts an `in`
+ * clause only on an index's last two properties, and `repoId` is second of `onItem`'s four, so
+ * `repoId in` is not a query it answers. Then every board's definition, all at once. Deleted
+ * boards are left out; closed ones are kept (read-only). Ordered by home repository (`repo`
+ * first), then key.
  */
 export async function readItemCards(sdk: EvoSDK, repo: RepoRef, itemId: string): Promise<ItemBoard[]> {
-  const homes = await sidebarHomes(sdk, repo)
   const orderBy: DocumentQuery['orderBy'] = [['repoId', 'asc'], ['board', 'asc']]
-  const docs = await readPages(sdk, repoSource(repo).targetQuery(DOC.card, { where: [['item', '==', itemId], ['repoId', '==', repo.repoId]], orderBy }), ITEM_CARD_PAGES)
+  const [homes, docs] = await Promise.all([
+    sidebarHomes(sdk, repo),
+    readPages(sdk, repoSource(repo).targetQuery(DOC.card, { where: [['item', '==', itemId], ['repoId', '==', repo.repoId]], orderBy }), ITEM_CARD_PAGES),
+  ])
   if ([...homes.keys()].some((h) => h !== repo.repoId)) {
     const others = await readPages(sdk, repoSource(repo).targetQuery(DOC.card, { where: [['item', '==', itemId]], orderBy }), ITEM_CARD_PAGES)
     docs.push(...others.filter((d) => asIdentifierString(d['repoId']) !== repo.repoId))
@@ -408,7 +411,7 @@ export async function readItemCards(sdk: EvoSDK, repo: RepoRef, itemId: string):
     const home = asIdentifierString(d['repoId'])
     if (homes.has(home)) byHome.set(home, [...(byHome.get(home) ?? []), d])
   }
-  const out: ItemBoard[] = []
+  const onBoards: { readonly home: RepoRef; readonly key: number; readonly docs: PlainDocument[] }[] = []
   for (const [homeId, homeDocs] of [...byHome].sort(([a], [b]) => (a === repo.repoId ? -1 : b === repo.repoId ? 1 : compareStrings(a, b)))) {
     const home = homes.get(homeId) as RepoRef
     const byKey = new Map<number, PlainDocument[]>()
@@ -416,14 +419,16 @@ export async function readItemCards(sdk: EvoSDK, repo: RepoRef, itemId: string):
       const key = u32Of(d, 'board')
       if (key !== null && key > 0) byKey.set(key, [...(byKey.get(key) ?? []), d])
     }
-    for (const [key, keyDocs] of [...byKey].sort(([a], [b]) => a - b)) {
-      const board = await readBoardDefinition(sdk, home, key)
-      if (board === null || board.state === 'deleted') continue
-      const onBoard = await cardsOf(home, keyDocs)
-      out.push({ home, board, cards: onBoard, card: newestCards(onBoard).get(itemId) ?? null })
-    }
+    for (const [key, keyDocs] of [...byKey].sort(([a], [b]) => a - b)) onBoards.push({ home, key, docs: keyDocs })
   }
-  return out
+  const out = await Promise.all(
+    onBoards.map(async ({ home, key, docs: keyDocs }): Promise<ItemBoard | null> => {
+      const [board, onBoard] = await Promise.all([readBoardDefinition(sdk, home, key), cardsOf(home, keyDocs)])
+      if (board === null || board.state === 'deleted') return null
+      return { home, board, cards: onBoard, card: newestCards(onBoard).get(itemId) ?? null }
+    }),
+  )
+  return out.filter((e): e is ItemBoard => e !== null)
 }
 
 /**

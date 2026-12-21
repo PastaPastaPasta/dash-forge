@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Request } from '@playwright/test'
-import { atRoute, collectPageErrors, DAPI_METHOD, DAPI_RESEND_SLACK, decodeDocumentsRequest, DEMO, E2E_DEVNET, EMPTY, repoUrl, shot, showcaseRepo, waitForRepoResolved, skipWithoutFixture } from './helpers'
+import { atRoute, collectPageErrors, DAPI_METHOD, DAPI_RESEND_SLACK, decodeDocumentsRequest, DEMO, isBoardsRailRead, E2E_DEVNET, EMPTY, repoUrl, shot, showcaseRepo, waitForRepoResolved, skipWithoutFixture } from './helpers'
 import { quorumGuardLong } from './quorum-sync'
 import { loadSeedPulls } from './seed-summary'
 
@@ -76,15 +76,26 @@ const PROFILE_COLD = 11 + DAPI_RESEND_SLACK
  */
 const COLUMN_WALK_MAX = 30
 
-type DapiRequest = { readonly method: string; readonly body: Buffer | null }
+type DapiRequest = { readonly method: string; readonly body: Buffer | null; readonly at: number; end: number | null }
 
-/** Requests `page` sends to DAPI from now on, each with its body (decoded where a check needs it). */
+/** Requests `page` sends to DAPI from now on, each with its body (decoded where a check needs it) and when it went out and ended. */
 function recordDapi(page: Page): { readonly all: () => DapiRequest[] } {
   const seen: DapiRequest[] = []
+  const open = new Map<Request, DapiRequest>()
   page.on('request', (r: Request) => {
     const method = DAPI_METHOD.exec(r.url())?.[1]
-    if (method !== undefined) seen.push({ method, body: r.postDataBuffer() })
+    if (method === undefined) return
+    const row: DapiRequest = { method, body: r.postDataBuffer(), at: Date.now(), end: null }
+    seen.push(row)
+    open.set(r, row)
   })
+  const ended = (r: Request): void => {
+    const row = open.get(r)
+    if (row !== undefined) row.end = Date.now()
+    open.delete(r)
+  }
+  page.on('requestfinished', ended)
+  page.on('requestfailed', ended)
   return { all: () => seen }
 }
 
@@ -257,9 +268,9 @@ test.describe('page request budget (S-1)', () => {
    * Bot badges (UPDATE-1 `profile.bot`): a thread reads its participants' profiles in one batch
    * once its data is in (one `$ownerId in` query, and one more for the operators any of them
    * name), never once per author or per render wave. And the sidebar's Boards section (boards.md
-   * §5.6), even where it starts in view, reads no `card` or `board` within the cold load: it waits
-   * for a scroll, or for the page to be idle a while (`useDeferredInView`), on a network with
-   * boards (testnet) as on one without.
+   * §5.6), even where it starts in view, reads nothing alongside the thread's own load: its first
+   * read (the owner's repositories and the item's `card`s, at once) goes out only once no other
+   * DAPI read is in flight (`useDeferredInView`), and its reads stay out of the thread's budget.
    */
   test('pb-6. an issue thread and a PR conversation read the bot badges in at most 2 profile queries', async ({ browser }) => {
     const merged = loadSeedPulls().merged
@@ -273,14 +284,28 @@ test.describe('page request budget (S-1)', () => {
       const dapi = recordDapi(page)
       await page.goto(url, { waitUntil: 'domcontentloaded' })
       await expect(ready(page)).toBeVisible({ timeout: 90_000 })
+      const readyAt = Date.now()
       await settle(page)
       const all = dapi.all()
       const profileReads = all.filter((r) => r.method === 'getDocuments' && decodeDocumentsRequest(r.body)?.documentType === 'profile')
-      const boardReads = all.filter((r) => r.method === 'getDocuments' && ['card', 'board'].includes(decodeDocumentsRequest(r.body)?.documentType ?? ''))
-      expect(boardReads.length, `${label}: the sidebar's Boards read waits past the cold load`).toBe(0)
-      test.info().annotations.push({ type: 'dapi', description: `${label}: ${all.length} ${summary(all)}; profile reads ${profileReads.length}` })
+      const sidebarReads = all.filter((r) => isBoardsRailRead(r.method, r.body))
+      const own = all.filter((r) => !sidebarReads.includes(r))
+      // where the network has boards and the section is in view, it read within the settle, not seconds later
+      const rail = page.getByTestId('item-boards')
+      const railInView = (await rail.count()) > 0 && (await rail.first().evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return box.top < window.innerHeight && box.bottom > 0
+      }))
+      if (railInView) expect(sidebarReads.length, `${label}: the sidebar's Boards read once the thread's reads answered`).toBeGreaterThan(0)
+      if (sidebarReads.length > 0) {
+        const sidebarFrom = Math.min(...sidebarReads.map((r) => r.at))
+        // ...with none of the thread's reads in flight, unless the page never went quiet and the 8 s fallback sent it
+        const alongside = own.filter((r) => r.at < sidebarFrom && (r.end === null || r.end > sidebarFrom))
+        if (sidebarFrom - readyAt < 7_000) expect(alongside.length, `${label}: the sidebar's Boards read waits until the thread's own reads have answered: ${summary(alongside)}`).toBe(0)
+      }
+      test.info().annotations.push({ type: 'dapi', description: `${label}: ${own.length} ${summary(own)}; profile reads ${profileReads.length}; sidebar boards ${sidebarReads.length}` })
       expect(profileReads.length, `${label}: the bot badges' profile reads`).toBeLessThanOrEqual(2)
-      expect(all.length, summary(all)).toBeLessThanOrEqual(COLD_BUDGET)
+      expect(own.length, summary(own)).toBeLessThanOrEqual(COLD_BUDGET)
       expect(errors, errors.join('\n')).toEqual([])
       await context.close()
     }
