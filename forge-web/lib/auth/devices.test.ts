@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { MAX_KEYS_PER_UPDATE, boundsText, chunkKeyIds, disableRefusal, keyKindOf, keyRole, keyRows, otherKeysToDisable, readKeyLabels, writeKeyLabel } from './devices'
+import { MAX_KEYS_PER_UPDATE, boundsText, chunkKeyIds, disableRefusal, groupKeyRows, keyKindOf, keyRole, keyRows, otherKeysToDisable, readKeyLabels, writeKeyLabel } from './devices'
+import type { KeyRow } from './devices'
 import type { WasmKey } from '../sdk/facade'
 
 const forge = { core: 'C', collab: 'L', community: 'M', group: 'G' } as never
@@ -135,5 +136,29 @@ describe('Devices & keys', () => {
     expect(readKeyLabels('devnet', 'b')).toEqual({})
     writeKeyLabel('devnet', 'a', 5, '')
     expect(readKeyLabels('devnet', 'a')).toEqual({ 6: 'x'.repeat(40) })
+  })
+
+  it('groups Forge keys: this browser, new, then live newest first; expired and disabled apart; other keys last', () => {
+    const NOW = 1_000_000
+    const r = (keyId: number, role: KeyRow['role'], o: Partial<KeyRow> = {}): KeyRow =>
+      ({ keyId, role, kind: 'forge-limited', bounds: '', current: false, purpose: 0, level: 2, disabledAt: null, budgetTotal: null, budgetLeft: null, expiresAt: null, thisBrowser: false, ...o }) as KeyRow
+    const rows = [
+      r(20, 'forge'),
+      r(19, 'forge', { expiresAt: NOW - 1 }),
+      r(18, 'forge-contract'),
+      r(17, 'forge', { thisBrowser: true }),
+      r(15, 'forge'),
+      r(14, 'forge', { disabledAt: 5 }),
+      r(13, 'forge', { expiresAt: NOW - 1 }),
+      r(4, 'encryption', { purpose: 1 }),
+      r(3, 'transfer', { purpose: 3 }),
+      r(2, 'signing'),
+      r(0, 'master', { level: 0 }),
+    ]
+    const g = groupKeyRows(rows, (id) => id === 13 || id === 15 || id === 2, NOW)
+    expect(g.forge.map((x) => x.keyId)).toEqual([17, 15, 13, 20, 18])
+    expect(g.retired.map((x) => x.keyId)).toEqual([19, 14])
+    expect(g.other.map((x) => x.keyId)).toEqual([2, 4, 3, 0])
+    expect(groupKeyRows(rows, () => false, NOW).other.map((x) => x.keyId)).toEqual([4, 3, 2, 0])
   })
 })

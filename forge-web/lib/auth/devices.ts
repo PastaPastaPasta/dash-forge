@@ -132,6 +132,33 @@ export function keyRows(keys: readonly WasmKey[], budgets: ReadonlyMap<number, b
     .sort((a, b) => Number(a.disabledAt !== null) - Number(b.disabledAt !== null) || b.keyId - a.keyId)
 }
 
+/** How Devices & keys groups the rows. */
+export interface KeyGroups {
+  /** Forge keys: this browser's first, then new keys, then the live ones newest first. */
+  readonly forge: KeyRow[]
+  /** Forge keys that expired or were disabled (this browser's and new keys stay in `forge`). */
+  readonly retired: KeyRow[]
+  /** The identity's other keys (master, wallet, encryption, transfer, other apps'), new ones first. */
+  readonly other: KeyRow[]
+}
+
+export function groupKeyRows(rows: readonly KeyRow[], fresh: (keyId: number) => boolean, now: number = Date.now()): KeyGroups {
+  const rank = (r: KeyRow): number => (r.thisBrowser ? 0 : fresh(r.keyId) ? 1 : 2)
+  const forge: KeyRow[] = []
+  const retired: KeyRow[] = []
+  const other: KeyRow[] = []
+  for (const r of rows) {
+    if (!DISABLEABLE.has(r.role)) other.push(r)
+    else if (rank(r) === 2 && (r.disabledAt !== null || (r.expiresAt !== null && r.expiresAt <= now))) retired.push(r)
+    else forge.push(r)
+  }
+  const newest = (a: KeyRow, b: KeyRow): number => b.keyId - a.keyId
+  forge.sort((a, b) => rank(a) - rank(b) || newest(a, b))
+  retired.sort(newest)
+  other.sort((a, b) => Number(fresh(b.keyId)) - Number(fresh(a.keyId)))
+  return { forge, retired, other }
+}
+
 /**
  * Why this page can't disable `row`, or null when it can. The master key can't be disabled at
  * all; this browser's own keys go through Revoke (which also forgets them here); the encryption
