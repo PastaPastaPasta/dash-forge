@@ -14,6 +14,7 @@ import { shellWord } from '../view/repo-commands'
 import type { StorageProfile } from '../storage/profiles'
 import {
   LATEST_RELEASE,
+  PINATA_RELEASE,
   PRIVATE_MIRROR_RELEASE,
   GithubCheckError,
   mirrorCliCommands,
@@ -466,10 +467,11 @@ describe('mirrorCliCommands', () => {
 })
 
 describe('LATEST_RELEASE', () => {
-  it("matches action/action.yml's version default, and a later release names PRIVATE_MIRROR_RELEASE", () => {
+  it("matches action/action.yml's version default, which has private mirrors and Pinata", () => {
     const yml = readFileSync(resolve(__dirname, '../../../action/action.yml'), 'utf8')
     const version = /\n  version:\n(?:    .*\n)*?    default: "([^"]*)"/.exec(yml)?.[1]
     expect(`v${version}`).toBe(LATEST_RELEASE)
-    if (LATEST_RELEASE !== 'v0.3.2') expect(PRIVATE_MIRROR_RELEASE).not.toBeNull()
+    expect(PRIVATE_MIRROR_RELEASE).not.toBeNull()
+    expect(PINATA_RELEASE).not.toBeNull()
   })
 })

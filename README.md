@@ -8,7 +8,7 @@
 |---|---|
 | **Mainnet** | Live since 2026-11-24 at **[forge.dashhq.org](https://forge.dashhq.org)**. Real DASH. |
 | **Testnet** | Live at **[testnet-forge.dashhq.org](https://testnet-forge.dashhq.org)**. Free test DASH; the network can be reset. |
-| **Binaries** | The latest release, [v0.3.2](https://github.com/PastaPastaPasta/dash-forge/releases/tag/v0.3.2) (2026-11-27), works on **mainnet** and **testnet**. Testnet stays its default network ([release notes](docs/releases/v0.3.2.md)). |
+| **Binaries** | The latest release, [v0.4.0](https://github.com/PastaPastaPasta/dash-forge/releases/tag/v0.4.0) (2026-12-21), works on **mainnet** and **testnet**. Mainnet is now its default network; v0.3.2 used testnet ([release notes](docs/releases/v0.4.0.md#upgrading-from-v032)). |
 
 [Networks](docs/networks.md) has contract ids and history.
 
@@ -22,7 +22,7 @@ Then **New → Repository**, and **Settings → Storage** to choose where code i
 
 ## Use it from the terminal
 
-`dg` is a `gh`-style CLI, and `git-remote-dash` lets plain git use `dash://` URLs. Install both from the latest release ([v0.3.2](docs/releases/v0.3.2.md); the script checks the release archive's SHA-256 and installs into `~/.local/bin`):
+`dg` is a `gh`-style CLI, and `git-remote-dash` lets plain git use `dash://` URLs. Install both from the latest release ([v0.4.0](docs/releases/v0.4.0.md); the script checks the release archive's SHA-256 and installs into `~/.local/bin`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh
@@ -40,7 +40,7 @@ Clone and push with plain git: `git clone dash://<owner>/<repo>`, `git push` (to
 
 Without git-remote-dash, public repositories clone over plain HTTPS: `git clone https://git-forge.dashhq.org/<owner>/<repo>.git` (testnet: `testnet-git-forge.dashhq.org`). **This mirror is centralized:** one read-only server run by dashhq, an optional convenience. `dash://` with git-remote-dash is the decentralized path, and `dg verify-mirror <url>` checks the mirror against Dash Platform ([forge-gateway](docs/hosting/forge-gateway.md)).
 
-- **Network:** `--network mainnet` on the first sign-in makes mainnet your default for `dg` and `git`. Without it, a `dg` newer than v0.3.2 uses mainnet when nothing is set, and v0.3.2 uses testnet. For testnet (free test DASH), sign in with `--network testnet`; to do that with your wallet, install the `-testnet.apk` from [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0).
+- **Network:** `--network mainnet` on the first sign-in makes mainnet your default for `dg` and `git`. Without it, `dg` v0.4.0 and later use mainnet when nothing is set; v0.3.2 and earlier use testnet. For testnet (free test DASH), sign in with `--network testnet`; to do that with your wallet, install the `-testnet.apk` from [DashPay for Android 12.1.0](https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0).
 - **Other installs:** Windows, manual downloads, attestations and building from source (Rust, `protoc` 25+ and, on Linux, a C compiler, `pkg-config` and the OpenSSL headers) are in [INSTALL.md](docs/INSTALL.md#build-from-source).
 
 <details>

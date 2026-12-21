@@ -413,7 +413,7 @@ function InstallSheet({ open, onClose }: { open: boolean; onClose: () => void })
             .
           </p>
           <p className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">
-            Sign in for this network with <span className="font-mono">dg auth login {dgNetworkFlags(ACTIVE_NETWORK)}</span>: it records the network as your default. A dg newer than v0.3.2 uses mainnet when nothing is set; v0.3.2 uses testnet.
+            Sign in for this network with <span className="font-mono">dg auth login {dgNetworkFlags(ACTIVE_NETWORK)}</span>: it records the network as your default. From v0.4.0, dg uses mainnet when nothing is set; v0.3.2 and earlier use testnet.
           </p>
         </div>
         <details>
