@@ -17,7 +17,7 @@ import { shortId } from '@/lib/utils'
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
 
-const { AssigneePicker, LabelPicker, MilestonePicker, labelsConfirm } = await import('./target-rail')
+const { AssigneePicker, LabelPicker, MilestonePicker, assigneesConfirm, labelsConfirm } = await import('./target-rail')
 const { STANDARD_LABELS } = await import('@/lib/repo')
 const { AssigneeAvatars } = await import('./issue-bits')
 const { LabelFilter } = await import('./list-controls')
@@ -238,5 +238,16 @@ describe('labels confirm', () => {
   it('names the standard labels it creates first', () => {
     expect(labelsConfirm({ add: ['bug', 'triage'], remove: [] }, ['bug']).description).toContain('It first creates "bug" for this repo.')
     expect(labelsConfirm({ add: ['bug'], remove: [] }).description).not.toContain('creates')
+  })
+})
+
+describe('assignees confirm', () => {
+  it('names each person as the page does, and a short id only for one without a name', () => {
+    const names = new Map([[A, 'w18contrib.dash']])
+    const nameOf = (id: string): string => names.get(id) ?? shortId(id)
+    const two = assigneesConfirm({ add: [A, B], remove: [] }, nameOf)
+    expect(two.description).toContain(`assigns w18contrib.dash, ${shortId(B)}.`)
+    expect(two.description).not.toContain(A)
+    expect(assigneesConfirm({ add: [], remove: [A] }, nameOf).description).toContain('unassigns w18contrib.dash.')
   })
 })

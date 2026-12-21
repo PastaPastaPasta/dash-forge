@@ -510,10 +510,10 @@ export function labelsConfirm(change: SetChange, created: readonly string[] = []
   }
 }
 
-/** The confirm for an assignee picker's change. */
-export function assigneesConfirm(change: SetChange): { title: string; description: string; label: string } {
+/** The confirm for an assignee picker's change, each person named by `nameOf` (a DPNS name once read). */
+export function assigneesConfirm(change: SetChange, nameOf: (id: string) => string = shortId): { title: string; description: string; label: string } {
   const n = change.add.length + change.remove.length
-  const parts = [change.add.length > 0 ? `assigns ${nameList(change.add, shortId)}` : null, change.remove.length > 0 ? `unassigns ${nameList(change.remove, shortId)}` : null].filter((x) => x !== null)
+  const parts = [change.add.length > 0 ? `assigns ${nameList(change.add, nameOf)}` : null, change.remove.length > 0 ? `unassigns ${nameList(change.remove, nameOf)}` : null].filter((x) => x !== null)
   const one = n === 1
   return {
     title: one ? (change.add.length === 1 ? 'Assign' : 'Remove assignee') : `Change ${n} assignees`,

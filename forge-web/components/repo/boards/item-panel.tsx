@@ -29,6 +29,7 @@ import { LoadingBlock } from '@/components/ui/states'
 import { useAuth } from '@/contexts/auth-context'
 import type { BoardHookState } from '@/hooks/use-board'
 import { useAsync } from '@/hooks/use-async'
+import { usePersonLabels } from '@/hooks/use-dpns-name'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
 import { useSdk } from '@/hooks/use-sdk'
@@ -201,13 +202,14 @@ function ItemBody({ state, spec, item, placement, home, addr, labels, onClose }:
   const byName = new Map((detail.data?.labels ?? []).map((l) => [l.name, l]))
   for (const [n, d] of labels ?? []) if (!byName.has(n)) byName.set(n, d)
   const target = { id: item.id, number: item.number }
+  const nameOf = usePersonLabels(pending?.kind === 'assignees' ? [...pending.change.add, ...pending.change.remove] : [])
   const confirmText =
     pending === null
       ? null
       : pending.kind === 'labels'
         ? labelsConfirm(pending.change)
         : pending.kind === 'assignees'
-          ? assigneesConfirm(pending.change)
+          ? assigneesConfirm(pending.change, nameOf)
           : { title: `Create label "${pending.name}"`, description: 'Defines the label for this repo and applies it to this item.', label: 'Sign & create' }
   const pendingCost =
     pending === null ? null : pending.kind === 'defineLabel' ? sumPreviews([previewCreate('label', { name: pending.name, color: pending.color, description: pending.description }), previewCreate('event')]) : sumPreviews([...pending.change.add, ...pending.change.remove].map(() => previewCreate('event')))

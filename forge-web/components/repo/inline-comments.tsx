@@ -187,6 +187,7 @@ export function InlineCommentsProvider({
   const [shownLines, setShownLines] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map())
   const [selection, setSelection] = useState<LineSelection | null>(null)
   const [unsent] = useState(() => new UnsentDrafts())
+  const signedIn = useAuth().identity !== null
   // The unsent line comment belongs to the open selection: another line (or none) drops it.
   const selectionKey = selection === null ? null : unsentKeyOf(pullId, selection)
   useEffect(() => {
@@ -266,6 +267,7 @@ export function InlineCommentsProvider({
   const value = useMemo<InlineComments>(
     () => ({
       canComment: writeBlock === null,
+      offer: writeBlock === null && signedIn,
       start: (path, side, line, extend = false) => {
         if (writeBlock !== null) return
         const next = extendSelection(selection, path, side, line, extend)
@@ -316,7 +318,7 @@ export function InlineCommentsProvider({
     }),
     // threadProps is rebuilt from the listed values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [placed, selection, ranges, pendingAt, pending, repo, pullId, headOid, onPosted, report, writeBlock, actions, suggestions, unsent, commentedPaths],
+    [placed, selection, ranges, pendingAt, pending, repo, pullId, headOid, onPosted, report, writeBlock, signedIn, actions, suggestions, unsent, commentedPaths],
   )
 
   return (
@@ -386,6 +388,11 @@ export function InlineCommentsProvider({
             ))}
           </div>
         </details>
+      ) : null}
+      {value.offer ? (
+        <p className="mb-2 hidden text-[12px] text-anvil-600 coarse:block dark:text-anvil-400" data-testid="inline-tap-hint">
+          Tap a line number to comment on that line.
+        </p>
       ) : null}
       {children}
     </InlineCommentsContext.Provider>
