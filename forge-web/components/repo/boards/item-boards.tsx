@@ -3,7 +3,8 @@
 /**
  * The issue and pull request sidebar's "Boards" (design `docs/design/boards.md` §5.6, GitHub's
  * "Projects"): each board the item is on whose home is its repository or another public one of
- * the same owner (`useItemBoards`), with a link to it and the item's Status and custom fields
+ * the same owner (`useItemBoards`), its own repository's boards whose sources show it included,
+ * with a link to it and the item's Status and custom fields
  * there, edited in place by that board's members (one card write each, as on the board); and,
  * for the repository's members who place cards, "Add to board" for its other open boards.
  *

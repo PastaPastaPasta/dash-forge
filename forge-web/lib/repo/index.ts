@@ -204,6 +204,7 @@ export {
   readItemCardDocs,
   readCardsSince,
   readItemCards,
+  withSourcedBoards,
   subscribeBoardWrites,
   type BoardCard,
   type BoardRead,

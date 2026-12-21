@@ -432,6 +432,21 @@ export async function readItemCards(sdk: EvoSDK, repo: RepoRef, itemId: string):
 }
 
 /**
+ * `entries` with `repo`'s other boards that show `item` through their sources (§2.4: a sourced
+ * item is on the board with no card), card-less, after `repo`'s own entries in key order.
+ */
+export function withSourcedBoards(entries: readonly ItemBoard[], boards: readonly BoardView[], repo: RepoRef, item: BoardItem, now: number): ItemBoard[] {
+  const held = new Set(entries.filter((e) => e.home.repoId === repo.repoId).map((e) => e.board.key))
+  const sourced = boards
+    .filter((b) => b.state !== 'deleted' && b.spec !== null && !held.has(b.key))
+    .map((board): ItemBoard => ({ home: repo, board, cards: [], card: null }))
+    .filter((e) => itemPlacement(e, item, now)?.on === true)
+  if (sourced.length === 0) return [...entries]
+  const own = [...entries.filter((e) => e.home.repoId === repo.repoId), ...sourced].sort((a, b) => a.board.key - b.board.key)
+  return [...own, ...entries.filter((e) => e.home.repoId !== repo.repoId)]
+}
+
+/**
  * Where `item` shows on `entry`'s board (§2.4): its column, rank, archive state and field values,
  * folded as the board page folds it; null when the board's definition did not open.
  */

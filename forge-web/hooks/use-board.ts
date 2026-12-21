@@ -57,6 +57,7 @@ import {
   readBoards,
   readCardsSince,
   readItemCards,
+  withSourcedBoards,
   removeItems,
   repoContractIds,
   repoKey,
@@ -687,7 +688,8 @@ export function useItemBoards(repo: RepoRef, item: BoardItem | null, { read = tr
   }
   const state = useAsync(
     async () => {
-      const entries = await readItemCards(sdk!, repo, item!.id)
+      const [carded, boards] = await Promise.all([readItemCards(sdk!, repo, item!.id), readBoards(sdk!, repo).catch(() => null)])
+      const entries = boards === null ? carded : withSourcedBoards(carded, boards, repo, item!, Date.now())
       keepItemBoards(seenKey, repo, generation, entries)
       const out = placed(entries)
       freshReads.add(out)
