@@ -6,8 +6,8 @@
  * column; `#12`, `owner/name#12` or an issue or PR link of this app adds that existing item. A card
  * from a private home repository for another repository's item is confirmed first (§3.3). In a
  * column of a field (or a swimlane of one) the item's value of that field is set too. An item
- * already on the board is moved here instead, and a place it already holds (or one a closed item
- * cannot take, §2.4) is said, never written.
+ * already on the board is moved here instead (to the column's bottom, as a drop there), and a
+ * place it already holds (or one a closed item cannot take, §2.4) is said, never written.
  */
 
 import { useEffect, useId, useRef, useState } from 'react'
@@ -17,16 +17,18 @@ import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { useConfirmAction } from '@/components/ui/confirm-action'
 import { Input } from '@/components/ui/input'
+import { useAuth } from '@/contexts/auth-context'
 import type { BoardHookState } from '@/hooks/use-board'
 import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
-import { crossRepoCardNeedsConfirm, parseItemReference, repoContractIds, resolveItemByNumber, type CardItem, type CardPatch, type RankedCard, type RepoRef } from '@/lib/repo'
+import { crossRepoCardNeedsConfirm, parseItemReference, rankAtBottom, repoContractIds, resolveItemByNumber, type BoardCard, type CardItem, type CardPatch, type RankedCard, type RepoRef } from '@/lib/repo'
 import { readRepoById, repoRefOf, resolveAnyRepoWith } from '@/lib/repo/resolveRepo'
-import type { BoardFold, BoardItem, BoardSpec, FieldValue } from '@/lib/rules/boards'
+import { CARD_ARCHIVED, CARD_REMOVED, newestCards, parseFieldValues, type BoardFold, type BoardItem, type BoardSpec, type FieldValue, type Placement } from '@/lib/rules/boards'
 import { previewCreate, priceBoardWrites, sumPreviews } from '@/lib/sdk'
 import { cn, errorMessage } from '@/lib/utils'
 
 import { CROSS_REPO_CONFIRM, GuardDeclined } from './use-guarded-board'
+import { rankedColumn } from './view-state'
 
 /** What quick add's text asks for: a new issue's title, or an existing item by number. */
 export type QuickAddPlan =
@@ -54,30 +56,51 @@ export interface QuickAddTarget {
 }
 
 /**
- * What placing an item read on the board in `target` changes (§2.4): `add` an item not shown,
- * `move` one shown elsewhere (`from` its column, null when only a field changes), or nothing:
- * `here` it already is, or `closed` (a closed item stays in Done). `to` is the column it then
- * shows in, and `redirected` when that is Done rather than the target's column.
+ * What placing an item in `target` changes (§2.4): `add` an item not shown, `move` one shown
+ * elsewhere (`from` its column, null when only a field changes), or nothing: `here` it already
+ * is, or `closed` (a closed item stays in Done). `to` is the column it then shows in,
+ * `redirected` when that is Done rather than the target's column, and `col` the column the card
+ * is written with (null: its column is left as it is). A closed item's card never names a column
+ * before Done.
  */
 export type QuickAddEffect =
-  | { readonly kind: 'add'; readonly to: string }
-  | { readonly kind: 'move'; readonly from: string | null; readonly to: string; readonly redirected: boolean }
+  | { readonly kind: 'add'; readonly to: string; readonly col: number | null }
+  | { readonly kind: 'move'; readonly from: string | null; readonly to: string; readonly redirected: boolean; readonly col: number | null }
   | { readonly kind: 'here' }
   | { readonly kind: 'closed'; readonly done: string }
 
 const columnName = (spec: BoardSpec, col: number): string => spec.columns.find((c) => c.id === col)?.name ?? 'No status'
 
-export function quickAddEffect(spec: BoardSpec, fold: BoardFold | null, item: BoardItem | undefined, target: QuickAddTarget): QuickAddEffect {
-  const closed = item !== undefined && item.state !== 'open'
+/**
+ * Where the board shows item `id`: the fold's placement, or for an item the board has not read
+ * (a card newer than its last read, or an item it could not find), its newest card's, so an item
+ * a card already places is never "new".
+ */
+export function placementOf(spec: BoardSpec, fold: BoardFold | null, cards: readonly BoardCard[], id: string): Placement | undefined {
+  const folded = fold?.items.find((p) => p.id === id)
+  if (folded !== undefined) return folded
+  const card = newestCards(cards).get(id)
+  if (card === undefined) return undefined
+  const col = card.col !== null && spec.columns.some((c) => c.id === card.col) ? card.col : spec.def
+  const removed = card.state === CARD_REMOVED
+  return { id, on: !removed, sourced: false, removed, card: card.id, col, rank: card.rank ?? '', archived: card.state === CARD_ARCHIVED ? 'card' : null, fields: parseFieldValues(card.f, spec) }
+}
+
+/** `closed`: whether the item is closed or merged; null when not known (an item in Done or past it then stays there). */
+export function quickAddEffect(spec: BoardSpec, p: Placement | undefined, closed: boolean | null, target: QuickAddTarget): QuickAddEffect {
   const order = (col: number): number => spec.columns.findIndex((c) => c.id === col)
-  const lands = (col: number): number => (closed && order(spec.done) >= 0 && order(col) < order(spec.done) ? spec.done : col)
-  const p = item === undefined ? undefined : fold?.items.find((x) => x.id === item.id)
-  if (p === undefined || !p.on || p.archived !== null) return { kind: 'add', to: target.col === null ? target.name : columnName(spec, lands(target.col)) }
+  const beforeDone = (col: number): boolean => order(spec.done) >= 0 && order(col) < order(spec.done)
+  const lands = (col: number): number => (closed === true && beforeDone(col) ? spec.done : col)
+  if (p === undefined || !p.on || p.archived !== null) {
+    const col = target.col === null ? null : lands(target.col)
+    return { kind: 'add', to: col === null ? target.name : columnName(spec, col), col }
+  }
   const want = target.col ?? p.col
+  if (closed === null && beforeDone(want) && !beforeDone(p.col)) return { kind: 'closed', done: columnName(spec, p.col) }
   const to = lands(want)
   const redirected = to !== want
-  if (to !== p.col) return { kind: 'move', from: columnName(spec, p.col), to: columnName(spec, to), redirected }
-  if (Object.entries(target.fields).some(([f, v]) => (p.fields[f] ?? null) !== v)) return { kind: 'move', from: null, to: columnName(spec, to), redirected }
+  if (to !== p.col) return { kind: 'move', from: columnName(spec, p.col), to: columnName(spec, to), redirected, col: to }
+  if (Object.entries(target.fields).some(([f, v]) => (p.fields[f] ?? null) !== v)) return { kind: 'move', from: null, to: columnName(spec, to), redirected, col: null }
   return target.col !== null && target.col !== p.col ? { kind: 'closed', done: columnName(spec, p.col) } : { kind: 'here' }
 }
 
@@ -130,6 +153,7 @@ function useSourceRepos(spec: BoardSpec, home: RepoRef, homeLabel: string, enabl
 
 export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { state: BoardHookState; spec: BoardSpec; home: RepoRef; homeLabel: string; target: QuickAddTarget; onAdded?: (itemId: string) => void }): JSX.Element {
   const { sdk } = useSdk(repoContractIds(home))
+  const { signer } = useAuth()
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -151,7 +175,16 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
   const refLabel = plan.kind === 'ref' ? (plan.owner !== undefined ? `${plan.owner}/${plan.name}#${plan.number}` : `#${plan.number}`) : ''
   // An issue read here is the item `#N` resolves to (issues first); a pull request may share its number with an unread issue.
   const known = plan.kind === 'ref' && plan.owner === undefined ? itemOf((i) => i.repoId === chosen.repo.repoId && i.number === plan.number) : undefined
-  const effect = known !== undefined ? quickAddEffect(spec, state.fold, known, target) : null
+  /** What placing item `id` (`facts` when the board read them) here changes. */
+  const effectOf = (id: string, facts: BoardItem | undefined): QuickAddEffect => {
+    const p = placementOf(spec, state.fold, state.cards, id)
+    // an item a card places but the board has not read may be closed: its card never goes before Done
+    const closed = facts !== undefined ? facts.state !== 'open' : p !== undefined ? null : false
+    return quickAddEffect(spec, p, closed, target)
+  }
+  const effect = known !== undefined ? effectOf(known.id, known) : null
+  /** The signer's own card for the item is replaced; anyone else's leaves the signer a first card to create. */
+  const replaces = known !== undefined && signer !== null && state.cards.some((c) => c.item === known.id && c.ownerId === signer.identityId)
   useEffect(() => {
     if (open) inputRef.current?.focus()
   }, [open])
@@ -176,6 +209,26 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
   const sayNothing = (e: QuickAddEffect): void => {
     setSaid(e)
     inputRef.current?.select()
+  }
+
+  /** Write what `e` says: an add in its column, or a move to the bottom of its column (with the target's field values). */
+  const place = async (item: CardItem, e: Extract<QuickAddEffect, { kind: 'add' | 'move' }>): Promise<void> => {
+    const opts = { confirmCrossRepo: true }
+    if (e.kind === 'add' && refFields === null) {
+      const out = await state.add([item], e.col ?? undefined, opts)
+      if (out.failed !== null) throw out.failed.error
+      return
+    }
+    if (e.kind === 'add' || e.col === null) {
+      await state.write(item, { state: 0, ...(e.col !== null ? { col: e.col } : {}), ...(refFields !== null ? { fields: refFields } : {}) }, opts)
+      return
+    }
+    const column = state.fold !== null ? rankedColumn(state.fold, { kind: 'status', col: e.col }) : target.column
+    if (refFields === null) {
+      await state.move(item, { col: e.col }, column, null, opts)
+      return
+    }
+    await state.write(item, { state: 0, col: e.col, rank: rankAtBottom(column, item.id, e.col), fields: refFields }, opts)
   }
 
   const submit = async (): Promise<void> => {
@@ -205,15 +258,10 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
         return
       }
       const item: CardItem = { id: found.id, repoId: repo.repoId }
-      const now = quickAddEffect(spec, state.fold, itemOf((i) => i.id === found.id), target)
-      if (changesNothing(now)) return sayNothing(now)
+      const now = effectOf(found.id, itemOf((i) => i.id === found.id))
+      if (now.kind === 'here' || now.kind === 'closed') return sayNothing(now)
       if (!(await confirmCrossRepo(item.repoId))) return
-      if (refFields === null) {
-        const out = await state.add([item], target.col ?? undefined, { confirmCrossRepo: true })
-        if (out.failed !== null) throw out.failed.error
-      } else {
-        await state.write(item, { state: 0, ...(target.col !== null ? { col: target.col } : {}), fields: refFields }, { confirmCrossRepo: true })
-      }
+      await place(item, now)
       setText('')
       onAdded?.(item.id)
     } catch (e) {
@@ -240,7 +288,9 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
     plan.kind === 'title'
       ? sumPreviews([previewCreate('issue', { title: plan.title, body: '' }), priceBoardWrites(1, 0, { sealed })])
       : plan.kind === 'ref' && !changesNothing(effect) && said === null
-        ? priceBoardWrites(1, 0, { sealed })
+        ? replaces
+          ? priceBoardWrites(0, 1, { sealed })
+          : priceBoardWrites(1, 0, { sealed })
         : null
   return (
     <form
