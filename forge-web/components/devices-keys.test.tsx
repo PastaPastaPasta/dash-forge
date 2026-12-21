@@ -58,7 +58,7 @@ const none = async () => null
 const session = {
   identity: ID,
   isLoading: false,
-  newKeys: [],
+  newKeys: [] as { keyId: number }[],
   storage: 'vault' as const,
   get platformPasskeyProblem() {
     return passkeys.problem
@@ -87,6 +87,7 @@ const render = async (): Promise<void> => {
 }
 
 beforeEach(() => {
+  session.newKeys = []
   passkeys.problem = 'Checking whether passkeys work on this page.'
   passkeys.rows = []
   auth.disableIdentityKey.mockClear()
@@ -228,5 +229,65 @@ describe('Disable one key, and the passkeys that hold it', () => {
     expect(host.querySelector('[data-key-id="22"]')).not.toBeNull()
     expect(host.querySelector('[data-key-id="9"]')).toBeNull()
     session.identity = ID
+  })
+})
+
+describe('Key list layout', () => {
+  const ids = (sel: string): string[] => [...host.querySelectorAll(`${sel} [data-testid="key-row"]`)].map((li) => li.getAttribute('data-key-id')!)
+
+  it('lists Forge keys compactly (this browser first) and tucks retired and other keys away', async () => {
+    await render()
+    expect(ids('[data-testid="forge-keys"] > ul')).toEqual(['9', '11', '10'])
+    expect(ids('[data-testid="key-rows-retired"]')).toEqual(['12'])
+    expect(host.querySelector('[data-testid="key-rows-retired"] summary')!.textContent).toBe('1 expired or disabled')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="key-rows-retired"]')!.open).toBe(false)
+    const other = host.querySelector<HTMLDetailsElement>('[data-testid="other-keys"]')!
+    expect(other.open).toBe(false)
+    expect(other.querySelector('summary')!.textContent).toBe('Other keys on your identity (4)')
+    expect(ids('[data-testid="other-keys"]')).toEqual(['0', '1', '4', '14'])
+    expect(host.querySelector('[data-testid="forge-keys"]')!.textContent).not.toMatch(/Forge key with a budget/)
+    expect(host.querySelector('[data-testid="forge-keys"] h2')!.textContent).toMatch(/Forge keys \(4\)/)
+    expect(other.textContent).toMatch(/Master key\. Adds and disables keys/)
+    expect(host.querySelector('[data-key-id="9"] [data-testid="key-disable"]')).toBeNull()
+    expect(host.querySelector('[data-key-id="9"] [data-testid="key-revoke-link"]')!.getAttribute('href')).toMatch(/^\/settings\/?$/)
+    expect(host.querySelector('[data-key-id="10"] [data-testid="key-disable"]')).not.toBeNull()
+    expect(host.querySelector('[data-key-id="12"] [data-testid="key-disable"]')).toBeNull()
+  })
+
+  it('puts new Forge keys right after this browser\'s', async () => {
+    session.newKeys = [{ keyId: 10 }]
+    await render()
+    expect(ids('[data-testid="forge-keys"] > ul')).toEqual(['9', '10', '11'])
+    expect(host.querySelector('[data-key-id="10"]')!.textContent).toMatch(/New/)
+  })
+
+  it('opens the other keys when one of them is new', async () => {
+    session.newKeys = [{ keyId: 14 }]
+    await render()
+    const other = host.querySelector<HTMLDetailsElement>('[data-testid="other-keys"]')!
+    expect(other.open).toBe(true)
+    expect(ids('[data-testid="other-keys"]')[0]).toBe('14')
+    expect(host.querySelector('[data-key-id="14"]')!.textContent).toMatch(/New/)
+  })
+
+  it('says when a Forge key has no budget or never expires, and what kind it is', async () => {
+    await render()
+    expect(host.querySelector('[data-key-id="10"] [data-testid="key-row-meta"]')!.textContent).toBe('no budget · never expires')
+    expect(host.querySelector('[data-key-id="11"] [data-testid="key-row-meta"]')!.textContent).toBe('wallet sign-in · Forge contract group · no budget · never expires')
+  })
+
+  it('opens the expired and disabled keys after disabling one, so it does not vanish', async () => {
+    await render()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-key-id="10"] [data-testid="key-disable"]')!.click())
+    auth.identityKeys.mockResolvedValueOnce(rows.map((r) => (r.keyId === 10 ? { ...r, disabledAt: 6 } : r)))
+    act(() => button(/^Recovery phrase$/).click())
+    act(() => type(document.querySelector('[data-testid="disable-key-dialog"] textarea')!, WORDS))
+    await act(async () => button(/Sign once & disable/).click())
+    await act(async () => {
+      await Promise.resolve()
+    })
+    const retired = host.querySelector<HTMLDetailsElement>('[data-testid="key-rows-retired"]')!
+    expect(ids('[data-testid="key-rows-retired"]')).toEqual(['12', '10'])
+    expect(retired.open).toBe(true)
   })
 })
