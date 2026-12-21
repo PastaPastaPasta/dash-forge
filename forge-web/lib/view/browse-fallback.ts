@@ -273,7 +273,7 @@ async function downloadPacks(
   // Cancels every download when the clone fails on a Platform pack: nothing will use those
   // bytes, and a large pack would otherwise keep downloading in the background.
   const abandon = new AbortController()
-  let fatal: { readonly error: unknown } | null = null
+  let fatal = null as { readonly error: unknown } | null
   const external = new Map(
     livePacks
       .filter((m) => m.storage !== 0)
