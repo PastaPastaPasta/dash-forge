@@ -210,7 +210,7 @@ import { ReviewersCard } from '@/components/repo/reviewers-card'
 import { Approvals, VerdictLine } from '@/components/repo/approvals'
 import { ChecksTab, CommitsTab } from '@/components/repo/pull-tabs'
 import { cn, errorMessage, shortId } from '@/lib/utils'
-import { useDpnsName } from '@/hooks/use-dpns-name'
+import { useDpnsName, usePersonLabels } from '@/hooks/use-dpns-name'
 import { threadAuthorIds } from '@/lib/repo/bots'
 
 /** No requests to bots (a stable empty list for the request flags). */
@@ -1521,7 +1521,8 @@ function PullPage({
         return eventCost
     }
   })()
-  const confirm = confirmText(pending, pull.number, caps.canLabel, pull.headOid, base, pull.madePublicBy !== undefined)
+  const nameOf = usePersonLabels(pending?.kind === 'assignees' ? [...pending.change.add, ...pending.change.remove] : pending?.kind === 'request' ? [pending.who] : [])
+  const confirm = confirmText(pending, pull.number, caps.canLabel, pull.headOid, base, pull.madePublicBy !== undefined, nameOf)
 
   // ---- conversation ------------------------------------------------------------------------------
   // Replies to an inline thread show under its root, not on their own.
@@ -2874,7 +2875,7 @@ function pendingToast(pending: Pending | null, number: number): SpendActionLabel
 }
 
 /** The confirm dialog's words for each pending write. */
-function confirmText(pending: Pending | null, number: number, isMember: boolean, head: string, base: string, madePublic: boolean): { title: string; description: string; label: string } {
+function confirmText(pending: Pending | null, number: number, isMember: boolean, head: string, base: string, madePublic: boolean, nameOf: (id: string) => string): { title: string; description: string; label: string } {
   const as = isMember ? 'as a member of this repo' : 'as its author'
   const move = isMember ? 'a state change as a member' : 'a state change as the PR author'
   switch (pending?.kind) {
@@ -2922,10 +2923,10 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
       }
     case 'request':
       return pending.remove
-        ? { title: 'Remove the review request', description: `Takes ${shortId(pending.who)} off the requested reviewers, ${as}.`, label: 'Sign & remove' }
+        ? { title: 'Remove the review request', description: `Takes ${nameOf(pending.who)} off the requested reviewers, ${as}.`, label: 'Sign & remove' }
         : {
             title: 'Request a review',
-            description: `Asks ${shortId(pending.who)} for a review, ${as}. They see it under "review requested"; nothing notifies them otherwise.`,
+            description: `Asks ${nameOf(pending.who)} for a review, ${as}. They see it under "review requested"; nothing notifies them otherwise.`,
             label: 'Sign & request',
           }
     case 'dismiss':
@@ -2937,7 +2938,7 @@ function confirmText(pending: Pending | null, number: number, isMember: boolean,
     case 'labels':
       return labelsConfirm(pending.change, pending.define?.map((d) => d.name))
     case 'assignees':
-      return assigneesConfirm(pending.change)
+      return assigneesConfirm(pending.change, nameOf)
     case 'milestone':
       return pending.title === null
         ? { title: 'Clear the milestone', description: 'Takes the PR out of its milestone.', label: 'Sign & clear' }

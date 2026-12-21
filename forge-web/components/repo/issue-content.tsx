@@ -77,6 +77,7 @@ import { capabilitiesOf } from '@/lib/rules/roles'
 import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { SupersededWriteError, UnconfirmedWriteError, previewCreate, previewDelete, sumPreviews, withAddressee, type CostPreview as Cost } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
+import { usePersonLabels } from '@/hooks/use-dpns-name'
 import { useAsync } from '@/hooks/use-async'
 import { useMarkThreadSeen } from '@/hooks/use-inbox'
 import { threadSeenAt } from '@/lib/view/thread-seen'
@@ -346,6 +347,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
   const moderation = useThreadModeration(sdk, ready, home.repo, data?.moderationInput, data?.moderation)
   // Requests to bots that were outside the bot's access when written: flagged on their line.
   const outsideAccess = useRequestsOutsideAccess(home, data?.agentRequests ?? NO_REQUESTS, data?.members ?? NO_MEMBERS, home.repo.visibility === 'private' || notPublic(data?.issue.audience))
+  const nameOf = usePersonLabels(pending?.kind === 'assignees' ? [...pending.change.add, ...pending.change.remove] : [])
 
   if (!Number.isFinite(number)) return <EmptyState icon={CircleDot} title="No issue addressed" body="Add &number= to the URL." />
   // A members-only page re-reading for a reply it posted stays up meanwhile.
@@ -641,7 +643,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
     }
   })()
 
-  const confirm = confirmText(pending, issue.number, open, caps.canCloseReopen)
+  const confirm = confirmText(pending, issue.number, open, caps.canCloseReopen, nameOf)
   const canModerate = isMaintainer && !archived && guard.disabledReason === null
   const editBlocked = editing === null || editing.title.trim() === '' || (editing.title === issue.title && editing.body === issue.body) || (editLong.long ? editLong.problem !== null : utf8Length(editing.body) > BODY_MAX) || guard.disabledReason !== null
   const saveEdit = (): void => {
@@ -1064,14 +1066,14 @@ function closeWords(c: ClosedAs | undefined): string {
 }
 
 /** The confirm dialog's words for each pending write. */
-function confirmText(pending: Pending, number: number, open: boolean, isMember: boolean): { title: string; description: string; label: string } {
+function confirmText(pending: Pending, number: number, open: boolean, isMember: boolean, nameOf: (id: string) => string): { title: string; description: string; label: string } {
   switch (pending?.kind) {
     case 'hide':
       return hideConfirm(pending, `issue #${number}`)
     case 'labels':
       return labelsConfirm(pending.change, pending.define?.map((d) => d.name))
     case 'assignees':
-      return assigneesConfirm(pending.change)
+      return assigneesConfirm(pending.change, nameOf)
     case 'flag':
       if (pending.flag === 'lock') return lockConfirm(pending.on, `issue #${number}`, 'issue')
       return pending.on

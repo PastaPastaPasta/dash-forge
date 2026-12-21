@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
 import { useSdk } from '@/hooks/use-sdk'
 import { cachedDpnsName, DPNS_FAILURE_TTL_MS, dpnsCacheVersion, dpnsReadFailed, lookupDpnsName, prefetchDpnsNames, resolveDpnsName, resolveDpnsNames, subscribeDpnsCache } from '@/lib/view/dpns'
-import { isIdentityId } from '@/lib/utils'
+import { isIdentityId, shortId } from '@/lib/utils'
 import { resolveOwner } from '@/lib/repo'
 
 /** How many times a failed read is tried again while the component stays mounted. */
@@ -140,6 +140,15 @@ export function useDpnsNames(ids: readonly string[]): ReadonlyMap<string, string
     return names
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` and `reads` say the cache changed
   }, [network, key, version, reads])
+}
+
+/**
+ * How to name each of `ids` in a sentence (a confirm dialog's): its DPNS name once read, its short
+ * id until then or when it has none. Names the page has shown already are there on the first render.
+ */
+export function usePersonLabels(ids: readonly string[]): (id: string) => string {
+  const names = useDpnsNames(ids)
+  return useCallback((id: string) => names.get(id) ?? shortId(id), [names])
 }
 
 /** Render again whenever the DPNS name cache changes ({@link subscribeDpnsCache}). */
