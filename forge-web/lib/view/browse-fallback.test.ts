@@ -122,6 +122,30 @@ describe('startFallback', () => {
     await expect(startFallback(sdk, repo, [manifest])).resolves.toBe(ctx)
   })
 
+  it('downloads Platform packs side by side, a bounded few at a time, and keeps their order', async () => {
+    const blobs = Array.from({ length: 10 }, (_, i) => new TextEncoder().encode(`pack ${i} blob\n`))
+    const packs = blobs.map((b) => packFrame(concat(objHeader(T_BLOB, b.length), zlibSync(b))))
+    const manifests = packs.map((p, i) => manifestFor(p, 1, { documentId: `d${i}`, createdAt: i + 1 }))
+    const inner = mockSdk(new Map(manifests.map((m, i) => [m.packHash, packs[i] as Uint8Array])))
+    let inFlight = 0
+    let peak = 0
+    const sdk = {
+      documents: {
+        query: async (q: unknown): Promise<Map<string, unknown>> => {
+          inFlight++
+          peak = Math.max(peak, inFlight)
+          await new Promise((r) => setTimeout(r, 5))
+          inFlight--
+          return (inner as unknown as { documents: { query: (q: unknown) => Promise<Map<string, unknown>> } }).documents.query(q)
+        },
+      },
+    } as unknown as EvoSDK
+    const ctx = await startFallback(sdk, testRepo('fallback-pooled'), manifests, () => undefined)
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(6)
+    for (const b of blobs) expect(Array.from((await ctx.reader.readObject(gitOidHex('blob', b))).bytes)).toEqual(Array.from(b))
+  })
+
   it('rejects on pack hash mismatch and evicts the cache entry', async () => {
     const { pack } = fixturePack()
     const manifest = manifestFor(pack, 2, { packHash: '00'.repeat(32) })
@@ -667,6 +691,43 @@ describe('startFallback with external-storage packs', () => {
       startFallback(mockSdk(new Map()), testRepo('fallback-cancel'), [platform, external]),
     ).rejects.toThrow(/missing chunk/)
     expect(aborted).toBe(true)
+  })
+
+  it('cancels at once when an on-chain pack fails while another is still downloading, and fails with that pack', async () => {
+    const missing = manifestFor(blobPack('gone\n').pack, 1, { createdAt: 0, documentId: 'a' })
+    const slow = blobPack('slow on-chain\n')
+    const stalled = manifestFor(slow.pack, 1, { createdAt: 1, documentId: 'b' })
+    const external = manifestFor(blobPack('external\n').pack, 1, { storage: 1, uris: ['https://slow.example/x'], createdAt: 2, documentId: 'c' })
+    let release: () => void = () => undefined
+    const served = mockSdk(new Map([[stalled.packHash, slow.pack]]))
+    const sdk = {
+      documents: {
+        query: (q: { where?: readonly (readonly unknown[])[] }) => {
+          const hash = bytesToHex(base58Decode(String((q.where ?? []).find((w) => w[0] === 'packHash')?.[2] ?? '')))
+          const answer = (served as unknown as { documents: { query: (q: unknown) => Promise<unknown> } }).documents.query(q)
+          return hash === stalled.packHash ? new Promise((r) => (release = () => r(answer))) : answer
+        },
+      },
+    } as unknown as EvoSDK
+    let aborted = false
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise((_, reject) => init.signal?.addEventListener('abort', () => ((aborted = true), reject(new DOMException('aborted', 'AbortError'))))))
+    const run = startFallback(sdk, testRepo('fallback-cancel-stalled'), [missing, stalled, external])
+    run.catch(() => undefined)
+    await vi.waitFor(() => expect(aborted).toBe(true))
+    await expect(run).rejects.toThrow(/missing chunk/)
+    release()
+  })
+
+  it('reports download progress that never goes back', async () => {
+    const packs = [blobPack('one\n'), blobPack('two\n'), blobPack('three\n')]
+    const manifests = packs.map((p, i) => manifestFor(p.pack, 1, { createdAt: i, documentId: `p${i}` }))
+    const seen: number[] = []
+    await startFallback(mockSdk(new Map(manifests.map((m, i) => [m.packHash, (packs[i] as { pack: Uint8Array }).pack]))), testRepo('fallback-progress'), manifests, (p) => {
+      if (p.phase === 'download') seen.push(p.bytesFetched)
+    })
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen).toEqual([...seen].sort((a, b) => a - b))
+    expect(seen[seen.length - 1]).toBe(manifests.reduce((a, m) => a + m.sizeBytes, 0))
   })
 
   it("names the skipped pack when a thin pack's REF_DELTA base was in it", async () => {

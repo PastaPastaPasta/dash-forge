@@ -40,7 +40,7 @@ import { compositeOf, countsAt, docsAt, queryComposite, type CompositeSub } from
 import { base64ToHex, queryAllDocuments, shareInFlight, type PlainDocument, type WhereClause } from '../sdk'
 import { DOC, type RepoRef } from './contract'
 import { membersGeneration, membershipsFromDocs, seedMemberships } from './members'
-import { noteForkOf } from './fork-parent'
+import { noteRepoDoc } from './fork-parent'
 import { readOneRef, readRefRowsInRanges, refRowsMissParent, rowsOfRef } from './refs'
 import { repoRefOf, toRepoDoc, type RepoDoc } from './resolveRepo'
 import { seedTargetCounts } from './social'
@@ -529,7 +529,7 @@ async function readChrome(
   // A pin names a repo of the link's owner, never another owner's.
   if (repoId !== undefined && doc.ownerId !== ownerId) return null
   const repo = repoRefOf(forge, doc)
-  noteForkOf(forge, doc.repoId, doc.forkOf)
+  noteRepoDoc(forge, doc)
   // The name now names another repo (the old one deleted, a new one made): what is held was the
   // old repo's, and the deltas were asked relative to it. Read the new one from the start.
   if (repoId === undefined && known !== undefined && held?.repoId !== repo.repoId) {
