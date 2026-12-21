@@ -241,16 +241,19 @@ type PackOutcome =
   | { readonly manifest: PackManifest; readonly bytes: Uint8Array }
   | { readonly manifest: PackManifest; readonly unavailable: UnavailablePack }
 
-/** Platform packs a clone downloads at once: each is a chain of chunk reads, so one at a time costs a round trip per pack. */
+/** Small Platform packs a clone downloads at once: each is a chain of chunk reads, so one at a time costs a round trip per pack. */
 const PLATFORM_PACK_POOL = 6
+/** Platform packs past this size download one at a time (beside the small ones), so a manual clone never holds several large artifacts in flight. */
+const POOLED_PACK_MAX_BYTES = 1024 * 1024
 
 /**
- * Download every live pack. Platform packs (storage 0) are the repo's own chain data: they
- * download {@link PLATFORM_PACK_POOL} at a time and any failure fails the clone. External packs
- * race their mirrors concurrently from the start, so dead mirrors cost one timeout in total, not
- * one per pack; one no mirror serves authentically is skipped and reported, mirroring the dash://
- * helper (a clone is not held hostage by one dead mirror, and git's connectivity check —
- * here, the reader's missing-object error — still fails anything that truly needed it).
+ * Download every live pack. Platform packs (storage 0) are the repo's own chain data: small ones
+ * download {@link PLATFORM_PACK_POOL} at a time, larger ones one at a time beside them, and any
+ * failure fails the clone at once. External packs race their mirrors concurrently from the start,
+ * so dead mirrors cost one timeout in total, not one per pack; one no mirror serves authentically
+ * is skipped and reported, mirroring the dash:// helper (a clone is not held hostage by one dead
+ * mirror, and git's connectivity check — here, the reader's missing-object error — still fails
+ * anything that truly needed it).
  */
 async function downloadPacks(
   sdk: EvoSDK,
@@ -258,20 +261,26 @@ async function downloadPacks(
   livePacks: readonly PackManifest[],
   report: (bytesFetched: number) => void,
 ): Promise<PackOutcome[]> {
-  let fetched = 0
-  const partial = new Map<PackManifest, number>()
-  const progress = (): void => report(fetched + [...partial.values()].reduce((a, b) => a + b, 0))
-  // Cancels every external download when the clone fails on a Platform pack: nothing will
-  // use those bytes, and a large pack would otherwise keep downloading in the background.
+  // Each pack's share of the progress only grows (a skipped pack keeps what it fetched), and so does the total.
+  const shares = new Map<PackManifest, number>()
+  let reported = 0
+  const progress = (m: PackManifest, bytes: number): void => {
+    shares.set(m, Math.max(shares.get(m) ?? 0, Math.min(bytes, m.sizeBytes)))
+    let total = 0
+    for (const v of shares.values()) total += v
+    if (total > reported) report((reported = total))
+  }
+  // Cancels every download when the clone fails on a Platform pack: nothing will use those
+  // bytes, and a large pack would otherwise keep downloading in the background.
   const abandon = new AbortController()
+  let fatal: { readonly error: unknown } | null = null
   const external = new Map(
     livePacks
       .filter((m) => m.storage !== 0)
       .map((m) => {
         const outcome = loadArtifactBytesProgress(sdk, repo, m, undefined, abandon.signal).then(
           (bytes): PackOutcome => {
-            fetched += m.sizeBytes
-            progress()
+            progress(m, m.sizeBytes)
             return { manifest: m, bytes }
           },
           (e: unknown): PackOutcome => {
@@ -289,12 +298,8 @@ async function downloadPacks(
   const platformPack = async (manifest: PackManifest): Promise<PackOutcome | null> => {
     let bytes: Uint8Array
     try {
-      bytes = await loadArtifactBytesProgress(sdk, repo, manifest, (done) => {
-        partial.set(manifest, done)
-        progress()
-      })
+      bytes = await loadArtifactBytesProgress(sdk, repo, manifest, (done) => progress(manifest, done), abandon.signal)
     } catch (e) {
-      partial.delete(manifest)
       // A narrower branch's pack this member holds no key for (phase 3F): left out without a
       // word, as the branch itself is ("A branch you don't have access to").
       if (manifest.kind === PACK_KIND.MEMBERS_GIT_PACK && e instanceof PackSkippedError && e.why.reason === 'otherFormat' && e.why.version === BRANCH_PACK_VERSION) return null
@@ -305,18 +310,20 @@ async function downloadPacks(
       }
       // A repository made public's pack this reader cannot open is skipped, as an unserved
       // external pack is: never fatal by itself.
-      if (!(e instanceof PackSkippedError)) throw e
-      return { manifest, unavailable: { ...unavailableOf(e), packHash: manifest.packHash } }
+      if (e instanceof PackSkippedError) return { manifest, unavailable: { ...unavailableOf(e), packHash: manifest.packHash } }
+      fatal ??= { error: e }
+      abandon.abort()
+      throw e
     }
-    partial.delete(manifest)
-    fetched += manifest.sizeBytes
-    progress()
+    progress(manifest, manifest.sizeBytes)
     return { manifest, bytes }
   }
   try {
     const platform = livePacks.filter((m) => !external.has(m))
-    const platformOutcomes = await mapPooled(platform, PLATFORM_PACK_POOL, platformPack)
-    const byManifest = new Map(platform.map((m, i) => [m, platformOutcomes[i] ?? null]))
+    const small = platform.filter((m) => m.sizeBytes <= POOLED_PACK_MAX_BYTES)
+    const large = platform.filter((m) => m.sizeBytes > POOLED_PACK_MAX_BYTES)
+    const [smallOut, largeOut] = await Promise.all([mapPooled(small, PLATFORM_PACK_POOL, platformPack), mapPooled(large, 1, platformPack)])
+    const byManifest = new Map([...small.map((m, i) => [m, smallOut[i] ?? null] as const), ...large.map((m, i) => [m, largeOut[i] ?? null] as const)])
     const outcomes: PackOutcome[] = []
     for (const manifest of livePacks) {
       const ext = external.get(manifest)
@@ -326,7 +333,7 @@ async function downloadPacks(
     return outcomes
   } catch (e) {
     abandon.abort()
-    throw e
+    throw fatal === null ? e : fatal.error
   }
 }
 

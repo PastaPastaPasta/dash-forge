@@ -693,6 +693,43 @@ describe('startFallback with external-storage packs', () => {
     expect(aborted).toBe(true)
   })
 
+  it('cancels at once when an on-chain pack fails while another is still downloading, and fails with that pack', async () => {
+    const missing = manifestFor(blobPack('gone\n').pack, 1, { createdAt: 0, documentId: 'a' })
+    const slow = blobPack('slow on-chain\n')
+    const stalled = manifestFor(slow.pack, 1, { createdAt: 1, documentId: 'b' })
+    const external = manifestFor(blobPack('external\n').pack, 1, { storage: 1, uris: ['https://slow.example/x'], createdAt: 2, documentId: 'c' })
+    let release: () => void = () => undefined
+    const served = mockSdk(new Map([[stalled.packHash, slow.pack]]))
+    const sdk = {
+      documents: {
+        query: (q: { where?: readonly (readonly unknown[])[] }) => {
+          const hash = bytesToHex(base58Decode(String((q.where ?? []).find((w) => w[0] === 'packHash')?.[2] ?? '')))
+          const answer = (served as unknown as { documents: { query: (q: unknown) => Promise<unknown> } }).documents.query(q)
+          return hash === stalled.packHash ? new Promise((r) => (release = () => r(answer))) : answer
+        },
+      },
+    } as unknown as EvoSDK
+    let aborted = false
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise((_, reject) => init.signal?.addEventListener('abort', () => ((aborted = true), reject(new DOMException('aborted', 'AbortError'))))))
+    const run = startFallback(sdk, testRepo('fallback-cancel-stalled'), [missing, stalled, external])
+    run.catch(() => undefined)
+    await vi.waitFor(() => expect(aborted).toBe(true))
+    release()
+    await expect(run).rejects.toThrow(/missing chunk/)
+  })
+
+  it('reports download progress that never goes back', async () => {
+    const packs = [blobPack('one\n'), blobPack('two\n'), blobPack('three\n')]
+    const manifests = packs.map((p, i) => manifestFor(p.pack, 1, { createdAt: i, documentId: `p${i}` }))
+    const seen: number[] = []
+    await startFallback(mockSdk(new Map(manifests.map((m, i) => [m.packHash, (packs[i] as { pack: Uint8Array }).pack]))), testRepo('fallback-progress'), manifests, (p) => {
+      if (p.phase === 'download') seen.push(p.bytesFetched)
+    })
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen).toEqual([...seen].sort((a, b) => a - b))
+    expect(seen[seen.length - 1]).toBe(manifests.reduce((a, m) => a + m.sizeBytes, 0))
+  })
+
   it("names the skipped pack when a thin pack's REF_DELTA base was in it", async () => {
     // Pack A (external, unreachable) holds the base blob; pack B (platform) holds a REF_DELTA
     // onto it — the shape an imported thin pack can have.
