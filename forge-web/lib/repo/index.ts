@@ -245,7 +245,6 @@ export {
   patchedCard,
   planCardWrites,
   quickAddIssue,
-  rankAtBottom,
   rankBefore,
   rankForDrop,
   removeItems,

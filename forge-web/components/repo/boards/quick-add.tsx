@@ -21,7 +21,7 @@ import { useAuth } from '@/contexts/auth-context'
 import type { BoardHookState } from '@/hooks/use-board'
 import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
-import { crossRepoCardNeedsConfirm, parseItemReference, rankAtBottom, repoContractIds, resolveItemByNumber, type BoardCard, type CardItem, type CardPatch, type RankedCard, type RepoRef } from '@/lib/repo'
+import { crossRepoCardNeedsConfirm, parseItemReference, rankBefore, repoContractIds, resolveItemByNumber, type BoardCard, type CardItem, type CardPatch, type RankedCard, type RepoRef } from '@/lib/repo'
 import { readRepoById, repoRefOf, resolveAnyRepoWith } from '@/lib/repo/resolveRepo'
 import { CARD_ARCHIVED, CARD_REMOVED, newestCards, parseFieldValues, type BoardFold, type BoardItem, type BoardSpec, type FieldValue, type Placement } from '@/lib/rules/boards'
 import { previewCreate, priceBoardWrites, sumPreviews } from '@/lib/sdk'
@@ -158,7 +158,8 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [said, setSaid] = useState<QuickAddEffect | null>(null)
+  /** "Nothing to change" for item `id`, while the repository, the target and the item's placement are as they were (`key`). */
+  const [said, setSaid] = useState<{ readonly effect: QuickAddEffect; readonly id: string; readonly key: string } | null>(null)
   const [repoId, setRepoId] = useState(home.repoId)
   const [confirm, confirmDialog] = useConfirmAction()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -173,8 +174,10 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
     return matches.find((i) => i.kind === 'issue') ?? matches[0]
   }
   const refLabel = plan.kind === 'ref' ? (plan.owner !== undefined ? `${plan.owner}/${plan.name}#${plan.number}` : `#${plan.number}`) : ''
-  // An issue read here is the item `#N` resolves to (issues first); a pull request may share its number with an unread issue.
-  const known = plan.kind === 'ref' && plan.owner === undefined ? itemOf((i) => i.repoId === chosen.repo.repoId && i.number === plan.number) : undefined
+  // Only an issue read here is surely the item `#N` resolves to (issues first): a pull request may share its number with an
+  // unread issue, so for one the hint and price stay those of a new card until the number is looked up.
+  const read = plan.kind === 'ref' && plan.owner === undefined ? itemOf((i) => i.repoId === chosen.repo.repoId && i.number === plan.number) : undefined
+  const known = read?.kind === 'issue' ? read : undefined
   /** What placing item `id` (`facts` when the board read them) here changes. */
   const effectOf = (id: string, facts: BoardItem | undefined): QuickAddEffect => {
     const p = placementOf(spec, state.fold, state.cards, id)
@@ -185,6 +188,12 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
   const effect = known !== undefined ? effectOf(known.id, known) : null
   /** The signer's own card for the item is replaced; anyone else's leaves the signer a first card to create. */
   const replaces = known !== undefined && signer !== null && state.cards.some((c) => c.item === known.id && c.ownerId === signer.identityId)
+  /** What a "Nothing to change" for item `id` was said against: once any of it changes, it no longer holds. */
+  const saidKey = (id: string): string => {
+    const p = placementOf(spec, state.fold, state.cards, id)
+    return JSON.stringify([chosen.repo.repoId, target.col, target.fields, p === undefined ? null : [p.on, p.archived, p.col, p.fields]])
+  }
+  const nothing = said !== null && said.key === saidKey(said.id) ? said.effect : null
   useEffect(() => {
     if (open) inputRef.current?.focus()
   }, [open])
@@ -205,9 +214,9 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
     setSaid(null)
   }
 
-  /** Nothing to write: say so where the hint is, and leave the box ready for another item. */
-  const sayNothing = (e: QuickAddEffect): void => {
-    setSaid(e)
+  /** Nothing to write for item `id`: say so where the hint is, and leave the box ready for another item. */
+  const sayNothing = (e: QuickAddEffect, id: string): void => {
+    setSaid({ effect: e, id, key: saidKey(id) })
     inputRef.current?.select()
   }
 
@@ -228,12 +237,18 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
       await state.move(item, { col: e.col }, column, null, opts)
       return
     }
-    await state.write(item, { state: 0, col: e.col, rank: rankAtBottom(column, item.id, e.col), fields: refFields }, opts)
+    const r = rankBefore(column, item.id, null)
+    // no rank fits: the move refuses it through the board, whose banner offers the re-rank (as a drag's does)
+    if ('error' in r) {
+      await state.move(item, { col: e.col }, column, null, opts)
+      return
+    }
+    await state.write(item, { state: 0, col: e.col, rank: r.rank, fields: refFields }, opts)
   }
 
   const submit = async (): Promise<void> => {
     if (busy || plan.kind === 'empty' || sdk === null) return
-    if (known?.kind === 'issue' && changesNothing(effect)) return sayNothing(effect as QuickAddEffect)
+    if (known !== undefined && changesNothing(effect)) return sayNothing(effect as QuickAddEffect, known.id)
     setBusy(true)
     setError(null)
     try {
@@ -259,7 +274,7 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
       }
       const item: CardItem = { id: found.id, repoId: repo.repoId }
       const now = effectOf(found.id, itemOf((i) => i.id === found.id))
-      if (now.kind === 'here' || now.kind === 'closed') return sayNothing(now)
+      if (now.kind === 'here' || now.kind === 'closed') return sayNothing(now, found.id)
       if (!(await confirmCrossRepo(item.repoId))) return
       await place(item, now)
       setText('')
@@ -287,7 +302,7 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
   const cost =
     plan.kind === 'title'
       ? sumPreviews([previewCreate('issue', { title: plan.title, body: '' }), priceBoardWrites(1, 0, { sealed })])
-      : plan.kind === 'ref' && !changesNothing(effect) && said === null
+      : plan.kind === 'ref' && !changesNothing(effect) && nothing === null
         ? replaces
           ? priceBoardWrites(0, 1, { sealed })
           : priceBoardWrites(1, 0, { sealed })
@@ -341,9 +356,9 @@ export function QuickAdd({ state, spec, home, homeLabel, target, onAdded }: { st
           </select>
         </div>
       ) : null}
-      <p aria-live="polite" className={cn('text-[11px]', said !== null ? 'font-medium text-anvil-800 dark:text-anvil-100' : 'text-anvil-500 dark:text-anvil-400')} data-testid="quick-add-hint">
-        {said !== null
-          ? `${effectHint(said, refLabel, target)} Nothing to change.`
+      <p aria-live="polite" className={cn('text-[11px]', nothing !== null ? 'font-medium text-anvil-800 dark:text-anvil-100' : 'text-anvil-500 dark:text-anvil-400')} data-testid="quick-add-hint">
+        {nothing !== null
+          ? `${effectHint(nothing, refLabel, target)} Nothing to change.`
           : plan.kind === 'title'
             ? `Creates an issue in ${chosen.label}.`
             : plan.kind === 'ref'

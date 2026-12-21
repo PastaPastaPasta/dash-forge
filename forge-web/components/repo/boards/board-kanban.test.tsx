@@ -362,7 +362,13 @@ describe('quick add', () => {
     resolveItemByNumber.mockResolvedValue({ id: id('z'), kind: 'issue' })
     const p = props()
     await render(p)
-    await submit(await openIn(1), '#3')
+    const input = await openIn(1)
+    act(() => type(input, '#3'))
+    // PR #3 is already in In progress, but an issue #3 would be the one written: no "already" and a create's price
+    expect(hint(1)).toBe('Puts #3 in In progress.')
+    expect(columns()[1]?.querySelector('[data-testid="cost-preview"]')).not.toBeNull()
+    expect(submitButton(1).textContent).toBe('Add')
+    await submit(input, '#3')
     expect(resolveItemByNumber).toHaveBeenCalledWith({}, HOME_REF, 3)
     expect(p.state.add).toHaveBeenCalledWith([{ id: id('z'), repoId: HOME }], 2, { confirmCrossRepo: true })
   })
@@ -441,6 +447,41 @@ describe('quick add', () => {
       expect(state.add).not.toHaveBeenCalled()
       expect(state.write).not.toHaveBeenCalled()
       expect(state.move).not.toHaveBeenCalled()
+    })
+
+    it('takes back "Nothing to change" once the target or the item’s placement changes', async () => {
+      const state = hookState({ fold })
+      const input = await renderQuick(state, todo)
+      act(() => type(input, '#1'))
+      await act(async () => input.form?.requestSubmit())
+      await settle()
+      const hintText = () => el.querySelector('[data-testid="quick-add-hint"]')?.textContent
+      const cost = () => el.querySelector('[data-testid="cost-preview"]')
+      expect(hintText()).toBe('#1 is already on this board, in Todo. Nothing to change.')
+      expect(cost()).toBeNull()
+      // another member moved #1 to In progress: the same box now offers the move, priced
+      const moved = CARDS.map((c) => (c.item === id('a') ? { ...c, col: 2, updatedAt: NOW } : c))
+      const f2 = foldBoard({ spec: SPEC, home: HOME, items: ITEMS, cards: moved, now: NOW })
+      await act(async () => root.render(<QuickAdd state={hookState({ fold: f2, cards: moved })} spec={SPEC} home={HOME_REF} homeLabel="project" target={todo} />))
+      expect(hintText()).toBe('#1 is in In progress. Moves it to Todo.')
+      expect(cost()).not.toBeNull()
+      // and back where it was, but for another column of the board: no longer the column it was said for
+      await act(async () => root.render(<QuickAdd state={state} spec={SPEC} home={HOME_REF} homeLabel="project" target={{ ...todo, col: 2, name: 'In progress' }} />))
+      expect(hintText()).toBe('#1 is in Todo. Moves it to In progress.')
+      expect(cost()).not.toBeNull()
+    })
+
+    it('hands a move with no rank left at the bottom to the board, which offers the re-rank', async () => {
+      resolveItemByNumber.mockResolvedValue({ id: id('b'), kind: 'issue' })
+      const full = CARDS.map((c) => (c.item === id('a') ? { ...c, rank: 'z'.repeat(63) } : c))
+      const f = foldBoard({ spec: SPEC, home: HOME, items: ITEMS, cards: full, now: NOW })
+      const state = hookState({ fold: f, cards: full })
+      const input = await renderQuick(state, { ...todo, fields: { 1: 1 } })
+      act(() => type(input, '#2'))
+      await act(async () => input.form?.requestSubmit())
+      await settle()
+      expect(state.write).not.toHaveBeenCalled()
+      expect(state.move).toHaveBeenCalledWith({ id: id('b'), repoId: HOME }, { col: 1 }, expect.arrayContaining([{ id: id('a'), rank: 'z'.repeat(63) }]), null, { confirmCrossRepo: true })
     })
 
     it('prices a replace of the signer’s own card, and a create when only another member has one', async () => {

@@ -517,13 +517,6 @@ export function rankBefore(column: readonly RankedCard[], item: string, before: 
  * (or field value) and rank. Refused before signing with `re-rank` when no rank fits
  * ({@link rerankColumn}).
  */
-/** The rank that puts `item` at the bottom of `column`, or the refusal a move there gets (`col`: the column to re-rank). */
-export function rankAtBottom(column: readonly RankedCard[], item: string, col?: number): string {
-  const r = rankBefore(column, item, null)
-  if ('error' in r) throw new BoardWriteError(r.error === 're-rank' ? 're-rank' : 'input', RANK_PROBLEM[r.error], col)
-  return r.rank
-}
-
 export async function moveCard(
   sdk: EvoSDK,
   auth: WriteAuth,
