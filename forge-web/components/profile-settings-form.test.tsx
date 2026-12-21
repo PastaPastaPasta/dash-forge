@@ -35,7 +35,8 @@ let root: Root
 beforeEach(() => {
   h.stored = null
   h.signer = {}
-  h.check.mockClear()
+  h.check.mockReset()
+  h.check.mockImplementation(() => true)
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -67,14 +68,14 @@ describe('the profile Save button', () => {
     const button = q<HTMLButtonElement>('[data-testid="profile-save"]')
     expect(button.textContent).toBe('Create profile')
     expect(button.disabled).toBe(false)
-    expect(host.querySelector('[data-testid="profile-save-note"]')).toBeNull()
+    expect(q('[data-testid="profile-save-note"]').textContent).toBe('')
     save()
     expect(q('[data-testid="profile-save-note"]').textContent).toBe(FILL_IN)
     expect(document.activeElement).toBe(q('#profile-bio'))
     expect(h.check).not.toHaveBeenCalled()
     expect(host.querySelector('[data-testid="confirm"]')).toBeNull()
     act(() => type(q('#profile-bio'), 'I build things'))
-    expect(host.querySelector('[data-testid="profile-save-note"]')).toBeNull()
+    expect(q('[data-testid="profile-save-note"]').textContent).toBe('')
     save()
     expect(h.check).toHaveBeenCalledTimes(1)
     expect(h.check.mock.calls[0]![2]).toBe('save your profile')
@@ -98,7 +99,7 @@ describe('the profile Save button', () => {
     expect(document.activeElement).toBe(q('#profile-link-0'))
     expect(q('[data-testid="profile-error-links"]')).not.toBeNull()
     expect(h.check).not.toHaveBeenCalled()
-    expect(host.querySelector('[data-testid="profile-save-note"]')).toBeNull()
+    expect(q('[data-testid="profile-save-note"]').textContent).toBe('')
   })
 
   it('stays pressable while the session cannot write: the guard opens its sheet on the click', async () => {
@@ -110,7 +111,6 @@ describe('the profile Save button', () => {
     save()
     expect(h.check).toHaveBeenCalledTimes(1)
     expect(host.querySelector('[data-testid="confirm"]')).toBeNull()
-    h.check.mockImplementation(() => true)
   })
 })
 
@@ -158,10 +158,11 @@ describe('Add key', () => {
     expect(hint.textContent).toBe(PASTE_A_KEY)
     expect(hint.className).not.toMatch(/danger/)
     expect(document.activeElement).toBe(q('#signing-key-paste'))
+    expect(q('#signing-key-paste').getAttribute('aria-describedby')).toBe('signing-key-hint')
     expect(host.querySelector('[data-testid="signing-key-problem"]')).toBeNull()
     expect(h.check).not.toHaveBeenCalled()
     act(() => type(q('#signing-key-paste'), 'not a key'))
-    expect(host.querySelector('[data-testid="signing-key-hint"]')).toBeNull()
+    expect(q('[data-testid="signing-key-hint"]').textContent).toBe('')
     await act(async () => q<HTMLButtonElement>('[data-testid="signing-key-add"]').click())
     await settle()
     expect(q('[data-testid="signing-key-problem"]')).not.toBeNull()

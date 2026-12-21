@@ -120,6 +120,7 @@ export function SigningKeysSection({ identity, stored, onSaved }: { identity: st
           </label>
           <Textarea
             id="signing-key-paste"
+            aria-describedby={hint !== null ? 'signing-key-hint' : undefined}
             value={pasted}
             onChange={(e) => {
               setPasted(e.target.value)
@@ -137,11 +138,9 @@ export function SigningKeysSection({ identity, stored, onSaved }: { identity: st
             <Button size="sm" onClick={() => void propose()} data-testid="signing-key-add">
               Add key
             </Button>
-            {hint !== null ? (
-              <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="signing-key-hint">
-                {hint}
-              </span>
-            ) : null}
+            <span id="signing-key-hint" role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="signing-key-hint">
+              {hint}
+            </span>
           </div>
         </div>
       ) : (

@@ -409,12 +409,10 @@ function ProfileForm({
               {stored === null ? 'Create profile' : 'Save profile'}
             </Button>
             {changed && cost !== null ? <CostPreview cost={cost} /> : null}
-            {note !== null ? (
-              <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="profile-save-note">
-                {note}
-              </span>
-            ) : null}
-            <Link href={identityHref(identity)} className="hit-area ml-auto text-dense text-forge-700 underline dark:text-forge-400">
+            <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="profile-save-note">
+              {note}
+            </span>
+            <Link href={identityHref(identity)} className="hit-area ml-auto w-full text-right text-dense text-forge-700 underline dark:text-forge-400 sm:w-auto">
               View your profile
             </Link>
           </div>
