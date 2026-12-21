@@ -113,7 +113,6 @@ import { BetaBadge } from '@/components/ui/beta-badge'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { ScrollRegion } from '@/components/ui/scroll-region'
 import type { Network } from '@/lib/constants'
 import { isAbort } from '@/lib/sdk/facade'
 import { cn, shortId } from '@/lib/utils'
@@ -983,9 +982,7 @@ function MakePublicDialog({
 
   return (
     <Dialog open onClose={onClose} title={title} footer={footer} className="max-w-2xl [&_h2]:[overflow-wrap:anywhere]">
-      <ScrollRegion label="Making this repo public" className="-mx-5 max-h-[60vh] overflow-y-auto px-5 text-dense text-anvil-700 dark:text-anvil-200 sm:max-h-[65vh]">
-        {body}
-      </ScrollRegion>
+      <div className="text-dense text-anvil-700 dark:text-anvil-200">{body}</div>
     </Dialog>
   )
 }
