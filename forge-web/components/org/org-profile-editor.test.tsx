@@ -74,9 +74,13 @@ it('a member edits the profile in the normal form, without its declared link, an
   act(() => (host.querySelector('[data-testid="profile-add-link"]') as HTMLButtonElement).click())
   expect(host.querySelectorAll('input[aria-label^="Link "]')).toHaveLength(3)
   expect(host.querySelector('[data-testid="profile-add-link"]')).toBeNull()
-  expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(true)
-  act(() => type(host.querySelector('#profile-bio') as HTMLTextAreaElement, 'We build tools'))
+  // Always clickable: with nothing changed it says so quietly and opens no confirm.
   expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(false)
+  act(() => (host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="org-profile-save-note"]')?.textContent).toBe('Nothing changed.')
+  expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Sign & ask co-signers')).toBe(false)
+  act(() => type(host.querySelector('#profile-bio') as HTMLTextAreaElement, 'We build tools'))
+  expect(host.querySelector('[data-testid="org-profile-save-note"]')?.textContent).toBe('')
   expect(host.textContent).toMatch(/DASH/)
   act(() => (host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).click())
   const confirm = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Sign & ask co-signers')!
@@ -99,14 +103,16 @@ it('an edit that would write nothing says so, and the form stays', async () => {
   expect(host.querySelector('[data-testid="org-profile-form"]')).not.toBeNull()
 })
 
-it('a field that breaks the rule shows its error, not "No changes."', async () => {
+it('a field that breaks the rule shows its error, and Save focuses it instead of asking to sign', async () => {
   act(() => root.render(<OrgProfileEditor view={view()} />))
   await settle()
   act(() => (host.querySelector('[data-testid="org-profile-edit"]') as HTMLButtonElement).click())
   act(() => type(host.querySelector('#profile-location') as HTMLInputElement, 'x'.repeat(200)))
   expect(host.querySelector('[data-testid="profile-error-location"]')).not.toBeNull()
-  expect(host.textContent).not.toContain('No changes.')
-  expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(true)
+  act(() => (host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).click())
+  expect(document.activeElement?.id).toBe('profile-location')
+  expect(host.textContent).not.toContain('Nothing changed.')
+  expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Sign & ask co-signers')).toBe(false)
 })
 
 it('while a profile change waits for signatures, Edit profile is unavailable and says why', async () => {

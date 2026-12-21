@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { ProfileFieldsEditor, draftOf, inputOf, type Draft, type ProfileCopy } from '@/components/profile-settings'
+import { NOTHING_CHANGED, ProfileFieldsEditor, draftOf, inputOf, problemTarget, type Draft, type ProfileCopy } from '@/components/profile-settings'
 import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { useAsync } from '@/hooks/use-async'
@@ -110,6 +110,7 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
   const heading = useRef<HTMLHeadingElement>(null)
   const [draft, setDraft] = useState<Draft>(() => draftOf(editable.fields, editable.maxLinks))
   const [confirming, setConfirming] = useState(false)
+  const [note, setNote] = useState<{ text: string; seq: number } | null>(null)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => setDraft((d) => ({ ...d, [k]: v }))
   const input = useMemo(() => inputOf(draft), [draft])
   const problems = useMemo(() => profileProblems(input), [input])
@@ -128,16 +129,27 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
-          if (changed && guard(cost.member, org.solo ? "change the organization's profile" : "ask the co-signers to change the organization's profile")) setConfirming(true)
+          const target = problemTarget(problems, draft)
+          if (target !== null) {
+            document.getElementById(target)?.focus()
+            return
+          }
+          if (!changed) {
+            setNote((n) => ({ text: NOTHING_CHANGED, seq: (n?.seq ?? 0) + 1 }))
+            return
+          }
+          if (guard(cost.member, org.solo ? "change the organization's profile" : "ask the co-signers to change the organization's profile")) setConfirming(true)
         }}
       >
         <ProfileFieldsEditor draft={draft} set={set} problems={problems} name={record.label} copy={ORG_PROFILE} maxLinks={editable.maxLinks} />
         <div className="flex flex-wrap items-center gap-2 border-t border-anvil-100 pt-4 dark:border-anvil-850">
-          <Button type="submit" variant="primary" disabled={!changed} data-testid="org-profile-save">
+          <Button type="submit" variant="primary" data-testid="org-profile-save">
             {org.solo ? 'Save profile' : 'Ask co-signers'}
           </Button>
           {changed ? <CostPreview cost={inline.cost} label={inline.costLabel} /> : null}
-          {!changed && valid ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">No changes.</span> : null}
+          <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="org-profile-save-note">
+            {note !== null && !changed ? <span key={note.seq}>{note.text}</span> : null}
+          </span>
           <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => onClose(false)}>
             Cancel
           </Button>
