@@ -13,7 +13,7 @@
  * in the wallet (App Connect v2) first, and the identity file or recovery phrase beside it.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, BatteryCharging, Lock, LogOut, RefreshCw, ShieldOff, Wallet } from 'lucide-react'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { KeyBudgetText } from '@/components/funds-summary'
@@ -102,6 +102,13 @@ export function KeysPanel(): JSX.Element {
   const walletMade = storage === 'vault' && renewableInWallet(origin)
   const from = keyOriginLabel(storage, origin, unlimitedKey && !keyLimits)
   const replace = storage === 'vault' && (unlimitedKey || partial)
+  // Renew is the next step here only off mainnet, for a key not made by a wallet: the disclosure
+  // opens once it is due, and is never closed for the user.
+  const renewDue = low && !walletMade && !replace && !phraseIsAdvanced()
+  const [actionsOpen, setActionsOpen] = useState(renewDue)
+  useEffect(() => {
+    if (renewDue) setActionsOpen(true)
+  }, [renewDue])
 
   return (
     <div className="space-y-4 text-dense" data-testid="keys-panel">
@@ -200,7 +207,7 @@ export function KeysPanel(): JSX.Element {
             <Button variant="primary" size="sm" onClick={() => openLogin(phraseIsAdvanced() ? 'wallet' : 'import')}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Use a limited key instead
             </Button>
-            <Button variant="danger" size="sm" onClick={signOut}>
+            <Button variant="outline" size="sm" onClick={signOut} data-testid="key-sign-out">
               <LogOut className="h-3.5 w-3.5" aria-hidden /> Sign out
             </Button>
           </>
@@ -219,7 +226,7 @@ export function KeysPanel(): JSX.Element {
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400">To disable this key in DashPay for Android, open More → Tools → Connections and disconnect Dash Forge.</p>
       ) : null}
       {storage === 'vault' ? (
-        <details data-testid="key-master-actions" open={(low && !walletMade && !replace) || undefined} className="text-dense">
+        <details data-testid="key-master-actions" open={actionsOpen} onToggle={(e) => setActionsOpen(e.currentTarget.open)} className="text-dense">
           <summary className="cursor-pointer text-[12px] text-anvil-500 hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100 coarse:flex coarse:min-h-11 coarse:items-center">
             {canTopUp ? 'Top up, renew or revoke this key' : 'Renew or revoke this key'}
             {phraseIsAdvanced() ? ' (needs your recovery phrase or identity file)' : ''}
@@ -233,7 +240,7 @@ export function KeysPanel(): JSX.Element {
               ) : null}
               {replace ? null : (
                 <Button
-                  variant={low && !walletMade && !phraseIsAdvanced() ? 'primary' : 'outline'}
+                  variant={renewDue ? 'primary' : 'outline'}
                   size="sm"
                   onClick={() => openLogin('renew')}
                   data-testid="key-renew"

@@ -101,6 +101,16 @@ describe('renewal (fresh key made in this browser)', () => {
   })
 })
 
+describe('renewal on mainnet', () => {
+  it('keeps the recovery-phrase actions folded even when the key is due', async () => {
+    session.network = 'mainnet'
+    session.low = true
+    await show()
+    expect(masterActions().open).toBe(false)
+    expect(masterActions().querySelector('summary')?.textContent).toMatch(/needs your recovery phrase or identity file/)
+  })
+})
+
 describe('renewal (key a wallet granted)', () => {
   it('shows where to disconnect a mainnet wallet key outside Advanced', async () => {
     session.network = 'mainnet'

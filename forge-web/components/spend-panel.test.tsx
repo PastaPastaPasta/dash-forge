@@ -214,14 +214,14 @@ describe('the spend reconciliation after a reload', () => {
       auth.balanceReadAt = 260
       await act(async () => rerender())
       await flush()
-      expect(q('spend-reconcile')?.textContent).toMatch(/0\.5 DASH was added from outside this browser \(a top-up made elsewhere\)/)
+      expect(q('spend-reconcile')?.textContent).toMatch(/Since this browser began recording, 0\.5 DASH was added from elsewhere \(a top-up made outside this browser\)/)
       // Spent elsewhere (dg, another device): the balance fell by more than this browser spent.
       auth.balance = String(100_000_000_000 - 27_400_000 + 999_970_000_000 - 1_262_300_000)
       auth.balanceReadAt = 270
       await act(async () => rerender())
       await flush()
       const spentElsewhere = q('spend-reconcile')?.textContent ?? ''
-      expect(spentElsewhere).toMatch(/0\.012623 DASH more was spent outside this browser \(dg, other devices or apps\)/)
+      expect(spentElsewhere).toMatch(/Since this browser began recording, 0\.012623 DASH more was spent outside it \(dg, other devices or apps\)/)
       expect(spentElsewhere).not.toMatch(/−|not in the ledger/)
     } finally {
       ledger.rows = rowsBefore

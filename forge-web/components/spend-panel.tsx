@@ -202,11 +202,11 @@ export function SpendPanel(): JSX.Element {
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="spend-reconcile" data-unexplained={rec.unexplained}>
           {rec.unexplained > 0 ? (
             <>
-              <Dash credits={rec.unexplained} balance /> was added from outside this browser (a top-up made elsewhere).
+              Since this browser began recording, <Dash credits={rec.unexplained} balance /> was added from elsewhere (a top-up made outside this browser).
             </>
           ) : (
             <>
-              <Dash credits={-rec.unexplained} balance /> more was spent outside this browser (dg, other devices or apps).
+              Since this browser began recording, <Dash credits={-rec.unexplained} balance /> more was spent outside it (dg, other devices or apps).
             </>
           )}
         </p>

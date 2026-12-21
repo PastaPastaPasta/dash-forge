@@ -244,7 +244,7 @@ test.describe('live (real spend)', () => {
     expect(keyId).not.toBeNull()
 
     // Forget this browser: nothing of the key is left here.
-    await page.getByRole('button', { name: /sign out & forget key/i }).click()
+    await page.getByTestId('key-sign-out').click()
     await page.getByTestId('confirm-action').click()
     await expect(page.getByRole('banner').getByRole('button', { name: /^sign in$/i }).first()).toBeVisible({ timeout: 60_000 })
 

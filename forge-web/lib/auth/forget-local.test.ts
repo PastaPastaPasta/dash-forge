@@ -2,7 +2,7 @@
 /**
  * What this browser keeps about an identity beyond its key (QA wave 2):
  * - QW2-025: the identity signed in last, which Unlock preselects among several stored keys;
- * - QW2-028: "Sign out & forget key" removes the spend ledger, the notifications inbox and the
+ * - QW2-028: "Sign out" removes the spend ledger, the notifications inbox and the
  *   last-used marker too, so a shared computer keeps no trace of the identity;
  * - the passkey vault: this device's passkey markers and an unfinished enrolment go with it, so
  *   nothing here vouches for a passkey of a forgotten identity (no re-seal without a prompt).
