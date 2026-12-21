@@ -24,7 +24,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, FileDiff } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileDiff, Plus } from 'lucide-react'
 import {
   diffTotals,
   loadFilePatch,
@@ -59,6 +59,8 @@ export interface InlineComments {
   render(path: string, side: 0 | 1, line: number): ReactNode | null
   /** Whether this reader may start a comment (a private repo it cannot write to: no). */
   readonly canComment: boolean
+  /** Whether a hovered line offers a comment ("+" in its gutter): a signed-in reader who can comment. */
+  readonly offer?: boolean
   /**
    * Start a comment on a line; `extend` (shift-click) makes it a range from the line picked
    * before, on the same file and side (review-parity §4.2).
@@ -592,8 +594,11 @@ function LineText({ line, side, hl }: { line: TextDiffLine; side: DiffSide; hl: 
 /** The file's gutter tab stop (a roving tabindex, lib/view/gutter-rove.ts) and how focus moves it. */
 type Rove = { readonly tabStop: string | null; readonly onFocus: (key: string) => void }
 
-/** A line number that, in a PR, opens an inline comment on that line. */
-function LineNumber({ path, side, line, rove }: { path: string; side: 0 | 1; line: number | null; rove: Rove }): JSX.Element {
+/**
+ * A line number that, in a PR, opens an inline comment on that line. `plus` is when its "+" shows
+ * (app/globals.css): on hovering the row (unified, one side per row) or this side's cells (split).
+ */
+function LineNumber({ path, side, line, rove, plus }: { path: string; side: 0 | 1; line: number | null; rove: Rove; plus?: 'row' | 'cell' | undefined }): JSX.Element {
   const inline = useContext(InlineCommentsContext)
   if (line === null) return <td className={GUTTER} />
   const mark = inline?.mark?.(path, side, line) ?? null
@@ -613,9 +618,15 @@ function LineNumber({ path, side, line, rove }: { path: string; side: 0 | 1; lin
         title="Click to comment; shift-click another line to comment on the range. Arrow keys move between lines."
         data-gutter-side={side}
         data-tap-exempt="code-line"
-        className="w-full px-2 text-right hover:bg-forge-500/15 hover:text-anvil-900 dark:hover:text-anvil-50"
+        className="relative w-full px-2 text-right hover:bg-forge-500/15 hover:text-anvil-900 dark:hover:text-anvil-50"
       >
         {line}
+        {plus !== undefined && inline.offer === true ? (
+          // A deleted line's "+" (unified) sits past the empty new-side column, where every other row's does.
+          <span data-on={plus} className={cn('diff-plus absolute top-1/2 z-10 flex h-4 w-4 -translate-y-1/2 translate-x-1/2 items-center justify-center rounded bg-forge-700 text-white shadow-sm', plus === 'row' && side === 0 ? '-right-12' : 'right-0')} aria-hidden data-testid="diff-line-plus">
+            <Plus className="h-3 w-3" strokeWidth={3} />
+          </span>
+        ) : null}
       </button>
     </td>
   )
@@ -790,7 +801,7 @@ export function PatchLines({ path, oldPath = path, full }: { path: string; oldPa
                   return (
                     <Fragment key={`${left?.oldLine ?? 'n'}-${right?.newLine ?? 'n'}-${index}`}>
                       <tr>
-                        <LineNumber path={pathOf(0)} side={0} line={left?.oldLine ?? null} rove={rove} />
+                        <LineNumber path={pathOf(0)} side={0} line={left?.oldLine ?? null} rove={rove} plus="cell" />
                         <td className={cn(SPLIT_CODE, lineTint(same ? null : left?.kind ?? null), lineEdge(same ? null : left?.kind ?? null), left === null && 'bg-surface-raised')}>
                           {left ? (
                             <>
@@ -798,7 +809,7 @@ export function PatchLines({ path, oldPath = path, full }: { path: string; oldPa
                             </>
                           ) : null}
                         </td>
-                        <LineNumber path={path} side={1} line={right?.newLine ?? null} rove={rove} />
+                        <LineNumber path={path} side={1} line={right?.newLine ?? null} rove={rove} plus="cell" />
                         <td className={cn(SPLIT_CODE, lineTint(same ? null : right?.kind ?? null), lineEdge(same ? null : right?.kind ?? null), right === null && 'bg-surface-raised')}>
                           {right ? (
                             <>
@@ -816,8 +827,8 @@ export function PatchLines({ path, oldPath = path, full }: { path: string; oldPa
                   return (
                     <Fragment key={`${line.oldLine ?? 'n'}-${line.newLine ?? 'n'}`}>
                       <tr className={lineTint(line.kind)}>
-                        <LineNumber path={pathOf(0)} side={0} line={line.kind === 'added' ? null : line.oldLine} rove={rove} />
-                        <LineNumber path={path} side={1} line={line.kind === 'deleted' ? null : line.newLine} rove={rove} />
+                        <LineNumber path={pathOf(0)} side={0} line={line.kind === 'added' ? null : line.oldLine} rove={rove} plus={line.kind === 'deleted' ? 'row' : undefined} />
+                        <LineNumber path={path} side={1} line={line.kind === 'deleted' ? null : line.newLine} rove={rove} plus={line.kind === 'deleted' ? undefined : 'row'} />
                         <td className={cn('whitespace-pre px-3 text-anvil-800 dark:text-anvil-200', lineEdge(line.kind))}>
                           <Marker kind={line.kind} palette={palette} />
                           <LineText line={line} side={line.kind === 'deleted' ? 'old' : 'new'} hl={hl} />

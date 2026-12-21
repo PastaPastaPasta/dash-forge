@@ -92,7 +92,7 @@ function FakeDiff({ side = 1 }: { side?: 0 | 1 }): JSX.Element {
 
 let host: HTMLDivElement
 let root: Root
-function show(opts: { comments?: CommentView[]; suggestions: SuggestionActions; pending?: PendingReview; side?: 0 | 1; layout?: string; pullId?: string }): void {
+function show(opts: { comments?: CommentView[]; suggestions: SuggestionActions; pending?: PendingReview; side?: 0 | 1; layout?: string; pullId?: string; writeBlock?: string }): void {
   act(() =>
     root.render(
       <InlineCommentsProvider
@@ -104,6 +104,7 @@ function show(opts: { comments?: CommentView[]; suggestions: SuggestionActions; 
         onPosted={() => undefined}
         suggestions={opts.suggestions}
         {...(opts.pending ? { pending: opts.pending } : {})}
+        {...(opts.writeBlock !== undefined ? { writeBlock: opts.writeBlock } : {})}
       >
         <FakeDiff key={opts.layout ?? 'unified'} side={opts.side ?? 1} />
       </InlineCommentsProvider>,
@@ -129,6 +130,20 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+})
+
+describe('how a phone finds the inline comment (w26)', () => {
+  const suggestions = actions()
+  it('says to tap a line number (touch screens only), when the viewer can comment', () => {
+    show({ suggestions })
+    const hint = host.querySelector('[data-testid="inline-tap-hint"]')
+    expect(hint?.textContent).toBe('Tap a line number to comment on that line.')
+    expect(hint?.className).toMatch(/\bhidden\b.*\bcoarse:block\b/)
+  })
+  it('says nothing where commenting is blocked', () => {
+    show({ suggestions, writeBlock: 'This repo is archived.' })
+    expect(host.querySelector('[data-testid="inline-tap-hint"]')).toBeNull()
+  })
 })
 
 describe('applying a suggestion with no commit name and email set (QW-065, w25)', () => {

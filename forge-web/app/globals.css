@@ -240,6 +240,21 @@
 .diff-del-edge {
   box-shadow: inset 2px 0 0 rgb(var(--diff-del-edge));
 }
+/* A PR diff line's "+" (LineNumber in diff-view.tsx): it opens the same composer as its line
+   number. Shown on keyboard focus, and on hover only where there is hover (touch taps the number). */
+.diff-plus {
+  opacity: 0;
+}
+button:focus-visible > .diff-plus {
+  opacity: 1;
+}
+@media (hover: hover) {
+  tr:hover > td > button > .diff-plus[data-on='row'],
+  td:hover > button > .diff-plus[data-on='cell'],
+  td:has(+ td:hover) > button > .diff-plus[data-on='cell'] {
+    opacity: 1;
+  }
+}
 /* Square: one change that crosses syntax spans is several adjacent marks, which must read as one. */
 mark.diff-add-word,
 mark.diff-del-word {
