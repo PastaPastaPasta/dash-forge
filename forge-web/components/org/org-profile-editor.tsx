@@ -111,7 +111,10 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
   const [draft, setDraft] = useState<Draft>(() => draftOf(editable.fields, editable.maxLinks))
   const [confirming, setConfirming] = useState(false)
   const [note, setNote] = useState<{ text: string; seq: number } | null>(null)
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => setDraft((d) => ({ ...d, [k]: v }))
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]): void => {
+    setNote(null)
+    setDraft((d) => ({ ...d, [k]: v }))
+  }
   const input = useMemo(() => inputOf(draft), [draft])
   const problems = useMemo(() => profileProblems(input), [input])
   const valid = Object.keys(problems).length === 0
@@ -148,7 +151,7 @@ function OrgProfileForm({ view, editable, onClose }: { view: OrgView; editable: 
           </Button>
           {changed ? <CostPreview cost={inline.cost} label={inline.costLabel} /> : null}
           <span role="status" className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="org-profile-save-note">
-            {note !== null && !changed ? <span key={note.seq}>{note.text}</span> : null}
+            {note !== null ? <span key={note.seq}>{note.text}</span> : null}
           </span>
           <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => onClose(false)}>
             Cancel

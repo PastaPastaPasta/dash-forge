@@ -74,7 +74,6 @@ it('a member edits the profile in the normal form, without its declared link, an
   act(() => (host.querySelector('[data-testid="profile-add-link"]') as HTMLButtonElement).click())
   expect(host.querySelectorAll('input[aria-label^="Link "]')).toHaveLength(3)
   expect(host.querySelector('[data-testid="profile-add-link"]')).toBeNull()
-  // Always clickable: with nothing changed it says so quietly and opens no confirm.
   expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(false)
   act(() => (host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).click())
   expect(host.querySelector('[data-testid="org-profile-save-note"]')?.textContent).toBe('Nothing changed.')
@@ -107,7 +106,10 @@ it('a field that breaks the rule shows its error, and Save focuses it instead of
   act(() => root.render(<OrgProfileEditor view={view()} />))
   await settle()
   act(() => (host.querySelector('[data-testid="org-profile-edit"]') as HTMLButtonElement).click())
+  act(() => (host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="org-profile-save-note"]')?.textContent).toBe('Nothing changed.')
   act(() => type(host.querySelector('#profile-location') as HTMLInputElement, 'x'.repeat(200)))
+  expect(host.querySelector('[data-testid="org-profile-save-note"]')?.textContent).toBe('')
   expect(host.querySelector('[data-testid="profile-error-location"]')).not.toBeNull()
   act(() => (host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).click())
   expect(document.activeElement?.id).toBe('profile-location')
