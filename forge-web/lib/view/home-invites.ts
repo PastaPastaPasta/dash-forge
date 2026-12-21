@@ -7,7 +7,7 @@
  *
  * What the owner handled here (dismissed on the home, or removed the member in Settings) is kept
  * in the inbox's IndexedDB store, per network and identity like the rest of the inbox, so "Sign
- * out & forget key" clears it too. A consent made after that mark (they withdrew and accepted
+ * out" clears it too. A consent made after that mark (they withdrew and accepted
  * again) shows again. A removal made elsewhere (dg, another browser) leaves no mark here: their
  * standing consent shows again until it is older than {@link INVITE_WINDOW_MS}.
  */

@@ -1,7 +1,7 @@
 /**
  * A composer's unsent text, kept in this browser so a reload or a closed tab does not lose it
  * (GitHub keeps comment drafts the same way). Cleared when the text is emptied (posted or
- * deleted), after two weeks, and with the identity's key ("Sign out & forget key").
+ * deleted), after two weeks, and with the identity's key ("Sign out").
  *
  * Kept per signed-in identity, so another identity in this browser never sees (or posts) it,
  * and only for public text: a private repository's text, and a public repository's members-only

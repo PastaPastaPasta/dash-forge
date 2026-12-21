@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Settings → Stars: the "Count my stars toward Trending" toggle on a beat-shaped contract (and
- * while the shape is read), and a plain statement with no toggle on a fused-star one (RC2 C1).
+ * Settings → Stars: the "Count my stars toward Trending" toggle on a beat-shaped contract, and no
+ * section at all on a fused-star one (RC2 C1) or while the shape is read.
  */
 
 import { act } from 'react'
@@ -28,22 +28,21 @@ afterEach(() => {
   el.remove()
 })
 
-function render(s: StarShape | null): HTMLElement {
+function render(s: StarShape | null): HTMLElement | null {
   shape = s
   act(() => root.render(<TrendingPrefPanel />))
-  return el.querySelector('[data-testid="trending-pref"]')!
+  return el.querySelector('[data-testid="trending-pref"]')
 }
 
 describe('TrendingPrefPanel', () => {
-  it.each([['beat' as const], [null]])('offers the toggle on a %s-shaped star', (s) => {
-    const panel = render(s)
+  it('offers the toggle on a beat-shaped star', () => {
+    const panel = render('beat')!
     expect(panel.querySelector('[data-testid="trending-pref-toggle"]')).not.toBeNull()
     expect(panel.textContent).toContain('Count my stars toward Trending')
   })
 
-  it('on a fused star says stars count, with nothing to turn off', () => {
-    const panel = render('fused')
-    expect(panel.querySelector('[data-testid="trending-pref-toggle"]')).toBeNull()
-    expect(panel.textContent).toBe("Your stars count toward Trending on Explore. There's nothing to turn off.")
+  it.each([['fused' as const], [null]])('shows no section on a %s star shape, as there is nothing to choose', (s) => {
+    render(s)
+    expect(el.innerHTML).toBe('')
   })
 })
