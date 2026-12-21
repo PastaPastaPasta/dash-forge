@@ -480,7 +480,7 @@ export interface RankedCard {
 const RANK_PROBLEM: Readonly<Record<RankError, string>> = {
   invalid: 'the neighbouring ranks are not ranks',
   order: 'the neighbours are out of order: reload the board',
-  're-rank': 'There is no room left between these cards. Re-rank this column first.',
+  're-rank': 'There is no room left between these cards. Make room between cards in this column first.',
 }
 
 /**

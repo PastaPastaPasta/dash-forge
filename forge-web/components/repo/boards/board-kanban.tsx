@@ -537,11 +537,15 @@ export function BoardKanban(props: BoardLayoutProps): JSX.Element {
 
   if (fold === null) return <div />
 
-  const columnTotalsOf = (col: KanbanColumn): { count: number; sum: number | null } =>
-    totals(
+  /** The column's count and sum; the sum is null when no card in it has the field set. */
+  const columnTotalsOf = (col: KanbanColumn): { count: number; sum: number | null } => {
+    const t = totals(
       col.items.map((id) => ({ item: byId.get(id) as BoardItem, placement: placements.get(id) as Placement })),
       sumField,
     )
+    const anySet = sumField !== null && col.items.some((id) => typeof placements.get(id)?.fields[String(sumField)] === 'number')
+    return anySet ? t : { count: t.count, sum: null }
+  }
   /** The whole column's count (any filter aside), for its WIP limit. */
   const wipCount = (col: KanbanColumn): number => (col.key.kind === 'status' ? statusColumnItems(fold, col.key).length : col.items.length)
 
@@ -792,7 +796,7 @@ function LaneTitle({ lane, laneKey, spec, items, labels }: { lane: string; laneK
   return <GroupHeading spec={spec} by={lane} groupKey={laneKey} items={items} />
 }
 
-/** A column's menu: re-rank it (§2.6), archive what it shows (the Done column). */
+/** A column's menu: re-rank it ("Make room between cards", §2.6), archive what it shows (the Done column). */
 function ColumnMenu({ name, canRerank, canArchive, onPick }: { name: string; canRerank: boolean; canArchive: boolean; onPick: (a: 'rerank' | 'archive') => void }): JSX.Element | null {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -815,7 +819,7 @@ function ColumnMenu({ name, canRerank, canArchive, onPick }: { name: string; can
         <div role="menu" aria-label={`${name} column actions`} className="absolute right-0 top-7 z-20 w-48 rounded-md border border-anvil-200 bg-white p-1 shadow-lg dark:border-anvil-750 dark:bg-anvil-900">
           {canRerank ? (
             <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); onPick('rerank') }}>
-              Re-rank column
+              Make room between cards
             </button>
           ) : null}
           {canArchive ? (
@@ -861,11 +865,15 @@ function repoPrefix(item: BoardItem, multiRepo: boolean): string {
   return name !== undefined ? `${name} ` : ''
 }
 
-/** What a card shows (shared by the card and the drag ghost). */
+/**
+ * What a card shows (shared by the card and the drag ghost). On touch screens every card keeps a
+ * strip on its right for the drag grip, so a card's text wraps the same whether or not the viewer
+ * may move it.
+ */
 function CardFace({ item, placement, spec, cols, hidden, multiRepo, labels }: CardFaceProps): JSX.Element {
   if (hidden) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-dashed border-anvil-300 bg-white px-3 py-2 text-dense text-anvil-500 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-400">
+      <div className="flex items-center gap-2 rounded-md border border-dashed border-anvil-300 bg-white px-3 py-2 text-dense text-anvil-500 coarse:pr-11 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-400">
         <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> A private item
       </div>
     )
@@ -875,7 +883,7 @@ function CardFace({ item, placement, spec, cols, hidden, multiRepo, labels }: Ca
   return (
     <div
       className={cn(
-        'rounded-md border bg-white px-3 py-2 shadow-sm dark:bg-anvil-900',
+        'rounded-md border bg-white px-3 py-2 shadow-sm dark:bg-anvil-900 coarse:pr-11',
         placement.archived !== null ? 'border-dashed border-anvil-300 dark:border-anvil-700' : 'border-anvil-200 group-hover:border-anvil-300 dark:border-anvil-800 dark:group-hover:border-anvil-700',
       )}
     >
@@ -889,7 +897,7 @@ function CardFace({ item, placement, spec, cols, hidden, multiRepo, labels }: Ca
         <div className="mt-1.5 flex flex-wrap gap-1">
           {item.labels.map((l) => {
             const def = labels?.get(l)
-            return <LabelChip key={l} name={l} {...(def ? { def } : {})} />
+            return <LabelChip key={l} name={l} {...(def ? { def } : {})} className="coarse:max-w-full coarse:[overflow-wrap:anywhere]" />
           })}
         </div>
       ) : null}
@@ -965,14 +973,14 @@ function KanbanCard(
             e.stopPropagation()
             props.onPointerDown(e, true)
           }}
-          className="absolute -left-0.5 top-1/2 hidden h-8 w-4 -translate-y-1/2 cursor-grab touch-none items-center justify-center text-anvil-500 group-hover:flex coarse:flex dark:text-anvil-400"
+          className="absolute -left-0.5 top-1/2 hidden h-8 w-4 -translate-y-1/2 coarse:left-auto coarse:right-0 coarse:h-11 coarse:w-11 cursor-grab touch-none items-center justify-center text-anvil-500 group-hover:flex coarse:flex dark:text-anvil-400"
           data-testid="card-grip"
         >
           <GripVertical className="h-3.5 w-3.5" />
         </span>
       ) : null}
       {pending ? (
-        <span className="absolute right-1.5 top-1.5" title="Saving">
+        <span className="absolute right-1.5 top-1.5 coarse:pointer-events-none" title="Saving">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-anvil-500 dark:text-anvil-400" aria-hidden />
           <span className="sr-only">Saving</span>
         </span>

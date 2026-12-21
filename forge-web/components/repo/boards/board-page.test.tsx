@@ -34,7 +34,7 @@ vi.mock('@/lib/repo', async (orig) => ({ ...(await orig<typeof import('@/lib/rep
 const loadIssueThread = vi.fn(async () => ({ issue: { author: 'A', body: 'The parser drops **comments**.' }, timeline: [], labels: [], members: [] }))
 vi.mock('@/lib/view', async (orig) => ({ ...(await orig<typeof import('@/lib/view')>()), loadIssueThread: () => loadIssueThread() }))
 
-const { BoardPage, filterPlaceholder } = await import('./board-page')
+const { BoardPage, changedViewOptions, filterPlaceholder } = await import('./board-page')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -46,8 +46,11 @@ const fold = foldBoard({ spec: SPEC, home: HOME, items: ITEMS, cards: CARDS, now
 
 let root: Root
 let el: HTMLDivElement
+const viewport = (wide: boolean): void => {
+  window.matchMedia = ((query: string) => ({ matches: wide, media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia
+}
 beforeEach(() => {
-  window.matchMedia = ((query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia
+  viewport(true)
   board = hookState({ fold, items: { items: ITEMS, hidden: new Set(), missing: new Set(), partial: false, hasOlderClosed: false, walks: new Map() } })
   replace.mockReset()
   push.mockReset()
@@ -90,7 +93,73 @@ describe('board page', () => {
     const filter = el.querySelector<HTMLInputElement>('[data-testid="board-filter"]') as HTMLInputElement
     expect(filter.value).toBe('')
     expect(filter.placeholder).toBe('e.g. status:"In progress" assignee:@me priority:P0')
-    expect(el.querySelector('[data-testid="board-write-cost"]')?.textContent).toMatch(/Moving or adding a card writes to Dash Platform at once: about [\d.]+ DASH/)
+    const cost = el.querySelector('[data-testid="board-write-cost"]')?.textContent ?? ''
+    const [, first, later] = /^Your first change to a card ~([\d.]+) DASH.*, later ones ~([\d.]+) DASH$/.exec(cost) ?? []
+    expect(Number(first)).toBeGreaterThan(Number(later))
+    expect(Number(later)).toBeGreaterThan(0)
+  })
+
+  it('folds the view options into one closed disclosure on a phone, marked when any is changed, with a short filter placeholder', async () => {
+    viewport(false)
+    await render('')
+    expect(el.querySelector<HTMLInputElement>('[data-testid="board-filter"]')?.placeholder).toBe('Filter')
+    const toggle = el.querySelector<HTMLButtonElement>('[data-testid="view-options-toggle"]') as HTMLButtonElement
+    const options = el.querySelector('[data-testid="view-options"]') as HTMLElement
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(options.className.split(' ')).toContain('hidden')
+    expect(options.querySelector('[data-testid="group-picker"]')).not.toBeNull()
+    expect(el.querySelector('[data-testid="view-options-changed"]')).toBeNull()
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(options.className.split(' ')).not.toContain('hidden')
+    await render('q=is%3Aarchived&sort=-f2')
+    expect(el.querySelector('[data-testid="view-options-changed"]')?.textContent).toBe('2 changed')
+    // The Board tab shown as a table: the layout is a hidden change.
+    await render('layout=table')
+    expect(el.querySelector('[data-testid="view-options-changed"]')?.textContent).toBe('1 changed')
+    // The Roadmap tab plotting Start to Target instead of its iteration.
+    await render('view=3&date=4%2C5')
+    expect(el.querySelector('[data-testid="view-options-changed"]')?.textContent).toBe('1 changed')
+    await render('view=3')
+    expect(el.querySelector('[data-testid="view-options-changed"]')).toBeNull()
+  })
+
+  it('counts the view options in force: the layout against the saved view, the rest against a plain board', () => {
+    const view = { id: 1, name: 'Board', layout: 'board', q: '' } as const
+    const table = { ...view, id: 2, layout: 'table' } as const
+    const roadmap = { ...view, id: 3, layout: 'roadmap', date: [3] } as const
+    expect(changedViewOptions(SPEC, view, view, false)).toBe(0)
+    expect(changedViewOptions(SPEC, { ...view, sort: 'rank' }, view, false)).toBe(0)
+    expect(changedViewOptions(SPEC, { ...view, group: 'f1', lane: 'assignee', sort: 'f2' }, view, true)).toBe(4)
+    expect(changedViewOptions(SPEC, { ...table, group: '' }, table, false)).toBe(0)
+    expect(changedViewOptions(SPEC, { ...table, group: 'status' }, table, false)).toBe(1)
+    expect(changedViewOptions(SPEC, table, view, false)).toBe(1)
+    expect(changedViewOptions(SPEC, { ...roadmap, sort: 'f2' }, roadmap, false)).toBe(0)
+    expect(changedViewOptions(SPEC, { ...roadmap, date: [4, 5] }, roadmap, false)).toBe(1)
+    expect(changedViewOptions(SPEC, { ...view, layout: 'roadmap' }, view, false)).toBe(1)
+  })
+
+  it('shows the current iteration’s progress only when it holds items, and its points only when set', async () => {
+    await render('')
+    expect(el.querySelector('[data-testid="iteration-progress"]')?.textContent).toBe('0 of 1 done · 0 of 3 Estimate')
+    const unplanned = CARDS.map((c) => ({ ...c, f: null }))
+    board = { ...board, cards: unplanned, fold: foldBoard({ spec: SPEC, home: HOME, items: ITEMS, cards: unplanned, now: NOW }) }
+    await render('')
+    expect(el.querySelector('[data-testid="iteration-strip"]')).toBeNull()
+    const withEstimate = async (estimate: number | undefined): Promise<string | null | undefined> => {
+      const cards = CARDS.map((c) => (c.f === null ? c : { ...c, f: JSON.stringify({ ...JSON.parse(c.f), 2: estimate }) }))
+      board = { ...board, cards, fold: foldBoard({ spec: SPEC, home: HOME, items: ITEMS, cards, now: NOW }) }
+      await render('')
+      return el.querySelector('[data-testid="iteration-progress"]')?.textContent
+    }
+    expect(await withEstimate(undefined)).toBe('0 of 1 done')
+    // An estimate set to zero or below is still an estimate.
+    expect(await withEstimate(0)).toBe('0 of 1 done · 0 of 0 Estimate')
+    expect(await withEstimate(-3)).toBe('0 of 1 done · 0 of -3 Estimate')
+    // The strip counts the whole iteration, whatever the filter shows.
+    board = { ...board, cards: CARDS, fold }
+    await render('q=label%3Anope')
+    expect(el.querySelector('[data-testid="iteration-progress"]')?.textContent).toBe('0 of 1 done · 0 of 3 Estimate')
   })
 
   it('filters by the query in the URL, @me as the signed-in identity', async () => {
@@ -121,14 +190,14 @@ describe('board page', () => {
 
   it('shows a refused write’s reason and offers the re-rank it needs', async () => {
     const { BoardWriteError } = await import('@/lib/repo')
-    const error = new BoardWriteError('re-rank', 'There is no room left between these cards. Re-rank this column first.', 2)
+    const error = new BoardWriteError('re-rank', 'There is no room left between these cards. Make room between cards in this column first.', 2)
     board = { ...board, refusal: { items: [id('a')], message: error.message, error } }
     await render('')
     const banner = el.querySelector('[data-testid="board-refusal"]') as HTMLElement
-    expect(banner.textContent).toContain('There is no room left between these cards. Re-rank this column first. The card is back where it was.')
-    const rerank = [...banner.querySelectorAll('button')].find((b) => b.textContent === 'Re-rank column') as HTMLButtonElement
+    expect(banner.textContent).toContain('There is no room left between these cards. Make room between cards in this column first. The card is back where it was.')
+    const rerank = [...banner.querySelectorAll('button')].find((b) => b.textContent === 'Make room between cards') as HTMLButtonElement
     await act(async () => rerank.click())
-    expect(document.body.textContent).toContain('Re-rank In progress')
+    expect(document.body.textContent).toContain('Make room between In progress cards')
   })
 
   it('opens the item panel from the URL and writes a field change as one card write', async () => {

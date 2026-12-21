@@ -58,11 +58,11 @@ export function cardCount(n: number): string {
 /** The re-rank action for a column's items in their order (§2.6). */
 export function rerankAction(state: BoardHookState, columnName: string, items: readonly CardItem[]): BulkAction {
   return {
-    title: `Re-rank ${columnName}`,
+    title: `Make room between ${columnName} cards`,
     description: `Spaces the order of ${cardCount(items.length)} evenly, so cards can be dropped between them again. The order stays as it is.`,
-    confirmLabel: `Re-rank ${cardCount(items.length)}`,
+    confirmLabel: `Update ${cardCount(items.length)}`,
     items,
     run: (opts) => state.rerank(items, opts),
-    done: 'Column re-ranked',
+    done: 'Room made between cards',
   }
 }
