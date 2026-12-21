@@ -107,6 +107,14 @@ export function activeRepoTab(pathname: string): 'code' | 'issues' | 'pulls' | '
 }
 
 /**
+ * Whether the tabs show Boards: on a network known to have them, and on a boards page while that
+ * is not known yet (`deployed` null or undefined), so the page's own tab never arrives late.
+ */
+export function showsBoardsTab(deployed: boolean | null | undefined, current: ReturnType<typeof activeRepoTab>): boolean {
+  return deployed === true || (deployed == null && current === 'boards')
+}
+
+/**
  * The Settings tab for a viewer: Settings for a maintainer and for a member of the organization
  * that owns the repo (who asks for changes), Members for another member, none for an outsider,
  * who alone gets Fork as the primary button.
@@ -181,7 +189,7 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
     { key: 'code', label: 'Code', path: '/repo', icon: Code2, refAware: true, count: null },
     { key: 'issues', label: 'Issues', path: '/repo/issues', icon: MessageSquare, refAware: false, count: counts.issues, membersOnly: membersOnly.issues, letters: membersOnly.issueLetters },
     { key: 'pulls', label: 'Pull requests', path: '/repo/pulls', icon: GitPullRequest, refAware: false, count: counts.pulls, membersOnly: membersOnly.pulls, letters: membersOnly.pullLetters },
-    ...(boards === true ? [{ key: 'boards', label: 'Boards', path: '/repo/boards', icon: KanbanSquare, refAware: false, count: null }] : []),
+    ...(showsBoardsTab(boards, current) ? [{ key: 'boards', label: 'Boards', path: '/repo/boards', icon: KanbanSquare, refAware: false, count: null }] : []),
     { key: 'releases', label: 'Releases', path: '/repo/releases', icon: Tag, refAware: false, count: null },
     ...(settingsTab === 'settings'
       ? [{ key: 'settings', label: 'Settings', path: '/repo/settings', icon: Settings, refAware: false, count: null }]

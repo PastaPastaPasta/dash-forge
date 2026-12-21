@@ -6,7 +6,8 @@
  * pattern asks: on open it lands on the first `autoFocus` field (else the panel), Tab and
  * Shift+Tab wrap inside the panel, and on close it returns to the element that opened it.
  * Only the topmost of stacked dialogs handles keys. `aria-modal` + labelled title keep it
- * screen-reader correct.
+ * screen-reader correct. The panel is never taller than the screen: its body scrolls between the
+ * title and the footer, so the actions are always in view.
  */
 
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
@@ -14,6 +15,7 @@ import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { initialFocus, trapTab } from '@/lib/focus'
 import { Button } from './button'
+import { ScrollRegion } from './scroll-region'
 
 /** Open dialogs and their panels, innermost last: only the top one traps Tab and answers Escape. */
 const openStack: { readonly id: string; readonly panel: HTMLElement }[] = []
@@ -157,12 +159,13 @@ export function Dialog({
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative z-10 w-full max-w-md rounded-lg border shadow-xl outline-none animate-fade-in',
+          // never taller than the screen below its top gap: the body scrolls, title and actions stay in view
+          'relative z-10 flex max-h-[calc(100dvh-10vh-1rem)] w-full max-w-md flex-col rounded-lg border shadow-xl outline-none animate-fade-in',
           'border-anvil-200 bg-white dark:border-anvil-750 dark:bg-anvil-900',
           className,
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-anvil-200 px-5 py-3.5 dark:border-anvil-800">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-anvil-200 px-5 py-3.5 dark:border-anvil-800">
           <div>
             <h2 id={titleId} className="text-prose">{title}</h2>
             {description ? (
@@ -179,9 +182,12 @@ export function Dialog({
             <X className="h-4 w-4" aria-hidden />
           </Button>
         </div>
-        <div className="px-5 py-4">{children}</div>
+        {/* A focus stop while it overflows, so the keyboard can scroll text with nothing focusable in it. */}
+        <ScrollRegion label={title} className="min-h-0 overflow-y-auto px-5 py-4" data-testid="dialog-body">
+          {children}
+        </ScrollRegion>
         {footer ? (
-          <div className="flex items-center justify-end gap-2 border-t border-anvil-200 px-5 py-3 dark:border-anvil-800">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-anvil-200 px-5 py-3 dark:border-anvil-800" data-testid="dialog-footer">
             {footer}
           </div>
         ) : null}

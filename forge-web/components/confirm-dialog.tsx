@@ -78,6 +78,8 @@ export interface ConfirmDialogProps {
   children?: ReactNode
   /** Why the action cannot run yet (no key in this browser, a locked tab): shown, and Confirm is disabled. */
   blocked?: ReactNode
+  /** Checked on Confirm before anything is signed: false stops it, and the caller says why next to its field. */
+  ready?: () => boolean
   /** The write to run on confirm, with this action's intent token. Throw to show the error. */
   onConfirm: (intent: string) => Promise<void>
   /** A short success note shown briefly before auto-close. */
@@ -107,6 +109,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   children,
   blocked,
+  ready,
   onConfirm,
   successNote,
   toast,
@@ -167,6 +170,7 @@ export function ConfirmDialog({
 
   const run = async (): Promise<void> => {
     if (pending || costPending || isBlocked) return
+    if (unconfirmed === null && ready !== undefined && !ready()) return
     // A check of a write already sent: its spend was admitted when it was sent.
     if (unconfirmed === null && !check.ok) {
       openTopUp({ blocker: check.blocker, shortfall: check.shortfall, need: check.need })

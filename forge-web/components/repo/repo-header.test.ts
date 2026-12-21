@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { ArchivedBanner, VIEWS_WITH_OWN_H1, activeRepoTab, settingsTabFor } from './repo-header'
+import { ArchivedBanner, VIEWS_WITH_OWN_H1, activeRepoTab, settingsTabFor, showsBoardsTab } from './repo-header'
 
 describe('ArchivedBanner', () => {
   const addr = { owner: 'alice', name: 'notes' }
@@ -18,6 +18,17 @@ describe('ArchivedBanner', () => {
     const html = renderToStaticMarkup(createElement(ArchivedBanner, { addr, maintainer: false }))
     expect(html).toContain('This repo is archived: it is read-only.')
     expect(html).not.toContain('href')
+  })
+})
+
+describe('showsBoardsTab', () => {
+  it('shows Boards where the network has them, and on a boards page only until it is known to have none', () => {
+    expect(showsBoardsTab(true, 'issues')).toBe(true)
+    expect(showsBoardsTab(null, 'boards')).toBe(true)
+    expect(showsBoardsTab(undefined, 'boards')).toBe(true)
+    expect(showsBoardsTab(false, 'boards')).toBe(false)
+    expect(showsBoardsTab(null, 'issues')).toBe(false)
+    expect(showsBoardsTab(false, 'code')).toBe(false)
   })
 })
 

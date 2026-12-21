@@ -40,13 +40,13 @@ export const BOARD_TEMPLATES: readonly BoardTemplate[] = [
   {
     key: 'kanban',
     name: 'Kanban',
-    blurb: 'Todo, In progress and Done, with priority, estimate and iterations.',
+    blurb: 'Every issue and pull request of this repo is on it from the start; closed ones stay in Done for 14 days. With priority, estimate and iterations.',
     spec: defaultSpec,
   },
   {
     key: 'sprint',
     name: 'Sprint board',
-    blurb: 'Two-week sprints from backlog to review, with estimates.',
+    blurb: 'Every issue and pull request of this repo is on it from the start; closed ones stay in Done for 14 days. Two-week sprints with estimates.',
     spec: (home, now) => ({
       v: 1,
       columns: [
@@ -75,7 +75,7 @@ export const BOARD_TEMPLATES: readonly BoardTemplate[] = [
   {
     key: 'triage',
     name: 'Bug triage',
-    blurb: 'Every issue labelled bug, from triage to fixed.',
+    blurb: 'Every issue of this repo labelled bug is on it from the start; closed ones stay in Fixed for 14 days. With a priority.',
     spec: (home) => ({
       v: 1,
       columns: [
@@ -98,7 +98,7 @@ export const BOARD_TEMPLATES: readonly BoardTemplate[] = [
   {
     key: 'empty',
     name: 'Empty',
-    blurb: 'One column and nothing added for you.',
+    blurb: 'One column. Nothing is on it until you add it.',
     spec: () => ({ v: 1, columns: [{ id: 1, name: 'Todo' }], def: 1, done: 0, sources: [], fields: [], views: [], arch: 0 }),
   },
 ]

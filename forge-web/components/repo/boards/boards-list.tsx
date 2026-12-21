@@ -11,7 +11,7 @@
  * with the repo's key; one this reader cannot open is listed without its name.
  */
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, KanbanSquare, Lock, Plus, Settings2 } from 'lucide-react'
@@ -182,15 +182,18 @@ function NewBoardDialog({
   const router = useRouter()
   const [name, setName] = useState('')
   const [template, setTemplate] = useState<BoardTemplateKey>('kanban')
+  const [askName, setAskName] = useState(false)
+  const nameRef = useRef<HTMLInputElement>(null)
   const spec = useMemo(() => boardTemplate(template).spec(home.repo.repoId, Date.now()), [template, home.repo.repoId])
   const trimmed = name.trim()
-  const problem = trimmed === '' ? 'Name the board.' : inputProblem(() => checkBoardInput({ name: trimmed, spec }))
+  const problem = trimmed === '' ? null : inputProblem(() => checkBoardInput({ name: trimmed, spec }))
   const duplicate = taken.some((t) => t.toLowerCase() === trimmed.toLowerCase())
   const sealed = home.repo.visibility === 'private'
   const close = (): void => {
     onClose()
     setName('')
     setTemplate('kanban')
+    setAskName(false)
   }
   return (
     <ConfirmDialog
@@ -201,14 +204,42 @@ function NewBoardDialog({
       cost={priceBoardWrites(1, 0, { type: 'board', sealed, bytes: boardTextBytes({ name: trimmed, spec }) })}
       confirmLabel="Sign & create"
       successNote="Board created"
-      blocked={problem !== null && trimmed !== '' ? <p className="text-[12px] text-danger-700 dark:text-danger-400">{problem}</p> : trimmed === '' ? true : undefined}
+      blocked={problem !== null ? <p className="text-[12px] text-danger-700 dark:text-danger-400">{problem}</p> : undefined}
+      ready={() => {
+        if (trimmed !== '') return true
+        setAskName(true)
+        nameRef.current?.focus()
+        return false
+      }}
       onConfirm={async (intent) => {
         const out = await create({ name: trimmed, spec, intent })
         router.push(boardHref(addr, out.key))
       }}
     >
-      <Field label="Name" htmlFor="new-board-name" hint={duplicate ? 'Another board has this name. Boards keep their own keys, so both work.' : undefined}>
-        <Input id="new-board-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} placeholder="Roadmap" autoFocus data-testid="new-board-name" />
+      <Field
+        label="Name"
+        htmlFor="new-board-name"
+        hint={
+          askName && trimmed === '' ? (
+            <span role="alert" className="text-danger-700 dark:text-danger-400" data-testid="new-board-name-needed">
+              Name the board.
+            </span>
+          ) : duplicate ? (
+            'Another board has this name. Boards keep their own keys, so both work.'
+          ) : undefined
+        }
+      >
+        <Input
+          ref={nameRef}
+          id="new-board-name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={NAME_MAX}
+          placeholder="e.g. Roadmap"
+          autoFocus
+          aria-invalid={askName && trimmed === '' ? true : undefined}
+          data-testid="new-board-name"
+        />
       </Field>
       <fieldset>
         <legend className="mb-1.5 text-dense font-medium text-anvil-700 dark:text-anvil-200">Template</legend>
