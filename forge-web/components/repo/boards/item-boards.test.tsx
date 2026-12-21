@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 /**
  * The issue / PR sidebar's Boards section (design `docs/design/boards.md` §5.6): nothing read
- * before it is in view and the page's load is past (a scroll, or idle a while after), each board with the item's status and fields (editable by members, one
- * card write each), read-only for others, and "Add to board" for the repo's other open boards.
+ * before it is in view and the page's load is past (a scroll, or the page's DAPI reads quiet a
+ * while), a quiet line as tall as "None yet" meanwhile, each board with the item's status and
+ * fields (editable by members, one card write each), read-only for others, and "Add to board"
+ * for the repo's other open boards.
  */
 
 import { act } from 'react'
@@ -20,7 +22,14 @@ const ITEM_ID = 'Item1111111111111111111111111111111111111111'
 let role: 'maintainer' | 'writer' | 'triage' | null = 'triage'
 let entries: ItemBoardPlacement[] = []
 let boards: BoardView[] = []
-const seenItems: (BoardItem | null)[] = []
+/** The `read` flag of every `useItemBoards` call. */
+const reads: boolean[] = []
+let dapiInFlight = 0
+const dapiListeners = new Set<() => void>()
+const setDapiInFlight = (n: number): void => {
+  dapiInFlight = n
+  for (const l of dapiListeners) l()
+}
 const write = vi.fn(async () => ({}))
 const addTo = vi.fn(async () => ({}))
 
@@ -31,17 +40,26 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ signer: { identity
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, failed: (e: unknown) => String(e), disabledReason: null }) }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: true, failed: false, retry: () => undefined }) }))
 vi.mock('@/lib/spend-toast', () => ({ spendAction: (_labels: unknown, run: (tag: (s: unknown) => unknown) => Promise<unknown>) => run((s) => s) }))
+vi.mock('@/lib/sdk/budget', async (orig) => ({
+  ...(await orig<typeof import('@/lib/sdk/budget')>()),
+  dapiRequestsInFlight: () => dapiInFlight,
+  subscribeDapiActivity: (l: () => void) => {
+    dapiListeners.add(l)
+    return () => dapiListeners.delete(l)
+  },
+}))
 vi.mock('@/hooks/use-board', () => ({
   useBoardsDeployed: (forge: { meta?: string } | undefined) => forge?.meta !== undefined,
-  useItemBoards: (_repo: unknown, item: BoardItem | null) => {
-    seenItems.push(item)
-    return { data: item === null ? null : entries, loading: false, error: null, cause: null, settled: true, reload: () => undefined, write, addTo }
+  useItemBoards: (_repo: unknown, _item: BoardItem, opts?: { read?: boolean }) => {
+    const read = opts?.read ?? true
+    reads.push(read)
+    return { data: read ? entries : null, loading: false, error: null, cause: null, settled: read, reload: () => undefined, write, addTo, fresh: read }
   },
   useBoards: () => ({ data: boards, loading: false, error: null, cause: null, settled: true, reload: () => undefined, role, can: { place: true, edit: false }, create: vi.fn() }),
 }))
 
 const { ItemBoards } = await import('./item-boards')
-const { DEFERRED_READ_MS } = await import('@/hooks/use-in-view')
+const { DAPI_QUIET_MS, DEFERRED_READ_MS } = await import('@/hooks/use-in-view')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -61,7 +79,9 @@ beforeEach(() => {
   role = 'triage'
   entries = [entryOf(boardView(5, 'Roadmap'), 2, { 1: 1, 2: 3 })]
   boards = [boardView(5, 'Roadmap'), boardView(6, 'Triage'), boardView(7, 'Old', 'closed')]
-  seenItems.length = 0
+  reads.length = 0
+  dapiInFlight = 0
+  dapiListeners.clear()
   write.mockClear()
   addTo.mockClear()
   el = document.createElement('div')
@@ -85,11 +105,32 @@ describe('ItemBoards', () => {
   it('reads nothing until the section is in view', () => {
     vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
     render()
-    expect(seenItems.every((i) => i === null)).toBe(true)
+    expect(reads.every((r) => !r)).toBe(true)
     expect(el.textContent).toContain('Reading boards')
   })
 
-  it('in view on load, reads only after a scroll, or once the page has been idle a while: a cold page load reads no board', () => {
+  it('in view on load, reads once the page’s DAPI reads have been quiet a while, never alongside them', () => {
+    vi.useFakeTimers()
+    try {
+      setDapiInFlight(2)
+      render(REPO, false)
+      act(() => void vi.advanceTimersByTime(3_000))
+      expect(reads.every((r) => !r)).toBe(true)
+      act(() => setDapiInFlight(0))
+      act(() => void vi.advanceTimersByTime(DAPI_QUIET_MS - 100))
+      // another read goes out before the quiet is long enough: the wait starts again
+      act(() => setDapiInFlight(1))
+      act(() => setDapiInFlight(0))
+      act(() => void vi.advanceTimersByTime(DAPI_QUIET_MS - 1))
+      expect(reads.every((r) => !r)).toBe(true)
+      act(() => void vi.advanceTimersByTime(1))
+      expect(reads.at(-1)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('in view on load, reads once the page has been idle a while even when DAPI never goes quiet', () => {
     vi.useFakeTimers()
     try {
       const idle = vi.fn((go: () => void) => {
@@ -97,23 +138,46 @@ describe('ItemBoards', () => {
         return 1
       })
       vi.stubGlobal('requestIdleCallback', idle)
+      setDapiInFlight(1)
       render(REPO, false)
-      expect(seenItems.every((i) => i === null)).toBe(true)
       act(() => void vi.advanceTimersByTime(DEFERRED_READ_MS - 1))
-      expect(seenItems.every((i) => i === null)).toBe(true)
+      expect(reads.every((r) => !r)).toBe(true)
       act(() => void vi.advanceTimersByTime(1))
       expect(idle).toHaveBeenCalled()
-      expect(seenItems.at(-1)).toEqual(ITEM)
+      expect(reads.at(-1)).toBe(true)
     } finally {
       vi.useRealTimers()
     }
   })
 
   it('in view on load, reads at once when the reader scrolls', () => {
+    setDapiInFlight(1)
     render(REPO, false)
-    expect(seenItems.every((i) => i === null)).toBe(true)
+    expect(reads.every((r) => !r)).toBe(true)
     act(() => void document.dispatchEvent(new Event('scroll')))
-    expect(seenItems.at(-1)).toEqual(ITEM)
+    expect(reads.at(-1)).toBe(true)
+  })
+
+  it('before its read, holds the line "None yet" will take, with no spinner, and "Add to board" in place', () => {
+    entries = []
+    setDapiInFlight(1)
+    render(REPO, false)
+    const reading = el.querySelector('[data-testid="item-boards-reading"]') as HTMLElement
+    expect(reading.getAttribute('role')).toBe('status')
+    expect(reading.textContent).toBe('Reading boards')
+    expect(el.querySelector('.animate-spin')).toBeNull()
+    expect(el.querySelector('[data-testid="add-to-board"]')).not.toBeNull()
+    act(() => void document.dispatchEvent(new Event('scroll')))
+    expect(el.querySelector('[data-testid="item-boards-reading"]')).toBeNull()
+    expect(el.textContent).toContain('None yet')
+  })
+
+  it('opened before the item’s boards are read, the menu offers no board until it knows which the item is on', () => {
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
+    render(REPO, false)
+    act(() => (el.querySelector('[data-testid="add-to-board"]') as HTMLButtonElement).click())
+    expect(el.querySelector('[role="menu"]')?.textContent).toContain('Reading boards')
+    expect(el.querySelectorAll('[role="menuitem"]')).toHaveLength(0)
   })
 
   it('shows each board with the item’s status and fields; a member changes them with one card write', async () => {
