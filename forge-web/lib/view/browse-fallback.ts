@@ -40,6 +40,7 @@ import {
   type BrowseContext,
   type UnavailablePack,
 } from './browse-source'
+import { mapPooled } from './pool'
 import { describePack, readGatewaysFor } from './storage-status'
 import { noteContentCheck } from './content-checks'
 import {
@@ -240,11 +241,14 @@ type PackOutcome =
   | { readonly manifest: PackManifest; readonly bytes: Uint8Array }
   | { readonly manifest: PackManifest; readonly unavailable: UnavailablePack }
 
+/** Platform packs a clone downloads at once: each is a chain of chunk reads, so one at a time costs a round trip per pack. */
+const PLATFORM_PACK_POOL = 6
+
 /**
  * Download every live pack. Platform packs (storage 0) are the repo's own chain data: they
- * download one after another and any failure fails the clone. External packs race their
- * mirrors concurrently from the start, so dead mirrors cost one timeout in total, not one per
- * pack; one no mirror serves authentically is skipped and reported, mirroring the dash://
+ * download {@link PLATFORM_PACK_POOL} at a time and any failure fails the clone. External packs
+ * race their mirrors concurrently from the start, so dead mirrors cost one timeout in total, not
+ * one per pack; one no mirror serves authentically is skipped and reported, mirroring the dash://
  * helper (a clone is not held hostage by one dead mirror, and git's connectivity check —
  * here, the reader's missing-object error — still fails anything that truly needed it).
  */
@@ -255,6 +259,8 @@ async function downloadPacks(
   report: (bytesFetched: number) => void,
 ): Promise<PackOutcome[]> {
   let fetched = 0
+  const partial = new Map<PackManifest, number>()
+  const progress = (): void => report(fetched + [...partial.values()].reduce((a, b) => a + b, 0))
   // Cancels every external download when the clone fails on a Platform pack: nothing will
   // use those bytes, and a large pack would otherwise keep downloading in the background.
   const abandon = new AbortController()
@@ -265,7 +271,7 @@ async function downloadPacks(
         const outcome = loadArtifactBytesProgress(sdk, repo, m, undefined, abandon.signal).then(
           (bytes): PackOutcome => {
             fetched += m.sizeBytes
-            report(fetched)
+            progress()
             return { manifest: m, bytes }
           },
           (e: unknown): PackOutcome => {
@@ -279,36 +285,43 @@ async function downloadPacks(
         return [m, outcome] as const
       }),
   )
+  // null: left out without a word.
+  const platformPack = async (manifest: PackManifest): Promise<PackOutcome | null> => {
+    let bytes: Uint8Array
+    try {
+      bytes = await loadArtifactBytesProgress(sdk, repo, manifest, (done) => {
+        partial.set(manifest, done)
+        progress()
+      })
+    } catch (e) {
+      partial.delete(manifest)
+      // A narrower branch's pack this member holds no key for (phase 3F): left out without a
+      // word, as the branch itself is ("A branch you don't have access to").
+      if (manifest.kind === PACK_KIND.MEMBERS_GIT_PACK && e instanceof PackSkippedError && e.why.reason === 'otherFormat' && e.why.version === BRANCH_PACK_VERSION) return null
+      // A members-only pack this member cannot open (another epoch): its objects stay
+      // unreadable here, never fatal by itself.
+      if (manifest.kind === PACK_KIND.MEMBERS_GIT_PACK) {
+        return { manifest, unavailable: { packHash: manifest.packHash, hosts: [], reason: 'a members-only pack your key does not open', corrupt: false, skipped: 'noKey' } }
+      }
+      // A repository made public's pack this reader cannot open is skipped, as an unserved
+      // external pack is: never fatal by itself.
+      if (!(e instanceof PackSkippedError)) throw e
+      return { manifest, unavailable: { ...unavailableOf(e), packHash: manifest.packHash } }
+    }
+    partial.delete(manifest)
+    fetched += manifest.sizeBytes
+    progress()
+    return { manifest, bytes }
+  }
   try {
+    const platform = livePacks.filter((m) => !external.has(m))
+    const platformOutcomes = await mapPooled(platform, PLATFORM_PACK_POOL, platformPack)
+    const byManifest = new Map(platform.map((m, i) => [m, platformOutcomes[i] ?? null]))
     const outcomes: PackOutcome[] = []
     for (const manifest of livePacks) {
       const ext = external.get(manifest)
-      if (ext !== undefined) {
-        outcomes.push(await ext)
-        continue
-      }
-      const base = fetched
-      let bytes: Uint8Array
-      try {
-        bytes = await loadArtifactBytesProgress(sdk, repo, manifest, (done) => report(base + done))
-      } catch (e) {
-        // A narrower branch's pack this member holds no key for (phase 3F): left out without a
-        // word, as the branch itself is ("A branch you don't have access to").
-        if (manifest.kind === PACK_KIND.MEMBERS_GIT_PACK && e instanceof PackSkippedError && e.why.reason === 'otherFormat' && e.why.version === BRANCH_PACK_VERSION) continue
-        // A members-only pack this member cannot open (another epoch): its objects stay
-        // unreadable here, never fatal by itself.
-        if (manifest.kind === PACK_KIND.MEMBERS_GIT_PACK) {
-          outcomes.push({ manifest, unavailable: { packHash: manifest.packHash, hosts: [], reason: 'a members-only pack your key does not open', corrupt: false, skipped: 'noKey' } })
-          continue
-        }
-        // A repository made public's pack this reader cannot open is skipped, as an unserved
-        // external pack is: never fatal by itself.
-        if (!(e instanceof PackSkippedError)) throw e
-        outcomes.push({ manifest, unavailable: { ...unavailableOf(e), packHash: manifest.packHash } })
-        continue
-      }
-      fetched += manifest.sizeBytes
-      outcomes.push({ manifest, bytes })
+      const outcome = ext !== undefined ? await ext : byManifest.get(manifest)
+      if (outcome) outcomes.push(outcome)
     }
     return outcomes
   } catch (e) {

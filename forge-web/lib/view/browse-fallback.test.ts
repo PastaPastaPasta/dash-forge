@@ -122,6 +122,30 @@ describe('startFallback', () => {
     await expect(startFallback(sdk, repo, [manifest])).resolves.toBe(ctx)
   })
 
+  it('downloads Platform packs side by side, a bounded few at a time, and keeps their order', async () => {
+    const blobs = Array.from({ length: 10 }, (_, i) => new TextEncoder().encode(`pack ${i} blob\n`))
+    const packs = blobs.map((b) => packFrame(concat(objHeader(T_BLOB, b.length), zlibSync(b))))
+    const manifests = packs.map((p, i) => manifestFor(p, 1, { documentId: `d${i}`, createdAt: i + 1 }))
+    const inner = mockSdk(new Map(manifests.map((m, i) => [m.packHash, packs[i] as Uint8Array])))
+    let inFlight = 0
+    let peak = 0
+    const sdk = {
+      documents: {
+        query: async (q: unknown): Promise<Map<string, unknown>> => {
+          inFlight++
+          peak = Math.max(peak, inFlight)
+          await new Promise((r) => setTimeout(r, 5))
+          inFlight--
+          return (inner as unknown as { documents: { query: (q: unknown) => Promise<Map<string, unknown>> } }).documents.query(q)
+        },
+      },
+    } as unknown as EvoSDK
+    const ctx = await startFallback(sdk, testRepo('fallback-pooled'), manifests, () => undefined)
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(6)
+    for (const b of blobs) expect(Array.from((await ctx.reader.readObject(gitOidHex('blob', b))).bytes)).toEqual(Array.from(b))
+  })
+
   it('rejects on pack hash mismatch and evicts the cache entry', async () => {
     const { pack } = fixturePack()
     const manifest = manifestFor(pack, 2, { packHash: '00'.repeat(32) })

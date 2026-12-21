@@ -440,7 +440,7 @@ export {
   type SyncDecision,
   type SyncManifests,
 } from './fork'
-export { noteForkOf, readForkParent, resetForkParents } from './fork-parent'
+export { noteForkOf, noteRepoDoc, readForkParent, resetForkParents } from './fork-parent'
 export {
   CONFIG_LAG_MS,
   DEFAULT_CONFIG,

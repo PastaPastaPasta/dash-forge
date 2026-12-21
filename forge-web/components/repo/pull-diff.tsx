@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { FileDiff, Files, HardDriveDownload } from 'lucide-react'
 
-import { readRepoById, repoKey, repoRefOf, type PullView, type RepoRef } from '@/lib/repo'
+import { noteRepoDoc, readRepoById, repoKey, repoRefOf, type PullView, type RepoRef } from '@/lib/repo'
 import {
   formatBytes,
   invalidateBrowseContext,
@@ -55,7 +55,9 @@ export function useSourceRepo(base: RepoRef, sourceId: string | null): SourceRep
   const sourceRepo = useAsync<RepoRef | null>(
     async () => {
       const doc = await readRepoById(sdk!, forge, sourceId!)
-      return doc === null ? null : repoRefOf(forge, doc)
+      if (doc === null) return null
+      noteRepoDoc(forge, doc)
+      return repoRefOf(forge, doc)
     },
     [ready, forge.core, sourceId ?? ''],
     { enabled: ready && sdk !== null && sourceId !== null },
