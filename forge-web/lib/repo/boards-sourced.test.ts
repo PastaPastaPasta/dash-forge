@@ -37,4 +37,12 @@ describe('withSourcedBoards (§5.6: a sourced item is on its board)', () => {
     const out = withSourcedBoards([], [view(1, manual), view(2, null), view(3, sourced, 'deleted')], REPO, ITEM, NOW)
     expect(out).toEqual([])
   })
+  it('keeps a board where the item\'s card was removed off the rail', () => {
+    const removed = carded(REPO, 2)
+    const card = { ...(removed.card as NonNullable<ItemBoard['card']>), state: 2 }
+    const entry: ItemBoard = { ...removed, board: { ...removed.board, spec: sourced }, cards: [card], card }
+    const out = withSourcedBoards([entry], [view(2, sourced)], REPO, ITEM, NOW)
+    expect(out).toHaveLength(1)
+    expect(itemPlacement(out[0] as ItemBoard, ITEM, NOW)?.on).toBe(false)
+  })
 })
