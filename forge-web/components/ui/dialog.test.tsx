@@ -2,7 +2,8 @@
 /**
  * The shared dialog: a panel never taller than the screen, whose body scrolls between the title
  * and the actions (so a tall dialog's buttons stay in view on a phone); focus lands on the
- * `autoFocus` field and returns to the opener; the page under it does not scroll while it is open.
+ * `autoFocus` field and returns to the opener; the page under it does not scroll while it is open;
+ * an overflowing body is a focus stop the keyboard can scroll.
  */
 
 import { act } from 'react'
@@ -64,6 +65,25 @@ describe('Dialog', () => {
     expect(document.body.style.overflow).toBe('auto')
     expect(document.activeElement).toBe(opener)
     opener.remove()
+  })
+
+  it('makes the body a labelled focus stop only while it overflows, so the keyboard can scroll it', () => {
+    render(true)
+    const body = () => document.querySelector('[data-testid="dialog-body"]') as HTMLElement
+    expect(body().hasAttribute('tabindex')).toBe(false)
+    expect(body().getAttribute('role')).toBeNull()
+    render(false)
+    const height = (over: number) => function (this: HTMLElement): number {
+      return this.dataset['testid'] === 'dialog-body' ? over : 0
+    }
+    const sh = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(height(900))
+    const ch = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(height(400))
+    render(true)
+    expect(body().tabIndex).toBe(0)
+    expect(body().getAttribute('role')).toBe('region')
+    expect(body().getAttribute('aria-label')).toBe('New board')
+    sh.mockRestore()
+    ch.mockRestore()
   })
 
   it('closes on Escape', () => {

@@ -15,6 +15,7 @@ import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { initialFocus, trapTab } from '@/lib/focus'
 import { Button } from './button'
+import { ScrollRegion } from './scroll-region'
 
 /** Open dialogs and their panels, innermost last: only the top one traps Tab and answers Escape. */
 const openStack: { readonly id: string; readonly panel: HTMLElement }[] = []
@@ -181,9 +182,10 @@ export function Dialog({
             <X className="h-4 w-4" aria-hidden />
           </Button>
         </div>
-        <div className="min-h-0 overflow-y-auto px-5 py-4" data-testid="dialog-body">
+        {/* A focus stop while it overflows, so the keyboard can scroll text with nothing focusable in it. */}
+        <ScrollRegion label={title} className="min-h-0 overflow-y-auto px-5 py-4" data-testid="dialog-body">
           {children}
-        </div>
+        </ScrollRegion>
         {footer ? (
           <div className="flex shrink-0 items-center justify-end gap-2 border-t border-anvil-200 px-5 py-3 dark:border-anvil-800" data-testid="dialog-footer">
             {footer}
