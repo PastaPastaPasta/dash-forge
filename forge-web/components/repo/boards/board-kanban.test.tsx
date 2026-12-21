@@ -86,9 +86,9 @@ describe('board layout', () => {
     expect(card(5).querySelector('[title="project#5"]')).not.toBeNull()
     // The column sums the view's first number field.
     expect(cols[1]?.querySelector('[data-testid="column-sum"]')?.textContent).toBe('Estimate 7')
-    // On touch screens the card keeps a left gutter for its 44 px grip, clear of the title.
-    expect(card(1).firstElementChild?.className).toContain('coarse:pl-11')
-    expect(card(1).querySelector('[data-testid="card-grip"]')?.className).toMatch(/coarse:left-0 coarse:h-11 coarse:w-11/)
+    // On touch screens the 44 px grip sits in the strip every card keeps on its right.
+    expect(card(1).firstElementChild?.className).toContain('coarse:pr-11')
+    expect(card(1).querySelector('[data-testid="card-grip"]')?.className).toMatch(/coarse:right-0 coarse:h-11 coarse:w-11/)
     // No card in Done has an estimate: no "Estimate 0".
     expect(cols[2]?.querySelector('[data-testid="column-sum"]')).toBeNull()
   })
@@ -172,11 +172,21 @@ describe('board layout', () => {
     expect(useToasts.getState().toasts.some((t) => t.title === 'In progress is over its limit' && t.tone === 'warn')).toBe(true)
   })
 
+  it('lays a card out the same for a reader and a member, so nothing moves when permissions arrive', async () => {
+    const faces = async (place: boolean): Promise<string[]> => {
+      await render(props({ can: { place, edit: place } }))
+      return [...el.querySelectorAll<HTMLElement>('[data-testid="kanban-card"]')].map((c) => (c.firstElementChild as HTMLElement).className)
+    }
+    const member = await faces(true)
+    const reader = await faces(false)
+    expect(reader).toEqual(member)
+    expect(member.every((c) => c.includes('coarse:pr-11'))).toBe(true)
+  })
+
   it('is read-only for a viewer who may not place cards: no grips, no quick add, Space opens', async () => {
     const p = props({ can: { place: false, edit: false } })
     await render(p)
     expect(el.querySelector('[data-testid="card-grip"]')).toBeNull()
-    expect(card(1).firstElementChild?.className).not.toContain('coarse:pl-11')
     expect(el.querySelector('[data-testid="quick-add-open"]')).toBeNull()
     expect(el.querySelector('[aria-label$="column actions"]')).toBeNull()
     await key(card(1), ' ')
