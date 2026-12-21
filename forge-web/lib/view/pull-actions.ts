@@ -456,7 +456,7 @@ export function verdictSummary(
     if (chain === null) return null
     return {
       ...countHeadline(chain.approvals, chain.changesRequested > 0),
-      detail: null,
+      detail: chain.changesRequested > 0 && chain.approvals > 0 ? plural(chain.approvals, 'approval') : null,
       onChain: "Couldn't check reviewers' access, so this may count reviews that no longer apply.",
       proved: false,
     }

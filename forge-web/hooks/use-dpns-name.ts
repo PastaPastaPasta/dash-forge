@@ -117,8 +117,9 @@ export function useDpnsLookup(identityId: string): string | null | undefined {
  */
 export function useDpnsNames(ids: readonly string[]): ReadonlyMap<string, string> {
   const { sdk, ready, network } = useSdk()
-  const version = useDpnsCacheVersion()
   const key = [...new Set(ids.filter(isIdentityId))].sort().join(',')
+  // No ids (a confirm that is not open): no render on every name the page reads.
+  const version = useDpnsCacheVersion(key !== '')
   const [reads, setReads] = useState(0)
   useEffect(() => {
     if (!ready || !sdk || key === '') return
@@ -151,7 +152,10 @@ export function usePersonLabels(ids: readonly string[]): (id: string) => string 
   return useCallback((id: string) => names.get(id) ?? shortId(id), [names])
 }
 
-/** Render again whenever the DPNS name cache changes ({@link subscribeDpnsCache}). */
-function useDpnsCacheVersion(): number {
-  return useSyncExternalStore(subscribeDpnsCache, dpnsCacheVersion, dpnsCacheVersion)
+const NO_SUBSCRIPTION = (): (() => void) => () => undefined
+const NO_VERSION = (): number => 0
+
+/** Render again whenever the DPNS name cache changes ({@link subscribeDpnsCache}), while `on`. */
+function useDpnsCacheVersion(on = true): number {
+  return useSyncExternalStore(on ? subscribeDpnsCache : NO_SUBSCRIPTION, on ? dpnsCacheVersion : NO_VERSION, on ? dpnsCacheVersion : NO_VERSION)
 }

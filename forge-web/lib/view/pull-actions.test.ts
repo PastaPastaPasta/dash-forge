@@ -585,7 +585,8 @@ describe('the merge box review line (RC1 R-16): the fold gates, the proved count
 
   it('falls back to the proved count, in plain words, only when the members could not be read', () => {
     const line = verdictSummary(null, proved(2, 1), HEAD.toUpperCase())
-    expect(line).toMatchObject({ tone: 'changes', headline: 'Changes requested', proved: false })
+    expect(line).toMatchObject({ tone: 'changes', headline: 'Changes requested', detail: '2 approvals', proved: false })
+    expect(verdictSummary(null, proved(2), HEAD)).toMatchObject({ tone: 'approved', headline: '2 approvals', detail: null })
     expect(line?.onChain).toBe("Couldn't check reviewers' access, so this may count reviews that no longer apply.")
     expect(line?.onChain).not.toMatch(/upper bound/)
     expect(verdictSummary(null, null, HEAD)).toBeNull()
