@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Request } from '@playwright/test'
-import { atRoute, collectPageErrors, DAPI_METHOD, DAPI_RESEND_SLACK, decodeDocumentsRequest, DEMO, E2E_DEVNET, EMPTY, repoUrl, shot, showcaseRepo, waitForRepoResolved, skipWithoutFixture } from './helpers'
+import { atRoute, collectPageErrors, DAPI_METHOD, DAPI_RESEND_SLACK, decodeDocumentsRequest, DEMO, isBoardsRailRead, E2E_DEVNET, EMPTY, repoUrl, shot, showcaseRepo, waitForRepoResolved, skipWithoutFixture } from './helpers'
 import { quorumGuardLong } from './quorum-sync'
 import { loadSeedPulls } from './seed-summary'
 
@@ -284,24 +284,26 @@ test.describe('page request budget (S-1)', () => {
       const dapi = recordDapi(page)
       await page.goto(url, { waitUntil: 'domcontentloaded' })
       await expect(ready(page)).toBeVisible({ timeout: 90_000 })
+      const readyAt = Date.now()
       await settle(page)
       const all = dapi.all()
       const profileReads = all.filter((r) => r.method === 'getDocuments' && decodeDocumentsRequest(r.body)?.documentType === 'profile')
-      const boardReads = all.filter((r) => r.method === 'getDocuments' && ['card', 'board'].includes(decodeDocumentsRequest(r.body)?.documentType ?? ''))
-      const firstBoardRead = Math.min(...boardReads.map((r) => r.at))
-      // the sidebar's owner's-repositories read goes out with its first card read
-      const sidebarReads = new Set([
-        ...boardReads,
-        ...all.filter((r) => {
-          const q = r.method === 'getDocuments' ? decodeDocumentsRequest(r.body) : null
-          return q?.documentType === 'repo' && q.where.some((w) => w.field === '$ownerId') && Math.abs(r.at - firstBoardRead) < 250
-        }),
-      ])
-      const sidebarFrom = Math.min(...[...sidebarReads].map((r) => r.at))
-      const alongside = boardReads.length === 0 ? [] : all.filter((r) => !sidebarReads.has(r) && r.at < sidebarFrom && (r.end === null || r.end > sidebarFrom))
-      expect(alongside.length, `${label}: the sidebar's Boards read waits until the thread's own reads have answered: ${summary(alongside)}`).toBe(0)
-      const own = all.filter((r) => !sidebarReads.has(r))
-      test.info().annotations.push({ type: 'dapi', description: `${label}: ${own.length} ${summary(own)}; profile reads ${profileReads.length}; sidebar boards ${sidebarReads.size}` })
+      const sidebarReads = all.filter((r) => isBoardsRailRead(r.method, r.body))
+      const own = all.filter((r) => !sidebarReads.includes(r))
+      // where the network has boards and the section is in view, it read within the settle, not seconds later
+      const rail = page.getByTestId('item-boards')
+      const railInView = (await rail.count()) > 0 && (await rail.first().evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return box.top < window.innerHeight && box.bottom > 0
+      }))
+      if (railInView) expect(sidebarReads.length, `${label}: the sidebar's Boards read once the thread's reads answered`).toBeGreaterThan(0)
+      if (sidebarReads.length > 0) {
+        const sidebarFrom = Math.min(...sidebarReads.map((r) => r.at))
+        // ...with none of the thread's reads in flight, unless the page never went quiet and the 8 s fallback sent it
+        const alongside = own.filter((r) => r.at < sidebarFrom && (r.end === null || r.end > sidebarFrom))
+        if (sidebarFrom - readyAt < 7_000) expect(alongside.length, `${label}: the sidebar's Boards read waits until the thread's own reads have answered: ${summary(alongside)}`).toBe(0)
+      }
+      test.info().annotations.push({ type: 'dapi', description: `${label}: ${own.length} ${summary(own)}; profile reads ${profileReads.length}; sidebar boards ${sidebarReads.length}` })
       expect(profileReads.length, `${label}: the bot badges' profile reads`).toBeLessThanOrEqual(2)
       expect(own.length, summary(own)).toBeLessThanOrEqual(COLD_BUDGET)
       expect(errors, errors.join('\n')).toEqual([])

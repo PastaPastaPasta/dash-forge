@@ -190,11 +190,11 @@ export const DAPI_METHOD = /\/org\.dash\.platform\.dapi\.v0\.Platform\/(\w+)$/
 export const DAPI_RESEND_SLACK = 2
 
 /** Count the DAPI requests of `page` by gRPC method, from now on (P-1, #72). */
-export function countDapi(page: Page): Map<string, number> {
+export function countDapi(page: Page, { except }: { readonly except?: (request: Request) => boolean } = {}): Map<string, number> {
   const counts = new Map<string, number>()
   page.on('request', (request: Request) => {
     const method = DAPI_METHOD.exec(request.url())?.[1]
-    if (method !== undefined) counts.set(method, (counts.get(method) ?? 0) + 1)
+    if (method !== undefined && except?.(request) !== true) counts.set(method, (counts.get(method) ?? 0) + 1)
   })
   return counts
 }
@@ -287,6 +287,26 @@ export function decodeDocumentsRequest(body: Buffer | null): DocumentsRequest | 
     count: fields.some(([f, select]) => f === 9 && select[0] === 0x08 && select[1] === 1),
     startAfter: fieldOf(fields, 6) !== undefined,
   }
+}
+
+/**
+ * Whether a DAPI request is one of the issue / PR sidebar's Boards reads (`readItemCards`): a
+ * `card` or `board` read, or the owner's repositories (`repo` by `$ownerId` alone, which only
+ * the sidebar reads). They go out once the page's own reads have answered (page-budget pb-6
+ * checks that), so a thread page's cold budget leaves them out.
+ */
+export function isBoardsRailRead(method: string, body: Buffer | null): boolean {
+  if (method !== 'getDocuments') return false
+  const q = decodeDocumentsRequest(body)
+  if (q === null) return false
+  if (q.documentType === 'card' || q.documentType === 'board') return true
+  return q.documentType === 'repo' && q.where.length === 1 && q.where[0]?.field === '$ownerId'
+}
+
+/** {@link isBoardsRailRead} of a Playwright request. */
+export function isBoardsRailRequest(request: Request): boolean {
+  const method = DAPI_METHOD.exec(request.url())?.[1]
+  return method !== undefined && isBoardsRailRead(method, request.postDataBuffer())
 }
 
 /**

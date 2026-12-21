@@ -850,23 +850,36 @@ export function gatedFetch(base: typeof fetch, budget: RequestBudget): typeof fe
   }
 }
 
-let dapiInFlight = 0
-const activityListeners = new Set<() => void>()
+/** The page's DAPI requests in flight, kept on the global like {@link GATED}: the installed gate outlives a module reload (HMR). */
+const ACTIVITY = Symbol.for('forge.dapiActivity')
+
+function activity(): { count: number; readonly listeners: Set<() => void> } {
+  const scope = globalThis as typeof globalThis & { [ACTIVITY]?: { count: number; readonly listeners: Set<() => void> } }
+  return (scope[ACTIVITY] ??= { count: 0, listeners: new Set() })
+}
 
 function noteDapiActivity(delta: 1 | -1): void {
-  dapiInFlight = Math.max(0, dapiInFlight + delta)
-  for (const l of activityListeners) l()
+  const a = activity()
+  a.count = Math.max(0, a.count + delta)
+  for (const l of a.listeners) {
+    try {
+      l()
+    } catch {
+      // a listener's fault never fails the request
+    }
+  }
 }
 
 /** How many DAPI requests of this page are in flight through the gate now. */
 export function dapiRequestsInFlight(): number {
-  return dapiInFlight
+  return activity().count
 }
 
 /** Call `listener` whenever a DAPI request of this page starts or ends. Returns the unsubscribe. */
 export function subscribeDapiActivity(listener: () => void): () => void {
-  activityListeners.add(listener)
-  return () => activityListeners.delete(listener)
+  const { listeners } = activity()
+  listeners.add(listener)
+  return () => listeners.delete(listener)
 }
 
 async function gatedSend(base: typeof fetch, budget: RequestBudget, node: string, input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]): Promise<Response> {

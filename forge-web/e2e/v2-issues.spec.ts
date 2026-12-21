@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Request } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { E2E_DEVNET, expectLanded, idFile, repoUrl, routeOf, shot, signedIn, waitForRepoResolved, E2E_NETWORK } from './helpers'
+import { E2E_DEVNET, expectLanded, idFile, isBoardsRailRequest, repoUrl, routeOf, shot, signedIn, waitForRepoResolved, E2E_NETWORK } from './helpers'
 import { quorumGuard } from './quorum-sync'
 
 test.skip(E2E_NETWORK === 'testnet' && !process.env['E2E_F1_OWNER'], 'the issues-paging and f1-scratch repos are seeded per devnet (seed-issues-paging.mjs); testnet has none yet: set E2E_F1_OWNER and E2E_F1_COLLAB')
@@ -42,7 +42,8 @@ function countDapi(page: Page): { all: string[]; since: (mark: number) => string
   const all: string[] = []
   page.on('request', (r: Request) => {
     const u = r.url()
-    if (/:1443\//.test(u)) all.push(u.split('/').pop() ?? '')
+    // the issue sidebar's Boards reads go out after the page's own (page-budget pb-6)
+    if (/:1443\//.test(u) && !isBoardsRailRequest(r)) all.push(u.split('/').pop() ?? '')
   })
   return { all, since: (mark) => all.slice(mark) }
 }

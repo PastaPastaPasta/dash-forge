@@ -74,7 +74,7 @@ function ItemBoardsSection({ repo, addr, item }: { repo: RepoRef; addr: RepoAddr
         {canAdd ? (
           <AddToBoard
             repo={repo}
-            read={boards.error !== null ? 'failed' : boards.fresh ? 'ready' : 'reading'}
+            read={boards.error !== null ? 'failed' : boards.fresh && !boards.loading ? 'ready' : 'reading'}
             on={new Set((boards.data ?? []).filter((e) => e.home.repoId === repo.repoId && e.placement?.on !== false).map((e) => e.board.key))}
             // a board the signer already has a card on (removed from it) is a replace, not a create
             mine={new Set((boards.data ?? []).filter((e) => e.home.repoId === repo.repoId && signer !== null && e.cards.some((c) => c.ownerId === signer.identityId)).map((e) => e.board.key))}

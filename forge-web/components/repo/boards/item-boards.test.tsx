@@ -25,6 +25,8 @@ let boards: BoardView[] = []
 /** The `read` flag of every `useItemBoards` call. */
 const reads: boolean[] = []
 let dapiInFlight = 0
+/** The item's boards are being read again (after a board write), the last list still up. */
+let rereading = false
 const dapiListeners = new Set<() => void>()
 const setDapiInFlight = (n: number): void => {
   dapiInFlight = n
@@ -53,7 +55,7 @@ vi.mock('@/hooks/use-board', () => ({
   useItemBoards: (_repo: unknown, _item: BoardItem, opts?: { read?: boolean }) => {
     const read = opts?.read ?? true
     reads.push(read)
-    return { data: read ? entries : null, loading: false, error: null, cause: null, settled: read, reload: () => undefined, write, addTo, fresh: read }
+    return { data: read ? entries : null, loading: read && rereading, error: null, cause: null, settled: read, reload: () => undefined, write, addTo, fresh: read }
   },
   useBoards: () => ({ data: boards, loading: false, error: null, cause: null, settled: true, reload: () => undefined, role, can: { place: true, edit: false }, create: vi.fn() }),
 }))
@@ -80,6 +82,7 @@ beforeEach(() => {
   entries = [entryOf(boardView(5, 'Roadmap'), 2, { 1: 1, 2: 3 })]
   boards = [boardView(5, 'Roadmap'), boardView(6, 'Triage'), boardView(7, 'Old', 'closed')]
   reads.length = 0
+  rereading = false
   dapiInFlight = 0
   dapiListeners.clear()
   write.mockClear()
@@ -226,6 +229,14 @@ describe('ItemBoards', () => {
     render()
     act(() => (el.querySelector('[data-testid="add-to-board"]') as HTMLButtonElement).click())
     expect([...el.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['Triage'])
+  })
+
+  it('while the item’s boards are read again after a write, the menu waits for the new list', () => {
+    rereading = true
+    render()
+    act(() => (el.querySelector('[data-testid="add-to-board"]') as HTMLButtonElement).click())
+    expect(el.querySelector('[role="menu"]')?.textContent).toContain('Reading boards')
+    expect(el.querySelectorAll('[role="menuitem"]')).toHaveLength(0)
   })
 
   it('is absent on a network without boards', () => {

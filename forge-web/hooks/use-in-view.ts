@@ -39,8 +39,8 @@ export const DAPI_QUIET_MS = 400
  * reader has scrolled the page, pointed at the element or focused into it since it mounted, or
  * the page's DAPI reads have been quiet for {@link DAPI_QUIET_MS} (none in flight through the
  * request gate), or else once {@link DEFERRED_READ_MS} have passed and the browser is idle. A
- * sidebar section a tall window shows at once then reads only after the page's own reads have
- * answered, never alongside them, and one the reader scrolls to reads at once.
+ * sidebar section a tall window shows at once then reads once the page's own reads have
+ * answered rather than alongside them, and one the reader scrolls to reads at once.
  */
 export function useDeferredInView<T extends HTMLElement>(): readonly [React.RefObject<T>, boolean] {
   const [ref, seen] = useInView<T>()

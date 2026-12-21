@@ -1,5 +1,5 @@
 import { test, expect, type Browser, type Page, type Request } from '@playwright/test'
-import { collectPageErrors, DAPI_METHOD, decodeDocumentsRequest, E2E_DEVNET, loadSeedPulls, repoUrl, shot, showcaseRepo, waitForRepoResolved, skipWithoutFixture } from './helpers'
+import { collectPageErrors, DAPI_METHOD, decodeDocumentsRequest, E2E_DEVNET, isBoardsRailRead, loadSeedPulls, repoUrl, shot, showcaseRepo, waitForRepoResolved, skipWithoutFixture } from './helpers'
 import { quorumGuard } from './quorum-sync'
 
 // needs the read fixture seeded on this network (e2e/network.ts)
@@ -42,7 +42,8 @@ function recordDapi(page: Page): { readonly all: () => Row[] } {
   const seen: Row[] = []
   page.on('request', (r: Request) => {
     const method = DAPI_METHOD.exec(r.url())?.[1]
-    if (method === undefined) return
+    // the PR sidebar's Boards reads go out after the page's own (page-budget pb-6)
+    if (method === undefined || isBoardsRailRead(method, r.postDataBuffer())) return
     const q = method === 'getDocuments' ? decodeDocumentsRequest(r.postDataBuffer()) : null
     const where = q?.where.map((w) => (w.inCount === null ? w.field : `${w.field}[${w.inCount}]`)).join(',') ?? ''
     seen.push({ method, type: method === 'getDocuments' ? `${q?.documentType ?? '?'}${where === '' ? '' : `(${where})`}` : '' })
