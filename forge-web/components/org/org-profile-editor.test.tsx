@@ -69,8 +69,11 @@ it('a member edits the profile in the normal form, without its declared link, an
   await settle()
   act(() => (host.querySelector('[data-testid="org-profile-edit"]') as HTMLButtonElement).click())
   const links = [...host.querySelectorAll<HTMLInputElement>('input[aria-label^="Link "]')]
-  expect(links.map((l) => l.value)).toEqual(['https://acme.dev', '', ''])
+  expect(links.map((l) => l.value)).toEqual(['https://acme.dev', ''])
   expect(host.textContent).toContain('Up to 3, https only.')
+  act(() => (host.querySelector('[data-testid="profile-add-link"]') as HTMLButtonElement).click())
+  expect(host.querySelectorAll('input[aria-label^="Link "]')).toHaveLength(3)
+  expect(host.querySelector('[data-testid="profile-add-link"]')).toBeNull()
   expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(true)
   act(() => type(host.querySelector('#profile-bio') as HTMLTextAreaElement, 'We build tools'))
   expect((host.querySelector('[data-testid="org-profile-save"]') as HTMLButtonElement).disabled).toBe(false)
