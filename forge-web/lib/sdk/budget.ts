@@ -841,60 +841,101 @@ export function gatedFetch(base: typeof fetch, budget: RequestBudget): typeof fe
   return async (input, init) => {
     const node = dapiNodeOf(urlOf(input))
     if (node === null) return base(input, init)
-    // A Request can be sent once. Each attempt sends a copy with the body as bytes: a cloned
-    // Request would carry a stream body, which the browser uploads differently.
-    const request = new Request(input, init)
-    const body = request.body === null ? undefined : await request.arrayBuffer()
-    const deadline = Date.now() + CALL_DEADLINE_MS
-    for (;;) {
-      const now = Date.now()
-      if (budget.isDown(node, now) && budget.shouldFailOver(node, now)) {
-        budget.failedOver(now)
-        return refusal(14, 'node unreachable a moment ago')
-      }
-      const wait = budget.waitFor(node, now)
-      if (wait.ms > 0) {
-        if (wait.ms > SHORT_WAIT_MS && budget.shouldFailOver(node, now)) {
-          budget.failedOver(now)
-          return refusal(8, 'rate limited')
-        }
-        if (now + wait.ms > deadline) return refusal(8, 'rate limited')
-        await budget.wait(now + wait.ms, wait.cause, request.signal)
-        continue
-      }
-      budget.take(node, now)
-      budget.noteSent(now)
-      let response: Response
-      let from: string
-      try {
-        ;({ response, from } = await sendHedged(base, budget, request, body, node))
-      } catch (e) {
-        if (!request.signal.aborted && !isAbort(e)) budget.markDown(node, Date.now() + DOWN_MS)
-        // The caller gave up on a request the node held past STALL_MS (the SDK's timeout).
-        else if (Date.now() - now >= STALL_MS) budget.noteFault(node)
-        // Cut off unanswered: the SDK moves to its next node at once on an Unavailable.
-        if (isNoAnswer(e) && !request.signal.aborted) return refusal(14, NO_ANSWER)
-        throw e
-      }
-      const after = Date.now()
-      if (nodeUnavailable(response)) budget.markDown(node, after + DOWN_MS)
-      const limit = rateLimitWaitMs(response)
-      if (limit === null) {
-        // The node that answered: a hedge's reply reports that node's window.
-        const until = lowWaterUntil(response, after)
-        if (until !== null) budget.hold(from, until)
-        return response
-      }
-      budget.hold(node, after + limit + Math.floor(Math.random() * RESET_JITTER_MS))
-      // A long reset fails over: the SDK sends the next attempt to another node. When it
-      // cannot (every node busy), the loop waits for this node instead.
-      if (limit > SHORT_RETRY_RESET_MS && budget.shouldFailOver(node, after)) {
-        budget.failedOver(after)
-        return response
-      }
-      if (after + limit > deadline) return response
-      await response.body?.cancel().catch(() => undefined)
+    noteDapiActivity(1)
+    try {
+      return await gatedSend(base, budget, node, input, init)
+    } finally {
+      noteDapiActivity(-1)
     }
+  }
+}
+
+/** The page's DAPI requests in flight, kept on the global like {@link GATED}: the installed gate outlives a module reload (HMR). */
+const ACTIVITY = Symbol.for('forge.dapiActivity')
+
+function activity(): { count: number; readonly listeners: Set<() => void> } {
+  const scope = globalThis as typeof globalThis & { [ACTIVITY]?: { count: number; readonly listeners: Set<() => void> } }
+  return (scope[ACTIVITY] ??= { count: 0, listeners: new Set() })
+}
+
+function noteDapiActivity(delta: 1 | -1): void {
+  const a = activity()
+  a.count = Math.max(0, a.count + delta)
+  for (const l of a.listeners) {
+    try {
+      l()
+    } catch {
+      // a listener's fault never fails the request
+    }
+  }
+}
+
+/** How many DAPI requests of this page are in flight through the gate now. */
+export function dapiRequestsInFlight(): number {
+  return activity().count
+}
+
+/** Call `listener` whenever a DAPI request of this page starts or ends. Returns the unsubscribe. */
+export function subscribeDapiActivity(listener: () => void): () => void {
+  const { listeners } = activity()
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+async function gatedSend(base: typeof fetch, budget: RequestBudget, node: string, input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]): Promise<Response> {
+  // A Request can be sent once. Each attempt sends a copy with the body as bytes: a cloned
+  // Request would carry a stream body, which the browser uploads differently.
+  const request = new Request(input, init)
+  const body = request.body === null ? undefined : await request.arrayBuffer()
+  const deadline = Date.now() + CALL_DEADLINE_MS
+  for (;;) {
+    const now = Date.now()
+    if (budget.isDown(node, now) && budget.shouldFailOver(node, now)) {
+      budget.failedOver(now)
+      return refusal(14, 'node unreachable a moment ago')
+    }
+    const wait = budget.waitFor(node, now)
+    if (wait.ms > 0) {
+      if (wait.ms > SHORT_WAIT_MS && budget.shouldFailOver(node, now)) {
+        budget.failedOver(now)
+        return refusal(8, 'rate limited')
+      }
+      if (now + wait.ms > deadline) return refusal(8, 'rate limited')
+      await budget.wait(now + wait.ms, wait.cause, request.signal)
+      continue
+    }
+    budget.take(node, now)
+    budget.noteSent(now)
+    let response: Response
+    let from: string
+    try {
+      ;({ response, from } = await sendHedged(base, budget, request, body, node))
+    } catch (e) {
+      if (!request.signal.aborted && !isAbort(e)) budget.markDown(node, Date.now() + DOWN_MS)
+      // The caller gave up on a request the node held past STALL_MS (the SDK's timeout).
+      else if (Date.now() - now >= STALL_MS) budget.noteFault(node)
+      // Cut off unanswered: the SDK moves to its next node at once on an Unavailable.
+      if (isNoAnswer(e) && !request.signal.aborted) return refusal(14, NO_ANSWER)
+      throw e
+    }
+    const after = Date.now()
+    if (nodeUnavailable(response)) budget.markDown(node, after + DOWN_MS)
+    const limit = rateLimitWaitMs(response)
+    if (limit === null) {
+      // The node that answered: a hedge's reply reports that node's window.
+      const until = lowWaterUntil(response, after)
+      if (until !== null) budget.hold(from, until)
+      return response
+    }
+    budget.hold(node, after + limit + Math.floor(Math.random() * RESET_JITTER_MS))
+    // A long reset fails over: the SDK sends the next attempt to another node. When it
+    // cannot (every node busy), the loop waits for this node instead.
+    if (limit > SHORT_RETRY_RESET_MS && budget.shouldFailOver(node, after)) {
+      budget.failedOver(after)
+      return response
+    }
+    if (after + limit > deadline) return response
+    await response.body?.cancel().catch(() => undefined)
   }
 }
 

@@ -633,29 +633,74 @@ export interface ItemBoardPlacement extends ItemBoard {
   readonly placement: Placement | null
 }
 
+/** How many items' sidebar reads {@link useItemBoards} keeps for this session. */
+export const ITEM_BOARDS_KEPT = 50
+
+/**
+ * The last sidebar read of each item this session, with the board-write generation it was read
+ * at: shown at once when the item's page opens again (while it is read again), unless a board
+ * write since may have changed it. Never a private repository's, nor any read holding a sealed
+ * board: what a member's session opened stays with that page.
+ */
+const itemBoardsSeen = new Map<string, { readonly generation: number; readonly entries: readonly ItemBoard[] }>()
+
+function keepItemBoards(key: string, repo: RepoRef, generation: number, entries: readonly ItemBoard[]): void {
+  itemBoardsSeen.delete(key)
+  if (repo.visibility === 'private' || entries.some((e) => e.board.sealed)) return
+  itemBoardsSeen.set(key, { generation, entries })
+  for (const old of itemBoardsSeen.keys()) {
+    if (itemBoardsSeen.size <= ITEM_BOARDS_KEPT) break
+    itemBoardsSeen.delete(old)
+  }
+}
+
+/** The lists {@link useItemBoards} read (not seeded from {@link itemBoardsSeen}). */
+const freshReads = new WeakSet<object>()
+
+/** Forget every kept sidebar read (tests). */
+export function forgetItemBoards(): void {
+  itemBoardsSeen.clear()
+}
+
 /**
  * The boards `item` of `repo` is on (§5.6: home is `repo` or another repository of its owner),
  * with its placement on each, and the writes that change its status and fields there (each the
- * home repository's members only, as on the board).
+ * home repository's members only, as on the board). Nothing is read until `read`; the item's
+ * last read this session ({@link itemBoardsSeen}) shows meanwhile.
  */
-export function useItemBoards(repo: RepoRef, item: BoardItem | null): AsyncState<ItemBoardPlacement[]> & {
+export function useItemBoards(repo: RepoRef, item: BoardItem | null, { read = true }: { readonly read?: boolean } = {}): AsyncState<ItemBoardPlacement[]> & {
   /** Write `patch` to the item's card on `entry`'s board. */
   readonly write: (entry: ItemBoard, patch: CardPatch, opts?: CardWriteOptions) => Promise<CardWritten>
   /** Put the item on `board` of `repo` (an active card, in `col` when given). */
   readonly addTo: (board: BoardView, col?: number, opts?: CardWriteOptions) => Promise<CardWritten>
+  /** `data` was read on this page, not only kept from an earlier visit. */
+  readonly fresh: boolean
 } {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   const { signer } = useAuth()
   // a board of another of the owner's repositories counts too
   const generation = useBoardWriteGeneration()
+  const seenKey = `${network}|${repoKey(repo)}|${item?.id ?? ''}`
+  const placed = (entries: readonly ItemBoard[]): ItemBoardPlacement[] => {
+    const now = Date.now()
+    return entries.map((e) => ({ ...e, placement: itemPlacement(e, item!, now) }))
+  }
   const state = useAsync(
     async () => {
       const entries = await readItemCards(sdk!, repo, item!.id)
-      const now = Date.now()
-      return entries.map((e) => ({ ...e, placement: itemPlacement(e, item!, now) }))
+      keepItemBoards(seenKey, repo, generation, entries)
+      const out = placed(entries)
+      freshReads.add(out)
+      return out
     },
     [ready, repoKey(repo), network, item?.id ?? '', item?.state ?? '', generation],
-    { enabled: ready && sdk !== null && item !== null },
+    {
+      enabled: ready && sdk !== null && item !== null && read,
+      initial: () => {
+        const kept = item === null ? undefined : itemBoardsSeen.get(seenKey)
+        return kept === undefined || kept.generation !== generation ? undefined : placed(kept.entries)
+      },
+    },
   )
   // A re-read (after any board write) keeps the last list up meanwhile: the sidebar's controls,
   // and the error a refused write shows on its board, stay mounted.
@@ -679,5 +724,5 @@ export function useItemBoards(repo: RepoRef, item: BoardItem | null): AsyncState
   )
   const write = useCallback((entry: ItemBoard, patch: CardPatch, opts?: CardWriteOptions) => queued(entry.home, entry.board, patch, opts), [queued])
   const addTo = useCallback((board: BoardView, col?: number, opts?: CardWriteOptions) => queued(repo, board, { state: 0, ...(col !== undefined ? { col } : {}) }, opts), [queued, repo])
-  return { ...state, data, write, addTo }
+  return { ...state, data, write, addTo, fresh: data !== null && freshReads.has(data) }
 }

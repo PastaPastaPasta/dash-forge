@@ -63,7 +63,11 @@ vi.mock('../sdk', async (orig) => {
   const real = await orig<typeof import('../sdk')>()
   return {
     ...real,
-    queryAllDocuments: async (_sdk: unknown, q: { documentTypeName: string; where?: readonly (readonly [string, string, unknown])[] }) => answer(q),
+    queryAllDocuments: async (_sdk: unknown, q: { documentTypeName: string; where?: readonly (readonly [string, string, unknown])[] }) => {
+      const out = answer(q)
+      if (q.documentTypeName === 'board') await boardGate
+      return out
+    },
     queryDocumentsWithProof: async (_sdk: unknown, q: { documentTypeName: string; where?: readonly (readonly [string, string, unknown])[] }) => ({ documents: answer(q), proofMetadata: null }),
     createDocumentIdempotent: async (_sdk: unknown, _auth: unknown, p: { documentType: string; data: Doc; intent?: string }) => {
       if (duplicateOnCreate) throw new real.ConsensusRefusal(real.DUPLICATE_UNIQUE_CODE, 'duplicate unique index')
@@ -82,11 +86,17 @@ vi.mock('./private-writes', async (orig) => ({
   privateWriter: async () => ({ keys: writerKeys, protectedPatterns: [], isMember: true }),
 }))
 const repos: Record<string, Doc> = {}
+/** Held open by a test: the owner's repositories, and every board definition, answer only once it resolves. */
+let ownerReposGate: Promise<void> = Promise.resolve()
+let boardGate: Promise<void> = Promise.resolve()
 const readRepoById = vi.fn(async (_sdk: unknown, _forge: unknown, repoId: string) => repos[repoId] ?? null)
 vi.mock('./resolveRepo', async (orig) => ({
   ...(await orig<typeof import('./resolveRepo')>()),
   readRepoById,
-  readOwnerRepos: async (_sdk: unknown, _forge: unknown, ownerId: string) => Object.values(repos).filter((r) => r['ownerId'] === ownerId),
+  readOwnerRepos: async (_sdk: unknown, _forge: unknown, ownerId: string) => {
+    await ownerReposGate
+    return Object.values(repos).filter((r) => r['ownerId'] === ownerId)
+  },
 }))
 vi.mock('./writes', async (orig) => ({
   ...(await orig<typeof import('./writes')>()),
@@ -119,6 +129,8 @@ beforeEach(() => {
   role = 'writer'
   duplicateOnCreate = false
   writerKeys = null
+  ownerReposGate = Promise.resolve()
+  boardGate = Promise.resolve()
 })
 
 describe('readBoards', () => {
@@ -223,6 +235,41 @@ describe('readItemCards (§5.6)', () => {
     ])
     expect(cardReads[1]?.where).toEqual([['item', '==', ITEM]])
     expect(readRepoById).not.toHaveBeenCalled()
+  })
+
+  it("reads the owner's repositories and the item's own cards at once, then every board's definition at once", async () => {
+    const SIBLING = id(10)
+    repos[SIBLING] = { repoId: SIBLING, ownerId: ME, name: 'plan', visibility: 'public' }
+    stored['board'] = [boardDoc({}), boardDoc({ $id: 'b8', key: 8, name: 'Bugs' }), boardDoc({ $id: 'sb', repoId: SIBLING, key: 3, name: 'Plan' })]
+    stored['card'] = [cardDoc({ $id: 'c1', col: 2 }), cardDoc({ $id: 'c8', board: 8 }), cardDoc({ $id: 'c2', repoId: SIBLING, board: 3 })]
+    let openRepos!: () => void
+    let openBoards!: () => void
+    ownerReposGate = new Promise((r) => (openRepos = r))
+    boardGate = new Promise((r) => (openBoards = r))
+    const reading = boards.readItemCards(sdk, REPO, ITEM)
+    const tick = () => new Promise((r) => setTimeout(r, 0))
+    await tick()
+    // the item's own cards are asked while the owner's repositories are still being read
+    expect(asked.map((q) => q.where)).toEqual([
+      [
+        ['item', '==', ITEM],
+        ['repoId', '==', REPO_ID],
+      ],
+    ])
+    openRepos()
+    await tick()
+    // every board's definition is asked before any answers
+    expect(asked.filter((q) => q.documentTypeName === 'board').map((q) => q.where?.map((w) => w[2]))).toEqual([
+      [REPO_ID, 7],
+      [REPO_ID, 8],
+      [SIBLING, 3],
+    ])
+    openBoards()
+    expect((await reading).map((e) => [e.home.repoId, e.board.key, e.board.name, e.card?.id])).toEqual([
+      [REPO_ID, 7, 'Roadmap', 'c1'],
+      [REPO_ID, 8, 'Bugs', 'c8'],
+      [SIBLING, 3, 'Plan', 'c2'],
+    ])
   })
 
   it("reads the item's own repository once when its owner has no other public repository", async () => {

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { collectPageErrors, countDapi, DAPI_RESEND_SLACK, idOrEmpty, shot, signedIn } from './helpers'
+import { collectPageErrors, countDapi, DAPI_RESEND_SLACK, idOrEmpty, isBoardsRailRequest, shot, signedIn } from './helpers'
 import { quorumGuard } from './quorum-sync'
 
 /**
@@ -34,7 +34,7 @@ const row = (page: Page, name: string) => page.getByTestId('pr-checks').locator(
 test('rerun. signed out: the checks are listed, nothing to re-run, within the cold budget', async ({ page }) => {
   test.setTimeout(180_000)
   const { errors } = collectPageErrors(page)
-  const dapi = countDapi(page)
+  const dapi = countDapi(page, { except: isBoardsRailRequest })
   await page.goto(checksUrl(), { waitUntil: 'domcontentloaded' })
   await expect(row(page, CHECK)).toBeVisible({ timeout: 90_000 })
   await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => undefined)

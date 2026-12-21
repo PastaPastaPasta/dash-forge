@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { existsSync } from 'node:fs'
-import { countDapi, countDocumentQueries, DAPI_RESEND_SLACK, idFile, repoUrl, shot, signedIn } from './helpers'
+import { countDapi, countDocumentQueries, DAPI_RESEND_SLACK, idFile, isBoardsRailRequest, repoUrl, shot, signedIn } from './helpers'
 import { quorumGuardLong } from './quorum-sync'
 
 /**
@@ -32,7 +32,7 @@ const COLD_BUDGET = 25
 test('lb-1. a long body and comment show whole, within the cold page budget', async ({ browser }) => {
   const context = await browser.newContext()
   const page = await context.newPage()
-  const dapi = countDapi(page)
+  const dapi = countDapi(page, { except: isBoardsRailRequest })
   const manifests = countDocumentQueries(page, 'packManifest')
   await page.goto(repoUrl('issue', `&number=${NUMBER}`, REPO ?? undefined), { waitUntil: 'domcontentloaded' })
   // Both texts end with this line, past what their fields hold.

@@ -18,9 +18,11 @@ import {
   STALL_MS,
   anyOf,
   dapiNodeOf,
+  dapiRequestsInFlight,
   gatedFetch,
   grpcTimeoutMs,
   rateLimitWaitMs,
+  subscribeDapiActivity,
   type BudgetChannel,
   type BudgetStorage,
 } from './budget'
@@ -273,6 +275,38 @@ describe('gatedFetch', () => {
     budget.addNodes([NODE, OTHER, THIRD, FOURTH])
     return budget
   }
+
+  // A sidebar that reads only once the page's own reads are done waits on this count.
+  it('counts the DAPI requests in flight, answered or failed, and tells each start and end', async () => {
+    const budget = withNodes()
+    const answers: ((r: Response) => void)[] = []
+    const base = vi.fn((input: RequestInfo | URL) => ((input instanceof Request ? input.url : String(input)).includes('dapi') ? new Promise<Response>((resolve) => answers.push(resolve)) : Promise.resolve(ok())))
+    const gated = gatedFetch(base as unknown as typeof fetch, budget)
+    const seen: number[] = []
+    const stop = subscribeDapiActivity(() => seen.push(dapiRequestsInFlight()))
+    try {
+      await gated('https://example.org/app.wasm')
+      expect(seen).toEqual([])
+      const one = gated(METHOD, { method: 'POST' })
+      const two = gated(`${OTHER}//org.dash.platform.dapi.v0.Platform/getDocuments`, { method: 'POST' })
+      await vi.waitFor(() => expect(answers).toHaveLength(2))
+      expect(dapiRequestsInFlight()).toBe(2)
+      answers[0]?.(ok())
+      await one
+      expect(dapiRequestsInFlight()).toBe(1)
+      base.mockImplementationOnce(async () => {
+        throw new TypeError('Failed to fetch')
+      })
+      const three = gated(`${THIRD}//org.dash.platform.dapi.v0.Platform/getDocuments`, { method: 'POST' })
+      await expect(three).rejects.toThrow()
+      answers[1]?.(ok())
+      await two
+      expect(dapiRequestsInFlight()).toBe(0)
+      expect(seen).toEqual([1, 2, 1, 2, 1, 0])
+    } finally {
+      stop()
+    }
+  })
 
   // H1: a long reset fails over at once instead of stalling the attempt (the wasm transport
   // has no client timeout).

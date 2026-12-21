@@ -8,10 +8,12 @@
  * for the repository's members who place cards, "Add to board" for its other open boards.
  *
  * It reads nothing until it is in view and the page's own load is past (`useDeferredInView`: the
- * reader scrolled, pointed at or focused it, or the browser went idle a while after the page
- * loaded), so a cold page load, and its request budget, are the thread's alone even where the
- * sidebar starts in view. The board list behind "Add to board" is read only when the menu opens. Auto-archive is not applied here (the sidebar does not read when the
- * item closed); a card's own archive is.
+ * reader scrolled, pointed at or focused it, or the page's DAPI reads went quiet), so a cold page
+ * load, and its request budget, are the thread's alone even where the sidebar starts in view.
+ * Meanwhile it shows the item's last read this session, or a quiet line as tall as "None yet",
+ * with "Add to board" already in place. The board list behind "Add to board" is read only when
+ * the menu opens. Auto-archive is not applied here (the sidebar does not read when the item
+ * closed); a card's own archive is.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -44,7 +46,7 @@ export function ItemBoards({ repo, addr, item }: { repo: RepoRef; addr: RepoAddr
 
 function ItemBoardsSection({ repo, addr, item }: { repo: RepoRef; addr: RepoAddress | undefined; item: BoardItem }): JSX.Element {
   const [ref, seen] = useDeferredInView<HTMLDivElement>()
-  const boards = useItemBoards(repo, seen ? item : null)
+  const boards = useItemBoards(repo, item, { read: seen })
   const { role } = useViewerRole(repo)
   const { signer } = useAuth()
   const canAdd = signer !== null && canPlaceCards(role)
@@ -52,23 +54,27 @@ function ItemBoardsSection({ repo, addr, item }: { repo: RepoRef; addr: RepoAddr
   return (
     <SidebarSection title="Boards" icon={KanbanSquare}>
       <div ref={ref} className="space-y-3" data-testid="item-boards">
-        {!seen || (boards.loading && boards.data === null) ? (
-          <Spinner label="Reading boards" className="text-[12px]" />
-        ) : boards.error !== null ? (
+        {boards.error !== null ? (
           <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
             This page couldn&apos;t read the boards.{' '}
             <button type="button" onClick={boards.reload} className="text-forge-700 hover:underline dark:text-forge-400">
               Try again
             </button>
           </p>
+        ) : boards.data === null ? (
+          <p role="status" className="text-anvil-500 dark:text-anvil-400" data-testid="item-boards-reading">
+            <span aria-hidden className="inline-block h-3 w-20 animate-pulse rounded bg-anvil-100 align-middle dark:bg-anvil-800" />
+            <span className="sr-only">Reading boards</span>
+          </p>
         ) : entries.length === 0 ? (
           <p className="text-anvil-500 dark:text-anvil-400">None yet</p>
         ) : (
           entries.map((e) => <ItemBoardEntry key={`${e.home.repoId}:${e.board.key}`} entry={e} repo={repo} addr={addr} closed={item.state !== 'open'} write={boards.write} />)
         )}
-        {canAdd && seen ? (
+        {canAdd ? (
           <AddToBoard
             repo={repo}
+            read={boards.error !== null ? 'failed' : boards.fresh && !boards.loading ? 'ready' : 'reading'}
             on={new Set((boards.data ?? []).filter((e) => e.home.repoId === repo.repoId && e.placement?.on !== false).map((e) => e.board.key))}
             // a board the signer already has a card on (removed from it) is a replace, not a create
             mine={new Set((boards.data ?? []).filter((e) => e.home.repoId === repo.repoId && signer !== null && e.cards.some((c) => c.ownerId === signer.identityId)).map((e) => e.board.key))}
@@ -183,8 +189,11 @@ function FieldRow({ name, children }: { name: string; children: React.ReactNode 
   )
 }
 
+/** Whether the item's own boards are read yet: the menu offers a board only once it knows the item is not on it. */
+type ItemRead = 'reading' | 'ready' | 'failed'
+
 /** "Add to board": the repository's other open boards (read when the menu opens), one priced card write. */
-function AddToBoard({ repo, on, mine, addTo }: { repo: RepoRef; on: ReadonlySet<number>; mine: ReadonlySet<number>; addTo: ReturnType<typeof useItemBoards>['addTo'] }): JSX.Element {
+function AddToBoard({ repo, read, on, mine, addTo }: { repo: RepoRef; read: ItemRead; on: ReadonlySet<number>; mine: ReadonlySet<number>; addTo: ReturnType<typeof useItemBoards>['addTo'] }): JSX.Element {
   const [open, setOpen] = useState(false)
   const [chosen, setChosen] = useState<BoardView | null>(null)
   const ref = useRef<HTMLDivElement>(null)
@@ -200,7 +209,7 @@ function AddToBoard({ repo, on, mine, addTo }: { repo: RepoRef; on: ReadonlySet<
       >
         <Plus className="h-3 w-3" aria-hidden /> Add to board
       </button>
-      {open ? <BoardMenu repo={repo} on={on} onChoose={(b) => { setChosen(b); setOpen(false) }} /> : null}
+      {open ? <BoardMenu repo={repo} read={read} on={on} onChoose={(b) => { setChosen(b); setOpen(false) }} /> : null}
       <ConfirmDialog
         open={chosen !== null}
         onClose={() => setChosen(null)}
@@ -217,15 +226,15 @@ function AddToBoard({ repo, on, mine, addTo }: { repo: RepoRef; on: ReadonlySet<
   )
 }
 
-function BoardMenu({ repo, on, onChoose }: { repo: RepoRef; on: ReadonlySet<number>; onChoose: (b: BoardView) => void }): JSX.Element {
+function BoardMenu({ repo, read, on, onChoose }: { repo: RepoRef; read: ItemRead; on: ReadonlySet<number>; onChoose: (b: BoardView) => void }): JSX.Element {
   const boards = useBoards(repo)
   const choices = (boards.data ?? []).filter((b) => b.state === 'open' && b.spec !== null && b.name !== null && !on.has(b.key))
   return (
     <div role="menu" aria-label="Boards" className="absolute left-0 z-30 mt-1 w-60 overflow-hidden rounded-md border border-anvil-200 bg-white py-1 shadow-lg dark:border-anvil-750 dark:bg-anvil-900">
-      {boards.data === null && boards.error === null ? (
-        <Spinner label="Reading boards" className="px-3 py-1.5 text-[12px]" />
-      ) : boards.error !== null ? (
+      {boards.error !== null || read === 'failed' ? (
         <p className="px-3 py-1.5 text-[12px] text-anvil-500 dark:text-anvil-400">This page couldn&apos;t read the boards.</p>
+      ) : boards.data === null || read === 'reading' ? (
+        <Spinner label="Reading boards" className="px-3 py-1.5 text-[12px]" />
       ) : choices.length === 0 ? (
         <p className="px-3 py-1.5 text-[12px] text-anvil-500 dark:text-anvil-400">No other open boards in this repo.</p>
       ) : (
