@@ -15,6 +15,7 @@ import { ACTIVE_NETWORK, networkName } from '@/lib/constants'
 
 export default function LoginPage(): JSX.Element {
   const openLogin = useUiStore((s) => s.openLogin)
+  const loginOpen = useUiStore((s) => s.loginOpen)
   const { identity, resuming } = useAuth()
 
   useEffect(() => {
@@ -35,17 +36,19 @@ export default function LoginPage(): JSX.Element {
           }
         />
       ) : (
-        <EmptyState
-          heading="h1"
-          icon={KeyRound}
-          title="Sign in to Dash Forge"
-          body={
-            ACTIVE_NETWORK.v2 === null
-              ? `Dash Forge isn't available on ${networkName()} yet, so there's nothing to sign in to here.`
-              : 'Sign in with your Dash wallet, a passkey or dg, or create a new identity. Reading works without signing in.'
-          }
-          action={<Button variant="primary" onClick={() => openLogin()}>Open sign-in</Button>}
-        />
+        <div hidden={loginOpen}>
+          <EmptyState
+            heading="h1"
+            icon={KeyRound}
+            title="Sign in to Dash Forge"
+            body={
+              ACTIVE_NETWORK.v2 === null
+                ? `Dash Forge isn't available on ${networkName()} yet, so there's nothing to sign in to here.`
+                : 'Sign in with your Dash wallet, a passkey or dg, or create a new identity. Reading works without signing in.'
+            }
+            action={<Button variant="primary" onClick={() => openLogin()}>Open sign-in</Button>}
+          />
+        </div>
       )}
     </AppShell>
   )

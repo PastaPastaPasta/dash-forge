@@ -44,6 +44,11 @@ export function cloneByIdCommand(repoId: string, config: NetworkConfig = ACTIVE_
   return `git clone ${gitNetworkArgs(config)} ${shellWord(`dash://${repoId}`)}`
 }
 
+/** Adding the remote must succeed before the push, even if another remote already uses that name. */
+export function firstPushCommand(repoId: string, branch: string, config: NetworkConfig = ACTIVE_NETWORK): string {
+  return `git remote add forge ${shellWord(`dash://${repoId}`)} && git ${gitNetworkArgs(config)} push forge ${shellWord(`HEAD:refs/heads/${branch}`)}`
+}
+
 /** Installs the latest release's `dg` and `git-remote-dash` on Linux and macOS (`install.sh`, checksum-verified). */
 export const INSTALL_COMMAND = 'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh'
 
@@ -54,10 +59,6 @@ export interface RepoCommands {
   readonly gitClone: string
   /** `dg repo clone owner/name --network …`: clones, and records the network in the clone. */
   readonly dgClone: string
-  /** `git remote add origin dash://…`, for an existing repository. */
-  readonly remoteAdd: string
-  /** `git config dash.network … && …`: this repository's network, before its first push. */
-  readonly setNetwork: string
   /** `dg auth login --network …`: signs `dg` in on this network with a DashPay wallet (a QR code). */
   readonly authLogin: string
   /** `dg auth login --mnemonic --network …`: the same with the 12 words instead of a wallet. */
@@ -69,14 +70,11 @@ export interface RepoCommands {
 /** The commands for `owner/name` on `config`'s network. */
 export function repoCommands(owner: string, name: string, config: NetworkConfig = ACTIVE_NETWORK): RepoCommands {
   const remote = `dash://${owner}/${name}`
-  const pairs = gitNetworkConfig(config)
   const quoted = shellWord(remote)
   return {
     remote,
     gitClone: `git clone ${gitNetworkArgs(config)} ${quoted}`,
     dgClone: `dg repo clone ${shellWord(`${owner}/${name}`)} ${dgNetworkFlags(config)}`,
-    remoteAdd: `git remote add origin ${quoted}`,
-    setNetwork: pairs.map(([k, v]) => `git config ${k} ${shellWord(v)}`).join(' && '),
     authLogin: `dg auth login ${dgNetworkFlags(config)}`,
     authLoginWords: `dg auth login --mnemonic ${dgNetworkFlags(config)}`,
     authNew: `dg auth new ${dgNetworkFlags(config)}`,

@@ -144,7 +144,13 @@ impl Flow {
     }
 
     /// The whole command line that repeats this run without prompts.
-    fn equivalent(self, name: &str, storage: &str, opts: &CreateOptions) -> String {
+    fn equivalent(
+        self,
+        name: &str,
+        storage: &str,
+        opts: &CreateOptions,
+        network: &Network,
+    ) -> String {
         let mut words: Vec<String> = match self {
             Flow::Create => vec![
                 "dg".into(),
@@ -173,6 +179,8 @@ impl Flow {
             }
         };
         let replicas = opts.replicas.map(|r| r.to_string());
+        flag("network", Some(network.kind()));
+        flag("devnet-name", network.devnet_name());
         flag("storage", Some(storage));
         flag("replicas", replicas.as_deref());
         flag("description", Some(&opts.description));
@@ -1084,7 +1092,7 @@ fn confirm_plan(
     if plan.storage.source == Source::Prompt && !ctx.json {
         println!(
             "Equivalent: {}",
-            flow.equivalent(&plan.slug, &plan.storage.names(), opts)
+            flow.equivalent(&plan.slug, &plan.storage.names(), opts, ctx.network())
         );
     }
     Ok(())
@@ -1167,9 +1175,8 @@ async fn publish(ctx: &Ctx, name: Option<&str>, opts: &CreateOptions, flow: Flow
             println!("  remote:   {}", repo.remote_url());
             println!("  cost:     {}", cost_line(result.cost_credits, price));
             println!(
-                "  next:     dg init --name {} --storage {}   (adds the remote, sets dash.storage, pushes)",
-                repo.name(),
-                plan.storage.names()
+                "  next:     {}   (adds the remote, sets dash.storage, pushes)",
+                Flow::Init.equivalent(repo.name(), &plan.storage.names(), opts, ctx.network())
             );
         });
         return Ok(());
@@ -2019,8 +2026,9 @@ mod tests {
                 no_members_only: true,
                 ..opts.clone()
             };
-            let line = flow.equivalent("proj", "platform", &public);
+            let line = flow.equivalent("proj", "platform", &public, &Network::Testnet);
             let cli = crate::Cli::try_parse_from(shlex_split(&line)).unwrap();
+            assert!(matches!(cli.network, Some(crate::NetworkArg::Testnet)));
             let got = match cli.command {
                 crate::Command::Repo(crate::RepoCommand::Create(a)) => a.opts,
                 crate::Command::Init(a) => a.opts,
@@ -2028,9 +2036,16 @@ mod tests {
             };
             assert!(got.no_members_only && !got.private, "{line}");
             assert!(check_members_flag(&got).is_ok());
-            let line = flow.equivalent("proj", "r2,platform", &opts);
+            let line = flow.equivalent(
+                "proj",
+                "r2,platform",
+                &opts,
+                &Network::from_key("devnet-moutai"),
+            );
             let words = shlex_split(&line);
             let cli = crate::Cli::try_parse_from(&words).unwrap();
+            assert!(matches!(cli.network, Some(crate::NetworkArg::Devnet)));
+            assert_eq!(cli.devnet_name.as_deref(), Some("moutai"));
             let (name, got, pushes) = match cli.command {
                 crate::Command::Repo(crate::RepoCommand::Create(a)) => (a.name, a.opts, a.push),
                 crate::Command::Init(a) => (a.name, a.opts, true),

@@ -79,6 +79,35 @@ async function rights(github: GithubRepo, onDone: (runner: unknown) => void = ()
 }
 
 describe('GithubStep', () => {
+  it('explains why the check waits for a repository name', async () => {
+    await act(async () => root.render(<GithubStep initial={null} onDone={() => undefined} />))
+    const button = buttonNamed('Check on GitHub')
+    expect(button.disabled).toBe(true)
+    expect(host.textContent).toContain('Enter owner/name or paste a public GitHub URL.')
+  })
+
+  it('clears Continue when the checked source changes and ignores late replies', async () => {
+    const done = vi.fn()
+    await check(repo(), done)
+    const input = host.querySelector<HTMLInputElement>('#mirror-github')!
+    const edit = (text: string): void => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    act(() => edit('bob/second'))
+    expect(q('mirror-github-continue')).toBeNull()
+    let reply!: (r: GithubRepo) => void
+    answers.next = new Promise<GithubRepo>((resolve) => { reply = resolve })
+    await act(async () => buttonNamed('Check on GitHub').click())
+    act(() => edit('carol/third'))
+    expect(buttonNamed('Check on GitHub').disabled).toBe(false)
+    answers.next = repo({ owner: 'carol', name: 'third' })
+    await act(async () => buttonNamed('Check on GitHub').click())
+    await act(async () => reply(repo({ owner: 'bob', name: 'second' })))
+    act(() => buttonNamed('Continue').click())
+    expect(done).toHaveBeenCalledWith(expect.objectContaining({ owner: 'carol', name: 'third' }))
+  })
+
   it('shows the LFS note and goes on with Continue, leaving the rights to the next step', async () => {
     const done = vi.fn()
     await check(repo(), done)

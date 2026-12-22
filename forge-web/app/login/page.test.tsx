@@ -22,6 +22,17 @@ it.each([true, false])('waits for resume before choosing whether to open the she
   session.resuming = false
   act(() => root.render(<LoginPage />))
   expect(useUiStore.getState().loginOpen).toBe(!kept)
+  if (!kept) {
+    const reopen = host.querySelector('button')!
+    expect(reopen.closest('[hidden]')).not.toBeNull()
+    act(() => useUiStore.getState().closeLogin())
+    expect(reopen.closest('[hidden]')).toBeNull()
+    expect(reopen.textContent).toBe('Open sign-in')
+    act(() => reopen.click())
+    expect(useUiStore.getState().loginOpen).toBe(true)
+    expect(host.querySelector('button')).toBe(reopen)
+    expect(reopen.closest('[hidden]')).not.toBeNull()
+  }
   if (kept) expect(host.querySelector('a')?.getAttribute('href')).toMatch(/^\/explore\/?$/)
   act(() => root.unmount())
   useUiStore.getState().closeLogin()

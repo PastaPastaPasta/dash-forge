@@ -188,8 +188,9 @@ test.describe('forge-v2 read paths (devnet fixture)', () => {
 
     await page.goto(url('', '', EMPTY), { waitUntil: 'domcontentloaded' })
     await waitForRepoResolved(page)
-    await expectLanded(page, page.getByRole('region', { name: 'Empty repository' }))
-    await expect(page.getByText(/remote add origin dash:\/\//)).toBeVisible()
+    const empty = page.getByRole('region', { name: 'Empty repository' })
+    await expectLanded(page, empty)
+    await expect(empty.getByText(/^git remote add forge dash:\/\/[1-9A-HJ-NP-Za-km-z]{40,44} && git .* push forge HEAD:refs\/heads\/main$/)).toBeVisible()
   })
 
   test('v2-9. landing is usable at a 375px mobile viewport with no horizontal overflow', async ({ page }) => {

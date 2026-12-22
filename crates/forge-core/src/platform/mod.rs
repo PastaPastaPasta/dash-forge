@@ -91,9 +91,9 @@ const MAX_BROADCAST_ATTEMPTS: u32 = 4;
 /// thread's transitions, a repo's topics. A node one block behind the documents that feed the
 /// total (the writer's own chunks, a revision just published) judges it without them and refuses
 /// a correct write (10422). At CheckTx that refusal comes before the nonce is spent, so the same
-/// signed bytes can be sent again once the node has caught up ([`MAX_LAG_RETRIES`]). Every one
+/// signed bytes can be sent again once the node has caught up ([`lag_retry_limit`]). Every one
 /// of these rules is judged by whichever node answers: a real refusal is final after the
-/// retries, a few seconds later.
+/// retries.
 pub(crate) const TOTAL_READING_RULES: [(&str, &str); 13] = [
     ("packManifest", "platformChunks"),
     ("release", "oneLive"),
@@ -114,10 +114,20 @@ pub(crate) const TOTAL_READING_RULES: [(&str, &str); 13] = [
 /// ([`WriteFailure::NonceAhead`]): 4, 8, 16 and 32 s, about a minute in all.
 const MAX_AHEAD_RETRIES: u32 = 4;
 
-/// Re-broadcasts of a transition a total-reading rule refused ([`TOTAL_READING_RULES`]): after
-/// about one block, then two (1.5 and 3 times the retry backoff: 3 s and 6 s). A refusal that
-/// outlasts them is the rule's answer, not lag.
+/// Wait 3 and 6 seconds for lagging totals. For a manifest immediately following its chunks,
+/// allow two more broadcasts after 12 and 24 seconds, always with the same signed bytes.
 const MAX_LAG_RETRIES: u32 = 2;
+const MAX_CHUNK_LAG_RETRIES: u32 = 4;
+
+fn lag_retry_limit(document_type: &str, rule: &str) -> u32 {
+    if (document_type, rule) == ("packManifest", "platformChunks") {
+        MAX_CHUNK_LAG_RETRIES
+    } else if reads_a_total(document_type, rule) {
+        MAX_LAG_RETRIES
+    } else {
+        0
+    }
+}
 
 /// Whether `rule` of `document_type` reads a total that lags behind the writer's own writes.
 pub(crate) fn reads_a_total(document_type: &str, rule: &str) -> bool {
@@ -4523,10 +4533,7 @@ where
                 document_type: refused,
                 rule,
                 detail,
-            }) if at_check_tx
-                && reads_a_total(&refused, &rule)
-                && lag_retries < MAX_LAG_RETRIES =>
-            {
+            }) if at_check_tx && lag_retries < lag_retry_limit(&refused, &rule) => {
                 lag_retries += 1;
                 // The refusing node keeps these bytes cached (keep-invalid-txs-in-cache): it
                 // would only answer "already exists in cache" to them now.
@@ -4663,7 +4670,7 @@ fn pick_elsewhere(mut live: Vec<Address>, bytes: &[u8], n: usize) -> Option<Addr
 }
 
 /// Before lag retry `n` (1-based) of a write a total-reading rule refused at CheckTx: wait about
-/// a block, then two ([`MAX_LAG_RETRIES`]), for the node to catch up.
+/// a block, then double the delay on each retry.
 async fn wait_out_lag(
     document_type: &str,
     rule: &str,
@@ -6194,23 +6201,28 @@ mod tests {
         assert_eq!(out.unwrap(), super::BroadcastOutcome::Applied);
         assert_eq!((nb, nw), (2, 1));
 
-        let (out, nb, _) = scripted_write(
-            vec![
-                Err(refused("packManifest", "platformChunks")),
-                Err(refused("packManifest", "platformChunks")),
-                Err(refused("packManifest", "platformChunks")),
-            ],
-            vec![],
+        let chunk_refusal = || Err(refused("packManifest", "platformChunks"));
+        let (out, _, nw, to) = scripted_write_to(
+            vec![chunk_refusal(), chunk_refusal(), chunk_refusal(), Ok(())],
+            vec![Ok(())],
             vec![],
         )
         .await;
-        assert!(
-            matches!(out, Err(Error::RuleRefused { ref rule, .. }) if rule == "platformChunks"),
-            "{out:?}"
-        );
-        assert_eq!(nb, 1 + super::MAX_LAG_RETRIES as usize);
+        assert_eq!(out.unwrap(), super::BroadcastOutcome::Applied);
+        assert_eq!(to, [None, Some(0), Some(1), Some(2)]);
+        assert_eq!(nw, 1);
 
-        // A rule that reads no total (a sealed private ref named in plaintext) is final at once.
+        for (ty, rule, limit) in [("packManifest", "platformChunks", 4), ("issue", "dense", 2)] {
+            let (out, nb, nw) = scripted_write(
+                (0..=limit).map(|_| Err(refused(ty, rule))).collect(),
+                vec![],
+                vec![],
+            )
+            .await;
+            assert!(matches!(out, Err(Error::RuleRefused { .. })), "{out:?}");
+            assert_eq!((nb, nw), (limit + 1, 0));
+        }
+
         // Returned by the wait, the refusal came from block execution (the nonce is spent, the
         // fee paid): final at once, nothing to wait out.
         let (out, nb, nw) = scripted_write(
