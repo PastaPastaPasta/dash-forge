@@ -123,10 +123,8 @@ describe('the empty repo’s first-push steps', () => {
     const summaries = [...host.querySelectorAll('section[aria-label="Empty repository"] details > summary')].map((s) => s.textContent)
     expect(summaries).toEqual(['First time? Install tools & sign in', 'Start from scratch', 'Storage & push cost'])
     const lines = [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
-    const remote = lines.findIndex((line) => line?.startsWith('git remote add origin dash://'))
-    expect(remote).toBeGreaterThan(0)
-    // A repository made with `git init` is on master unless git was told otherwise: name the branch first (-m never overwrites one).
-    expect(lines.slice(remote + 2, remote + 4)).toEqual(['git branch -m main', 'git push -u origin main'])
+    expect(lines).toContainEqual(expect.stringMatching(/^git -c dash\.network=.+ push dash:\/\/.+\/e2e-cli HEAD:refs\/heads\/main$/))
+    expect(lines.join(' ')).not.toMatch(/git remote add|git branch -m|git config dash.network/)
     expect(lines).toContain('curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh')
     const signIn = host.querySelector('[data-testid="empty-repo-sign-in"]')?.textContent ?? ''
     expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --network /))
@@ -202,7 +200,7 @@ describe('an empty repo an organization owns, for a member of it who cannot push
       expect(url.searchParams.get('add')).toBe(MEMBER)
       expect(url.hash).toBe('#collaborators')
       expect(host.textContent).not.toContain('Push an existing repository')
-      expect(pushLines()).not.toContain('git push -u origin main')
+      expect(pushLines()).not.toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
       expect(host.textContent).not.toContain('No storage configured')
       // Clone, setup and cost stay where they were, folded.
       expect(summaries()).toEqual(['First time? Install tools & sign in', 'Start from scratch', 'Storage & push cost'])
@@ -213,7 +211,7 @@ describe('an empty repo an organization owns, for a member of it who cannot push
     roleKnown = false
     render(home([]))
     expect(ask()).toBeNull()
-    expect(pushLines()).not.toContain('git push -u origin main')
+    expect(pushLines()).not.toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
     expect(host.textContent).not.toContain('Nothing has been pushed yet.')
     expect(host.textContent).toContain('is empty.')
   })
@@ -223,14 +221,14 @@ describe('an empty repo an organization owns, for a member of it who cannot push
     const h = home([])
     render({ ...h, config: { protectedPatterns: ['refs/tags/**'] } } as unknown as RepoHome)
     expect(ask()).toBeNull()
-    expect(pushLines()).toContain('git push -u origin main')
+    expect(pushLines()).toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
   })
 
   it('shows the push steps once they maintain it', () => {
     role = 'maintainer'
     render(home([]))
     expect(ask()).toBeNull()
-    expect(pushLines()).toContain('git push -u origin main')
+    expect(pushLines()).toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
     expect(host.textContent).toContain('Push your code to get started.')
   })
 
@@ -239,12 +237,12 @@ describe('an empty repo an organization owns, for a member of it who cannot push
     role = 'writer'
     render(home([]))
     expect(ask()).toBeNull()
-    expect(pushLines()).toContain('git push -u origin main')
+    expect(pushLines()).toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
     orgs.records = [{ orgId: 'another-org' }]
     names.org = null
     render(home([]))
     expect(ask()).toBeNull()
-    expect(pushLines()).toContain('git push -u origin main')
+    expect(pushLines()).toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
   })
 
   it('does not ask on a private repo, where the organization takes no member requests', () => {

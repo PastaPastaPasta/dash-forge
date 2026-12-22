@@ -22,8 +22,7 @@ describe('repoCommands', () => {
     expect(cmd.remote).toBe(`dash://${OWNER}/my-project`)
     expect(cmd.gitClone).toBe(`git clone -c dash.network=devnet -c dash.devnetName=moutai dash://${OWNER}/my-project`)
     expect(cmd.dgClone).toBe(`dg repo clone ${OWNER}/my-project --network devnet --devnet-name moutai`)
-    expect(cmd.remoteAdd).toBe(`git remote add origin dash://${OWNER}/my-project`)
-    expect(cmd.setNetwork).toBe('git config dash.network devnet && git config dash.devnetName moutai')
+    expect(cmd.pushHead('trunk')).toBe(`git -c dash.network=devnet -c dash.devnetName=moutai push dash://${OWNER}/my-project HEAD:refs/heads/trunk`)
     expect(cmd.authLogin).toBe('dg auth login --network devnet --devnet-name moutai')
     expect(cmd.authLoginWords).toBe('dg auth login --mnemonic --network devnet --devnet-name moutai')
     expect(cmd.authNew).toBe('dg auth new --network devnet --devnet-name moutai')
@@ -32,7 +31,7 @@ describe('repoCommands', () => {
   it('names testnet and mainnet by kind alone', () => {
     const t = repoCommands(OWNER, 'p', network({ network: 'testnet' }))
     expect(t.gitClone).toBe(`git clone -c dash.network=testnet dash://${OWNER}/p`)
-    expect(t.setNetwork).toBe('git config dash.network testnet')
+    expect(t.pushHead('main')).toBe(`git -c dash.network=testnet push dash://${OWNER}/p HEAD:refs/heads/main`)
     expect(repoCommands(OWNER, 'p', network({ network: 'mainnet' })).dgClone).toBe(`dg repo clone ${OWNER}/p --network mainnet`)
   })
 
@@ -46,7 +45,7 @@ describe('repoCommands', () => {
   it('quotes a crafted owner or name, and leaves real ones bare', () => {
     const moutai = network({ network: 'devnet', devnetName: 'moutai' })
     const cmd = repoCommands('x;rm -rf ~', "it's", moutai)
-    expect(cmd.remoteAdd).toBe(`git remote add origin 'dash://x;rm -rf ~/it'\\''s'`)
+    expect(cmd.pushHead('fix/$branch')).toBe(`git -c dash.network=devnet -c dash.devnetName=moutai push 'dash://x;rm -rf ~/it'\\''s' 'HEAD:refs/heads/fix/$branch'`)
     expect(cmd.dgClone).toBe(`dg repo clone 'x;rm -rf ~/it'\\''s' --network devnet --devnet-name moutai`)
     expect(shellWord('forge-v2-empty')).toBe('forge-v2-empty')
   })

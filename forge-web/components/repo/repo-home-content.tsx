@@ -507,10 +507,8 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
       {askOrg ? null : (
         <div className="space-y-1.5">
           <h3 className="text-dense font-medium">Push an existing repository</h3>
-          <CopyRow text={cmd.remoteAdd} label="Copy the remote add command" />
-          <CopyRow text={cmd.setNetwork} label="Copy the network setting" />
-          <CopyRow text={`git branch -m ${branchName}`} label="Copy the branch rename command" />
-          <CopyRow text={`git push -u origin ${branchName}`} label="Copy the push command" />
+          <p className={note}>From your local repo, push the current commit to <span className="font-mono [overflow-wrap:anywhere]">{shortBranch}</span> on Forge. Your branch name and upstream stay the same.</p>
+          <CopyRow text={cmd.pushHead(shortBranch)} label="Copy the push command" />
         </div>
       )}
 

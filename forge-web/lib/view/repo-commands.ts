@@ -54,10 +54,8 @@ export interface RepoCommands {
   readonly gitClone: string
   /** `dg repo clone owner/name --network …`: clones, and records the network in the clone. */
   readonly dgClone: string
-  /** `git remote add origin dash://…`, for an existing repository. */
-  readonly remoteAdd: string
-  /** `git config dash.network … && …`: this repository's network, before its first push. */
-  readonly setNetwork: string
+  /** Push the current commit without changing remotes, branch names or upstreams. */
+  readonly pushHead: (branch: string) => string
   /** `dg auth login --network …`: signs `dg` in on this network with a DashPay wallet (a QR code). */
   readonly authLogin: string
   /** `dg auth login --mnemonic --network …`: the same with the 12 words instead of a wallet. */
@@ -69,14 +67,12 @@ export interface RepoCommands {
 /** The commands for `owner/name` on `config`'s network. */
 export function repoCommands(owner: string, name: string, config: NetworkConfig = ACTIVE_NETWORK): RepoCommands {
   const remote = `dash://${owner}/${name}`
-  const pairs = gitNetworkConfig(config)
   const quoted = shellWord(remote)
   return {
     remote,
     gitClone: `git clone ${gitNetworkArgs(config)} ${quoted}`,
     dgClone: `dg repo clone ${shellWord(`${owner}/${name}`)} ${dgNetworkFlags(config)}`,
-    remoteAdd: `git remote add origin ${quoted}`,
-    setNetwork: pairs.map(([k, v]) => `git config ${k} ${shellWord(v)}`).join(' && '),
+    pushHead: (branch) => `git ${gitNetworkArgs(config)} push ${quoted} ${shellWord(`HEAD:refs/heads/${branch}`)}`,
     authLogin: `dg auth login ${dgNetworkFlags(config)}`,
     authLoginWords: `dg auth login --mnemonic ${dgNetworkFlags(config)}`,
     authNew: `dg auth new ${dgNetworkFlags(config)}`,

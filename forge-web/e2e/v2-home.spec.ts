@@ -32,7 +32,6 @@ const NETWORK_KEY = ON_TESTNET ? 'testnet' : `devnet-${E2E_DEVNET}`
 const QUORUM_LABEL = ON_TESTNET ? 'testnet' : E2E_DEVNET
 const GIT_NETWORK = ON_TESTNET ? '-c dash.network=testnet' : `-c dash.network=devnet -c dash.devnetName=${E2E_DEVNET}`
 const DG_NETWORK = ON_TESTNET ? '--network testnet' : `--network devnet --devnet-name ${E2E_DEVNET}`
-const SET_NETWORK = ON_TESTNET ? 'git config dash.network testnet' : `git config dash.network devnet && git config dash.devnetName ${E2E_DEVNET}`
 
 function url(path = '', extra = '', owner = OWNER, name = NAME): string {
   const q = `owner=${owner}&name=${name}${extra}`
@@ -203,20 +202,17 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     const empty = page.getByRole('region', { name: 'Empty repository' })
     await expectLanded(page, empty)
     await expect(empty.getByText(/is empty\./)).toBeVisible()
-    await expect(empty.getByText(`git remote add origin dash://${MAINTAINER}/forge-v2-empty`)).toBeVisible()
+    await expect(empty.getByText(`git ${GIT_NETWORK} push dash://${MAINTAINER}/forge-v2-empty HEAD:refs/heads/main`)).toBeVisible()
     await empty.getByText('Start from scratch').click()
     await empty.getByText('First time? Install tools & sign in').click()
     await empty.getByText('Storage & push cost').click()
-    // The network goes into the repository's git config before the push (L-03), and the
+    // The push names the network without changing the local repository (L-03), and the
     // from-scratch line clones on the build's network before its `cd` (L-21).
     const lines = await empty.locator('code').allInnerTexts()
     expect(lines).toEqual([
       'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',
       `dg auth login ${DG_NETWORK}`,
-      `git remote add origin dash://${MAINTAINER}/forge-v2-empty`,
-      SET_NETWORK,
-      'git branch -m main',
-      'git push -u origin main',
+      `git ${GIT_NETWORK} push dash://${MAINTAINER}/forge-v2-empty HEAD:refs/heads/main`,
       `dg repo clone ${MAINTAINER}/forge-v2-empty ${DG_NETWORK} && cd forge-v2-empty`,
       "echo '# forge-v2-empty' > README.md && git add README.md && git commit -m 'First commit' && git push -u origin HEAD:main",
     ])

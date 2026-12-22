@@ -126,20 +126,29 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
   const [hidden, setHidden] = useState<'private' | 'not-found' | null>(null)
   const [found, setFound] = useState<GithubRepo | null>(initial?.private === true ? null : initial)
   const autoChecked = useRef(false)
-  const check = useCallback(async (input: string): Promise<void> => {
+  const lookup = useRef(0)
+  const clearCheck = useCallback((): void => {
+    lookup.current++
     setError(null)
     setHidden(null)
     setFound(null)
+    setChecking(false)
+  }, [])
+  const check = useCallback(async (input: string): Promise<void> => {
+    clearCheck()
+    const id = lookup.current
     setChecking(true)
     try {
-      setFound(await checkGithubRepo(parseGithubRepo(input)))
+      const result = await checkGithubRepo(parseGithubRepo(input))
+      if (id === lookup.current) setFound(result)
     } catch (e) {
+      if (id !== lookup.current) return
       setError(errorMessage(e))
       setHidden(e instanceof GithubCheckError && (e.kind === 'private' || e.kind === 'not-found') ? e.kind : null)
     } finally {
-      setChecking(false)
+      if (id === lookup.current) setChecking(false)
     }
-  }, [])
+  }, [clearCheck])
 
   // A URL checks only after auth and saved progress settle, and never answers the step.
   useEffect(() => {
@@ -160,10 +169,8 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
     }
   }
   const switchToPrivate = (): void => {
+    clearCheck()
     setMode('private')
-    setError(null)
-    setHidden(null)
-    setFound(null)
   }
 
   return (
@@ -175,11 +182,7 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
             type="radio"
             name="mirror-github-vis"
             checked={mode === 'public'}
-            onChange={() => {
-              setMode('public')
-              setError(null)
-              setHidden(null)
-            }}
+            onChange={() => setMode('public')}
             className="accent-forge-700"
           />
           Public repository
@@ -206,14 +209,27 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
           >
             <div className="min-w-0 flex-1">
               <Field label="GitHub repository" htmlFor="mirror-github">
-                <Input id="mirror-github" value={text} onChange={(e) => setText(e.target.value)} placeholder="owner/name, or paste its URL" className="font-mono" spellCheck={false} autoCapitalize="off" autoComplete="off" autoFocus />
+                <Input
+                  id="mirror-github"
+                  value={text}
+                  onChange={(e) => {
+                    clearCheck()
+                    setText(e.target.value)
+                  }}
+                  placeholder="owner/name, or paste its URL"
+                  className="font-mono"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  autoFocus
+                />
               </Field>
             </div>
             <Button type="submit" variant={found || hidden !== null ? 'outline' : 'primary'} loading={checking} disabled={text.trim() === ''}>
               Check on GitHub
             </Button>
           </form>
-          <Hint>Checked directly from your browser. Choose Private repository above if it is private.</Hint>
+          <Hint>{text.trim() === '' ? 'Enter owner/name or paste a public GitHub URL.' : 'Checked directly from your browser. Choose Private repository above if it is private.'}</Hint>
           {error && hidden === null ? <Hint tone="danger">{error}</Hint> : null}
           {hidden !== null ? (
             <div className="space-y-2 rounded-md border border-anvil-200 p-3 dark:border-anvil-750" data-testid="mirror-github-hidden">
@@ -230,7 +246,7 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
             <div className="space-y-3 rounded-md border border-verify/30 bg-verify/5 p-3" data-testid="mirror-github-found">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-dense">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-verify-700 dark:text-verify-400" aria-hidden />
-                <a href={found.htmlUrl} target="_blank" rel="noopener noreferrer" className="font-mono font-medium text-anvil-900 underline-offset-2 hover:underline dark:text-anvil-50">
+                <a href={found.htmlUrl} target="_blank" rel="noopener noreferrer" className="min-w-0 font-mono font-medium [overflow-wrap:anywhere] text-anvil-900 underline-offset-2 hover:underline dark:text-anvil-50">
                   github.com/{found.owner}/{found.name}
                 </a>
                 <span className="text-anvil-500 dark:text-anvil-400">public · default branch <span className="font-mono">{found.defaultBranch}</span> · {mib(found.sizeKib)}</span>

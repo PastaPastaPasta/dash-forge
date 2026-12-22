@@ -1483,9 +1483,15 @@ fn rule_refused(
     match rule_explanation(document_type, rule).filter(|_| not_met) {
         Some(why) => u
             .cause(format!("{why} (10422: {document_type} rule {rule})"))
-            .note(format!(
-                "refused before execution: nothing was written. Platform said: {detail}"
-            )),
+            .note(
+                if (document_type, rule) == ("packManifest", "platformChunks") {
+                    format!("The manifest was refused. Platform said: {detail}")
+                } else {
+                    format!(
+                        "refused before execution: nothing was written. Platform said: {detail}"
+                    )
+                },
+            ),
         None => u
             .cause(detail)
             .note("refused before execution: nothing was written"),
@@ -1551,7 +1557,7 @@ const RULE_EXPLANATIONS: &[(&str, &str)] = &[
     ("noLock", "a ref name may not end in .lock"),
     ("oidWidth", "a commit id is 20 bytes (SHA-1) or 32 bytes (SHA-256)"),
     ("encV2", "a sealed config needs at least 61 bytes (the v2 sealing format)"),
-    ("platformChunks", "not every chunk of the pack is on Platform yet (their count and sequence numbers must match chunkCount); run the push again to upload the rest"),
+    ("platformChunks", "the node could not match the manifest to the stored chunk count and sequence numbers. Retry the push to reuse stored chunks"),
     ("storageShape", "the pack size does not fit its chunks (at most 14,700 bytes a chunk on Platform, and no chunks for external storage)"),
     ("kindShape", "a pack's supersedes list holds whole 32-byte hashes, and a tips pack (kind 3) carries 20, 32, 40 or 64 bytes of tips"),
     ("sizeNonNeg", "a pack size is between 0 and 1 TiB"),
@@ -3670,6 +3676,16 @@ mod tests {
             "nothing hidden: only maintainers of alice/project can hide or unhide what others posted"
         );
         assert!(u.fix[0].contains("--role maintainer"), "{u:?}");
+    }
+
+    #[test]
+    fn a_manifest_refusal_does_not_claim_the_chunks_are_missing() {
+        let detail = "it does not hold; 1 of the 1 chunk(s) of pack abc are visible";
+        let u = rule_refused(&ISSUE, "packManifest", "platformChunks", detail);
+        assert!(u.cause.unwrap().contains("reuse stored chunks"));
+        let note = u.note.unwrap();
+        assert!(note.contains(detail));
+        assert!(!note.contains("nothing was written"));
     }
 
     #[test]

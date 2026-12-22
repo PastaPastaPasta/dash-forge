@@ -228,11 +228,11 @@ What it does, in order:
 
 It is safe to run again: an existing repository is reused (nothing written), a matching remote is left alone, and an up-to-date branch pushes nothing. `--yes` skips the question (and the push's cost guard); `--json` prints one object with `repoId`, `remoteUrl`, `webUrl`, `storage`, the pushed branch and commit, and the costs.
 
-`dg repo create <name>` without `--push` only creates the repository and prints the `dg init` line that would finish the job (`--remote` needs `--push`). A re-run of `dg init` without `--name` takes the name from an existing `dash://` remote of yours, so it finds the same repository.
+`dg repo create <name>` without `--push` only creates the repository and prints the `dg init` line with the same network and storage (`--remote` needs `--push`). A re-run of `dg init` without `--name` takes the name from an existing `dash://` remote of yours, so it finds the same repository.
 
 Names are 1–63 characters: lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit. A directory name is folded to that form (`My Project` → `my-project`).
 
-You can also create a repository in the web app (**New → Repository**, with a cost preview). Under **Public**, **Turn on members-only content now** is ticked; untick it to skip. It needs your encryption key in the browser. The empty repository page then shows the commands to push to it.
+You can also create a repository in the web app (**New → Repository**, with a cost preview). Under **Public**, **Turn on members-only content now** is ticked; untick it to skip. It needs your encryption key in the browser. On the empty repository page, copy the command under **Push an existing repository** and run it in your local repository.
 
 ---
 
@@ -246,14 +246,13 @@ git push
 
 With a passphrase-sealed key (no keychain), `git push` asks for the passphrase on the terminal ([§3](#3-sign-in)).
 
-To push to a repository someone created without `dg init` (or from another clone), add the remote yourself:
+For an empty Forge repository, push the current commit directly to its default branch. This example uses testnet and `main`. The command on the repository page fills in the network, address and branch for you.
 
 ```sh
-git remote add origin dash://<owner identity id>/my-project
-dg storage use r2-main                 # this repository's packs go to r2-main
-git branch -m main                     # a `git init` repository may be on master; -m never overwrites a branch
-git push -u origin main
+git -c dash.network=testnet push dash://<owner>/my-project HEAD:refs/heads/main
 ```
+
+This leaves your local branch name, remotes and upstream unchanged. Repeat the same command for later pushes. If you have set `DASH_FORGE_NETWORK`, it takes precedence over the Git setting.
 
 Anyone can clone a public repository without an identity: `git clone dash://<owner>/<repo>` reads refs and packs anonymously (`<owner>` is the identity id or DPNS name). Pushing needs your key. On a computer where `dg` has recorded no network, name it in the clone, which keeps it in the clone's git config:
 
