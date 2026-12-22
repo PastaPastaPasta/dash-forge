@@ -202,17 +202,18 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     const empty = page.getByRole('region', { name: 'Empty repository' })
     await expectLanded(page, empty)
     await expect(empty.getByText(/is empty\./)).toBeVisible()
-    await expect(empty.getByText(`git ${GIT_NETWORK} push dash://${MAINTAINER}/forge-v2-empty HEAD:refs/heads/main`)).toBeVisible()
+    const push = empty.getByText(/^git remote add forge dash:\/\/[1-9A-HJ-NP-Za-km-z]{40,44} && git /)
+    await expect(push).toBeVisible()
     await empty.getByText('Start from scratch').click()
     await empty.getByText('First time? Install tools & sign in').click()
     await empty.getByText('Storage & push cost').click()
-    // The push names the network without changing the local repository (L-03), and the
+    // The push names the network without changing the upstream (L-03), and the
     // from-scratch line clones on the build's network before its `cd` (L-21).
     const lines = await empty.locator('code').allInnerTexts()
     expect(lines).toEqual([
       'curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh',
       `dg auth login ${DG_NETWORK}`,
-      `git ${GIT_NETWORK} push dash://${MAINTAINER}/forge-v2-empty HEAD:refs/heads/main`,
+      expect.stringContaining(`&& git ${GIT_NETWORK} push forge HEAD:refs/heads/main`),
       `dg repo clone ${MAINTAINER}/forge-v2-empty ${DG_NETWORK} && cd forge-v2-empty`,
       "echo '# forge-v2-empty' > README.md && git add README.md && git commit -m 'First commit' && git push -u origin HEAD:main",
     ])

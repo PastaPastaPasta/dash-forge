@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { resolveNetworks } from '@/lib/constants'
 import { DEPLOYMENTS } from '@/lib/deployments'
-import { cloneByIdCommand, repoCommands, shellWord } from './repo-commands'
+import { cloneByIdCommand, firstPushCommand, repoCommands, shellWord } from './repo-commands'
 
 const OWNER = '8hJmcHWTsdvkHyCrk4UgjbyugDAmE7QfuCTQXpXAc7nB'
 
@@ -22,7 +22,6 @@ describe('repoCommands', () => {
     expect(cmd.remote).toBe(`dash://${OWNER}/my-project`)
     expect(cmd.gitClone).toBe(`git clone -c dash.network=devnet -c dash.devnetName=moutai dash://${OWNER}/my-project`)
     expect(cmd.dgClone).toBe(`dg repo clone ${OWNER}/my-project --network devnet --devnet-name moutai`)
-    expect(cmd.pushHead('trunk')).toBe(`git -c dash.network=devnet -c dash.devnetName=moutai push dash://${OWNER}/my-project HEAD:refs/heads/trunk`)
     expect(cmd.authLogin).toBe('dg auth login --network devnet --devnet-name moutai')
     expect(cmd.authLoginWords).toBe('dg auth login --mnemonic --network devnet --devnet-name moutai')
     expect(cmd.authNew).toBe('dg auth new --network devnet --devnet-name moutai')
@@ -31,8 +30,18 @@ describe('repoCommands', () => {
   it('names testnet and mainnet by kind alone', () => {
     const t = repoCommands(OWNER, 'p', network({ network: 'testnet' }))
     expect(t.gitClone).toBe(`git clone -c dash.network=testnet dash://${OWNER}/p`)
-    expect(t.pushHead('main')).toBe(`git -c dash.network=testnet push dash://${OWNER}/p HEAD:refs/heads/main`)
     expect(repoCommands(OWNER, 'p', network({ network: 'mainnet' })).dgClone).toBe(`dg repo clone ${OWNER}/p --network mainnet`)
+  })
+
+  it('pushes by the new remote name only after binding it to the resolved repo ID', () => {
+    const id = 'Hynz8VtPiEBXn7VcMLCLCPgNo4uVK2KKveGn5P4CvinW'
+    const add = `git remote add forge dash://${id} && git`
+    for (const name of ['mainnet', 'testnet']) {
+      expect(firstPushCommand(id, 'trunk', network({ network: name }))).toBe(`${add} -c dash.network=${name} push forge HEAD:refs/heads/trunk`)
+    }
+    expect(firstPushCommand(id, 'fix/$branch', network({ network: 'devnet', devnetName: 'moutai' }))).toBe(
+      `${add} -c dash.network=devnet -c dash.devnetName=moutai push forge 'HEAD:refs/heads/fix/$branch'`,
+    )
   })
 
   it('addresses a repo by its id with the build’s network, for a repo whose owner and name are not shown', () => {
@@ -45,7 +54,6 @@ describe('repoCommands', () => {
   it('quotes a crafted owner or name, and leaves real ones bare', () => {
     const moutai = network({ network: 'devnet', devnetName: 'moutai' })
     const cmd = repoCommands('x;rm -rf ~', "it's", moutai)
-    expect(cmd.pushHead('fix/$branch')).toBe(`git -c dash.network=devnet -c dash.devnetName=moutai push 'dash://x;rm -rf ~/it'\\''s' 'HEAD:refs/heads/fix/$branch'`)
     expect(cmd.dgClone).toBe(`dg repo clone 'x;rm -rf ~/it'\\''s' --network devnet --devnet-name moutai`)
     expect(shellWord('forge-v2-empty')).toBe('forge-v2-empty')
   })

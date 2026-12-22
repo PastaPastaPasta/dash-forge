@@ -15,7 +15,7 @@ import { FileText, GitBranch, GitCommit, Plus, Rocket } from 'lucide-react'
 import { CopyRow } from '@/components/ui/copy-row'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { dashRange, PUSH_COST_DASH } from '@/lib/sdk/cost'
-import { INSTALL_COMMAND, repoCommands, shellWord } from '@/lib/view/repo-commands'
+import { firstPushCommand, INSTALL_COMMAND, repoCommands, shellWord } from '@/lib/view/repo-commands'
 import type { BrowseReader } from '@/lib/browse'
 import { loadRepoFacts } from '@/lib/view/repo-facts'
 import { repoKey } from '@/lib/repo'
@@ -507,8 +507,13 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
       {askOrg ? null : (
         <div className="space-y-1.5">
           <h3 className="text-dense font-medium">Push an existing repository</h3>
-          <p className={note}>From your local repo, push the current commit to <span className="font-mono [overflow-wrap:anywhere]">{shortBranch}</span> on Forge. Your branch name and upstream stay the same.</p>
-          <CopyRow text={cmd.pushHead(shortBranch)} label="Copy the push command" />
+          <p className={note}>
+            Add a remote named <span className="font-mono">forge</span> and push your current commit to <span className="font-mono [overflow-wrap:anywhere]">{shortBranch}</span>. Your local branch and upstream stay the same.
+          </p>
+          <p className={note}>
+            Already connected or retrying? Check the push URL with <span className="font-mono">git remote -v</span>. Run only the part after <span className="font-mono">&amp;&amp;</span> with your existing remote’s name to keep its storage and spending limits.
+          </p>
+          <CopyRow text={firstPushCommand(home.repo.repoId, shortBranch)} label="Copy the push command" />
         </div>
       )}
 

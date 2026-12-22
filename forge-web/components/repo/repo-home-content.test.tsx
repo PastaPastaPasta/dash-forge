@@ -123,8 +123,9 @@ describe('the empty repo’s first-push steps', () => {
     const summaries = [...host.querySelectorAll('section[aria-label="Empty repository"] details > summary')].map((s) => s.textContent)
     expect(summaries).toEqual(['First time? Install tools & sign in', 'Start from scratch', 'Storage & push cost'])
     const lines = [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
-    expect(lines).toContainEqual(expect.stringMatching(/^git -c dash\.network=.+ push dash:\/\/.+\/e2e-cli HEAD:refs\/heads\/main$/))
-    expect(lines.join(' ')).not.toMatch(/git remote add|git branch -m|git config dash.network/)
+    expect(lines).toContainEqual(expect.stringMatching(/^git remote add forge dash:\/\/r && git -c dash\.network=.+ push forge HEAD:refs\/heads\/main$/))
+    expect(lines.join(' ')).not.toMatch(/git remote add origin|git branch -m|git config dash.network/)
+    expect(host.textContent).toContain('keep its storage and spending limits')
     expect(lines).toContain('curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh')
     const signIn = host.querySelector('[data-testid="empty-repo-sign-in"]')?.textContent ?? ''
     expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --network /))

@@ -56,7 +56,7 @@ test('w1. owner creates a repo and sees the push commands', async ({ browser }) 
   await page.getByRole('button', { name: 'Create repository' }).click()
   await confirmWrite(page, /sign & create/i)
   await expect(page.getByRole('region', { name: 'Empty repository' })).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByText(`push dash://${OWNER}/${REPO} HEAD:refs/heads/main`)).toBeVisible()
+  await expect(page.getByText(/^git remote add forge dash:\/\/[1-9A-HJ-NP-Za-km-z]{40,44} && git .* push forge HEAD:refs\/heads\/main$/)).toBeVisible()
   await shot(page, 'v2w-01-created')
 })
 

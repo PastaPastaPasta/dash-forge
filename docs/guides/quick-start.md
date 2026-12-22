@@ -246,13 +246,15 @@ git push
 
 With a passphrase-sealed key (no keychain), `git push` asks for the passphrase on the terminal ([§3](#3-sign-in)).
 
-For an empty Forge repository, push the current commit directly to its default branch. This example uses testnet and `main`. The command on the repository page fills in the network, address and branch for you.
+For an empty Forge repository, the web page gives you a command that adds a remote named `forge` using the repository ID, then pushes the current commit to the default branch. Your local branch name, `origin` and upstream stay unchanged.
+
+**Already connected or retrying a push?** Check `git remote -v` first. Verify the push URL points to this repository. Run only the second command after `&&`, replacing `forge` with the existing remote’s name. This keeps its storage and spending settings, including `remote.<name>.dashConfirm` and `remote.<name>.dashCostWarnThreshold`.
 
 ```sh
-git -c dash.network=testnet push dash://<owner>/my-project HEAD:refs/heads/main
+git remote add forge dash://<repository-id> && git -c dash.network=testnet push forge HEAD:refs/heads/main
 ```
 
-This leaves your local branch name, remotes and upstream unchanged. Repeat the same command for later pushes. If you have set `DASH_FORGE_NETWORK`, it takes precedence over the Git setting.
+This example uses testnet and `main`. The page fills in the ID, network and branch. If `forge` already exists, the command stops before pushing. If it belongs to another repository, choose an unused name in both places. If you have set `DASH_FORGE_NETWORK`, it takes precedence over the Git setting.
 
 Anyone can clone a public repository without an identity: `git clone dash://<owner>/<repo>` reads refs and packs anonymously (`<owner>` is the identity id or DPNS name). Pushing needs your key. On a computer where `dg` has recorded no network, name it in the clone, which keeps it in the clone's git config:
 
