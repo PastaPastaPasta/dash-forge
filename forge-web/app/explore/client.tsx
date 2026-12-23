@@ -853,6 +853,19 @@ function FirstCards({ repos, pending }: { repos: readonly DiscoveredRepo[]; pend
   const [all, setAll] = useState(false)
   const grid = useRef<HTMLDivElement>(null)
   const revealed = useRef(false)
+  const focusedKey = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const key = focusedKey.current
+    const root = grid.current
+    if (key === null || root === null) return
+    const active = document.activeElement
+    if (active instanceof HTMLElement) {
+      const activeCard = active.closest('[data-repo-key]')
+      if (activeCard !== null || root.contains(active)) return
+    }
+    const card = Array.from(root.querySelectorAll<HTMLElement>('[data-repo-key]')).find((candidate) => candidate.dataset.repoKey === key)
+    card?.querySelector<HTMLAnchorElement>('a')?.focus()
+  }, [repos])
   useEffect(() => {
     if (!all || !revealed.current) return
     revealed.current = false
@@ -860,7 +873,14 @@ function FirstCards({ repos, pending }: { repos: readonly DiscoveredRepo[]; pend
   }, [all])
   const more = repos.length - FIRST_CARDS
   return (
-    <div className="space-y-3" ref={grid}>
+    <div
+      className="space-y-3"
+      ref={grid}
+      onFocusCapture={(event) => {
+        const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-repo-key]') : null
+        focusedKey.current = target?.dataset.repoKey ?? null
+      }}
+    >
       <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} placeholders={pending ? Math.max(0, FIRST_CARDS - repos.length) : 0} />
       {!all && more > 0 ? (
         <Button

@@ -349,7 +349,7 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
           ) : reposRead.error ? (
             <ErrorState message={reposRead.error} onRetry={reposRead.reload} />
           ) : reposRead.data === null ? (
-            <LoadingBlock label="Reading repositories" />
+            <LoadingBlock label="Reading repositories" onRetry={reposRead.reload} />
           ) : reposRead.data.owned.length === 0 ? (
             <EmptyState icon={GitBranch} title="No repos yet" body="This identity has not created any repos on this network." />
           ) : (
