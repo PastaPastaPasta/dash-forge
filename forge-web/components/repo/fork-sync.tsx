@@ -111,7 +111,12 @@ export function ForkSyncBar({
         <p className="min-w-0 flex-1" data-testid="fork-sync-status" role="status">
           {t === null ? (
             target.error !== null ? (
-              <>Couldn&apos;t read the parent&apos;s default branch.</>
+              <>
+                Couldn&apos;t read the parent&apos;s default branch.{' '}
+                <Button variant="ghost" size="sm" onClick={target.reload}>
+                  Try again
+                </Button>
+              </>
             ) : (
               <>Reading where the parent&apos;s branch is…</>
             )

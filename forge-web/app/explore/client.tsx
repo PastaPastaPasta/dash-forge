@@ -763,9 +763,12 @@ function RankedGrid({ repos, unit }: { repos: RankedRepos['repos']; unit: string
   )
 }
 
-/** "Recently active" settles with the reads it ranks (recent, most starred, trending, most forked). */
+/**
+ * "Recently active" can paint as soon as the recent page settles. Ranked reads enrich its cards
+ * when they arrive, but a slow or unavailable ranking must not hold the first useful list hostage.
+ */
 function activeState(recent: RepoPages, ranked: readonly AsyncState<unknown>[], rows: DiscoveredRepo[]): SectionState<DiscoveredRepo[]> {
-  const settled = recent.settled && ranked.every((r) => r.data !== null || r.error !== null)
+  const settled = recent.settled
   return { data: settled ? rows : null, loading: recent.loading || ranked.some((r) => r.loading), error: recent.settled ? null : recent.error, reload: recent.reload }
 }
 

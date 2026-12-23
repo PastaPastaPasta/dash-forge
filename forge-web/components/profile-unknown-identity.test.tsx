@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const balance = vi.fn<(id: string) => Promise<bigint | undefined>>()
+const viewState = vi.hoisted(() => ({ listReposByOwner: vi.fn() }))
 const SDK = { identities: { balance: (id: string) => balance(id) } }
 vi.mock('next/link', () => ({ default: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props} /> }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: SDK, ready: true, network: 'testnet' }) }))
@@ -17,7 +18,7 @@ vi.mock('@/components/ui/network-badge', async (orig) => ({ ...(await orig<typeo
 vi.mock('@/lib/view', async (orig) => ({
   ...(await orig<typeof import('@/lib/view')>()),
   resolveDpnsName: async () => null,
-  listReposByOwner: async () => ({ owned: [], member: [] }),
+  listReposByOwner: viewState.listReposByOwner,
 }))
 vi.mock('@/lib/repo', async (orig) => ({
   ...(await orig<typeof import('@/lib/repo')>()),
@@ -47,6 +48,7 @@ let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
   balance.mockReset()
+  viewState.listReposByOwner.mockReset().mockResolvedValue({ owned: [], member: [] })
   followEnabled.length = 0
   host = document.createElement('div')
   document.body.append(host)
@@ -81,6 +83,18 @@ describe('ProfileContent and an id that is no identity', () => {
     expect(host.querySelector('[data-testid="profile-card"]')).not.toBeNull()
     expect(followButton()).toBeDefined()
     expect(followEnabled).toContain(true)
+  })
+
+  it('shows a retry when the repository list fails', async () => {
+    balance.mockResolvedValue(5n)
+    viewState.listReposByOwner.mockRejectedValueOnce(new Error('repo read failed')).mockResolvedValue({ owned: [], member: [] })
+    await render(REAL)
+    expect(host.textContent).toContain('repo read failed')
+    const retry = [...host.querySelectorAll('button')].find((b) => /try again/i.test(b.textContent ?? ''))
+    expect(retry).toBeDefined()
+    await act(async () => retry?.click())
+    for (let i = 0; i < 5; i++) await act(async () => undefined)
+    expect(host.textContent).toContain('No repos yet')
   })
 
   it('keeps a failed identity read a retryable error, never "not found"', async () => {

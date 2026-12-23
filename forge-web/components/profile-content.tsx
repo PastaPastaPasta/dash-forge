@@ -58,16 +58,17 @@ interface ProfileData {
   /** The identity id the address resolved to (it may have been a DPNS name). */
   readonly identityId: string
   readonly name: string | null
-  readonly repos: DiscoveredRepo[]
-  /** Repos this identity is a maintainer or writer of (and does not own). */
-  readonly memberOf: DiscoveredRepo[]
   /** This build does not list the identity's repos (docs/hosted-curation.md); none were read. */
   readonly hiddenRepos: boolean
   /** `null` when the count read failed — shown as unknown, never as a false 0. */
   readonly followers: number | null
   readonly following: number | null
-  /** Its `profile` document; null when it has none, `'unread'` when the read failed. */
-  readonly profile: Profile | null | 'unread'
+}
+
+interface ProfileRepos {
+  readonly owned: DiscoveredRepo[]
+  /** Repos this identity is a maintainer or writer of (and does not own). */
+  readonly member: DiscoveredRepo[]
 }
 
 /**
@@ -150,23 +151,35 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
       // A hidden identity's profile details and repos are not read or shown here
       // (docs/hosted-curation.md); its name, follow counts and id still are.
       const hiddenRepos = isHiddenIdentity(identityId)
-      // An unreadable profile leaves the page as it was before profiles: never an error.
-      const profile = forge !== null && !hiddenRepos ? readProfile(sdk!, forge, identityId).catch(() => 'unread' as const) : null
-      const [found, name, repos, counts, stored] = await Promise.all([
+      const [found, name, counts] = await Promise.all([
         exists,
         resolveDpnsName(sdk!, identityId, network),
-        hiddenRepos ? { owned: [], member: [] } : listReposByOwner(sdk!, identityId, { network, counts: true }),
         follows,
-        profile,
       ])
       if (!found) return 'absent'
-      return { identityId, name, repos: dropHidden(repos.owned), memberOf: dropHidden(repos.member), hiddenRepos, ...counts, profile: stored }
+      return { identityId, name, hiddenRepos, ...counts }
     },
     [ready, address, byId, network],
     { enabled: isForgeDeployed() && ready && sdk !== null && address !== '' },
   )
   const profiled = data !== null && data !== 'absent' ? data : null
   const identityId = profiled?.identityId ?? address
+  // The identity header should not wait for the profile document or repository index. Both are
+  // useful enrichments and can arrive independently after the identity itself is known.
+  const profileRead = useAsync<Profile | null | 'unread'>(
+    () => readProfile(sdk!, NETWORKS[network].v2!, identityId).catch(() => 'unread' as const),
+    [network, identityId],
+    { enabled: profiled !== null && !profiled.hiddenRepos && sdk !== null && NETWORKS[network].v2 !== null },
+  )
+  const reposRead = useAsync<ProfileRepos>(
+    async () => {
+      if (profiled?.hiddenRepos) return { owned: [], member: [] }
+      const repos = await listReposByOwner(sdk!, identityId, { network, counts: true })
+      return { owned: dropHidden(repos.owned), member: dropHidden(repos.member) }
+    },
+    [network, identityId],
+    { enabled: profiled !== null && !profiled.hiddenRepos && sdk !== null },
+  )
   // Follows live in forge-community.
   const forge = NETWORKS[network].v2
   const canFollow = forge !== null
@@ -219,7 +232,7 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
   }
   if (!data) return <LoadingBlock />
 
-  const profile = data.profile === 'unread' ? null : data.profile
+  const profile = profileRead.data === 'unread' ? null : profileRead.data
   const fields = profile?.fields ?? {}
   const heading = fields.displayName ?? data.name ?? identityId
 
@@ -289,7 +302,7 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
         {isSelf ? (
           <Link href="/settings/profile/" className={cn(buttonClass({ variant: 'outline' }), 'w-full')} data-testid="profile-edit">
             <Pencil className="h-3.5 w-3.5" aria-hidden />
-            {data.profile === null ? 'Add profile details' : 'Edit profile'}
+            {profileRead.loading || profileRead.data !== null ? 'Edit profile' : 'Add profile details'}
           </Link>
         ) : null}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-dense text-anvil-500 dark:text-anvil-400">
@@ -299,14 +312,14 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
             href={identityHref(identityId, 'followers')}
           />
           <Count value={data.following} one="following" many="following" href={identityHref(identityId, 'following')} />
-          {data.hiddenRepos ? null : <Count value={data.repos.length} one="repo" />}
+          {data.hiddenRepos ? null : <Count value={reposRead.data === null ? null : reposRead.data.owned.length} one="repo" />}
         </div>
         <ProfileFacts fields={fields} />
-        {data.profile !== null && data.profile !== 'unread' ? <ProfileBot identityId={identityId} profile={data.profile} /> : null}
+        {profileRead.data !== null && profileRead.data !== 'unread' ? <ProfileBot identityId={identityId} profile={profileRead.data} /> : null}
         <p className="flex items-center gap-1 text-[12px] text-anvil-500 dark:text-anvil-400">
           Identity <Oid value={identityId} label="identity id" />
         </p>
-        {data.profile === 'unread' ? (
+        {profileRead.data === 'unread' ? (
           <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="profile-unread">
             Couldn&apos;t read this identity&apos;s profile details from Platform.
           </p>
@@ -333,22 +346,26 @@ export function ProfileContent({ identityId: address, byId = false }: { identity
           <h2 className="mb-3 text-prose">Repositories</h2>
           {data.hiddenRepos ? (
             <HiddenNotice what="identity" heading="h3" />
-          ) : data.repos.length === 0 ? (
+          ) : reposRead.error ? (
+            <ErrorState message={reposRead.error} onRetry={reposRead.reload} />
+          ) : reposRead.data === null ? (
+            <LoadingBlock label="Reading repositories" />
+          ) : reposRead.data.owned.length === 0 ? (
             <EmptyState icon={GitBranch} title="No repos yet" body="This identity has not created any repos on this network." />
           ) : (
             <div className="grid grid-cols-1 gap-3 lg:auto-rows-fr lg:grid-cols-2">
-              {data.repos.map((r) => (
+              {reposRead.data.owned.map((r) => (
                 <RepoCard key={r.key} repo={r} showOwner={false} />
               ))}
             </div>
           )}
         </div>
 
-        {!data.hiddenRepos && data.memberOf.length > 0 ? (
+        {!data.hiddenRepos && reposRead.data !== null && reposRead.data.member.length > 0 ? (
           <div>
             <h2 className="mb-3 text-prose">Member of</h2>
             <div className="grid grid-cols-1 gap-3 lg:auto-rows-fr lg:grid-cols-2">
-              {data.memberOf.map((r) => (
+              {reposRead.data.member.map((r) => (
                 <RepoCard key={r.key} repo={r} />
               ))}
             </div>
