@@ -763,9 +763,12 @@ function RankedGrid({ repos, unit }: { repos: RankedRepos['repos']; unit: string
   )
 }
 
-/** "Recently active" settles with the reads it ranks (recent, most starred, trending, most forked). */
+/**
+ * "Recently active" can paint as soon as the recent page settles. Ranked reads enrich its cards
+ * when they arrive, but a slow or unavailable ranking must not hold the first useful list hostage.
+ */
 function activeState(recent: RepoPages, ranked: readonly AsyncState<unknown>[], rows: DiscoveredRepo[]): SectionState<DiscoveredRepo[]> {
-  const settled = recent.settled && ranked.every((r) => r.data !== null || r.error !== null)
+  const settled = recent.settled
   return { data: settled ? rows : null, loading: recent.loading || ranked.some((r) => r.loading), error: recent.settled ? null : recent.error, reload: recent.reload }
 }
 
@@ -850,15 +853,43 @@ function FirstCards({ repos, pending }: { repos: readonly DiscoveredRepo[]; pend
   const [all, setAll] = useState(false)
   const grid = useRef<HTMLDivElement>(null)
   const revealed = useRef(false)
+  const focusedKey = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const key = focusedKey.current
+    const root = grid.current
+    if (key === null || root === null) return
+    const active = document.activeElement
+    if (active instanceof HTMLElement) {
+      const activeCard = active.closest('[data-repo-key]')
+      if (activeCard !== null || root.contains(active)) return
+    }
+    const card = Array.from(root.querySelectorAll<HTMLElement>('[data-repo-key]')).find((candidate) => candidate.dataset.repoKey === key)
+    card?.querySelector<HTMLAnchorElement>('a')?.focus()
+  }, [repos])
   useEffect(() => {
     if (!all || !revealed.current) return
     revealed.current = false
     grid.current?.querySelector<HTMLElement>(`.grid > :nth-child(${FIRST_CARDS + 1}) a`)?.focus()
   }, [all])
-  const more = repos.length - FIRST_CARDS
+  const visibleRepos = useMemo(() => {
+    if (all || repos.length <= FIRST_CARDS) return repos
+    const first = repos.slice(0, FIRST_CARDS)
+    const key = focusedKey.current
+    if (key === null || first.some((repo) => repo.key === key)) return first
+    const retained = repos.find((repo) => repo.key === key)
+    return retained === undefined ? first : [...first, retained]
+  }, [all, repos])
+  const more = repos.length - visibleRepos.length
   return (
-    <div className="space-y-3" ref={grid}>
-      <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} placeholders={pending ? Math.max(0, FIRST_CARDS - repos.length) : 0} />
+    <div
+      className="space-y-3"
+      ref={grid}
+      onFocusCapture={(event) => {
+        const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-repo-key]') : null
+        focusedKey.current = target?.dataset.repoKey ?? null
+      }}
+    >
+      <RepoGrid repos={visibleRepos} placeholders={pending ? Math.max(0, FIRST_CARDS - repos.length) : 0} />
       {!all && more > 0 ? (
         <Button
           variant="ghost"

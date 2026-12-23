@@ -110,8 +110,15 @@ export function ForkSyncBar({
         <GitFork className="h-3.5 w-3.5 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
         <p className="min-w-0 flex-1" data-testid="fork-sync-status" role="status">
           {t === null ? (
-            target.error !== null ? (
-              <>Couldn&apos;t read the parent&apos;s default branch.</>
+            target.loading ? (
+              <>Reading where the parent&apos;s branch is…</>
+            ) : target.error !== null ? (
+              <>
+                Couldn&apos;t read the parent&apos;s default branch.{' '}
+                <Button variant="ghost" size="sm" onClick={target.reload}>
+                  Try again
+                </Button>
+              </>
             ) : (
               <>Reading where the parent&apos;s branch is…</>
             )

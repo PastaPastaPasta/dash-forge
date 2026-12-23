@@ -36,7 +36,7 @@ export function RepoCard({
   // owner and name can never stand in for it.
   const href = repoHref('/repo', { owner: repo.ownerId, name: repo.slug, repoId: repo.key })
   return (
-    <div className="group flex h-full flex-col rounded-lg border border-anvil-200 bg-white p-4 transition-colors hover:border-forge-400/60 dark:border-anvil-800 dark:bg-anvil-900">
+    <div data-repo-key={repo.key} className="group flex h-full flex-col rounded-lg border border-anvil-200 bg-white p-4 transition-colors hover:border-forge-400/60 dark:border-anvil-800 dark:bg-anvil-900">
       <div className="flex items-center gap-2">
         {repo.visibility === 'private' ? (
           <Lock className="h-4 w-4 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
