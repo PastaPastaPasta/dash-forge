@@ -871,7 +871,15 @@ function FirstCards({ repos, pending }: { repos: readonly DiscoveredRepo[]; pend
     revealed.current = false
     grid.current?.querySelector<HTMLElement>(`.grid > :nth-child(${FIRST_CARDS + 1}) a`)?.focus()
   }, [all])
-  const more = repos.length - FIRST_CARDS
+  const visibleRepos = useMemo(() => {
+    if (all || repos.length <= FIRST_CARDS) return repos
+    const first = repos.slice(0, FIRST_CARDS)
+    const key = focusedKey.current
+    if (key === null || first.some((repo) => repo.key === key)) return first
+    const retained = repos.find((repo) => repo.key === key)
+    return retained === undefined ? first : [...first, retained]
+  }, [all, repos])
+  const more = repos.length - visibleRepos.length
   return (
     <div
       className="space-y-3"
@@ -881,7 +889,7 @@ function FirstCards({ repos, pending }: { repos: readonly DiscoveredRepo[]; pend
         focusedKey.current = target?.dataset.repoKey ?? null
       }}
     >
-      <RepoGrid repos={all || more <= 0 ? repos : repos.slice(0, FIRST_CARDS)} placeholders={pending ? Math.max(0, FIRST_CARDS - repos.length) : 0} />
+      <RepoGrid repos={visibleRepos} placeholders={pending ? Math.max(0, FIRST_CARDS - repos.length) : 0} />
       {!all && more > 0 ? (
         <Button
           variant="ghost"
