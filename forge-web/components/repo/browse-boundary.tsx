@@ -187,7 +187,7 @@ export function BrowseBoundary({
     )
     if (!ready.local) return body
     return (
-      <div>
+      <div data-testid="local-copy">
         {/* An index a push has not reached yet is routine, and the copy read instead is checked the same way: nothing to say. */}
         {ready.unreachable ? (
           <p className="mb-3 text-dense text-anvil-500 dark:text-anvil-400" data-testid="index-unreachable">

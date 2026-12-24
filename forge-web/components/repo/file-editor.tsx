@@ -34,6 +34,7 @@ import { useAsync } from '@/hooks/use-async'
 import { usePrefs } from '@/hooks/use-prefs'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
+import { usePublicView } from '@/hooks/use-public-view'
 import { useSdk } from '@/hooks/use-sdk'
 import { MODE_TREE, ObjectTooLargeError, type BrowseReader } from '@/lib/browse'
 import {
@@ -116,6 +117,7 @@ export function FileEditor({
   const { sdk, ready } = useSdk()
   const { role, known: roleKnown } = useViewerRole(home.repo)
   const { identity, locked, resuming } = useAuth()
+  const [publicView] = usePublicView(home.repo.repoId)
   const [hold, setHold] = useState(false)
   const policyState = useAsync<Policy | null>(() => readPolicy(sdk!, home.repo), [ready, repoKey(home.repo)], {
     enabled: ready && sdk !== null,
@@ -181,7 +183,7 @@ export function FileEditor({
       </Link>
     )
     // Signed out or locked, the role is unknown, not refused: a member's own editor link must open once they are back.
-    if (identity === null && home.config?.archived !== true) {
+    if (identity === null && !publicView && home.config?.archived !== true) {
       const task = mode === 'new' ? 'add a file' : 'edit this file'
       return (
         <EmptyState
@@ -198,7 +200,7 @@ export function FileEditor({
       )
     }
     const canPropose =
-      mode === 'edit' && role === null && home.repo.visibility === 'public' && home.config?.archived !== true && !selected.isTag && selected.pinned === undefined && selected.name === home.defaultBranch
+      mode === 'edit' && identity !== null && role === null && home.repo.visibility === 'public' && home.config?.archived !== true && !selected.isTag && selected.pinned === undefined && selected.name === home.defaultBranch
     if (canPropose) {
       return (
         <EmptyState

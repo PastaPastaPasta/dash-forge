@@ -96,18 +96,19 @@ test.describe('in-browser fallback clone (locator unavailable)', () => {
     await waitForRepoResolved(page)
 
     // The fallback must engage: auto-load progress, the explicit load action, or (already
-    // done) the local-copy notice. The app's read-error state is a meaningful failure.
+    // done) the view over the local copy. The app's read-error state is a meaningful failure.
     const loadButton = page.getByRole('button', { name: /load repo in browser/i })
     const engaged = page
-      .getByText(/preparing in-browser clone|downloading packs|indexing objects|copy loaded into your browser/i)
+      .getByText(/preparing in-browser clone|downloading packs|indexing objects/i)
+      .or(page.getByTestId('local-copy'))
       .first()
     await expectLanded(page, loadButton.or(engaged))
     if (await loadButton.isVisible().catch(() => false)) {
       await loadButton.click() // > 2 MB of live packs: the explicit opt-in path
     }
 
-    // The fallback completes: quiet notice + the real root tree rendered from the index it built.
-    await expect(page.getByText(/copy loaded into your browser/i)).toBeVisible({ timeout: 60_000 })
+    // The fallback completes: the view over the local copy + the real root tree rendered from the index it built.
+    await expect(page.getByTestId('local-copy')).toBeVisible({ timeout: 60_000 })
     const readme = page.getByRole('link', { name: 'README.md', exact: true }).first()
     await expect(readme).toBeVisible({ timeout: 30_000 })
     expect(stats.blocked, 'the locator was never requested, so nothing forced the fallback').toBeGreaterThan(0)
@@ -118,7 +119,7 @@ test.describe('in-browser fallback clone (locator unavailable)', () => {
     await page.getByRole('link', { name: 'src', exact: true }).first().click()
     await page.getByRole('link', { name: 'main.rs', exact: true }).first().click()
     await expect(page.getByText('Your browser verifies what it shows').first()).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByText(/copy loaded into your browser/i)).toBeVisible()
+    await expect(page.getByTestId('local-copy')).toBeVisible()
     await expect(loadButton).toHaveCount(0)
     await shot(page, 'fallback-02-blob')
 
@@ -126,7 +127,7 @@ test.describe('in-browser fallback clone (locator unavailable)', () => {
     // restore the reader without returning to the download opt-in state.
     await page.reload({ waitUntil: 'domcontentloaded' })
     await waitForRepoResolved(page)
-    await expect(page.getByText(/copy loaded into your browser/i)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('local-copy')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText('Your browser verifies what it shows').first()).toBeVisible({ timeout: 30_000 })
     await expect(loadButton).toHaveCount(0)
 

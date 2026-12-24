@@ -113,4 +113,17 @@ describe('RefSwitcher choosing a side of a comparison (w30)', () => {
     await type('dev')
     expect(host.querySelector('[data-testid="ref-typed"]')).toBeNull()
   })
+
+  it('Enter takes the ref of exactly the typed name over an earlier partial match, and a commit id over a branch with it inside', async () => {
+    const more = { ...home, branches: [ref('refs/heads/develop'), ref('refs/heads/dev'), ref('refs/heads/fix-1a2b3c4')], defaultBranch: 'develop' } as unknown as RepoHome
+    await act(async () => root.render(<RefSwitcher home={more} addr={{ owner: 'alice', name: 'proj' } as never} current={null} pick={pick} />))
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]') as HTMLButtonElement
+    for (const text of ['dev', '1a2b3c4']) {
+      await act(async () => trigger.click())
+      const box = await type(text)
+      await act(async () => box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      expect(push).toHaveBeenLastCalledWith(`/compare?head=${text}`)
+      expect(document.activeElement).toBe(trigger)
+    }
+  })
 })

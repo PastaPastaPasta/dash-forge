@@ -32,6 +32,9 @@ interface RefEntry {
   readonly index: number
 }
 
+/** A commit id, or a ref with steps back from it (`main~5`, `HEAD^`). */
+const COMMIT_LIKE = /^(?=.*\d)[0-9a-f]{7,64}$|[~^]/i
+
 /** A side of a comparison to choose, rather than the page's own ref. */
 export interface RefPick {
   /** What the choice is for ("Base"). */
@@ -122,6 +125,15 @@ export function RefSwitcher({
   const count = flat.length + (typed === null ? 0 : 1)
   const activeId = count > 0 ? optionId(active) : undefined
 
+  // Where Enter starts for `q`: the ref of exactly that name, a commit as typed, else the first match.
+  const startOf = (q: string): number => {
+    const text = q.trim()
+    const [b, t] = [branchNames.filter((n) => matchesRefQuery(n, q)), tagNames.filter((n) => matchesRefQuery(n, q))]
+    if (b.includes(text)) return b.indexOf(text)
+    if (t.includes(text)) return b.length + t.indexOf(text)
+    return pick !== undefined && COMMIT_LIKE.test(text) ? b.length + t.length : 0
+  }
+
   const toggle = (): void => {
     if (!open) {
       setQuery('')
@@ -169,7 +181,9 @@ export function RefSwitcher({
         const entry = flat[active]
         const href = entry ? hrefFor(entry.name, entry.isTag) : typed !== null && active === flat.length ? pick?.hrefFor(typed) : undefined
         if (href !== undefined) {
-          close()
+          // Choosing a side stays on the page, so the keyboard goes back to its button.
+          if (pick !== undefined) dismiss()
+          else close()
           router.push(href)
         }
         break
@@ -188,18 +202,18 @@ export function RefSwitcher({
         aria-label={pick !== undefined ? `${pick.label}: ${current?.name ?? 'choose a branch, tag or commit'}` : `Switch branches or tags, currently ${current?.name ?? ''}`}
         className={cn(
           'mr-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-anvil-300 bg-anvil-50 px-3 text-dense font-medium text-anvil-900 shadow-sm transition-colors hover:border-anvil-400 hover:bg-anvil-100 coarse:h-11 dark:border-anvil-700 dark:bg-anvil-850 dark:text-anvil-50 dark:hover:border-anvil-500 dark:hover:bg-anvil-800',
-          pick !== undefined && 'mr-0 w-full sm:w-auto sm:min-w-[11rem]',
+          pick !== undefined && 'mr-0 w-full min-w-0 max-w-full sm:w-auto sm:min-w-[11rem] sm:max-w-xs',
         )}
       >
         <CurrentIcon className="h-3.5 w-3.5 text-anvil-600 dark:text-anvil-300" aria-hidden />
-        <span className={cn('truncate font-mono', pick === undefined && 'max-w-[180px]')}>{current?.name ?? 'Choose…'}</span>
+        <span className={cn('min-w-0 truncate font-mono', pick === undefined && 'max-w-[180px]')}>{current?.name ?? 'Choose…'}</span>
         <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 text-anvil-600 dark:text-anvil-300" aria-hidden />
       </button>
 
       {open ? (
         <>
           <div className="fixed inset-0 z-10" aria-hidden onClick={close} />
-          <div className="absolute left-0 z-20 mt-1 w-72 rounded-lg border border-anvil-200 bg-white shadow-lg dark:border-anvil-750 dark:bg-anvil-900">
+          <div className="absolute left-0 z-20 mt-1 w-72 max-w-[calc(100vw-7.5rem)] rounded-lg border border-anvil-200 bg-white shadow-lg sm:max-w-none dark:border-anvil-750 dark:bg-anvil-900">
             <div className="relative border-b border-anvil-100 p-1.5 dark:border-anvil-850">
               <Search className="pointer-events-none absolute left-4 top-4 h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
               {/* Focused on open, so typing narrows the list immediately. */}
@@ -208,7 +222,7 @@ export function RefSwitcher({
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value)
-                  setActive(0)
+                  setActive(startOf(e.target.value))
                 }}
                 onKeyDown={onKeyDown}
                 role="combobox"
@@ -223,7 +237,7 @@ export function RefSwitcher({
             </div>
             {/* A listbox's only valid children are options and labelled groups of options — the
                 empty-search message lives outside it, not as a stray child. */}
-            <div id={listboxId} role="listbox" aria-label="Switch branch or tag" className="max-h-72 overflow-y-auto py-1">
+            <div id={listboxId} role="listbox" aria-label={pick !== undefined ? `${pick.label}: branches and tags` : 'Switch branch or tag'} className="max-h-72 overflow-y-auto py-1">
               {branches.length > 0 ? (
                 <RefGroup
                   headingId={branchHeadingId}
@@ -257,6 +271,8 @@ export function RefSwitcher({
                   tabIndex={-1}
                   aria-selected={active === flat.length}
                   href={pick.hrefFor(typed)}
+                  // Half-typed text goes nowhere until it is chosen.
+                  prefetch={false}
                   onClick={close}
                   onMouseEnter={() => setActive(flat.length)}
                   data-testid="ref-typed"

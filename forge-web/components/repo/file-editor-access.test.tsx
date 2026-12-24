@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const auth = { identity: null as string | null, locked: false, resuming: false }
+const view = { asPublic: false }
 const viewer = { role: null as string | null }
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, replace: () => undefined }) }))
 vi.mock('@/hooks/use-route', () => ({ usePathname: () => '/repo/edit/', useSearchParams: () => new URLSearchParams() }))
@@ -14,6 +15,8 @@ vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null, ready: false, ne
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role: viewer.role, known: true }) }))
 vi.mock('@/components/sign-in-button', () => ({ SignInButton: () => <button type="button">{auth.locked ? 'Unlock' : 'Sign in'}</button> }))
 vi.mock('@/components/repo/propose-edit', () => ({ ProposeEditButton: () => <button type="button">Edit in your fork</button> }))
+
+vi.mock('@/hooks/use-public-view', () => ({ usePublicView: () => [view.asPublic, () => undefined] }))
 
 import type { RepoHome } from '@/lib/view'
 import { FileEditor } from './file-editor'
@@ -35,6 +38,7 @@ let el: HTMLDivElement
 beforeEach(() => {
   Object.assign(auth, { identity: null, locked: false, resuming: false })
   viewer.role = null
+  view.asPublic = false
   el = document.createElement('div')
   document.body.append(el)
   root = createRoot(el)
@@ -71,6 +75,12 @@ describe('FileEditor without write access', () => {
     render('edit')
     expect(el.textContent).toContain('Suggest a change')
     expect(buttons()).toEqual(['Edit in your fork', 'Back to file'])
+  })
+
+  it('a member viewing as the public is not told to sign in', () => {
+    view.asPublic = true
+    render('edit')
+    expect(el.textContent).toContain('Cannot edit file')
   })
 
   it('keeps the plain refusal where nothing would open the editor', () => {

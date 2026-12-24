@@ -127,7 +127,7 @@ function ComparePicker({
 }): JSX.Element {
   const hrefOf = (b: string, h: string): string => repoHref('/repo/compare', addr, { base: b, ...(h !== '' ? { head: h } : {}) })
   const side = (label: string, current: SelectedRef | null, hrefFor: (ref: string) => string): JSX.Element => (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 max-w-full items-center gap-2">
       <span className="w-16 shrink-0 text-[12px] font-medium text-anvil-600 sm:w-auto dark:text-anvil-300" aria-hidden>
         {label}
       </span>
@@ -138,7 +138,7 @@ function ComparePicker({
   )
   return (
     <div role="group" aria-label="Refs to compare" className="flex items-center gap-2 rounded-lg border border-anvil-200 p-3 dark:border-anvil-800">
-      <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-none sm:flex-row sm:items-center sm:gap-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-initial sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
         {side('Base', base, (ref) => hrefOf(ref, headParam))}
         {side('Compare', head, (ref) => hrefOf(baseParam, ref))}
       </div>
