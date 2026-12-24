@@ -33,7 +33,8 @@ import { useRepoTrust } from '@/hooks/use-repo-trust'
 import { TrustPanel } from '@/components/ui/trust-panel'
 import { BackendBadge } from '@/components/ui/backend-badge'
 import { CloneBox } from '@/components/repo/clone-box'
-import { useRailClone } from '@/components/repo/phone-clone'
+import { RAIL_BESIDE, useRailClone } from '@/components/repo/phone-clone'
+import { useMinWidth } from '@/hooks/use-prefs'
 import { SecurityPolicyLink } from '@/components/repo/security-policy'
 import { LanguageBar, useRepoFacts } from '@/components/repo/repo-facts-card'
 import { readAboutTotals, repoFactsLoading, repoSizeOf, subscribeRepoFacts, wantRepoFacts, type AboutTotals } from '@/lib/view/repo-facts'
@@ -46,11 +47,14 @@ export function RepoRail({
   home,
   addr,
   selected,
+  onPhones = 'verification',
 }: {
   home: RepoHome
   addr: RepoAddress
   /** The ref the page is showing: the Verification card attests its tip. */
   selected: SelectedRef
+  /** Below `lg`, where the rail follows the content: all of it (the repo home), or Verification alone (a tree, a log, a ref list). */
+  onPhones?: 'all' | 'verification'
 }): JSX.Element {
   // Here, not in the page frame: each content check re-renders the rail, not the whole page.
   const report = useRepoTrust(home, selected)
@@ -58,11 +62,12 @@ export function RepoRail({
   const isPrivate = home.repo.visibility === 'private'
   // The repo home shows Clone itself on a phone (`PhoneCloneBox`).
   const clone = useRailClone()
+  const wide = useMinWidth(RAIL_BESIDE)
 
   return (
     <aside className="min-w-0 space-y-4" aria-label="About this repository">
       <TrustPanel report={report} />
-      {isPrivate && role === null ? null : (
+      {(isPrivate && role === null) || (!wide && onPhones === 'verification') ? null : (
         <>
           {clone ? <CloneBox home={home} addr={addr} selected={selected} /> : null}
           <About home={home} addr={addr} selected={selected} />

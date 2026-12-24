@@ -290,67 +290,70 @@ export function DiffView({
   return (
     <div className="space-y-3">
       <DiffToolbar ignoreWhitespace={ignoreWhitespace} setIgnoreWhitespace={setIgnoreWhitespace} />
-      <details open={changes.length <= FILE_PAGE} className="group rounded-lg border border-anvil-200 dark:border-anvil-800">
-        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 text-dense coarse:min-h-11 [&::-webkit-details-marker]:hidden">
-          <ChevronRight className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400 transition-transform group-open:rotate-90" aria-hidden />
-          <FileDiff className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
-          <span className="font-medium">
-            {plural(truncated ? `${changes.length.toLocaleString('en-US')}+` : changes.length, 'file')} changed
-          </span>
-          {totals.pending === 0 ? (
-            <span className="flex items-center gap-2" data-testid="diff-totals">
-              <DiffStat added={totals.added} deleted={totals.deleted} />
-              {truncated ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">in the {plural(changes.length, 'listed file')}</span> : null}
-              {totals.uncounted > 0 ? (
-                <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="diff-totals-partial">
-                  partial: {plural(totals.uncounted, 'file')} not counted ({uncountedReasons(changes, (c) => patches.get(c.path))})
-                </span>
-              ) : null}
+      {/* One file needs no list of files: its own header has the same name and counts. */}
+      {changes.length === 1 && !truncated ? null : (
+        <details open={changes.length <= FILE_PAGE} className="group rounded-lg border border-anvil-200 dark:border-anvil-800">
+          <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2 text-dense coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400 transition-transform group-open:rotate-90" aria-hidden />
+            <FileDiff className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
+            <span className="font-medium">
+              {plural(truncated ? `${changes.length.toLocaleString('en-US')}+` : changes.length, 'file')} changed
             </span>
-          ) : countAll ? (
-            <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="diff-totals-pending">
-              counting lines: {(changes.length - totals.pending).toLocaleString('en-US')} of {plural(changes.length, 'file')}
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="rounded px-1.5 text-[12px] font-medium text-forge-700 underline underline-offset-2 hover:text-forge-800 coarse:min-h-11 dark:text-forge-400 dark:hover:text-forge-300"
-              data-testid="count-lines"
-              onClick={(e) => {
-                // Inside the summary: count, without also folding the file list.
-                e.preventDefault()
-                setCountAll(true)
-              }}
-            >
-              Count lines in all {plural(changes.length, 'file')}
-            </button>
-          )}
-        </summary>
-        <ul className="max-h-80 overflow-y-auto border-t border-anvil-200 dark:border-anvil-800">
-          {changes.map((c, index) => {
-            const meta = statusMeta(c.status, palette)
-            const p = patches.get(c.path)
-            return (
-              <li key={c.path}>
-                <button
-                  type="button"
-                  onClick={() => pick(index)}
-                  className="flex w-full items-center gap-3 px-3 py-1 text-left text-dense hover:bg-anvil-50 coarse:min-h-11 dark:hover:bg-anvil-850"
-                >
-                  <span className={cn('w-4 shrink-0 text-center font-mono font-semibold', meta.klass)} title={statusTitle(c)}>
-                    {meta.label}
+            {totals.pending === 0 ? (
+              <span className="flex items-center gap-2" data-testid="diff-totals">
+                <DiffStat added={totals.added} deleted={totals.deleted} />
+                {truncated ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">in the {plural(changes.length, 'listed file')}</span> : null}
+                {totals.uncounted > 0 ? (
+                  <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="diff-totals-partial">
+                    partial: {plural(totals.uncounted, 'file')} not counted ({uncountedReasons(changes, (c) => patches.get(c.path))})
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-mono">
-                    <ChangePath change={c} />
-                  </span>
-                  {p !== undefined && p.added !== undefined && p.deleted !== undefined ? <DiffStat added={p.added} deleted={p.deleted} /> : null}
-                  {p?.kind === 'placeholder' ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{p.reason}</span> : null}
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      </details>
+                ) : null}
+              </span>
+            ) : countAll ? (
+              <span className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="diff-totals-pending">
+                counting lines: {(changes.length - totals.pending).toLocaleString('en-US')} of {plural(changes.length, 'file')}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="rounded px-1.5 text-[12px] font-medium text-forge-700 underline underline-offset-2 hover:text-forge-800 coarse:min-h-11 dark:text-forge-400 dark:hover:text-forge-300"
+                data-testid="count-lines"
+                onClick={(e) => {
+                  // Inside the summary: count, without also folding the file list.
+                  e.preventDefault()
+                  setCountAll(true)
+                }}
+              >
+                Count lines in all {plural(changes.length, 'file')}
+              </button>
+            )}
+          </summary>
+          <ul className="max-h-80 overflow-y-auto border-t border-anvil-200 dark:border-anvil-800">
+            {changes.map((c, index) => {
+              const meta = statusMeta(c.status, palette)
+              const p = patches.get(c.path)
+              return (
+                <li key={c.path}>
+                  <button
+                    type="button"
+                    onClick={() => pick(index)}
+                    className="flex w-full items-center gap-3 px-3 py-1 text-left text-dense hover:bg-anvil-50 coarse:min-h-11 dark:hover:bg-anvil-850"
+                  >
+                    <span className={cn('w-4 shrink-0 text-center font-mono font-semibold', meta.klass)} title={statusTitle(c)}>
+                      {meta.label}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-mono">
+                      <ChangePath change={c} />
+                    </span>
+                    {p !== undefined && p.added !== undefined && p.deleted !== undefined ? <DiffStat added={p.added} deleted={p.deleted} /> : null}
+                    {p?.kind === 'placeholder' ? <span className="text-[12px] text-anvil-500 dark:text-anvil-400">{p.reason}</span> : null}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </details>
+      )}
 
       {renameLimit != null ? (
         <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="rename-limit">
@@ -432,7 +435,8 @@ function DiffToolbar({ ignoreWhitespace, setIgnoreWhitespace }: { ignoreWhitespa
       <div className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
         {toggle('Hide whitespace', ignoreWhitespace, () => setIgnoreWhitespace(!ignoreWhitespace), 'Compare lines ignoring whitespace (git diff -w)')}
       </div>
-      <div className="inline-flex rounded-md border border-anvil-200 p-0.5 dark:border-anvil-750">
+      {/* Also Settings → Appearance, so a phone's one row keeps what this diff needs. */}
+      <div className="hidden rounded-md border border-anvil-200 p-0.5 lg:inline-flex dark:border-anvil-750">
         {toggle('Blue/orange', prefs.palette === 'colorblind', () => update({ palette: prefs.palette === 'colorblind' ? 'standard' : 'colorblind' }), 'Color-blind friendly diff colors')}
       </div>
     </div>

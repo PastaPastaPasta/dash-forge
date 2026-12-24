@@ -591,7 +591,7 @@ export function FileCommitPanel({
             data-testid="commit-summary"
           />
         </Field>
-        <Field label="Extended description" htmlFor={`${id}-description`} hint="Optional.">
+        <Field label="Description (optional)" htmlFor={`${id}-description`}>
           <Textarea
             id={`${id}-description`}
             value={description}

@@ -4,13 +4,14 @@
  * RefSwitcher — the branch/tag dropdown on browse views (home, tree, blob, commits). Switching
  * navigates the current route with a `?ref=` param (dropped for the default branch, keeping
  * canonical URLs clean) and preserves the `path` param so a switch stays on the same file/dir.
+ * With `pick` it chooses one side of a comparison instead: any commit can be typed there too.
  */
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
-import { Check, ChevronDown, GitBranch, Search, Tag } from 'lucide-react'
+import { Check, ChevronDown, GitBranch, GitCommit, Search, Tag } from 'lucide-react'
 import type { RepoHome, SelectedRef } from '@/lib/view'
 import { findBranch, isLive, matchesRefQuery, refParamFor, splitRefPath } from '@/lib/view'
 import { compareRefNames, compareTagNames } from '@/lib/repo'
@@ -31,20 +32,31 @@ interface RefEntry {
   readonly index: number
 }
 
+/** A side of a comparison to choose, rather than the page's own ref. */
+export interface RefPick {
+  /** What the choice is for ("Base"). */
+  readonly label: string
+  /** The page once `ref` (a branch, a tag, or what was typed) is chosen. */
+  readonly hrefFor: (ref: string) => string
+}
+
 export function RefSwitcher({
   home,
   addr,
   current,
   path,
   keep,
+  pick,
 }: {
   home: RepoHome
   addr: RepoAddress
-  current: SelectedRef
+  /** The ref shown now; null while a `pick` has none. */
+  current: SelectedRef | null
   /** The `path` param to preserve across a switch (tree/blob views). */
   path?: string
   /** Other params to preserve across a switch (code search's `query`). */
   keep?: Readonly<Record<string, string>>
+  pick?: RefPick
 }): JSX.Element {
   const pathname = usePathname()
   const router = useRouter()
@@ -61,6 +73,7 @@ export function RefSwitcher({
 
   const hrefFor = (shortName: string, isTag: boolean): string => {
     const ref = refParamFor(shortName, isTag, home.defaultBranch)
+    if (pick !== undefined) return pick.hrefFor(ref || shortName)
     return repoHref(pathname, addr, {
       ...keep,
       ...(path ? { path } : {}),
@@ -68,7 +81,7 @@ export function RefSwitcher({
     })
   }
 
-  const CurrentIcon = current.isTag ? Tag : GitBranch
+  const CurrentIcon = current?.isTag ? Tag : GitBranch
 
   // Deleted (unborn) refs are not offered — there is nothing to browse on them. The default
   // branch is injected only when it has no enumerated entry at all (a fresh repo, before the
@@ -104,7 +117,10 @@ export function RefSwitcher({
     return tagNames.filter((n) => matchesRefQuery(n, query)).map((name, i) => ({ name, isTag: true, index: offset + i }))
   }, [tagNames, query, branches.length])
   const flat = useMemo(() => [...branches, ...tags], [branches, tags])
-  const activeId = flat.length > 0 ? optionId(active) : undefined
+  // What was typed, as it is: a commit id, or a ref with steps back from it (`main~5`).
+  const typed = pick !== undefined && query.trim() !== '' && !flat.some((e) => e.name === query.trim()) ? query.trim() : null
+  const count = flat.length + (typed === null ? 0 : 1)
+  const activeId = count > 0 ? optionId(active) : undefined
 
   const toggle = (): void => {
     if (!open) {
@@ -135,11 +151,11 @@ export function RefSwitcher({
         break
       case 'ArrowDown':
         e.preventDefault()
-        setActive((i) => (flat.length === 0 ? 0 : (i + 1) % flat.length))
+        setActive((i) => (count === 0 ? 0 : (i + 1) % count))
         break
       case 'ArrowUp':
         e.preventDefault()
-        setActive((i) => (flat.length === 0 ? 0 : (i - 1 + flat.length) % flat.length))
+        setActive((i) => (count === 0 ? 0 : (i - 1 + count) % count))
         break
       case 'Enter': {
         // Ignore an Enter that's confirming an IME composition (e.g. picking a candidate while
@@ -151,9 +167,10 @@ export function RefSwitcher({
         if (e.nativeEvent.isComposing || e.keyCode === 229) return
         e.preventDefault()
         const entry = flat[active]
-        if (entry) {
+        const href = entry ? hrefFor(entry.name, entry.isTag) : typed !== null && active === flat.length ? pick?.hrefFor(typed) : undefined
+        if (href !== undefined) {
           close()
-          router.push(hrefFor(entry.name, entry.isTag))
+          router.push(href)
         }
         break
       }
@@ -168,12 +185,15 @@ export function RefSwitcher({
         onClick={toggle}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={`Switch branches or tags, currently ${current.name}`}
-        className="mr-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-anvil-300 bg-anvil-50 px-3 text-dense font-medium text-anvil-900 shadow-sm transition-colors hover:border-anvil-400 hover:bg-anvil-100 coarse:h-11 dark:border-anvil-700 dark:bg-anvil-850 dark:text-anvil-50 dark:hover:border-anvil-500 dark:hover:bg-anvil-800"
+        aria-label={pick !== undefined ? `${pick.label}: ${current?.name ?? 'choose a branch, tag or commit'}` : `Switch branches or tags, currently ${current?.name ?? ''}`}
+        className={cn(
+          'mr-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-anvil-300 bg-anvil-50 px-3 text-dense font-medium text-anvil-900 shadow-sm transition-colors hover:border-anvil-400 hover:bg-anvil-100 coarse:h-11 dark:border-anvil-700 dark:bg-anvil-850 dark:text-anvil-50 dark:hover:border-anvil-500 dark:hover:bg-anvil-800',
+          pick !== undefined && 'mr-0 w-full sm:w-auto sm:min-w-[11rem]',
+        )}
       >
         <CurrentIcon className="h-3.5 w-3.5 text-anvil-600 dark:text-anvil-300" aria-hidden />
-        <span className="max-w-[180px] truncate font-mono">{current.name}</span>
-        <ChevronDown className="h-3.5 w-3.5 text-anvil-600 dark:text-anvil-300" aria-hidden />
+        <span className={cn('truncate font-mono', pick === undefined && 'max-w-[180px]')}>{current?.name ?? 'Choose…'}</span>
+        <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 text-anvil-600 dark:text-anvil-300" aria-hidden />
       </button>
 
       {open ? (
@@ -196,8 +216,8 @@ export function RefSwitcher({
                 aria-controls={listboxId}
                 aria-activedescendant={activeId}
                 aria-autocomplete="list"
-                aria-label="Find a branch or tag"
-                placeholder="Find a branch or tag…"
+                aria-label={pick !== undefined ? 'Find a branch or tag, or type a commit' : 'Find a branch or tag'}
+                placeholder={pick !== undefined ? 'Branch, tag or commit id' : 'Find a branch or tag…'}
                 className="w-full rounded-md border border-anvil-200 bg-white py-1 pl-7 pr-2 text-dense font-mono text-anvil-900 outline-none focus:border-forge-500 dark:border-anvil-750 dark:bg-anvil-950 dark:text-anvil-50"
               />
             </div>
@@ -230,26 +250,46 @@ export function RefSwitcher({
                   onHover={setActive}
                 />
               ) : null}
+              {typed !== null && pick !== undefined ? (
+                <Link
+                  id={optionId(flat.length)}
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={active === flat.length}
+                  href={pick.hrefFor(typed)}
+                  onClick={close}
+                  onMouseEnter={() => setActive(flat.length)}
+                  data-testid="ref-typed"
+                  className={cn('flex items-center gap-2 px-3 py-1.5 text-dense text-anvil-600 coarse:min-h-11 dark:text-anvil-300', active === flat.length && 'bg-anvil-50 dark:bg-anvil-850')}
+                >
+                  <GitCommit className="h-3.5 w-3.5 shrink-0 text-anvil-500 dark:text-anvil-400" aria-hidden />
+                  <span className="min-w-0 truncate">
+                    Use <span className="font-mono">{typed}</span>
+                  </span>
+                </Link>
+              ) : null}
             </div>
-            {flat.length === 0 ? (
+            {count === 0 ? (
               <p className="px-3 py-2 text-dense text-anvil-500 dark:text-anvil-400">No branch or tag matches &ldquo;{query}&rdquo;.</p>
             ) : null}
-            <div
-              className="flex items-center justify-between gap-2 border-t border-anvil-100 px-1.5 py-1 dark:border-anvil-850"
-              data-testid="ref-switcher-footer"
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape') return
-                e.preventDefault()
-                dismiss()
-              }}
-            >
-              <Link href={repoHref('/repo/branches', addr)} onClick={close} className={FOOTER_LINK}>
-                View all branches
-              </Link>
-              <Link href={repoHref('/repo/tags', addr)} onClick={close} className={FOOTER_LINK}>
-                View all tags
-              </Link>
-            </div>
+            {pick !== undefined ? null : (
+              <div
+                className="flex items-center justify-between gap-2 border-t border-anvil-100 px-1.5 py-1 dark:border-anvil-850"
+                data-testid="ref-switcher-footer"
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return
+                  e.preventDefault()
+                  dismiss()
+                }}
+              >
+                <Link href={repoHref('/repo/branches', addr)} onClick={close} className={FOOTER_LINK}>
+                  View all branches
+                </Link>
+                <Link href={repoHref('/repo/tags', addr)} onClick={close} className={FOOTER_LINK}>
+                  View all tags
+                </Link>
+              </div>
+            )}
           </div>
         </>
       ) : null}
@@ -358,7 +398,7 @@ function RefGroup({
   entries: readonly RefEntry[]
   /** The global index (see {@link RefEntry.index}) of the keyboard-highlighted option. */
   active: number
-  current: SelectedRef
+  current: SelectedRef | null
   optionId: (index: number) => string
   hrefFor: (shortName: string, isTag: boolean) => string
   onPick: () => void
@@ -377,7 +417,7 @@ function RefGroup({
         // The current ref (checkmark + aria-current) and the keyboard-highlighted row
         // (aria-selected, the row combobox users are about to Enter on) are different things —
         // opening the switcher on v1.2.0 highlights the top of the list, not v1.2.0 itself.
-        const selected = current.isTag === entry.isTag && current.name === entry.name
+        const selected = current !== null && current.isTag === entry.isTag && current.name === entry.name
         const highlighted = entry.index === active
         const Icon = entry.isTag ? Tag : GitBranch
         return (
@@ -392,7 +432,7 @@ function RefGroup({
             onClick={onPick}
             onMouseEnter={() => onHover(entry.index)}
             className={cn(
-              'flex items-center gap-2 px-3 py-1.5 text-dense',
+              'flex items-center gap-2 px-3 py-1.5 text-dense coarse:min-h-11',
               highlighted ? 'bg-anvil-50 dark:bg-anvil-850' : 'hover:bg-anvil-50 dark:hover:bg-anvil-850',
               selected ? 'text-anvil-900 dark:text-anvil-50' : 'text-anvil-600 dark:text-anvil-300',
             )}

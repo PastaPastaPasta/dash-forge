@@ -14,7 +14,7 @@ import type { RepoHome } from '@/lib/view'
 const env = vi.hoisted(() => ({ wide: false, role: 'reader' as string | null }))
 vi.mock('@/hooks/use-prefs', () => ({ useMinWidth: () => env.wide }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role: env.role }) }))
-vi.mock('@/components/repo/clone-box', () => ({ CloneBox: () => <div data-testid="clone-box" /> }))
+vi.mock('@/components/repo/clone-box', () => ({ CloneBox: ({ folded }: { folded?: boolean }) => <div data-testid="clone-box" data-folded={folded} /> }))
 
 import { PhoneCloneBox, PhoneCloneProvider, useRailClone } from './phone-clone'
 
@@ -61,6 +61,11 @@ describe('PhoneCloneBox', () => {
   it('on a phone, the home shows Clone and the rail leaves it out', () => {
     page('public')
     expect(where()).toEqual(['main'])
+  })
+
+  it('asks for the folded card on a phone (w30)', () => {
+    page('public')
+    expect(host.querySelector('main [data-testid="clone-box"]')?.getAttribute('data-folded')).toBe('true')
   })
 
   it('on a wide screen, the rail keeps Clone', () => {

@@ -276,3 +276,14 @@ describe('RefListContent bot pushes', () => {
     expect(el.querySelector('[data-testid="pushed-by-bot"]')).toBeNull()
   })
 })
+
+describe('RefListContent tabs (w30)', () => {
+  it('each list says which it is and links the other', async () => {
+    await act(async () => root.render(<RefListContent home={home(TAG_A)} addr={addr} kind="tags" />))
+    const links = [...el.querySelectorAll('[data-testid="ref-tabs"] a')]
+    expect(links.map((a) => [a.textContent?.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])).toEqual([
+      ['Branches', '/repo/branches/?owner=o&name=n', null],
+      ['Tags', '/repo/tags/?owner=o&name=n', 'page'],
+    ])
+  })
+})

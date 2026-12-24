@@ -9,13 +9,12 @@
  */
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { useRef, useState, type FormEvent } from 'react'
-import { ArrowLeftRight, GitCompare, GitPullRequest } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ArrowUpDown, GitBranch, GitCompare, GitPullRequest } from 'lucide-react'
 
 import type { BrowseReader } from '@/lib/browse'
 import { repoKey } from '@/lib/repo'
-import { branchName, plural, selectedTip, selectRef, shortOid, type RepoHome, type SelectedRef } from '@/lib/view'
+import { branchName, isLive, plural, refParamFor, selectedTip, selectRef, shortOid, type RepoHome, type SelectedRef } from '@/lib/view'
 import { isSealedMembersRef, isSealedRepo, isSealedSelectedRef, isSealedView, sealMembersOids } from '@/lib/view/private-nav'
 import { loadComparison } from '@/lib/view/compare'
 import { MergeBaseCancelledError } from '@/lib/view/pull-diff'
@@ -28,12 +27,16 @@ import { GoToFileHotkey } from '@/components/repo/go-to-file'
 import { DiffView } from '@/components/repo/diff-view'
 import { CommitList } from '@/components/repo/pull-tabs'
 import { ReadErrorState } from '@/components/repo/resolved-tip'
-import { Button } from '@/components/ui/button'
+import { RefSwitcher } from '@/components/repo/ref-switcher'
+import { Button, buttonClass } from '@/components/ui/button'
 import { CopyLinkButton } from '@/components/ui/copy-link'
-import { Input } from '@/components/ui/input'
 import { Oid } from '@/components/ui/oid'
 import { EmptyState, ErrorState, Spinner } from '@/components/ui/states'
 import { RepoVerification } from '@/components/repo/repo-scaffold'
+import { cn } from '@/lib/utils'
+
+/** Branches offered as buttons before a side is chosen. */
+const SUGGESTED_BRANCHES = 5
 
 export function CompareContent({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {
   const baseGiven = useParam('base')
@@ -60,7 +63,7 @@ export function CompareContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         : null
       : undefined
   return (
-    <div className="space-y-4">
+    <div className="flex min-w-0 flex-col gap-4 [&>*]:min-w-0">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="flex items-center gap-2 text-xl">
@@ -77,16 +80,19 @@ export function CompareContent({ home, addr }: { home: RepoHome; addr: RepoAddre
             />
           ) : null}
         </div>
-        <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300">
-          Compare two branches, tags, or commits (<span className="font-mono">master~5</span>, <span className="font-mono">HEAD^</span>).
-        </p>
       </div>
-      <ComparePicker key={`${baseParam}\0${headParam}`} home={home} addr={addr} base={baseParam} head={headParam} />
+      <ComparePicker home={home} addr={addr} base={base} head={head} params={[baseParam, headParam]} />
       {/* The page has no rail (the diff takes the width), so its Verification card sits here,
-          collapsed to its one line, as on every other code page (QW2-042). It attests the
-          compare side: the ref whose changes are shown. */}
-      {head !== null && missing === undefined && headAncestry.steps.length === 0 ? <RepoVerification home={home} selected={head} /> : null}
-      {head === null ? null : missing !== undefined ? (
+          collapsed to its one line, as on every other code page (QW2-042); on a phone it follows the
+          diff. It attests the compare side: the ref whose changes are shown. */}
+      {head !== null && missing === undefined && headAncestry.steps.length === 0 ? (
+        <div className="order-last lg:order-none">
+          <RepoVerification home={home} selected={head} />
+        </div>
+      ) : null}
+      {head === null ? (
+        <ChooseHead home={home} addr={addr} base={base} baseParam={baseParam} />
+      ) : missing !== undefined ? (
         <EmptyState icon={GitCompare} title="Nothing to compare" body={`No branch, tag or commit named ${missing.name} in ${home.repo.name}.`} />
       ) : (
         <BrowseBoundary repo={home.repo} addr={addr}>
@@ -104,42 +110,71 @@ function shownAs(selected: SelectedRef, param: string, ancestry: Ancestry): Sele
   return ancestry.steps.length === 0 ? selected : { ...selected, name: param }
 }
 
-/** Two ref fields (branches and tags offered; any commit id accepted), Swap and Compare. */
-function ComparePicker({ home, addr, base, head }: { home: RepoHome; addr: RepoAddress; base: string; head: string }): JSX.Element {
-  const router = useRouter()
-  const [b, setB] = useState(base)
-  const [h, setH] = useState(head)
-  const go = (nb: string, nh: string): void => router.push(repoHref('/repo/compare', addr, { base: nb.trim(), head: nh.trim() }))
-  const submit = (e: FormEvent): void => {
-    e.preventDefault()
-    if (b.trim() !== '' && h.trim() !== '') go(b, h)
-  }
-  const names = [...home.branches.map((r) => branchName(r.refName)), ...home.tags.map((t) => t.refName.replace(/^refs\/tags\//, ''))]
-  return (
-    <form onSubmit={submit} className="flex flex-wrap items-end gap-2 rounded-lg border border-anvil-200 p-3 dark:border-anvil-800" aria-label="Refs to compare">
-      <datalist id="compare-refs">
-        {names.map((n) => (
-          <option key={n} value={n} />
-        ))}
-      </datalist>
-      <label className="flex min-w-0 flex-col gap-1 text-[12px] font-medium text-anvil-600 dark:text-anvil-300">
-        base
-        <Input value={b} onChange={(e) => setB(e.target.value)} list="compare-refs" className="w-56 max-w-full font-mono" aria-label="Base: branch, tag or commit" />
-      </label>
-      <span className="pb-2 text-anvil-500 dark:text-anvil-400" aria-hidden>
-        …
+/** The two sides, each chosen from the repo's branches and tags or typed as a commit; choosing one compares at once. */
+function ComparePicker({
+  home,
+  addr,
+  base,
+  head,
+  params: [baseParam, headParam],
+}: {
+  home: RepoHome
+  addr: RepoAddress
+  base: SelectedRef
+  head: SelectedRef | null
+  /** The sides as the URL names them ('' while the head is not chosen). */
+  params: readonly [string, string]
+}): JSX.Element {
+  const hrefOf = (b: string, h: string): string => repoHref('/repo/compare', addr, { base: b, ...(h !== '' ? { head: h } : {}) })
+  const side = (label: string, current: SelectedRef | null, hrefFor: (ref: string) => string): JSX.Element => (
+    <div className="flex min-w-0 items-center gap-2">
+      <span className="w-16 shrink-0 text-[12px] font-medium text-anvil-600 sm:w-auto dark:text-anvil-300" aria-hidden>
+        {label}
       </span>
-      <label className="flex min-w-0 flex-col gap-1 text-[12px] font-medium text-anvil-600 dark:text-anvil-300">
-        compare
-        <Input value={h} onChange={(e) => setH(e.target.value)} list="compare-refs" placeholder="branch, tag or commit" className="w-56 max-w-full font-mono" aria-label="Compare: branch, tag or commit" />
-      </label>
-      <Button type="submit" variant="primary" disabled={b.trim() === '' || h.trim() === ''}>
-        Compare
-      </Button>
-      <Button type="button" variant="ghost" disabled={b.trim() === '' || h.trim() === ''} onClick={() => go(h, b)} title="Swap base and compare">
-        <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden /> Swap
-      </Button>
-    </form>
+      <div className="min-w-0 flex-1">
+        <RefSwitcher home={home} addr={addr} current={current} pick={{ label, hrefFor }} />
+      </div>
+    </div>
+  )
+  return (
+    <div role="group" aria-label="Refs to compare" className="flex items-center gap-2 rounded-lg border border-anvil-200 p-3 dark:border-anvil-800">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-none sm:flex-row sm:items-center sm:gap-4">
+        {side('Base', base, (ref) => hrefOf(ref, headParam))}
+        {side('Compare', head, (ref) => hrefOf(baseParam, ref))}
+      </div>
+      {head !== null ? (
+        <Link href={hrefOf(headParam, baseParam)} className={cn(buttonClass({ variant: 'ghost' }), 'shrink-0')} aria-label="Swap base and compare" title="Swap base and compare" data-testid="compare-swap">
+          <ArrowUpDown className="h-3.5 w-3.5 sm:rotate-90" aria-hidden />
+        </Link>
+      ) : null}
+    </div>
+  )
+}
+
+/** Nothing chosen to compare yet: the repo's other branches, one tap away. */
+function ChooseHead({ home, addr, base, baseParam }: { home: RepoHome; addr: RepoAddress; base: SelectedRef; baseParam: string }): JSX.Element {
+  const others = home.branches.filter((b) => isLive(b) && branchName(b.refName) !== base.name).slice(0, SUGGESTED_BRANCHES)
+  return (
+    <EmptyState
+      icon={GitCompare}
+      title={`What do you want to compare with ${base.name}?`}
+      body={others.length > 0 ? 'Choose a branch, or pick any tag or commit above.' : 'Pick a tag or commit above.'}
+      action={
+        others.length > 0 ? (
+          <div className="flex flex-wrap justify-center gap-2" data-testid="compare-suggestions">
+            {others.map((b) => {
+              const name = branchName(b.refName)
+              return (
+                <Link key={b.refName} href={repoHref('/repo/compare', addr, { base: baseParam, head: refParamFor(name, false, home.defaultBranch) || name })} className={cn(buttonClass({ variant: 'outline' }), 'max-w-full')}>
+                  <GitBranch className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="truncate font-mono">{name}</span>
+                </Link>
+              )
+            })}
+          </div>
+        ) : undefined
+      }
+    />
   )
 }
 

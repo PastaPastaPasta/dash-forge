@@ -20,13 +20,16 @@ import { BrowseBoundary } from '@/components/repo/browse-boundary'
 import { GUTTER_TEXT } from '@/components/repo/diff-view'
 import { fileEditAccess, type EditableAccess } from '@/components/repo/file-edit-access'
 import { FileCommitPanel } from '@/components/repo/file-commit-panel'
+import { ProposeEditButton } from '@/components/repo/propose-edit'
 import { ReadErrorState, ResolvedTip } from '@/components/repo/resolved-tip'
 import { RefDeletedState, unknownRefState } from '@/components/repo/ref-switcher'
+import { SignInButton } from '@/components/sign-in-button'
 import { Button, buttonClass } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { ScrollRegion } from '@/components/ui/scroll-region'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
+import { useAuth } from '@/contexts/auth-context'
 import { useAsync } from '@/hooks/use-async'
 import { usePrefs } from '@/hooks/use-prefs'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
@@ -112,6 +115,7 @@ export function FileEditor({
 }): JSX.Element {
   const { sdk, ready } = useSdk()
   const { role, known: roleKnown } = useViewerRole(home.repo)
+  const { identity, locked, resuming } = useAuth()
   const [hold, setHold] = useState(false)
   const policyState = useAsync<Policy | null>(() => readPolicy(sdk!, home.repo), [ready, repoKey(home.repo)], {
     enabled: ready && sdk !== null,
@@ -150,7 +154,7 @@ export function FileEditor({
     )
   }
 
-  if (!roleKnown) {
+  if (!roleKnown || resuming) {
     return <LoadingBlock label="Checking permissions" />
   }
 
@@ -170,18 +174,47 @@ export function FileEditor({
         : repoHref('/repo', addr, refParam ? { ref: refParam } : {})
 
   if (!access.allowed) {
-    return (
-      <EmptyState
-        icon={mode === 'new' ? FilePlus : FileCode2}
-        title={mode === 'new' ? 'Cannot create file' : 'Cannot edit file'}
-        body={access.reason}
-        action={
-          <Link href={backHref} className={buttonClass({ variant: 'primary' })}>
-            {mode === 'edit' ? 'Back to file' : 'Back to repo'}
-          </Link>
-        }
-      />
+    const icon = mode === 'new' ? FilePlus : FileCode2
+    const back = (variant: 'primary' | 'outline'): JSX.Element => (
+      <Link href={backHref} className={buttonClass({ variant })}>
+        {mode === 'edit' ? 'Back to file' : 'Back to repo'}
+      </Link>
     )
+    // Signed out or locked, the role is unknown, not refused: a member's own editor link must open once they are back.
+    if (identity === null && home.config?.archived !== true) {
+      const task = mode === 'new' ? 'add a file' : 'edit this file'
+      return (
+        <EmptyState
+          icon={icon}
+          title={`${locked ? 'Unlock' : 'Sign in'} to ${task}`}
+          body={locked ? 'Your session in this browser is locked. The editor opens here once you unlock it.' : 'The editor opens here once you are signed in.'}
+          action={
+            <div className="flex flex-wrap justify-center gap-2" data-testid="editor-sign-in">
+              <SignInButton />
+              {back('outline')}
+            </div>
+          }
+        />
+      )
+    }
+    const canPropose =
+      mode === 'edit' && role === null && home.repo.visibility === 'public' && home.config?.archived !== true && !selected.isTag && selected.pinned === undefined && selected.name === home.defaultBranch
+    if (canPropose) {
+      return (
+        <EmptyState
+          icon={icon}
+          title="Suggest a change"
+          body={`You can't push to ${home.repo.name}. Edit ${initialPath} in your own fork, and your commit becomes a pull request here.`}
+          action={
+            <div className="flex flex-wrap justify-center gap-2" data-testid="editor-propose">
+              <ProposeEditButton home={home} path={initialPath} className={buttonClass({ variant: 'primary' })} />
+              {back('outline')}
+            </div>
+          }
+        />
+      )
+    }
+    return <EmptyState icon={icon} title={mode === 'new' ? 'Cannot create file' : 'Cannot edit file'} body={access.reason} action={back('primary')} />
   }
 
   // Empty repo initial commit: skip BrowseBoundary (there are no stored packs yet).

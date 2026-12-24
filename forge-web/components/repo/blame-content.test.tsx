@@ -145,7 +145,7 @@ describe('BlameBody past the version cap', () => {
     expect(summary).toContain('2 lines are not attributed yet')
     expect(summary).toContain('bbbbbbb')
     // One commit owns lines; the boundary does not count.
-    expect(el.querySelector('[data-testid="blame-summary"]')?.textContent).toContain('1 commit ·')
+    expect(el.querySelector('[data-testid="blame-summary"]')?.textContent).toContain('1 commit')
     await act(async () => {
       ;(el.querySelector('[data-testid="blame-continue"]') as HTMLButtonElement).click()
     })

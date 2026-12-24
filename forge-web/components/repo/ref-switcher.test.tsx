@@ -8,6 +8,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const push = vi.fn()
+
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
     <a href={href} {...rest}>
@@ -15,7 +17,7 @@ vi.mock('next/link', () => ({
     </a>
   ),
 }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, replace: () => undefined }) }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push, replace: () => undefined }) }))
 vi.mock('@/hooks/use-route', () => ({ usePathname: () => '/repo/blob/', useSearchParams: () => new URLSearchParams() }))
 
 import { RefSwitcher } from './ref-switcher'
@@ -71,5 +73,44 @@ describe('RefSwitcher', () => {
     host.addEventListener('click', (e) => e.preventDefault())
     await act(async () => host.querySelector<HTMLAnchorElement>('[data-testid="ref-switcher-footer"] a')?.click())
     expect(host.querySelector('[role="listbox"]')).toBeNull()
+  })
+})
+
+describe('RefSwitcher choosing a side of a comparison (w30)', () => {
+  const pick = { label: 'Compare', hrefFor: (r: string) => `/compare?head=${r}` }
+  const openPick = async (now: SelectedRef | null): Promise<HTMLButtonElement> => {
+    await act(async () => root.render(<RefSwitcher home={home} addr={{ owner: 'alice', name: 'proj' } as never} current={now} pick={pick} />))
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]') as HTMLButtonElement
+    await act(async () => trigger.click())
+    return trigger
+  }
+  const type = async (text: string): Promise<HTMLInputElement> => {
+    const box = host.querySelector<HTMLInputElement>('input[role="combobox"]') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(box, text)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    return box
+  }
+
+  it('names the side, chosen or not, and links each branch and tag to its comparison', async () => {
+    expect((await openPick(null)).getAttribute('aria-label')).toBe('Compare: choose a branch, tag or commit')
+    const hrefs = [...host.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('href'))
+    expect(hrefs).toEqual(['/compare?head=main', '/compare?head=dev', '/compare?head=tags/v1.0.0'])
+    expect(host.querySelector('[data-testid="ref-switcher-footer"]')).toBeNull()
+  })
+
+  it('takes what was typed when it is no branch or tag, with Enter too', async () => {
+    await openPick(current)
+    const box = await type('main~5')
+    expect(host.querySelector('[data-testid="ref-typed"]')?.getAttribute('href')).toBe('/compare?head=main~5')
+    await act(async () => box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(push).toHaveBeenLastCalledWith('/compare?head=main~5')
+  })
+
+  it('offers no typed entry for the exact name of a branch', async () => {
+    await openPick(null)
+    await type('dev')
+    expect(host.querySelector('[data-testid="ref-typed"]')).toBeNull()
   })
 })

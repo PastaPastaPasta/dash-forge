@@ -44,12 +44,20 @@ const ROW_LABEL = 'text-[11px] font-medium uppercase tracking-wide text-anvil-50
 
 const HELP_LINK = 'hit-area font-medium text-forge-700 underline underline-offset-2 hover:text-forge-800 dark:text-forge-400 dark:hover:text-forge-300'
 
-export function CloneBox({ home, addr, selected }: { home: RepoHome; addr: RepoAddress; selected: SelectedRef }): JSX.Element {
+/** `folded`: starts as its one-line header, which opens it (phones). */
+export function CloneBox({ home, addr, selected, folded = false }: { home: RepoHome; addr: RepoAddress; selected: SelectedRef; folded?: boolean }): JSX.Element {
   const cmd = repoCommands(addr.owner, addr.name)
   const [installing, setInstalling] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [open, setOpen] = useState(!folded)
   const gateway = GATEWAY !== null && home.repo.visibility === 'public' ? GATEWAY : null
   const moreId = useId()
+  const bodyId = useId()
+  const title = (
+    <>
+      <TerminalSquare className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden /> Clone
+    </>
+  )
 
   const install = (
     <button type="button" onClick={() => setInstalling(true)} className={HELP_LINK}>
@@ -63,12 +71,19 @@ export function CloneBox({ home, addr, selected }: { home: RepoHome; addr: RepoA
       data-testid="clone-box"
       className="min-w-0 rounded-lg border border-anvil-200 bg-white dark:border-anvil-750 dark:bg-anvil-900"
     >
-      <div className="flex items-center justify-between border-b border-anvil-200 px-3 py-2 dark:border-anvil-800">
-        <h2 className="flex items-center gap-1.5 text-dense font-medium">
-          <TerminalSquare className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden /> Clone
+      {folded ? (
+        <h2 className="text-dense font-medium">
+          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={bodyId} data-testid="clone-toggle" className="flex w-full items-center gap-1.5 px-3 py-2 coarse:min-h-11">
+            {title}
+            <ChevronDown className={cn('ml-auto h-3.5 w-3.5 text-anvil-500 transition-transform dark:text-anvil-400', open && 'rotate-180')} aria-hidden />
+          </button>
         </h2>
-      </div>
-      <div className="space-y-2.5 p-3">
+      ) : (
+        <div className="flex items-center justify-between px-3 py-2">
+          <h2 className="flex items-center gap-1.5 text-dense font-medium">{title}</h2>
+        </div>
+      )}
+      <div id={bodyId} hidden={!open} className="space-y-2.5 border-t border-anvil-200 p-3 dark:border-anvil-800">
         {gateway !== null ? <p className={ROW_LABEL}>Dash remote</p> : null}
         <CommandBox text={cmd.gitClone} what="git clone command" />
         <p className="text-[12px] text-anvil-600 dark:text-anvil-300">

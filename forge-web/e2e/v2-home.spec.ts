@@ -278,6 +278,7 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     expect(cloneBox && listBox && readmeBox && cloneBox.y > listBox.y && cloneBox.y < readmeBox.y).toBe(true)
     // A long command scrolls inside its box: it never wraps mid-id or widens the page.
     const command = box.getByText(`git clone ${GIT_NETWORK} dash://${OWNER}/${NAME}`, { exact: true })
+    await box.getByTestId('clone-toggle').click()
     await expect(command).toBeVisible()
     expect(await command.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('nowrap')
     await box.getByTestId('clone-more').click()

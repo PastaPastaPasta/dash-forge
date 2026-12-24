@@ -43,6 +43,7 @@ export function RepoScaffold({
   addr,
   children,
   rail = true,
+  phoneRail = 'verification',
   verification = false,
   refParam = '',
   sealedOk = false,
@@ -56,9 +57,11 @@ export function RepoScaffold({
   /** The page body; `reload` re-reads the repo home (after a write that changes it). */
   children: (home: RepoHome, reload: (options?: HomeReloadOptions) => void) => ReactNode
   rail?: boolean
+  /** What of the rail follows the content on a phone ({@link RepoRail}): the repo home shows all of it. */
+  phoneRail?: 'all' | 'verification'
   /**
    * With no rail: lead the page with the rail's Verification card, collapsed to one line (code
-   * pages give the width to the code and keep the card).
+   * pages give the width to the code and keep the card). On a phone it follows the content.
    */
   verification?: boolean
   /** The `?ref=` selection of a ref-aware route — the rail's assay attests this ref's tip. */
@@ -96,7 +99,7 @@ export function RepoScaffold({
   }, [browse, backendKind])
   // "View as public" (DESIGN §10): the whole page, the repo's own state included, read signed out.
   const [publicView, setPublicView] = usePublicView(repoHome.data?.repo.repoId ?? '')
-  const body = <ScaffoldBody {...{ addr, children, rail, verification, refParam, sealedOk, repoHome, pending, pendingDescription, onResolved }} />
+  const body = <ScaffoldBody {...{ addr, children, rail, phoneRail, verification, refParam, sealedOk, repoHome, pending, pendingDescription, onResolved }} />
   if (!publicView) return body
   return (
     <>
@@ -110,6 +113,7 @@ function ScaffoldBody({
   addr,
   children,
   rail,
+  phoneRail,
   verification,
   refParam,
   sealedOk,
@@ -121,6 +125,7 @@ function ScaffoldBody({
   addr: RepoAddress
   children: (home: RepoHome, reload: (options?: HomeReloadOptions) => void) => ReactNode
   rail: boolean
+  phoneRail: 'all' | 'verification'
   verification: boolean
   refParam: string
   sealedOk: boolean
@@ -258,12 +263,18 @@ function ScaffoldBody({
         <PhoneCloneProvider>
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_296px]">
             <div className="min-w-0">{children(home, reload)}</div>
-            <RepoRail home={home} addr={addr} selected={selected} />
+            <RepoRail home={home} addr={addr} selected={selected} onPhones={phoneRail} />
           </div>
         </PhoneCloneProvider>
       ) : (
-        <div className="min-w-0 space-y-4">
-          {verification ? <RepoVerification home={home} selected={selected} /> : null}
+        // On a phone the content comes first and Verification follows it, as the rail does; a failed
+        // check still leads the page (RepoTrustBanner).
+        <div className="flex min-w-0 flex-col gap-4">
+          {verification ? (
+            <div className="order-last min-w-0 lg:order-none">
+              <RepoVerification home={home} selected={selected} />
+            </div>
+          ) : null}
           <div className="min-w-0">{children(home, reload)}</div>
         </div>
       )}

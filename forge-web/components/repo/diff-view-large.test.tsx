@@ -106,6 +106,14 @@ describe('DiffView large and generated files', () => {
     expect(file(2).textContent).toContain('+10')
   })
 
+  it('lists the files of a change of several, not of one (w30)', async () => {
+    await show()
+    expect(el.querySelector('[data-testid="diff-totals"]')).not.toBeNull()
+    await act(async () => root.render(<DiffView key="one" sides={{} as DiffSides} changes={[SMALL]} truncated={false} />))
+    expect(el.querySelector('[data-testid="diff-totals"]')).toBeNull()
+    expect(file(0).textContent).toContain(SMALL.path)
+  })
+
   it('"Load diff" shows the lines', async () => {
     await show()
     const button = held(1)!.querySelector('button')!

@@ -28,7 +28,7 @@ import { historyOf } from '@/lib/view/history-source'
 import { BrowseBoundary } from '@/components/repo/browse-boundary'
 import { GoToFileHotkey } from '@/components/repo/go-to-file'
 import { ReadErrorState, ResolvedTip } from '@/components/repo/resolved-tip'
-import { PathBreadcrumb } from '@/components/repo/path-breadcrumb'
+import { PATH_UNDER_ON_PHONES, PathBreadcrumb } from '@/components/repo/path-breadcrumb'
 import { RefDeletedState, RefSwitcher, unknownRefState } from '@/components/repo/ref-switcher'
 import { Button } from '@/components/ui/button'
 import { ScrollRegion } from '@/components/ui/scroll-region'
@@ -59,7 +59,7 @@ export function BlameContent({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <RefSwitcher home={home} addr={addr} current={selected} path={path} />
-        <PathBreadcrumb addr={addr} path={path} refParam={refParam} />
+        <PathBreadcrumb addr={addr} path={path} refParam={refParam} className={PATH_UNDER_ON_PHONES} />
         <PathActions addr={addr} path={path} refParam={refParam} show={['code', 'history']} />
       </div>
       <BrowseBoundary repo={home.repo} addr={addr}>
@@ -491,7 +491,6 @@ export function BlameTable({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-[12px] text-anvil-500 dark:border-anvil-800 dark:bg-anvil-900 dark:text-anvil-400" data-testid="blame-summary">
         <span title="Computed in your browser from the file’s history. For authoritative results on repeated or moved lines, run git blame --first-parent.">
           {plural(lines.length, 'line')} · {plural(owning, 'commit')}
-          {result.versions > 0 ? ` · ${plural(result.versions, 'version')} compared` : null}
         </span>
         {boundary !== null ? (
           <span className="text-caution-700 dark:text-caution-400" data-testid={stopped ? 'blame-stopped' : 'blame-partial'}>

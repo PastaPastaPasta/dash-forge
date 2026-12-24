@@ -10,7 +10,7 @@
  */
 
 import Link from 'next/link'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { GitCommit, ListChecks, Tag } from 'lucide-react'
 import type { BrowseReader } from '@/lib/browse'
 import { membersLane, readMembershipsCached, repoContractIds, repoKey, type RepoRef } from '@/lib/repo'
@@ -18,7 +18,7 @@ import { readCheckRuns, summarizeChecks } from '@/lib/repo/checks'
 import { blindBook } from '@/lib/repo/members-blinds'
 import { isApprover } from '@/lib/rules/v2'
 import type { DiffSides, RepoHome } from '@/lib/view'
-import { commitSubject, loadCommitChanges, PackUnavailableError, type CommitObject } from '@/lib/view'
+import { CommitIdError, commitSubject, loadCommitChanges, PackUnavailableError, type CommitObject } from '@/lib/view'
 import { sealMembersOids } from '@/lib/view/private-nav'
 import { commitPeople } from '@/lib/view/commit-people'
 import { Time } from '@/components/repo/byline'
@@ -39,7 +39,8 @@ import { LinkifiedText } from '@/components/markdown-view'
 import { sourceUrl, useRepoLinks } from '@/components/repo/target-href'
 import { cn } from '@/lib/utils'
 
-export function CommitContent({ home, addr, oid }: { home: RepoHome; addr: RepoAddress; oid: string }): JSX.Element {
+/** `onMissing`: told when the id names no commit here (the page then has nothing for Verification to attest). */
+export function CommitContent({ home, addr, oid, onMissing }: { home: RepoHome; addr: RepoAddress; oid: string; onMissing?: (missing: boolean) => void }): JSX.Element {
   if (!oid) return <EmptyState icon={GitCommit} title="No commit addressed" body="Add &oid= to the URL." />
   return (
     <BrowseBoundary
@@ -48,7 +49,7 @@ export function CommitContent({ home, addr, oid }: { home: RepoHome; addr: RepoA
       unreachable={(card) => <CodeUnreadable oid={oid} repo={home.repo} notice={card} />}
       whileLoading={<ReachHold home={home} oid={oid} />}
     >
-      {(reader, retry) => <Body reader={reader} retry={retry} oid={oid} addr={addr} home={home} />}
+      {(reader, retry) => <Body reader={reader} retry={retry} oid={oid} addr={addr} home={home} onMissing={onMissing} />}
     </BrowseBoundary>
   )
 }
@@ -89,12 +90,17 @@ function CodeUnreadable({ oid, repo, notice }: { oid: string; repo: RepoRef; not
   )
 }
 
-function Body({ reader, retry, oid, addr, home }: { reader: BrowseReader; retry: () => void; oid: string; addr: RepoAddress; home: RepoHome }): JSX.Element {
+function Body({ reader, retry, oid, addr, home, onMissing }: { reader: BrowseReader; retry: () => void; oid: string; addr: RepoAddress; home: RepoHome; onMissing?: (missing: boolean) => void }): JSX.Element {
   const repo = home.repo
   const links = useRepoLinks(addr, home.description)
   // The branch this commit was opened from (the log's links): its parents are looked for there too.
   const branch = useParam('branch')
   const { data, loading, error, cause } = useAsync(() => loadCommitChanges(reader, oid), [oid])
+  const noCommit = !loading && cause instanceof CommitIdError
+  useEffect(() => {
+    onMissing?.(noCommit)
+    return () => onMissing?.(false)
+  }, [noCommit, onMissing])
   // Whether the commit is in the proven history of the branch it was opened from (else the default), for the Verification card.
   useCommitReachCheck(reader, home, oid, { loading, ...(data && !error ? { full: data.oid } : {}) })
   const sides = useMemo<DiffSides>(() => ({ base: reader, head: reader }), [reader])

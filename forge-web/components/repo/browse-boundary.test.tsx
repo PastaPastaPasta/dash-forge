@@ -40,20 +40,19 @@ const ready = (why: { behind: boolean; unreachable: boolean }): Record<string, u
 const render = (): void => act(() => root.render(<BrowseBoundary repo={REPO}>{() => <p>files</p>}</BrowseBoundary>))
 
 describe('BrowseBoundary: why the published index was not used', () => {
-  it('says an index that did not answer could not be fetched or read, not that it falls short', () => {
+  it('says so when the index cannot be read now', () => {
     state = ready({ behind: false, unreachable: true })
     render()
-    expect(el.textContent).toContain("this repo's browse index could not be fetched or read right now.")
-    expect(el.textContent).not.toContain("doesn't cover")
+    expect(el.textContent).toContain("This repo's browse index can't be read right now")
   })
 
-  it('keeps its words for an index that falls short and for one never published', () => {
+  it('says nothing for an index a push has not reached yet, or one never published (w30)', () => {
     state = ready({ behind: true, unreachable: false })
     render()
-    expect(el.textContent).toContain("this repo's browse index doesn't cover everything stored yet.")
+    expect(el.textContent).toBe('files')
     state = ready({ behind: false, unreachable: false })
     render()
-    expect(el.textContent).toContain("this repo's browse index hasn't been published yet.")
+    expect(el.textContent).toBe('files')
   })
 
   it('offers the load with the same distinction', () => {
@@ -92,10 +91,8 @@ describe('BrowseBoundary: hold', () => {
     state = { kind: 'ready', reader: readerB, version: 'b', local: true, behind: true, unreachable: false, unavailable: [] }
     view(true)
     expect(mounts).toEqual(['A'])
-    expect(el.textContent).not.toContain('Viewing a copy')
 
     view(false)
     expect(mounts).toEqual(['A', 'B'])
-    expect(el.textContent).toContain('Viewing a copy')
   })
 })
