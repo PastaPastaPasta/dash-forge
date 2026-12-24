@@ -3,7 +3,8 @@
 /**
  * The Clone card on phones. The rail drops under the content below `lg`, which on the repo home
  * puts Clone under the whole README; the home claims it instead ({@link PhoneCloneBox}, above
- * the README) and the rail leaves it out. Desktop keeps it in the rail.
+ * the README) and the rail leaves it out. It starts folded there: a phone reads, it rarely clones.
+ * Desktop keeps it in the rail, open.
  */
 
 import { createContext, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
@@ -14,7 +15,7 @@ import type { RepoAddress } from '@/hooks/use-query-param'
 import type { RepoHome, SelectedRef } from '@/lib/view'
 
 /** Tailwind's `lg`: where the rail sits beside the content. */
-const RAIL_BESIDE = 1024
+export const RAIL_BESIDE = 1024
 
 interface Claim {
   readonly claimed: boolean
@@ -49,5 +50,5 @@ export function PhoneCloneBox({ home, addr, selected }: { home: RepoHome; addr: 
     setClaimed(true)
     return () => setClaimed(false)
   }, [shown, setClaimed])
-  return shown ? <CloneBox home={home} addr={addr} selected={selected} /> : null
+  return shown ? <CloneBox home={home} addr={addr} selected={selected} folded /> : null
 }

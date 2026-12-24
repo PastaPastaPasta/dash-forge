@@ -23,6 +23,7 @@ import { CommitCell, SearchOlderHistory, useLastCommits } from '@/components/rep
 import { PathBreadcrumb } from '@/components/repo/path-breadcrumb'
 import { PathActions } from '@/components/repo/path-actions'
 import { RefDeletedState, RefSwitcher, unknownRefState } from '@/components/repo/ref-switcher'
+import { buttonClass } from '@/components/ui/button'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { useViewerRole } from '@/hooks/use-repo-chrome'
@@ -65,8 +66,8 @@ export function TreeContent({
       <div className="flex flex-wrap items-center gap-2">
         <RefSwitcher home={home} addr={addr} current={selected} path={path} />
         <PathBreadcrumb addr={addr} path={path} refParam={refParam} />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div ref={setGoToFileSlot} className="contents" />
+        <div className="flex basis-full flex-wrap items-center gap-2 sm:ml-auto sm:basis-auto sm:flex-nowrap">
+          <div ref={setGoToFileSlot} className="min-w-0 flex-1 sm:flex-none" />
           {editAccess.allowed ? (
             <Link
               href={repoHref('/repo/new', addr, { ...(path ? { path } : {}), ...(refParam ? { ref: refParam } : {}) })}
@@ -140,7 +141,18 @@ function DirBody({
   const rootTree = useCallback(() => rootTreeOf(reader, tip), [reader, tip])
   if (loading) return <LoadingBlock label="Reading tree" />
   if (isMissingPathError(error)) {
-    return <EmptyState icon={FolderOpen} title="Directory not found on this ref" body={`${path} does not exist here. Pick another branch or tag, or browse from the repo root.`} />
+    return (
+      <EmptyState
+        icon={FolderOpen}
+        title="Directory not found on this ref"
+        body={`${path} does not exist here. It may be on another branch or tag.`}
+        action={
+          <Link href={repoHref('/repo', addr, refParam ? { ref: refParam } : {})} className={buttonClass({ variant: 'primary' })}>
+            Browse files
+          </Link>
+        }
+      />
+    )
   }
   if (error) return <ReadErrorState cause={cause} retry={retry} addr={addr} repo={repo} />
   if (!data) return <LoadingBlock />

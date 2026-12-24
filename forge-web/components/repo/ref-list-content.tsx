@@ -42,6 +42,7 @@ import { EmptyState } from '@/components/ui/states'
 import { RefDate, TagCommit, useTagPeeler } from '@/components/repo/tag-commit'
 import { Input } from '@/components/ui/input'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
+import { cn } from '@/lib/utils'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { DeleteBranchButton, NewBranchButton, RestoreBranchButton, useBranchAdmin, useDeletedHere } from '@/components/repo/branch-admin'
 
@@ -105,7 +106,42 @@ function membersKeyHolders(home: RepoHome): number {
   return new Set(session.members.filter((m) => m.role !== 'bot').map((m) => m.identity)).size
 }
 
-export function RefListContent({
+/** Branches and tags are one list in two parts: each page says which it is and links the other. */
+function RefTabs({ addr, kind }: { addr: RepoAddress; kind: keyof typeof KIND }): JSX.Element {
+  const tab = (of: keyof typeof KIND, label: string): JSX.Element => {
+    const Icon = KIND[of].icon
+    const here = of === kind
+    return (
+      <Link
+        href={repoHref(`/repo/${of}`, addr)}
+        aria-current={here ? 'page' : undefined}
+        className={cn(
+          'inline-flex items-center gap-1.5 rounded px-3 py-1 text-dense font-medium coarse:min-h-10',
+          here ? 'bg-white text-anvil-900 shadow-sm dark:bg-anvil-750 dark:text-anvil-50' : 'text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50',
+        )}
+      >
+        <Icon className="h-3.5 w-3.5" aria-hidden /> {label}
+      </Link>
+    )
+  }
+  return (
+    <nav aria-label="Branches and tags" className="mb-4 inline-flex rounded-md bg-anvil-100 p-0.5 dark:bg-anvil-850" data-testid="ref-tabs">
+      {tab('branches', 'Branches')}
+      {tab('tags', 'Tags')}
+    </nav>
+  )
+}
+
+export function RefListContent(props: Parameters<typeof RefList>[0]): JSX.Element {
+  return (
+    <div>
+      <RefTabs addr={props.addr} kind={props.kind} />
+      <RefList {...props} />
+    </div>
+  )
+}
+
+function RefList({
   home,
   addr,
   kind,

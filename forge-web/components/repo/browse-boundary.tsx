@@ -187,11 +187,13 @@ export function BrowseBoundary({
     )
     if (!ready.local) return body
     return (
-      <div>
-        <p className="mb-3 text-dense text-anvil-500 dark:text-anvil-400">
-          Viewing a copy loaded into your browser — this repo&apos;s browse index{' '}
-          {ready.unreachable ? 'could not be fetched or read right now' : ready.behind ? "doesn't cover everything stored yet" : "hasn't been published yet"}.
-        </p>
+      <div data-testid="local-copy">
+        {/* An index a push has not reached yet is routine, and the copy read instead is checked the same way: nothing to say. */}
+        {ready.unreachable ? (
+          <p className="mb-3 text-dense text-anvil-500 dark:text-anvil-400" data-testid="index-unreachable">
+            This repo&apos;s browse index can&apos;t be read right now, so this page may load more slowly.
+          </p>
+        ) : null}
         <PackNotices packs={ready.unavailable} />
         {body}
       </div>

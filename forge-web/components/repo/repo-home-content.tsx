@@ -273,8 +273,8 @@ function RootBody({
           {commitCountLabel(commits.data)}
         </Link>
         <UpdatedNote oid={updated} />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <GoToFile reader={reader} repoKey={key} tipOid={tipOid} rootTree={rootTreeOf} addr={addr} refParam={refParam} />
+        <div className="flex basis-full items-center gap-2 sm:ml-auto sm:basis-auto">
+          <GoToFile reader={reader} repoKey={key} tipOid={tipOid} rootTree={rootTreeOf} addr={addr} refParam={refParam} className="min-w-0 flex-1 sm:flex-none" />
           {editAccess.allowed ? (
             <Link
               href={repoHref('/repo/new', addr, refParam ? { ref: refParam } : {})}

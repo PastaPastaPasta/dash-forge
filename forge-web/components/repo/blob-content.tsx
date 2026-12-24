@@ -42,12 +42,13 @@ import {
 import { useAsync } from '@/hooks/use-async'
 import { BrowseBoundary } from '@/components/repo/browse-boundary'
 import { GoToFileHotkey } from '@/components/repo/go-to-file'
-import { PathBreadcrumb } from '@/components/repo/path-breadcrumb'
+import { PATH_UNDER_ON_PHONES, PathBreadcrumb } from '@/components/repo/path-breadcrumb'
 import { PathActions } from '@/components/repo/path-actions'
 import { RefDeletedState, RefSwitcher, unknownRefState } from '@/components/repo/ref-switcher'
 import { Oid } from '@/components/ui/oid'
 import { ScrollRegion } from '@/components/ui/scroll-region'
 import { Button } from '@/components/ui/button'
+import { buttonClass } from '@/components/ui/button'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
 import { ReadErrorState, ResolvedTip } from '@/components/repo/resolved-tip'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
@@ -169,7 +170,7 @@ export function BlobContent({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <RefSwitcher home={home} addr={addr} current={selected} path={path} />
-        <PathBreadcrumb addr={addr} path={path} refParam={refParam} />
+        <PathBreadcrumb addr={addr} path={path} refParam={refParam} className={PATH_UNDER_ON_PHONES} />
         {path ? <PathActions addr={addr} path={path} refParam={refParam} show={canBlame ? ['blame', 'history'] : ['history']} /> : null}
       </div>
       <BrowseBoundary repo={home.repo} addr={addr} hold={hold}>
@@ -285,9 +286,11 @@ function BlobBody({
   // Preview / Code: an SVG (image and text), or a Markdown file shown in full.
   const toggles = (shown?.kind === 'image' && data?.text != null) || (shown?.kind === 'text' && markdown)
   // A binary file (a raster image too) or one too large to blame is offered no Blame (QW-060).
+  const missing = isMissingPathError(error)
   useEffect(() => {
-    if (data !== null) onBlameable?.(blameable(data.bytes.length, data.text))
-  }, [data, onBlameable])
+    if (missing) onBlameable?.(false)
+    else if (data !== null) onBlameable?.(blameable(data.bytes.length, data.text))
+  }, [data, missing, onBlameable])
   const downloadHref = useObjectUrl(data?.bytes, 'application/octet-stream')
   // Raw shows text in a tab (text/plain runs no script, even for HTML content).
   const isText = data != null && (data.text !== null || shown?.kind === 'confirm-large')
@@ -299,7 +302,18 @@ function BlobBody({
   if (loading || isDir) return <LoadingBlock label={isDir ? 'Opening the directory' : 'Reconstructing blob'} />
   // A missing path is deterministic (common right after a ref switch) — no point retrying.
   if (isMissingPathError(error)) {
-    return <EmptyState icon={FileText} title="File not found on this ref" body={`${path} does not exist here. Pick another branch or tag, or browse the tree.`} />
+    return (
+      <EmptyState
+        icon={FileText}
+        title="File not found on this ref"
+        body={`${path} does not exist here. It may be on another branch or tag.`}
+        action={
+          <Link href={repoHref('/repo', addr, refParam ? { ref: refParam } : {})} className={buttonClass({ variant: 'primary' })}>
+            Browse files
+          </Link>
+        }
+      />
+    )
   }
   if (error) return <ReadErrorState cause={cause} retry={retry} addr={addr} repo={repo} />
   if (!data || !display) return <LoadingBlock />
@@ -315,13 +329,15 @@ function BlobBody({
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-t-lg border-b border-anvil-200 bg-anvil-50 px-3 py-2 text-dense sm:px-4 dark:border-anvil-800 dark:bg-anvil-900">
         <div className="flex min-w-0 items-center gap-2">
           <FileText className="h-3.5 w-3.5 shrink-0 text-anvil-600 dark:text-anvil-300" aria-hidden />
-          <span className="truncate font-mono font-medium text-anvil-900 dark:text-anvil-50">{name}</span>
+          {/* The path just above ends in the same name: on a phone the stats and buttons take the line. */}
+          <span className="hidden truncate font-mono font-medium text-anvil-900 sm:inline dark:text-anvil-50">{name}</span>
           <span className="shrink-0 text-anvil-600 dark:text-anvil-300" data-testid="blob-stats">
             {lineCount === null ? null : `${lineCount.toLocaleString('en-US')} ${lineCount === 1 ? 'line' : 'lines'} · `}
             {formatBytes(data.bytes.length)}
           </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {/* At the right edge even when wrapped, so the menu under "…" opens inside the screen. */}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {toggles ? (
             <div className="inline-flex rounded-md border border-anvil-200 p-0.5 text-[12px] dark:border-anvil-750" role="group" aria-label="View">
               {(['Preview', 'Code'] as const).map((label) => (
