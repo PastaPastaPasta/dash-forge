@@ -32,8 +32,8 @@ interface RefEntry {
   readonly index: number
 }
 
-/** A commit id, or a ref with steps back from it (`main~5`, `HEAD^`). */
-const COMMIT_LIKE = /^(?=.*\d)[0-9a-f]{7,64}$|[~^]/i
+/** A commit id (digits alone are a date in a tag as often), or a ref with steps back from it (`main~5`, `HEAD^`). */
+const COMMIT_LIKE = /^(?=.*\d)(?=.*[a-f])[0-9a-f]{7,64}$|[~^]/i
 
 /** A side of a comparison to choose, rather than the page's own ref. */
 export interface RefPick {
@@ -213,7 +213,7 @@ export function RefSwitcher({
       {open ? (
         <>
           <div className="fixed inset-0 z-10" aria-hidden onClick={close} />
-          <div className="absolute left-0 z-20 mt-1 w-72 max-w-[calc(100vw-7.5rem)] rounded-lg border border-anvil-200 bg-white shadow-lg sm:max-w-none dark:border-anvil-750 dark:bg-anvil-900">
+          <div className={cn('absolute left-0 z-20 mt-1 w-72 rounded-lg border border-anvil-200 bg-white shadow-lg dark:border-anvil-750 dark:bg-anvil-900', pick !== undefined && 'max-w-[calc(100vw-7.5rem)] sm:max-w-none')}>
             <div className="relative border-b border-anvil-100 p-1.5 dark:border-anvil-850">
               <Search className="pointer-events-none absolute left-4 top-4 h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
               {/* Focused on open, so typing narrows the list immediately. */}
