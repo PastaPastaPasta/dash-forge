@@ -153,7 +153,7 @@ function ComparePicker({
 
 /** Nothing chosen to compare yet: the repo's other branches, one tap away. */
 function ChooseHead({ home, addr, base, baseParam }: { home: RepoHome; addr: RepoAddress; base: SelectedRef; baseParam: string }): JSX.Element {
-  const others = home.branches.filter((b) => isLive(b) && branchName(b.refName) !== base.name).slice(0, SUGGESTED_BRANCHES)
+  const others = home.branches.filter((b) => isLive(b) && (base.isTag || branchName(b.refName) !== base.name)).slice(0, SUGGESTED_BRANCHES)
   return (
     <EmptyState
       icon={GitCompare}

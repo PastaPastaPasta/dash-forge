@@ -59,6 +59,12 @@ describe('CompareContent', () => {
     expect(el.querySelector('[data-testid="compare-swap"]')).toBeNull()
   })
 
+  it('a tag as the base still offers the branch of the same name', () => {
+    Object.assign(params, { base: 'tags/main' })
+    act(() => root.render(<CompareContent home={{ ...home, tags: [ref('refs/tags/main')] } as unknown as RepoHome} addr={addr} />))
+    expect([...el.querySelectorAll('[data-testid="compare-suggestions"] a')].map((a) => a.textContent)).toEqual(['main', 'dev', 'fix'])
+  })
+
   it('each picker changes its own side, and Swap turns them round', () => {
     render({ base: 'main', head: 'dev' })
     expect(options('Base').map((q) => [q['base'], q['head']])).toEqual([['main', 'dev'], ['dev', 'dev'], ['fix', 'dev']])

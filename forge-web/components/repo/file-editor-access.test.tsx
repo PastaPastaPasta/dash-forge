@@ -14,7 +14,6 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: null, ready: false, network: 'testnet' }) }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role: viewer.role, known: true }) }))
 vi.mock('@/components/sign-in-button', () => ({ SignInButton: () => <button type="button">{auth.locked ? 'Unlock' : 'Sign in'}</button> }))
-vi.mock('@/components/repo/propose-edit', () => ({ ProposeEditButton: () => <button type="button">Edit in your fork</button> }))
 
 vi.mock('@/hooks/use-public-view', () => ({ usePublicView: () => [view.asPublic, () => undefined] }))
 
@@ -47,8 +46,8 @@ afterEach(() => {
   act(() => root.unmount())
   el.remove()
 })
-const render = (mode: 'edit' | 'new', of = home()): void =>
-  act(() => root.render(<FileEditor mode={mode} home={of} addr={{ owner: 'o', name: 'proj' } as never} initialPath={mode === 'edit' ? 'a.js' : ''} />))
+const render = (mode: 'edit' | 'new', of = home(), refParam = ''): void =>
+  act(() => root.render(<FileEditor mode={mode} home={of} addr={{ owner: 'o', name: 'proj' } as never} initialPath={mode === 'edit' ? 'a.js' : ''} refParam={refParam} />))
 const buttons = (): (string | undefined)[] => [...el.querySelectorAll('button, a')].map((b) => b.textContent?.trim())
 
 describe('FileEditor without write access', () => {
@@ -70,17 +69,24 @@ describe('FileEditor without write access', () => {
     expect(el.textContent).toContain('Checking permissions')
   })
 
-  it('signed in without push access: the edit goes to their fork', () => {
+  it('signed in without push access: back to the file, whose Edit opens their fork', () => {
     auth.identity = 'ME'
     render('edit')
     expect(el.textContent).toContain('Suggest a change')
-    expect(buttons()).toEqual(['Edit in your fork', 'Back to file'])
+    expect(buttons()).toEqual(['Open the file'])
   })
 
   it('a member viewing as the public is not told to sign in', () => {
     view.asPublic = true
     render('edit')
     expect(el.textContent).toContain('Cannot edit file')
+  })
+
+  it('a tag or a commit asks for a branch, not a sign-in that would be refused next', () => {
+    render('edit', { ...home(), tags: [{ ...main, refName: 'refs/tags/v1' }] } as unknown as RepoHome, 'tags/v1')
+    expect(el.textContent).toContain('Switch to a branch to edit files.')
+    render('edit', home(), 'b'.repeat(40))
+    expect(el.textContent).toContain('Switch to a branch to edit files.')
   })
 
   it('keeps the plain refusal where nothing would open the editor', () => {

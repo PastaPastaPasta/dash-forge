@@ -20,7 +20,6 @@ import { BrowseBoundary } from '@/components/repo/browse-boundary'
 import { GUTTER_TEXT } from '@/components/repo/diff-view'
 import { fileEditAccess, type EditableAccess } from '@/components/repo/file-edit-access'
 import { FileCommitPanel } from '@/components/repo/file-commit-panel'
-import { ProposeEditButton } from '@/components/repo/propose-edit'
 import { ReadErrorState, ResolvedTip } from '@/components/repo/resolved-tip'
 import { RefDeletedState, unknownRefState } from '@/components/repo/ref-switcher'
 import { SignInButton } from '@/components/sign-in-button'
@@ -177,19 +176,22 @@ export function FileEditor({
 
   if (!access.allowed) {
     const icon = mode === 'new' ? FilePlus : FileCode2
-    const back = (variant: 'primary' | 'outline'): JSX.Element => (
+    const back = (variant: 'primary' | 'outline', label = mode === 'edit' ? 'Back to file' : 'Back to repo'): JSX.Element => (
       <Link href={backHref} className={buttonClass({ variant })}>
-        {mode === 'edit' ? 'Back to file' : 'Back to repo'}
+        {label}
       </Link>
     )
+    const archived = home.config?.archived === true
+    // A tag or a commit takes no edits from anyone: signing in would only meet the next refusal.
+    const fixedRef = selected.isTag || selected.pinned !== undefined
     // Signed out or locked, the role is unknown, not refused: a member's own editor link must open once they are back.
-    if (identity === null && !publicView && home.config?.archived !== true) {
+    if (identity === null && !publicView && !archived && !fixedRef) {
       const task = mode === 'new' ? 'add a file' : 'edit this file'
       return (
         <EmptyState
           icon={icon}
           title={`${locked ? 'Unlock' : 'Sign in'} to ${task}`}
-          body={locked ? 'Your session in this browser is locked. The editor opens here once you unlock it.' : 'The editor opens here once you are signed in.'}
+          body={locked ? 'Your session in this browser is locked. Unlock it to go on here.' : 'You go on here once you are signed in.'}
           action={
             <div className="flex flex-wrap justify-center gap-2" data-testid="editor-sign-in">
               <SignInButton />
@@ -199,24 +201,12 @@ export function FileEditor({
         />
       )
     }
-    const canPropose =
-      mode === 'edit' && identity !== null && role === null && home.repo.visibility === 'public' && home.config?.archived !== true && !selected.isTag && selected.pinned === undefined && selected.name === home.defaultBranch
-    if (canPropose) {
-      return (
-        <EmptyState
-          icon={icon}
-          title="Suggest a change"
-          body={`You can't push to ${home.repo.name}. Edit ${initialPath} in your own fork, and your commit becomes a pull request here.`}
-          action={
-            <div className="flex flex-wrap justify-center gap-2" data-testid="editor-propose">
-              <ProposeEditButton home={home} path={initialPath} className={buttonClass({ variant: 'primary' })} />
-              {back('outline')}
-            </div>
-          }
-        />
-      )
+    // The file's page offers Edit in a fork, and only for a file the editor can open: forking costs, so not from here.
+    if (mode === 'edit' && identity !== null && role === null && home.repo.visibility === 'public' && !archived && !fixedRef && selected.name === home.defaultBranch) {
+      return <EmptyState icon={icon} title="Suggest a change" body={`You can't push to ${home.repo.name}. Open the file and choose Edit to change it in your own fork.`} action={back('primary', 'Open the file')} />
     }
-    return <EmptyState icon={icon} title={mode === 'new' ? 'Cannot create file' : 'Cannot edit file'} body={access.reason} action={back('primary')} />
+    const reason = fixedRef && !archived ? 'Switch to a branch to edit files.' : access.reason
+    return <EmptyState icon={icon} title={mode === 'new' ? 'Cannot create file' : 'Cannot edit file'} body={reason} action={back('primary')} />
   }
 
   // Empty repo initial commit: skip BrowseBoundary (there are no stored packs yet).
