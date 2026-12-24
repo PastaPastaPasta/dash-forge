@@ -205,7 +205,7 @@ export function RefSwitcher({
           pick !== undefined && 'mr-0 w-full min-w-0 max-w-full sm:w-auto sm:min-w-[11rem] sm:max-w-xs',
         )}
       >
-        <CurrentIcon className="h-3.5 w-3.5 text-anvil-600 dark:text-anvil-300" aria-hidden />
+        <CurrentIcon className="h-3.5 w-3.5 shrink-0 text-anvil-600 dark:text-anvil-300" aria-hidden />
         <span className={cn('min-w-0 truncate font-mono', pick === undefined && 'max-w-[180px]')}>{current?.name ?? 'Choose…'}</span>
         <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 text-anvil-600 dark:text-anvil-300" aria-hidden />
       </button>
