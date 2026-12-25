@@ -51,6 +51,11 @@ const TITLES: Readonly<Record<StepId, string>> = {
 
 /** `cap: null`: sized from the estimate for the chosen storage (a typed or linked cap wins). `storage: null`: Pinata. */
 const DEFAULT_CLI: { name: string | null; collab: boolean; cap: string | null; storage: MirrorCliStorage | null } = { name: null, collab: false, cap: null, storage: null }
+/** The command-line settings an address carries. */
+function cliFrom(params: URLSearchParams | null): typeof DEFAULT_CLI {
+  if (params === null) return DEFAULT_CLI
+  return { name: params.get('name'), collab: params.get('collab') === '1', cap: params.get('cap'), storage: parseCliStorage(params.get('storage')) }
+}
 const MIRROR_PARAMS = ['way', 'repo', 'name', 'collab', 'cap', 'storage']
 
 /** Keep Next's router tree intact and tolerate Safari's history write limit. */
@@ -178,7 +183,7 @@ export function MirrorWizard(): JSX.Element {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     setQuery(params)
-    setCli({ name: params.get('name'), collab: params.get('collab') === '1', cap: params.get('cap'), storage: parseCliStorage(params.get('storage')) })
+    setCli(cliFrom(params))
   }, [setQuery])
   const [reopened, setReopened] = useState<StepId | null>(null)
   // The runner key's `dfk1:` value lives only here, in this tab, until it is pasted into GitHub,
@@ -233,7 +238,11 @@ export function MirrorWizard(): JSX.Element {
         const asked = now.github === null ? askedRepo(queryRef.current) : null
         const other = asked !== null && next.github !== null && !sameGithubName(asked, next.github) ? asked : null
         show(other !== null && nothingPending(next) ? startOn(queryRef.current, openedAt.current) : next)
-        setOtherAsked(other !== null && !nothingPending(next) ? other : null)
+        if (other !== null && !nothingPending(next)) {
+          setOtherAsked(other)
+          // The address's settings are for the repository it names, never for the setup shown.
+          setCli(DEFAULT_CLI)
+        }
         setLoaded(identity)
       },
       () => live && setLoaded(identity),
@@ -271,6 +280,7 @@ export function MirrorWizard(): JSX.Element {
     setOtherAsked(null)
     openedAt.current = Date.now()
     setFresh((n) => n + 1)
+    setCli(cliFrom(queryRef.current))
     show(startOn(queryRef.current, openedAt.current))
   }
 
@@ -280,10 +290,11 @@ export function MirrorWizard(): JSX.Element {
   useEffect(() => {
     // No way chosen yet: a `?repo=` from a GitHub address stays until one is (sign-out clears it).
     if (!settled || query === null || progress.way === null) return
+    // A link naming another repository keeps its address until that question is settled.
+    if (keepAddress) return
     // The Action path resumes from this identity's saved progress, never from the address.
     if (progress.way === 'action' || progress.github?.private === true) {
-      // A link naming another repository keeps its address until that question is settled.
-      if (!keepAddress) clearMirrorUrl()
+      clearMirrorUrl()
       return
     }
     const timer = setTimeout(() => {

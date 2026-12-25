@@ -447,6 +447,24 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     expect(saves).toEqual([])
   })
 
+  it('uses a command-line link’s settings for the repository it names only', async () => {
+    const link = '?way=cli&repo=alice/new&name=new-copy&cap=9&collab=1'
+    window.history.replaceState({ __NA: true }, '', `/mirror/${link}`)
+    savedAnswers.patch = { way: 'cli' }
+    savedAnswers.realGithub = true
+    await renderAs(A)
+    await act(async () => vi.advanceTimersByTime(400))
+    expect(host.textContent).toContain('dg import github.com/octo/repo')
+    expect(host.textContent).not.toContain('new-copy')
+    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).not.toBe('9')
+    expect(window.location.search).toBe(link)
+    await act(async () => button('Mirror alice/new instead').click())
+    await flush()
+    await act(async () => button('Continue').click())
+    expect(host.textContent).toContain('dg import github.com/alice/new --repo new-copy')
+    expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('9')
+  })
+
   it('never leaves the setup in hand for the link’s repository on its own', async () => {
     window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
     await renderAs(A)
