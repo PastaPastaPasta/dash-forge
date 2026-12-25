@@ -42,8 +42,10 @@ import {
   fullPattern,
   parseTopics,
   matchList,
+  mayOverlap,
   patternLabel,
   patternMatches,
+  patternSubject,
   patternsProblem,
   previewConfig,
   previewRepoEdit,
@@ -59,6 +61,7 @@ import {
   topicsProblem,
   updateConfig,
   type ConfigChange,
+  type PatternLabel,
   type RepoDocEdit,
 } from '@/lib/repo'
 import { MAX_TOPICS, topicChanges } from '@/lib/repo/settings'
@@ -539,7 +542,7 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
 // ---------------------------------------------------------------------------------------------
 
 /** What a pattern covers, under its name: "Branch", "Tags · v1.0, v1.1", "No match yet". */
-function patternNote({ kind, exact }: ReturnType<typeof patternLabel>, hits: readonly string[]): string {
+function patternNote({ kind, exact }: PatternLabel, hits: readonly string[]): string {
   if (kind === 'all' || kind === 'raw') return hits.length === 0 ? 'No match yet' : matchList(hits)
   const what = kind === 'branch' ? 'Branch' : 'Tag'
   if (hits.length === 0) return `${what} · no match yet`
@@ -571,6 +574,7 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
           <ul aria-label="Protected patterns" className="-my-1 divide-y divide-anvil-100 dark:divide-anvil-850">
             {patterns.map((p) => {
               const label = patternLabel(p)
+              const subject = patternSubject(p)
               return (
                 <li key={p} className="flex items-center gap-3 py-2" data-testid="protected-pattern" data-pattern={p}>
                   <ShieldCheck className="h-4 w-4 shrink-0 text-anvil-400 dark:text-anvil-500" aria-hidden />
@@ -580,7 +584,7 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
                   </div>
                   {canEdit ? (
                     <RowMenu
-                      label={`Actions for ${label.name}`}
+                      label={`Actions for ${subject}`}
                       disabled={cfg.disabledReason !== null}
                       items={[
                         {
@@ -588,8 +592,8 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
                           destructive: true,
                           onSelect: () =>
                             cfg.ask({
-                              title: `Unprotect ${label.name}`,
-                              description: `Writers can push to ${label.kind === 'all' ? label.name.toLowerCase() : label.name} again. Pushes refused while it was protected stay refused.`,
+                              title: `Unprotect ${subject}`,
+                              description: `Writers can push to ${subject} again${mayOverlap(p, patterns) ? ', unless another rule covers it' : ''}. Pushes refused while it was protected stay refused.`,
                               change: { removePattern: p },
                               confirmLabel: 'Sign & unprotect',
                             }),
@@ -640,7 +644,7 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
             {candidate !== '' && problem === null ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <p className="text-[12px] text-anvil-600 dark:text-anvil-300" data-testid="pattern-preview">
-                  {preview.length === 0 ? 'Matches nothing yet' : `Protects ${matchList(preview)}`}
+                  {preview.length === 0 ? `${candidate} matches nothing yet` : `Protects ${matchList(preview)}`}
                 </p>
                 <CostPreview cost={cfg.cost({ addPatterns: [candidate] })} />
               </div>

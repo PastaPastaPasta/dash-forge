@@ -458,8 +458,10 @@ export {
   policyFromDocs,
   parseTopics,
   matchList,
+  mayOverlap,
   patternLabel,
   patternMatches,
+  patternSubject,
   patternsProblem,
   previewConfig,
   previewRepoEdit,
@@ -472,5 +474,6 @@ export {
   topicsProblem,
   updateConfig,
   type ConfigChange,
+  type PatternLabel,
   type RepoDocEdit,
 } from './settings'

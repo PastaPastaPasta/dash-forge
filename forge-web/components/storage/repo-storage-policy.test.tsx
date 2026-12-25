@@ -61,7 +61,7 @@ describe('the repo Storage section of a tab that needs an unlock', () => {
     await render(true)
     expect(q('storage-unlock')).toBeNull()
     expect(q('storage-unlock-above')).not.toBeNull()
-    expect(host.textContent).not.toMatch(/No storage set up/)
+    expect(host.textContent).not.toMatch(/goes to Dash Platform/)
   })
 
   it('says nothing about unlocking once the settings are open', async () => {

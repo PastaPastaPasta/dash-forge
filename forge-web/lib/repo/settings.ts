@@ -256,14 +256,36 @@ export function patternMatches(pattern: string, refNames: readonly string[]): st
   return refNames.filter((r) => matchesProtected(r, [pattern])).map((r) => r.replace(/^refs\/(heads|tags)\//, ''))
 }
 
+export interface PatternLabel {
+  readonly name: string
+  readonly kind: 'branch' | 'tag' | 'all' | 'raw'
+  readonly exact: boolean
+}
+
 /** How Settings names a protected pattern: a branch or tag by its short name, every tag as "All tags". */
-export function patternLabel(pattern: string): { readonly name: string; readonly kind: 'branch' | 'tag' | 'all' | 'raw'; readonly exact: boolean } {
+export function patternLabel(pattern: string): PatternLabel {
   if (pattern === 'refs/tags/**') return { name: 'All tags', kind: 'all', exact: false }
   if (pattern === 'refs/heads/**') return { name: 'All branches', kind: 'all', exact: false }
   const exact = !/[*?[\\]/.test(pattern)
-  if (pattern.startsWith('refs/heads/')) return { name: pattern.slice('refs/heads/'.length), kind: 'branch', exact }
-  if (pattern.startsWith('refs/tags/')) return { name: pattern.slice('refs/tags/'.length), kind: 'tag', exact }
-  return { name: pattern, kind: 'raw', exact }
+  const [, space, name] = /^refs\/(heads|tags)\/(.+)$/.exec(pattern) ?? []
+  if (name === undefined) return { name: pattern, kind: 'raw', exact }
+  return { name, kind: space === 'heads' ? 'branch' : 'tag', exact }
+}
+
+/** A pattern in a sentence, with its kind: "branch main", "tags v*", "all tags". */
+export function patternSubject(pattern: string): string {
+  const { name, kind, exact } = patternLabel(pattern)
+  if (kind === 'all') return name.toLowerCase()
+  if (kind === 'raw') return name
+  const many = kind === 'branch' ? 'branches' : 'tags'
+  return `${exact ? kind : many} ${name}`
+}
+
+/** Whether another of `patterns` may cover refs that `pattern` does: the same kind, or neither kind. */
+export function mayOverlap(pattern: string, patterns: readonly string[]): boolean {
+  const space = (p: string): string | undefined => /^refs\/(heads|tags)\//.exec(p)?.[1]
+  const own = space(pattern)
+  return patterns.some((p) => p !== pattern && (own === undefined || space(p) === undefined || space(p) === own))
 }
 
 /** "main", "main, dev and 3 more": a short list of matched names for one line. */

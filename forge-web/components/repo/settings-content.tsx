@@ -626,7 +626,7 @@ const BACKEND_NAME: Readonly<Record<RepoHome['backend']['kind'], string>> = {
   ipfs: 'IPFS',
   s3: "The owner's S3 storage",
   https: "The owner's web server",
-  mixed: "Dash Platform and the owner's storage",
+  mixed: 'Several storages',
 }
 
 /** The configured backend by name, its URIs, and what a push may do instead. */
@@ -641,7 +641,7 @@ function StorageBackend({ backend }: { backend: RepoHome['backend'] }): JSX.Elem
           ))}
         </ul>
       ) : null}
-      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">Set when the repo was created. A push by someone with their own storage set up goes there instead.</p>
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">The default for this repo. A push by someone with their own storage set up goes there instead.</p>
     </div>
   )
 }
