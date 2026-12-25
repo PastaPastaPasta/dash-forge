@@ -5,7 +5,7 @@
 # Self-hosting: services/forge-notify/docker-compose.yml and docs/hosting/forge-notify.md.
 # Base images are pinned by digest; bump them deliberately (the same pins as forge-relay).
 
-FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS builder
+FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
 # tenderdash-proto needs protoc >= 25; Debian's is older, so take the pinned upstream zip and
 # check it against the same digests .github/workflows/release.yml pins.
 ARG PROTOC_VERSION=28.3
@@ -38,7 +38,7 @@ ENV DASH_FORGE_BUILD_SHA=${DASH_FORGE_BUILD_SHA}
 RUN cargo build --locked --release -p forge-notify --features forge-core/vendored-openssl \
  && cp target/release/forge-notify /forge-notify
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 # curl: the container health check only.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
