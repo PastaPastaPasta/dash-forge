@@ -11,7 +11,7 @@
 # docs/guides/self-host-runner.md §Security.
 # Base images are pinned by digest; bump them deliberately (same pins as forge-relay's Dockerfile).
 
-FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS builder
+FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
 ARG PROTOC_VERSION=28.3
 RUN apt-get update \
  && apt-get install -y --no-install-recommends unzip cmake clang \
@@ -41,7 +41,7 @@ RUN cargo build --locked --release -p dg -p git-remote-dash -p forge-runner --fe
 
 # nektos/act, a pinned release. Its archive is checked against a digest pinned here (bump both
 # with ACT_VERSION; the digests match the release's checksums.txt for v0.2.89).
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS act
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS act
 ARG ACT_VERSION=0.2.89
 ARG ACT_SHA256_X86_64=0191d6f1f3b716b5c55820032605d05fc3c1cdbf581ebeff655019e5dd1524c0
 ARG ACT_SHA256_ARM64=daa8679ba9615a74d2d0cec321dc593f21948a2a11bb65862b063d8b930f4bcb
@@ -51,7 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && echo "${sum}  /tmp/act.tgz" | sha256sum -c - \
  && tar -xzf /tmp/act.tgz -C /usr/local/bin act && act --version
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git docker.io \
  && rm -rf /var/lib/apt/lists/* \
