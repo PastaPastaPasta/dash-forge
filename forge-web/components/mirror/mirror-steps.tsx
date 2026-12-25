@@ -76,6 +76,7 @@ import {
   type ActionHome,
   suggestForgeName,
   workflowRunsUrl,
+  editWorkflowUrl,
   workflowSecrets,
   workflowYaml,
   type GithubName,
@@ -469,6 +470,7 @@ export function RepoStep({
   firsts,
   mirrorCost,
   pricing,
+  onWriting,
   onDone,
 }: {
   sdk: EvoSDK | null
@@ -480,6 +482,8 @@ export function RepoStep({
   mirrorCost: MirrorCostState
   /** The storage picked in the step before: its price is the one shown. */
   pricing: { kind: 'bucket' | 'platform'; label: string }
+  /** Told while the repository is being created. */
+  onWriting?: (writing: boolean) => void
   /** `created`: the wizard made it just now (so it has no refs yet). */
   onDone: (repo: { repoId: string; name: string; visibility: 'public' | 'private' }, created: boolean) => void
 }): JSX.Element {
@@ -512,6 +516,7 @@ export function RepoStep({
     if (!guard.check(cost, 'core', 'create the mirror repository')) return
     setError(null)
     setProgress({})
+    onWriting?.(true)
     try {
       let privateCreate: PrivateCreate | undefined
       if (mustBePrivate) {
@@ -525,6 +530,8 @@ export function RepoStep({
     } catch (e) {
       setProgress(null)
       setError(guard.failed(e))
+    } finally {
+      onWriting?.(false)
     }
   }
 
@@ -747,6 +754,7 @@ export function KeyStep({
   suggestedBudget,
   firstRunDash,
   onMakingChange,
+  onWriting,
   onCreated,
   onDone,
 }: {
@@ -760,6 +768,8 @@ export function KeyStep({
   /** What the first run may need with the chosen storage (its cap: code and releases). */
   firstRunDash?: number
   onMakingChange?: (making: boolean) => void
+  /** Told while a key is being registered: its secret exists only once that ends. */
+  onWriting?: (writing: boolean) => void
   /** The new key's `dfk1:` value, while this tab holds it (it is never stored). */
   secret: string | null
   onCreated: (record: RunnerKeyRecord, secret: string) => void
@@ -794,6 +804,7 @@ export function KeyStep({
   const create = async (): Promise<void> => {
     if (credits === null || daysError !== null || !master.ready || tooPoor) return
     setError(null)
+    onWriting?.(true)
     try {
       const request = { budgetCredits: credits, expiresAt: Date.now() + dayCount * DAY_MS }
       const key = await createRunnerKey(master.take(), request)
@@ -803,6 +814,8 @@ export function KeyStep({
       )
     } catch (e) {
       setError(errorMessage(e))
+    } finally {
+      onWriting?.(false)
     }
   }
 
@@ -1203,8 +1216,13 @@ function RunLine({ run, now }: { run: ActionRun | null; now: number }): JSX.Elem
   )
 }
 
+/** How long after the first copy the page still says how long setup took. */
+const JUST_MIRRORED_MS = 10 * 60_000
+
 function minutes(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
+  if (s >= 172_800) return `${Math.floor(s / 86_400)} days`
+  if (s >= 3_600) return `${Math.floor(s / 3_600)} h ${String(Math.floor((s % 3_600) / 60)).padStart(2, '0')} min`
   return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`
 }
 
@@ -1247,7 +1265,7 @@ export function WaitStep({
   const followsSource = !sameGithubName(home, github)
   // A private source's Action runs in that private repository: GitHub shows its runs to members only.
   const runsHidden = github.private === true || home.hidden === true
-  const actionRun = useActionRun(home, progress.startedAt, refs === null && !runsHidden)
+  const actionRun = useActionRun(home, progress.startedAt, refs === null && progress.mirroredAt === null && !runsHidden)
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
@@ -1300,25 +1318,33 @@ export function WaitStep({
   }, [sdk, forge, identity, repo.name, repo.repoId, before, unlockScope])
 
   const href = `/repo/?owner=${encodeURIComponent(identity)}&name=${encodeURIComponent(repo.name)}`
-  if (refs) {
+  // Seen live once, it stays so: a return visit never waits for a first copy again.
+  if (refs !== null || mirroredAt !== null) {
     return (
       <div className="space-y-3" data-testid="mirror-live">
-        <p className="flex items-center gap-2 text-prose text-verify-700 dark:text-verify-400">
+        <h2 className="flex items-center gap-2 text-prose text-verify-700 dark:text-verify-400">
           <CheckCircle2 className="h-5 w-5" aria-hidden /> Your mirror is live
-        </p>
+        </h2>
         <p className="text-dense text-anvil-600 dark:text-anvil-300">
-          {plural(refs.branches, 'branch', 'branches')} and {plural(refs.tags, 'tag')} of github.com/{github.owner}/{github.name} are on Dash Platform, signed by your identity.
-          {mirroredAt !== null && progress.startedAt > 0 ? ` Set up in ${minutes(mirroredAt - progress.startedAt)}, from opening this page to the first mirrored push.` : ''}
+          {refs !== null
+            ? `${plural(refs.branches, 'branch', 'branches')} and ${plural(refs.tags, 'tag')} of github.com/${github.owner}/${github.name} are on Dash Platform, signed by your identity.`
+            : `github.com/${github.owner}/${github.name} is copied to ${repo.name}.`}
+          {mirroredAt !== null && progress.startedAt > 0 && now - mirroredAt < JUST_MIRRORED_MS ? ` Set up in ${minutes(mirroredAt - progress.startedAt)}, from opening this page to the first mirrored push.` : ''}
         </p>
         <p className="text-dense text-anvil-600 dark:text-anvil-300">{followsSource ? `The mirror follows github.com/${github.owner}/${github.name} every hour.` : 'Push anything to GitHub: the mirror follows on every push, issue and release, and reconciles daily.'}</p>
         <div className="flex flex-wrap gap-2">
           <Link href={href} className={linkButtonClass(true)}>
             Open {repo.name}
           </Link>
-          <Button variant="outline" onClick={onRestart}>
+          <LinkButton href={editWorkflowUrl(home)} testId="mirror-edit-workflow">
+            <ExternalLink className="h-4 w-4" aria-hidden /> Edit the workflow
+          </LinkButton>
+          <Button variant="ghost" onClick={onRestart}>
             Mirror another repository
           </Button>
         </div>
+        {refs === null && error !== null ? <Hint>Couldn’t check it just now: {error}. Trying again.</Hint> : null}
+        <Hint>The workflow file on GitHub sets what is copied, where the code is stored and the spending cap.</Hint>
       </div>
     )
   }

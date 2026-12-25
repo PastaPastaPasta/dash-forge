@@ -11,7 +11,7 @@ import { searchPrefix } from './discovery'
 /** The Explore search box's label and placeholder: organizations only where they are on (never mainnet). */
 export function searchBoxText(orgsOn: boolean): { readonly label: string; readonly placeholder: string } {
   return orgsOn
-    ? { label: 'Search repos, profiles and organizations', placeholder: 'Search repos, people and organizations…' }
+    ? { label: 'Search repos, profiles and organizations', placeholder: 'Search repos, people, orgs…' }
     : { label: 'Search repos and profiles', placeholder: 'Search repos and people…' }
 }
 
@@ -48,10 +48,11 @@ export function searchTerms(q: string): SearchTerms {
 const repoHas = (r: DiscoveredRepo, needle: string): boolean => r.slug.toLowerCase().includes(needle) || r.name.toLowerCase().includes(needle)
 
 /**
- * The repo results: exact names first, then names containing the text among the repos already
- * read (`known`: mine and the recent page), then the rest of the name-index page, each repo once.
+ * The repo results, each repo once: exact names, then names containing the text among the repos
+ * already read (`known`: mine and the recent page), then the rest of the name-index page, then the
+ * known repos of the profile the text names (`ownerId`), then those whose description contains it.
  */
-export function repoResults(indexed: readonly DiscoveredRepo[], known: readonly DiscoveredRepo[], needle: string): DiscoveredRepo[] {
+export function repoResults(indexed: readonly DiscoveredRepo[], known: readonly DiscoveredRepo[], needle: string, ownerId: string | null = null): DiscoveredRepo[] {
   if (needle === '') return []
   const seen = new Set<string>()
   const take = (rows: readonly DiscoveredRepo[], keep: (r: DiscoveredRepo) => boolean): DiscoveredRepo[] =>
@@ -62,7 +63,13 @@ export function repoResults(indexed: readonly DiscoveredRepo[], known: readonly 
     })
   const exact = take([...indexed, ...known], (r) => r.slug.toLowerCase() === needle)
   const containing = take(known, (r) => repoHas(r, needle))
-  return [...exact, ...containing, ...take(indexed, () => true)]
+  return [
+    ...exact,
+    ...containing,
+    ...take(indexed, () => true),
+    ...take(known, (r) => r.ownerId === ownerId),
+    ...take(known, (r) => r.description.toLowerCase().includes(needle)),
+  ]
 }
 
 /** The organizations remembered here whose name contains the text, or whose id it is. */

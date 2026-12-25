@@ -340,7 +340,7 @@ function Compared({
         {branches ? (
           <Link
             href={repoHref('/repo/pulls/new', addr, { base: base.ref?.refName ?? baseParam, head: head.ref?.refName ?? headParam })}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-forge-700 px-3 text-dense font-medium text-white hover:bg-forge-800"
+            className={buttonClass({ variant: 'primary' })}
             data-testid="compare-create-pr"
           >
             <GitPullRequest className="h-3.5 w-3.5" aria-hidden /> Create pull request

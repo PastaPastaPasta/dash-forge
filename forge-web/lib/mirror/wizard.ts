@@ -550,6 +550,11 @@ export function workflowRunsUrl(github: GithubName): string {
   return `${githubUrl(github)}/actions/workflows/forge-mirror.yml`
 }
 
+/** The workflow file on GitHub, open to edit: what is copied, its storage and its cost cap are set there. */
+export function editWorkflowUrl(home: ActionHome): string {
+  return `${githubUrl(home)}/edit/${home.defaultBranch.split('/').map(encodeURIComponent).join('/')}/${WORKFLOW_PATH}`
+}
+
 /** The Action's own `cost-cap` default (action/action.yml, the README's sample), in DASH. */
 export const ACTION_COST_CAP = 0.05
 

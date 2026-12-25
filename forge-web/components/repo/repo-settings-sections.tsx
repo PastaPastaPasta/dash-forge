@@ -16,6 +16,7 @@
  *   as is; the description and topics are public by design (`private-repos.md` §7).
  */
 
+import Link from 'next/link'
 import { OrgManagesAccess, useOwnerKind } from '@/components/org/owner-chip'
 import { useOrgRequester } from '@/components/org/use-org-requester'
 import { inlineOrgCost } from '@/lib/org/cost'
@@ -68,6 +69,10 @@ import { MAX_TOPICS, topicChanges } from '@/lib/repo/settings'
 import { readPrivateConfigFresh, writeBlockReason } from '@/lib/repo/private-writes'
 import { writeContractKind } from '@/lib/layout'
 import { missingDefaultProtection } from '@/lib/rules'
+import { ACTIVE_NETWORK } from '@/lib/constants'
+import { DOCS } from '@/lib/docs-links'
+import { loadMirrorProgress } from '@/lib/mirror/progress'
+import { githubRepoOf } from '@/lib/view/mirror-check'
 import { mirrorSourceOfRepo } from '@/lib/view/mirror-source'
 import { readRunnersCached } from '@/lib/repo/checks'
 import {
@@ -94,7 +99,7 @@ import { useAsync, type AsyncState } from '@/hooks/use-async'
 import { useDpnsName } from '@/hooks/use-dpns-name'
 import { useAuth } from '@/contexts/auth-context'
 import { useWriteGuard } from '@/hooks/use-write-guard'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { disabledField, Field, Input, Textarea } from '@/components/ui/input'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { EnforcedBy } from '@/components/ui/enforced-by'
@@ -338,6 +343,7 @@ export function GeneralSettings({
   return (
     <Section id="general" title="General">
       <RepoDocForm home={home} maintainer={maintainer} owner={owner} onSaved={onSaved} />
+      {maintainer ? <MirrorCard home={home} /> : null}
       <Card title="Default branch" hint="Clones check it out and the repo page opens on it.">
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="default-branch" className="sr-only">
@@ -380,6 +386,51 @@ export function GeneralSettings({
       {children}
       {cfg.dialog}
     </Section>
+  )
+}
+
+/**
+ * A mirror's way back to its setup. The copy runs outside Forge (a GitHub Action, or dg), so
+ * nothing here changes it: this says so. The wizard keeps one mirror's answers per browser, so it
+ * is offered only while they are this repo's; otherwise the guide is.
+ */
+export function MirrorCard({ home }: { home: RepoHome }): JSX.Element | null {
+  const { identity } = useAuth()
+  const owner = identity !== null && identity === home.repo.ownerId
+  const saved = useAsync(() => loadMirrorProgress(ACTIVE_NETWORK.key, identity!), [identity], { enabled: owner })
+  const source = mirrorSourceOfRepo(home.v2, 'issue')
+  const mine = saved.data?.repo?.repoId === home.repo.repoId ? saved.data : null
+  // A private source is never named in the description, only in its owner's saved answers.
+  const label = source?.label ?? (mine?.github ? `github.com/${mine.github.owner}/${mine.github.name}` : null)
+  if (label === null) return null
+  const fromGithub = source === null || githubRepoOf(source) !== null
+  return (
+    <Card
+      title="Mirror"
+      testId="mirror-settings"
+      hint={
+        <>
+          Copies{' '}
+          <a href={`https://${label}`} target="_blank" rel="noopener noreferrer" className="underline [overflow-wrap:anywhere] hover:text-forge-800 dark:hover:text-forge-400">
+            {label}
+          </a>
+        </>
+      }
+      action={
+        mine !== null ? (
+          <Link href="/mirror/" className={buttonClass({ variant: 'outline', size: 'sm' })}>
+            Mirror setup
+          </Link>
+        ) : undefined
+      }
+    >
+      <p className="text-dense text-anvil-600 dark:text-anvil-300">
+        What is copied, how often and where the code is stored are set where the copy runs: {fromGithub ? 'the GitHub Action’s workflow file, or your dg command' : 'your CI job, or your dg command'}.{' '}
+        <Link href={fromGithub ? DOCS.mirror : DOCS.mirrorGitlab} className="underline hover:text-forge-800 dark:hover:text-forge-400">
+          Guide
+        </Link>
+      </p>
+    </Card>
   )
 }
 
@@ -436,6 +487,7 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
   const org = useOrgRequester(home.repo.ownerId)
   const orgOwned = org.record !== null
   const orgKind = useOwnerKind(home.repo.ownerId)
+  const mirrorSource = mirrorSourceOfRepo(home.v2, 'issue')
   const [description, setDescription] = useState(home.v2.description)
   const [topicsText, setTopicsText] = useState(home.v2.topics.join(', '))
   const [pending, setPending] = useState<RepoDocEdit | null>(null)
@@ -480,7 +532,11 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
     <Card title="Repository">
       <div className="space-y-4">
         <VisibilityRow home={home} />
-        <Field label="Description" htmlFor="repo-description" hint={home.repo.visibility === 'private' ? 'Public, even for a private repo.' : undefined}>
+        <Field
+          label="Description"
+          htmlFor="repo-description"
+          hint={home.repo.visibility === 'private' ? 'Public, even for a private repo.' : owner && mirrorSource !== null ? `End it with “(mirror of ${mirrorSource.label})”: Forge finds the source by that.` : undefined}
+        >
           <Textarea
             id="repo-description"
             className="min-h-[64px]"

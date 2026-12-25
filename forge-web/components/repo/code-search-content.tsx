@@ -181,9 +181,12 @@ function SearchView({
     router.replace(repoHref(CODE_SEARCH_ROUTE, addr, { ...(query ? { query } : {}), ...(refParam ? { ref: refParam } : {}) }), { scroll: false })
   }, [query, router, addr, refParam])
 
+  // A large index waits for a yes. Its card says what it reads, so Search is that yes while it shows.
+  const [asking, setAsking] = useState(false)
   const submit = (e: FormEvent): void => {
     e.preventDefault()
     setQuery(text.trim())
+    if (asking && text.trim() !== '' && parseCodeQuery(text.trim()).error === null) setBuilding(true)
   }
 
   const parsed = useMemo(() => parseCodeQuery(query), [query])
@@ -208,7 +211,7 @@ function SearchView({
             type="search"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Search code: a word, &quot;a phrase&quot;, /regex/, path:src language:cpp"
+            placeholder="Word, &quot;phrase&quot; or /regex/"
             autoComplete="off"
             spellCheck={false}
             enterKeyHint="search"
@@ -261,6 +264,7 @@ function SearchView({
                   missing={index.phase === 'none' ? index.missing : 0}
                   confirmed={building}
                   onConfirm={() => setBuilding(true)}
+                  onAsking={setAsking}
                   onSearchable={index.phase === 'none' ? setPartial : undefined}
                   onBuilt={(summary) => {
                     setBuilding(false)
@@ -379,6 +383,7 @@ function IndexBuilder({
   missing,
   confirmed,
   onConfirm,
+  onAsking,
   onSearchable,
   onBuilt,
 }: {
@@ -392,6 +397,8 @@ function IndexBuilder({
   missing: number
   confirmed: boolean
   onConfirm: () => void
+  /** Told whether the card that asks before a large read is showing. */
+  onAsking: (asking: boolean) => void
   /** Told as files are indexed, when the index is searched while it builds (a first build). */
   onSearchable?: (partial: PartialIndex) => void
   onBuilt: (summary: CodeIndexSummary) => void
@@ -404,6 +411,11 @@ function IndexBuilder({
   const controller = useRef<AbortController | null>(null)
   const p = plan.data
   const go = p !== null && planAllowed(p) && (confirmed || planAutoBuilds(p) || p.toRead.length === 0) && failure === null && !stopped
+  const asks = p !== null && !p.tooLarge && planAllowed(p) && !go && failure === null && !stopped
+  useEffect(() => {
+    onAsking(asks)
+    return () => onAsking(false)
+  }, [asks, onAsking])
 
   useEffect(() => {
     if (!go || p === null) return
@@ -553,7 +565,7 @@ function Results({
   if (result.data !== null) shown.current = { query, data: result.data }
   const building = partial !== undefined
   if (query === '') {
-    return <p className="text-dense text-anvil-600 dark:text-anvil-400">{building ? `Type to search the files of ${summary.ref} indexed so far.` : `Type to search ${plural(summary.files, 'file')} of ${summary.ref}.`}</p>
+    return <p className="text-dense text-anvil-600 dark:text-anvil-400">{building ? `Type to search the files of ${summary.ref} indexed so far.` : `Type to search ${summary.ref}.`}</p>
   }
   if (result.error !== null) return <ErrorState title="The search failed" message={result.error} onRetry={result.reload} />
   if (shown.current === null) return <Spinner label="Searching" />
@@ -569,7 +581,7 @@ function Results({
         data-query={shownQuery}
         title={`${Math.max(1, Math.round(data.ms))} ms in this browser`}
       >
-        {data.fileCount === 0 ? (building ? 'No files match yet.' : 'No files match.') : `${plural(data.fileCount, 'file')}${building ? ' so far' : ''}`}
+        {data.fileCount === 0 ? (building ? 'No files match yet.' : `No files on ${summary.ref} match “${shownQuery}”.`) : `${plural(data.fileCount, 'file')}${building ? ' so far' : ''}`}
         {data.stopped ? ' (stopped after 5 s; refine query for all matches)' : ''}
       </p>
       {data.unknownLanguages.length > 0 ? (
