@@ -399,8 +399,11 @@ export function MirrorCard({ home }: { home: RepoHome }): JSX.Element | null {
   const owner = identity !== null && identity === home.repo.ownerId
   const saved = useAsync(() => loadMirrorProgress(ACTIVE_NETWORK.key, identity!), [identity], { enabled: owner })
   const source = mirrorSourceOfRepo(home.v2, 'issue')
-  if (source === null) return null
-  const github = githubRepoOf(source)
+  const mine = saved.data?.repo?.repoId === home.repo.repoId ? saved.data : null
+  // A private source is never named in the description, only in its owner's saved answers.
+  const label = source?.label ?? (mine?.github ? `github.com/${mine.github.owner}/${mine.github.name}` : null)
+  if (label === null) return null
+  const fromGithub = source === null || githubRepoOf(source) !== null
   return (
     <Card
       title="Mirror"
@@ -408,13 +411,13 @@ export function MirrorCard({ home }: { home: RepoHome }): JSX.Element | null {
       hint={
         <>
           Copies{' '}
-          <a href={`https://${source.label}`} target="_blank" rel="noopener noreferrer" className="underline [overflow-wrap:anywhere] hover:text-forge-800 dark:hover:text-forge-400">
-            {source.label}
+          <a href={`https://${label}`} target="_blank" rel="noopener noreferrer" className="underline [overflow-wrap:anywhere] hover:text-forge-800 dark:hover:text-forge-400">
+            {label}
           </a>
         </>
       }
       action={
-        saved.data?.repo?.repoId === home.repo.repoId ? (
+        mine !== null ? (
           <Link href="/mirror/" className={buttonClass({ variant: 'outline', size: 'sm' })}>
             Mirror setup
           </Link>
@@ -422,8 +425,8 @@ export function MirrorCard({ home }: { home: RepoHome }): JSX.Element | null {
       }
     >
       <p className="text-dense text-anvil-600 dark:text-anvil-300">
-        What is copied, how often and where the code is stored are set where the copy runs: {github !== null ? 'the GitHub Action’s workflow file, or your dg command' : 'your CI job, or your dg command'}.{' '}
-        <Link href={github !== null ? DOCS.mirror : DOCS.mirrorGitlab} className="underline hover:text-forge-800 dark:hover:text-forge-400">
+        What is copied, how often and where the code is stored are set where the copy runs: {fromGithub ? 'the GitHub Action’s workflow file, or your dg command' : 'your CI job, or your dg command'}.{' '}
+        <Link href={fromGithub ? DOCS.mirror : DOCS.mirrorGitlab} className="underline hover:text-forge-800 dark:hover:text-forge-400">
           Guide
         </Link>
       </p>

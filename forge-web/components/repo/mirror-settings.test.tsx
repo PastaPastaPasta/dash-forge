@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const auth = vi.hoisted(() => ({ identity: 'OWNER' as string | null }))
 const saved = vi.hoisted(() => ({ repoId: 'R' as string | null }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
-vi.mock('@/lib/mirror/progress', () => ({ loadMirrorProgress: async () => (saved.repoId === null ? null : { repo: { repoId: saved.repoId, name: 'tool' } }) }))
+vi.mock('@/lib/mirror/progress', () => ({ loadMirrorProgress: async () => (saved.repoId === null ? null : { github: { owner: 'alice', name: 'secret' }, repo: { repoId: saved.repoId, name: 'tool' } }) }))
 
 import type { RepoHome } from '@/lib/view'
 import { MirrorCard } from './repo-settings-sections'
@@ -58,7 +58,16 @@ describe('MirrorCard', () => {
     expect(setup()).toBeUndefined()
   })
 
+  it('is there for a private source, which only the saved answers name, and for its owner only', async () => {
+    await render('')
+    expect(el.textContent).toContain('Copies github.com/alice/secret')
+    expect(setup()).toMatch(/^\/mirror\/?$/)
+    await render('', 'MAINTAINER')
+    expect(el.textContent).toBe('')
+  })
+
   it('is absent from a repo that is no mirror, and from a fork of one', async () => {
+    saved.repoId = null
     await render('A tool')
     expect(el.textContent).toBe('')
     await render('Mirror of github.com/alice/tool', 'OWNER', 'PARENT')

@@ -470,6 +470,7 @@ export function RepoStep({
   firsts,
   mirrorCost,
   pricing,
+  onWriting,
   onDone,
 }: {
   sdk: EvoSDK | null
@@ -481,6 +482,8 @@ export function RepoStep({
   mirrorCost: MirrorCostState
   /** The storage picked in the step before: its price is the one shown. */
   pricing: { kind: 'bucket' | 'platform'; label: string }
+  /** Told while the repository is being created. */
+  onWriting?: (writing: boolean) => void
   /** `created`: the wizard made it just now (so it has no refs yet). */
   onDone: (repo: { repoId: string; name: string; visibility: 'public' | 'private' }, created: boolean) => void
 }): JSX.Element {
@@ -513,6 +516,7 @@ export function RepoStep({
     if (!guard.check(cost, 'core', 'create the mirror repository')) return
     setError(null)
     setProgress({})
+    onWriting?.(true)
     try {
       let privateCreate: PrivateCreate | undefined
       if (mustBePrivate) {
@@ -526,6 +530,8 @@ export function RepoStep({
     } catch (e) {
       setProgress(null)
       setError(guard.failed(e))
+    } finally {
+      onWriting?.(false)
     }
   }
 
@@ -748,6 +754,7 @@ export function KeyStep({
   suggestedBudget,
   firstRunDash,
   onMakingChange,
+  onWriting,
   onCreated,
   onDone,
 }: {
@@ -761,6 +768,8 @@ export function KeyStep({
   /** What the first run may need with the chosen storage (its cap: code and releases). */
   firstRunDash?: number
   onMakingChange?: (making: boolean) => void
+  /** Told while a key is being registered: its secret exists only once that ends. */
+  onWriting?: (writing: boolean) => void
   /** The new key's `dfk1:` value, while this tab holds it (it is never stored). */
   secret: string | null
   onCreated: (record: RunnerKeyRecord, secret: string) => void
@@ -795,6 +804,7 @@ export function KeyStep({
   const create = async (): Promise<void> => {
     if (credits === null || daysError !== null || !master.ready || tooPoor) return
     setError(null)
+    onWriting?.(true)
     try {
       const request = { budgetCredits: credits, expiresAt: Date.now() + dayCount * DAY_MS }
       const key = await createRunnerKey(master.take(), request)
@@ -804,6 +814,8 @@ export function KeyStep({
       )
     } catch (e) {
       setError(errorMessage(e))
+    } finally {
+      onWriting?.(false)
     }
   }
 
@@ -1331,6 +1343,7 @@ export function WaitStep({
             Mirror another repository
           </Button>
         </div>
+        {refs === null && error !== null ? <Hint>Couldn’t check it just now: {error}. Trying again.</Hint> : null}
         <Hint>The workflow file on GitHub sets what is copied, where the code is stored and the spending cap.</Hint>
       </div>
     )

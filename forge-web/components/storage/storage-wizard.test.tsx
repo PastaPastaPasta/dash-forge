@@ -69,7 +69,8 @@ describe('adding storage on a phone', () => {
     expect(toggle.closest('.md\\:hidden')).not.toBeNull()
     act(() => toggle.click())
     expect(tiles()).not.toContain('hidden')
-    act(() => root.render(<StorageWizardView storage={storage} embedded />))
+    // Mounted afresh: nothing was opened.
+    act(() => root.render(<StorageWizardView key="embedded" storage={storage} embedded />))
     expect(host.querySelector('[data-testid="storage-add-on-phone"]')).toBeNull()
     expect(tiles()).not.toContain('hidden')
   })

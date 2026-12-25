@@ -179,6 +179,8 @@ export function MirrorWizard(): JSX.Element {
   // another one that is still being set up. Decided once, when those answers load.
   const [otherAsked, setOtherAsked] = useState<GithubName | null>(null)
   const [fresh, setFresh] = useState(0)
+  /** A repository or runner key is being written for the setup shown: it must land there. */
+  const [writing, setWriting] = useState(false)
   const [cli, setCli] = useState(DEFAULT_CLI)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -272,6 +274,8 @@ export function MirrorWizard(): JSX.Element {
   }, [settled, query, progress.way, update])
 
   const keepAddress = otherAsked !== null
+  // The key's secret is shown once, so it is not left behind before it is in GitHub.
+  const mayLeave = !writing && (secret === null || progress.runnerKey?.saved === true)
   const finished = progress.way !== 'cli' && progress.mirroredAt !== null
   /** Start on the repository the link names; the saved answers stay until one about it is given. */
   const startAsked = (): void => {
@@ -454,7 +458,7 @@ export function MirrorWizard(): JSX.Element {
           </ol>
         )
       case 'repo':
-        return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} mirrorCost={mirrorCost} pricing={pricing} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
+        return <RepoStep sdk={sdk} forge={forge} identity={identity} github={gh} firsts={firstsOrNone} mirrorCost={mirrorCost} pricing={pricing} onWriting={setWriting} onDone={(repo, created) => update(created ? { repo, refsBefore: '' } : { repo })} />
       case 'storage':
         return <StorageStep storage={storage} mirrorCost={mirrorCost} initial={progress.storage} onDone={(name) => update({ storage: name })} />
       case 'key':
@@ -466,6 +470,7 @@ export function MirrorWizard(): JSX.Element {
             record={progress.runnerKey}
             secret={secret}
             onMakingChange={setMakingKey}
+            onWriting={setWriting}
             suggestedBudget={suggestedKeyBudget(firstRunCap(mirrorCost.cost[chosenKind], false))}
             firstRunDash={Number(firstRunCap(mirrorCost.cost[chosenKind], false))}
             onCreated={(runnerKey, value) => {
@@ -557,9 +562,13 @@ export function MirrorWizard(): JSX.Element {
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 You are still setting up github.com/{progress.github.owner}/{progress.github.name}.
               </span>
-              <Button variant="outline" size="sm" onClick={startAsked}>
-                Mirror {otherAsked.owner}/{otherAsked.name} instead
-              </Button>
+              {mayLeave ? (
+                <Button variant="outline" size="sm" onClick={startAsked}>
+                  Mirror {otherAsked.owner}/{otherAsked.name} instead
+                </Button>
+              ) : (
+                <span className="text-anvil-500 dark:text-anvil-400">{writing ? 'Wait for this step to finish.' : 'Save the runner key in GitHub first.'}</span>
+              )}
             </li>
           ) : null}
           {live ? (

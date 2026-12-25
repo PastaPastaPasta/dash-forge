@@ -15,7 +15,7 @@ import { FIAT_RATES_KEY, FIAT_SETTINGS_KEY } from '@/lib/fiat/store'
 type OnCreated = (r: unknown, value: string) => void
 
 const { landed, A, B, FORGE, auth, created, shownTo, saves, ack, savedAnswers } = vi.hoisted(() => ({
-  landed: { current: null as ((at: number) => void) | null },
+  landed: { current: null as ((at: number) => void) | null, writing: null as ((w: boolean) => void) | null },
   A: 'IdentityAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
   B: 'IdentityBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
   FORGE: { core: 'CoreContract111', collab: 'CollabContract111', community: 'CommunityContract111', group: 'Group111' },
@@ -78,7 +78,8 @@ vi.mock('@/components/mirror/mirror-steps', async (orig) => {
       landed.current = onMirrored
       return null
     },
-    KeyStep: ({ identity, record, secret, onCreated }: { identity: string; record: { keyId: number } | null; secret: string | null; onCreated: OnCreated }) => {
+    KeyStep: ({ identity, record, secret, onCreated, onWriting }: { identity: string; record: { keyId: number } | null; secret: string | null; onCreated: OnCreated; onWriting: (w: boolean) => void }) => {
+      landed.writing = onWriting
       created[identity] = onCreated
       if (secret !== null) shownTo.push(identity)
       return <div data-testid="key-step" data-has-secret={secret !== null} data-key-id={record?.keyId ?? ''} />
@@ -463,6 +464,22 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     await act(async () => button('Continue').click())
     expect(host.textContent).toContain('dg import github.com/alice/new --repo new-copy')
     expect(host.querySelector<HTMLInputElement>('#mirror-cli-cap')!.value).toBe('9')
+  })
+
+  it('cannot switch while a key is being registered, or before its secret is saved', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
+    await renderAs(A)
+    const offer = (): boolean => host.querySelector('[data-testid="mirror-other-asked"] button') !== null
+    expect(offer()).toBe(true)
+    act(() => landed.writing!(true))
+    expect(offer()).toBe(false)
+    act(() => {
+      created[A]!(RECORD, FAKE_KEY)
+      landed.writing!(false)
+    })
+    expect(offer()).toBe(false)
+    expect(host.textContent).toContain('Save the runner key in GitHub first.')
+    expect(hasSecret()).toBe('true')
   })
 
   it('never leaves the setup in hand for the link’s repository on its own', async () => {
