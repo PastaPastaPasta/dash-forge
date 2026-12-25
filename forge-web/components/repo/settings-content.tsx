@@ -641,7 +641,7 @@ function StorageBackend({ backend }: { backend: RepoHome['backend'] }): JSX.Elem
           ))}
         </ul>
       ) : null}
-      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">The default for this repo. A push by someone with their own storage set up goes there instead.</p>
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">The default for this repo. A push goes elsewhere when the person pushing uses other storage.</p>
     </div>
   )
 }
