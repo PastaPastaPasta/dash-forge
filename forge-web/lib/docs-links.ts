@@ -23,6 +23,7 @@ export const DOCS = {
   /** backend.sh: IPFS + Caddy on a Linux server or NAS (the kubo tile's "Run it on a server or NAS"). */
   selfHostBackend: '/docs/self-host-backend/',
   mirror: '/docs/mirror-a-github-repo/',
+  mirrorGitlab: '/docs/mirror-a-gitlab-project/',
   mirrorKeepInSync: '/docs/mirror-a-github-repo/#3-keep-it-in-sync-without-the-action',
   mirrorPrivate: '/docs/mirror-a-github-repo/#into-a-private-repository',
   /** Which rules Dash Platform enforces and which the Forge apps apply (the EnforcedBy chip). */

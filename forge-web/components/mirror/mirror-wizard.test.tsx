@@ -14,7 +14,8 @@ import { FIAT_RATES_KEY, FIAT_SETTINGS_KEY } from '@/lib/fiat/store'
 
 type OnCreated = (r: unknown, value: string) => void
 
-const { A, B, FORGE, auth, created, shownTo, saves, ack, savedAnswers } = vi.hoisted(() => ({
+const { landed, A, B, FORGE, auth, created, shownTo, saves, ack, savedAnswers } = vi.hoisted(() => ({
+  landed: { current: null as ((at: number) => void) | null },
   A: 'IdentityAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
   B: 'IdentityBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
   FORGE: { core: 'CoreContract111', collab: 'CollabContract111', community: 'CommunityContract111', group: 'Group111' },
@@ -73,7 +74,10 @@ vi.mock('@/components/mirror/mirror-steps', async (orig) => {
     RepoStep: () => null,
     StorageStep: () => null,
     WorkflowStep: () => null,
-    WaitStep: () => null,
+    WaitStep: ({ onMirrored }: { onMirrored: (at: number) => void }) => {
+      landed.current = onMirrored
+      return null
+    },
     KeyStep: ({ identity, record, secret, onCreated }: { identity: string; record: { keyId: number } | null; secret: string | null; onCreated: OnCreated }) => {
       created[identity] = onCreated
       if (secret !== null) shownTo.push(identity)
@@ -432,6 +436,36 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     expect(state('github')).toBe('active')
     expect(host.querySelector<HTMLInputElement>('#mirror-github')!.value).toBe('alice/new')
     expect(host.querySelector('[data-testid="mirror-other-asked"]')).toBeNull()
+  })
+
+  it('asks before a link replaces an Action setup last seen on the command-line path', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
+    savedAnswers.patch = { way: 'cli', runnerKey: { ...RECORD, saved: true }, workflowAdded: true }
+    await renderAs(A)
+    expect(host.querySelector('[data-testid="mirror-other-asked"]')).not.toBeNull()
+    expect(state('cli')).toBe('active')
+    expect(saves).toEqual([])
+  })
+
+  it('never leaves the setup in hand for the link’s repository on its own', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
+    await renderAs(A)
+    await act(async () => button('Use the command line instead').click())
+    await flush()
+    expect(state('cli')).toBe('active')
+    expect(host.textContent).toContain('github.com/octo/repo')
+    expect(host.querySelector('[data-testid="mirror-other-asked"]')).not.toBeNull()
+  })
+
+  it('shows the mirror once its first copy lands, even when a link asked for another', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
+    savedAnswers.patch = { ...FINISHED, mirroredAt: null }
+    await renderAs(A)
+    expect(state('wait')).toBe('active')
+    act(() => landed.current!(Date.now()))
+    await flush()
+    expect(state('wait')).toBe('done')
+    expect(host.textContent).toContain('github.com/octo/repo')
   })
 
   it('resets a URL name when the answered source differs from its prefill', async () => {

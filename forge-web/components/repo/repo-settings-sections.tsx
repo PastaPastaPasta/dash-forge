@@ -69,6 +69,9 @@ import { MAX_TOPICS, topicChanges } from '@/lib/repo/settings'
 import { readPrivateConfigFresh, writeBlockReason } from '@/lib/repo/private-writes'
 import { writeContractKind } from '@/lib/layout'
 import { missingDefaultProtection } from '@/lib/rules'
+import { ACTIVE_NETWORK } from '@/lib/constants'
+import { DOCS } from '@/lib/docs-links'
+import { loadMirrorProgress } from '@/lib/mirror/progress'
 import { githubRepoOf } from '@/lib/view/mirror-check'
 import { mirrorSourceOfRepo } from '@/lib/view/mirror-source'
 import { readRunnersCached } from '@/lib/repo/checks'
@@ -388,10 +391,13 @@ export function GeneralSettings({
 
 /**
  * A mirror's way back to its setup. The copy runs outside Forge (a GitHub Action, or dg), so
- * nothing here changes it: this says so, and its owner gets the wizard, opened on the source.
+ * nothing here changes it: this says so. The wizard keeps one mirror's answers per browser, so it
+ * is offered only while they are this repo's; otherwise the guide is.
  */
 export function MirrorCard({ home }: { home: RepoHome }): JSX.Element | null {
   const { identity } = useAuth()
+  const owner = identity !== null && identity === home.repo.ownerId
+  const saved = useAsync(() => loadMirrorProgress(ACTIVE_NETWORK.key, identity!), [identity], { enabled: owner })
   const source = mirrorSourceOfRepo(home.v2, 'issue')
   if (source === null) return null
   const github = githubRepoOf(source)
@@ -408,16 +414,18 @@ export function MirrorCard({ home }: { home: RepoHome }): JSX.Element | null {
         </>
       }
       action={
-        // The wizard sets up mirrors your own identity owns, not an organization's.
-        identity === home.repo.ownerId && github !== null ? (
-          <Link href={`/mirror/?repo=${encodeURIComponent(`${github.owner}/${github.name}`)}`} className={buttonClass({ variant: 'outline', size: 'sm' })}>
+        saved.data?.repo?.repoId === home.repo.repoId ? (
+          <Link href="/mirror/" className={buttonClass({ variant: 'outline', size: 'sm' })}>
             Mirror setup
           </Link>
         ) : undefined
       }
     >
       <p className="text-dense text-anvil-600 dark:text-anvil-300">
-        What is copied, how often and where the code is stored are set where the copy runs: {github !== null ? 'the GitHub Action’s workflow file, or your dg command' : 'your CI job, or your dg command'}.
+        What is copied, how often and where the code is stored are set where the copy runs: {github !== null ? 'the GitHub Action’s workflow file, or your dg command' : 'your CI job, or your dg command'}.{' '}
+        <Link href={github !== null ? DOCS.mirror : DOCS.mirrorGitlab} className="underline hover:text-forge-800 dark:hover:text-forge-400">
+          Guide
+        </Link>
       </p>
     </Card>
   )
@@ -524,7 +532,7 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
         <Field
           label="Description"
           htmlFor="repo-description"
-          hint={home.repo.visibility === 'private' ? 'Public, even for a private repo.' : owner && mirrorSource !== null ? `Keep “mirror of ${mirrorSource.label}” in it: that ties this repo to its source.` : undefined}
+          hint={home.repo.visibility === 'private' ? 'Public, even for a private repo.' : owner && mirrorSource !== null ? `End it with “(mirror of ${mirrorSource.label})”: Forge finds the source by that.` : undefined}
         >
           <Textarea
             id="repo-description"

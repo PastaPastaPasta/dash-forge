@@ -1310,9 +1310,9 @@ export function WaitStep({
   if (refs !== null || mirroredAt !== null) {
     return (
       <div className="space-y-3" data-testid="mirror-live">
-        <p className="flex items-center gap-2 text-prose text-verify-700 dark:text-verify-400">
+        <h2 className="flex items-center gap-2 text-prose text-verify-700 dark:text-verify-400">
           <CheckCircle2 className="h-5 w-5" aria-hidden /> Your mirror is live
-        </p>
+        </h2>
         <p className="text-dense text-anvil-600 dark:text-anvil-300">
           {refs !== null
             ? `${plural(refs.branches, 'branch', 'branches')} and ${plural(refs.tags, 'tag')} of github.com/${github.owner}/${github.name} are on Dash Platform, signed by your identity.`

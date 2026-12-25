@@ -186,7 +186,7 @@ function SearchView({
   const submit = (e: FormEvent): void => {
     e.preventDefault()
     setQuery(text.trim())
-    if (asking && text.trim() !== '') setBuilding(true)
+    if (asking && text.trim() !== '' && parseCodeQuery(text.trim()).error === null) setBuilding(true)
   }
 
   const parsed = useMemo(() => parseCodeQuery(query), [query])
