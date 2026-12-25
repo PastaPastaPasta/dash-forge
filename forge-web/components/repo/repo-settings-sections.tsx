@@ -42,6 +42,7 @@ import {
   fullPattern,
   parseTopics,
   matchList,
+  patternLabel,
   patternMatches,
   patternsProblem,
   previewConfig,
@@ -537,6 +538,15 @@ function RepoDocForm({ home, maintainer, owner, onSaved }: { home: RepoHome; mai
 // Branches: protected patterns and the branch policy
 // ---------------------------------------------------------------------------------------------
 
+/** What a pattern covers, under its name: "Branch", "Tags · v1.0, v1.1", "No match yet". */
+function patternNote({ kind, exact }: ReturnType<typeof patternLabel>, hits: readonly string[]): string {
+  if (kind === 'all' || kind === 'raw') return hits.length === 0 ? 'No match yet' : matchList(hits)
+  const what = kind === 'branch' ? 'Branch' : 'Tag'
+  if (hits.length === 0) return `${what} · no match yet`
+  if (exact) return what
+  return `${kind === 'branch' ? 'Branches' : 'Tags'} · ${matchList(hits)}`
+}
+
 export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; maintainer: boolean; onSaved: () => void }): JSX.Element {
   const cfg = useConfigWrite(home, onSaved)
   const refNames = [...home.branches, ...home.tags].filter(isLive).map((r) => r.refName)
@@ -560,17 +570,17 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
         ) : (
           <ul aria-label="Protected patterns" className="-my-1 divide-y divide-anvil-100 dark:divide-anvil-850">
             {patterns.map((p) => {
-              const hits = patternMatches(p, refNames)
+              const label = patternLabel(p)
               return (
-                <li key={p} className="flex items-center gap-3 py-2" data-testid="protected-pattern">
+                <li key={p} className="flex items-center gap-3 py-2" data-testid="protected-pattern" data-pattern={p}>
                   <ShieldCheck className="h-4 w-4 shrink-0 text-anvil-400 dark:text-anvil-500" aria-hidden />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-mono text-dense text-anvil-900 dark:text-anvil-50">{p}</p>
-                    <p className="truncate text-[12px] text-anvil-500 dark:text-anvil-400">{hits.length === 0 ? 'no matches yet' : `matches ${matchList(hits)}`}</p>
+                    <p className={cn('truncate text-dense text-anvil-900 dark:text-anvil-50', label.kind === 'all' ? 'font-medium' : 'font-mono')} title={p}>{label.name}</p>
+                    <p className="truncate text-[12px] text-anvil-500 dark:text-anvil-400">{patternNote(label, patternMatches(p, refNames))}</p>
                   </div>
                   {canEdit ? (
                     <RowMenu
-                      label={`Actions for ${p}`}
+                      label={`Actions for ${label.name}`}
                       disabled={cfg.disabledReason !== null}
                       items={[
                         {
@@ -578,8 +588,8 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
                           destructive: true,
                           onSelect: () =>
                             cfg.ask({
-                              title: `Unprotect ${p}`,
-                              description: `Appends a config without ${p}. Writers can then update the branches it matched. Updates made while it was protected stay judged by the config in force at the time.`,
+                              title: `Unprotect ${label.name}`,
+                              description: `Writers can push to ${label.kind === 'all' ? label.name.toLowerCase() : label.name} again. Pushes refused while it was protected stay refused.`,
                               change: { removePattern: p },
                               confirmLabel: 'Sign & unprotect',
                             }),
@@ -630,8 +640,7 @@ export function BranchSettings({ home, maintainer, onSaved }: { home: RepoHome; 
             {candidate !== '' && problem === null ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <p className="text-[12px] text-anvil-600 dark:text-anvil-300" data-testid="pattern-preview">
-                  <span className="font-mono">{candidate}</span>{' '}
-                  {preview.length === 0 ? 'matches nothing yet' : `protects ${matchList(preview)}`}
+                  {preview.length === 0 ? 'Matches nothing yet' : `Protects ${matchList(preview)}`}
                 </p>
                 <CostPreview cost={cfg.cost({ addPatterns: [candidate] })} />
               </div>

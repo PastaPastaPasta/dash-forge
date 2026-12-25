@@ -28,7 +28,7 @@ import { useCallback, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Activity, GitBranch, Lock, Search, Tag } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
-import { isDiverged, isLive, matchesRefQuery, plural, refParamFor, tipOidOf } from '@/lib/view'
+import { branchParam, isDiverged, isLive, matchesRefQuery, plural, refParamFor, tipOidOf } from '@/lib/view'
 import { compareRefNames, compareTagNames, repoContractIds, repoKey, type ResolvedRef } from '@/lib/repo'
 import { readPushingBots } from '@/lib/repo/push-grants'
 import type { RefState } from '@/lib/rules'
@@ -327,7 +327,7 @@ function RefList({
                   {tip && !isDefault ? (
                     // What this ref has that the default branch does not (L-30).
                     <Link
-                      href={repoHref('/repo/compare', addr, { base: home.defaultBranch, head: browseRef || shortName })}
+                      href={repoHref('/repo/compare', addr, { base: branchParam(home.defaultBranch), head: browseRef || branchParam(shortName) })}
                       className="hit-area shrink-0 text-[12px] text-anvil-500 hover:text-forge-800 dark:text-anvil-400 dark:hover:text-forge-400"
                       aria-label={`Compare ${shortName} with ${home.defaultBranch}`}
                     >
@@ -419,7 +419,7 @@ function RefList({
                       {tip ? <RefDate key={`date:${tip}`} peeler={peeler} tip={tip} pushedAt={refUpdatedAt(ref)} /> : null}
                       {tip && kind === 'branches' ? (
                         <Link
-                          href={repoHref('/repo/compare', addr, { base: home.defaultBranch, head: browseRef || shortName })}
+                          href={repoHref('/repo/compare', addr, { base: branchParam(home.defaultBranch), head: browseRef || branchParam(shortName) })}
                           className="hit-area shrink-0 text-[12px] text-anvil-500 hover:text-forge-800 dark:text-anvil-400 dark:hover:text-forge-400"
                           aria-label={`Compare ${shortName} with ${home.defaultBranch}`}
                         >
@@ -430,7 +430,7 @@ function RefList({
                       {tip && kind === 'branches' && narrower === undefined ? (
                         // Published through a members-only pull request: its merge box squashes or publishes with history.
                         <Link
-                          href={repoHref('/repo/pulls/new', addr, { head: shortName, base: home.defaultBranch })}
+                          href={repoHref('/repo/pulls/new', addr, { head: branchParam(shortName), base: branchParam(home.defaultBranch) })}
                           className="hit-area shrink-0 text-[12px] text-anvil-500 hover:text-forge-800 dark:text-anvil-400 dark:hover:text-forge-400"
                           aria-label={`Publish ${shortName}`}
                           data-testid="members-ref-publish"

@@ -23,7 +23,7 @@ import { useRepoWriteGeneration } from '@/hooks/use-repo-chrome'
 import { useSdk } from '@/hooks/use-sdk'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { coveredPushes, repoContractIds } from '@/lib/repo'
-import type { RepoHome } from '@/lib/view'
+import { branchParam, type RepoHome } from '@/lib/view'
 import { timeAgo } from '@/lib/view/format'
 import { recentPushKey, recentPushes, withDismissed, type RecentPush } from '@/lib/view/recent-push'
 import { sessionCached } from '@/lib/view/session-cache'
@@ -93,7 +93,7 @@ export function RecentPushBanner({ home, addr, className }: { home: RepoHome; ad
   }
   // A fork proposes to its parent, as its "New pull request" does; the form there lists this fork's branches.
   const hrefOf = (p: RecentPush): string =>
-    forkParent !== null ? contributeHref(forkParent, home.repo, p.branch) : repoHref('/repo/pulls/new', addr, { head: p.branch })
+    forkParent !== null ? contributeHref(forkParent, home.repo, p.branch) : repoHref('/repo/pulls/new', addr, { head: branchParam(p.branch) })
 
   return (
     <div ref={list} className={cn('space-y-2', className)} data-testid="recent-pushes">

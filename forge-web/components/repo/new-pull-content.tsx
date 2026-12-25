@@ -22,7 +22,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { DraftMarkError, createPatch, findForks, patchFirsts, postTargetEvent, readRefs, repoKey, type ResolvedRef, type RepoRef } from '@/lib/repo'
-import { ARCHIVED_REASON, branchName, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type RepoHome } from '@/lib/view'
+import { ARCHIVED_REASON, branchName, branchParam, forkSourcePrefix, commitSubject, readCommit, tipOidOf, type DiffSides, type RepoHome } from '@/lib/view'
 import { ownerLabel } from '@/lib/page-title'
 import { useDpnsNames } from '@/hooks/use-dpns-name'
 import { preferring, type PullComparison } from '@/lib/view/pull-diff'
@@ -256,7 +256,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
     const branch = head === null ? forkHeadBranch(home) : branchName(head.refName)
     // The head picked keeps its repo (this fork, or a fork of it), never silently swapped.
     const headRepo = intoParent ? (head?.repo ?? repo) : to
-    const href = intoParent ? contributeHref(to, headRepo, branch) : repoHref('/repo/pulls/new', { owner: to.ownerId, name: to.name }, { head: branch })
+    const href = intoParent ? contributeHref(to, headRepo, branch) : repoHref('/repo/pulls/new', { owner: to.ownerId, name: to.name }, { head: branchParam(branch) })
     savePrDraft(to, { title: titleTouched ? title : '', body, head: `${headRepo.repoId}:refs/heads/${branch}`, base: '' }, { memoryOnly: quoting || membersDraft })
     router.push(href)
   }
@@ -430,7 +430,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         <h1 className="text-xl">Open a pull request</h1>
         <p className="mt-1 text-dense text-anvil-600 dark:text-anvil-300">
           Pick a branch to merge into {repo.name}, or{' '}
-          <Link href={repoHref('/repo/compare', addr, { base: branchName(base), head: head === null || head.repo.repoId !== repo.repoId ? '' : branchName(head.refName) })} className="hit-area text-forge-700 underline underline-offset-2 dark:text-forge-400">
+          <Link href={repoHref('/repo/compare', addr, { base: branchParam(branchName(base)), head: head === null || head.repo.repoId !== repo.repoId ? '' : branchParam(branchName(head.refName)) })} className="hit-area text-forge-700 underline underline-offset-2 dark:text-forge-400">
             compare tags or commits
           </Link>
           .

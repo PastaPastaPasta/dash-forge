@@ -544,6 +544,12 @@ export function FileEditorBody({
     }
   }, [dirty])
 
+  // The commit form comes with the first edit, and stays once shown: undoing the edit keeps its message.
+  const [touched, setTouched] = useState(false)
+  useEffect(() => {
+    if (dirty) setTouched(true)
+  }, [dirty])
+
   const [leaving, setLeaving] = useState(false)
   const held = dirty || busy || leaving
   useEffect(() => {
@@ -866,25 +872,36 @@ export function FileEditorBody({
         )}
       </div>
 
-      <FileCommitPanel
-        home={home}
-        addr={addr}
-        access={access}
-        reader={reader}
-        defaultSummary={defaultSummary}
-        submitLabel="Commit changes"
-        proposeLabel="Propose changes"
-        disabled={disabledReason !== null}
-        disabledReason={disabledReason}
-        estimatedBytes={nextBytes.length}
-        estimatedObjects={estimatedObjects}
-        draftKey={draftKey}
-        buildCommit={buildCommit}
-        onCommitted={handleCommitted}
-        onBusyChange={setBusy}
-        onCancel={handleCancel}
-        navigate={leave}
-      />
+      {dirty || touched ? (
+        <FileCommitPanel
+          home={home}
+          addr={addr}
+          access={access}
+          reader={reader}
+          defaultSummary={defaultSummary}
+          submitLabel="Commit changes"
+          proposeLabel="Propose changes"
+          disabled={disabledReason !== null}
+          disabledReason={disabledReason}
+          estimatedBytes={nextBytes.length}
+          estimatedObjects={estimatedObjects}
+          draftKey={draftKey}
+          buildCommit={buildCommit}
+          onCommitted={handleCommitted}
+          onBusyChange={setBusy}
+          onCancel={handleCancel}
+          navigate={leave}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center gap-3" data-testid="file-editor-untouched">
+          <Button type="button" variant="outline" onClick={handleCancel} data-testid="file-commit-cancel">
+            Cancel
+          </Button>
+          <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
+            {mode === 'new' ? 'Name the file and add its contents to commit it.' : 'Edit the file to commit a change.'}
+          </p>
+        </div>
+      )}
 
       <Dialog
         open={pendingHref !== null}

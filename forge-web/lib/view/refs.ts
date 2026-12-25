@@ -71,7 +71,8 @@ export interface SelectedRef {
  * Resolve the `?ref=` URL param against the repo's refs, falling back to the default branch
  * when the param is empty. A bare name matches branches first, then tags; a `heads/…` or
  * `tags/…` (optionally `refs/`-prefixed) param pins the kind, which is how a tag sharing a
- * branch's name stays addressable. A commit id (full, or a prefix of 4+ hex digits) no ref is
+ * branch's name stays addressable. A branch itself named `tags/…` is addressed in full
+ * ({@link branchParam}); its bare name still opens it when no tag has the shorter one. A commit id (full, or a prefix of 4+ hex digits) no ref is
  * named is a pinned commit ({@link SelectedRef.pinned}). `ref` stays undefined when nothing
  * matches — the caller surfaces "ref not found" unless the commit is pinned.
  *
@@ -84,6 +85,11 @@ export function selectRef(
   defaultBranch: string,
   refParam: string,
 ): SelectedRef {
+  if (refParam === '') {
+    // The default branch is a branch whatever its name looks like (`tags/x`).
+    const branch = findBranch(branches, defaultBranch)
+    if (branch) return { name: defaultBranch, ref: branch, isTag: false }
+  }
   const param = refParam || defaultBranch
   const branchOnly = /^(refs\/)?heads\//.test(param)
   const tagOnly = /^(refs\/)?tags\//.test(param)
@@ -95,6 +101,10 @@ export function selectRef(
   if (!branchOnly) {
     const tag = tags.find((t) => t.refName === `refs/tags/${name}`)
     if (tag) return { name, ref: tag, isTag: true }
+  }
+  if (/^(heads|tags)\//.test(param)) {
+    const literal = findBranch(branches, param)
+    if (literal) return { name: param, ref: literal, isTag: false }
   }
   if (/^[0-9a-f]{4,40}$/i.test(param)) {
     const pinned = param.toLowerCase()
@@ -154,10 +164,18 @@ export function pinnedAt(
   return hit === undefined ? undefined : { name: named(hit), state: hit.state }
 }
 
+/**
+ * A branch's short name as a `?ref=`, `?base=` or `?head=` param: in full (`refs/heads/tags/x`)
+ * when the bare name would read as another ref's ({@link selectRef}), else as it is.
+ */
+export function branchParam(shortName: string): string {
+  return /^(refs\/)?(heads|tags)\//.test(shortName) ? `refs/heads/${shortName}` : shortName
+}
+
 /** The canonical `?ref=` param value for a ref: '' for the default branch, `tags/…` for tags. */
 export function refParamFor(shortName: string, isTag: boolean, defaultBranch: string): string {
   if (isTag) return `tags/${shortName}`
-  return shortName === defaultBranch ? '' : shortName
+  return shortName === defaultBranch ? '' : branchParam(shortName)
 }
 
 /**

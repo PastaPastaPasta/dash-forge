@@ -256,6 +256,16 @@ export function patternMatches(pattern: string, refNames: readonly string[]): st
   return refNames.filter((r) => matchesProtected(r, [pattern])).map((r) => r.replace(/^refs\/(heads|tags)\//, ''))
 }
 
+/** How Settings names a protected pattern: a branch or tag by its short name, every tag as "All tags". */
+export function patternLabel(pattern: string): { readonly name: string; readonly kind: 'branch' | 'tag' | 'all' | 'raw'; readonly exact: boolean } {
+  if (pattern === 'refs/tags/**') return { name: 'All tags', kind: 'all', exact: false }
+  if (pattern === 'refs/heads/**') return { name: 'All branches', kind: 'all', exact: false }
+  const exact = !/[*?[\\]/.test(pattern)
+  if (pattern.startsWith('refs/heads/')) return { name: pattern.slice('refs/heads/'.length), kind: 'branch', exact }
+  if (pattern.startsWith('refs/tags/')) return { name: pattern.slice('refs/tags/'.length), kind: 'tag', exact }
+  return { name: pattern, kind: 'raw', exact }
+}
+
 /** "main", "main, dev and 3 more": a short list of matched names for one line. */
 export function matchList(names: readonly string[], shown = 3): string {
   if (names.length <= shown) return names.join(', ')

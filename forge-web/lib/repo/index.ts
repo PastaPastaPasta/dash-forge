@@ -458,6 +458,7 @@ export {
   policyFromDocs,
   parseTopics,
   matchList,
+  patternLabel,
   patternMatches,
   patternsProblem,
   previewConfig,

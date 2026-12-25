@@ -9,14 +9,14 @@
  */
 
 import { readForkParent, repoKey, type RepoRef } from '@/lib/repo'
-import type { RepoHome } from '@/lib/view'
+import { branchParam, type RepoHome } from '@/lib/view'
 import { repoHref } from '@/hooks/use-query-param'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 
 /** The parent's New pull request form, with `fork`'s `branch` as the head. */
 export function contributeHref(parent: Pick<RepoRef, 'ownerId' | 'name'>, fork: Pick<RepoRef, 'repoId'>, branch: string): string {
-  return repoHref('/repo/pulls/new', { owner: parent.ownerId, name: parent.name }, { head: `${fork.repoId}:${branch}` })
+  return repoHref('/repo/pulls/new', { owner: parent.ownerId, name: parent.name }, { head: `${fork.repoId}:${branchParam(branch)}` })
 }
 
 /**

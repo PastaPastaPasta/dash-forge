@@ -8,6 +8,7 @@
 
 import Link from 'next/link'
 import { AppShell } from '@/components/app-shell'
+import { InboxPrefs } from '@/components/inbox-prefs'
 import { NotifyPanel } from '@/components/notify-panel'
 import { NOTIFY_URL } from '@/lib/notify/config'
 
@@ -24,12 +25,7 @@ export default function NotificationSettingsPage(): JSX.Element {
 
         <section className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
           <h2 className="mb-1.5 text-dense font-medium text-anvil-500 dark:text-anvil-400">In this browser</h2>
-          <p className="text-dense text-anvil-600 dark:text-anvil-300">
-            Reads activity from the chain while Forge is open. No server involved.
-          </p>
-          <Link href="/notifications/" className="hit-area mt-2 inline-block text-dense text-forge-700 underline dark:text-forge-400">
-            Open inbox →
-          </Link>
+          <InboxPrefs />
         </section>
 
         {NOTIFY_URL ? (

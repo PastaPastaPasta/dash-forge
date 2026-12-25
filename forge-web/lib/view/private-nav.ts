@@ -163,8 +163,12 @@ export function isSealedMembersRef(
   const key = addressKey(addr)
   const refs = sealedMembersRefs.get(key)
   if (refs !== undefined) {
-    if (parsed.kind === 'branch') return refs.membersBranches.has(parsed.name)
-    if (parsed.kind === 'tag') return refs.membersTags.has(parsed.name)
+    if (parsed.kind !== 'bare') {
+      const [members, open] = parsed.kind === 'branch' ? [refs.membersBranches, refs.publicBranches] : [refs.membersTags, refs.publicTags]
+      if (members.has(parsed.name)) return true
+      // `tags/x` with no such tag opens the branch so named (`selectRef`).
+      return !open.has(parsed.name) && !raw.startsWith('refs/') && refs.membersBranches.has(stripAncestry(raw))
+    }
     // Bare name: branch before tag, matching `selectRef` (`lib/view/refs.ts`).
     if (refs.membersBranches.has(parsed.name)) return true
     if (refs.publicBranches.has(parsed.name)) return false

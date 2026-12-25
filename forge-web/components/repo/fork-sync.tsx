@@ -27,7 +27,7 @@ import { capabilitiesOf } from '@/lib/rules/roles'
 import type { Role } from '@/lib/rules/v2'
 import { EXISTING, newIntent, previewCreate, sumPreviews, type CostPreview as Cost } from '@/lib/sdk'
 import { spendAction } from '@/lib/spend-toast'
-import { ARCHIVED_REASON, formatBytes, plural, type RepoHome } from '@/lib/view'
+import { ARCHIVED_REASON, branchParam, formatBytes, plural, type RepoHome } from '@/lib/view'
 import { historyWalker } from '@/lib/view/pull-diff'
 import { syncAncestry, SYNC_COUNT_CAP } from '@/lib/view/fork-sync'
 import { ownerLabel } from '@/lib/page-title'
@@ -272,7 +272,7 @@ function SyncPanel({
       </p>
       {a.unrelated ? null : (
         <Link
-          href={repoHref('/repo/pulls/new', addr, { base: branch, head: `${parent.repoId}:refs/heads/${parentBranch}` })}
+          href={repoHref('/repo/pulls/new', addr, { base: branchParam(branch), head: `${parent.repoId}:refs/heads/${parentBranch}` })}
           className="inline-flex items-center gap-1 text-dense text-forge-700 hover:underline dark:text-forge-400"
           data-testid="fork-sync-pr"
         >

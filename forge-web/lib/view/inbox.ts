@@ -140,11 +140,9 @@ export function isInboxPage(pathname: string, base = ''): boolean {
  * tab, so a reviewer who closes it hears nothing. `hasService`: this build names a notification
  * service (`NEXT_PUBLIC_NOTIFY_URL`), which adds email and push from Settings.
  */
-export function inboxReachNote(hasService: boolean, pollMs: number = POLL_MS): string {
-  const lead = `Notifications only arrive while a Forge tab is open: this tab checks the chain every ${pollMs / 1000} s, and a closed tab hears nothing.`
-  return hasService
-    ? `This tab checks the chain every ${pollMs / 1000} s. With the tab closed, only email and push reach you; set them up in Settings → Notifications. There is no sync to your other devices; each browser keeps its own read state.`
-    : `${lead} There is no email or push at launch, and no sync to your other devices; each browser keeps its own read state.`
+export function inboxReachNote(hasService: boolean): string {
+  const lead = hasService ? 'With no Forge tab open, only email and push reach you.' : 'Notifications only arrive while a Forge tab is open.'
+  return `${lead} Each browser keeps its own read state.`
 }
 /** How long a computed subscription set is reused. */
 export const SUBS_TTL_MS = 15 * 60_000

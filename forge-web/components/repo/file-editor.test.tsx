@@ -173,7 +173,7 @@ afterEach(() => {
 const q = (testId: string): HTMLElement | null => host.querySelector(`[data-testid="${testId}"]`)
 
 describe('FileEditorBody', () => {
-  it('disables commit on no-op edits, shows CRLF/BOM metadata, and enables commit on change', () => {
+  it('shows the commit form with the first edit, keeps it once the edit is undone, and shows CRLF/BOM metadata', () => {
     const crlfBom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('hello\r\nworld\r\n')])
     const decoded = decodeEditableText(crlfBom)!
 
@@ -198,20 +198,26 @@ describe('FileEditorBody', () => {
     expect(q('editor-meta')?.textContent).toContain('CRLF')
     expect(q('editor-meta')?.textContent).toContain('UTF-8 BOM')
     expect(q('editor-meta')?.textContent).toContain('executable')
-    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
-    expect(q('file-commit-disabled-reason')?.textContent).toContain('No changes to commit.')
+    expect(q('file-commit-panel')).toBeNull()
+    expect(q('file-editor-untouched')?.textContent).toContain('Edit the file to commit a change.')
+    expect(q('file-commit-cancel')).not.toBeNull()
 
     const textarea = q('file-content-textarea') as HTMLTextAreaElement
     act(() => {
       setNativeValue(textarea, 'hello\nupdated\n')
     })
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(false)
+    act(() => {
+      setNativeValue(q('commit-summary') as HTMLInputElement, 'My message')
+    })
 
     // Reverting to original text makes it a no-op again (CRLF + BOM preserved identically)
     act(() => {
       setNativeValue(textarea, 'hello\nworld\n')
     })
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+    expect(q('file-commit-disabled-reason')?.textContent).toContain('No changes to commit.')
+    expect((q('commit-summary') as HTMLInputElement).value).toBe('My message')
   })
 
   it('validates paths inline and renders unified diff + Markdown preview in Preview changes tab', async () => {
@@ -412,6 +418,9 @@ describe('FileEditorBody', () => {
       )
     })
 
+    act(() => {
+      setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'x')
+    })
     expect(q('commit-target-direct')).toBeNull()
     expect(q('protected-branch-note')?.textContent).toContain('protected')
     expect((q('commit-new-branch') as HTMLInputElement).value).toBe('main-patch-1')
@@ -481,9 +490,13 @@ describe('FileEditorBody', () => {
       )
     })
 
-    // Arrival from folder `src`: path is prefilled `src/`, no red path error flashes, commit stays disabled cleanly
+    // Arrival from folder `src`: path is prefilled `src/`, no red path error flashes, no commit form yet
     expect((q('file-path-input') as HTMLInputElement).value).toBe('src/')
     expect(q('file-path-error')).toBeNull()
+    expect(q('file-commit-panel')).toBeNull()
+    act(() => {
+      setNativeValue(q('file-content-textarea') as HTMLTextAreaElement, 'x')
+    })
     expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
     expect(q('file-commit-disabled-reason')?.textContent).toBe('Enter a file name.')
     expect((q('commit-summary') as HTMLInputElement).value).toBe('Create file')
@@ -531,8 +544,8 @@ describe('FileEditorBody', () => {
     })
 
     expect(q('editor-meta')?.textContent).toContain('mixed line endings (saves as CRLF)')
-    expect((q('commit-summary') as HTMLInputElement).value).toBe('Update  notes.txt ')
-    expect((q('file-commit-submit') as HTMLButtonElement).disabled).toBe(true)
+    expect(q('file-path-error')).toBeNull()
+    expect(q('file-commit-panel')).toBeNull()
 
     const crOnly = new TextEncoder().encode('a\rb\r')
     act(() => {

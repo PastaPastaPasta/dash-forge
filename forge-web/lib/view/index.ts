@@ -186,6 +186,7 @@ export {
   isPublicRef,
   matchesRefQuery,
   pinnedAt,
+  branchParam,
   refParamFor,
   selectedTip,
   selectRef,

@@ -12,7 +12,7 @@ import { HardDrive } from 'lucide-react'
 import { choiceOf, policyFor, policyForRepo, policyProblem, withRepoPolicy, type ReplicationChoice } from '@/lib/storage'
 import { errText } from '@/lib/storage/util'
 import { useStorageConfig } from '@/hooks/use-storage-config'
-import { Button } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { UnlockMore } from '@/components/auth/unlock-more'
 import { PUSH_COST_DASH } from '@/lib/sdk/cost'
 import { FiatNote } from '@/components/ui/fiat-note'
@@ -65,10 +65,12 @@ export function RepoStoragePolicy({
   }
   if (config.profiles.length === 0) {
     return (
-      <p className="text-dense text-anvil-600 dark:text-anvil-300">
-        No storage set up in this browser: browser pushes here would store packs on Platform at ~{PUSH_COST_DASH.perMib} DASH/MiB<FiatNote dash={PUSH_COST_DASH.perMib} />, asking first.{' '}
-        <Link href="/settings/storage/" className="hit-area text-forge-700 underline dark:text-forge-400">Set up storage →</Link>
-      </p>
+      <div className="space-y-3">
+        <p className="text-dense text-anvil-600 dark:text-anvil-300">
+          What you push from this browser goes to Dash Platform, ~{PUSH_COST_DASH.perMib} DASH per MiB<FiatNote dash={PUSH_COST_DASH.perMib} />. Forge asks first. Your own storage costs less.
+        </p>
+        <Link href="/settings/storage/" className={buttonClass({ variant: 'primary', size: 'sm' })}>Set up storage</Link>
+      </div>
     )
   }
   if (shareAction !== undefined && override === null && !opened) {

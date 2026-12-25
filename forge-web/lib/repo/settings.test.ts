@@ -33,6 +33,7 @@ import {
   newestPolicy,
   parseTopics,
   matchList,
+  patternLabel,
   patternMatches,
   previewRepoEdit,
   patternsProblem,
@@ -351,5 +352,16 @@ describe('the config the protection suggestion judges', () => {
     expect(suggestionConfig(old)).toEqual({ ...DEFAULT_CONFIG, defaultBranch: 'trunk' })
     // A private repo's config is sealed: with none, only finishing its create can write one.
     expect(suggestionConfig({ ...old, sealed: true, unlocked: true })).toBeNull()
+  })
+})
+
+describe('patternLabel', () => {
+  it('names patterns as people do, and keeps an unusual one whole', () => {
+    expect(patternLabel('refs/heads/main')).toEqual({ name: 'main', kind: 'branch', exact: true })
+    expect(patternLabel('refs/heads/release/*')).toEqual({ name: 'release/*', kind: 'branch', exact: false })
+    expect(patternLabel('refs/tags/v1')).toEqual({ name: 'v1', kind: 'tag', exact: true })
+    expect(patternLabel('refs/tags/**').name).toBe('All tags')
+    expect(patternLabel('refs/heads/**').name).toBe('All branches')
+    expect(patternLabel('refs/**')).toEqual({ name: 'refs/**', kind: 'raw', exact: false })
   })
 })
