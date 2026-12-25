@@ -58,6 +58,23 @@ describe('Profiles removal confirmation', () => {
   })
 })
 
+describe('adding storage on a phone', () => {
+  it('folds the providers until asked, on a phone only', () => {
+    const config = makeConfig([])
+    const storage = { config, save: vi.fn(), loading: false, error: null, storable: true, needsUnlock: false, usable: config, sealed: false, storedSince: async () => false, reload: vi.fn(), discard: vi.fn() }
+    act(() => root.render(<StorageWizardView storage={storage} />))
+    const tiles = (): string[] => host.querySelector('#storage-providers')!.className.split(' ')
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="storage-add-on-phone"]')!
+    expect(tiles()).toEqual(expect.arrayContaining(['hidden', 'md:grid']))
+    expect(toggle.closest('.md\\:hidden')).not.toBeNull()
+    act(() => toggle.click())
+    expect(tiles()).not.toContain('hidden')
+    act(() => root.render(<StorageWizardView storage={storage} embedded />))
+    expect(host.querySelector('[data-testid="storage-add-on-phone"]')).toBeNull()
+    expect(tiles()).not.toContain('hidden')
+  })
+})
+
 describe('renaming saved storage', () => {
   it.each([true, false, null])('keeps the previous test (%s) and requires a test after editing the connection', async (ok) => {
     const saved: StorageProfile = {

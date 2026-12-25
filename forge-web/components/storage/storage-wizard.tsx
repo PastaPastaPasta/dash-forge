@@ -79,6 +79,9 @@ export function StorageWizardView({ storage, embedded = false, initialProvider =
   const { config, loading, error, storable, save, reload, discard, needsUnlock } = storage
   const [provider, setProvider] = useState<ProviderId | null>(initialProvider)
   const [editing, setEditing] = useState<StorageProfile | null>(null)
+  // On a phone the providers stay folded: setup means copying keys, which is a computer's job.
+  const [phoneAdd, setPhoneAdd] = useState(false)
+  const foldedOnPhone = !embedded && !phoneAdd
 
   if (needsUnlock) return <UnlockMore title="Unlock this tab to set up or open your storage settings" testId="storage-unlock" />
   if (loading && !config) return <LoadingBlock label="Opening your storage settings" />
@@ -106,7 +109,20 @@ export function StorageWizardView({ storage, embedded = false, initialProvider =
         <h2 id="providers-title" className="text-dense font-medium text-anvil-500 dark:text-anvil-400">
           Add storage
         </h2>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4" role="group" aria-label="Storage providers">
+        {embedded ? null : (
+          <div className="space-y-2 md:hidden">
+            <p className="text-dense text-anvil-600 dark:text-anvil-300">Easier on a computer: you copy keys from your storage provider.</p>
+            <Button variant="outline" aria-expanded={phoneAdd} aria-controls="storage-providers" onClick={() => setPhoneAdd((o) => !o)} data-testid="storage-add-on-phone">
+              {phoneAdd ? 'Hide providers' : 'Add it on this phone'}
+            </Button>
+          </div>
+        )}
+        <div
+          id="storage-providers"
+          className={cn('grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4', foldedOnPhone && 'hidden md:grid')}
+          role="group"
+          aria-label="Storage providers"
+        >
           {PROVIDERS.map((p) => {
             const Icon = TILE_ICON[p.id]
             const active = provider === p.id

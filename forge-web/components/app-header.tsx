@@ -343,7 +343,7 @@ function JumpBox({ compact = false, jumpShortcut, onDismiss, onJump }: { compact
           request.current++
           setBusy(false)
         }}
-        placeholder={inRepo ? 'Search, owner/name or #42' : 'Search or owner/name'}
+        placeholder={inRepo ? 'Search repos, owner/name or #42' : 'Search or owner/name'}
         aria-describedby={note ? `${id}-note` : undefined}
         aria-busy={busy}
         onKeyDown={(e) => {

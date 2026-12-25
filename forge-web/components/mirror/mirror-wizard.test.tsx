@@ -390,8 +390,48 @@ describe('MirrorWizard: identity and URL boundaries', () => {
   it('offers no Not now when the mirror is live', async () => {
     savedAnswers.patch = { runnerKey: { keyId: -1, saved: true, budgetCredits: '0', expiresAt: 0 }, workflowAdded: true, mirroredAt: 123 }
     await renderAs(A)
-    expect(state('wait')).toBe('active')
+    expect(state('wait')).toBe('done')
     expect(host.textContent).not.toContain('Not now')
+    // The mirror comes before the answers that made it.
+    expect([...host.querySelectorAll('ol[aria-label="Mirror setup steps"] > li')].map((li) => li.getAttribute('data-testid'))).toEqual(
+      ['wait', 'github', 'rights', 'storage', 'setup'].map((s) => `mirror-step-${s}`),
+    )
+  })
+
+  const FINISHED = { runnerKey: { keyId: -1, saved: true, budgetCredits: '0', expiresAt: 0 }, workflowAdded: true, mirroredAt: 123 }
+  it('a link to mirror another repository starts it over a finished mirror, whose record stays until it is answered', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
+    savedAnswers.patch = FINISHED
+    savedAnswers.realGithub = true
+    await renderAs(A)
+    expect(state('wait')).toBe('todo')
+    expect(state('github')).toBe('active')
+    expect(host.querySelector<HTMLInputElement>('#mirror-github')!.value).toBe('alice/new')
+    expect(window.location.search).toBe('?repo=alice/new')
+    expect(saves).toEqual([])
+    await act(async () => button('Continue').click())
+    expect(state('rights')).toBe('active')
+    expect(host.textContent).toContain('github.com/alice/new')
+  })
+
+  it('a link to the repository already mirrored opens that mirror', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?repo=Octo/Repo')
+    savedAnswers.patch = FINISHED
+    await renderAs(A)
+    expect(state('wait')).toBe('done')
+  })
+
+  it('a link over an unfinished setup asks first, and keeps the setup unless told otherwise', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
+    savedAnswers.realGithub = true
+    await renderAs(A)
+    expect(state('key')).toBe('active')
+    expect(host.querySelector('[data-testid="mirror-other-asked"]')?.textContent).toContain('You are still setting up github.com/octo/repo.')
+    await act(async () => button('Mirror alice/new instead').click())
+    await flush()
+    expect(state('github')).toBe('active')
+    expect(host.querySelector<HTMLInputElement>('#mirror-github')!.value).toBe('alice/new')
+    expect(host.querySelector('[data-testid="mirror-other-asked"]')).toBeNull()
   })
 
   it('resets a URL name when the answered source differs from its prefill', async () => {

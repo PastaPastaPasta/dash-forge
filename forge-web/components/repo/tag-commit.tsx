@@ -133,7 +133,7 @@ export function RefDate({ peeler, tip, pushedAt }: { peeler: TagPeeler; tip: str
       live = false
     }
   }, [seen, reader, tip, date])
-  const cls = 'hidden shrink-0 whitespace-nowrap text-[12px] text-anvil-500 dark:text-anvil-400 sm:inline'
+  const cls = 'shrink-0 whitespace-nowrap text-[12px] text-anvil-500 dark:text-anvil-400'
   if (typeof date === 'number') {
     return (
       <span ref={ref} className={cls} data-testid="ref-updated" data-source="commit" title={new Date(date).toLocaleString()}>

@@ -115,7 +115,7 @@ export function ReleasesContent({ home, addr }: { home: RepoHome; addr: RepoAddr
             icon={Tag}
             title={unpublished.length > 0 ? 'No published releases' : 'No releases yet'}
             body={maintainer ? 'A release names a tag and can carry files to download. Publish the first one with New release.' : undefined}
-            action={maintainer ? undefined : (
+            action={maintainer || home.tags.length === 0 ? undefined : (
               <Link href={repoHref('/repo/tags', addr)} className="hit-area text-dense text-forge-700 underline dark:text-forge-300" data-testid="releases-see-tags">
                 See tags
               </Link>
@@ -308,17 +308,32 @@ function ReleasePage({
   const previous = data.previous.filter((r) => r.tagName === tag)
   if (release === undefined) {
     const takenDown = unpublishedTags(data).find((r) => r.tagName === tag)
+    // A tag needs no release: its files are still here to open.
+    const tagLive = data.locked !== true && releaseTagTip(home, tag) !== null
     return (
       <EmptyState
         icon={Tag}
-        title={takenDown ? 'Release unpublished' : 'Release not found'}
-        body={takenDown ? `${tag} was unpublished by a maintainer. Every field is kept; restoring publishes it again.` : `No release is published for ${tag}.`}
+        title={takenDown ? 'Release unpublished' : tagLive ? `${tag} has no release` : 'Release not found'}
+        body={
+          takenDown
+            ? `${tag} was unpublished by a maintainer. Every field is kept; restoring publishes it again.`
+            : tagLive
+              ? 'The tag exists, but no release is published for it.'
+              : `No release is published for ${tag}.`
+        }
         action={
           <div className="flex flex-wrap items-center justify-center gap-2">
             {takenDown && data.stale !== true ? <EditReleaseButton home={home} tag={tag} onEdit={onEdit} restore /> : null}
-            <Link href={repoHref('/repo/releases', addr)} className={buttonClass({ variant: 'primary' })}>
-              All releases
-            </Link>
+            {tagLive ? (
+              <Link href={repoHref('/repo', addr, { ref: `tags/${tag}` })} className={buttonClass({ variant: 'primary' })} data-testid="release-missing-browse">
+                Browse files at {tag}
+              </Link>
+            ) : null}
+            {tagLive && data.current.length === 0 ? null : (
+              <Link href={repoHref('/repo/releases', addr)} className={buttonClass({ variant: tagLive ? 'outline' : 'primary' })}>
+                All releases
+              </Link>
+            )}
           </div>
         }
       />

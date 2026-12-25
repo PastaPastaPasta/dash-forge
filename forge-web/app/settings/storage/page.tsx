@@ -3,7 +3,7 @@
 /** `/settings/storage` — bring your own storage (`ux-dx-spec.md` §3.1). */
 
 import Link from 'next/link'
-import { HardDrive, MonitorSmartphone } from 'lucide-react'
+import { HardDrive } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { SignInButton } from '@/components/sign-in-button'
 import { EmptyState } from '@/components/ui/states'
@@ -32,9 +32,6 @@ export default function StorageSettingsPage(): JSX.Element {
             Store git data in your own bucket or IPFS node — pushes cost ~{dashRange(PUSH_COST_DASH.byo)} DASH<FiatNote dash={PUSH_COST_DASH.byo.max} range={PUSH_COST_DASH.byo.min} />.
           </p>
         </div>
-        <p className="flex items-center gap-2 rounded-md border border-anvil-200 bg-anvil-50 px-3 py-2 text-[12px] text-anvil-600 dark:border-anvil-800 dark:bg-anvil-900 dark:text-anvil-300 md:hidden">
-          <MonitorSmartphone className="h-4 w-4 shrink-0" aria-hidden /> Set up storage on a desktop browser.
-        </p>
         <KuboConnectView storage={storage} fragmentOnly showUnlock={false} />
         {identity ? (
           <>

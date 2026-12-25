@@ -27,7 +27,7 @@ import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Author } from '@/components/author'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
-import { Field, Input } from '@/components/ui/input'
+import { Field, Input, disabledField } from '@/components/ui/input'
 import { ErrorState, LoadingBlock } from '@/components/ui/states'
 import { Section } from '@/components/repo/repo-settings-sections'
 
@@ -69,8 +69,8 @@ export function BanSettings({ home, maintainer }: { home: RepoHome; maintainer: 
   const mine = (raw: readonly Ban[], who: string): Ban | undefined => raw.find((b) => b.identity === who && b.by === identity)
 
   const start = async (): Promise<void> => {
-    if (!sdk) return
     setProblem(null)
+    if (!sdk) return
     setLooking(true)
     try {
       const id = await resolveOwner(sdk, who.trim().replace(/^@/, ''))
@@ -176,21 +176,37 @@ export function BanSettings({ home, maintainer }: { home: RepoHome; maintainer: 
           </p>
         ) : maintainer && supported.data === true ? (
           <form
-            className="flex flex-wrap items-end gap-2"
+            className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end sm:gap-2"
             onSubmit={(e) => {
               e.preventDefault()
+              if (who.trim() === '') {
+                setProblem('Enter the @name or identity id to ban.')
+                document.getElementById('ban-who')?.focus()
+                return
+              }
               if (guard.check(previewCreate('ban'), writeContractKind(repo.forge, DOC_BAN))) void start()
             }}
           >
-            <div className="min-w-[14rem] flex-1">
-              <Field label="Identity" htmlFor="ban-who">
-                <Input id="ban-who" value={who} onChange={(e) => setWho(e.target.value)} placeholder="@name or identity id" autoComplete="off" />
-              </Field>
-            </div>
-            <label className="flex flex-col gap-1 text-dense">
-              <span className="text-anvil-700 dark:text-anvil-200">Reason</span>
+            <Field label="Identity" htmlFor="ban-who">
+              <Input
+                id="ban-who"
+                value={who}
+                onChange={(e) => {
+                  setWho(e.target.value)
+                  setProblem(null)
+                }}
+                className="h-9"
+                placeholder="@name or identity id"
+                autoComplete="off"
+                autoCapitalize="off"
+                aria-invalid={problem !== null}
+                aria-describedby={problem !== null ? 'ban-problem' : undefined}
+              />
+            </Field>
+            <Field label="Reason" htmlFor="ban-reason">
               <select
-                className="rounded-md border border-anvil-300 bg-white px-2 py-1.5 text-dense dark:border-anvil-700 dark:bg-anvil-950 coarse:h-11"
+                id="ban-reason"
+                className={`h-9 w-full rounded-md border border-anvil-300 bg-white px-2 text-dense coarse:h-11 coarse:text-base dark:border-anvil-700 dark:bg-anvil-950 ${disabledField}`}
                 value={reason}
                 onChange={(e) => setReason(Number(e.target.value))}
               >
@@ -201,12 +217,12 @@ export function BanSettings({ home, maintainer }: { home: RepoHome; maintainer: 
                   </option>
                 ))}
               </select>
-            </label>
-            <Button type="submit" variant="outline" size="sm" disabled={who.trim() === '' || looking || guard.disabledReason !== null}>
+            </Field>
+            <Button type="submit" variant="outline" loading={looking} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? undefined}>
               Ban
             </Button>
             {problem !== null ? (
-              <p className="w-full text-[12px] text-danger-700 dark:text-danger-400" role="alert">
+              <p id="ban-problem" className="sm:col-span-3 text-[12px] text-danger-700 dark:text-danger-400" role="alert">
                 {problem}
               </p>
             ) : null}

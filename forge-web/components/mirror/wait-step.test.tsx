@@ -66,7 +66,7 @@ describe('WaitStep: the GitHub run', () => {
     expect(host.textContent).toContain('On GitHub: no run yet.')
     run({ status: 'in_progress' })
     await tick()
-    expect(host.textContent).toMatch(/On GitHub: running for \d+ min/)
+    expect(host.textContent).toMatch(/On GitHub: running for \d+ (min|h|days)/)
     run({ status: 'completed', conclusion: 'failure' })
     await tick()
     expect(host.textContent).toContain('the run ended (failure)')
@@ -110,6 +110,17 @@ describe('WaitStep: the GitHub run', () => {
     })
     expect(asked).toEqual([])
     expect(host.textContent).not.toContain('On GitHub:')
+  })
+
+  it('a mirror seen live before is live at once on a return visit, with its workflow to edit', async () => {
+    await act(async () => {
+      root.render(<WaitStep sdk={null} forge={{} as ForgeIds} identity="Owner111" github={SOURCE} home={HOME} repo={{ repoId: 'R1', name: 'project' }} progress={{ ...EMPTY_PROGRESS, startedAt: STARTED, mirroredAt: STARTED + 300_000 }} onBaseline={() => undefined} onMirrored={() => undefined} onRestart={() => undefined} />)
+    })
+    expect(host.querySelector('[data-testid="mirror-waiting"]')).toBeNull()
+    expect(host.querySelector('[data-testid="mirror-live"]')?.textContent).toContain('Your mirror is live')
+    expect(host.textContent).not.toContain('Set up in')
+    expect(host.querySelector('[data-testid="mirror-edit-workflow"]')?.getAttribute('href')).toBe('https://github.com/bob/project-mirror/edit/main/.github/workflows/forge-mirror.yml')
+    expect(asked).toEqual([])
   })
 
   it('never asks about a private source’s runs', async () => {

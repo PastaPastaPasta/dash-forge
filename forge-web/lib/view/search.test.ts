@@ -47,6 +47,12 @@ describe('repoResults', () => {
     const out = repoResults(indexed, [mine, repo('say-hello')], 'hello')
     expect(out.map((r) => r.key)).toEqual([mine.key, repo('hello', OTHER).key, repo('say-hello').key, repo('hello-a', OTHER).key])
   })
+  it('then lists the repos of the person the text names, and descriptions that contain it, from the repos already read', () => {
+    const known = [{ ...repo('2crow', OTHER), description: 'Decentralized Escrow' }, repo('tool', ME), repo('other', OTHER)]
+    expect(repoResults([], known, 'escrow').map((r) => r.slug)).toEqual(['2crow'])
+    expect(repoResults([], known, 'alice', ME).map((r) => r.slug)).toEqual(['tool'])
+    expect(repoResults([], known, 'nothing')).toEqual([])
+  })
   it('matches display names case-insensitively, and nothing for empty text', () => {
     expect(repoResults([], [{ ...repo('x1'), name: 'Hello Tool' }], 'hello tool')).toHaveLength(1)
     expect(repoResults([repo('a')], [repo('b')], '')).toEqual([])

@@ -27,7 +27,7 @@ vi.mock('@/components/repo/byline', () => ({ Time: () => <span>now</span> }))
 vi.mock('@/components/markdown-view', () => ({ MarkdownView: ({ source }: { source: string }) => <div>{source}</div> }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 
-import { ReleasesContent, unpublishedTags } from './releases-content'
+import { ReleaseContent, ReleasesContent, unpublishedTags } from './releases-content'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -111,6 +111,18 @@ describe('the Releases page', () => {
     expect(section?.textContent).toContain('Unpublished by M')
     expect(section?.querySelector('[data-testid="restore-release"]')?.getAttribute('aria-label')).toBe('Restore release v1')
     expect(host.textContent).toMatch(/Show 1 previous revision\b/)
+  })
+
+  it('a tag with no release opens its files; a name that is no tag says not found', () => {
+    list.current = { current: [], previous: [] }
+    const tagged = { ...home, repo: { ...home.repo, visibility: 'public' }, tags: [{ refName: 'refs/tags/v2', refNameHash: '', state: { state: 'resolved', oid: 'a'.repeat(40), author: 'M', createdAt: 1 } }] } as unknown as RepoHome
+    act(() => root.render(<ReleaseContent home={tagged} addr={{ owner: 'O', name: 'r' }} tag="v2" />))
+    expect(host.textContent).toContain('v2 has no release')
+    expect([...host.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['Browse files at v2'])
+    expect(new URL(host.querySelector('a')!.href, 'https://x.test').searchParams.get('ref')).toBe('tags/v2')
+    act(() => root.render(<ReleaseContent home={tagged} addr={{ owner: 'O', name: 'r' }} tag="v9" />))
+    expect(host.textContent).toContain('Release not found')
+    expect([...host.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['All releases'])
   })
 
   it('offers Edit on a live public release for maintainers', () => {

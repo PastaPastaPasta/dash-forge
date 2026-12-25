@@ -508,7 +508,8 @@ function ExploreSearch({
   const named = useAsync(() => resolveOwner(sdk!, dpnsLabel!), [network, dpnsLabel], { enabled: on && dpnsLabel !== null && identityId === null })
   const records = useOrgRecords()
   const orgs = useMemo(() => (ORGS_ON ? orgResults(records, terms) : null), [records, terms])
-  const repos = useMemo(() => repoResults(search.repos, known, terms.needle), [search.repos, known, terms.needle])
+  const profileId = identityId ?? named.data ?? null
+  const repos = useMemo(() => repoResults(search.repos, known, terms.needle, profileId), [search.repos, known, terms.needle, profileId])
   const setQuery = (text: string): void => {
     const jump = parseJump(text, false)
     if (jump?.kind === 'repo' && jump.number === undefined) {
@@ -576,7 +577,7 @@ function ExploreSearch({
             reload: search.reload,
           }}
           profile={{
-            id: identityId ?? named.data ?? null,
+            id: profileId,
             settled: identityId !== null || dpnsLabel === null || named.settled,
             error: named.error,
             reload: named.reload,

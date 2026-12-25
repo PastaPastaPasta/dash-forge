@@ -27,7 +27,7 @@ import { KEY_REGISTER_CREDITS, previewCredits, sumPreviews } from '@/lib/sdk'
 import { creditsToDash } from '@/lib/sdk/cost'
 import { PLATFORM_PROFILE, tileOf, type StorageProfile } from '@/lib/storage'
 import { EMPTY_PROGRESS, clearMirrorProgress, loadMirrorProgress, refsFingerprint, resumed, saveMirrorProgress, withAnswer, type MirrorProgress, type RunnerKeyRecord } from '@/lib/mirror/progress'
-import { actionHome, mirrorRepoInput, parseCliStorage, suggestForgeName, type MirrorCliSettings, type MirrorCliStorage } from '@/lib/mirror/wizard'
+import { actionHome, mirrorRepoInput, parseCliStorage, parseGithubRepo, sameGithubName, suggestForgeName, type GithubName, type MirrorCliSettings, type MirrorCliStorage } from '@/lib/mirror/wizard'
 import { cliFirstRunCap, firstRunCap, suggestedKeyBudget } from '@/lib/mirror/cost'
 import { MirrorCostRail, useMirrorCost } from '@/components/mirror/mirror-cost'
 import { creditsAsDash, formatDate } from '@/lib/view/format'
@@ -62,6 +62,17 @@ function replaceMirrorUrl(url: URL): void {
     window.history.replaceState(state, '', url)
   } catch {
     // The answers still work in memory when the browser refuses an address update.
+  }
+}
+
+/** The repository a link asks to mirror (`?repo=`), or null when it names none. */
+function askedRepo(query: URLSearchParams | null): GithubName | null {
+  const text = query?.get('repo')
+  if (!text) return null
+  try {
+    return parseGithubRepo(text)
+  } catch {
+    return null
   }
 }
 
@@ -225,6 +236,28 @@ export function MirrorWizard(): JSX.Element {
     if (way === 'action' || way === 'cli') update({ way })
   }, [settled, query, progress.way, update])
 
+  // A link can name another repository than the saved answers do (GitHub address pages link here).
+  // The saved ones stay in this browser until an answer about the new one replaces them.
+  const answered = useRef(false)
+  const [fresh, setFresh] = useState(0)
+  const asked = askedRepo(query)
+  const otherAsked = settled && identity !== null && !answered.current && asked !== null && progress.github !== null && !sameGithubName(asked, progress.github) ? asked : null
+  const keepAddress = otherAsked !== null
+  const finished = progress.way !== 'cli' && progress.mirroredAt !== null
+  const startAsked = useCallback((): void => {
+    setMade(null)
+    setReopened(null)
+    openedAt.current = Date.now()
+    setFresh((n) => n + 1)
+    const way = query?.get('way')
+    show({ ...EMPTY_PROGRESS, way: way === 'action' || way === 'cli' ? way : null, startedAt: openedAt.current })
+  }, [show, query])
+  // A finished mirror, or a command to copy, has nothing left to come back to.
+  const startAtOnce = otherAsked !== null && (finished || progress.way === 'cli')
+  useEffect(() => {
+    if (startAtOnce) startAsked()
+  }, [startAtOnce, startAsked])
+
   const mirrorCost = useMirrorCost(progress.github)
   const cliStorage = cli.storage ?? 'pinata'
   const cliSettings: MirrorCliSettings = { ...cli, storage: cliStorage, name: cli.name ?? suggestForgeName(progress.github?.name ?? ''), cap: cli.cap ?? cliFirstRunCap(mirrorCost.cost[cliStorage === 'platform' ? 'platform' : 'bucket'], cli.collab) }
@@ -233,7 +266,8 @@ export function MirrorWizard(): JSX.Element {
     if (!settled || query === null || progress.way === null) return
     // The Action path resumes from this identity's saved progress, never from the address.
     if (progress.way === 'action' || progress.github?.private === true) {
-      clearMirrorUrl()
+      // A link naming another repository keeps its address until that question is settled.
+      if (!keepAddress) clearMirrorUrl()
       return
     }
     const timer = setTimeout(() => {
@@ -250,7 +284,7 @@ export function MirrorWizard(): JSX.Element {
       replaceMirrorUrl(url)
     }, 300)
     return () => clearTimeout(timer)
-  }, [settled, query, progress.way, progress.github, cli.name, cli.cap, cli.storage, cliSettings.name, cliSettings.collab])
+  }, [settled, query, progress.way, progress.github, keepAddress, cli.name, cli.cap, cli.storage, cliSettings.name, cliSettings.collab])
 
   const restart = (): void => {
     setMade(null)
@@ -342,7 +376,8 @@ export function MirrorWizard(): JSX.Element {
   const firstsOrNone = firsts.data ?? { first: {}, rest: {} }
 
   const body = (s: StepId): React.ReactNode => {
-    if (s === 'github') return <GithubStep initial={progress.github} way={cliWay ? 'cli' : 'action'} prefill={query?.get('repo')} settled={settled} onDone={(github) => {
+    if (s === 'github') return <GithubStep key={fresh} initial={progress.github} way={cliWay ? 'cli' : 'action'} prefill={query?.get('repo')} settled={settled} onDone={(github) => {
+      answered.current = true
       const source = `${github.owner}/${github.name}`
       if ((progress.github && source !== `${progress.github.owner}/${progress.github.name}`) ||
         (cliWay && query?.has('repo') && source !== query.get('repo'))) setCli((c) => ({ ...c, name: null }))
@@ -464,6 +499,9 @@ export function MirrorWizard(): JSX.Element {
     }
   }
 
+  // Already copied once: the mirror comes first, and its answers follow with Change.
+  const live = finished && current === 'wait' && signedIn && progress.github !== null && progress.repo !== null
+
   const repoCost =
     !cliWay && progress.github && !done.repo
       ? previewRepoCreate(mirrorRepoInput(progress.github, suggestForgeName(progress.github.name) || 'x'), firstsOrNone)
@@ -486,7 +524,22 @@ export function MirrorWizard(): JSX.Element {
       </div>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <ol className="min-w-0 space-y-3" aria-label="Mirror setup steps">
-          {order.map((s, i) => (
+          {otherAsked !== null && !startAtOnce && progress.github ? (
+            <li className="flex flex-wrap items-center gap-2 rounded-lg border border-anvil-200 bg-white p-3 text-dense dark:border-anvil-800 dark:bg-anvil-900" data-testid="mirror-other-asked">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                You are still setting up github.com/{progress.github.owner}/{progress.github.name}.
+              </span>
+              <Button variant="outline" size="sm" onClick={startAsked}>
+                Mirror {otherAsked.owner}/{otherAsked.name} instead
+              </Button>
+            </li>
+          ) : null}
+          {live ? (
+            <li className="rounded-lg border border-verify/30 bg-white p-4 dark:bg-anvil-900" data-testid="mirror-step-wait" data-state="done">
+              {body('wait')}
+            </li>
+          ) : null}
+          {(live ? order.filter((s) => s !== 'wait') : order).map((s, i) => (
             <StepCard key={s} n={i + 1} id={s} title={TITLES[s]} state={stateOf(s)} summary={summaries[s]} onChange={s === 'wait' ? undefined : s === 'setup' ? changeSetup : () => setReopened(s)}>
               {body(s)}
             </StepCard>
@@ -521,7 +574,7 @@ export function MirrorWizard(): JSX.Element {
                 ) : null}
               </>
             )}
-            {!cliWay ? (
+            {!cliWay && !live ? (
               <button type="button" className="block text-left text-[12px] text-forge-700 underline dark:text-forge-400 coarse:min-h-11" onClick={() => update({ way: 'cli' })} data-testid="mirror-use-cli">
                 Use the command line instead
               </button>
