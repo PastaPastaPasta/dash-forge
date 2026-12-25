@@ -629,7 +629,7 @@ const BACKEND_NAME: Readonly<Record<RepoHome['backend']['kind'], string>> = {
   mixed: 'Several storages',
 }
 
-/** The configured backend by name, its URIs, and what a push may do instead. */
+/** The backend the repo advertises to readers, by name, with its URIs. It never chooses where a push goes. */
 function StorageBackend({ backend }: { backend: RepoHome['backend'] }): JSX.Element {
   return (
     <div className="space-y-1" data-testid="repo-storage-backend">
@@ -641,7 +641,7 @@ function StorageBackend({ backend }: { backend: RepoHome['backend'] }): JSX.Elem
           ))}
         </ul>
       ) : null}
-      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">The default for this repo. A push goes elsewhere when the person pushing uses other storage.</p>
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">What this repo tells readers. Each push goes to the storage that person uses, or to Dash Platform if they have none.</p>
     </div>
   )
 }

@@ -15,7 +15,7 @@ What a version number promises before 1.0 is described in [docs/VERSIONING.md](d
 
 - **Code pages with less in the way.** A link to a file's editor opened signed out or with a locked session asks you to sign in or unlock and then opens the editor, instead of saying "Cannot edit file"; without push access it sends you to the file, where Edit opens your fork. Compare chooses each side from a branch and tag list (or any commit id you type) and compares at once. On a phone the code, diff or file list comes first: Verification follows it, Clone starts folded, and About stays on the repo's front page. A one-file diff no longer lists that file twice, branches and tags link each other, and the "Viewing a copy loaded into your browser" line is gone from everyday pages.
 
-- **Repo settings and the editor show the next step first.** The web editor's commit form appears with your first edit. Members lists people and the Add form first, with **Copy invite link** beside it and the raw link folded. Branches names what a rule covers (`main`, "All tags") instead of its pattern, Storage names where the repo's packs go and offers **Set up storage**, and what counts as a notification moved from the inbox to Settings → Notifications.
+- **Repo settings and the editor show the next step first.** The web editor's commit form appears with your first edit. Members lists people and the Add form first, with **Copy invite link** beside it and the raw link folded. Branches names what a rule covers (`main`, "All tags") instead of its pattern, Storage names the repo's backend and offers **Set up storage**, and what counts as a notification moved from the inbox to Settings → Notifications.
 
 ### Added
 

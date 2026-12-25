@@ -378,8 +378,10 @@ describe('patternLabel', () => {
     ])
   })
   it('knows when another rule may cover the same refs', () => {
-    expect(mayOverlap('refs/heads/main', ['refs/heads/main', 'refs/tags/**'])).toBe(false)
+    expect(mayOverlap('refs/heads/main', ['refs/heads/main', 'refs/heads/dev', 'refs/tags/**'])).toBe(false)
     expect(mayOverlap('refs/heads/main', ['refs/heads/main', 'refs/heads/**'])).toBe(true)
     expect(mayOverlap('refs/heads/main', ['refs/heads/main', 'refs/**'])).toBe(true)
+    expect(mayOverlap('refs/heads/release/*', ['refs/heads/release/*', 'refs/heads/main'])).toBe(true)
+    expect(mayOverlap('refs/heads/release/*', ['refs/heads/release/*', 'refs/tags/**'])).toBe(false)
   })
 })

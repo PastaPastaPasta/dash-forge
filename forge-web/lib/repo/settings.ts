@@ -281,11 +281,13 @@ export function patternSubject(pattern: string): string {
   return `${exact ? kind : many} ${name}`
 }
 
-/** Whether another of `patterns` may cover refs that `pattern` does: the same kind, or neither kind. */
+/** Whether another of `patterns` may cover refs that `pattern` does; exact for a pattern naming one ref. */
 export function mayOverlap(pattern: string, patterns: readonly string[]): boolean {
+  const others = patterns.filter((p) => p !== pattern)
+  if (patternLabel(pattern).exact) return matchesProtected(pattern, others)
   const space = (p: string): string | undefined => /^refs\/(heads|tags)\//.exec(p)?.[1]
   const own = space(pattern)
-  return patterns.some((p) => p !== pattern && (own === undefined || space(p) === undefined || space(p) === own))
+  return others.some((p) => own === undefined || space(p) === undefined || space(p) === own)
 }
 
 /** "main", "main, dev and 3 more": a short list of matched names for one line. */
