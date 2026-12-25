@@ -44,7 +44,6 @@ import { usePersonInput } from '@/hooks/use-person-input'
 import { retryWhileMissing } from '@/lib/view/retry'
 import { useAuth } from '@/contexts/auth-context'
 import { Author } from '@/components/author'
-import { BackendBadge } from '@/components/ui/backend-badge'
 import { EnforcedBy } from '@/components/ui/enforced-by'
 import { Oid } from '@/components/ui/oid'
 import { Button } from '@/components/ui/button'
@@ -323,7 +322,6 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
             : 'People who can push, review or triage here. They join only after accepting an invitation.'
         }
       >
-        <MembersContentSetting home={home} maintainer={maintainer} />
         {home.private?.access === 'member' ? (
           <PrivateMembers home={home} session={home.private.session} invitee={invitee} />
         ) : (
@@ -401,7 +399,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
             To manage members, add your encryption key to this browser in <PrivateSettingsLink />.
           </p>
         ) : isOwner ? (
-          <Card title="Add a member" hint="Only maintainers' and writers' approvals count toward merging.">
+          <Card title="Add a member" hint="They open your invite link and accept, then you add them here.">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
               <div className="flex-1">
                 <Field label="Identity ID or name" htmlFor="member-id">
@@ -409,9 +407,9 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                 </Field>
               </div>
               <RolePicker value={role} onChange={setRole} visibility={repo.visibility} bots={bots} />
-              {memberId.trim() !== '' && typed !== null && consent.accepted === false ? (
-                acceptHref !== undefined ? <AcceptSelfLink href={acceptHref} /> : <CopyInviteButton repo={repo} role={role} />
-              ) : memberId.trim() !== '' ? (
+              {memberId.trim() === '' || (typed !== null && consent.accepted === false) ? (
+                typed !== null && acceptHref !== undefined ? <AcceptSelfLink href={acceptHref} /> : <CopyInviteButton repo={repo} role={role} />
+              ) : (
                 <Button
                   variant="primary"
                   disabled={typed === null || !mayAdd(consent) || blockedByGuard}
@@ -421,7 +419,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                 >
                   Add
                 </Button>
-              ) : null}
+              )}
             </div>
             <RoleSummary role={role} />
             {idError ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">{idError}</p> : null}
@@ -518,6 +516,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
         {rotate ? <RotateCredentialsNote /> : null}
         </>
         )}
+        <MembersContentSetting home={home} maintainer={maintainer} />
       </Section>
       </SettingsPane>
 
@@ -527,8 +526,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
 
       <SettingsPane id="storage" active={section}>
         <Section id="storage" title="Storage" description="Where this repo's code and uploads are stored.">
-          <Card title="Repository storage" hint="Set when the repo was created.">
-            <StorageBackend backend={home.backend} emptyText="Readers fetch each upload from wherever it was stored." />
+          <Card title="Repository storage">
+            <StorageBackend backend={home.backend} />
           </Card>
           {/* Where this browser stores packs it pushes here: a member's only (an outsider never pushes to this repo). */}
           {!(viewer.known && viewerRole === null) ? (
@@ -622,20 +621,27 @@ function PlatformDetails({ repo }: { repo: RepoRef }): JSX.Element {
   )
 }
 
-/** The configured backend badge and its URIs (or `emptyText` when it names none). */
-function StorageBackend({ backend, emptyText }: { backend: RepoHome['backend']; emptyText: string }): JSX.Element {
+const BACKEND_NAME: Readonly<Record<RepoHome['backend']['kind'], string>> = {
+  platform: 'Dash Platform',
+  ipfs: 'IPFS',
+  s3: "The owner's S3 storage",
+  https: "The owner's web server",
+  mixed: 'Several storages',
+}
+
+/** The backend the repo advertises to readers, by name, with its URIs. It never chooses where a push goes. */
+function StorageBackend({ backend }: { backend: RepoHome['backend'] }): JSX.Element {
   return (
-    <div className="flex items-center gap-3">
-      <BackendBadge backend={backend} />
+    <div className="space-y-1" data-testid="repo-storage-backend">
+      <p className="text-dense font-medium text-anvil-900 dark:text-anvil-50">{BACKEND_NAME[backend.kind]}</p>
       {backend.uris.length > 0 ? (
-        <ul className="min-w-0 flex-1 space-y-0.5">
+        <ul className="min-w-0 space-y-0.5">
           {backend.uris.map((u) => (
             <li key={u} className="truncate font-mono text-[12px] text-anvil-500 dark:text-anvil-400">{u}</li>
           ))}
         </ul>
-      ) : (
-        <span className="text-dense text-anvil-500 dark:text-anvil-400">{emptyText}</span>
-      )}
+      ) : null}
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">What this repo tells readers. Each push goes to the storage that person uses, or to Dash Platform if they have none.</p>
     </div>
   )
 }

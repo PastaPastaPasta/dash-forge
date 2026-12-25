@@ -240,12 +240,12 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
               </Field>
             </div>
             <RolePicker value={role} onChange={setRole} visibility="private" bots={bots} />
-            {trimmed !== '' && idError === null && consent.accepted === false ? (
+            {trimmed === '' || (idError === null && consent.accepted === false) ? (
               <CopyInviteButton repo={repo} role={role} />
             ) : (
             <Button
               variant="primary"
-              disabled={trimmed === '' || idError !== null || keyCheck.data !== true || !mayAdd(consent) || guard.disabledReason !== null || locked || cannotRead}
+              disabled={idError !== null || keyCheck.data !== true || !mayAdd(consent) || guard.disabledReason !== null || locked || cannotRead}
               onClick={() => {
                 if (guard.check(addMemberCost(role), addContracts(repo, role))) setAdding(true)
               }}

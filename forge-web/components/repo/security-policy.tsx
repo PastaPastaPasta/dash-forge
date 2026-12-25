@@ -23,7 +23,7 @@ import { CopyLinkButton } from '@/components/ui/copy-link'
 import { isSealedView } from '@/lib/view/private-nav'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { repoKey } from '@/lib/repo'
-import { selectRef, tipOidOf, type RepoHome } from '@/lib/view'
+import { branchParam, selectRef, tipOidOf, type RepoHome } from '@/lib/view'
 import { trimOldest } from '@/lib/view/pool'
 import { sessionCached } from '@/lib/view/session-cache'
 import { findSecurityPolicy, readSecurityPolicy, type SecurityPolicyFile } from '@/lib/view/security-policy'
@@ -193,7 +193,7 @@ function PolicyBody({ home, reader, tipOid, branch, addr, sealed }: { home: Repo
   if (found.error) return <ErrorState message={found.error} onRetry={found.reload} />
   if (!found.settled) return <LoadingBlock label="Reading the security policy" />
   if (file === null) return <NoPolicy />
-  const blobHref = repoHref('/repo/blob', addr, sealed ? { ref: branch, path: file.path } : { path: file.path })
+  const blobHref = repoHref('/repo/blob', addr, sealed ? { ref: branchParam(branch), path: file.path } : { path: file.path })
   return (
     <section aria-label="Security policy" className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800" data-testid="security-policy">
       <div className="flex items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense font-medium dark:border-anvil-800 dark:bg-anvil-900">

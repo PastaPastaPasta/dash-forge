@@ -44,6 +44,14 @@ describe('private route params', () => {
     expect(isExpiredToken('path', 'src/main.rs')).toBe(false)
   })
 
+  it('seals a members-only branch named like a tag, in full or by its bare name', () => {
+    sealMembersRefs(PUBLIC, ['refs/heads/tags/secret'], [], [], ['refs/heads/main', 'refs/tags/v1'])
+    expect(isSealedMembersRef(PUBLIC, 'refs/heads/tags/secret')).toBe(true)
+    expect(isSealedMembersRef(PUBLIC, 'tags/secret')).toBe(true)
+    expect(isSealedMembersRef(PUBLIC, 'tags/v1')).toBe(false)
+    expect(sealParams(PUBLIC, { base: 'main', head: 'refs/heads/tags/secret' })['head']).not.toContain('secret')
+  })
+
   it('seals ?branch= by the branch it names, even one named like a tag (tags/x)', () => {
     sealMembersRefs(PUBLIC, ['refs/heads/tags/secret', 'refs/heads/embargo-fix'], [])
     expect(sealParams(PUBLIC, { oid: 'ab'.repeat(20), branch: 'tags/secret' })['branch']).not.toBe('tags/secret')

@@ -26,7 +26,7 @@ const WHERE: Readonly<Record<BackendInfo['kind'], string>> = {
   ipfs: "on IPFS (the owner's own storage)",
   s3: "in the owner's own S3 storage",
   https: "on the owner's own web server",
-  mixed: "partly on Dash Platform, partly in the owner's own storage",
+  mixed: 'in more than one kind of storage',
 }
 
 export function BackendBadge({

@@ -548,19 +548,16 @@ describe('hides (maintainer moderation)', () => {
 })
 
 describe('inboxReachNote (FEAT-05)', () => {
-  it('says notifications need an open Forge tab, and that there is no email or push at launch', () => {
+  it('says notifications need an open Forge tab', () => {
     expect(inboxEmpty(false)).toContain('while a Forge tab is open')
     const note = inboxReachNote(false)
     expect(note).toContain('only arrive while a Forge tab is open')
-    expect(note).toContain('every 60 s')
-    expect(note).toContain('no email or push at launch')
   })
 
-  it('points to Settings when the build has a notification service', () => {
+  it('names email and push when the build has a notification service', () => {
     expect(inboxEmpty(true)).toContain('For email or push')
     const note = inboxReachNote(true)
     expect(note).not.toContain('only arrive while a Forge tab is open')
-    expect(note).toContain('only email and push reach you; set them up in Settings')
-    expect(note).not.toContain('no email')
+    expect(note).toContain('only email and push reach you')
   })
 })

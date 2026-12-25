@@ -380,6 +380,12 @@ describe('Add a member checks the acceptance before pricing the add (QW4-036)', 
     expect(host.querySelector('[data-testid="consent-missing"]')).not.toBeNull()
   })
 
+  it('offers the invite link before anyone is typed', async () => {
+    await render(repoHome('public'))
+    expect(add()).toBeUndefined()
+    expect(host.querySelector('[data-testid="copy-invite"]')).not.toBeNull()
+  })
+
   it('turns Add on once they have', async () => {
     await render(repoHome('public'))
     await type(ID)

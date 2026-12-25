@@ -33,7 +33,6 @@ import {
   feedsNote,
   groupThreads,
   headlineItem,
-  inboxReachNote,
   matchesFilter,
   subsByThread,
   threadReasons,
@@ -62,7 +61,7 @@ const REASON_ORDER: readonly ThreadReason[] = ['review-requested', 'assigned', '
 export default function NotificationsPage(): JSX.Element {
   const { identity, locked } = useAuth()
   const { items, subs, prefs, polling, lastPoll, lastFeeds, error } = useInboxStore()
-  const { markRead, markAllRead, setPrefs, pollNow } = useInboxActions()
+  const { markRead, markAllRead, pollNow } = useInboxActions()
   const [filter, setFilter] = useState<'unread' | 'all'>('unread')
   // GitHub's reason filters (QW2-056): Assigned, Participating, Mentioned, Review requested.
   const [reason, setReason] = useState<InboxFilter | null>(null)
@@ -225,24 +224,12 @@ export default function NotificationsPage(): JSX.Element {
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 id="watching" className="font-medium">What this browser watches</h2>
             <span className="text-[12px] text-anvil-500 dark:text-anvil-400">
-              {lastPoll ? `Last checked ${timeAgo(lastPoll)}` : 'Not checked yet'}
+              {lastPoll ? `Last checked ${timeAgo(lastPoll)}` : 'Not checked yet'} ·{' '}
+              <Link href="/settings/notifications/" className="hit-area text-forge-700 underline dark:text-forge-400" data-testid="inbox-settings">
+                Change
+              </Link>
             </span>
           </div>
-          {prefs ? (
-            <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1">
-              <label className="flex items-center gap-2 coarse:min-h-11">
-                <input type="checkbox" className="h-4 w-4 accent-forge-600" checked={prefs.stars} onChange={(e) => void setPrefs({ ...prefs, stars: e.target.checked })} />
-                Also watch repos I starred
-              </label>
-              <label className="flex items-center gap-2 coarse:min-h-11">
-                <input type="checkbox" className="h-4 w-4 accent-forge-600" checked={prefs.pushes} onChange={(e) => void setPrefs({ ...prefs, pushes: e.target.checked })} />
-                Tell me about pushes to repos I watch
-              </label>
-            </div>
-          ) : null}
-          <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="inbox-reach-note">
-            {inboxReachNote(NOTIFY_URL !== null)}
-          </p>
           {subs && (subs.droppedRepos > 0 || subs.droppedThreads > 0 || (subs.incomplete && subs.incomplete.length > 0)) ? (
             <ul className="mt-2 list-inside list-disc space-y-1 text-[12px] text-anvil-600 dark:text-anvil-300">
               {subs.droppedRepos > 0 ? (

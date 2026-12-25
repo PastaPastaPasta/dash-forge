@@ -14,7 +14,7 @@ import { ArrowUpDown, GitBranch, GitCompare, GitPullRequest } from 'lucide-react
 
 import type { BrowseReader } from '@/lib/browse'
 import { repoKey } from '@/lib/repo'
-import { branchName, isLive, plural, refParamFor, selectedTip, selectRef, shortOid, type RepoHome, type SelectedRef } from '@/lib/view'
+import { branchName, branchParam, isLive, plural, selectedTip, selectRef, shortOid, type RepoHome, type SelectedRef } from '@/lib/view'
 import { isSealedMembersRef, isSealedRepo, isSealedSelectedRef, isSealedView, sealMembersOids } from '@/lib/view/private-nav'
 import { loadComparison } from '@/lib/view/compare'
 import { MergeBaseCancelledError } from '@/lib/view/pull-diff'
@@ -40,11 +40,12 @@ const SUGGESTED_BRANCHES = 5
 
 export function CompareContent({ home, addr }: { home: RepoHome; addr: RepoAddress }): JSX.Element {
   const baseGiven = useParam('base')
-  const baseParam = baseGiven || home.defaultBranch
+  const defaultParam = branchParam(home.defaultBranch)
+  const baseParam = baseGiven || defaultParam
   const headParam = useParam('head')
   // `master~5`, `HEAD^`: the ref they start from, then steps back through its history (QW3-046).
-  const baseAncestry = parseAncestry(baseParam, home.defaultBranch)
-  const headAncestry = parseAncestry(headParam, home.defaultBranch)
+  const baseAncestry = parseAncestry(baseParam, defaultParam)
+  const headAncestry = parseAncestry(headParam, defaultParam)
   const base = shownAs(selectRef(home.branches, home.tags, home.defaultBranch, baseAncestry.rev), baseParam, baseAncestry)
   const head = headParam ? shownAs(selectRef(home.branches, home.tags, home.defaultBranch, headAncestry.rev), headParam, headAncestry) : null
   const missing = [base, head].find((s): s is SelectedRef => s !== null && selectedTip(s) === null)
@@ -165,7 +166,7 @@ function ChooseHead({ home, addr, base, baseParam }: { home: RepoHome; addr: Rep
             {others.map((b) => {
               const name = branchName(b.refName)
               return (
-                <Link key={b.refName} href={repoHref('/repo/compare', addr, { base: baseParam, head: refParamFor(name, false, home.defaultBranch) || name })} className={cn(buttonClass({ variant: 'outline' }), 'max-w-full')}>
+                <Link key={b.refName} href={repoHref('/repo/compare', addr, { base: baseParam, head: branchParam(name) })} className={cn(buttonClass({ variant: 'outline' }), 'max-w-full')}>
                   <GitBranch className="h-3.5 w-3.5 shrink-0" aria-hidden />
                   <span className="truncate font-mono">{name}</span>
                 </Link>
@@ -338,7 +339,7 @@ function Compared({
         </div>
         {branches ? (
           <Link
-            href={repoHref('/repo/pulls/new', addr, { base: baseParam, head: headParam })}
+            href={repoHref('/repo/pulls/new', addr, { base: base.ref?.refName ?? baseParam, head: head.ref?.refName ?? headParam })}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-forge-700 px-3 text-dense font-medium text-white hover:bg-forge-800"
             data-testid="compare-create-pr"
           >

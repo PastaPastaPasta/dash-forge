@@ -316,10 +316,11 @@ export function Invitations({
         </p>
       ) : null}
       {link !== '' ? (
-        <div className="mt-3 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="invite-link">
-          <p className="mb-1">Invite link: the member opens it and accepts before you add them. It suggests the access picked above ({ROLE_LABEL[role]}); you choose the role when you add them.</p>
+        <details className="mt-3 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="invite-link">
+          <summary className="hit-area w-fit cursor-pointer hover:text-anvil-700 coarse:inline-flex coarse:min-h-11 coarse:items-center dark:hover:text-anvil-200">Show the invite link</summary>
+          <p className="my-1">It suggests {ROLE_LABEL[role]} access. You choose the role when you add them.</p>
           <CopyRow text={link} label="Copy the invite link" />
-        </div>
+        </details>
       ) : null}
       {pending.length > 0 ? (
         <div className="mt-3" data-testid="pending-invites">

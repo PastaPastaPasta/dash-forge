@@ -13,7 +13,7 @@ import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
 import { Check, ChevronDown, GitBranch, GitCommit, Search, Tag } from 'lucide-react'
 import type { RepoHome, SelectedRef } from '@/lib/view'
-import { findBranch, isLive, matchesRefQuery, refParamFor, splitRefPath } from '@/lib/view'
+import { branchParam, findBranch, isLive, matchesRefQuery, refParamFor, splitRefPath } from '@/lib/view'
 import { compareRefNames, compareTagNames } from '@/lib/repo'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { buttonClass } from '@/components/ui/button'
@@ -76,7 +76,7 @@ export function RefSwitcher({
 
   const hrefFor = (shortName: string, isTag: boolean): string => {
     const ref = refParamFor(shortName, isTag, home.defaultBranch)
-    if (pick !== undefined) return pick.hrefFor(ref || shortName)
+    if (pick !== undefined) return pick.hrefFor(ref || branchParam(shortName))
     return repoHref(pathname, addr, {
       ...keep,
       ...(path ? { path } : {}),

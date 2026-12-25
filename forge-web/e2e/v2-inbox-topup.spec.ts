@@ -106,7 +106,6 @@ test('t1. explore, signed in: my sections are honest', async ({ browser }) => {
 test('t2. inbox: empty first, then items from a starred repo, badge and mark read', async ({ browser }) => {
   const page = await signedIn(browser, 'CI-RUNNER', '/notifications/')
   await inboxReady(page)
-  await expect(page.getByTestId('inbox-reach-note')).toContainText(/only arrive while a Forge tab is open/i)
   const empty = page.getByTestId('inbox-empty')
   if (await empty.isVisible()) {
     await expect(empty).toContainText('This browser checks Dash Platform for activity while a Forge tab is open.')
@@ -131,8 +130,13 @@ test('t2. inbox: empty first, then items from a starred repo, badge and mark rea
   await page.goto('/notifications/', { waitUntil: 'domcontentloaded' })
   await unlock(page)
   await inboxReady(page)
+  // What the inbox watches is chosen in Settings; client navigations keep the vault unlocked.
+  await page.getByTestId('inbox-settings').click()
+  await expect(page.getByTestId('inbox-reach-note')).toContainText(/only arrive while a Forge tab is open/i)
   const watchStars = page.getByLabel('Also watch repos I starred')
+  await expect(watchStars).toBeEnabled({ timeout: 60_000 })
   if (!(await watchStars.isChecked())) await watchStars.check()
+  await page.getByRole('link', { name: 'Open inbox' }).click()
   const list = page.getByTestId('inbox-list')
   // A new watch set is read at once, then round-robin; items land within a couple of rounds.
   await expect(list.locator('li').first()).toBeVisible({ timeout: 180_000 })

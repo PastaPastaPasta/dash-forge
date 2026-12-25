@@ -33,7 +33,10 @@ import {
   newestPolicy,
   parseTopics,
   matchList,
+  mayOverlap,
+  patternLabel,
   patternMatches,
+  patternSubject,
   previewRepoEdit,
   patternsProblem,
   repoEditChanges,
@@ -351,5 +354,34 @@ describe('the config the protection suggestion judges', () => {
     expect(suggestionConfig(old)).toEqual({ ...DEFAULT_CONFIG, defaultBranch: 'trunk' })
     // A private repo's config is sealed: with none, only finishing its create can write one.
     expect(suggestionConfig({ ...old, sealed: true, unlocked: true })).toBeNull()
+  })
+})
+
+describe('patternLabel', () => {
+  it('names patterns as people do, and keeps an unusual one whole', () => {
+    expect(patternLabel('refs/heads/main')).toEqual({ name: 'main', kind: 'branch', exact: true })
+    expect(patternLabel('refs/heads/release/*')).toEqual({ name: 'release/*', kind: 'branch', exact: false })
+    expect(patternLabel('refs/tags/v1')).toEqual({ name: 'v1', kind: 'tag', exact: true })
+    expect(patternLabel('refs/tags/**').name).toBe('All tags')
+    expect(patternLabel('refs/heads/**').name).toBe('All branches')
+    expect(patternLabel('refs/**')).toEqual({ name: 'refs/**', kind: 'raw', exact: false })
+    expect(patternLabel('refs/heads/')).toEqual({ name: 'refs/heads/', kind: 'raw', exact: true })
+  })
+  it('says the kind in a sentence, so a branch and a tag of one name read apart', () => {
+    expect(['refs/heads/v1', 'refs/tags/v1', 'refs/heads/release/*', 'refs/tags/v*', 'refs/tags/**', 'refs/**'].map(patternSubject)).toEqual([
+      'branch v1',
+      'tag v1',
+      'branches release/*',
+      'tags v*',
+      'all tags',
+      'refs/**',
+    ])
+  })
+  it('knows when another rule may cover the same refs', () => {
+    expect(mayOverlap('refs/heads/main', ['refs/heads/main', 'refs/heads/dev', 'refs/tags/**'])).toBe(false)
+    expect(mayOverlap('refs/heads/main', ['refs/heads/main', 'refs/heads/**'])).toBe(true)
+    expect(mayOverlap('refs/heads/main', ['refs/heads/main', 'refs/**'])).toBe(true)
+    expect(mayOverlap('refs/heads/release/*', ['refs/heads/release/*', 'refs/heads/main'])).toBe(true)
+    expect(mayOverlap('refs/heads/release/*', ['refs/heads/release/*', 'refs/tags/**'])).toBe(false)
   })
 })

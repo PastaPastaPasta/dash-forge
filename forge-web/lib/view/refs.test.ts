@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ResolvedRef } from '../repo'
-import { isLive, matchesRefQuery, pinnedAt, refParamFor, selectedTip, selectRef, splitRefPath } from './refs'
+import { branchParam, isLive, matchesRefQuery, pinnedAt, refParamFor, selectedTip, selectRef, splitRefPath } from './refs'
 
 function ref(refName: string, oid = 'a'.repeat(40)): ResolvedRef {
   return { refName, refNameHash: 'x', state: { state: 'resolved', oid, author: 'id', createdAt: 1 } }
@@ -82,6 +82,31 @@ describe('refParamFor', () => {
       expect(s.isTag).toBe(isTag)
       expect(s.ref).toBeDefined()
     }
+  })
+})
+
+describe('branches named like a ref path (tags/x, heads/x)', () => {
+  const odd = [...branches, ref('refs/heads/tags/v1.0', '5'.repeat(40)), ref('refs/heads/tags/old', '6'.repeat(40)), ref('refs/heads/heads/x', '7'.repeat(40)), ref('refs/heads/refs/tags/y', '8'.repeat(40))]
+
+  it('names the branch in full, so its link opens it and not the tag', () => {
+    expect(branchParam('tags/v1.0')).toBe('refs/heads/tags/v1.0')
+    expect(branchParam('feat/tags/x')).toBe('feat/tags/x')
+    for (const name of ['tags/v1.0', 'tags/old', 'heads/x', 'refs/tags/y']) {
+      const s = selectRef(odd, tags, 'main', refParamFor(name, false, 'main'))
+      expect([s.name, s.ref?.refName, s.isTag]).toEqual([name, `refs/heads/${name}`, false])
+    }
+    expect(selectRef(odd, tags, 'main', 'tags/v1.0').ref?.refName).toBe('refs/tags/v1.0')
+  })
+
+  it('opens the branch from its bare name when no tag has the shorter one', () => {
+    expect(selectRef(odd, tags, 'main', 'tags/old')).toMatchObject({ name: 'tags/old', isTag: false, ref: { refName: 'refs/heads/tags/old' } })
+    expect(selectRef(odd, tags, 'main', 'refs/tags/old').ref).toBeUndefined()
+    expect(splitRefPath(odd, tags, 'tags', 'old/src/a.ts')).toEqual({ ref: 'tags/old', path: 'src/a.ts' })
+  })
+
+  it('opens a default branch so named, even beside the tag', () => {
+    expect(refParamFor('tags/v1.0', false, 'tags/v1.0')).toBe('')
+    expect(selectRef(odd, tags, 'tags/v1.0', '')).toMatchObject({ name: 'tags/v1.0', isTag: false, ref: { refName: 'refs/heads/tags/v1.0' } })
   })
 })
 
