@@ -482,6 +482,22 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     expect(hasSecret()).toBe('true')
   })
 
+  it('on the command-line path, an unsaved runner key leads back to its setup, never to a step that is not there', async () => {
+    window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
+    await renderAs(A)
+    act(() => created[A]!(RECORD, FAKE_KEY))
+    await act(async () => button('Use the command line instead').click())
+    await flush()
+    expect(state('cli')).toBe('active')
+    const asked = host.querySelector('[data-testid="mirror-other-asked"]')!
+    expect(asked.textContent).not.toContain('Save the runner key in GitHub first.')
+    expect(asked.textContent).not.toContain('Mirror alice/new instead')
+    await act(async () => button('Continue that setup').click())
+    await flush()
+    expect(state('key')).toBe('active')
+    expect(hasSecret()).toBe('true')
+  })
+
   it('never leaves the setup in hand for the link’s repository on its own', async () => {
     window.history.replaceState({ __NA: true }, '', '/mirror/?repo=alice/new')
     await renderAs(A)

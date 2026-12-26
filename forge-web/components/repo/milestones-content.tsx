@@ -97,6 +97,9 @@ function MilestoneForm({
   const problem =
     inputProblem(() => checkMilestoneInput({ title: trimmed, description, dueOn })) ??
     (!editing && taken.has(trimmed) ? 'A milestone with this title exists.' : due !== '' && dueOn === null ? 'The due date is not a day.' : null)
+  // A missing title is said once Create is pressed, not while the form is still being filled in.
+  const [tried, setTried] = useState(false)
+  const untitled = trimmed === ''
   const unchanged = editing && description === initial.description && dueOn === initial.dueOn
   const id = editing ? 'edit-milestone' : 'new-milestone'
   return (
@@ -104,6 +107,11 @@ function MilestoneForm({
       className="space-y-3 rounded-lg border border-anvil-200 bg-anvil-50 p-4 dark:border-anvil-800 dark:bg-anvil-900"
       onSubmit={(e) => {
         e.preventDefault()
+        if (untitled) {
+          setTried(true)
+          document.getElementById(`${id}-title`)?.focus()
+          return
+        }
         if (problem === null && !unchanged) onSubmit({ title: trimmed, description, dueOn })
       }}
       data-testid={editing ? 'milestone-edit-form' : 'milestone-new-form'}
@@ -128,12 +136,13 @@ function MilestoneForm({
       <Field label="Description (optional)" htmlFor={`${id}-description`}>
         <Textarea id={`${id}-description`} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={MILESTONE_LIMITS.description} className="min-h-[72px]" autoFocus={editing} />
       </Field>
-      {problem !== null && (trimmed !== '' || due !== '') ? <p className="text-[12px] text-danger-700 dark:text-danger-400">{problem}</p> : null}
+      {untitled && tried ? <p role="alert" className="text-[12px] text-danger-700 dark:text-danger-400">Add a title.</p> : null}
+      {problem !== null && !untitled ? <p className="text-[12px] text-danger-700 dark:text-danger-400">{problem}</p> : null}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" size="sm" disabled={problem !== null || unchanged || disabledReason !== null} title={disabledReason ?? undefined}>
+        <Button type="submit" variant="primary" size="sm" disabled={(problem !== null && !untitled) || unchanged || disabledReason !== null} title={disabledReason ?? undefined}>
           {editing ? 'Save changes' : 'Create milestone'}
         </Button>
       </div>

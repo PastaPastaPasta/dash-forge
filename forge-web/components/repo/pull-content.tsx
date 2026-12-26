@@ -142,7 +142,7 @@ import { carryAnchor, carryFrom, lineMap, type LineMap } from '@/lib/view/carry-
 import type { Anchor } from '@/lib/rules/v2'
 import { AnchorContext, useSnippetTexts } from '@/components/repo/anchor-snippet'
 import { WALK_COMMIT_CAP } from '@/lib/merge/objects'
-import { commentsShown, draftIsEmpty, draftWhereabouts, reviewShows, SUBMIT_WAIT } from '@/lib/view/pending-review'
+import { commentsShown, draftIsEmpty, draftTabOnly, draftWhereabouts, reviewShows, SUBMIT_WAIT } from '@/lib/view/pending-review'
 import { tipOidOf } from '@/lib/view/refs'
 import { importedReviewers, type ReviewerCardRow } from '@/lib/view/review-fold'
 import { foldMirroredReviews, mirroredCommentText, nestThreadReplies } from '@/lib/view/mirror-review-fold'
@@ -466,6 +466,9 @@ function PullPage({
   const pathname = usePathname()
   const params = useSearchParams()
   const tab = prTabOf(params.get('tab') ?? '')
+  // "Finish review" was pressed: the review drawer opens (once its tab shows it) and answers.
+  const [finishAsked, setFinishAsked] = useState(false)
+  const onFinishAsked = useCallback(() => setFinishAsked(false), [])
   const setTab = (t: PrTab): void => {
     const q = new URLSearchParams(params.toString())
     if (t === 'conversation') q.delete('tab')
@@ -1746,7 +1749,7 @@ function PullPage({
               `${mergedLead} into`
             ) : (
               <>
-                <ItemAuthor author={pull.author} origin={origin} link={false} />{' '}
+                <ItemAuthor author={pull.author} origin={origin} link={false} className="align-middle" />{' '}
                 {/* A closed PR no longer wants anything (L-76). */}
                 {open ? 'wants to merge into' : 'wanted to merge into'}
               </>
@@ -1868,14 +1871,19 @@ function PullPage({
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-caution/40 bg-caution/5 px-4 py-2 text-dense" data-testid="pending-review-banner">
           <MessageSquareDashed className="h-4 w-4 text-caution-700 dark:text-caution-400" aria-hidden />
           <span className="min-w-0 flex-1">
-            You have a pending review ({plural(reviewDraft.draft.comments.length, 'comment')}), not yet submitted.{' '}
-            <span className="text-anvil-600 dark:text-anvil-400">{draftWhereabouts(repo.visibility === 'private', notPublic(pull.audience))}</span>
+            Your review ({plural(reviewDraft.draft.comments.length, 'comment')}) is not submitted yet.{' '}
+            <span className="text-anvil-600 dark:text-anvil-400">{draftWhereabouts(repo.visibility === 'private' || notPublic(pull.audience) || draftTabOnly(reviewDraft.draft))}</span>
           </span>
-          {tab !== 'files' ? (
-            <Button size="sm" variant="outline" onClick={() => setTab('files')}>
-              Continue review
-            </Button>
-          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setFinishAsked(true)
+              if (tab !== 'files') setTab('files')
+            }}
+          >
+            Finish review
+          </Button>
         </div>
       ) : null}
       {stillArriving !== null ? (
@@ -2499,6 +2507,8 @@ function PullPage({
                     pullId={pull.id}
                     headOid={pull.headOid}
                     newer={newerThanHead}
+                    asked={finishAsked}
+                    onAsked={onFinishAsked}
                     draft={reviewDraft.draft}
                     loaded={reviewDraft.loaded}
                     update={reviewDraft.update}

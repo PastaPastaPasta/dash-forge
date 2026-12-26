@@ -390,7 +390,7 @@ export function IssuesContent({ home, addr }: { home: RepoHome; addr: RepoAddres
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-anvil-500 dark:text-anvil-400">
                     <span className="font-mono">#{issue.number}</span>
-                    <Byline author={issue.author} createdAt={issue.createdAt} origin={trustedOrigin(issue.origin, issue.author, trust)} verb="opened" link={false} />
+                    <Byline author={issue.author} createdAt={issue.createdAt} origin={trustedOrigin(issue.origin, issue.author, trust)} verb="opened" link={false} nameOnly />
                     <HiddenRowMark hidden={hiddenIds.get(issue.id)} />
                     {!issue.stateComplete ? (
                       <span className="rounded-full bg-caution/10 px-2 py-0.5 text-[11px] text-caution-700 dark:text-caution-400" title="Forge couldn't read this issue's full history to check its labels and assignees.">
@@ -508,6 +508,8 @@ function ComposeIssueDialog({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  // Submit was pressed with something missing: said until it is filled in.
+  const [tried, setTried] = useState(false)
   const draft = useIntent()
   const links = useRepoLinks(addr, home.description)
   // The owner by name, not a raw identity id (L-73), as the header names it.
@@ -590,7 +592,15 @@ function ComposeIssueDialog({
     if (failed > 0) toast({ title: picked ? 'The labels were not all applied' : `The template's labels were not all applied`, tone: 'warn', detail: 'Add them from the issue’s Labels menu.' })
   }
 
+  const lacking = needsTemplate ? 'Pick a template.' : title.trim() === '' ? 'Add a title.' : missing.length > 0 ? `Answer: ${missing.join(', ')}.` : null
+
   const submit = (): void => {
+    if (lacking !== null) {
+      setTried(true)
+      if (!needsTemplate && title.trim() === '') document.getElementById('issue-title')?.focus()
+      return
+    }
+    setTried(false)
     if (pending || bodyTooLong || missing.length > 0 || needsTemplate || templatesPending || labelsLoading || !guard.check(cost, 'collab', 'open an issue')) return
     if (!sdk || !signer || title.trim() === '') return
     // Checked at submit, against all the members-only text the tab has opened by now (text pasted
@@ -600,7 +610,7 @@ function ComposeIssueDialog({
 
   // Cmd/Ctrl+Enter: what Submit does, refused where the button is disabled.
   const submitFromKeys = (): void => {
-    if (title.trim() !== '' && audience.blocked === null) submit()
+    if (audience.blocked === null) submit()
   }
 
   const send = async (): Promise<void> => {
@@ -671,8 +681,8 @@ function ComposeIssueDialog({
             variant="primary"
             onClick={submit}
             loading={pending}
-            disabled={title.trim() === '' || bodyTooLong || missing.length > 0 || needsTemplate || templatesPending || labelsLoading || guard.disabledReason !== null || audience.blocked !== null}
-            title={guard.disabledReason ?? audience.blocked ?? (needsTemplate ? 'Pick a template' : templatesPending ? 'Checking the repository for issue templates' : missing.length > 0 ? `Answer: ${missing.join(', ')}` : undefined)}
+            disabled={bodyTooLong || templatesPending || labelsLoading || guard.disabledReason !== null || audience.blocked !== null}
+            title={guard.disabledReason ?? audience.blocked ?? (templatesPending ? 'Checking the repository for issue templates' : undefined)}
           >
             {identity ? 'Submit issue' : locked ? 'Unlock to submit' : 'Sign in to submit'}
           </Button>
@@ -733,6 +743,7 @@ function ComposeIssueDialog({
           </p>
         ) : null}
         <CostPreview cost={cost} />
+        {tried && lacking !== null ? <p role="alert" className="text-dense text-danger-700 dark:text-danger-400" data-testid="issue-lacking">{lacking}</p> : null}
         {note ? <p className="text-dense text-caution-700 dark:text-caution-400">{note}</p> : null}
         {error ? (
           <div className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400 break-words">{error}</div>

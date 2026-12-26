@@ -131,16 +131,16 @@ export function ReviewersCard({
       <ul className="space-y-2" aria-label="Reviewers">
         {rows.map((r) => (
           <li key={r.identity} className="text-dense" data-testid="reviewer-row" data-identity={r.identity} data-state={r.state}>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <StandingIcon state={r.state} />
-              <Author identityId={r.identity} link={false} />
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0"><StandingIcon state={r.state} /></span>
+              <span className="flex min-w-0 flex-1"><Author identityId={r.identity} link={false} nameOnly /></span>
               {canRequest && r.state !== 'awaiting' && r.identity !== author ? (
                 <button
                   type="button"
                   onClick={() => onRequest(r.identity, false)}
                   aria-label={`Re-request review from ${shortId(r.identity)}`}
                   title="Re-request review"
-                  className="ml-auto rounded p-0.5 text-anvil-500 hover:text-forge-700 dark:text-anvil-400 dark:hover:text-forge-400"
+                  className="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-anvil-500 hover:text-forge-700 dark:text-anvil-400 dark:hover:text-forge-400 coarse:min-h-11 coarse:min-w-11"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden />
                 </button>
@@ -151,7 +151,7 @@ export function ReviewersCard({
                   onClick={() => onRequest(r.identity, true)}
                   aria-label={`Remove review request for ${shortId(r.identity)}`}
                   title="Remove the request"
-                  className="ml-auto rounded p-0.5 text-anvil-500 hover:text-danger-700 dark:text-anvil-400 dark:hover:text-danger-400"
+                  className="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-anvil-500 hover:text-danger-700 dark:text-anvil-400 dark:hover:text-danger-400 coarse:min-h-11 coarse:min-w-11"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden />
                 </button>

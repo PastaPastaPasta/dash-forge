@@ -8,6 +8,7 @@
  */
 
 import type { AnchorInput, DraftComment, ReviewDraft, VerdictInput } from '../repo'
+import { draftHasMembersText } from '../repo/review-writes'
 import { previewCreate, previewCredits, shownCredits, type CostPreview } from '../sdk'
 import { plural } from './format'
 import { quoteIndex, quotesMembersText, type MembersTexts } from './quote-check'
@@ -19,13 +20,15 @@ import type { LetterAsk } from './audience'
  * device never sees it. It survives reloads and signing out and in again here (it is keyed by
  * network, identity and PR, not by session); a private repo's only lasts while this tab is open.
  */
-export function draftWhereabouts(privateRepo: boolean, membersOnly = false): string {
-  if (membersOnly && !privateRepo) {
-    return 'Pending members-only comments are saved in this tab only (they are never written to disk): submit before closing it. Other browsers and devices do not see them.'
-  }
-  return privateRepo
-    ? 'Pending comments are saved in this tab only (a private repo’s are never written to disk): submit before closing it. Other browsers and devices do not see them.'
-    : 'Pending comments are saved in this browser only, for this identity: other browsers and devices do not see them. They stay through reloads and signing out and in again here.'
+export function draftWhereabouts(tabOnly: boolean): string {
+  return tabOnly
+    ? 'Pending comments are saved in this tab only: submit before closing it.'
+    : 'Pending comments are saved in this browser only until you submit.'
+}
+
+/** Whether `d` is held in this tab's memory only, as `saveReviewDraft` decides: a private repo's, or one with members-only text. */
+export function draftTabOnly(d: ReviewDraft): boolean {
+  return d.private === true || d.memoryOnly === true || draftHasMembersText(d)
 }
 
 /** A fresh local draft for `prId` anchored to `headOid`. */

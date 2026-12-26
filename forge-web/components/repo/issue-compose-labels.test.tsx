@@ -156,6 +156,18 @@ describe('New issue Labels row', () => {
     expect(toasts).toEqual([])
   })
 
+  it('says a title is missing when Submit is pressed without one, and writes nothing', async () => {
+    await open()
+    expect(document.querySelector('[data-testid="issue-lacking"]')).toBeNull()
+    await act(async () => button('Submit issue')?.click())
+    await settle()
+    expect(document.querySelector('[data-testid="issue-lacking"]')?.textContent).toBe('Add a title.')
+    expect(document.activeElement?.id).toBe('issue-title')
+    expect(writes).toEqual([])
+    typeTitle('Something')
+    expect(document.querySelector('[data-testid="issue-lacking"]')).toBeNull()
+  })
+
   it('submits on the first press while the picker is open: a press outside does not close it under the pointer', async () => {
     defs = [def('triage')]
     await open()

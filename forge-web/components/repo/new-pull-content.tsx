@@ -330,7 +330,10 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   // A description over its field: stored whole by a maintainer or writer (forge-v2.md §6.3).
   const longBody = useLongCompose(repo, 'patch', body, input ?? { title: title.trim() })
   const tooLong = composeTooLong(repo, 'patch', input ?? { title: title.trim(), body }, longBody)
-  const blocked = input === null || title.trim() === '' || noBase || sameBranch || nothing || composeBlock !== null || tooLong || audience.blocked !== null
+  // Said when Create is pressed; what the form already explains (`blocked`) keeps the button off.
+  const lacking = input === null ? 'Pick a branch to compare.' : title.trim() === '' ? 'Add a title.' : null
+  const [tried, setTried] = useState(false)
+  const blocked = noBase || sameBranch || nothing || composeBlock !== null || tooLong || audience.blocked !== null
 
   // The PR is open whatever happens here: a request that fails is reported, and can be made again
   // from the PR's Reviewers card.
@@ -363,7 +366,12 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   }
 
   const submit = (): void => {
-    if (pending || blocked || owners.loading || input === null) return
+    if (pending || blocked || owners.loading) return
+    if (lacking !== null || input === null) {
+      setTried(true)
+      document.getElementById(input === null ? 'pr-head' : 'pr-title')?.focus()
+      return
+    }
     if (!guard.check(cost, 'collab', 'open a pull request')) return
     if (!sdk || !signer) return
     // Checked at submit, against all the members-only text the tab has opened by now (a
@@ -607,6 +615,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
             </Button>
           </div>
         </div>
+        {tried && lacking !== null ? <p role="alert" className="text-dense text-danger-700 dark:text-danger-400" data-testid="pull-lacking">{lacking}</p> : null}
         {note ? <p className="text-dense text-caution-700 dark:text-caution-400">{note}</p> : null}
         {error ? (
           <p role="alert" className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400 break-words">

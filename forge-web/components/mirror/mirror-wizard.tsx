@@ -566,6 +566,10 @@ export function MirrorWizard(): JSX.Element {
                 <Button variant="outline" size="sm" onClick={startAsked}>
                   Mirror {otherAsked.owner}/{otherAsked.name} instead
                 </Button>
+              ) : cliWay && !writing ? (
+                <Button variant="outline" size="sm" onClick={() => update({ way: 'action' })}>
+                  Continue that setup
+                </Button>
               ) : (
                 <span className="text-anvil-500 dark:text-anvil-400">{writing ? 'Wait for this step to finish.' : 'Save the runner key in GitHub first.'}</span>
               )}

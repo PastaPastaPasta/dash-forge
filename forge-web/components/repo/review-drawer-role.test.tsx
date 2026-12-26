@@ -94,6 +94,29 @@ afterEach(() => {
   host.remove()
 })
 
+describe('"Finish review" on the pending review banner', () => {
+  it('opens the drawer once the draft has loaded, answers the ask, and stays closable', () => {
+    const onAsked = vi.fn()
+    const render = (asked: boolean, loaded: boolean): void =>
+      act(() =>
+        root.render(
+          <ReviewDrawer home={home} members={[]} author="carol" repo={repo} pullId="P" headOid={HEAD} asked={asked} onAsked={onAsked} draft={draftOf()} loaded={loaded}
+            update={() => undefined} ensure={() => draftOf()} isMember={false} locked={false} lineExists={() => true} onSubmitted={() => undefined} />,
+        ),
+      )
+    const panel = (): Element | null => document.querySelector('[aria-label="Finish your review"]')
+    render(true, false)
+    expect(panel()).toBeNull()
+    expect(onAsked).not.toHaveBeenCalled()
+    render(true, true)
+    expect(panel()).not.toBeNull()
+    expect(onAsked).toHaveBeenCalledTimes(1)
+    render(false, true)
+    act(() => button('Review changes')!.click())
+    expect(panel()).toBeNull()
+  })
+})
+
 describe('the review drawer refuses verdicts from Read and Triage', () => {
   it.each([
     ['reader', 'approve', 'Only people with Write access or more can approve.'],
