@@ -16,7 +16,7 @@ import type { ReviewerCardRow } from '@/lib/view/review-fold'
 import { ISSUE_CLOSE, ISSUE_LOCK, ISSUE_REOPEN, ISSUE_UNLOCK, PR_CLOSE, PR_REOPEN } from '@/lib/rules/transition'
 
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
-vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => undefined }))
+vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => undefined, usePersonLabels: () => (id: string) => id }))
 
 const { AssigneePicker, LabelPicker, setChange, labelsConfirm, stateToggleLabel } = await import('./target-rail')
 const { Timeline, transitionIcon } = await import('./timeline')
