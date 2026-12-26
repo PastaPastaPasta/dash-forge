@@ -492,6 +492,9 @@ describe('MirrorWizard: identity and URL boundaries', () => {
     const asked = host.querySelector('[data-testid="mirror-other-asked"]')!
     expect(asked.textContent).not.toContain('Save the runner key in GitHub first.')
     expect(asked.textContent).not.toContain('Mirror alice/new instead')
+    expect(asked.textContent).toContain('Its runner key is not saved in GitHub yet.')
+    // Nothing here drops the one-time key.
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Start over')).toBe(false)
     await act(async () => button('Continue that setup').click())
     await flush()
     expect(state('key')).toBe('active')

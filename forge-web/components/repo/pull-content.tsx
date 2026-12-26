@@ -469,6 +469,10 @@ function PullPage({
   // "Finish review" was pressed: the review drawer opens (once its tab shows it) and answers.
   const [finishAsked, setFinishAsked] = useState(false)
   const onFinishAsked = useCallback(() => setFinishAsked(false), [])
+  // Leaving the tab drops the request, so the drawer never opens by itself on a later visit.
+  useEffect(() => {
+    if (tab !== 'files') setFinishAsked(false)
+  }, [tab])
   const setTab = (t: PrTab): void => {
     const q = new URLSearchParams(params.toString())
     if (t === 'conversation') q.delete('tab')
@@ -525,6 +529,8 @@ function PullPage({
   const [updateOpen, setUpdateOpen] = useState(false)
   const composeBlock = archived ? ARCHIVED_REASON : lockedOut(postContext) ? LOCKED_REASON : privateComposeBlock(home, pull.audience ?? 'public', pull.writtenWhilePrivate === true)
   const writeBlocked = composeBlock !== null
+  // Why the review drawer is not offered at all; a diff that failed to load is read again instead.
+  const finishBlocked = composeBlock ?? (pull.headOid === '' ? 'This PR does not record a head commit.' : null)
   // Who the composer's lock banner speaks to (a member keeps the composer).
   const lockViewer = lockViewerOf(viewer, holdings)
   const open = pull.state.open
@@ -1874,16 +1880,21 @@ function PullPage({
             Your review ({plural(reviewDraft.draft.comments.length, 'comment')}) is not submitted yet.{' '}
             <span className="text-anvil-600 dark:text-anvil-400">{draftWhereabouts(repo.visibility === 'private' || notPublic(pull.audience) || draftTabOnly(reviewDraft.draft))}</span>
           </span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setFinishAsked(true)
-              if (tab !== 'files') setTab('files')
-            }}
-          >
-            Finish review
-          </Button>
+          {finishBlocked !== null ? (
+            <span className="text-anvil-600 dark:text-anvil-400" data-testid="finish-review-blocked">{finishBlocked}</span>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setFinishAsked(true)
+                if (comparison.error !== null || comparison.problems.length > 0) comparison.tryAgain()
+                if (tab !== 'files') setTab('files')
+              }}
+            >
+              Finish review
+            </Button>
+          )}
         </div>
       ) : null}
       {stillArriving !== null ? (

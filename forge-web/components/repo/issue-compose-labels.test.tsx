@@ -17,10 +17,11 @@ vi.mock('next/link', async () => {
   return { default: forwardRef<HTMLAnchorElement, React.AnchorHTMLAttributes<HTMLAnchorElement>>((props, ref) => <a ref={ref} {...props} />) }
 })
 const replaced: string[] = []
+let search = 'new=1'
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: (href: string) => replaced.push(href), push: (href: string) => replaced.push(href) }),
   usePathname: () => '/repo/issues/',
-  useSearchParams: () => new URLSearchParams('new=1'),
+  useSearchParams: () => new URLSearchParams(search),
 }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet', status: { phase: 'ready' } }) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'alice', signer: {}, locked: false }) }))
@@ -96,6 +97,7 @@ let el: HTMLDivElement
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   replaced.length = 0
+  search = 'new=1'
   writes.length = 0
   toasts.length = 0
   defs = []
@@ -158,14 +160,36 @@ describe('New issue Labels row', () => {
 
   it('says a title is missing when Submit is pressed without one, and writes nothing', async () => {
     await open()
-    expect(document.querySelector('[data-testid="issue-lacking"]')).toBeNull()
+    const said = (): string | undefined => document.querySelector('#issue-title-error')?.textContent ?? undefined
+    expect(said()).toBeUndefined()
     await act(async () => button('Submit issue')?.click())
     await settle()
-    expect(document.querySelector('[data-testid="issue-lacking"]')?.textContent).toBe('Add a title.')
+    expect(said()).toBe('Add a title.')
+    expect(document.querySelector('#issue-title')?.getAttribute('aria-describedby')).toBe('issue-title-error')
     expect(document.activeElement?.id).toBe('issue-title')
     expect(writes).toEqual([])
     typeTitle('Something')
-    expect(document.querySelector('[data-testid="issue-lacking"]')).toBeNull()
+    expect(said()).toBeUndefined()
+    typeTitle('')
+    expect(said()).toBe('Add a title.')
+    // Closed and opened again, the dialog starts clean.
+    search = ''
+    await open()
+    expect(document.querySelector('#issue-title')).toBeNull()
+    search = 'new=1'
+    await open()
+    expect(document.querySelector('#issue-title')).not.toBeNull()
+    expect(said()).toBeUndefined()
+  })
+
+  it('asks for a template when blank issues are off, and writes nothing', async () => {
+    chooser = { templates: [], contactLinks: [], blankIssuesEnabled: false } as unknown as IssueChooser
+    await open()
+    typeTitle('Something')
+    await act(async () => button('Submit issue')?.click())
+    await settle()
+    expect(document.querySelector('[data-testid="issue-lacking"]')?.textContent).toBe('Pick a template.')
+    expect(writes).toEqual([])
   })
 
   it('submits on the first press while the picker is open: a press outside does not close it under the pointer', async () => {

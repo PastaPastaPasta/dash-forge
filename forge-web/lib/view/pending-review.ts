@@ -22,7 +22,7 @@ import type { LetterAsk } from './audience'
  */
 export function draftWhereabouts(tabOnly: boolean): string {
   return tabOnly
-    ? 'Pending comments are saved in this tab only: submit before closing it.'
+    ? 'Pending comments are saved in this tab only: submit before closing or reloading it.'
     : 'Pending comments are saved in this browser only until you submit.'
 }
 

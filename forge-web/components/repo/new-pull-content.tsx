@@ -56,7 +56,7 @@ import { applyTemplate } from '@/lib/view/issue-templates'
 import { namedTemplate, type PullTemplate } from '@/lib/view/pull-templates'
 import { MarkdownEditor, submitShortcut } from '@/components/repo/markdown-editor'
 import { Button } from '@/components/ui/button'
-import { Field, Input } from '@/components/ui/input'
+import { Field, fieldError, Input } from '@/components/ui/input'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { PushBranchHint } from '@/components/repo/push-branch-hint'
 import { pullFormHidden } from '@/lib/view/pull-form'
@@ -269,6 +269,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const sameBranch = head !== null && head.repo.repoId === repo.repoId && head.refName === base
   // The comparison below says whether the base already contains the head (nothing to merge).
   const [comparison, setComparison] = useState<PullComparison | null>(null)
+  const [tried, setTried] = useState(false)
   const [comparisonError, setComparisonError] = useState<string | null>(null)
   const nothing = head !== null && (head.oid === baseTip || comparison?.upToDate === true)
 
@@ -293,6 +294,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   useEffect(() => {
     if (!titleTouched) setTitle('')
   }, [headId, titleTouched])
+  useEffect(() => setTried(false), [headId])
   useEffect(() => {
     if (!titleTouched && subject.data) setTitle(subject.data)
   }, [subject.data, titleTouched])
@@ -332,7 +334,8 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const tooLong = composeTooLong(repo, 'patch', input ?? { title: title.trim(), body }, longBody)
   // Said when Create is pressed; what the form already explains (`blocked`) keeps the button off.
   const lacking = input === null ? 'Pick a branch to compare.' : title.trim() === '' ? 'Add a title.' : null
-  const [tried, setTried] = useState(false)
+  const headError = tried && input === null ? lacking : null
+  const titleError = tried && input !== null ? lacking : null
   const blocked = noBase || sameBranch || nothing || composeBlock !== null || tooLong || audience.blocked !== null
 
   // The PR is open whatever happens here: a request that fails is reported, and can be made again
@@ -485,9 +488,10 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         <span className="pb-2 text-anvil-500 dark:text-anvil-400" aria-hidden>
           ←
         </span>
-        <Field label="Compare (your branch)" htmlFor="pr-head">
+        <Field label="Compare (your branch)" htmlFor="pr-head" error={headError}>
           <select
             id="pr-head"
+            {...fieldError('pr-head', headError)}
             value={head?.key ?? ''}
             onChange={(e) => setHeadKey(e.target.value)}
             className="h-9 min-w-0 max-w-full rounded-md border border-anvil-300 bg-white px-2 font-mono text-dense coarse:h-11 coarse:text-base sm:min-w-[14rem] text-anvil-900 dark:border-anvil-700 dark:bg-anvil-950 dark:text-anvil-100"
@@ -553,9 +557,10 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
       ) : null}
 
       <div className="space-y-3 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" hidden={hideForm} data-testid="pr-form">
-        <Field label="Title" htmlFor="pr-title">
+        <Field label="Title" htmlFor="pr-title" error={titleError}>
           <Input
             id="pr-title"
+            {...fieldError('pr-title', titleError)}
             value={title}
             onChange={(e) => {
               setTitle(e.target.value)
@@ -615,7 +620,6 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
             </Button>
           </div>
         </div>
-        {tried && lacking !== null ? <p role="alert" className="text-dense text-danger-700 dark:text-danger-400" data-testid="pull-lacking">{lacking}</p> : null}
         {note ? <p className="text-dense text-caution-700 dark:text-caution-400">{note}</p> : null}
         {error ? (
           <p role="alert" className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400 break-words">

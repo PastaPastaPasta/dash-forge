@@ -983,7 +983,7 @@ function Composer({
           >
             Cancel
           </Button>
-          <span className="flex items-center gap-2">
+          <span className="flex flex-wrap items-center justify-end gap-2">
             <Button
               size="sm"
               variant={reviewing ? 'outline' : 'primary'}

@@ -110,6 +110,7 @@ describe('"Finish review" on the pending review banner', () => {
     expect(onAsked).not.toHaveBeenCalled()
     render(true, true)
     expect(panel()).not.toBeNull()
+    expect(document.activeElement).toBe(button('Review changes'))
     expect(onAsked).toHaveBeenCalledTimes(1)
     render(false, true)
     act(() => button('Review changes')!.click())

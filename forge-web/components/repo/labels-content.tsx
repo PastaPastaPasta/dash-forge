@@ -30,7 +30,7 @@ import { capabilitiesOf, whoCan } from '@/lib/rules/roles'
 import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { Button } from '@/components/ui/button'
-import { Field, Input } from '@/components/ui/input'
+import { Field, fieldError, Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { LabelChip } from '@/components/repo/issue-bits'
@@ -96,6 +96,7 @@ function LabelForm({
   // An empty name is said once Create is pressed, not while the form is still being filled in.
   const [tried, setTried] = useState(false)
   const nameless = trimmed === ''
+  const nameError = nameless && tried ? 'Add a label name.' : null
   const unchanged = mode === 'edit' && color.toLowerCase() === initial.color.toLowerCase() && description === initial.description
   const id = editing ? `label-${initial.name.replace(/\s+/g, '-')}` : 'new-label'
   return (
@@ -116,9 +117,10 @@ function LabelForm({
         <LabelChip name={trimmed || 'Label preview'} def={{ name: trimmed, color: HEX.test(color) ? color.toLowerCase() : '', description, retired: false, createdAt: 0, id: '' }} />
       </div>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
-        <Field label="Label name" htmlFor={`${id}-name`}>
+        <Field label="Label name" htmlFor={`${id}-name`} error={nameError}>
           <Input
             id={`${id}-name`}
+            {...fieldError(`${id}-name`, nameError)}
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={LABEL_LIMITS.name}
@@ -161,7 +163,6 @@ function LabelForm({
           />
         ))}
       </div>
-      {nameless && tried ? <p role="alert" className="text-[12px] text-danger-700 dark:text-danger-400">Add a label name.</p> : null}
       {problem !== null && !nameless ? <p className="text-[12px] text-danger-700 dark:text-danger-400">{problem}</p> : null}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>

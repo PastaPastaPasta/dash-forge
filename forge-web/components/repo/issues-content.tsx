@@ -60,7 +60,7 @@ import { useMembersOnlyComments } from '@/hooks/use-members-only-comments'
 import { useAuth } from '@/contexts/auth-context'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Field, Input } from '@/components/ui/input'
+import { Field, fieldError, Input } from '@/components/ui/input'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { EmptyState, ErrorState, ListLoading } from '@/components/ui/states'
 import { HiddenNote } from '@/components/repo/hidden-note'
@@ -510,6 +510,9 @@ function ComposeIssueDialog({
   const [note, setNote] = useState<string | null>(null)
   // Submit was pressed with something missing: said until it is filled in.
   const [tried, setTried] = useState(false)
+  useEffect(() => {
+    if (!open) setTried(false)
+  }, [open])
   const draft = useIntent()
   const links = useRepoLinks(addr, home.description)
   // The owner by name, not a raw identity id (L-73), as the header names it.
@@ -593,6 +596,8 @@ function ComposeIssueDialog({
   }
 
   const lacking = needsTemplate ? 'Pick a template.' : title.trim() === '' ? 'Add a title.' : missing.length > 0 ? `Answer: ${missing.join(', ')}.` : null
+
+  const titleError = tried && !needsTemplate && title.trim() === '' ? lacking : null
 
   const submit = (): void => {
     if (lacking !== null) {
@@ -698,8 +703,8 @@ function ComposeIssueDialog({
             <ContactLinks links={chooser.contactLinks} />
           </>
         ) : null}
-        <Field label="Title" htmlFor="issue-title">
-          <Input id="issue-title" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => submitShortcut(e, submitFromKeys)} placeholder="Something is broken…" autoFocus maxLength={256} />
+        <Field label="Title" htmlFor="issue-title" error={titleError}>
+          <Input id="issue-title" {...fieldError('issue-title', titleError)} value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => submitShortcut(e, submitFromKeys)} placeholder="Something is broken…" autoFocus maxLength={256} />
         </Field>
         {form !== null ? (
           <IssueFormFields form={form} values={answers} onChange={answer} idBase="issue-form" />
@@ -743,7 +748,7 @@ function ComposeIssueDialog({
           </p>
         ) : null}
         <CostPreview cost={cost} />
-        {tried && lacking !== null ? <p role="alert" className="text-dense text-danger-700 dark:text-danger-400" data-testid="issue-lacking">{lacking}</p> : null}
+        {tried && lacking !== null && titleError === null ? <p role="alert" className="text-dense text-danger-700 dark:text-danger-400" data-testid="issue-lacking">{lacking}</p> : null}
         {note ? <p className="text-dense text-caution-700 dark:text-caution-400">{note}</p> : null}
         {error ? (
           <div className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-dense text-danger-700 dark:text-danger-400 break-words">{error}</div>

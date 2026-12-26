@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReviewerCardRow } from '@/lib/view/review-fold'
 
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
+vi.mock('@/hooks/use-dpns-name', () => ({ usePersonLabels: () => (id: string) => `${id}.dash` }))
 
 import { ReviewersCard } from './reviewers-card'
 
@@ -41,6 +42,14 @@ const open = async (): Promise<void> => {
   const toggle = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Request a review'))!
   await act(async () => toggle.click())
 }
+
+describe('a reviewer row', () => {
+  it('names the person in its actions as the row shows them', async () => {
+    await render([{ identity: 'maint', requested: false, state: 'commented' }, { identity: 'writer', requested: true, state: 'awaiting' }] as unknown as ReviewerCardRow[], () => undefined)
+    expect(host.querySelector('[aria-label="Re-request review from maint.dash"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Remove review request for writer.dash"]')).not.toBeNull()
+  })
+})
 
 describe('Request a review (QW3-049)', () => {
   it('closes the picker once a reviewer is chosen', async () => {
