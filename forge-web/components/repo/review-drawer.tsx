@@ -63,6 +63,7 @@ import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { Oid } from '@/components/ui/oid'
 import type { PendingReview } from '@/components/repo/inline-comments'
+import type { ComparisonState } from '@/components/repo/pull-diff'
 import { cn } from '@/lib/utils'
 import { spendAction } from '@/lib/spend-toast'
 
@@ -176,6 +177,31 @@ export function useReviewDraft(repo: RepoRef, pullId: string, headOid: string, m
     [identity, loaded, draft, headOid, ensure, update, membersOnly],
   )
   return { draft, loaded, pending, update, ensure }
+}
+
+/**
+ * "Finish review" from any tab: the Files tab opens and its drawer answers (`asked` / `onAsked`).
+ * A diff that came to nothing is read again; one on screen or on its way is left alone, since
+ * reading it again would take it and the drawer down.
+ */
+export function useFinishReview(
+  tab: string,
+  comparison: Pick<ComparisonState, 'data' | 'loading' | 'waiting' | 'error' | 'problems' | 'tryAgain'>,
+  openFiles: () => void,
+): { asked: boolean; onAsked: () => void; finish: () => void } {
+  const [asked, setAsked] = useState(false)
+  const onAsked = useCallback(() => setAsked(false), [])
+  // Leaving the tab drops the request, so the drawer never opens by itself on a later visit.
+  useEffect(() => {
+    if (tab !== 'files') setAsked(false)
+  }, [tab])
+  const finish = (): void => {
+    setAsked(true)
+    const { data, loading, waiting, error, problems } = comparison
+    if (data === null && !loading && waiting === null && (error !== null || problems.length > 0)) comparison.tryAgain()
+    if (tab !== 'files') openFiles()
+  }
+  return { asked, onAsked, finish }
 }
 
 /** The branch has commits newer than the head a review is for (#453): where it is, and how to see them. */

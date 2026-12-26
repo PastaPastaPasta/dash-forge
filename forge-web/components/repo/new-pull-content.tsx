@@ -488,7 +488,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         <span className="pb-2 text-anvil-500 dark:text-anvil-400" aria-hidden>
           ←
         </span>
-        <Field label="Compare (your branch)" htmlFor="pr-head" error={headError}>
+        <Field label="Compare (your branch)" htmlFor="pr-head">
           <select
             id="pr-head"
             {...fieldError('pr-head', headError)}
@@ -532,6 +532,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         </Field>
         {forks.loading && identity !== null ? <span className="pb-2 text-[12px] text-anvil-600 dark:text-anvil-400">Looking for your forks…</span> : null}
       </div>
+      {headError !== null ? <p role="alert" id="pr-head-error" className="text-dense text-danger-700 dark:text-danger-400">{headError}</p> : null}
 
       <details className="text-dense" open={hintOpen || hintForced} onToggle={(e) => setHintOpen(e.currentTarget.open)}>
         <summary className="hit-area cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">

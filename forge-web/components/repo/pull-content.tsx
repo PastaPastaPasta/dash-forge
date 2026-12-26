@@ -193,7 +193,7 @@ import { CostPreview } from '@/components/ui/cost-preview'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { InlineCommentsProvider, SuggestedBody, type SuggestionActions, type ThreadActions } from '@/components/repo/inline-comments'
 import { LockToggle, LockedBanner, lockConfirm, lockStateText, lockViewerOf } from '@/components/repo/locked-banner'
-import { ReviewDrawer, StaleHeadNote, useReviewDraft, type NewerThanHead } from '@/components/repo/review-drawer'
+import { ReviewDrawer, StaleHeadNote, useFinishReview, useReviewDraft, type NewerThanHead } from '@/components/repo/review-drawer'
 import { BranchCommitCost, BranchRunContext, buildUpdateBranch, useCommitIdentityFields, useSourceWrite, useSuggestions } from '@/components/repo/branch-commit-panel'
 import { PullMerge, useMergeSlot } from '@/components/repo/pull-merge'
 import { PullSourceCheckout } from '@/components/repo/pull-source-checkout'
@@ -466,13 +466,6 @@ function PullPage({
   const pathname = usePathname()
   const params = useSearchParams()
   const tab = prTabOf(params.get('tab') ?? '')
-  // "Finish review" was pressed: the review drawer opens (once its tab shows it) and answers.
-  const [finishAsked, setFinishAsked] = useState(false)
-  const onFinishAsked = useCallback(() => setFinishAsked(false), [])
-  // Leaving the tab drops the request, so the drawer never opens by itself on a later visit.
-  useEffect(() => {
-    if (tab !== 'files') setFinishAsked(false)
-  }, [tab])
   const setTab = (t: PrTab): void => {
     const q = new URLSearchParams(params.toString())
     if (t === 'conversation') q.delete('tab')
@@ -572,6 +565,7 @@ function PullPage({
   // ---- the comparison (Files changed, the tab counts, the commit list) -----------------------
   const spec = pullSpec({ ...pull, headOid: gitHead }, home, pullOrigin?.baseOid ?? '')
   const comparison = usePullComparison(repo, pull.sourceId, spec)
+  const finishReview = useFinishReview(tab, comparison, () => setTab('files'))
   const cmp = comparison.data
   const headReader = cmp?.sides.head ?? null
   const { baseTipOid } = pullBase(pull, home)
@@ -1886,11 +1880,7 @@ function PullPage({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => {
-                setFinishAsked(true)
-                if (comparison.error !== null || comparison.problems.length > 0) comparison.tryAgain()
-                if (tab !== 'files') setTab('files')
-              }}
+              onClick={finishReview.finish}
             >
               Finish review
             </Button>
@@ -2518,8 +2508,8 @@ function PullPage({
                     pullId={pull.id}
                     headOid={pull.headOid}
                     newer={newerThanHead}
-                    asked={finishAsked}
-                    onAsked={onFinishAsked}
+                    asked={finishReview.asked}
+                    onAsked={finishReview.onAsked}
                     draft={reviewDraft.draft}
                     loaded={reviewDraft.loaded}
                     update={reviewDraft.update}

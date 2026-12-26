@@ -33,7 +33,7 @@ vi.mock('@/lib/repo', async (orig) => ({
   loadReviewDraft: async () => undefined,
 }))
 
-import { ReviewDrawer } from './review-drawer'
+import { ReviewDrawer, useFinishReview } from './review-drawer'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -115,6 +115,57 @@ describe('"Finish review" on the pending review banner', () => {
     render(false, true)
     act(() => button('Review changes')!.click())
     expect(panel()).toBeNull()
+  })
+})
+
+describe('useFinishReview', () => {
+  const tryAgain = vi.fn()
+  const openFiles = vi.fn()
+  type State = Parameters<typeof useFinishReview>[1]
+  const LOADED = { data: {} as State['data'], loading: false, waiting: null, error: null, problems: [], tryAgain } as State
+  const problem = [{ side: 'head', message: 'gone' }] as unknown as State['problems']
+  let now: ReturnType<typeof useFinishReview>
+  function Probe({ tab, state }: { tab: string; state: State }): null {
+    now = useFinishReview(tab, state, openFiles)
+    return null
+  }
+  const at = (tab: string, state: State = LOADED): void => act(() => root.render(<Probe tab={tab} state={state} />))
+  beforeEach(() => {
+    tryAgain.mockClear()
+    openFiles.mockClear()
+  })
+
+  it('opens the Files tab and keeps asking until the drawer answers', () => {
+    at('conversation')
+    act(() => now.finish())
+    expect(openFiles).toHaveBeenCalledTimes(1)
+    expect(now.asked).toBe(true)
+    at('files')
+    expect(now.asked).toBe(true)
+    act(() => now.onAsked())
+    expect(now.asked).toBe(false)
+  })
+
+  it('forgets the request when the Files tab is left before the drawer answers', () => {
+    at('files')
+    act(() => now.finish())
+    expect(openFiles).not.toHaveBeenCalled()
+    expect(now.asked).toBe(true)
+    at('conversation')
+    at('files')
+    expect(now.asked).toBe(false)
+  })
+
+  it.each([
+    ['a diff on screen, one side missing', { ...LOADED, problems: problem }, 0],
+    ['a diff still loading', { ...LOADED, data: null, loading: true, problems: problem }, 0],
+    ['a repo still loading', { ...LOADED, data: null, waiting: 'Reading', problems: problem }, 0],
+    ['a diff that failed', { ...LOADED, data: null, error: 'no answer' }, 1],
+    ['a side that would not load', { ...LOADED, data: null, problems: problem }, 1],
+  ] as const)('%s: reads it again only when nothing came of it', (_name, state, times) => {
+    at('files', state)
+    act(() => now.finish())
+    expect(tryAgain).toHaveBeenCalledTimes(times)
   })
 })
 
