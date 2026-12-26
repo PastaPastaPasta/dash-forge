@@ -4,6 +4,8 @@ import {
   addDraftComment,
   draftCost,
   draftIsEmpty,
+  draftTabOnly,
+  draftWhereabouts,
   editDraftComment,
   newReviewDraft,
   partialSubmitMessage,
@@ -121,5 +123,18 @@ describe('after a submit', () => {
     }
     expect(total).toBeGreaterThanOrEqual(50_000)
     expect(total).toBeLessThanOrEqual(70_000)
+  })
+})
+
+describe('where a pending review is kept', () => {
+  it('says this tab only for every draft that is never written to disk', () => {
+    expect(draftTabOnly(base())).toBe(false)
+    expect(draftTabOnly({ ...base(), private: true })).toBe(true)
+    expect(draftTabOnly({ ...base(), memoryOnly: true })).toBe(true)
+    expect(draftTabOnly({ ...base(), audience: 'members' })).toBe(true)
+    const quoted = addDraftComment(base(), 'c1', { path: 'x', line: 1, side: 1 }, 'secret', 'members')
+    expect(draftTabOnly(quoted)).toBe(true)
+    expect(draftWhereabouts(true)).toContain('this tab only')
+    expect(draftWhereabouts(false)).toContain('this browser only')
   })
 })

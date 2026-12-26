@@ -30,7 +30,7 @@ import { capabilitiesOf, whoCan } from '@/lib/rules/roles'
 import { RoleLimitNote } from '@/components/repo/role-limit-note'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { Button } from '@/components/ui/button'
-import { Field, Input } from '@/components/ui/input'
+import { Field, fieldError, Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { LabelChip } from '@/components/repo/issue-bits'
@@ -93,6 +93,10 @@ function LabelForm({
         : color !== '' && !HEX.test(color)
           ? 'A colour looks like #1f883d.'
           : null)
+  // An empty name is said once Create is pressed, not while the form is still being filled in.
+  const [tried, setTried] = useState(false)
+  const nameless = trimmed === ''
+  const nameError = nameless && tried ? 'Add a label name.' : null
   const unchanged = mode === 'edit' && color.toLowerCase() === initial.color.toLowerCase() && description === initial.description
   const id = editing ? `label-${initial.name.replace(/\s+/g, '-')}` : 'new-label'
   return (
@@ -100,6 +104,11 @@ function LabelForm({
       className="space-y-3 rounded-lg border border-anvil-200 bg-anvil-50 p-4 dark:border-anvil-800 dark:bg-anvil-900"
       onSubmit={(e) => {
         e.preventDefault()
+        if (nameless) {
+          setTried(true)
+          document.getElementById(`${id}-name`)?.focus()
+          return
+        }
         if (problem === null && !unchanged) onSubmit({ name: trimmed, color: color.toLowerCase(), description })
       }}
       data-testid={mode === 'create' ? 'label-new-form' : mode === 'edit' ? 'label-edit-form' : 'label-restore-form'}
@@ -108,9 +117,10 @@ function LabelForm({
         <LabelChip name={trimmed || 'Label preview'} def={{ name: trimmed, color: HEX.test(color) ? color.toLowerCase() : '', description, retired: false, createdAt: 0, id: '' }} />
       </div>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
-        <Field label="Label name" htmlFor={`${id}-name`}>
+        <Field label="Label name" htmlFor={`${id}-name`} error={nameError}>
           <Input
             id={`${id}-name`}
+            {...fieldError(`${id}-name`, nameError)}
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={LABEL_LIMITS.name}
@@ -153,12 +163,12 @@ function LabelForm({
           />
         ))}
       </div>
-      {problem !== null && trimmed !== '' ? <p className="text-[12px] text-danger-700 dark:text-danger-400">{problem}</p> : null}
+      {problem !== null && !nameless ? <p className="text-[12px] text-danger-700 dark:text-danger-400">{problem}</p> : null}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" size="sm" disabled={problem !== null || unchanged || disabledReason !== null} title={disabledReason ?? undefined}>
+        <Button type="submit" variant="primary" size="sm" disabled={(problem !== null && !nameless) || unchanged || disabledReason !== null} title={disabledReason ?? undefined}>
           {mode === 'create' ? 'Create label' : mode === 'edit' ? 'Save changes' : 'Restore label'}
         </Button>
       </div>
@@ -287,9 +297,9 @@ export function LabelsContent({ home, addr }: { home: RepoHome; addr: RepoAddres
       <div className="flex flex-wrap items-center gap-3">
         <TriageNav addr={addr} current="labels" />
         <label htmlFor="label-search" className="sr-only">Search all labels</label>
-        <Input id="label-search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search all labels" className="min-w-[10rem] flex-1" />
+        <Input id="label-search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Search all labels" className="min-w-[10rem] flex-1 max-sm:order-last max-sm:basis-full" />
         {canEdit ? (
-          <Button variant="primary" size="sm" onClick={() => { setCreating(true); setEditing(null); setRestoring(null) }} disabled={creating}>
+          <Button variant="primary" size="sm" className="ml-auto" onClick={() => { setCreating(true); setEditing(null); setRestoring(null) }} disabled={creating}>
             <Plus className="h-3.5 w-3.5" aria-hidden /> New label
           </Button>
         ) : null}
@@ -339,7 +349,7 @@ export function LabelsContent({ home, addr }: { home: RepoHome; addr: RepoAddres
                     <div className="w-full sm:w-48 sm:shrink-0">
                       <LabelChip name={l.name} def={l} />
                     </div>
-                    <p className="min-w-0 flex-1 break-words text-dense text-anvil-600 dark:text-anvil-300">{l.description || <span className="italic text-anvil-500 dark:text-anvil-400">No description</span>}</p>
+                    <p className="min-w-0 break-words text-dense text-anvil-600 dark:text-anvil-300 max-sm:w-full sm:flex-1">{l.description || <span className="italic text-anvil-500 dark:text-anvil-400">No description</span>}</p>
                     <span className="flex items-center gap-3 text-[12px]">
                       <Link href={repoHref('/repo/issues', addr, { label: l.name, state: 'all' })} className="text-anvil-500 hover:text-forge-700 hover:underline dark:text-anvil-400 dark:hover:text-forge-400 coarse:min-h-11 coarse:min-w-11 coarse:inline-flex coarse:items-center coarse:justify-center">
                         Issues

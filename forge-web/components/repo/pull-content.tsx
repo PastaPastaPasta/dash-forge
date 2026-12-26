@@ -142,7 +142,7 @@ import { carryAnchor, carryFrom, lineMap, type LineMap } from '@/lib/view/carry-
 import type { Anchor } from '@/lib/rules/v2'
 import { AnchorContext, useSnippetTexts } from '@/components/repo/anchor-snippet'
 import { WALK_COMMIT_CAP } from '@/lib/merge/objects'
-import { commentsShown, draftIsEmpty, draftWhereabouts, reviewShows, SUBMIT_WAIT } from '@/lib/view/pending-review'
+import { commentsShown, draftIsEmpty, draftTabOnly, draftWhereabouts, reviewShows, SUBMIT_WAIT } from '@/lib/view/pending-review'
 import { tipOidOf } from '@/lib/view/refs'
 import { importedReviewers, type ReviewerCardRow } from '@/lib/view/review-fold'
 import { foldMirroredReviews, mirroredCommentText, nestThreadReplies } from '@/lib/view/mirror-review-fold'
@@ -193,7 +193,7 @@ import { CostPreview } from '@/components/ui/cost-preview'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
 import { InlineCommentsProvider, SuggestedBody, type SuggestionActions, type ThreadActions } from '@/components/repo/inline-comments'
 import { LockToggle, LockedBanner, lockConfirm, lockStateText, lockViewerOf } from '@/components/repo/locked-banner'
-import { ReviewDrawer, StaleHeadNote, useReviewDraft, type NewerThanHead } from '@/components/repo/review-drawer'
+import { ReviewDrawer, StaleHeadNote, useFinishReview, useReviewDraft, type NewerThanHead } from '@/components/repo/review-drawer'
 import { BranchCommitCost, BranchRunContext, buildUpdateBranch, useCommitIdentityFields, useSourceWrite, useSuggestions } from '@/components/repo/branch-commit-panel'
 import { PullMerge, useMergeSlot } from '@/components/repo/pull-merge'
 import { PullSourceCheckout } from '@/components/repo/pull-source-checkout'
@@ -522,6 +522,8 @@ function PullPage({
   const [updateOpen, setUpdateOpen] = useState(false)
   const composeBlock = archived ? ARCHIVED_REASON : lockedOut(postContext) ? LOCKED_REASON : privateComposeBlock(home, pull.audience ?? 'public', pull.writtenWhilePrivate === true)
   const writeBlocked = composeBlock !== null
+  // Why the review drawer is not offered at all; a diff that failed to load is read again instead.
+  const finishBlocked = composeBlock ?? (pull.headOid === '' ? 'This PR does not record a head commit.' : null)
   // Who the composer's lock banner speaks to (a member keeps the composer).
   const lockViewer = lockViewerOf(viewer, holdings)
   const open = pull.state.open
@@ -563,6 +565,7 @@ function PullPage({
   // ---- the comparison (Files changed, the tab counts, the commit list) -----------------------
   const spec = pullSpec({ ...pull, headOid: gitHead }, home, pullOrigin?.baseOid ?? '')
   const comparison = usePullComparison(repo, pull.sourceId, spec)
+  const finishReview = useFinishReview(tab, comparison, () => setTab('files'))
   const cmp = comparison.data
   const headReader = cmp?.sides.head ?? null
   const { baseTipOid } = pullBase(pull, home)
@@ -1746,7 +1749,7 @@ function PullPage({
               `${mergedLead} into`
             ) : (
               <>
-                <ItemAuthor author={pull.author} origin={origin} link={false} />{' '}
+                <ItemAuthor author={pull.author} origin={origin} link={false} className="align-middle" />{' '}
                 {/* A closed PR no longer wants anything (L-76). */}
                 {open ? 'wants to merge into' : 'wanted to merge into'}
               </>
@@ -1868,14 +1871,20 @@ function PullPage({
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-caution/40 bg-caution/5 px-4 py-2 text-dense" data-testid="pending-review-banner">
           <MessageSquareDashed className="h-4 w-4 text-caution-700 dark:text-caution-400" aria-hidden />
           <span className="min-w-0 flex-1">
-            You have a pending review ({plural(reviewDraft.draft.comments.length, 'comment')}), not yet submitted.{' '}
-            <span className="text-anvil-600 dark:text-anvil-400">{draftWhereabouts(repo.visibility === 'private', notPublic(pull.audience))}</span>
+            Your review ({plural(reviewDraft.draft.comments.length, 'comment')}) is not submitted yet.{' '}
+            <span className="text-anvil-600 dark:text-anvil-400">{draftWhereabouts(repo.visibility === 'private' || notPublic(pull.audience) || draftTabOnly(reviewDraft.draft))}</span>
           </span>
-          {tab !== 'files' ? (
-            <Button size="sm" variant="outline" onClick={() => setTab('files')}>
-              Continue review
+          {finishBlocked !== null ? (
+            <span className="text-anvil-600 dark:text-anvil-400" data-testid="finish-review-blocked">{finishBlocked}</span>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={finishReview.finish}
+            >
+              Finish review
             </Button>
-          ) : null}
+          )}
         </div>
       ) : null}
       {stillArriving !== null ? (
@@ -2499,6 +2508,8 @@ function PullPage({
                     pullId={pull.id}
                     headOid={pull.headOid}
                     newer={newerThanHead}
+                    asked={finishReview.asked}
+                    onAsked={finishReview.onAsked}
                     draft={reviewDraft.draft}
                     loaded={reviewDraft.loaded}
                     update={reviewDraft.update}

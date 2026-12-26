@@ -27,15 +27,23 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   },
 )
 
+/** The control's side of a {@link Field}'s `error`. */
+export function fieldError(id: string, error: string | null | undefined): { 'aria-invalid'?: true; 'aria-describedby'?: string } {
+  return error ? { 'aria-invalid': true, 'aria-describedby': `${id}-error` } : {}
+}
+
 /** A labelled field wrapper (label + optional hint + control). */
 export function Field({
   label,
   hint,
+  error,
   htmlFor,
   children,
 }: {
   label: string
   hint?: React.ReactNode
+  /** What is wrong with the value; the control names it with {@link fieldError}. */
+  error?: string | null | undefined
   htmlFor?: string
   children: React.ReactNode
 }): JSX.Element {
@@ -45,6 +53,7 @@ export function Field({
         {label}
       </label>
       {children}
+      {error ? <p role="alert" id={htmlFor === undefined ? undefined : `${htmlFor}-error`} className="text-dense text-danger-700 dark:text-danger-400">{error}</p> : null}
       {hint ? <p className="text-[12px] text-anvil-500 dark:text-anvil-400">{hint}</p> : null}
     </div>
   )

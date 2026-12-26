@@ -970,7 +970,7 @@ function Composer({
       <AudienceWarnings warnings={warnings} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <CostPreview cost={cost} />
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {who !== null ? <AudienceChip home={who.home} state={audience} testId="inline-audience-chip" /> : null}
           <Button
             size="sm"
@@ -983,30 +983,32 @@ function Composer({
           >
             Cancel
           </Button>
-          <Button
-            size="sm"
-            variant={reviewing ? 'outline' : 'primary'}
-            onClick={submit}
-            loading={posting}
-            disabled={body.trim() === '' || tooLong || guard.disabledReason !== null || audience.blocked !== null}
-            title={audience.blocked ?? undefined}
-          >
-            {replyTo ? 'Reply' : reviewing ? 'Add single comment' : 'Add comment'}
-          </Button>
-          {reviewing ? (
+          <span className="flex flex-wrap items-center justify-end gap-2">
             <Button
               size="sm"
-              variant="primary"
-              onClick={addToReview}
-              disabled={body.trim() === '' || tooLong || posting || toPeople}
-              title={toPeople ? 'A review comment goes to whoever the review goes to: choose that when you submit the review.' : undefined}
+              variant={reviewing ? 'outline' : 'primary'}
+              onClick={submit}
+              loading={posting}
+              disabled={body.trim() === '' || tooLong || guard.disabledReason !== null || audience.blocked !== null}
+              title={audience.blocked ?? undefined}
             >
-              {pending.count === 0 ? 'Start a review' : 'Add review comment'}
+              {replyTo ? 'Reply' : reviewing ? 'Add single comment' : 'Add comment'}
             </Button>
-          ) : null}
+            {reviewing ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={addToReview}
+                disabled={body.trim() === '' || tooLong || posting || toPeople}
+                title={toPeople ? 'A review comment goes to whoever the review goes to: choose that when you submit the review.' : undefined}
+              >
+                {pending.count === 0 ? 'Start a review' : 'Add review comment'}
+              </Button>
+            ) : null}
+          </span>
         </div>
       </div>
-      {reviewing ? <p className="text-[11px] text-anvil-500 dark:text-anvil-400">A review comment is saved in this browser only (not on your account), unpublished and free, until you submit the review.</p> : null}
+      {reviewing && pending.count === 0 ? <p className="text-[11px] text-anvil-500 dark:text-anvil-400">A review keeps your comments unpublished until you submit them together.</p> : null}
       {error ? (
         <p role="alert" className="text-dense text-danger-700 dark:text-danger-400">
           {error}

@@ -42,6 +42,7 @@ import {
   draftPublicTexts,
   draftQuotesMembersText,
   withMemoryOnly,
+  draftTabOnly,
   draftWhereabouts,
   editDraftComment,
   newReviewDraft,
@@ -62,6 +63,7 @@ import { Button } from '@/components/ui/button'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { Oid } from '@/components/ui/oid'
 import type { PendingReview } from '@/components/repo/inline-comments'
+import type { ComparisonState } from '@/components/repo/pull-diff'
 import { cn } from '@/lib/utils'
 import { spendAction } from '@/lib/spend-toast'
 
@@ -177,6 +179,31 @@ export function useReviewDraft(repo: RepoRef, pullId: string, headOid: string, m
   return { draft, loaded, pending, update, ensure }
 }
 
+/**
+ * "Finish review" from any tab: the Files tab opens and its drawer answers (`asked` / `onAsked`).
+ * A diff that came to nothing is read again; one on screen or on its way is left alone, since
+ * reading it again would take it and the drawer down.
+ */
+export function useFinishReview(
+  tab: string,
+  comparison: Pick<ComparisonState, 'data' | 'loading' | 'waiting' | 'error' | 'problems' | 'tryAgain'>,
+  openFiles: () => void,
+): { asked: boolean; onAsked: () => void; finish: () => void } {
+  const [asked, setAsked] = useState(false)
+  const onAsked = useCallback(() => setAsked(false), [])
+  // Leaving the tab drops the request, so the drawer never opens by itself on a later visit.
+  useEffect(() => {
+    if (tab !== 'files') setAsked(false)
+  }, [tab])
+  const finish = (): void => {
+    setAsked(true)
+    const { data, loading, waiting, error, problems } = comparison
+    if (data === null && !loading && waiting === null && (error !== null || problems.length > 0)) comparison.tryAgain()
+    if (tab !== 'files') openFiles()
+  }
+  return { asked, onAsked, finish }
+}
+
 /** The branch has commits newer than the head a review is for (#453): where it is, and how to see them. */
 export interface NewerThanHead {
   readonly tip: string
@@ -222,6 +249,8 @@ export function ReviewDrawer({
   pullId,
   headOid,
   newer = null,
+  asked = false,
+  onAsked,
   draft,
   loaded,
   update,
@@ -257,6 +286,9 @@ export function ReviewDrawer({
    * allowed: a verdict is pinned to the head it names.
    */
   newer?: NewerThanHead | null
+  /** The page asks for the open drawer ("Finish review"); `onAsked` once it is. */
+  asked?: boolean
+  onAsked?: () => void
   draft: ReviewDraft | null
   /** The stored draft has loaded: until then nothing is saved over it. */
   loaded: boolean
@@ -288,6 +320,14 @@ export function ReviewDrawer({
   const { identity, signer } = useAuth()
   const guard = useWriteGuard()
   const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!asked || !loaded) return
+    setOpen(true)
+    root.current?.scrollIntoView?.({ block: 'start' })
+    root.current?.querySelector('button')?.focus({ preventScroll: true })
+    onAsked?.()
+  }, [asked, loaded, onAsked])
   // Who the review's own text is for (its verdict is always public, D15): the PR's, or Members.
   const prAudience = membersOnly ? 'members' : 'public'
   // It starts on the draft's audience: a members-only draft stays members-only (and off disk)
@@ -458,7 +498,7 @@ export function ReviewDrawer({
   }
 
   return (
-    <div className="relative" data-testid="review-drawer">
+    <div ref={root} className="relative scroll-mt-28" data-testid="review-drawer">
       <Button
         variant={count > 0 ? 'primary' : 'outline'}
         size="sm"
@@ -485,7 +525,7 @@ export function ReviewDrawer({
         >
           <h3 className="text-dense font-semibold">Finish your review</h3>
           <p className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="draft-whereabouts">
-            {draftWhereabouts(repo.visibility === 'private', membersOnly || (planned !== null && (planned.audience !== undefined || planned.comments.some((c) => c.audience === 'members'))))} Nothing is on Platform until you submit.
+            {draftWhereabouts(repo.visibility === 'private' || membersOnly || (planned !== null && draftTabOnly(planned)))}
           </p>
           {newer !== null && !frozen ? <StaleHeadNote headOid={headOid} newer={newer} testId="review-stale-head" /> : null}
           {headMoved && draft ? (
@@ -594,10 +634,11 @@ export function ReviewDrawer({
             </p>
           ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
-            <span className="flex items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="review-documents">
-              {plural(documents, 'document')} ·{cost !== null ? <CostPreview cost={cost} /> : null}
+            <span className="flex flex-wrap items-center gap-2 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="review-documents">
+              <span className="whitespace-nowrap">{plural(documents, 'document')}</span>
+              {cost !== null ? <CostPreview cost={cost} /> : null}
             </span>
-            <div className="flex gap-2">
+            <div className="ml-auto flex gap-2">
               {draft !== null ? (
                 <Button
                   size="sm"

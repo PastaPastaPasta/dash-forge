@@ -346,7 +346,7 @@ export function MarkdownEditor({
         <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12px] text-anvil-500 dark:text-anvil-400">
           {hint !== null ? <p>{hint}</p> : <span />}
           {onSubmit ? (
-            <p id={cueId} data-testid="submit-cue">
+            <p id={cueId} className="coarse:hidden" data-testid="submit-cue">
               <kbd className={kbd}>{mod}</kbd>+<kbd className={kbd}>Enter</kbd> to {submitLabel}
             </p>
           ) : null}

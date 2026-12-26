@@ -307,7 +307,7 @@ export function StateTabs({ label, children }: { label: string; children: ReactN
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return (
-    <div className="relative min-w-0 max-sm:w-full">
+    <div className="relative min-w-0 max-sm:grow max-sm:basis-[70%]">
       <div
         ref={ref}
         className="-m-1 flex items-center gap-x-3 overflow-x-auto p-1 [scrollbar-width:none] max-sm:w-[calc(100%+0.5rem)] max-sm:gap-x-2 max-sm:[&_svg]:hidden [&::-webkit-scrollbar]:hidden"

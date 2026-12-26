@@ -14,7 +14,7 @@ import { Check, Clock, Eye, MessageSquare, MinusCircle, RotateCcw, X, XCircle } 
 import type { Membership } from '@/lib/rules/v2'
 import { standingLabel, type ImportedReviewer, type ReviewerCardRow, type Standing } from '@/lib/view/review-fold'
 import type { ImportedVerdict } from '@/lib/repo/provenance'
-import { shortId } from '@/lib/utils'
+import { usePersonLabels } from '@/hooks/use-dpns-name'
 import { Author } from '@/components/author'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -117,6 +117,7 @@ export function ReviewersCard({
   // reviewer's older verdict that resurfaces is another review, and the form does not follow it.
   const [dismissing, setDismissing] = useState<{ id: string; reason: string } | null>(null)
   const rows = mirrorOnly === undefined ? allRows : allRows.filter((r) => r.requested || !mirrorOnly.has(r.identity))
+  const nameOf = usePersonLabels(rows.map((r) => r.identity))
   const listed = new Set(rows.filter((r) => r.requested).map((r) => r.identity))
   // Members first (their approvals count), never the author.
   const memberIds = new Set(members.map((m) => m.identity))
@@ -131,16 +132,16 @@ export function ReviewersCard({
       <ul className="space-y-2" aria-label="Reviewers">
         {rows.map((r) => (
           <li key={r.identity} className="text-dense" data-testid="reviewer-row" data-identity={r.identity} data-state={r.state}>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <StandingIcon state={r.state} />
-              <Author identityId={r.identity} link={false} />
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0"><StandingIcon state={r.state} /></span>
+              <span className="flex min-w-0 flex-1"><Author identityId={r.identity} link={false} nameOnly /></span>
               {canRequest && r.state !== 'awaiting' && r.identity !== author ? (
                 <button
                   type="button"
                   onClick={() => onRequest(r.identity, false)}
-                  aria-label={`Re-request review from ${shortId(r.identity)}`}
+                  aria-label={`Re-request review from ${nameOf(r.identity)}`}
                   title="Re-request review"
-                  className="ml-auto rounded p-0.5 text-anvil-500 hover:text-forge-700 dark:text-anvil-400 dark:hover:text-forge-400"
+                  className="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-anvil-500 hover:text-forge-700 dark:text-anvil-400 dark:hover:text-forge-400 coarse:min-h-11 coarse:min-w-11"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden />
                 </button>
@@ -149,9 +150,9 @@ export function ReviewersCard({
                 <button
                   type="button"
                   onClick={() => onRequest(r.identity, true)}
-                  aria-label={`Remove review request for ${shortId(r.identity)}`}
+                  aria-label={`Remove review request for ${nameOf(r.identity)}`}
                   title="Remove the request"
-                  className="ml-auto rounded p-0.5 text-anvil-500 hover:text-danger-700 dark:text-anvil-400 dark:hover:text-danger-400"
+                  className="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-anvil-500 hover:text-danger-700 dark:text-anvil-400 dark:hover:text-danger-400 coarse:min-h-11 coarse:min-w-11"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden />
                 </button>

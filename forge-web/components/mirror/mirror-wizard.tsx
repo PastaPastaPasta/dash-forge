@@ -420,7 +420,7 @@ export function MirrorWizard(): JSX.Element {
         <CliStep github={progress.github} settings={cliSettings} onSettings={(next) => setCli({ name: next.name, collab: next.collab, storage: next.storage, cap: next.cap === cliSettings.cap ? cli.cap : next.cap })} />
         <div className="space-y-2 border-t border-anvil-100 pt-3 dark:border-anvil-850">
           <button type="button" className="inline-flex items-center text-left text-dense text-forge-700 underline dark:text-forge-400 coarse:min-h-11" onClick={() => update({ way: 'action' })}>Keep it in sync automatically with a GitHub Action instead.</button>
-          <div><Button variant="ghost" size="sm" onClick={restart}>Start over</Button></div>
+          {mayLeave ? <div><Button variant="ghost" size="sm" onClick={restart}>Start over</Button></div> : null}
         </div>
       </>
     )
@@ -561,10 +561,15 @@ export function MirrorWizard(): JSX.Element {
             <li className="flex flex-wrap items-center gap-2 rounded-lg border border-anvil-200 bg-white p-3 text-dense dark:border-anvil-800 dark:bg-anvil-900" data-testid="mirror-other-asked">
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 You are still setting up github.com/{progress.github.owner}/{progress.github.name}.
+                {cliWay && !mayLeave && !writing ? ' Its runner key is not saved in GitHub yet.' : null}
               </span>
               {mayLeave ? (
                 <Button variant="outline" size="sm" onClick={startAsked}>
                   Mirror {otherAsked.owner}/{otherAsked.name} instead
+                </Button>
+              ) : cliWay && !writing ? (
+                <Button variant="outline" size="sm" onClick={() => update({ way: 'action' })}>
+                  Continue that setup
                 </Button>
               ) : (
                 <span className="text-anvil-500 dark:text-anvil-400">{writing ? 'Wait for this step to finish.' : 'Save the runner key in GitHub first.'}</span>

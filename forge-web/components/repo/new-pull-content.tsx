@@ -56,7 +56,7 @@ import { applyTemplate } from '@/lib/view/issue-templates'
 import { namedTemplate, type PullTemplate } from '@/lib/view/pull-templates'
 import { MarkdownEditor, submitShortcut } from '@/components/repo/markdown-editor'
 import { Button } from '@/components/ui/button'
-import { Field, Input } from '@/components/ui/input'
+import { Field, fieldError, Input } from '@/components/ui/input'
 import { CostPreview } from '@/components/ui/cost-preview'
 import { PushBranchHint } from '@/components/repo/push-branch-hint'
 import { pullFormHidden } from '@/lib/view/pull-form'
@@ -269,6 +269,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   const sameBranch = head !== null && head.repo.repoId === repo.repoId && head.refName === base
   // The comparison below says whether the base already contains the head (nothing to merge).
   const [comparison, setComparison] = useState<PullComparison | null>(null)
+  const [tried, setTried] = useState(false)
   const [comparisonError, setComparisonError] = useState<string | null>(null)
   const nothing = head !== null && (head.oid === baseTip || comparison?.upToDate === true)
 
@@ -293,6 +294,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   useEffect(() => {
     if (!titleTouched) setTitle('')
   }, [headId, titleTouched])
+  useEffect(() => setTried(false), [headId])
   useEffect(() => {
     if (!titleTouched && subject.data) setTitle(subject.data)
   }, [subject.data, titleTouched])
@@ -330,7 +332,11 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   // A description over its field: stored whole by a maintainer or writer (forge-v2.md §6.3).
   const longBody = useLongCompose(repo, 'patch', body, input ?? { title: title.trim() })
   const tooLong = composeTooLong(repo, 'patch', input ?? { title: title.trim(), body }, longBody)
-  const blocked = input === null || title.trim() === '' || noBase || sameBranch || nothing || composeBlock !== null || tooLong || audience.blocked !== null
+  // Said when Create is pressed; what the form already explains (`blocked`) keeps the button off.
+  const lacking = input === null ? 'Pick a branch to compare.' : title.trim() === '' ? 'Add a title.' : null
+  const headError = tried && input === null ? lacking : null
+  const titleError = tried && input !== null ? lacking : null
+  const blocked = noBase || sameBranch || nothing || composeBlock !== null || tooLong || audience.blocked !== null
 
   // The PR is open whatever happens here: a request that fails is reported, and can be made again
   // from the PR's Reviewers card.
@@ -363,7 +369,12 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
   }
 
   const submit = (): void => {
-    if (pending || blocked || owners.loading || input === null) return
+    if (pending || blocked || owners.loading) return
+    if (lacking !== null || input === null) {
+      setTried(true)
+      document.getElementById(input === null ? 'pr-head' : 'pr-title')?.focus()
+      return
+    }
     if (!guard.check(cost, 'collab', 'open a pull request')) return
     if (!sdk || !signer) return
     // Checked at submit, against all the members-only text the tab has opened by now (a
@@ -480,6 +491,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         <Field label="Compare (your branch)" htmlFor="pr-head">
           <select
             id="pr-head"
+            {...fieldError('pr-head', headError)}
             value={head?.key ?? ''}
             onChange={(e) => setHeadKey(e.target.value)}
             className="h-9 min-w-0 max-w-full rounded-md border border-anvil-300 bg-white px-2 font-mono text-dense coarse:h-11 coarse:text-base sm:min-w-[14rem] text-anvil-900 dark:border-anvil-700 dark:bg-anvil-950 dark:text-anvil-100"
@@ -520,6 +532,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
         </Field>
         {forks.loading && identity !== null ? <span className="pb-2 text-[12px] text-anvil-600 dark:text-anvil-400">Looking for your forks…</span> : null}
       </div>
+      {headError !== null ? <p role="alert" id="pr-head-error" className="text-dense text-danger-700 dark:text-danger-400">{headError}</p> : null}
 
       <details className="text-dense" open={hintOpen || hintForced} onToggle={(e) => setHintOpen(e.currentTarget.open)}>
         <summary className="hit-area cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">
@@ -545,9 +558,10 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
       ) : null}
 
       <div className="space-y-3 rounded-lg border border-anvil-200 p-4 dark:border-anvil-800" hidden={hideForm} data-testid="pr-form">
-        <Field label="Title" htmlFor="pr-title">
+        <Field label="Title" htmlFor="pr-title" error={titleError}>
           <Input
             id="pr-title"
+            {...fieldError('pr-title', titleError)}
             value={title}
             onChange={(e) => {
               setTitle(e.target.value)

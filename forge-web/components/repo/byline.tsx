@@ -64,8 +64,8 @@ export function OriginAuthor({ origin }: { origin: Origin }): JSX.Element {
 }
 
 /** The original author of a trusted import, else the Forge identity that signed it. */
-export function ItemAuthor({ author, origin, link = true }: { author: string; origin: Origin | null; link?: boolean }): JSX.Element {
-  return origin !== null ? <OriginAuthor origin={origin} /> : <Author identityId={author} link={link} />
+export function ItemAuthor({ author, origin, link = true, nameOnly, className }: { author: string; origin: Origin | null; link?: boolean; nameOnly?: boolean | undefined; className?: string }): JSX.Element {
+  return origin !== null ? <OriginAuthor origin={origin} /> : <Author identityId={author} link={link} nameOnly={nameOnly} className={className} />
 }
 
 /**
@@ -78,16 +78,19 @@ export function Byline({
   origin,
   verb,
   link = true,
+  nameOnly,
 }: {
   author: string
   createdAt: number
   origin: Origin | null
   verb?: string
   link?: boolean
+  /** A list row: the short id only while no name shows (the item's own page shows both). */
+  nameOnly?: boolean
 }): JSX.Element {
   return (
     <>
-      <ItemAuthor author={author} origin={origin} link={link} />
+      <ItemAuthor author={author} origin={origin} link={link} nameOnly={nameOnly} />
       {origin === null ? <RoleBadge identity={author} /> : null}
       <span className="text-anvil-500 dark:text-anvil-400">
         {verb ? `${verb} ` : ''}
@@ -95,7 +98,7 @@ export function Byline({
       </span>
       {origin !== null ? (
         <span className="inline-flex items-center gap-1 rounded bg-anvil-100 px-1.5 text-[11px] text-anvil-600 dark:bg-anvil-800 dark:text-anvil-300" title={`Imported ${exactTime(createdAt)}`} data-testid="imported-by">
-          imported by <Author identityId={author} link={false} />
+          imported by <Author identityId={author} link={false} nameOnly={nameOnly} />
         </span>
       ) : null}
     </>

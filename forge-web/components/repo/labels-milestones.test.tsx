@@ -102,6 +102,12 @@ describe('Labels page (QW-019)', () => {
     act(() => button(/New label/)!.click())
     const form = el.querySelector('[data-testid="label-new-form"]')!
     const name = form.querySelector('#new-label-name') as HTMLInputElement
+    // Create is pressable from the start: with no name it says so and signs nothing.
+    expect(form.textContent).not.toContain('Add a label name.')
+    act(() => button(/Create label/)!.click())
+    expect(form.querySelector('[role="alert"]')?.textContent).toBe('Add a label name.')
+    expect(document.activeElement).toBe(name)
+    expect(document.body.textContent).not.toContain('Sign & create')
     act(() => type(name, 'bug'))
     expect(form.textContent).toContain('A label with this name exists.')
     expect((button(/Create label/) as HTMLButtonElement).disabled).toBe(true)
@@ -166,6 +172,16 @@ describe('Milestones page (QW-019)', () => {
     act(() => (el.querySelectorAll('[role="tab"]')[1] as HTMLButtonElement).click())
     expect([...el.querySelectorAll('[data-testid="milestone-row"]')].map((r) => r.getAttribute('data-title'))).toEqual(['v0.9'])
     expect(button(/Reopen/)).toBeDefined()
+  })
+
+  it('says a title is missing when Create is pressed without one', async () => {
+    await act(async () => root.render(<MilestonesContent home={HOME} addr={addr} />))
+    await settle()
+    act(() => button(/New milestone/)!.click())
+    act(() => button(/Create milestone/)!.click())
+    expect(el.querySelector('[data-testid="milestone-new-form"] [role="alert"]')?.textContent).toBe('Add a title.')
+    expect(document.activeElement?.id).toBe('new-milestone-title')
+    expect(document.body.textContent).not.toContain('Sign & create')
   })
 
   it("does not offer to delete a milestone another member also defined; it offers to close it", async () => {
