@@ -69,8 +69,8 @@ ignore = [
     # zbus stops reading from the bus after a message with an unknown header field or flag (a local
     # denial of service). Fixed here: Cargo.lock is on 5.19.1, upstream's backport to zbus 5. The
     # advisory still lists only >= 6.9.0 as patched; https://github.com/rustsec/advisory-db/pull/3841
-    # adds 5.19.1. Remove this once that is merged ("advisory-not-detected" then warns). Until then,
-    # never go below zbus 5.19.1.
+    # adds 5.19.1. Remove this once that is merged ("advisory-not-detected" then warns), with the
+    # `deny` under [bans] that keeps older ones out.
     { id = "RUSTSEC-2026-0724", reason = "2026-12-28: fixed by zbus 5.19.1 in Cargo.lock; the advisory does not list that backport yet" },
 
     # crypto-bigint 0.5.5, secret-dependent branches in "constant-time" arithmetic (published 2026-10-23).
@@ -167,6 +167,9 @@ license-files = []
 # Duplicate versions are common in the SDK's dependency tree and are not a security signal.
 multiple-versions = "allow"
 wildcards = "allow"
+# The ignore for RUSTSEC-2026-0724 above covers every zbus: keep the versions it names out here.
+# Remove the two together.
+deny = [{ crate = "zbus:<5.19.1", reason = "RUSTSEC-2026-0724" }]
 
 [sources]
 unknown-registry = "deny"
