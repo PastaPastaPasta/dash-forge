@@ -196,6 +196,16 @@ describe('a fork that exists already', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(button('Sign & fork').disabled).toBe(false)
   })
+
+  it('cannot be signed when a later check of a free name fails', async () => {
+    await render()
+    expect(button('Sign & fork').disabled).toBe(false)
+    state.check.mockRejectedValueOnce(new Error('no answer'))
+    await act(async () => root.render(<ForkButton parent={{ ...parent }} defaults={{ defaultBranch: 'main', description: '' }} />))
+    await act(async () => vi.advanceTimersByTimeAsync(301))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't check this name: no answer")
+    expect(button('Sign & fork').disabled).toBe(true)
+  })
 })
 
 describe('the Fork button', () => {
