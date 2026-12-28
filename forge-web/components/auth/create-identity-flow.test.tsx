@@ -26,14 +26,14 @@ const ctl = vi.hoisted(() => ({
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ controller: ctl, reloadVaults: () => undefined }),
 }))
-const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[], onDeposit: null as ((duffs: number) => void) | null, hold: false, fail: null as Error | null, swapOnDiscard: null as unknown }))
+const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[], onDeposit: null as ((duffs: number) => void) | null, hold: false, fail: null as Error | null, swapOnDiscard: null as unknown, held: 3_000_000 }))
 vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/create-identity')>()),
   readCreationJournal: async () => store.journal,
   // The deposit is still on the address unless the saved lock is counted as spent.
   depositBalance: async (...args: unknown[]) => {
     store.balanceCalls.push(args)
-    return (args[2] as { countLock?: boolean } | undefined)?.countLock ? 0 : 3_000_000
+    return (args[2] as { countLock?: boolean } | undefined)?.countLock ? 0 : store.held
   },
   clearCreationJournal: async () => {
     store.order.push('clear-journal')
@@ -270,7 +270,7 @@ describe('CreateIdentityFlow: the username picked at sign-up', () => {
     store.fail = new IdentityNotCreatedError(NEW_ID, 'refused', { kind: 'partly', remaining: 1n })
     await createWith(null, vi.fn())
     expect(host.querySelector('[data-testid="fund-other-ways"]')).toBeNull()
-    store.journal = { network: 'testnet', depositAddress: 'yOld', identityId: null, startedAt: 1 }
+    store.journal = { network: 'testnet', depositAddress: 'yNewDepositAddress', identityId: null, lockTxid: null, startedAt: 1 }
     await act(async () => byText('Discard this creation')!.click())
     for (let i = 0; i < 5; i++) await flush()
     store.fail = null
@@ -327,26 +327,59 @@ describe('CreateIdentityFlow: discarding an unfinished creation', () => {
     store.journal = null
   })
 
-  it('asks again about a creation another tab started since, and never deletes one it did not ask about', async () => {
+  const pending = (depositAddress: string, lockTxid: string | null = null): unknown => ({ network: 'testnet', depositAddress, identityId: null, lockTxid, lockRaw: null, startedAt: 1 })
+  const open = async (journal: unknown): Promise<void> => {
     act(() => root.unmount())
-    const pending = (depositAddress: string): unknown => ({ network: 'testnet', depositAddress, identityId: null, lockTxid: null, lockRaw: null, startedAt: 1 })
-    store.journal = pending('yFirst')
-    store.balanceCalls.length = 0
+    store.journal = journal
     root = createRoot(host)
     act(() => root.render(<CreateIdentityFlow onDone={() => undefined} />))
     await flush()
-    await act(async () => byText('Discard this creation')!.click())
+  }
+  const press = async (label: string): Promise<void> => {
+    await act(async () => byText(label)!.click())
     await flush()
+  }
+
+  it('shows a creation another tab started since, and discards nothing until asked about that one', async () => {
+    await open(pending('yFirst'))
+    await press('Discard this creation')
     store.journal = pending('ySecond')
-    await act(async () => byText('Discard anyway')!.click())
-    await flush()
-    expect(store.balanceCalls.map((c) => (c[1] as { depositAddress: string }).depositAddress)).toEqual(['yFirst', 'ySecond'])
+    await press('Discard anyway')
     expect(store.journal).toEqual(pending('ySecond'))
+    expect(host.textContent).toContain('Another tab started a different creation')
+    expect(host.querySelector('[data-testid="create-resume"]')!.textContent).toContain('ySecond')
+    await press('Discard this creation')
+    expect(store.journal).toEqual(pending('ySecond'))
+    // Replaced between the last read and the delete: still not deleted.
     store.swapOnDiscard = pending('yThird')
-    await act(async () => byText('Discard anyway')!.click())
-    await flush()
+    await press('Discard anyway')
     expect(store.journal).toEqual(pending('yThird'))
     expect(byText('Discard this creation')).toBeDefined()
     store.journal = null
+  })
+
+  it('asks before forgetting a locked deposit, whose address reads empty', async () => {
+    store.held = 0
+    try {
+      await open(pending('yLocked', 'ab'))
+      await press('Discard this creation')
+      expect(store.journal).toEqual(pending('yLocked', 'ab'))
+      expect(host.textContent).toContain('Your deposit is already locked for this identity')
+      // Another tab broadcasts the lock after the question about the balance.
+      store.held = 3_000_000
+      await open(pending('yFunded'))
+      await press('Discard this creation')
+      expect(host.textContent).toContain('still holds 0.0300 DASH')
+      store.journal = pending('yFunded', 'cd')
+      store.held = 0
+      await press('Discard anyway')
+      expect(store.journal).toEqual(pending('yFunded', 'cd'))
+      expect(host.textContent).toContain('Your deposit is already locked for this identity')
+      await press('Discard anyway')
+      expect(store.journal).toBeNull()
+    } finally {
+      store.held = 3_000_000
+      store.journal = null
+    }
   })
 })

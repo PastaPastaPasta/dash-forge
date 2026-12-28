@@ -318,14 +318,34 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
       // Read again each time: a creation that failed in this sheet has no `journal` state yet, and
       // another tab may have replaced the one the question was about.
       const current = await withTimeout(readCreationJournal(network), STEP_MS, "Reading this browser's storage")
+      if (current && current.depositAddress !== address) {
+        // Not the creation on screen: show that one, and discard nothing on this press.
+        askedAbout.current = null
+        setDiscardWarning(null)
+        setNotCreated(null)
+        runWords.current = null
+        storedKey.current = null
+        setMnemonic(null)
+        setPicked(null)
+        setJournal(current)
+        setAddress(current.depositAddress)
+        setSeen(0)
+        setStep('resume')
+        setError('Another tab started a different creation. It is shown here now, and nothing was discarded.')
+        return
+      }
       if (current && !(askedAbout.current && sameCreation(askedAbout.current, current))) {
         const held = await withTimeout(depositBalance(network, current), STEP_MS, 'Checking the deposit address').catch(() => -1)
-        if (held !== 0) {
+        // A broadcast lock empties the address: the deposit is in the lock this record holds, not gone.
+        const locked = current.lockTxid !== null
+        if (held !== 0 || locked) {
           askedAbout.current = current
           setDiscardWarning(
             held > 0
               ? <>The deposit address still holds {(held / 1e8).toFixed(4)} DASH<FiatNote dash={held / 1e8} balance />. Discarding forgets this creation; only your 12 words can recover those funds. Discard anyway?</>
-              : "Couldn't check the deposit address for funds. If you sent any, only your 12 words can recover them. Discard anyway?",
+              : locked
+                ? 'Your deposit is already locked for this identity. Discarding forgets the record Forge needs to finish it, and the deposit could be lost. Discard anyway?'
+                : "Couldn't check the deposit address for funds. If you sent any, only your 12 words can recover them. Discard anyway?",
           )
           return
         }
