@@ -14,11 +14,14 @@ import type { ResolvedRef } from '@/lib/repo'
 import type { RepoHome } from '@/lib/view'
 
 let identity: string | null = null
+let origin: string | null = null
+let pushed: (() => void) | null = null
 let role: string | null = null
 let roleKnown = true
 let roleFailed = false
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity, signer: null }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity, origin, signer: null }) }))
+vi.mock('@/hooks/use-first-push', () => ({ useFirstPush: (_repo: unknown, enabled: boolean, onPushed: () => void) => { pushed = enabled ? onPushed : null } }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: roleKnown, failed: roleFailed, retry: () => undefined }) }))
 vi.mock('@/components/repo/conversion-status', () => ({ BeingMadePublicState: ({ empty }: { empty: JSX.Element }) => empty }))
 // The owner's names, as the header's cached reads answer them: DPNS (undefined while read), the organization's own.
@@ -59,6 +62,9 @@ let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
   identity = null
+  origin = null
+  pushed = null
+  localStorage.clear()
   role = null
   roleKnown = true
   roleFailed = false
@@ -123,18 +129,72 @@ describe('the empty repo’s first-push steps', () => {
     identity = OWNER
     render(home([]))
     const summaries = [...host.querySelectorAll('section[aria-label="Empty repository"] details > summary')].map((s) => s.textContent)
-    expect(summaries).toEqual(['First time? Install tools & sign in', 'Start from scratch', 'Storage & push cost'])
+    expect(summaries).toEqual(['First time? Install tools & sign in', 'Already connected or retrying?', 'Start from scratch', 'Storage & push cost'])
     const lines = [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
     expect(lines).toContainEqual(expect.stringMatching(/^git remote add forge dash:\/\/r && git -c dash\.network=.+ push forge HEAD:refs\/heads\/main$/))
     expect(lines.join(' ')).not.toMatch(/git remote add origin|git branch -m|git config dash.network/)
     expect(host.textContent).toContain('keep its storage and spending limits')
     expect(lines).toContain('curl -fsSL https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/install.sh | sh')
     const signIn = host.querySelector('[data-testid="empty-repo-sign-in"]')?.textContent ?? ''
-    expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --network /))
-    expect(signIn).toContain(ACTIVE_NETWORK.network === 'testnet' ? 'DashPay 12.1.0 Android testnet build' : 'DashPay for Android or Dash Wallet for iOS')
-    expect(signIn).toMatch(/dg auth login --mnemonic --network /)
+    // This browser's key came from the 12 words: the terminal takes the same ones.
+    expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --mnemonic --network /))
+    expect(signIn).toContain('Type your 12 words')
+    expect(signIn).toMatch(/dg auth login --network /)
     expect(lines).toContainEqual(expect.stringMatching(/> README\.md && git add README\.md && git commit -m 'First commit' && git push -u origin HEAD:main$/))
     expect(host.textContent).toContain('Push your code to get started.')
+  })
+
+  it('leads with the wallet’s code for someone who signed in with their wallet', () => {
+    identity = OWNER
+    origin = 'app-connect'
+    render(home([]))
+    const lines = [...host.querySelectorAll('section[aria-label="Empty repository"] code')].map((c) => c.textContent)
+    expect(lines).toContainEqual(expect.stringMatching(/^dg auth login --network /))
+    const signIn = q('empty-repo-sign-in')?.textContent ?? ''
+    expect(signIn).toContain(ACTIVE_NETWORK.network === 'testnet' ? 'DashPay 12.1.0 Android testnet build' : 'DashPay for Android or Dash Wallet for iOS')
+    expect(signIn).toMatch(/dg auth login --mnemonic --network /)
+  })
+
+  it('opens the install step on a first repo, and keeps it folded once the reader folded it', () => {
+    identity = OWNER
+    render(home([]))
+    const tools = q('empty-repo-tools') as HTMLDetailsElement
+    expect(tools.open).toBe(true)
+    act(() => {
+      tools.open = false
+      tools.dispatchEvent(new Event('toggle'))
+    })
+    act(() => root.unmount())
+    root = createRoot(host)
+    render(home([]))
+    expect((q('empty-repo-tools') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('leaves the install step folded for someone who signed in here with dg, and signed out', () => {
+    render(home([]))
+    expect((q('empty-repo-tools') as HTMLDetailsElement).open).toBe(false)
+    act(() => root.unmount())
+    root = createRoot(host)
+    identity = OWNER
+    origin = 'dg'
+    render(home([]))
+    expect((q('empty-repo-tools') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('waits for the first push and re-reads the repo when it arrives; a visitor’s page does not wait', () => {
+    const reload = vi.fn()
+    const show = (h: RepoHome): void => act(() => root.render(<RepoHomeContent home={h} addr={addr} reload={reload} />))
+    show(home([]))
+    expect(q('empty-repo-waiting')).toBeNull()
+    expect(pushed).toBeNull()
+    identity = OWNER
+    show(home([]))
+    expect(q('empty-repo-waiting')?.textContent).toContain('Waiting for your first push')
+    act(() => pushed?.())
+    expect(reload).toHaveBeenCalledOnce()
+    // Only deleted refs: it was pushed to before, so there is no first push to wait for.
+    show(home([ref('refs/heads/old', null)]))
+    expect(q('empty-repo-waiting')).toBeNull()
   })
 
   it('tells a visitor nothing is pushed yet instead of addressing them as the pusher', () => {

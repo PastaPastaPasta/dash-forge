@@ -538,7 +538,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
       <TestCreditsBadge />
       {quickFaucet ? (
         <>
-          <p className="text-dense">Fund your identity with free test DASH. Once it arrives, Forge creates the identity.</p>
+          {seen === 0 ? <p className="text-dense">Fund your identity with free test DASH. Once it arrives, Forge creates the identity.</p> : null}
           {/* Once a deposit is seen, a second one would only stay on the address (fund-once). */}
           {address && seen === 0 ? <FaucetButton url={quickFaucet} address={address} /> : null}
         </>
@@ -555,11 +555,12 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
           </span>
         ) : null}
       </div>
-      <p className="text-[12px] text-anvil-500 dark:text-anvil-400">
-        Waiting for your deposit. It usually takes a few minutes. This page watches for it through the Dash network&apos;s own nodes and
-        checks the amounts itself.
+      <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="fund-hint">
+        {seen > 0
+          ? 'Your deposit is here. Keep this page open while Forge creates the identity.'
+          : 'Keep this page open. It sees your deposit by itself, usually within a few minutes.'}
       </p>
-      {quickFaucet ? (
+      {quickFaucet && seen === 0 ? (
         <details className="text-dense" data-testid="fund-other-ways">
           <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
             Send from a wallet or another faucet

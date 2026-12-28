@@ -670,7 +670,7 @@ export function WalletConnectFlow({
           {mobile ? openLink : null}
           <Qr value={request.uri} label="Wallet login request" size={mobile ? 180 : 220} caption={null} />
           <p className="text-center text-dense text-anvil-600 dark:text-anvil-300">
-            {mobile ? 'Wallet on another device? Open DashPay → Connections and scan.' : 'Open DashPay → Connections and scan.'}
+            {mobile ? 'Wallet on another device? In DashPay, open More → Tools → Connections and scan.' : 'In DashPay, open More → Tools → Connections and scan.'}
           </p>
         </>
       ) : error ? null : (
@@ -837,7 +837,7 @@ const NOT_OFFERED = `Wallet sign-in isn't available on ${ACTIVE_NETWORK.key} rig
 /** Platform did not answer the protocol check in time. */
 const UNREAD = "Couldn't read Platform to check what your wallet can answer. Try again."
 
-const DASHPAY_TESTNET_RELEASE = 'https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0'
+export const DASHPAY_TESTNET_RELEASE = 'https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0'
 
 /** Mainnet uses the store wallets. On testnet, DashPay 12.1.0 for Android reads protocol 15. */
 function WalletSupportNote(): JSX.Element {

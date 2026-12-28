@@ -675,13 +675,13 @@ export function StorageStep({ storage, mirrorCost, initial, onDone }: { storage:
     const selected = picked === value
     return (
       <div key={value} className="space-y-2">
-        <label className={cn(optionClass(selected), extra?.disabledReason !== undefined && 'opacity-70')}>
+        <label className={cn(optionClass(selected), 'flex-wrap sm:flex-nowrap', extra?.disabledReason !== undefined && 'opacity-70')}>
           <input type="radio" name="mirror-storage" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={selected} disabled={extra?.disabledReason !== undefined} onChange={() => setPicked(value)} data-testid={extra?.testId} />
           <span className="min-w-0 flex-1">
             <span className="font-medium">{title}</span> <span className="text-anvil-500 dark:text-anvil-400">{note}</span>
             {extra?.disabledReason !== undefined ? <span className="mt-1 block text-[12px] text-caution-700 dark:text-caution-400">{extra.disabledReason}</span> : null}
           </span>
-          {selected ? <span className="shrink-0 text-right" data-testid="mirror-storage-price"><ChoicePrice state={mirrorCost} kind={kind} /></span> : null}
+          {selected ? <span className="basis-full pl-[26px] sm:shrink-0 sm:basis-auto sm:pl-0 sm:text-right" data-testid="mirror-storage-price"><ChoicePrice state={mirrorCost} kind={kind} /></span> : null}
         </label>
         {selected && (value === NEW_PINATA || value === NEW_BUCKET) ? (
           needsUnlock ? (
@@ -1418,12 +1418,12 @@ function CliStorageChoice({ value, state, onChange }: { value: MirrorCliStorage;
     <fieldset className="space-y-2" data-testid="mirror-cli-storage">
       <legend className="mb-1 text-dense">Where the code goes</legend>
       {MIRROR_CLI_STORAGES.map((s) => (
-        <label key={s} className={optionClass(value === s)}>
+        <label key={s} className={cn(optionClass(value === s), 'flex-wrap sm:flex-nowrap')}>
           <input type="radio" name="mirror-cli-storage" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={value === s} onChange={() => onChange(s)} />
           <span className="min-w-0 flex-1">
             <span className="font-medium">{CLI_STORAGE_LABELS[s]}</span> <span className="text-anvil-500 dark:text-anvil-400">{CLI_STORAGE_NOTES[s]}</span>
           </span>
-          {value === s ? <span className="shrink-0 text-right" data-testid="mirror-storage-price"><ChoicePrice state={state} kind={s === 'platform' ? 'platform' : 'bucket'} /></span> : null}
+          {value === s ? <span className="basis-full pl-[26px] sm:shrink-0 sm:basis-auto sm:pl-0 sm:text-right" data-testid="mirror-storage-price"><ChoicePrice state={state} kind={s === 'platform' ? 'platform' : 'bucket'} /></span> : null}
         </label>
       ))}
     </fieldset>

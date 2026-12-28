@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { FileText, GitBranch, GitCommit, Plus, Rocket } from 'lucide-react'
+import { FileText, GitBranch, GitCommit, Loader2, Plus, Rocket } from 'lucide-react'
 import { CopyRow } from '@/components/ui/copy-row'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { dashRange, PUSH_COST_DASH } from '@/lib/sdk/cost'
@@ -69,6 +69,7 @@ import { expectCliKey } from '@/lib/auth/key-watch'
 import { useOrgRecords } from '@/hooks/use-orgs'
 import { asksOrgForMaintain, askMaintainHref, branchProtected, orgMemberRequestsApply } from '@/lib/org/repo-access'
 import { buttonClass } from '@/components/ui/button'
+import { useFirstPush } from '@/hooks/use-first-push'
 import { fileEditAccess } from '@/components/repo/file-edit-access'
 import { CachedRootView, previewFits, UpdatedNote, useUpdatedNote, type RootPreview } from '@/components/repo/cached-root'
 import { rootCacheable, writeRootCache } from '@/lib/view/root-cache'
@@ -138,7 +139,7 @@ export function RepoHomeContent({
 
   // A repo being made public has no public branch until its code is published: say so to everyone
   // rather than invite them to push to an empty repo (DESIGN §4.10).
-  if (!tipOid) return <BeingMadePublicState home={home} empty={<EmptyRepoState home={home} addr={addr} branch={selected.name} />} loading={<LoadingBlock label="Reading this repo" />} />
+  if (!tipOid) return <BeingMadePublicState home={home} empty={<EmptyRepoState home={home} addr={addr} branch={selected.name} reload={reload} />} loading={<LoadingBlock label="Reading this repo" />} />
 
   return (
     <BrowseBoundary repo={home.repo} addr={addr} loading={cached}>
@@ -408,11 +409,31 @@ function useCanConfigureStorage(home: RepoHome): boolean {
   return identity !== null && (identity === home.repo.ownerId || role === 'maintainer' || role === 'writer')
 }
 
-function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddress; branch: string }): JSX.Element {
+/** Set once this browser's user has the tools (they folded the step, or a push arrived): later empty repos start with it folded. */
+const TOOLS_READY_KEY = 'forge:cli-tools-ready'
+
+function toolsReady(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(TOOLS_READY_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function setToolsReady(on: boolean): void {
+  try {
+    if (on) globalThis.localStorage?.setItem(TOOLS_READY_KEY, '1')
+    else globalThis.localStorage?.removeItem(TOOLS_READY_KEY)
+  } catch {
+    /* storage blocked: the step just starts open next time */
+  }
+}
+
+function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: RepoAddress; branch: string; reload?: () => void }): JSX.Element {
   const cmd = repoCommands(addr.owner, addr.name)
   const configured = home.backend.kind !== 'platform' || home.backend.uris.length > 0
   const canConfigure = useCanConfigureStorage(home)
-  const { identity } = useAuth()
+  const { identity, origin } = useAuth()
   // Copying a `dg auth login` here tells the new-key alert that a dg key may follow (TS-07).
   const expectDgKey = (): void => expectCliKey(ACTIVE_NETWORK.network, identity)
   const shortBranch = branch.replace(/^refs\/heads\//, '')
@@ -446,9 +467,28 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
   // that person: folded. Anyone else has nothing to do with an empty repo.
   const pushes = canConfigure || askOrg
   const mayPush = identity === null || failed
+  // Signed in with words or an identity file here: `dg` takes the same words. Otherwise the wallet's code.
+  const wordsFirst = identity !== null && origin === null
+  const [toolsPicked, setToolsPicked] = useState<boolean | null>(() => (toolsReady() ? false : null))
+  const toolsOpen = canConfigure && (toolsPicked ?? origin !== 'dg')
+  const waiting = canConfigure && !askOrg && reload !== undefined && home.branches.length === 0 && home.tags.length === 0
+  useFirstPush(home.repo, waiting, () => {
+    setToolsReady(true)
+    reload?.()
+  })
   const steps = (
     <>
-      <details className="text-dense">
+      <details
+        className="text-dense"
+        data-testid="empty-repo-tools"
+        open={toolsOpen}
+        onToggle={(e) => {
+          const { open } = e.currentTarget
+          if (!canConfigure || open === toolsOpen) return
+          setToolsPicked(open)
+          setToolsReady(!open)
+        }}
+      >
         <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
           First time? Install tools &amp; sign in
         </summary>
@@ -460,10 +500,18 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
               Other systems →
             </Link>
           </p>
-          <CopyRow text={cmd.authLogin} label="Copy the sign-in command" onCopied={expectDgKey} />
+          <CopyRow text={wordsFirst ? cmd.authLoginWords : cmd.authLogin} label="Copy the sign-in command" onCopied={expectDgKey} />
           <p className={note} data-testid="empty-repo-sign-in">
-            Scan the QR code with {ACTIVE_NETWORK.network === 'testnet' ? 'the DashPay 12.1.0 Android testnet build' : 'DashPay for Android or Dash Wallet for iOS'}, or use your recovery phrase with{' '}
-            <span className="font-mono">{cmd.authLoginWords}</span>. New identity: <span className="font-mono">{cmd.authNew}</span>.
+            {wordsFirst ? (
+              <>
+                Type your 12 words when <span className="font-mono">dg</span> asks: it uses them once to give this computer its own key. Identity in DashPay? Use <span className="font-mono">{cmd.authLogin}</span>.
+              </>
+            ) : (
+              <>
+                Scan the QR code with {ACTIVE_NETWORK.network === 'testnet' ? 'the DashPay 12.1.0 Android testnet build' : 'DashPay for Android or Dash Wallet for iOS'}, or use your recovery phrase with{' '}
+                <span className="font-mono">{cmd.authLoginWords}</span>.{identity === null ? <> New identity: <span className="font-mono">{cmd.authNew}</span>.</> : null}
+              </>
+            )}
           </p>
         </div>
       </details>
@@ -474,10 +522,15 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
           <p className={note}>
             Add a remote named <span className="font-mono">forge</span> and push your current commit to <span className="font-mono [overflow-wrap:anywhere]">{shortBranch}</span>. Your local branch and upstream stay the same.
           </p>
-          <p className={note}>
-            Already connected or retrying? Check the push URL with <span className="font-mono">git remote -v</span>. Run only the part after <span className="font-mono">&amp;&amp;</span> with your existing remote’s name to keep its storage and spending limits.
-          </p>
           <CopyRow text={firstPushCommand(home.repo.repoId, shortBranch)} label="Copy the push command" />
+          <details className="text-dense">
+            <summary className="hit-area w-fit cursor-pointer select-none text-[12px] text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">
+              Already connected or retrying?
+            </summary>
+            <p className={`mt-1.5 ${note}`}>
+              Check the push URL with <span className="font-mono">git remote -v</span>. Run only the part after <span className="font-mono">&amp;&amp;</span> with your existing remote’s name to keep its storage and spending limits.
+            </p>
+          </details>
         </div>
       )}
 
@@ -509,6 +562,14 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
                 ? <> · ~{dashRange(PUSH_COST_DASH.byo)} DASH per push<FiatNote dash={PUSH_COST_DASH.byo.max} range={PUSH_COST_DASH.byo.min} /></>
                 : <> · a small push ≈ {dashRange(PUSH_COST_DASH.platform)} DASH<FiatNote dash={PUSH_COST_DASH.platform.max} range={PUSH_COST_DASH.platform.min} /> ({dashRange(PUSH_COST_DASH.byo)} with your own storage<FiatNote dash={PUSH_COST_DASH.byo.max} range={PUSH_COST_DASH.byo.min} />)</>}
             </p>
+            {!configured && canConfigure && !askOrg ? (
+              <p>
+                No storage configured (~{PUSH_COST_DASH.perMib} DASH/MiB on Platform<FiatNote dash={PUSH_COST_DASH.perMib} />).{' '}
+                <Link href="/settings/storage/" className="hit-area font-medium text-forge-700 underline dark:text-forge-400">
+                  Configure storage →
+                </Link>
+              </p>
+            ) : null}
           </div>
         </details>
       </div>
@@ -567,12 +628,10 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
         </details>
       ) : null}
 
-      {!configured && canConfigure && !askOrg ? (
-        <p className={note}>
-          No storage configured (~{PUSH_COST_DASH.perMib} DASH/MiB on Platform<FiatNote dash={PUSH_COST_DASH.perMib} />).{' '}
-          <Link href="/settings/storage/" className="hit-area font-medium text-forge-700 underline dark:text-forge-400">
-            Configure storage →
-          </Link>
+      {waiting ? (
+        <p className={`flex items-center gap-2 border-t border-anvil-100 pt-3 dark:border-anvil-850 ${note}`} role="status" data-testid="empty-repo-waiting">
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+          Waiting for your first push. Your code shows here when it arrives.
         </p>
       ) : null}
     </section>

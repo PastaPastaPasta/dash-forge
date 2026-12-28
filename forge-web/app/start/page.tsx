@@ -87,7 +87,7 @@ export default function GettingStartedPage(): JSX.Element {
           <li className="space-y-1">
             <h2 className="text-prose font-semibold">3. Push with git or mirror from GitHub</h2>
             <p className="text-dense text-anvil-600 dark:text-anvil-300">
-              Install <Guide href={DOCS.install}>dg and git-remote-dash</Guide>, then use <code className="font-mono">git push</code> with a <code className="font-mono">dash://</code> remote. You can also mirror a GitHub repo in the browser.
+              <Guide href="/new/">Create a repository</Guide>, then copy the commands its page shows: they install <code className="font-mono">dg</code>, sign in this computer and push. Already on GitHub? <Guide href="/mirror/">Mirror the repo</Guide> from the browser.
             </p>
           </li>
         </ol>

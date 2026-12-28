@@ -737,7 +737,6 @@ describe('App Connect v2 in the sheet', () => {
     expect(panel.hidden).toBe(true)
     expect(panel.contains(q('[data-testid="signin-help"]'))).toBe(true)
     expect(panel.contains(q('[data-testid="signin-key-limits"]'))).toBe(true)
-    expect(panel.contains(q('[data-testid="tile-create-cost"]'))).toBe(false)
     expect(panel.contains(byText('Advanced'))).toBe(true)
     await click(more)
     expect(more.getAttribute('aria-expanded')).toBe('true')
@@ -755,11 +754,26 @@ describe('App Connect v2 in the sheet', () => {
     expect(q('[data-testid="tile-wallet"]')!.dataset['muted']).toBeUndefined()
     expect(q('[data-testid="tile-wallet"]')!.textContent).toContain('DashPay 12.1.0 Android testnet build')
     expect(q('[data-testid="tile-wallet"]')!.textContent).not.toMatch(/#591/)
-    expect(q('[data-testid="tile-create-cost"]')!.textContent).toMatch(/Testnet · free test credits/)
-    // One short line: an issue and a small push. The full push price list shows before each push.
-    expect(q('[data-testid="tile-create-cost"]')!.textContent).toMatch(/DASH per issue.*, a small push /)
-    expect(q('[data-testid="tile-create-cost"]')!.textContent).not.toMatch(/per MiB|own storage/)
+    // No price list between the tiles: test DASH is free, and every write shows its price.
+    expect(q('[data-testid="tile-create"]')!.textContent).toContain('free test DASH')
+    expect(q('[data-testid="tile-create-cost"]')).toBeNull()
     expect(q('[data-testid="tile-get-dashpay"]')).toBeNull()
+  })
+
+  it('on testnet the code screen leads to the testnet build of DashPay, and back to the code', async () => {
+    auth.vaults = []
+    platformUp = true
+    v2Available = true
+    act(() => useUiStore.getState().openLogin())
+    for (let i = 0; i < 20 && q('[data-testid="tile-wallet"]') === null; i++) await flush()
+    await click(q('[data-testid="tile-wallet"]'))
+    for (let i = 0; i < 20 && q('[data-testid="wallet-get-dashpay"]') === null; i++) await flush()
+    await click(q('[data-testid="wallet-get-dashpay"]'))
+    expect(q<HTMLAnchorElement>('[data-testid="get-dashpay-testnet"]')!.href).toBe('https://github.com/dashpay/dash-wallet/releases/tag/v12.1.0')
+    expect(q('[data-testid="get-dashpay-android"]')).toBeNull()
+    expect(q('[data-testid="get-dashpay-ios"]')).toBeNull()
+    await click(q('[data-testid="get-dashpay-continue"]'))
+    expect(q('[data-testid="wallet-request"]')).not.toBeNull()
   })
 
   it('on mainnet with v2 on offer, newcomers get DashPay and sign in with it; recovery-phrase paths are under Advanced', async () => {

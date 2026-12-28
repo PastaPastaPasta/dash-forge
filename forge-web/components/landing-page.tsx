@@ -10,7 +10,7 @@
  */
 
 import Link from 'next/link'
-import { BookOpen, Coins, Compass, CopyPlus, ExternalLink, KeyRound, Lock, ShieldCheck, Upload } from 'lucide-react'
+import { BookOpen, Coins, CopyPlus, ExternalLink, KeyRound, Lock, Plus, ShieldCheck, Upload } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { creditsAsDash } from '@/lib/view/format'
@@ -95,8 +95,8 @@ export function LandingContent(): JSX.Element {
           <Link href="/mirror/" className={buttonClass({ variant: 'primary', size: 'lg' })} data-testid="hero-mirror">
             <CopyPlus className="h-4 w-4" aria-hidden /> Mirror a GitHub repo
           </Link>
-          <Link href="/explore/" className={buttonClass({ variant: 'outline', size: 'lg' })}>
-            <Compass className="h-4 w-4" aria-hidden /> Explore
+          <Link href="/new/" className={buttonClass({ variant: 'outline', size: 'lg' })} data-testid="hero-new">
+            <Plus className="h-4 w-4" aria-hidden /> New repository
           </Link>
           <Link href="/start/" className={buttonClass({ variant: 'ghost', size: 'lg' })} data-testid="hero-getting-started">
             <BookOpen className="h-4 w-4" aria-hidden /> Getting started
