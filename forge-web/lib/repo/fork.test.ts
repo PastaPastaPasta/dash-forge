@@ -24,7 +24,22 @@ vi.mock('./push', async (orig) => ({
   }),
 }))
 
-const { forkManifest, forkableRef, heldOnPlatform, planManifests, planRefs, planSyncManifests, recordedPacks, syncFork, withOwnCopy } = await import('./fork')
+/** The signer's repo of that name, and where its default branch points. */
+const own = { doc: null as null | Record<string, unknown>, tip: null as string | null }
+vi.mock('../sdk', async (orig) => ({
+  ...(await orig<typeof import('../sdk')>()),
+  queryDocumentsWithProof: vi.fn(async () => ({ documents: own.doc === null ? [] : [own.doc] })),
+}))
+vi.mock('./config', async (orig) => ({
+  ...(await orig<typeof import('./config')>()),
+  readConfigBundle: vi.fn(async () => ({ config: { defaultBranch: 'main' }, history: [] })),
+}))
+vi.mock('./refs', async (orig) => ({
+  ...(await orig<typeof import('./refs')>()),
+  resolveRefByHash: vi.fn(async () => (own.tip === null ? null : { refName: 'refs/heads/main', state: { state: 'resolved', oid: own.tip } })),
+}))
+
+const { checkFork, forkManifest, forkableRef, heldOnPlatform, planManifests, planRefs, planSyncManifests, recordedPacks, syncFork, withOwnCopy } = await import('./fork')
 type ForkCopy = import('./fork').ForkCopy
 
 const FORGE: ForgeIds = { core: 'CORE', collab: 'COLLAB', community: 'COLLAB', group: 'G' }
@@ -264,5 +279,27 @@ describe('a fork\'s own copy', () => {
   it('drops a duplicate address and refuses an own address nobody else can read', () => {
     expect(withOwnCopy({ ...base, uris: ['ipfs://bafyx'] }, ['ipfs://bafyx']).uris).toEqual(['ipfs://bafyx'])
     expect(() => withOwnCopy({ ...base, uris: [] }, ['http://192.168.1.2/x'])).toThrow(/only public https/)
+  })
+})
+
+describe('checkFork', () => {
+  const parent = { forge: FORGE, repoId: PARENT, ownerId: 'P', name: 'proj', visibility: 'public' } as const
+  const check = () => checkFork({} as never, parent, 'me', 'Proj')
+  const doc = (forkOf: string) => ({ $id: 'F', $ownerId: 'me', name: 'proj', forkOf })
+
+  it('tells a fork that is ready from one that was interrupted before its refs', async () => {
+    own.doc = doc(PARENT)
+    own.tip = 'a'.repeat(40)
+    expect(await check()).toEqual({ kind: 'ready', repoId: 'F' })
+    own.tip = null
+    expect(await check()).toEqual({ kind: 'resume', repoId: 'F' })
+  })
+
+  it('leaves a free name and an unrelated repo as they were', async () => {
+    own.tip = 'a'.repeat(40)
+    own.doc = null
+    expect(await check()).toEqual({ kind: 'free' })
+    own.doc = doc(UPLOADER)
+    expect(await check()).toEqual({ kind: 'taken' })
   })
 })

@@ -368,6 +368,20 @@ export async function checkForkName(sdk: EvoSDK, parent: RepoRef, owner: string,
   return doc.forkOf === parent.repoId ? { kind: 'resume', repoId: doc.repoId } : { kind: 'taken' }
 }
 
+/** {@link ForkNameCheck}, telling a fork that is `ready` to use from an interrupted one. */
+export type ForkCheck = ForkNameCheck | { readonly kind: 'ready'; readonly repoId: string }
+
+/**
+ * {@link checkForkName} for the fork dialog. A fork writes its refs last, so one whose default
+ * branch has a tip has every pack it needs: it is ready, whatever its parent pushed since.
+ */
+export async function checkFork(sdk: EvoSDK, parent: RepoRef, owner: string, name: string): Promise<ForkCheck> {
+  const check = await checkForkName(sdk, parent, owner, name)
+  if (check.kind !== 'resume') return check
+  const fork: RepoRef = { forge: parent.forge, repoId: check.repoId, ownerId: owner, name: normalizeRepoName(name), visibility: 'public' }
+  return (await readSyncTarget(sdk, fork)).tip === null ? check : { kind: 'ready', repoId: check.repoId }
+}
+
 /** The steps of a fork, in order. */
 export type ForkStep = 'repo' | 'maintainer' | 'config' | 'manifests' | 'refs'
 

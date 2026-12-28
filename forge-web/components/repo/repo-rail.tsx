@@ -14,6 +14,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { GitBranch, HardDrive, Rocket, Scale, Star, Tag } from 'lucide-react'
 import {
+  hasCode,
   isLive,
   prefetchDpnsNames,
   refParamFor,
@@ -69,7 +70,7 @@ export function RepoRail({
       <TrustPanel report={report} />
       {(isPrivate && role === null) || (!wide && onPhones === 'verification') ? null : (
         <>
-          {clone ? <CloneBox home={home} addr={addr} selected={selected} /> : null}
+          {clone && hasCode(home) ? <CloneBox home={home} addr={addr} selected={selected} /> : null}
           <About home={home} addr={addr} selected={selected} />
           <Members repo={home.repo} />
           <LatestRelease home={home} addr={addr} />

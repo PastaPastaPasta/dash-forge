@@ -333,7 +333,7 @@ function ReadmeSection({
       </div>
       <div className="px-5 py-4">
         {/\.(md|markdown)$/i.test(readme.name) ? (
-          <MarkdownView source={readme.text} images={images} repo={repo} />
+          <MarkdownView source={readme.text} images={images} repo={repo} className="[&>:first-child]:mt-0" />
         ) : (
           <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-anvil-700 dark:text-anvil-200">
             {readme.text}
@@ -442,48 +442,12 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
     allowEmptyRepo: true,
   })
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'
-  return (
-    <section
-      aria-label="Empty repository"
-      className="space-y-4 rounded-lg border border-anvil-200 bg-white p-5 dark:border-anvil-750 dark:bg-anvil-900"
-    >
-      <div>
-        <div className="flex items-center gap-2">
-          <Rocket className="h-5 w-5 text-fg-muted" aria-hidden />
-          <h2 className="text-prose">
-            <span className="break-words font-mono">
-              {ownerLabel(addr.owner, ownerName)}/{repoName}
-            </span>{' '}
-            is empty.
-          </h2>
-        </div>
-        {orgAsk === 'ask' && identity !== null ? (
-          <div className="mt-1 space-y-3" data-testid="empty-repo-ask-org">
-            <p className={note}>
-              {ownerLabel(addr.owner, ownerName)} maintains this repo. Ask it to make you a maintainer to push to {shortBranch}.
-            </p>
-            <Link href={askMaintainHref(addr, identity)} className={buttonClass({ variant: 'primary', size: 'sm' })}>
-              Ask to be a maintainer
-            </Link>
-          </div>
-        ) : orgAsk === 'pending' ? null : (
-          <div className="mt-1 flex flex-wrap items-center gap-3">
-            <p className={note}>
-              {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
-            </p>
-            {emptyEditAccess.allowed ? (
-              <Link
-                href={repoHref('/repo/new', addr)}
-                className={buttonClass({ variant: 'primary', size: 'sm' })}
-                data-testid="empty-create-file"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden /> Create a new file
-              </Link>
-            ) : null}
-          </div>
-        )}
-      </div>
-
+  // The steps are for whoever pushes here. Signed out, or with the role unread, the viewer may be
+  // that person: folded. Anyone else has nothing to do with an empty repo.
+  const pushes = canConfigure || askOrg
+  const mayPush = identity === null || failed
+  const steps = (
+    <>
       <details className="text-dense">
         <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
           First time? Install tools &amp; sign in
@@ -548,6 +512,60 @@ function EmptyRepoState({ home, addr, branch }: { home: RepoHome; addr: RepoAddr
           </div>
         </details>
       </div>
+    </>
+  )
+  return (
+    <section
+      aria-label="Empty repository"
+      className="space-y-4 rounded-lg border border-anvil-200 bg-white p-5 dark:border-anvil-750 dark:bg-anvil-900"
+    >
+      <div>
+        <div className="flex items-center gap-2">
+          <Rocket className="h-5 w-5 text-fg-muted" aria-hidden />
+          <h2 className="text-prose">
+            <span className="break-words font-mono">
+              {ownerLabel(addr.owner, ownerName)}/{repoName}
+            </span>{' '}
+            is empty.
+          </h2>
+        </div>
+        {orgAsk === 'ask' && identity !== null ? (
+          <div className="mt-1 space-y-3" data-testid="empty-repo-ask-org">
+            <p className={note}>
+              {ownerLabel(addr.owner, ownerName)} maintains this repo. Ask it to make you a maintainer to push to {shortBranch}.
+            </p>
+            <Link href={askMaintainHref(addr, identity)} className={buttonClass({ variant: 'primary', size: 'sm' })}>
+              Ask to be a maintainer
+            </Link>
+          </div>
+        ) : orgAsk === 'pending' ? null : (
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <p className={note}>
+              {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
+            </p>
+            {emptyEditAccess.allowed ? (
+              <Link
+                href={repoHref('/repo/new', addr)}
+                className={buttonClass({ variant: 'primary', size: 'sm' })}
+                data-testid="empty-create-file"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden /> Create a new file
+              </Link>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      {pushes ? (
+        steps
+      ) : mayPush ? (
+        <details className="text-dense" data-testid="empty-push-steps">
+          <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
+            Is this your repo? Push to it
+          </summary>
+          <div className="mt-3 space-y-4">{steps}</div>
+        </details>
+      ) : null}
 
       {!configured && canConfigure && !askOrg ? (
         <p className={note}>

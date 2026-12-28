@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RepoRef } from '@/lib/repo/contract'
 
 const R2 = { name: 'r2', settings: { kind: 's3', provider: 'r2', endpoint: 'https://a.r2.cloudflarestorage.com', region: 'auto', bucket: 'forge', pathStyle: true, publicUrl: 'https://cdn.example', prefix: '' }, secrets: { accessKeyId: 'k', secretAccessKey: 's' } }
-const state = vi.hoisted(() => ({ fork: vi.fn(), push: vi.fn(), storage: null as unknown, needsUnlock: false, error: null as string | null, reload: vi.fn(), onCopy: null as null | ((hash: string, state: string, why?: string) => void) }))
+const state = vi.hoisted(() => ({ fork: vi.fn(), push: vi.fn(), storage: null as unknown, needsUnlock: false, error: null as string | null, reload: vi.fn(), check: vi.fn(), onCopy: null as null | ((hash: string, state: string, why?: string) => void) }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'me', signer: { identityId: 'me' } }) }))
 vi.mock('@/hooks/use-write-guard', () => ({ useWriteGuard: () => ({ check: () => true, disabledReason: null, failed: () => 'fork failed' }) }))
-vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true }) }))
+const SDK = {}
+vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: SDK, ready: true }) }))
 const MANIFESTS = [
   { packHash: 'aa'.repeat(32), kind: 0, sizeBytes: 3 * 1048576, objectCount: 1, chunkCount: 0, storage: 1, uris: ['https://parent.example/a'] },
   { packHash: 'bb'.repeat(32), kind: 0, sizeBytes: 1048576, objectCount: 1, chunkCount: 0, storage: 1, uris: ['platform://core/r/owner/bb'] },
@@ -24,7 +25,7 @@ vi.mock('@/lib/storage/pin-copies', async (load) => ({
     return Object.assign(async () => null, { profile: profile.name })
   },
 }))
-vi.mock('@/lib/repo', async (load) => ({ ...await load<object>(), forkRepoV2: state.fork, checkForkName: async () => ({ kind: 'free' }) }))
+vi.mock('@/lib/repo', async (load) => ({ ...await load<object>(), forkRepoV2: state.fork, checkFork: state.check }))
 vi.mock('@/lib/spend-toast', () => ({ spendAction: async (_: unknown, work: (tag: (v: unknown) => unknown) => Promise<unknown>) => work((v) => v) }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: state.push }) }))
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
@@ -35,7 +36,7 @@ import { ForkButton } from './fork-button'
 const parent = { forge: { core: 'core' }, repoId: 'r', ownerId: 'owner', name: 'repo', visibility: 'public' } as RepoRef
 let host: HTMLDivElement; let root: Root
 beforeEach(() => {
-  vi.useFakeTimers(); state.storage = null; state.needsUnlock = false; state.error = null; state.reload.mockReset(); state.onCopy = null
+  vi.useFakeTimers(); state.storage = null; state.needsUnlock = false; state.error = null; state.reload.mockReset(); state.onCopy = null; state.check.mockReset().mockResolvedValue({ kind: 'free' })
   state.fork.mockReset().mockResolvedValue({ name: 'repo', unreferenceable: [] }); state.push.mockReset()
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
@@ -125,6 +126,85 @@ describe('a fork and storage', () => {
     state.storage = { profiles: [R2], defaultPolicy: { targets: ['r2'], replicas: 1, platformFallback: false } }
     await render()
     expect(Number(host.querySelector('[data-testid="cost"]')?.textContent)).toBeGreaterThan(byRef)
+  })
+})
+
+describe('a fork that exists already', () => {
+  it('is opened, not paid for again, when it is ready', async () => {
+    state.check.mockResolvedValue({ kind: 'ready', repoId: 'f' })
+    await render()
+    expect(host.textContent).toContain('You already have a fork of repo.')
+    expect(host.textContent).not.toContain('did not finish')
+    expect(host.querySelector('[data-testid="cost"]')).toBeNull()
+    expect(button('Finish the fork')).toBeUndefined()
+    await act(async () => button('Open your fork').click())
+    expect(state.fork).not.toHaveBeenCalled()
+    expect(state.push).toHaveBeenCalledWith('/repo/?owner=me&name=repo')
+    // Closed, so it is not left over the fork's page.
+    expect(host.querySelector('#fork-name')).toBeNull()
+  })
+
+  it('keeps what it knows of a name through a trailing space, and goes back to the main branch only for another name', async () => {
+    state.check.mockImplementation(async (_sdk: unknown, _parent: unknown, _owner: string, name: string) => (name === 'repo' ? { kind: 'ready', repoId: 'f' } : { kind: 'free' }))
+    await render()
+    const type = async (text: string): Promise<void> => {
+      const input = host.querySelector<HTMLInputElement>('#fork-name')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => vi.advanceTimersByTimeAsync(301))
+    }
+    await type('repo ')
+    expect(button('Open your fork')).toBeTruthy()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="fork-copy-more"]')!.click())
+    await type('other')
+    expect(button('Sign & fork').disabled).toBe(false)
+    expect(host.querySelector<HTMLInputElement>('[data-testid="fork-default-only"]')?.checked).toBe(true)
+  })
+
+  it('takes the parent’s other branches when asked, priced as the most it can cost', async () => {
+    state.check.mockResolvedValue({ kind: 'ready', repoId: 'f' })
+    await render()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="fork-copy-more"]')!.click())
+    expect(host.querySelector('[data-testid="cost"]')).not.toBeNull()
+    expect(host.querySelector<HTMLInputElement>('[data-testid="fork-default-only"]')?.checked).toBe(false)
+    expect(host.textContent).toContain('it costs at most the price below')
+    expect(host.querySelector('[data-testid="fork-plan"]')?.textContent).toMatch(/^Up to 2 pack manifests by reference, and no branches copied: at most 2 signed writes/)
+    await act(async () => button('Copy to your fork').click())
+    expect(state.fork.mock.calls[0]![3]).toMatchObject({ name: 'repo', defaultBranchOnly: false })
+  })
+
+  it('is finished when it was interrupted', async () => {
+    state.check.mockResolvedValue({ kind: 'resume', repoId: 'f' })
+    await render()
+    expect(host.textContent).toContain('An earlier fork under this name did not finish')
+    expect(button('Finish the fork').disabled).toBe(false)
+  })
+
+  it('shows no price until the name is checked, and a failed check can be tried again', async () => {
+    let fail: (e: Error) => void = () => undefined
+    state.check.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    await render()
+    expect(host.textContent).toContain('Checking your forks…')
+    expect(host.querySelector('[data-testid="cost"]')).toBeNull()
+    await act(async () => fail(new Error('no answer')))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't check this name: no answer")
+    expect(button('Sign & fork').disabled).toBe(true)
+    await act(async () => button('Try again').click())
+    await act(async () => vi.advanceTimersByTimeAsync(301))
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(button('Sign & fork').disabled).toBe(false)
+  })
+
+  it('cannot be signed when a later check of a free name fails', async () => {
+    await render()
+    expect(button('Sign & fork').disabled).toBe(false)
+    state.check.mockRejectedValueOnce(new Error('no answer'))
+    await act(async () => root.render(<ForkButton parent={{ ...parent }} defaults={{ defaultBranch: 'main', description: '' }} />))
+    await act(async () => vi.advanceTimersByTimeAsync(301))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't check this name: no answer")
+    expect(button('Sign & fork').disabled).toBe(true)
   })
 })
 

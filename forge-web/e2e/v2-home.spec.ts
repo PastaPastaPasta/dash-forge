@@ -202,6 +202,9 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     const empty = page.getByRole('region', { name: 'Empty repository' })
     await expectLanded(page, empty)
     await expect(empty.getByText(/is empty\./)).toBeVisible()
+    // Signed out: the steps are folded, and there is nothing to clone.
+    await expect(page.getByTestId('clone-box')).toHaveCount(0)
+    await empty.getByText('Is this your repo? Push to it').click()
     const push = empty.getByText(/^git remote add forge dash:\/\/[1-9A-HJ-NP-Za-km-z]{40,44} && git /)
     await expect(push).toBeVisible()
     await empty.getByText('Start from scratch').click()

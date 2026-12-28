@@ -43,3 +43,18 @@ it.each([
   expect(el.textContent?.includes('Default branch')).toBe(whole)
   act(() => root.unmount())
 })
+
+it('offers Clone only once there is something to clone', () => {
+  env.wide = true
+  const tip = { refName: 'refs/heads/main', state: { state: 'resolved', oid: 'a'.repeat(40) } }
+  const el = document.createElement('div')
+  const root = createRoot(el)
+  const clone = (h: RepoHome): boolean => {
+    act(() => root.render(<RepoRail home={h} addr={{ owner: 'o', name: 'p' }} selected={selected} />))
+    return [...el.querySelectorAll('p')].some((p) => p.textContent === 'Clone')
+  }
+  expect(clone(home)).toBe(false)
+  expect(clone({ ...home, branches: [tip] } as unknown as RepoHome)).toBe(true)
+  expect(clone({ ...home, tags: [{ ...tip, refName: 'refs/tags/v1' }] } as unknown as RepoHome)).toBe(true)
+  act(() => root.unmount())
+})

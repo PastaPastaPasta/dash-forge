@@ -16,9 +16,10 @@ import type { RepoHome } from '@/lib/view'
 let identity: string | null = null
 let role: string | null = null
 let roleKnown = true
+let roleFailed = false
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity, signer: null }) }))
-vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: roleKnown, failed: false, retry: () => undefined }) }))
+vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: roleKnown, failed: roleFailed, retry: () => undefined }) }))
 vi.mock('@/components/repo/conversion-status', () => ({ BeingMadePublicState: ({ empty }: { empty: JSX.Element }) => empty }))
 // The owner's names, as the header's cached reads answer them: DPNS (undefined while read), the organization's own.
 const names = vi.hoisted(() => ({ dpns: null as string | null | undefined, org: null as string | null }))
@@ -60,6 +61,7 @@ beforeEach(() => {
   identity = null
   role = null
   roleKnown = true
+  roleFailed = false
   names.dpns = null
   names.org = null
   orgs.records = []
@@ -139,6 +141,25 @@ describe('the empty repo’s first-push steps', () => {
     render(home([]))
     expect(host.textContent).toContain('Nothing has been pushed yet.')
     expect(host.textContent).not.toContain('Push your code to get started.')
+  })
+
+  it('folds the push steps for someone who may be the owner signed out, or whose role could not be read', () => {
+    render(home([]))
+    const fold = host.querySelector<HTMLDetailsElement>('[data-testid="empty-push-steps"]')
+    expect(fold?.open).toBe(false)
+    expect(fold?.querySelector('summary')?.textContent).toBe('Is this your repo? Push to it')
+    expect(fold?.textContent).toContain('Push an existing repository')
+    identity = 'someone'
+    roleFailed = true
+    render(home([]))
+    expect(q('empty-push-steps')).not.toBeNull()
+  })
+
+  it('shows a signed-in visitor no push steps', () => {
+    identity = 'someone'
+    render(home([]))
+    expect(host.textContent).toContain('Nothing has been pushed yet.')
+    expect(host.querySelectorAll('section[aria-label="Empty repository"] details, section[aria-label="Empty repository"] code')).toHaveLength(0)
   })
 })
 

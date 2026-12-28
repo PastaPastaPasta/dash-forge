@@ -99,14 +99,16 @@ describe('board page', () => {
     expect(Number(later)).toBeGreaterThan(0)
   })
 
-  it('folds the view options into one closed disclosure on a phone, marked when any is changed, with a short filter placeholder', async () => {
-    viewport(false)
+  it.each([true, false])('folds the view options into one closed disclosure, marked when any is changed (wide screen: %s)', async (wide) => {
+    viewport(wide)
     await render('')
-    expect(el.querySelector<HTMLInputElement>('[data-testid="board-filter"]')?.placeholder).toBe('Filter')
+    if (!wide) expect(el.querySelector<HTMLInputElement>('[data-testid="board-filter"]')?.placeholder).toBe('Filter')
     const toggle = el.querySelector<HTMLButtonElement>('[data-testid="view-options-toggle"]') as HTMLButtonElement
     const options = el.querySelector('[data-testid="view-options"]') as HTMLElement
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(options.className.split(' ')).toContain('hidden')
+    expect(toggle.className).not.toMatch(/\b(?:sm|md|lg):hidden\b/)
+    expect(options.className).not.toContain('sm:contents')
     expect(options.querySelector('[data-testid="group-picker"]')).not.toBeNull()
     expect(el.querySelector('[data-testid="view-options-changed"]')).toBeNull()
     await act(async () => toggle.click())

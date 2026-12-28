@@ -84,14 +84,21 @@ function advert(oid: string): string {
 }
 
 describe('CloneBox with a gateway', () => {
-  it('shows the Dash remote and the plain-git line upfront, labelled, and folds remote URL and dg CLI behind More options', async () => {
+  it('shows one command at a time, the Dash remote first, and folds remote URL and dg CLI behind More options', async () => {
     await render()
     expect(codes()[0]).toBe(cmd.gitClone)
     expect(codes()[1]).toBe('git clone https://gw.invalid/alice/proj.git')
-    expect(host.textContent).toContain('Dash remote')
-    expect(host.textContent).toContain('Verified from Dash Platform, no server. Needs git-remote-dash')
-    expect(host.textContent).toContain('Plain git')
     const gw = host.querySelector('[data-testid="gateway-clone"]')
+    const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
+    const shown = (): (string | null)[] => [...host.querySelectorAll('[role="tabpanel"]')].filter((p) => !(p as HTMLElement).hidden).map((p) => p.querySelector('code')!.textContent)
+    expect(tabs.map((t) => [t.textContent, t.getAttribute('aria-selected')])).toEqual([['Dash remote', 'true'], ['Plain git', 'false']])
+    expect(shown()).toEqual([cmd.gitClone])
+    expect(host.textContent).toContain('Verified from Dash Platform, no server. Needs git-remote-dash')
+    await click(tabs[1]!)
+    expect(shown()).toEqual(['git clone https://gw.invalid/alice/proj.git'])
+    expect(tabs[1]!.getAttribute('aria-selected')).toBe('true')
+    await click(tabs[0]!)
+    expect(shown()).toEqual([cmd.gitClone])
     expect(morePanel()?.contains(gw)).toBe(false)
     expect(gw?.textContent).toContain('Read-only copy on dashhq gateway (centralized)')
     expect(host.querySelector<HTMLAnchorElement>('[data-testid="gateway-about"]')?.getAttribute('href')).toMatch(/^\/docs\/faq\/?#can-i-clone-with-plain-git$/)
@@ -109,7 +116,7 @@ describe('CloneBox with a gateway', () => {
     const writeText = vi.fn(async () => undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     await render()
-    const button = host.querySelector('button:not([data-testid])') as HTMLButtonElement
+    const button = host.querySelector('[role="tabpanel"] button') as HTMLButtonElement
     expect(button.textContent).toBe('Copy git clone command')
     await click(button)
     expect(writeText).toHaveBeenCalledWith(cmd.gitClone)

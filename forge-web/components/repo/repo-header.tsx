@@ -12,7 +12,7 @@ import { useOrgMember } from '@/hooks/use-orgs'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Archive, Code2, GitFork, GitPullRequest, KanbanSquare, Lock, MessageSquare, MoreHorizontal, Settings, ShieldCheck, Tag, Users } from 'lucide-react'
-import type { RepoHome } from '@/lib/view'
+import { hasCode, type RepoHome } from '@/lib/view'
 import { CopyLinkButton } from '@/components/ui/copy-link'
 import { Author } from '@/components/author'
 import { OwnerAuthor } from '@/components/org/owner-author'
@@ -232,7 +232,7 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
             className="border-transparent bg-transparent text-anvil-500 hover:bg-anvil-100 hover:text-anvil-800 dark:border-transparent dark:text-anvil-400 dark:hover:bg-anvil-800 dark:hover:text-anvil-100"
           />
           <div role="group" aria-label="Fork or pin" className="inline-flex items-center [&>button:not(:first-of-type)]:-ml-px [&>button:not(:first-of-type)]:rounded-l-none [&>button:not(:last-of-type)]:rounded-r-none">
-            {home.repo.visibility === 'public' ? <ForkButton parent={home.repo} defaults={{ defaultBranch: home.defaultBranch, description: home.description }} primary={settingsTab === null && pathname === '/repo'} /> : null}
+            {home.repo.visibility === 'public' ? <ForkButton parent={home.repo} defaults={{ defaultBranch: home.defaultBranch, description: home.description }} primary={settingsTab === null && pathname === '/repo' && hasCode(home)} /> : null}
             <PinButton repo={home.repo} member={role !== null} />
           </div>
           <WatchButton repo={home.repo} />
@@ -267,13 +267,13 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
               data-repo-tab={tab.key}
               aria-current={active ? 'page' : undefined}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-dense transition-colors coarse:min-h-11',
+                'inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2 py-2 text-dense sm:px-3 transition-colors coarse:min-h-11',
                 active
                   ? 'border-forge-500 text-anvil-900 dark:text-anvil-50'
                   : 'border-transparent text-anvil-600 hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100',
               )}
             >
-              <Icon className="h-3.5 w-3.5" aria-hidden />
+              <Icon className="hidden h-3.5 w-3.5 sm:inline" aria-hidden />
               {tab.label}
               {tab.count !== null ? (
                 <span className="rounded-full bg-anvil-100 px-1.5 text-[11px] tabular-nums text-anvil-700 dark:bg-anvil-800 dark:text-anvil-200">

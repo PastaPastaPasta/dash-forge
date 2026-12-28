@@ -16,7 +16,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Check, GitFork, Loader2 } from 'lucide-react'
 
-import { checkForkName, descriptionProblem, forkRepoV2, normalizeRepoName, planFork, type ForkNameCheck, type ForkStep, type RepoRef } from '@/lib/repo'
+import { checkFork, descriptionProblem, forkRepoV2, normalizeRepoName, planFork, type ForkCheck, type ForkStep, type RepoRef } from '@/lib/repo'
 import { CopyFailed, forkCopier, forkCopyProfile, pricedManifests, type CopyState } from '@/lib/storage/pin-copies'
 import { redactSecrets } from '@/lib/redact'
 import { withoutMirrorMarker } from '@/lib/view/mirror-source'
@@ -132,7 +132,11 @@ export function ForkDialog({
   const [defaultOnly, setDefaultOnly] = useState(true)
   const defaultRef = `refs/heads/${defaults.defaultBranch}`
   const descriptionError = descriptionProblem(description)
-  const [check, setCheck] = useState<ForkNameCheck | null>(null)
+  const [check, setCheck] = useState<ForkCheck | null>(null)
+  const [checkError, setCheckError] = useState<string | null>(null)
+  const [checkAgain, setCheckAgain] = useState(0)
+  // Asked to copy into a fork that is already usable (its other branches).
+  const [copyMore, setCopyMore] = useState(false)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -150,11 +154,13 @@ export function ForkDialog({
 
   // A name the owner already uses for something else: suggest `<name>-fork` once.
   const [suggested, setSuggested] = useState(false)
+  const [typed, setTyped] = useState(false)
   useEffect(() => {
     if (!sdk || nameError !== null) return
     let live = true
+    setCheckError(null)
     const t = setTimeout(() => {
-      checkForkName(sdk, parent, owner, normalized).then(
+      checkFork(sdk, parent, owner, normalized).then(
         (c) => {
           if (!live) return
           if (c.kind === 'taken' && !suggested && normalized === parent.name) {
@@ -164,14 +170,18 @@ export function ForkDialog({
           }
           setCheck(c)
         },
-        () => live && setCheck(null),
+        (e) => {
+          if (!live) return
+          setCheck(null)
+          setCheckError(errorMessage(e))
+        },
       )
     }, 300)
     return () => {
       live = false
       clearTimeout(t)
     }
-  }, [sdk, parent, owner, normalized, nameError, suggested])
+  }, [sdk, parent, owner, normalized, nameError, suggested, checkAgain])
 
   // The refs this fork copies: the default branch alone, or every branch and tag.
   const refs = useMemo(() => (plan.data?.refs ?? []).filter((r) => !defaultOnly || r.refName === defaultRef), [plan.data, defaultOnly, defaultRef])
@@ -191,6 +201,13 @@ export function ForkDialog({
     ])
   }, [plan.data, copyTo, refs, normalized, parent.name, description, defaults.defaultBranch])
 
+  const submitLabel = check?.kind === 'resume' ? 'Finish the fork' : check?.kind === 'ready' ? 'Copy to your fork' : 'Sign & fork'
+  // Closed first: the fork's page may be drawn in place of this one, with the dialog still over it.
+  const goToFork = (forkName: string, created = false): void => {
+    onClose()
+    router.push(then ? then({ owner, name: forkName }) : `/repo/?owner=${encodeURIComponent(owner)}&name=${encodeURIComponent(forkName)}${created ? '&created=1' : ''}`)
+  }
+
   const run = async (): Promise<void> => {
     if (!sdk || !signer || pending || nameError !== null || descriptionError !== null || check?.kind === 'taken') return
     if (!guard.check(cost)) return
@@ -200,7 +217,7 @@ export function ForkDialog({
     setCopies({})
     const copy = copyTo
       ? forkCopier(sdk, parent, copyTo, {
-          again: check?.kind === 'resume' ? 'Finish the fork' : 'Sign & fork',
+          again: submitLabel,
           cli: 'dg repo fork',
           onCopy: (hash, state, why) => setCopies((prev) => ({ ...prev, [hash]: { state, ...(why ? { why } : {}) } })),
         })
@@ -209,7 +226,9 @@ export function ForkDialog({
       // Every document of the fork shows in one toast, with their total (QW3-039). A fork that
       // could copy no branches did not finish: its toast says so.
       const result = await spendAction(
-        { running: `Forking ${parent.name}…`, done: `Forked ${parent.name} as ${normalized}`, failed: `Fork of ${parent.name} stopped part-way` },
+        check?.kind === 'ready'
+          ? { running: `Copying from ${parent.name}…`, done: `Copied more of ${parent.name} to ${normalized}`, failed: `Copying from ${parent.name} stopped part-way` }
+          : { running: `Forking ${parent.name}…`, done: `Forked ${parent.name} as ${normalized}`, failed: `Fork of ${parent.name} stopped part-way` },
         async (tag) => {
           const r = await forkRepoV2(
             sdk,
@@ -226,7 +245,7 @@ export function ForkDialog({
           return r
         },
       )
-      router.push(then ? then({ owner, name: result.name }) : `/repo/?owner=${encodeURIComponent(owner)}&name=${encodeURIComponent(result.name)}&created=1`)
+      goToFork(result.name, true)
     } catch (e) {
       setError(
         e instanceof IncompleteFork
@@ -240,6 +259,14 @@ export function ForkDialog({
   }
 
   const p = plan.data
+  // A fork that already works: opening it is the action, and nothing here is priced or signed.
+  const forked = check?.kind === 'ready' && !copyMore
+  // The repo and config are written: only what is missing from the fork is.
+  const adding = check?.kind === 'resume' || check?.kind === 'ready'
+  // Until the name is checked, neither a price nor "you already have one" is known.
+  const checking = check === null && checkError === null && nameError === null && !typed
+  // An existing fork has its repository, maintainer and config.
+  const writes = (check?.kind === 'ready' ? 0 : 3) + (p?.manifests.length ?? 0) + refs.length
   const copyable = (p?.manifests ?? []).filter((m) => !p?.onPlatform.has(m.packHash))
   const toCopy = copyTo ? copyable : []
   // Stored settings this tab cannot open: never fall back to by-reference without being asked.
@@ -249,15 +276,19 @@ export function ForkDialog({
       open
       onClose={pending ? () => undefined : onClose}
       title={`Fork ${parent.name}`}
-      description={lead ?? (copyTo ? "A new repository of yours, with its own copy of this one's files." : "A new repository of yours that points at this one's packs.")}
+      description={check?.kind === 'ready' ? `You already have a fork of ${parent.name}.` : lead ?? (copyTo ? "A new repository of yours, with its own copy of this one's files." : "A new repository of yours that points at this one's packs.")}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={pending}>
             Cancel
           </Button>
-          {blocked ? null : (
+          {forked ? (
+            <Button variant="primary" onClick={() => goToFork(normalized)} data-testid="fork-open">
+              Open your fork
+            </Button>
+          ) : blocked ? null : (
             <Button variant="primary" onClick={run} loading={pending || storage.loading} disabled={nameError !== null || descriptionError !== null || check === null || check.kind === 'taken' || plan.data === null || guard.disabledReason !== null}>
-              {check?.kind === 'resume' ? 'Finish the fork' : 'Sign & fork'}
+              {submitLabel}
             </Button>
           )}
         </>
@@ -267,7 +298,15 @@ export function ForkDialog({
         <Field label="Fork name" htmlFor="fork-name" hint="Lowercase; letters, digits, and . _ - (max 63). Permanent.">
           <Input id="fork-name" value={name} onChange={(e) => {
             setName(e.target.value)
+            setTyped(true)
+            // Only another name is checked again: a trailing space keeps what is known of this one.
+            if (sameName(e.target.value, name)) return
             setCheck(null)
+            setCheckError(null)
+            if (copyMore) {
+              setCopyMore(false)
+              setDefaultOnly(true)
+            }
           }} className="font-mono" spellCheck={false} disabled={pending} />
         </Field>
         {nameError ? <p className="-mt-1 text-[12px] text-danger-700 dark:text-danger-400">{nameError}</p> : null}
@@ -276,104 +315,138 @@ export function ForkDialog({
         ) : null}
         {check?.kind === 'taken' ? <p className="-mt-1 text-[12px] text-danger-700 dark:text-danger-400">You already have a repository named {normalized} that is not a fork of this one.</p> : null}
         {check?.kind === 'resume' ? <p className="-mt-1 text-[12px] text-caution-700 dark:text-caution-400">An earlier fork under this name did not finish; this completes it without paying twice.</p> : null}
-        {/* A resumed fork keeps the repo and config its first run wrote: nothing here would apply. */}
-        {check?.kind === 'resume' ? null : (
-          <>
-            <Field label="Description (optional)" htmlFor="fork-description" hint="The parent's, to start with. You can change it later in Settings.">
-              <Textarea id="fork-description" value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-[56px]" disabled={pending} maxLength={500} />
-            </Field>
-            {descriptionError ? <p className="-mt-1 text-[12px] text-danger-700 dark:text-danger-400">{descriptionError}</p> : null}
-            <p className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="fork-default-branch">
-              Default branch: <span className="font-mono">{defaults.defaultBranch}</span>, as in {parent.name}.
-            </p>
-          </>
-        )}
-
-        {plan.error ? (
-          <p className="text-dense text-danger-700 dark:text-danger-400">Couldn&apos;t read what to fork: {plan.error}</p>
-        ) : p === null ? (
-          <p className="text-dense text-anvil-600 dark:text-anvil-400">
-            <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" aria-hidden /> Reading the parent&apos;s packs and branches…
-          </p>
-        ) : (
-          <>
-            {p.unreferenceable.length === 0 ? (
-              <label className="flex items-start gap-2 text-dense coarse:min-h-11">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700"
-                  checked={defaultOnly}
-                  onChange={(e) => setDefaultOnly(e.target.checked)}
-                  disabled={pending}
-                  data-testid="fork-default-only"
-                />
-                <span>
-                  Copy the <span className="font-mono">{defaults.defaultBranch}</span> branch only
-                  <span className="block text-[12px] text-anvil-600 dark:text-anvil-400">
-                    {parent.name} has {plural(branchCount(p.refs), 'branch', 'branches')} and {plural(p.refs.length - branchCount(p.refs), 'tag')}; each one copied
-                    is a signed write.{defaultOnly ? ' Untick to copy them all.' : ''}
-                  </span>
-                </span>
-              </label>
-            ) : null}
-            <p className="text-dense text-anvil-700 dark:text-anvil-200" data-testid="fork-plan">
-              Repository, maintainer and config, {plural(p.manifests.length, 'pack manifest')}{' '}
-              {copyTo && toCopy.length > 0 ? `(${toCopy.length} copied to ${copyTo.name}, ${formatBytes(toCopy.reduce((n, m) => n + m.sizeBytes, 0))})` : 'by reference'}, and {copiedRefs(refs)} copied:{' '}
-              {plural(3 + p.manifests.length + refs.length, 'signed write')}, {forkDuration(3 + p.manifests.length + refs.length)}.
-            </p>
-            {defaultOnly && refs.length === 0 && p.refs.length > 0 && p.unreferenceable.length === 0 ? (
-              <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="fork-no-default">
-                {parent.name} has no <span className="font-mono">{defaults.defaultBranch}</span> branch yet: untick to copy its other branches.
-              </p>
-            ) : null}
-            {p.unreferenceable.length > 0 ? (
-              <p className="text-[12px] text-caution-700 dark:text-caution-400">
-                {plural(p.unreferenceable.length, 'pack')} {p.unreferenceable.length === 1 ? 'has' : 'have'} no copy a fork can point at, so branches will not be copied.
-              </p>
-            ) : null}
-            <CostPreview cost={cost} />
-          </>
-        )}
-
-        {target ? (
-          <details className="text-dense">
-            <summary className="cursor-pointer">Storage</summary>
-            <label className="mt-1 flex items-start gap-2">
-              <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={byReference} disabled={pending} onChange={(e) => setByReference(e.target.checked)} data-testid="fork-by-reference" />
-              Don&apos;t copy to {target.name}: keep the files on {parent.name}&apos;s storage.
-            </label>
-          </details>
-        ) : storage.loading ? null : blocked ? (
-          <div className="space-y-2" data-testid="fork-storage-locked">
-            {storage.sealed ? (
-              <UnlockMore title="Unlock this tab to copy the files to your storage" />
-            ) : (
-              <p className="text-dense">
-                Couldn&apos;t open your storage settings.{' '}
-                <Button variant="outline" size="sm" onClick={storage.reload}>
-                  Try again
-                </Button>
-              </p>
-            )}
-            <Button variant="ghost" size="sm" onClick={() => setByReference(true)} data-testid="fork-skip-copy">
-              Fork without copying
-            </Button>
-          </div>
-        ) : unreadable && byReference ? (
-          <p className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="fork-storage">
-            Files stay on {parent.name}&apos;s storage.{' '}
-            <button type="button" className="underline" onClick={() => setByReference(false)} disabled={pending}>
-              Copy them to your storage
+        {forked ? (
+          <p className="-mt-1 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="fork-ready">
+            To make another fork, type a different name.{' '}
+            <button
+              type="button"
+              className="hit-area underline"
+              onClick={() => {
+                setCopyMore(true)
+                setDefaultOnly(false)
+              }}
+              data-testid="fork-copy-more"
+            >
+              Copy more branches into this one
             </button>
           </p>
-        ) : (
-          <p className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="fork-storage">
-            Files stay on {parent.name}&apos;s storage.{' '}
-            <Link className="underline" href="/settings/storage/">
-              Set up storage
-            </Link>{' '}
-            to keep your own copy.
+        ) : null}
+        {check?.kind === 'ready' && copyMore ? <p className="-mt-1 text-[12px] text-anvil-600 dark:text-anvil-400">Only what your fork does not have yet is written, so it costs at most the price below. Your branches are not moved.</p> : null}
+        {checkError !== null ? (
+          <p role="alert" className="-mt-1 text-[12px] text-danger-700 dark:text-danger-400">
+            Couldn&apos;t check this name: {checkError}{' '}
+            <button type="button" className="hit-area underline" onClick={() => setCheckAgain((n) => n + 1)}>
+              Try again
+            </button>
           </p>
+        ) : null}
+        {checking ? (
+          <p className="text-dense text-anvil-600 dark:text-anvil-400" role="status">
+            <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" aria-hidden /> Checking your forks…
+          </p>
+        ) : null}
+        {forked || checking ? null : (
+          <>
+            {/* An existing fork keeps the repo and config its first run wrote: nothing here would apply. */}
+            {adding ? null : (
+              <>
+                <Field label="Description (optional)" htmlFor="fork-description" hint="The parent's, to start with. You can change it later in Settings.">
+                  <Textarea id="fork-description" value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-[56px]" disabled={pending} maxLength={500} />
+                </Field>
+                {descriptionError ? <p className="-mt-1 text-[12px] text-danger-700 dark:text-danger-400">{descriptionError}</p> : null}
+                <p className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="fork-default-branch">
+                  Default branch: <span className="font-mono">{defaults.defaultBranch}</span>, as in {parent.name}.
+                </p>
+              </>
+            )}
+
+            {plan.error ? (
+              <p className="text-dense text-danger-700 dark:text-danger-400">Couldn&apos;t read what to fork: {plan.error}</p>
+            ) : p === null ? (
+              <p className="text-dense text-anvil-600 dark:text-anvil-400">
+                <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" aria-hidden /> Reading the parent&apos;s packs and branches…
+              </p>
+            ) : (
+              <>
+                {p.unreferenceable.length === 0 ? (
+                  <label className="flex items-start gap-2 text-dense coarse:min-h-11">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700"
+                      checked={defaultOnly}
+                      onChange={(e) => setDefaultOnly(e.target.checked)}
+                      disabled={pending}
+                      data-testid="fork-default-only"
+                    />
+                    <span>
+                      Copy the <span className="font-mono">{defaults.defaultBranch}</span> branch only
+                      <span className="block text-[12px] text-anvil-600 dark:text-anvil-400">
+                        {parent.name} has {plural(branchCount(p.refs), 'branch', 'branches')} and {plural(p.refs.length - branchCount(p.refs), 'tag')}; each one copied
+                        is a signed write.{defaultOnly ? ' Untick to copy them all.' : ''}
+                      </span>
+                    </span>
+                  </label>
+                ) : null}
+                <p className="text-dense text-anvil-700 dark:text-anvil-200" data-testid="fork-plan">
+                  {check?.kind === 'ready' ? 'Up to' : 'Repository, maintainer and config,'} {plural(p.manifests.length, 'pack manifest')}{' '}
+                  {copyTo && toCopy.length > 0 ? `(${toCopy.length} copied to ${copyTo.name}, ${formatBytes(toCopy.reduce((n, m) => n + m.sizeBytes, 0))})` : 'by reference'}, and {copiedRefs(refs)} copied:{' '}
+                  {check?.kind === 'ready' ? 'at most ' : ''}{plural(writes, 'signed write')}, {forkDuration(writes)}.
+                </p>
+                {defaultOnly && refs.length === 0 && p.refs.length > 0 && p.unreferenceable.length === 0 ? (
+                  <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="fork-no-default">
+                    {parent.name} has no <span className="font-mono">{defaults.defaultBranch}</span> branch yet: untick to copy its other branches.
+                  </p>
+                ) : null}
+                {p.unreferenceable.length > 0 ? (
+                  <p className="text-[12px] text-caution-700 dark:text-caution-400">
+                    {plural(p.unreferenceable.length, 'pack')} {p.unreferenceable.length === 1 ? 'has' : 'have'} no copy a fork can point at, so branches will not be copied.
+                  </p>
+                ) : null}
+                <CostPreview cost={cost} />
+              </>
+            )}
+
+            {target ? (
+              <details className="text-dense">
+                <summary className="cursor-pointer">Storage</summary>
+                <label className="mt-1 flex items-start gap-2">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-forge-700" checked={byReference} disabled={pending} onChange={(e) => setByReference(e.target.checked)} data-testid="fork-by-reference" />
+                  Don&apos;t copy to {target.name}: keep the files on {parent.name}&apos;s storage.
+                </label>
+              </details>
+            ) : storage.loading ? null : blocked ? (
+              <div className="space-y-2" data-testid="fork-storage-locked">
+                {storage.sealed ? (
+                  <UnlockMore title="Unlock this tab to copy the files to your storage" />
+                ) : (
+                  <p className="text-dense">
+                    Couldn&apos;t open your storage settings.{' '}
+                    <Button variant="outline" size="sm" onClick={storage.reload}>
+                      Try again
+                    </Button>
+                  </p>
+                )}
+                <Button variant="ghost" size="sm" onClick={() => setByReference(true)} data-testid="fork-skip-copy">
+                  Fork without copying
+                </Button>
+              </div>
+            ) : unreadable && byReference ? (
+              <p className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="fork-storage">
+                Files stay on {parent.name}&apos;s storage.{' '}
+                <button type="button" className="underline" onClick={() => setByReference(false)} disabled={pending}>
+                  Copy them to your storage
+                </button>
+              </p>
+            ) : (
+              <p className="text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="fork-storage">
+                Files stay on {parent.name}&apos;s storage.{' '}
+                <Link className="underline" href="/settings/storage/">
+                  Set up storage
+                </Link>{' '}
+                to keep your own copy.
+              </p>
+            )}
+          </>
         )}
         {Object.keys(copies).length > 0 ? (
           <details className="text-dense">
@@ -416,6 +489,15 @@ export function ForkDialog({
       </div>
     </Dialog>
   )
+}
+
+/** Whether two spellings are one repo name (neither is, when invalid). */
+function sameName(a: string, b: string): boolean {
+  try {
+    return normalizeRepoName(a) === normalizeRepoName(b)
+  } catch {
+    return false
+  }
 }
 
 /** How many of `refs` are branches. */
