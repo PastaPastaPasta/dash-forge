@@ -26,7 +26,7 @@ const ctl = vi.hoisted(() => ({
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ controller: ctl, reloadVaults: () => undefined }),
 }))
-const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[], onDeposit: null as ((duffs: number) => void) | null, hold: false }))
+const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[], onDeposit: null as ((duffs: number) => void) | null, hold: false, fail: null as Error | null }))
 vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/create-identity')>()),
   readCreationJournal: async () => store.journal,
@@ -37,11 +37,16 @@ vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
   },
   clearCreationJournal: async () => {
     store.order.push('clear-journal')
+    store.journal = null
   },
   depositAddressOf: async () => 'yNewDepositAddress',
   createIdentityFromMnemonic: async (_sdk: unknown, o: { username?: string | null; onDeposit?: (duffs: number) => void }) => {
     store.createdWith.push(o.username ?? null)
     store.onDeposit = o.onDeposit ?? null
+    if (store.fail) {
+      o.onDeposit?.(3_000_000)
+      throw store.fail
+    }
     if (store.hold) await new Promise(() => undefined)
     return { identityId: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec', key: { limits: {} } }
   },
@@ -248,6 +253,37 @@ describe('CreateIdentityFlow: the username picked at sign-up', () => {
       expect(hint()).toContain('Your deposit is here')
       expect(otherWays()).toBeNull()
       expect(host.textContent).not.toContain('Fund your identity')
+    } finally {
+      store.hold = false
+    }
+  })
+
+  it('shows the new deposit address after a failed creation is discarded and started again', async () => {
+    const { IdentityNotCreatedError } = await vi.importActual<typeof import('@/lib/auth/create-identity')>('@/lib/auth/create-identity')
+    store.fail = new IdentityNotCreatedError(NEW_ID, 'refused', { kind: 'partly', remaining: 1n })
+    await createWith(null, vi.fn())
+    expect(host.querySelector('[data-testid="fund-other-ways"]')).toBeNull()
+    store.journal = { network: 'testnet', depositAddress: 'yOld', identityId: null, startedAt: 1 }
+    await act(async () => byText('Discard this creation')!.click())
+    for (let i = 0; i < 5; i++) await flush()
+    store.fail = null
+    store.hold = true
+    try {
+      await act(async () => byText('Discard anyway')!.click())
+      await vi.waitFor(async () => {
+        await flush()
+        if (!byText('Reveal recovery phrase')) throw new Error('no new words yet')
+      })
+      for (let i = 0; i < 10; i++) await flush()
+      act(() => byText('Reveal recovery phrase')!.click())
+      act(() => byText('I wrote them down')!.click())
+      for (const p of [0, 5, 11]) act(() => type(host.querySelector<HTMLInputElement>(`#quiz-${p}`)!, WORDS[p]!))
+      await act(async () => byText('Continue')!.click())
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="create-username-skip"]')!.click())
+      await act(async () => byText('Continue to funding')!.click())
+      for (let i = 0; i < 5; i++) await flush()
+      expect(host.querySelector('[data-testid="fund-other-ways"]')).not.toBeNull()
+      expect(host.querySelector('[data-testid="fund-hint"]')!.textContent).toContain('It sees your deposit by itself')
     } finally {
       store.hold = false
     }

@@ -313,10 +313,6 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
     // A creation that failed in this sheet has no `journal` state yet: read it.
     const current = journal ?? (await readCreationJournal(network).catch(() => undefined))
     if (!current) return
-    setError(null)
-    setNotCreated(null)
-    runWords.current = null
-    storedKey.current = null
     try {
       if (discardWarning === null) {
         const held = await withTimeout(depositBalance(network, current), STEP_MS, 'Checking the deposit address').catch(() => -1)
@@ -329,9 +325,15 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
           return
         }
       }
+      // Cleared only once the discard goes ahead: the question above is asked beside the error.
+      setError(null)
+      setNotCreated(null)
+      runWords.current = null
+      storedKey.current = null
       run.current?.abort()
       await withTimeout(clearCreationJournal(network), STEP_MS, "Updating this browser's storage")
       setJournal(null)
+      setSeen(0)
       setDiscardWarning(null)
       setResumeWords('')
       // Fresh words come from the loading step (bounded, with "Try again").
@@ -562,7 +564,7 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
           {enough
             ? 'Your deposit is here. Keep this page open while Forge creates the identity.'
             : seen > 0
-              ? `Send at least ${creditsAsDash((MIN_DEPOSIT_DUFFS - seen) * 1000)} DASH more to the same address: creating the identity takes ${MIN_DEPOSIT_DUFFS / 1e8} DASH.`
+              ? `Send at least ${Math.ceil((MIN_DEPOSIT_DUFFS - seen) / 10_000) / 10_000} DASH more to the same address: creating the identity takes ${MIN_DEPOSIT_DUFFS / 1e8} DASH.`
               : 'Keep this page open. It sees your deposit by itself, usually within a few minutes.'}
         </p>
       ) : null}

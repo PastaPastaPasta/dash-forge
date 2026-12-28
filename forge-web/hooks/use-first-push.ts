@@ -35,7 +35,7 @@ export function useFirstPush(repo: RepoRef, enabled: boolean, onPushed: () => vo
   useEffect(() => {
     if (!enabled || !ready || sdk === null) return
     let since = Date.now()
-    let next = since + FIRST_PUSH_POLL_MS
+    let next = since + FIRST_PUSH_POLL_MS / 2
     let cancelled = false
     let inFlight = false
     const spent = (): boolean => (reloadsOf.get(repoId) ?? 0) >= MAX_RELOADS
@@ -48,7 +48,8 @@ export function useFirstPush(repo: RepoRef, enabled: boolean, onPushed: () => vo
         return
       }
       inFlight = true
-      next = now + FIRST_PUSH_POLL_MS
+      // Half an interval: a tick that fires a little early is not skipped.
+      next = now + FIRST_PUSH_POLL_MS / 2
       try {
         const pushed = await hasAnyPush(sdk, latest.current.repo)
         if (!cancelled && pushed) {
