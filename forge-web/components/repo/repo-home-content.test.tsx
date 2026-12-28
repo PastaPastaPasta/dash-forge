@@ -15,13 +15,15 @@ import type { RepoHome } from '@/lib/view'
 
 let identity: string | null = null
 let origin: string | null = null
+let storage: string | null = 'vault'
+let stillWaiting = true
 let pushed: (() => void) | null = null
 let role: string | null = null
 let roleKnown = true
 let roleFailed = false
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity, origin, signer: null }) }))
-vi.mock('@/hooks/use-first-push', () => ({ useFirstPush: (_repo: unknown, enabled: boolean, onPushed: () => void) => { pushed = enabled ? onPushed : null } }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity, origin, storage, unlimitedKey: false, signer: null }) }))
+vi.mock('@/hooks/use-first-push', () => ({ useFirstPush: (_repo: unknown, enabled: boolean, onPushed: () => void) => { pushed = enabled ? onPushed : null; return enabled && stillWaiting } }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ role, known: roleKnown, failed: roleFailed, retry: () => undefined }) }))
 vi.mock('@/components/repo/conversion-status', () => ({ BeingMadePublicState: ({ empty }: { empty: JSX.Element }) => empty }))
 // The owner's names, as the header's cached reads answer them: DPNS (undefined while read), the organization's own.
@@ -64,6 +66,8 @@ beforeEach(() => {
   identity = null
   origin = null
   pushed = null
+  storage = 'vault'
+  stillWaiting = true
   localStorage.clear()
   role = null
   roleKnown = true
@@ -155,6 +159,13 @@ describe('the empty repo’s first-push steps', () => {
     expect(signIn).toMatch(/dg auth login --mnemonic --network /)
   })
 
+  it('does not ask for 12 words from someone who pasted a key', () => {
+    identity = OWNER
+    storage = 'session'
+    render(home([]))
+    expect(q('empty-repo-sign-in')?.textContent).toContain('Scan the QR code')
+  })
+
   it('opens the install step on a first repo, and keeps it folded once the reader folded it', () => {
     identity = OWNER
     render(home([]))
@@ -192,6 +203,14 @@ describe('the empty repo’s first-push steps', () => {
     expect(q('empty-repo-waiting')?.textContent).toContain('Waiting for your first push')
     act(() => pushed?.())
     expect(reload).toHaveBeenCalledOnce()
+    // Copied nothing here: whoever pushed, this reader may still need the tools.
+    expect(localStorage.getItem('forge:cli-tools-ready')).toBeNull()
+    stillWaiting = false
+    show(home([]))
+    expect(q('empty-repo-waiting')).toBeNull()
+    stillWaiting = true
+    show({ ...home([]), membersOnlyRefs: true })
+    expect(pushed).toBeNull()
     // Only deleted refs: it was pushed to before, so there is no first push to wait for.
     show(home([ref('refs/heads/old', null)]))
     expect(q('empty-repo-waiting')).toBeNull()

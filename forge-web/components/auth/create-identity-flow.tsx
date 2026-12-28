@@ -514,6 +514,8 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
 
   const faucets = faucetUrls()
   const quickFaucet = faucets.find(fillsAddress)
+  // Until the address holds the minimum, it stays on screen: a smaller payment needs the rest.
+  const enough = seen >= MIN_DEPOSIT_DUFFS
   const otherWays = (
     <>
       <p className="text-dense">
@@ -538,9 +540,9 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
       <TestCreditsBadge />
       {quickFaucet ? (
         <>
-          {seen === 0 ? <p className="text-dense">Fund your identity with free test DASH. Once it arrives, Forge creates the identity.</p> : null}
-          {/* Once a deposit is seen, a second one would only stay on the address (fund-once). */}
-          {address && seen === 0 ? <FaucetButton url={quickFaucet} address={address} /> : null}
+          {!enough ? <p className="text-dense">Fund your identity with free test DASH. Once it arrives, Forge creates the identity.</p> : null}
+          {/* Once enough is seen, a second one would only stay on the address (fund-once). */}
+          {address && !enough ? <FaucetButton url={quickFaucet} address={address} /> : null}
         </>
       ) : (
         otherWays
@@ -555,12 +557,16 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
           </span>
         ) : null}
       </div>
-      <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="fund-hint">
-        {seen > 0
-          ? 'Your deposit is here. Keep this page open while Forge creates the identity.'
-          : 'Keep this page open. It sees your deposit by itself, usually within a few minutes.'}
-      </p>
-      {quickFaucet && seen === 0 ? (
+      {running ? (
+        <p className="text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="fund-hint">
+          {enough
+            ? 'Your deposit is here. Keep this page open while Forge creates the identity.'
+            : seen > 0
+              ? `Send at least ${creditsAsDash((MIN_DEPOSIT_DUFFS - seen) * 1000)} DASH more to the same address: creating the identity takes ${MIN_DEPOSIT_DUFFS / 1e8} DASH.`
+              : 'Keep this page open. It sees your deposit by itself, usually within a few minutes.'}
+        </p>
+      ) : null}
+      {quickFaucet && !enough ? (
         <details className="text-dense" data-testid="fund-other-ways">
           <summary className="hit-area cursor-pointer select-none font-medium text-anvil-700 hover:text-anvil-900 dark:text-anvil-200 dark:hover:text-anvil-50">
             Send from a wallet or another faucet

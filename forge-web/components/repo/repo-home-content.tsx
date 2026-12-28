@@ -9,7 +9,7 @@
  * {@link BrowseBoundary}.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { FileText, GitBranch, GitCommit, Loader2, Plus, Rocket } from 'lucide-react'
 import { CopyRow } from '@/components/ui/copy-row'
@@ -409,7 +409,7 @@ function useCanConfigureStorage(home: RepoHome): boolean {
   return identity !== null && (identity === home.repo.ownerId || role === 'maintainer' || role === 'writer')
 }
 
-/** Set once this browser's user has the tools (they folded the step, or a push arrived): later empty repos start with it folded. */
+/** Set once this browser's user has the tools (they folded the step, or pushed with the command shown here): later empty repos start with it folded. */
 const TOOLS_READY_KEY = 'forge:cli-tools-ready'
 
 function toolsReady(): boolean {
@@ -433,7 +433,7 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
   const cmd = repoCommands(addr.owner, addr.name)
   const configured = home.backend.kind !== 'platform' || home.backend.uris.length > 0
   const canConfigure = useCanConfigureStorage(home)
-  const { identity, origin } = useAuth()
+  const { identity, origin, storage, unlimitedKey } = useAuth()
   // Copying a `dg auth login` here tells the new-key alert that a dg key may follow (TS-07).
   const expectDgKey = (): void => expectCliKey(ACTIVE_NETWORK.network, identity)
   const shortBranch = branch.replace(/^refs\/heads\//, '')
@@ -467,13 +467,19 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
   // that person: folded. Anyone else has nothing to do with an empty repo.
   const pushes = canConfigure || askOrg
   const mayPush = identity === null || failed
-  // Signed in with words or an identity file here: `dg` takes the same words. Otherwise the wallet's code.
-  const wordsFirst = identity !== null && origin === null
+  // This browser's key was registered here with 12 words or an identity file, not by a wallet (an
+  // older wallet grant is unlimited) nor pasted: `dg` takes the same words.
+  const wordsFirst = identity !== null && origin === null && storage === 'vault' && !unlimitedKey
   const [toolsPicked, setToolsPicked] = useState<boolean | null>(() => (toolsReady() ? false : null))
   const toolsOpen = canConfigure && (toolsPicked ?? origin !== 'dg')
-  const waiting = canConfigure && !askOrg && reload !== undefined && home.branches.length === 0 && home.tags.length === 0
-  useFirstPush(home.repo, waiting, () => {
-    setToolsReady(true)
+  const pushCopied = useRef(false)
+  const onPushCopied = (): void => {
+    pushCopied.current = true
+  }
+  const unpushed = home.branches.length === 0 && home.tags.length === 0 && home.membersOnlyRefs !== true
+  const waiting = useFirstPush(home.repo, canConfigure && !askOrg && reload !== undefined && unpushed, () => {
+    // Someone else may have pushed: only a reader who took the command from here has the tools.
+    if (pushCopied.current) setToolsReady(true)
     reload?.()
   })
   const steps = (
@@ -522,7 +528,7 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
           <p className={note}>
             Add a remote named <span className="font-mono">forge</span> and push your current commit to <span className="font-mono [overflow-wrap:anywhere]">{shortBranch}</span>. Your local branch and upstream stay the same.
           </p>
-          <CopyRow text={firstPushCommand(home.repo.repoId, shortBranch)} label="Copy the push command" />
+          <CopyRow text={firstPushCommand(home.repo.repoId, shortBranch)} label="Copy the push command" onCopied={onPushCopied} />
           <details className="text-dense">
             <summary className="hit-area w-fit cursor-pointer select-none text-[12px] text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">
               Already connected or retrying?
@@ -544,6 +550,7 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
             <CopyRow
               text={`echo ${shellWord(`# ${repoName}`)} > README.md && git add README.md && git commit -m 'First commit' && git push -u origin HEAD:${branchName}`}
               label="Copy the first commit and push commands"
+              onCopied={onPushCopied}
             />
           </div>
         </details>

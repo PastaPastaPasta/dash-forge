@@ -26,7 +26,7 @@ const ctl = vi.hoisted(() => ({
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ controller: ctl, reloadVaults: () => undefined }),
 }))
-const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[] }))
+const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[], onDeposit: null as ((duffs: number) => void) | null, hold: false }))
 vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/create-identity')>()),
   readCreationJournal: async () => store.journal,
@@ -39,8 +39,10 @@ vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
     store.order.push('clear-journal')
   },
   depositAddressOf: async () => 'yNewDepositAddress',
-  createIdentityFromMnemonic: async (_sdk: unknown, o: { username?: string | null }) => {
+  createIdentityFromMnemonic: async (_sdk: unknown, o: { username?: string | null; onDeposit?: (duffs: number) => void }) => {
     store.createdWith.push(o.username ?? null)
+    store.onDeposit = o.onDeposit ?? null
+    if (store.hold) await new Promise(() => undefined)
     return { identityId: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec', key: { limits: {} } }
   },
 }))
@@ -230,6 +232,25 @@ describe('CreateIdentityFlow: the username picked at sign-up', () => {
     expect(store.createdWith).toEqual([null])
     expect(ctl.registerUsername).not.toHaveBeenCalled()
     expect(onDone.mock.calls[0]![0]).not.toHaveProperty('username')
+  })
+
+  it('keeps the address and says what is missing until the deposit is enough, then stops asking for one', async () => {
+    store.hold = true
+    try {
+      await createWith(null, vi.fn())
+      const hint = (): string => host.querySelector('[data-testid="fund-hint"]')?.textContent ?? ''
+      const otherWays = (): Element | null => host.querySelector('[data-testid="fund-other-ways"]')
+      expect(hint()).toContain('It sees your deposit by itself')
+      act(() => store.onDeposit!(500_000))
+      expect(hint()).toContain('Send at least 0.015 DASH more to the same address')
+      expect(otherWays()).not.toBeNull()
+      act(() => store.onDeposit!(2_000_000))
+      expect(hint()).toContain('Your deposit is here')
+      expect(otherWays()).toBeNull()
+      expect(host.textContent).not.toContain('Fund your identity')
+    } finally {
+      store.hold = false
+    }
   })
 
   it('a resumed creation keeps the name it picked, for its passkey', async () => {

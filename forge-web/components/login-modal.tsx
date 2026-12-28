@@ -630,7 +630,7 @@ function useWalletV2(limitedKeys: boolean): boolean | null {
 export const DASHPAY_GOOGLE_PLAY = 'https://play.google.com/store/apps/details?id=hashengineering.darkcoin.wallet'
 export const DASHPAY_APP_STORE = 'https://apps.apple.com/app/id1206647026'
 
-/** Mainnet's way in for someone without DashPay: install it and create a username there, then scan Forge's code. */
+/** For someone without DashPay: install it (on testnet, its Android testnet build) and create a username there, then scan Forge's code. */
 function GetDashPayView({ onHaveIt }: { onHaveIt: () => void }): JSX.Element {
   const store = 'inline-flex items-center justify-center rounded-md border border-anvil-300 px-3 py-2 text-dense font-medium hover:border-forge-400 dark:border-anvil-700'
   return (
