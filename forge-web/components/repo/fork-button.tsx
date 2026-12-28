@@ -198,8 +198,11 @@ export function ForkDialog({
   }, [plan.data, copyTo, refs, normalized, parent.name, description, defaults.defaultBranch])
 
   const submitLabel = check?.kind === 'resume' ? 'Finish the fork' : check?.kind === 'ready' ? 'Copy to your fork' : 'Sign & fork'
-  const goToFork = (forkName: string, created = false): void =>
+  // Closed first: the fork's page may be drawn in place of this one, with the dialog still over it.
+  const goToFork = (forkName: string, created = false): void => {
+    onClose()
     router.push(then ? then({ owner, name: forkName }) : `/repo/?owner=${encodeURIComponent(owner)}&name=${encodeURIComponent(forkName)}${created ? '&created=1' : ''}`)
+  }
 
   const run = async (): Promise<void> => {
     if (!sdk || !signer || pending || nameError !== null || descriptionError !== null || check?.kind === 'taken') return
@@ -219,7 +222,7 @@ export function ForkDialog({
       // Every document of the fork shows in one toast, with their total (QW3-039). A fork that
       // could copy no branches did not finish: its toast says so.
       const result = await spendAction(
-        { running: `Forking ${parent.name}…`, done: `Forked ${parent.name} as ${normalized}`, failed: `Fork of ${parent.name} stopped part-way` },
+        { running: `Forking ${parent.name}…`, done: check?.kind === 'ready' ? `Copied more of ${parent.name} to ${normalized}` : `Forked ${parent.name} as ${normalized}`, failed: `Fork of ${parent.name} stopped part-way` },
         async (tag) => {
           const r = await forkRepoV2(
             sdk,
@@ -256,6 +259,8 @@ export function ForkDialog({
   const adding = check?.kind === 'resume' || check?.kind === 'ready'
   // Until the name is checked, neither a price nor "you already have one" is known.
   const checking = check === null && checkError === null && nameError === null && !typed
+  // An existing fork has its repository, maintainer and config.
+  const writes = (check?.kind === 'ready' ? 0 : 3) + (p?.manifests.length ?? 0) + refs.length
   const copyable = (p?.manifests ?? []).filter((m) => !p?.onPlatform.has(m.packHash))
   const toCopy = copyTo ? copyable : []
   // Stored settings this tab cannot open: never fall back to by-reference without being asked.
@@ -287,9 +292,15 @@ export function ForkDialog({
         <Field label="Fork name" htmlFor="fork-name" hint="Lowercase; letters, digits, and . _ - (max 63). Permanent.">
           <Input id="fork-name" value={name} onChange={(e) => {
             setName(e.target.value)
-            setCheck(null)
-            setCopyMore(false)
             setTyped(true)
+            // Only another name is checked again: a trailing space keeps what is known of this one.
+            if (sameName(e.target.value, name)) return
+            setCheck(null)
+            setCheckError(null)
+            if (copyMore) {
+              setCopyMore(false)
+              setDefaultOnly(true)
+            }
           }} className="font-mono" spellCheck={false} disabled={pending} />
         </Field>
         {nameError ? <p className="-mt-1 text-[12px] text-danger-700 dark:text-danger-400">{nameError}</p> : null}
@@ -371,9 +382,9 @@ export function ForkDialog({
                   </label>
                 ) : null}
                 <p className="text-dense text-anvil-700 dark:text-anvil-200" data-testid="fork-plan">
-                  Repository, maintainer and config, {plural(p.manifests.length, 'pack manifest')}{' '}
+                  {check?.kind === 'ready' ? 'Up to' : 'Repository, maintainer and config,'} {plural(p.manifests.length, 'pack manifest')}{' '}
                   {copyTo && toCopy.length > 0 ? `(${toCopy.length} copied to ${copyTo.name}, ${formatBytes(toCopy.reduce((n, m) => n + m.sizeBytes, 0))})` : 'by reference'}, and {copiedRefs(refs)} copied:{' '}
-                  {plural(3 + p.manifests.length + refs.length, 'signed write')}, {forkDuration(3 + p.manifests.length + refs.length)}.
+                  {check?.kind === 'ready' ? 'at most ' : ''}{plural(writes, 'signed write')}, {forkDuration(writes)}.
                 </p>
                 {defaultOnly && refs.length === 0 && p.refs.length > 0 && p.unreferenceable.length === 0 ? (
                   <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="fork-no-default">
@@ -472,6 +483,15 @@ export function ForkDialog({
       </div>
     </Dialog>
   )
+}
+
+/** Whether two spellings are one repo name (neither is, when invalid). */
+function sameName(a: string, b: string): boolean {
+  try {
+    return normalizeRepoName(a) === normalizeRepoName(b)
+  } catch {
+    return false
+  }
 }
 
 /** How many of `refs` are branches. */

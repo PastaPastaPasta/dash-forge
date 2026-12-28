@@ -140,6 +140,27 @@ describe('a fork that exists already', () => {
     await act(async () => button('Open your fork').click())
     expect(state.fork).not.toHaveBeenCalled()
     expect(state.push).toHaveBeenCalledWith('/repo/?owner=me&name=repo')
+    // Closed, so it is not left over the fork's page.
+    expect(host.querySelector('#fork-name')).toBeNull()
+  })
+
+  it('keeps what it knows of a name through a trailing space, and goes back to the main branch only for another name', async () => {
+    state.check.mockImplementation(async (_sdk: unknown, _parent: unknown, _owner: string, name: string) => (name === 'repo' ? { kind: 'ready', repoId: 'f' } : { kind: 'free' }))
+    await render()
+    const type = async (text: string): Promise<void> => {
+      const input = host.querySelector<HTMLInputElement>('#fork-name')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => vi.advanceTimersByTimeAsync(301))
+    }
+    await type('repo ')
+    expect(button('Open your fork')).toBeTruthy()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="fork-copy-more"]')!.click())
+    await type('other')
+    expect(button('Sign & fork').disabled).toBe(false)
+    expect(host.querySelector<HTMLInputElement>('[data-testid="fork-default-only"]')?.checked).toBe(true)
   })
 
   it('takes the parent’s other branches when asked, priced as the most it can cost', async () => {
@@ -149,6 +170,7 @@ describe('a fork that exists already', () => {
     expect(host.querySelector('[data-testid="cost"]')).not.toBeNull()
     expect(host.querySelector<HTMLInputElement>('[data-testid="fork-default-only"]')?.checked).toBe(false)
     expect(host.textContent).toContain('it costs at most the price below')
+    expect(host.querySelector('[data-testid="fork-plan"]')?.textContent).toMatch(/^Up to 2 pack manifests by reference, and no branches copied: at most 2 signed writes/)
     await act(async () => button('Copy to your fork').click())
     expect(state.fork.mock.calls[0]![3]).toMatchObject({ name: 'repo', defaultBranchOnly: false })
   })

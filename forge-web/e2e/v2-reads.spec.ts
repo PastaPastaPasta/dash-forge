@@ -190,6 +190,7 @@ test.describe('forge-v2 read paths (devnet fixture)', () => {
     await waitForRepoResolved(page)
     const empty = page.getByRole('region', { name: 'Empty repository' })
     await expectLanded(page, empty)
+    await empty.getByText('Is this your repo? Push to it').click()
     await expect(empty.getByText(/^git remote add forge dash:\/\/[1-9A-HJ-NP-Za-km-z]{40,44} && git .* push forge HEAD:refs\/heads\/main$/)).toBeVisible()
   })
 
