@@ -170,7 +170,11 @@ export function ForkDialog({
           }
           setCheck(c)
         },
-        (e) => live && setCheckError(errorMessage(e)),
+        (e) => {
+          if (!live) return
+          setCheck(null)
+          setCheckError(errorMessage(e))
+        },
       )
     }, 300)
     return () => {
@@ -222,7 +226,9 @@ export function ForkDialog({
       // Every document of the fork shows in one toast, with their total (QW3-039). A fork that
       // could copy no branches did not finish: its toast says so.
       const result = await spendAction(
-        { running: `Forking ${parent.name}…`, done: check?.kind === 'ready' ? `Copied more of ${parent.name} to ${normalized}` : `Forked ${parent.name} as ${normalized}`, failed: `Fork of ${parent.name} stopped part-way` },
+        check?.kind === 'ready'
+          ? { running: `Copying from ${parent.name}…`, done: `Copied more of ${parent.name} to ${normalized}`, failed: `Copying from ${parent.name} stopped part-way` }
+          : { running: `Forking ${parent.name}…`, done: `Forked ${parent.name} as ${normalized}`, failed: `Fork of ${parent.name} stopped part-way` },
         async (tag) => {
           const r = await forkRepoV2(
             sdk,

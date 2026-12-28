@@ -730,14 +730,14 @@ function MermaidBlock({ source }: { source: string }): JSX.Element {
 }
 
 const HEADING_CLASS: Readonly<Record<number, string>> = {
-  1: 'mt-6 mb-3 first:mt-0 border-b border-anvil-200 pb-2 text-2xl dark:border-anvil-800',
-  2: 'mt-6 mb-3 first:mt-0 border-b border-anvil-200 pb-1.5 text-xl dark:border-anvil-800',
+  1: 'mt-6 mb-3 border-b border-anvil-200 pb-2 text-2xl dark:border-anvil-800',
+  2: 'mt-6 mb-3 border-b border-anvil-200 pb-1.5 text-xl dark:border-anvil-800',
 }
 
 function renderBlock(b: Block, key: string, slugs: Map<string, number>): ReactNode {
   switch (b.t) {
     case 'heading': {
-      const cls = HEADING_CLASS[b.level] ?? 'mt-5 mb-2 first:mt-0 text-lg'
+      const cls = HEADING_CLASS[b.level] ?? 'mt-5 mb-2 text-lg'
       const content = renderInline(b.c, key)
       // GitHub's anchors: slug, numbered on repeats, prefixed `user-content-`.
       const base = headingSlug(textOf(b.c))

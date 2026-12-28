@@ -333,7 +333,7 @@ function ReadmeSection({
       </div>
       <div className="px-5 py-4">
         {/\.(md|markdown)$/i.test(readme.name) ? (
-          <MarkdownView source={readme.text} images={images} repo={repo} />
+          <MarkdownView source={readme.text} images={images} repo={repo} className="[&>:first-child]:mt-0" />
         ) : (
           <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-anvil-700 dark:text-anvil-200">
             {readme.text}
