@@ -5,8 +5,8 @@
  * the tab is visible, and as soon as it is shown again (the reader was in a terminal). When a push
  * is there, `onPushed` re-reads the page. It pauses after {@link FIRST_PUSH_WAIT_MS} in view, and
  * showing the tab again starts it over. It ends after {@link MAX_RELOADS} re-reads that still found
- * nothing to show (a ref update this page cannot list): counted per repo for the tab, because a
- * private repo's re-read unmounts the page.
+ * nothing to show (a ref update this page cannot list). The count and the rest between re-reads are
+ * kept per repo for the tab, because a private repo's re-read unmounts the page.
  *
  * Returns whether it is still waiting, so the page says so only while it is true.
  */
@@ -23,7 +23,8 @@ export const FIRST_PUSH_WAIT_MS = 60 * 60_000
 export const RELOAD_REST_MS = 45_000
 export const MAX_RELOADS = 4
 
-const reloadsOf = new Map<string, number>()
+/** Per repo: re-reads spent, and when the next look may be. */
+const reloadsOf = new Map<string, { readonly count: number; readonly nextAt: number }>()
 
 export function useFirstPush(repo: RepoRef, enabled: boolean, onPushed: () => void): boolean {
   const { sdk, ready } = useSdk()
@@ -35,10 +36,10 @@ export function useFirstPush(repo: RepoRef, enabled: boolean, onPushed: () => vo
   useEffect(() => {
     if (!enabled || !ready || sdk === null) return
     let since = Date.now()
-    let next = since + FIRST_PUSH_POLL_MS / 2
+    let next = Math.max(since + FIRST_PUSH_POLL_MS / 2, reloadsOf.get(repoId)?.nextAt ?? 0)
     let cancelled = false
     let inFlight = false
-    const spent = (): boolean => (reloadsOf.get(repoId) ?? 0) >= MAX_RELOADS
+    const spent = (): boolean => (reloadsOf.get(repoId)?.count ?? 0) >= MAX_RELOADS
     setPaused(spent())
     const run = async (): Promise<void> => {
       const now = Date.now()
@@ -53,8 +54,8 @@ export function useFirstPush(repo: RepoRef, enabled: boolean, onPushed: () => vo
       try {
         const pushed = await hasAnyPush(sdk, latest.current.repo)
         if (!cancelled && pushed) {
-          reloadsOf.set(repoId, (reloadsOf.get(repoId) ?? 0) + 1)
           next = Date.now() + RELOAD_REST_MS
+          reloadsOf.set(repoId, { count: (reloadsOf.get(repoId)?.count ?? 0) + 1, nextAt: next })
           if (spent()) setPaused(true)
           latest.current.onPushed()
         }

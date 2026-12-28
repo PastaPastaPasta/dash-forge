@@ -38,9 +38,11 @@ import { withTimeout } from '@/lib/timeout'
 import {
   clearCreationJournal,
   createIdentityFromMnemonic,
+  discardCreationJournal,
   depositAddressOf,
   depositBalance,
   readCreationJournal,
+  sameCreation,
   IdentityNotCreatedError,
   MIN_DEPOSIT_DUFFS,
   type CreateStage,
@@ -134,6 +136,8 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
   }, [])
   // Cleared as soon as a run starts (start() empties it).
   const [discardWarning, setDiscardWarning] = useState<ReactNode>(null)
+  // The creation that question is about.
+  const askedAbout = useRef<CreationJournal | null>(null)
   // The username picked before the passkey, so the passkey is saved under it; a resumed creation keeps the one it picked.
   const [nameTyped, setNameTyped] = useState('')
   const [picked, setPicked] = useState<string | null>(null)
@@ -310,13 +314,14 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
   }
 
   const discard = async (): Promise<void> => {
-    // A creation that failed in this sheet has no `journal` state yet: read it.
-    const current = journal ?? (await readCreationJournal(network).catch(() => undefined))
-    if (!current) return
     try {
-      if (discardWarning === null) {
+      // Read again each time: a creation that failed in this sheet has no `journal` state yet, and
+      // another tab may have replaced the one the question was about.
+      const current = await withTimeout(readCreationJournal(network), STEP_MS, "Reading this browser's storage")
+      if (current && !(askedAbout.current && sameCreation(askedAbout.current, current))) {
         const held = await withTimeout(depositBalance(network, current), STEP_MS, 'Checking the deposit address').catch(() => -1)
         if (held !== 0) {
+          askedAbout.current = current
           setDiscardWarning(
             held > 0
               ? <>The deposit address still holds {(held / 1e8).toFixed(4)} DASH<FiatNote dash={held / 1e8} balance />. Discarding forgets this creation; only your 12 words can recover those funds. Discard anyway?</>
@@ -325,13 +330,19 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
           return
         }
       }
-      // Cleared only once the discard goes ahead: the question above is asked beside the error.
+      if (current && !(await withTimeout(discardCreationJournal(network, current), STEP_MS, "Updating this browser's storage"))) {
+        askedAbout.current = null
+        setDiscardWarning(null)
+        setError('Another tab changed this creation, so nothing was discarded. Press Discard again to check it.')
+        return
+      }
+      // Cleared only once the discard is done: the question above is asked beside the error.
+      askedAbout.current = null
       setError(null)
       setNotCreated(null)
       runWords.current = null
       storedKey.current = null
       run.current?.abort()
-      await withTimeout(clearCreationJournal(network), STEP_MS, "Updating this browser's storage")
       setJournal(null)
       setSeen(0)
       setDiscardWarning(null)

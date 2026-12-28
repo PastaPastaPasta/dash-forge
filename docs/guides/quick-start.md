@@ -232,7 +232,7 @@ It is safe to run again: an existing repository is reused (nothing written), a m
 
 Names are 1–63 characters: lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit. A directory name is folded to that form (`My Project` → `my-project`).
 
-You can also create a repository in the web app (**New → Repository**, with a cost preview). Under **Public**, **Turn on members-only content now** is ticked; untick it to skip. It needs your encryption key in the browser. On the empty repository page, copy the command under **Push an existing repository** and run it in your local repository. Leave the page open: it shows your code when the push arrives.
+You can also create a repository in the web app (**New → Repository**, with a cost preview). Under **Public**, **Turn on members-only content now** is ticked; untick it to skip. It needs your encryption key in the browser. On the empty repository page, copy the command under **Push an existing repository** and run it in your local repository. Leave the page open: it shows your code when the push arrives. If it has been open for over an hour, reload it.
 
 ---
 

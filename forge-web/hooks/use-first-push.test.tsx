@@ -79,14 +79,19 @@ describe('useFirstPush', () => {
     expect(waiting).toBe(false)
   })
 
-  it('keeps the count when a private repo’s re-read unmounts the page', async () => {
+  it('keeps the count and the rest when a private repo’s re-read unmounts the page', async () => {
     hasAnyPush.mockResolvedValue(true)
-    for (let i = 0; i < MAX_RELOADS + 3; i++) {
+    const remount = async (ms: number): Promise<void> => {
       show(true)
-      await pass(FIRST_PUSH_POLL_MS)
+      await pass(ms)
       act(() => root.unmount())
       root = createRoot(document.createElement('div'))
     }
+    await remount(FIRST_PUSH_POLL_MS)
+    expect(onPushed).toHaveBeenCalledTimes(1)
+    await remount(FIRST_PUSH_POLL_MS * 2)
+    expect(onPushed).toHaveBeenCalledTimes(1)
+    for (let i = 0; i < MAX_RELOADS + 3; i++) await remount(RELOAD_REST_MS + FIRST_PUSH_POLL_MS)
     expect(onPushed).toHaveBeenCalledTimes(MAX_RELOADS)
   })
 

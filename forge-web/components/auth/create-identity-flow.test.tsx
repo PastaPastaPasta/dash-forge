@@ -26,7 +26,7 @@ const ctl = vi.hoisted(() => ({
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ controller: ctl, reloadVaults: () => undefined }),
 }))
-const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[], onDeposit: null as ((duffs: number) => void) | null, hold: false, fail: null as Error | null }))
+const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[], onDeposit: null as ((duffs: number) => void) | null, hold: false, fail: null as Error | null, swapOnDiscard: null as unknown }))
 vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/create-identity')>()),
   readCreationJournal: async () => store.journal,
@@ -38,6 +38,13 @@ vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
   clearCreationJournal: async () => {
     store.order.push('clear-journal')
     store.journal = null
+  },
+  discardCreationJournal: async (_network: unknown, agreed: { depositAddress: string }) => {
+    if (store.swapOnDiscard) store.journal = store.swapOnDiscard
+    store.swapOnDiscard = null
+    if ((store.journal as { depositAddress: string } | null)?.depositAddress !== agreed.depositAddress) return false
+    store.journal = null
+    return true
   },
   depositAddressOf: async () => 'yNewDepositAddress',
   createIdentityFromMnemonic: async (_sdk: unknown, o: { username?: string | null; onDeposit?: (duffs: number) => void }) => {
@@ -317,6 +324,29 @@ describe('CreateIdentityFlow: discarding an unfinished creation', () => {
     expect(store.balanceCalls[0]![2]).toBeUndefined()
     expect(host.textContent).toMatch(/The deposit address still holds 0\.0300 DASH/)
     expect(byText('Discard anyway')).toBeDefined()
+    store.journal = null
+  })
+
+  it('asks again about a creation another tab started since, and never deletes one it did not ask about', async () => {
+    act(() => root.unmount())
+    const pending = (depositAddress: string): unknown => ({ network: 'testnet', depositAddress, identityId: null, lockTxid: null, lockRaw: null, startedAt: 1 })
+    store.journal = pending('yFirst')
+    store.balanceCalls.length = 0
+    root = createRoot(host)
+    act(() => root.render(<CreateIdentityFlow onDone={() => undefined} />))
+    await flush()
+    await act(async () => byText('Discard this creation')!.click())
+    await flush()
+    store.journal = pending('ySecond')
+    await act(async () => byText('Discard anyway')!.click())
+    await flush()
+    expect(store.balanceCalls.map((c) => (c[1] as { depositAddress: string }).depositAddress)).toEqual(['yFirst', 'ySecond'])
+    expect(store.journal).toEqual(pending('ySecond'))
+    store.swapOnDiscard = pending('yThird')
+    await act(async () => byText('Discard anyway')!.click())
+    await flush()
+    expect(store.journal).toEqual(pending('yThird'))
+    expect(byText('Discard this creation')).toBeDefined()
     store.journal = null
   })
 })
