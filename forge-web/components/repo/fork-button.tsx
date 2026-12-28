@@ -270,7 +270,7 @@ export function ForkDialog({
       open
       onClose={pending ? () => undefined : onClose}
       title={`Fork ${parent.name}`}
-      description={forked ? `You already have a fork of ${parent.name}.` : lead ?? (copyTo ? "A new repository of yours, with its own copy of this one's files." : "A new repository of yours that points at this one's packs.")}
+      description={check?.kind === 'ready' ? `You already have a fork of ${parent.name}.` : lead ?? (copyTo ? "A new repository of yours, with its own copy of this one's files." : "A new repository of yours that points at this one's packs.")}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={pending}>

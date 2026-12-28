@@ -21,7 +21,7 @@ What a version number promises before 1.0 is described in [docs/VERSIONING.md](d
 
 - **Issues and pull requests with less in the way.** A review you have not submitted shows **Finish review** at the top of the pull request, on every tab. New issue, new pull request, label and milestone forms name the field that is missing when you press the button, instead of leaving it disabled. Issue and pull request lists show names without identity ids, and on a phone the select-all box shares a row with the state tabs. Each reviewer takes one row with their action beside the name. When a link names another repository while your mirror's runner key is not saved yet, the mirror page's command-line path takes you back to it with **Continue that setup**.
 
-- **A repository's front page gets to the point.** Clone shows one command at a time: **Dash remote**, or **Plain git** beside it. A visitor to an empty repo no longer sees push instructions, a Clone card or a highlighted Fork; signed out, the steps are folded under "Is this your repo? Push to it". A board's grouping, swimlanes and sort sit under **View options** next to the filter on every screen, with a count when any is changed. On a phone, all five repo tabs fit a 430-pixel screen.
+- **A repository's front page gets to the point.** Clone shows one command at a time: **Dash remote**, or **Plain git** beside it. A visitor to an empty repo no longer sees push instructions, a Clone card or a highlighted Fork; signed out, the steps are folded under "Is this your repo? Push to it". A board's grouping, swimlanes and sort sit under **View options** next to the filter on every screen, with a count when any is changed. On a phone, the five tabs a visitor sees fit a 430-pixel screen.
 
 ### Added
 
