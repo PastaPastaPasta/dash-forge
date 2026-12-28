@@ -182,6 +182,7 @@ export {
   findBranch,
   headOidsOf,
   isDiverged,
+  hasCode,
   isLive,
   isPublicRef,
   matchesRefQuery,

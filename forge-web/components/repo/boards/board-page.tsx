@@ -408,21 +408,16 @@ function BoardLoaded({ home, addr, state, spec }: { home: RepoHome; addr: RepoAd
       />
 
       {/* Filter bar */}
-      <FilterBox q={view.q} placeholder={filterPlaceholder(spec)} onChange={(q) => setParams({ q })} />
-      {unresolved.length > 0 ? (
-        <p role="note" className="-mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="board-query-unresolved">
-          Not applied: {unresolved.join(' ')}. {unresolved.length === 1 ? 'It names' : 'They name'} nothing on this board.
-        </p>
-      ) : null}
-      {usesMe && identity === null ? <p className="-mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">Sign in to filter by @me.</p> : null}
-
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-dense">
+        <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+          <FilterBox q={view.q} placeholder={filterPlaceholder(spec)} onChange={(q) => setParams({ q })} />
+        </div>
         <button
           type="button"
           aria-expanded={optionsOpen}
           aria-controls="board-view-options"
           onClick={() => setOptionsOpen((o) => !o)}
-          className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-anvil-300 px-2.5 text-anvil-700 dark:border-anvil-700 dark:text-anvil-200 coarse:min-h-11 sm:hidden"
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-anvil-300 px-2.5 text-anvil-700 dark:border-anvil-700 dark:text-anvil-200 coarse:min-h-11"
           data-testid="view-options-toggle"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
@@ -435,10 +430,10 @@ function BoardLoaded({ home, addr, state, spec }: { home: RepoHome; addr: RepoAd
           ) : null}
           <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', optionsOpen && 'rotate-180')} aria-hidden />
         </button>
-        <span className="ml-auto text-[12px] tabular-nums text-anvil-500 dark:text-anvil-400 sm:order-last" data-testid="board-shown-count">
+        <span className="ml-auto text-[12px] tabular-nums text-anvil-500 dark:text-anvil-400 sm:ml-0" data-testid="board-shown-count">
           {rows.length === 1 ? '1 item' : `${rows.length} items`}
         </span>
-        <div id="board-view-options" className={cn('basis-full flex-wrap items-center gap-x-3 gap-y-2 sm:contents', optionsOpen ? 'flex' : 'hidden')} data-testid="view-options">
+        <div id="board-view-options" className={cn('basis-full flex-wrap items-center gap-x-3 gap-y-2', optionsOpen ? 'flex' : 'hidden')} data-testid="view-options">
           {!viewsCoverLayouts(spec) || view.layout !== base.layout ? (
             <LayoutPicker value={view.layout} onChange={(layout) => setParams({ layout: layout === base.layout ? null : layout })} />
           ) : null}
@@ -452,6 +447,13 @@ function BoardLoaded({ home, addr, state, spec }: { home: RepoHome; addr: RepoAd
           </label>
         </div>
       </div>
+
+      {unresolved.length > 0 ? (
+        <p role="note" className="-mt-1 text-[12px] text-caution-700 dark:text-caution-400" data-testid="board-query-unresolved">
+          Not applied: {unresolved.join(' ')}. {unresolved.length === 1 ? 'It names' : 'They name'} nothing on this board.
+        </p>
+      ) : null}
+      {usesMe && identity === null ? <p className="-mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">Sign in to filter by @me.</p> : null}
 
       <IterationStrip spec={spec} view={view} state={state} onMove={setBulk} />
 
@@ -663,7 +665,7 @@ function BoardWriteCost({ sealed }: { sealed: boolean }): JSX.Element {
 }
 
 /**
- * How many of the view options the phone folds away are in force, shown on their toggle: a layout
+ * How many of the folded view options are in force, shown on their toggle: a layout
  * other than the saved view's, and grouping, swimlanes, sort, roadmap dates or Only archived other
  * than a plain board's.
  */

@@ -15,6 +15,7 @@ import Link from 'next/link'
 import { Check, ChevronDown, Copy, Download, TerminalSquare } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
+import { onTabListKeyDown } from '@/components/ui/tablist'
 import { useBrowseReader } from '@/hooks/use-browse-reader'
 import type { RepoAddress } from '@/hooks/use-query-param'
 import { ACTIVE_NETWORK } from '@/lib/constants'
@@ -44,6 +45,13 @@ const ROW_LABEL = 'text-[11px] font-medium uppercase tracking-wide text-anvil-50
 
 const HELP_LINK = 'hit-area font-medium text-forge-700 underline underline-offset-2 hover:text-forge-800 dark:text-forge-400 dark:hover:text-forge-300'
 
+/** The two ways to clone a public repo where the build names a gateway: one command shows at a time. */
+type CloneWay = 'dash' | 'git'
+const CLONE_WAYS: readonly { readonly key: CloneWay; readonly label: string }[] = [
+  { key: 'dash', label: 'Dash remote' },
+  { key: 'git', label: 'Plain git' },
+]
+
 /** `folded`: starts as its one-line header, which opens it (phones). */
 export function CloneBox({ home, addr, selected, folded = false }: { home: RepoHome; addr: RepoAddress; selected: SelectedRef; folded?: boolean }): JSX.Element {
   const cmd = repoCommands(addr.owner, addr.name)
@@ -53,6 +61,10 @@ export function CloneBox({ home, addr, selected, folded = false }: { home: RepoH
   const gateway = GATEWAY !== null && home.repo.visibility === 'public' ? GATEWAY : null
   const moreId = useId()
   const bodyId = useId()
+  const waysId = useId()
+  const [way, setWay] = useState<CloneWay>('dash')
+  const panel = (key: CloneWay) =>
+    gateway === null ? {} : { role: 'tabpanel', id: `${waysId}-${key}-panel`, 'aria-labelledby': `${waysId}-${key}`, hidden: way !== key }
   const title = (
     <>
       <TerminalSquare className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden /> Clone
@@ -84,14 +96,39 @@ export function CloneBox({ home, addr, selected, folded = false }: { home: RepoH
         </div>
       )}
       <div id={bodyId} hidden={!open} className="space-y-2.5 border-t border-anvil-200 p-3 dark:border-anvil-800">
-        {gateway !== null ? <p className={ROW_LABEL}>Dash remote</p> : null}
-        <CommandBox text={cmd.gitClone} what="git clone command" />
-        <p className="text-[12px] text-anvil-600 dark:text-anvil-300">
-          {gateway !== null ? 'Verified from Dash Platform, no server. ' : null}Needs git-remote-dash · {install}
-        </p>
         {gateway !== null ? (
-          <div className="space-y-1 pt-1">
-            <p className={ROW_LABEL}>Plain git</p>
+          <div role="tablist" aria-label="Clone with" onKeyDown={onTabListKeyDown} className="flex rounded-md border border-anvil-300 p-0.5 dark:border-anvil-700">
+            {CLONE_WAYS.map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                id={`${waysId}-${key}`}
+                aria-selected={way === key}
+                aria-controls={`${waysId}-${key}-panel`}
+                tabIndex={way === key ? 0 : -1}
+                onClick={() => setWay(key)}
+                data-testid={`clone-way-${key}`}
+                className={cn(
+                  'flex-1 rounded px-2 py-1 text-[12px] coarse:min-h-11',
+                  way === key
+                    ? 'bg-anvil-200 font-medium text-anvil-900 dark:bg-anvil-800 dark:text-anvil-50'
+                    : 'text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div {...panel('dash')}>
+          <CommandBox text={cmd.gitClone} what="git clone command" />
+          <p className="mt-1.5 text-[12px] text-anvil-600 dark:text-anvil-300">
+            {gateway !== null ? 'Verified from Dash Platform, no server. ' : null}Needs git-remote-dash · {install}
+          </p>
+        </div>
+        {gateway !== null ? (
+          <div {...panel('git')}>
             <GatewayRow key={home.repo.repoId} gateway={gateway} home={home} addr={addr} />
           </div>
         ) : null}

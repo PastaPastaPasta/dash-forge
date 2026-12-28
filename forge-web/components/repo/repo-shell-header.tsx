@@ -64,11 +64,11 @@ export function RepoShellHeader({ addr, description }: { addr: RepoAddress; desc
               data-repo-tab={tab.key}
               aria-current={active ? 'page' : undefined}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-dense coarse:min-h-11',
+                'inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2 py-2 text-dense sm:px-3 coarse:min-h-11',
                 active ? 'border-forge-500 text-anvil-900 dark:text-anvil-50' : 'border-transparent text-anvil-600 dark:text-anvil-400',
               )}
             >
-              <Icon className="h-3.5 w-3.5" aria-hidden />
+              <Icon className="hidden h-3.5 w-3.5 sm:inline" aria-hidden />
               {tab.label}
             </Link>
           )

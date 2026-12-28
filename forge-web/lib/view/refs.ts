@@ -39,6 +39,11 @@ export function isLive(ref: ResolvedRef): boolean {
   return tipOidOf(ref) !== null
 }
 
+/** Whether a repo has any code to read or clone: a branch or tag with a tip. */
+export function hasCode(home: { readonly branches: readonly ResolvedRef[]; readonly tags: readonly ResolvedRef[] }): boolean {
+  return home.branches.some(isLive) || home.tags.some(isLive)
+}
+
 /** Whether a ref is public: everyone reads it, unlike a members-only one a member's session folded in. */
 export function isPublicRef(ref: ResolvedRef): boolean {
   return ref.audience === undefined
