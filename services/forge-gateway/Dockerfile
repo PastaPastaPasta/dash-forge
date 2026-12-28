@@ -10,7 +10,7 @@
 # Self-hosting: services/forge-gateway/docker-compose.yml and docs/hosting/forge-gateway.md.
 # Base images are pinned by digest; bump them deliberately (the same pins as forge-relay).
 
-FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS builder
+FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
 # tenderdash-proto needs protoc >= 25; Debian's is older, so take the pinned upstream zip and
 # check it against the same digests .github/workflows/release.yml pins.
 ARG PROTOC_VERSION=28.3
@@ -61,7 +61,7 @@ RUN apt-get update \
  && build-support/licenses/generate.sh /out-licenses \
  && rm /out-licenses/licenses/MUSL-COPYRIGHT
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 # git: `git http-backend` serves the mirrors and `git fetch` drives git-remote-dash.
 # fonts-dejavu-core: the text of the /og cards. curl: the container health check.
 RUN apt-get update \
