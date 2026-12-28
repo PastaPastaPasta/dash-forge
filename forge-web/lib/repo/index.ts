@@ -415,6 +415,7 @@ export {
   type RefUpdateInput,
 } from './push'
 export {
+  checkFork,
   checkForkName,
   findForks,
   forkManifest,
@@ -434,6 +435,7 @@ export {
   recordedPacks,
   syncDecision,
   syncFork,
+  type ForkCheck,
   type ForkNameCheck,
   type ForkProgress,
   type ForkResult,
