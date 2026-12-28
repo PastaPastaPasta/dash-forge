@@ -26,21 +26,35 @@ const ctl = vi.hoisted(() => ({
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ controller: ctl, reloadVaults: () => undefined }),
 }))
-const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[] }))
+const store = vi.hoisted(() => ({ journal: null as unknown, balanceCalls: [] as unknown[][], order: [] as string[], createdWith: [] as (string | null)[], onDeposit: null as ((duffs: number) => void) | null, hold: false, fail: null as Error | null, swapOnDiscard: null as unknown, held: 3_000_000 }))
 vi.mock('@/lib/auth/create-identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/create-identity')>()),
   readCreationJournal: async () => store.journal,
   // The deposit is still on the address unless the saved lock is counted as spent.
   depositBalance: async (...args: unknown[]) => {
     store.balanceCalls.push(args)
-    return (args[2] as { countLock?: boolean } | undefined)?.countLock ? 0 : 3_000_000
+    return (args[2] as { countLock?: boolean } | undefined)?.countLock ? 0 : store.held
   },
   clearCreationJournal: async () => {
     store.order.push('clear-journal')
+    store.journal = null
+  },
+  discardCreationJournal: async (_network: unknown, agreed: { depositAddress: string }) => {
+    if (store.swapOnDiscard) store.journal = store.swapOnDiscard
+    store.swapOnDiscard = null
+    if ((store.journal as { depositAddress: string } | null)?.depositAddress !== agreed.depositAddress) return false
+    store.journal = null
+    return true
   },
   depositAddressOf: async () => 'yNewDepositAddress',
-  createIdentityFromMnemonic: async (_sdk: unknown, o: { username?: string | null }) => {
+  createIdentityFromMnemonic: async (_sdk: unknown, o: { username?: string | null; onDeposit?: (duffs: number) => void }) => {
     store.createdWith.push(o.username ?? null)
+    store.onDeposit = o.onDeposit ?? null
+    if (store.fail) {
+      o.onDeposit?.(3_000_000)
+      throw store.fail
+    }
+    if (store.hold) await new Promise(() => undefined)
     return { identityId: 'GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec', key: { limits: {} } }
   },
 }))
@@ -232,6 +246,56 @@ describe('CreateIdentityFlow: the username picked at sign-up', () => {
     expect(onDone.mock.calls[0]![0]).not.toHaveProperty('username')
   })
 
+  it('keeps the address and says what is missing until the deposit is enough, then stops asking for one', async () => {
+    store.hold = true
+    try {
+      await createWith(null, vi.fn())
+      const hint = (): string => host.querySelector('[data-testid="fund-hint"]')?.textContent ?? ''
+      const otherWays = (): Element | null => host.querySelector('[data-testid="fund-other-ways"]')
+      expect(hint()).toContain('It sees your deposit by itself')
+      act(() => store.onDeposit!(500_000))
+      expect(hint()).toContain('Send at least 0.015 DASH more to the same address')
+      expect(otherWays()).not.toBeNull()
+      act(() => store.onDeposit!(2_000_000))
+      expect(hint()).toContain('Your deposit is here')
+      expect(otherWays()).toBeNull()
+      expect(host.textContent).not.toContain('Fund your identity')
+    } finally {
+      store.hold = false
+    }
+  })
+
+  it('shows the new deposit address after a failed creation is discarded and started again', async () => {
+    const { IdentityNotCreatedError } = await vi.importActual<typeof import('@/lib/auth/create-identity')>('@/lib/auth/create-identity')
+    store.fail = new IdentityNotCreatedError(NEW_ID, 'refused', { kind: 'partly', remaining: 1n })
+    await createWith(null, vi.fn())
+    expect(host.querySelector('[data-testid="fund-other-ways"]')).toBeNull()
+    store.journal = { network: 'testnet', depositAddress: 'yNewDepositAddress', identityId: null, lockTxid: null, startedAt: 1 }
+    await act(async () => byText('Discard this creation')!.click())
+    for (let i = 0; i < 5; i++) await flush()
+    store.fail = null
+    store.hold = true
+    try {
+      await act(async () => byText('Discard anyway')!.click())
+      await vi.waitFor(async () => {
+        await flush()
+        if (!byText('Reveal recovery phrase')) throw new Error('no new words yet')
+      })
+      for (let i = 0; i < 10; i++) await flush()
+      act(() => byText('Reveal recovery phrase')!.click())
+      act(() => byText('I wrote them down')!.click())
+      for (const p of [0, 5, 11]) act(() => type(host.querySelector<HTMLInputElement>(`#quiz-${p}`)!, WORDS[p]!))
+      await act(async () => byText('Continue')!.click())
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="create-username-skip"]')!.click())
+      await act(async () => byText('Continue to funding')!.click())
+      for (let i = 0; i < 5; i++) await flush()
+      expect(host.querySelector('[data-testid="fund-other-ways"]')).not.toBeNull()
+      expect(host.querySelector('[data-testid="fund-hint"]')!.textContent).toContain('It sees your deposit by itself')
+    } finally {
+      store.hold = false
+    }
+  })
+
   it('a resumed creation keeps the name it picked, for its passkey', async () => {
     act(() => root.unmount())
     store.journal = { network: 'devnet', depositAddress: 'yNewDepositAddress', identityId: null, lockTxid: null, lockRaw: null, startedAt: 1, username: 'alice2' }
@@ -261,5 +325,61 @@ describe('CreateIdentityFlow: discarding an unfinished creation', () => {
     expect(host.textContent).toMatch(/The deposit address still holds 0\.0300 DASH/)
     expect(byText('Discard anyway')).toBeDefined()
     store.journal = null
+  })
+
+  const pending = (depositAddress: string, lockTxid: string | null = null): unknown => ({ network: 'testnet', depositAddress, identityId: null, lockTxid, lockRaw: null, startedAt: 1 })
+  const open = async (journal: unknown): Promise<void> => {
+    act(() => root.unmount())
+    store.journal = journal
+    root = createRoot(host)
+    act(() => root.render(<CreateIdentityFlow onDone={() => undefined} />))
+    await flush()
+  }
+  const press = async (label: string): Promise<void> => {
+    await act(async () => byText(label)!.click())
+    await flush()
+  }
+
+  it('shows a creation another tab started since, and discards nothing until asked about that one', async () => {
+    await open(pending('yFirst'))
+    await press('Discard this creation')
+    store.journal = pending('ySecond')
+    await press('Discard anyway')
+    expect(store.journal).toEqual(pending('ySecond'))
+    expect(host.textContent).toContain('Another tab started a different creation')
+    expect(host.querySelector('[data-testid="create-resume"]')!.textContent).toContain('ySecond')
+    await press('Discard this creation')
+    expect(store.journal).toEqual(pending('ySecond'))
+    // Replaced between the last read and the delete: still not deleted.
+    store.swapOnDiscard = pending('yThird')
+    await press('Discard anyway')
+    expect(store.journal).toEqual(pending('yThird'))
+    expect(byText('Discard this creation')).toBeDefined()
+    store.journal = null
+  })
+
+  it('asks before forgetting a locked deposit, whose address reads empty', async () => {
+    store.held = 0
+    try {
+      await open(pending('yLocked', 'ab'))
+      await press('Discard this creation')
+      expect(store.journal).toEqual(pending('yLocked', 'ab'))
+      expect(host.textContent).toContain('Your deposit is already locked for this identity')
+      // Another tab broadcasts the lock after the question about the balance.
+      store.held = 3_000_000
+      await open(pending('yFunded'))
+      await press('Discard this creation')
+      expect(host.textContent).toContain('still holds 0.0300 DASH')
+      store.journal = pending('yFunded', 'cd')
+      store.held = 0
+      await press('Discard anyway')
+      expect(store.journal).toEqual(pending('yFunded', 'cd'))
+      expect(host.textContent).toContain('Your deposit is already locked for this identity')
+      await press('Discard anyway')
+      expect(store.journal).toBeNull()
+    } finally {
+      store.held = 3_000_000
+      store.journal = null
+    }
   })
 })

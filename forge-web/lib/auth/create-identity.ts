@@ -42,7 +42,7 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 
 import type { Network } from '../constants'
 import type { GroupTrust } from '../deployments'
-import { idbDelete, idbGet, idbPut } from '../idb'
+import { idbDelete, idbGet, idbPut, idbUpdate } from '../idb'
 import { authSdk, isAbort, sleep } from '../sdk/facade'
 import { evoSdkService } from '../sdk/service'
 import { isStaleConnectionError } from '../sdk/unreachable'
@@ -94,6 +94,25 @@ export function readCreationJournal(network: Network): Promise<CreationJournal |
 
 export function clearCreationJournal(network: Network): Promise<void> {
   return idbDelete('journal', journalKey(network))
+}
+
+/** Whether two records are the same creation at the same point: another tab may replace one, or broadcast its lock. */
+export function sameCreation(a: CreationJournal, b: CreationJournal): boolean {
+  return a.depositAddress === b.depositAddress && a.lockTxid === b.lockTxid
+}
+
+/**
+ * Forget the creation the user agreed to discard, and only that one: false, deleting nothing, when
+ * the record is no longer `agreed`. Read and deleted in one transaction.
+ */
+export async function discardCreationJournal(network: Network, agreed: CreationJournal): Promise<boolean> {
+  const key = journalKey(network)
+  let ok = true
+  await idbUpdate<CreationJournal>('journal', key, (current) => {
+    ok = current === undefined || sameCreation(current, agreed)
+    return ok ? [[key, undefined]] : []
+  })
+  return ok
 }
 
 /**

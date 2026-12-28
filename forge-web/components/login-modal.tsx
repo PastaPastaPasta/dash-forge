@@ -40,8 +40,8 @@ import { Button } from '@/components/ui/button'
 import { Field, Input, Textarea } from '@/components/ui/input'
 import { ErrorBox, GroupNotice, useProtection } from '@/components/auth/protection-fields'
 import { CreateIdentityFlow, type CreatedIdentity } from '@/components/auth/create-identity-flow'
-import { TestCreditsBadge, isTestNetwork } from '@/components/ui/test-credits'
-import { WalletConnectFlow } from '@/components/auth/wallet-connect-flow'
+import { isTestNetwork } from '@/components/ui/test-credits'
+import { DASHPAY_TESTNET_RELEASE, WalletConnectFlow } from '@/components/auth/wallet-connect-flow'
 import { Tile } from '@/components/auth/sign-in-tile'
 import { PasskeySignIn } from '@/components/auth/passkey-sign-in'
 import { DgHandoffFlow, type HandoffTarget } from '@/components/auth/dg-handoff-flow'
@@ -207,7 +207,7 @@ export function LoginModal(): JSX.Element {
       ) : null}
       {view === 'welcome' && created ? <WelcomeView created={created} onDone={close} /> : null}
       {view === 'get-dashpay' ? <GetDashPayView onHaveIt={() => setView('wallet')} /> : null}
-      {view === 'wallet' ? <WalletConnectFlow onDone={close} onUnlock={toUnlock} onGetDashPay={ACTIVE_NETWORK.network === 'mainnet' ? () => setView('get-dashpay') : undefined} /> : null}
+      {view === 'wallet' ? <WalletConnectFlow onDone={close} onUnlock={toUnlock} onGetDashPay={ACTIVE_NETWORK.network !== 'devnet' ? () => setView('get-dashpay') : undefined} /> : null}
       {view === 'wallet-renew' || view === 'wallet-replace' ? (
         <>
           <WalletConnectFlow mode={view === 'wallet-renew' ? 'renew' : 'login'} onDone={close} onUnlock={toUnlock} />
@@ -373,12 +373,14 @@ function ChooseView({ onPick, onDone }: { onPick: (v: View) => void; onDone: () 
               onClick={() => onPick('create')}
               pausedReason={pausedReason}
             />
-            <p data-testid="tile-create-cost" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-anvil-500 dark:text-anvil-400">
-              <TestCreditsBadge />
-              <span>
-                About {creditsAsDash(typicalIssueCredits())} DASH per issue<FiatNote dash={creditsToDash(typicalIssueCredits())} />, <PushCostShort network={network} />.
-              </span>
-            </p>
+            {/* Test DASH is free, and the tile says so: a price list here only delays the first step. */}
+            {isTestNetwork(network) ? null : (
+              <p data-testid="tile-create-cost" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-anvil-500 dark:text-anvil-400">
+                <span>
+                  About {creditsAsDash(typicalIssueCredits())} DASH per issue<FiatNote dash={creditsToDash(typicalIssueCredits())} />, <PushCostShort network={network} />.
+                </span>
+              </p>
+            )}
           </Fragment>
         )
       case 'passkey':
@@ -628,22 +630,36 @@ function useWalletV2(limitedKeys: boolean): boolean | null {
 export const DASHPAY_GOOGLE_PLAY = 'https://play.google.com/store/apps/details?id=hashengineering.darkcoin.wallet'
 export const DASHPAY_APP_STORE = 'https://apps.apple.com/app/id1206647026'
 
-/** Mainnet's way in for someone without DashPay: install it and create a username there, then scan Forge's code. */
+/** For someone without DashPay: install it (on testnet, its Android testnet build) and create a username there, then scan Forge's code. */
 function GetDashPayView({ onHaveIt }: { onHaveIt: () => void }): JSX.Element {
   const store = 'inline-flex items-center justify-center rounded-md border border-anvil-300 px-3 py-2 text-dense font-medium hover:border-forge-400 dark:border-anvil-700'
   return (
     <div className="space-y-4" data-testid="get-dashpay">
       <ol className="space-y-3 text-dense">
         <li>
-          <p className="font-medium">1. Install DashPay on your phone</p>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            <a data-testid="get-dashpay-android" href={DASHPAY_GOOGLE_PLAY} target="_blank" rel="noreferrer" className={store}>
-              Google Play
-            </a>
-            <a data-testid="get-dashpay-ios" href={DASHPAY_APP_STORE} target="_blank" rel="noreferrer" className={store}>
-              App Store
-            </a>
-          </div>
+          {ACTIVE_NETWORK.network === 'testnet' ? (
+            <>
+              <p className="font-medium">1. Install DashPay&apos;s testnet build on an Android phone</p>
+              <p className="mt-1 text-anvil-600 dark:text-anvil-300">
+                Download the file ending in <span className="font-mono">-testnet.apk</span>. It installs beside the store app.
+              </p>
+              <a data-testid="get-dashpay-testnet" href={DASHPAY_TESTNET_RELEASE} target="_blank" rel="noreferrer" className={cn(store, 'mt-2')}>
+                DashPay 12.1.0 downloads
+              </a>
+            </>
+          ) : (
+            <>
+              <p className="font-medium">1. Install DashPay on your phone</p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <a data-testid="get-dashpay-android" href={DASHPAY_GOOGLE_PLAY} target="_blank" rel="noreferrer" className={store}>
+                  Google Play
+                </a>
+                <a data-testid="get-dashpay-ios" href={DASHPAY_APP_STORE} target="_blank" rel="noreferrer" className={store}>
+                  App Store
+                </a>
+              </div>
+            </>
+          )}
         </li>
         <li>
           <p className="font-medium">2. Create your username in DashPay</p>

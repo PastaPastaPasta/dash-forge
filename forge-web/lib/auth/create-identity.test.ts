@@ -11,6 +11,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import { idbPut, resetMemoryStores } from '../idb'
 import type { GroupTrust } from '../deployments'
 import {
+  discardCreationJournal,
   CREATE_MIN_LOCK_CREDITS,
   IdentityNotCreatedError,
   createIdentityFromMnemonic,
@@ -584,6 +585,22 @@ describe('createOutcomeUnknown', () => {
   })
   it.each(['invalid signature', 'Failed to create identity: Protocol error: insufficient balance'])('definite refusal: %s', (m) => {
     expect(createOutcomeUnknown(new Error(m))).toBe(false)
+  })
+})
+
+describe('discardCreationJournal', () => {
+  const j = (over: Partial<CreationJournal> = {}): CreationJournal => ({ network: 'testnet', depositAddress: 'yA', identityId: null, lockTxid: null, lockRaw: null, startedAt: 1, ...over })
+
+  it('deletes the creation agreed to, and leaves one that replaced it or broadcast its lock since', async () => {
+    const put = (v: CreationJournal): Promise<void> => idbPut('journal', 'create-identity:testnet', v)
+    await put(j({ depositAddress: 'yB' }))
+    expect(await discardCreationJournal('testnet', j())).toBe(false)
+    expect((await readCreationJournal('testnet'))?.depositAddress).toBe('yB')
+    await put(j({ lockTxid: 'ab' }))
+    expect(await discardCreationJournal('testnet', j())).toBe(false)
+    expect((await readCreationJournal('testnet'))?.lockTxid).toBe('ab')
+    expect(await discardCreationJournal('testnet', j({ lockTxid: 'ab' }))).toBe(true)
+    expect(await readCreationJournal('testnet')).toBeUndefined()
   })
 })
 

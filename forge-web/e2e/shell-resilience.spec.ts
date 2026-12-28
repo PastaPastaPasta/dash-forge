@@ -1,6 +1,4 @@
 import { test, expect, type Page } from '@playwright/test'
-import { typicalIssueCredits } from '../lib/sdk/cost'
-import { creditsAsDash } from '../lib/view/format'
 import { atRoute, DEMO, ownerIs, repoUrl, waitForRepoResolved, skipWithoutFixture, showOtherWays } from './helpers'
 import { quorumGuardLong, quorumHeldMs } from './quorum-sync'
 
@@ -143,9 +141,9 @@ test.describe('signed-out writes (L-62)', () => {
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('heading', { name: 'Sign in to star this repo' })).toBeVisible({ timeout: 30_000 })
     await expect(dialog.getByTestId('signin-intent')).toContainText(/about 0\.000\d+ DASH/)
-    // The create tile quotes what the New issue form previews, not the stale 0.00062.
+    // The action's price is above; the ways in carry no price list of their own on a test network.
     await showOtherWays(dialog)
-    await expect(dialog.getByTestId('tile-create-cost')).toContainText(`${creditsAsDash(typicalIssueCredits())} DASH per issue`)
-    await expect(dialog.getByTestId('tile-create-cost')).not.toContainText('0.00062')
+    await expect(dialog.getByTestId('tile-create')).toContainText('free test DASH')
+    await expect(dialog.getByTestId('tile-create-cost')).toHaveCount(0)
   })
 })
