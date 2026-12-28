@@ -110,7 +110,7 @@ git clone https://git-forge.dashhq.org/<owner>/<repo>.git          # mainnet
 git clone https://testnet-git-forge.dashhq.org/<owner>/<repo>.git  # testnet
 ```
 
-`<owner>` is the identity id or the DPNS name. A repository's Clone card shows its line under **Plain git**.
+`<owner>` is the identity id or the DPNS name. Choose **Plain git** in a repository's Clone card to copy its line.
 
 - **It is centralized.** One server, run by dashhq, copies each repository from Dash Platform and serves it. It is a convenience, not part of Forge: `git clone dash://…` with git-remote-dash reads Platform directly and needs no server.
 - **Read only.** Push with `dash://`.
