@@ -7,7 +7,7 @@
  */
 
 import { usePathname } from '@/hooks/use-route'
-import { useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { GitBranch } from 'lucide-react'
 import Link from 'next/link'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
@@ -134,7 +134,7 @@ function ScaffoldBody({
   pendingDescription?: string
   onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
-  const { data, loading, error, cause, settled, ready, reload } = repoHome
+  const { data, loading, error, cause, settled, ready, reload: rereadHome } = repoHome
   // Not a list page's early home (`refsPending`): its own read is still going.
   const resolved = settled && error === null && data?.refsPending !== true ? data : undefined
   useEffect(() => {
@@ -144,6 +144,9 @@ function ScaffoldBody({
   // A private repo is re-read through the viewer's decryption session (or shown as sealed).
   // A repo this build hides is never opened: no membership, keys or content are read after it resolved.
   const privateHome = usePrivateHome(data?.hidden ? null : (data ?? null), addr)
+  const renew = useRef(privateHome?.renew)
+  renew.current = privateHome?.renew
+  const reload = useCallback<ReloadHome>((options) => rereadHome({ ...options, prepare: async (home) => renew.current?.(home) }), [rereadHome])
   const expiredLink = useExpiredLink()
 
   if (!addr.owner || (!addr.name && !addr.repoId)) {
@@ -191,7 +194,7 @@ function ScaffoldBody({
   if (error) {
     return (
       <>
-        <ErrorState message={error} cause={cause} onRetry={reload} />
+        <ErrorState message={error} cause={cause} onRetry={() => reload()} />
       </>
     )
   }

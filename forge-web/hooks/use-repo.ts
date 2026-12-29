@@ -30,7 +30,7 @@ import { retryUntil, retryWhileMissing } from '@/lib/view/retry'
 import { homeStage, startHomeStages, subscribeHomeStage } from '@/lib/view/home-progress'
 import type { HomeStage } from '@/lib/view/home-progress'
 import { useParam } from '@/hooks/use-query-param'
-import { forgetPrivateHome, refreshPrivateHome, rereadPrivateHome } from '@/hooks/use-private-home'
+import { forgetPrivateHome, refreshPrivateHome } from '@/hooks/use-private-home'
 import { onRepoContentWritten, repoKey, type RepoRef } from '@/lib/repo'
 import type { Network } from '@/lib/constants'
 import type { EvoSDK } from '@dashevo/evo-sdk'
@@ -62,6 +62,8 @@ export interface HomeReloadOptions {
    * home is in, and stays if the read fails, instead of giving way to an error.
    */
   readonly quiet?: boolean
+  /** With `quiet`: what else the page shows of the new home, read first. Its failure is the re-read's. */
+  readonly prepare?: (home: RepoHome) => Promise<void>
 }
 
 // NOTE for future write flows: anything that mutates what RepoHome composes (refs, config,
@@ -315,15 +317,21 @@ export function useRepoHome(
     const held = homeCacheKeys(key).map((k) => [k, homeCache.get(k), lastGood.get(k)] as const)
     for (const [k] of held) homeCache.delete(k)
     if (data !== null) invalidateBrowseContext(repoKey(data.repo))
+    let prepared = false
     if (quiet) {
       const again = readAgain.current()
-      if ((await again.promise.catch(() => null)) === null) {
+      const home = await again.promise.catch(() => null)
+      if (home === null) {
         for (const [k, entry, good] of held) {
           const now = homeCache.get(k)
           if (entry !== undefined && (now === undefined || now.settled?.value === null)) homeCache.set(k, entry)
           if (good !== undefined && lastGood.get(k)?.value === null) lastGood.set(k, good)
         }
         return false
+      }
+      if (showing.current === key && home.repo.visibility === 'private' && options.prepare !== undefined) {
+        prepared = await options.prepare(home).then(() => true, () => false)
+        if (!prepared && showing.current === key) return false
       }
       // The reader left meanwhile: the repo's next page, or the one now open, reads it again.
       if (showing.current !== key) {
@@ -336,13 +344,9 @@ export function useRepoHome(
       again.at = Date.now()
     }
     // A private repo's session, or a public one's members-key session: read afresh too.
-    let privateIn: Promise<boolean> | null = null
-    if (data !== null && options?.keepSession !== true) {
-      if (quiet && data.repo.visibility === 'private') privateIn = rereadPrivateHome(data.repo)
-      else forgetPrivateHome(data.repo)
-    }
+    if (data !== null && options?.keepSession !== true && !prepared) forgetPrivateHome(data.repo)
     rerun()
-    return privateIn ?? true
+    return true
   }, [key, data, rerun, sdk])
   // A page of the default branch alone may be joining a full home's read (recorded under its key).
   const stage = useSyncExternalStore(subscribeHomeStage, () => homeCacheKeys(key).map(homeStage).find((s) => s !== undefined), () => undefined)

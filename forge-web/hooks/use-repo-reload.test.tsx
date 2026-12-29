@@ -48,6 +48,13 @@ vi.mock('@/lib/repo/private-session', () => ({
   invalidatePrivateSession: (repo: { repoId: string }) => {
     for (const k of [...state.sessions.keys()]) if (k.startsWith(repo.repoId)) state.sessions.delete(k)
   },
+  // Opens a session as `loadPrivateSessionCached` does, and keeps it once `read` is in.
+  renewPrivateSession: async (_sdk: unknown, repo: { repoId: string }, _network: string, reader: string, _ops: unknown, read: (s: unknown) => Promise<unknown>) => {
+    const s = { id: `lane${++state.read}`, closed: false, resolution: { keys: new Map([[0, {}]]) } }
+    const out = await read(s)
+    state.sessions.set(`${repo.repoId}:${reader}`, s)
+    return out
+  },
   loadPrivateSessionCached: async (_sdk: unknown, repo: { repoId: string }, _network: string, reader: string) => {
     const key = `${repo.repoId}:${reader}`
     let s = state.sessions.get(key)
@@ -121,7 +128,7 @@ let member: string[] = []
 function Page(): null {
   const home = useRepoHome(ADDR)
   const priv = usePrivateHome(home.data ?? null, ADDR)
-  reload = home.reload
+  reload = (options) => home.reload({ ...options, prepare: async (next) => priv?.renew(next) })
   shows = home.error ?? home.data?.repo.repoId ?? ''
   if (priv !== null) member.push(priv.error ?? (priv.pending ? 'checking' : priv.home.private?.access === 'member' ? priv.home.private.session.id : 'sealed'))
   if (priv !== null && !priv.pending) keys.push(priv.home.repo.lane?.id ?? '')
@@ -248,7 +255,7 @@ describe('a quiet re-read (the first push arrived)', () => {
   })
 
   // Last: the private home stays in this file's module caches.
-  it('keeps a private repo’s page too, until its new home is in', async () => {
+  it('keeps a private repo’s page and its session until the new home is in', async () => {
     state.visibility = 'private'
     act(() => root.render(<Page />))
     await flush()
@@ -261,11 +268,18 @@ describe('a quiet re-read (the first push arrived)', () => {
       act(() => void (read = reload({ quiet: true })))
       await flush()
       expect(await read).toBe(!fails)
-      expect(new Set(member.slice(0, -1))).toEqual(new Set([first]))
-      if (fails) expect(member.at(-1)).toBe(first)
-      else expect(member.at(-1)).not.toBe(first)
+      if (fails) expect(new Set(member)).toEqual(new Set())
+      else expect([member[0], member.at(-1) === first]).toEqual([first, false])
+      expect(member).not.toContain('checking')
     }
-    // Leaving during the re-read ends it: the next visit's failed read is not hidden.
+    // A reload that comes in between is the one shown.
+    act(() => {
+      void (read = reload({ quiet: true }))
+      void reload()
+    })
+    await flush()
+    expect(await read).toBe(false)
+    // Leaving meanwhile: the next visit reads for itself, and shows its failure.
     act(() => void (read = reload({ quiet: true })))
     act(() => root.unmount())
     await flush()
@@ -273,21 +287,6 @@ describe('a quiet re-read (the first push arrived)', () => {
     state.privateFails = true
     root = createRoot(host)
     act(() => root.render(<Page />))
-    await flush()
-    expect(member.at(-1)).toBe('session read timed out')
-    state.privateFails = false
-    act(() => void reload())
-    await flush()
-    // So does a reload that comes in between.
-    act(() => {
-      void (read = reload({ quiet: true }))
-      void reload()
-    })
-    await flush()
-    expect(await read).toBe(false)
-    // A press of Retry shows what went wrong.
-    state.privateFails = true
-    act(() => void reload())
     await flush()
     expect(member.at(-1)).toBe('session read timed out')
   })
