@@ -32,9 +32,14 @@ export function readPullAhead(sdk: EvoSDK, repo: RepoRef, number: number, networ
   read.catch(() => undefined)
   drop()
   // Changed in another tab before the page takes it: the page reads the PR itself.
-  const stop = onPullChanged((c) => {
+  const unlisten = onPullChanged((c) => {
     if (c.network === network && c.repoId === repo.repoId && c.number === number) drop()
   })
+  const expiry = setTimeout(drop, AHEAD_MS)
+  const stop = (): void => {
+    clearTimeout(expiry)
+    unlisten()
+  }
   ahead = { key: keyOf(repo, number, network), at: Date.now(), read, stop }
 }
 

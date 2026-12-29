@@ -41,7 +41,9 @@ describe('a PR read ahead of its page', () => {
   it('is not used once it is old', () => {
     vi.useFakeTimers()
     readPullAhead(SDK, repo(), 3, 'testnet')
+    change.stopped = 0
     vi.advanceTimersByTime(30_000)
+    expect(change.stopped).toBe(1)
     expect(takePullAhead(repo(), 3, 'testnet')).toBeNull()
   })
 
