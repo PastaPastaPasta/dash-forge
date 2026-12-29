@@ -63,6 +63,7 @@ import { RecentPushBanner } from '@/components/repo/recent-push-banner'
 import { ownerLabel } from '@/lib/page-title'
 import { useOwnerName } from '@/components/org/owner-name'
 import { BeingMadePublicState } from '@/components/repo/conversion-status'
+import { UnfinishedFork } from '@/components/repo/unfinished-fork'
 import { FiatNote } from '@/components/ui/fiat-note'
 import { DOCS } from '@/lib/docs-links'
 import { PhoneCloneBox } from '@/components/repo/phone-clone'
@@ -137,11 +138,11 @@ export function RepoHomeContent({
   // The default branch was never pushed, but other refs were (a repo pushed only to feature
   // branches): never call it empty; list what it does have.
   const liveRefs = [...home.branches, ...home.tags].filter(isLive)
-  if (!tipOid && !refParam && liveRefs.length > 0) return <BeingMadePublicState home={home} empty={<DefaultBranchUnbornState home={home} addr={addr} />} loading={<LoadingBlock label="Reading this repo" />} />
+  const unborn = !refParam && liveRefs.length > 0 ? <DefaultBranchUnbornState home={home} addr={addr} /> : <EmptyRepoState home={home} addr={addr} branch={selected.name} reload={reload} />
 
   // A repo being made public has no public branch until its code is published: say so to everyone
   // rather than invite them to push to an empty repo (DESIGN §4.10).
-  if (!tipOid) return <BeingMadePublicState home={home} empty={<EmptyRepoState home={home} addr={addr} branch={selected.name} reload={reload} />} loading={<LoadingBlock label="Reading this repo" />} />
+  if (!tipOid) return <BeingMadePublicState home={home} empty={home.v2.forkOf ? <UnfinishedFork home={home} reload={reload} otherwise={unborn} /> : unborn} loading={<LoadingBlock label="Reading this repo" />} />
 
   return (
     <BrowseBoundary repo={home.repo} addr={addr} loading={cached}>

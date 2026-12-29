@@ -304,6 +304,20 @@ pub fn plan_refs(
         .collect()
 }
 
+/// `refs` with the default branch last: a fork is taken for finished once its default branch has
+/// a tip, so one stopped among its other branches must not have it yet. Parity: forge-web
+/// `defaultBranchLast`.
+#[must_use]
+pub fn default_branch_last(
+    refs: Vec<(String, String)>,
+    default_branch: &str,
+) -> Vec<(String, String)> {
+    let last = format!("refs/heads/{default_branch}");
+    let (tail, mut head): (Vec<_>, Vec<_>) = refs.into_iter().partition(|(name, _)| *name == last);
+    head.extend(tail);
+    head
+}
+
 /// What syncing a fork's branch with its parent's branch does (GitHub's "Sync fork").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -600,10 +614,13 @@ pub async fn fork_repo(
 
     let mut refs_written = Vec::new();
     let refs_plan = if unreferenceable.is_empty() {
-        plan_refs(
-            &svc.read_refs(parent).await?,
-            &svc.read_refs(&fork).await?,
-            default_branch_only.then_some(opts.default_branch.as_str()),
+        default_branch_last(
+            plan_refs(
+                &svc.read_refs(parent).await?,
+                &svc.read_refs(&fork).await?,
+                default_branch_only.then_some(opts.default_branch.as_str()),
+            ),
+            &opts.default_branch,
         )
     } else {
         Vec::new()
@@ -827,6 +844,32 @@ mod tests {
             vec![("refs/heads/new".to_string(), "cc".to_string())]
         );
         assert_eq!(plan_refs(&parent, &[], None).len(), 3);
+    }
+
+    #[test]
+    fn the_default_branch_is_copied_last() {
+        let refs = |names: &[&str]| -> Vec<(String, String)> {
+            names
+                .iter()
+                .map(|n| ((*n).to_string(), "aa".to_string()))
+                .collect()
+        };
+        let all = refs(&[
+            "refs/heads/a",
+            "refs/heads/main",
+            "refs/heads/z",
+            "refs/tags/main",
+        ]);
+        assert_eq!(
+            default_branch_last(all, "main"),
+            refs(&[
+                "refs/heads/a",
+                "refs/heads/z",
+                "refs/tags/main",
+                "refs/heads/main"
+            ])
+        );
+        assert!(default_branch_last(Vec::new(), "main").is_empty());
     }
 
     #[test]

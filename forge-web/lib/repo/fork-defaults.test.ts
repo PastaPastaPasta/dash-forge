@@ -72,7 +72,7 @@ describe('forkRepoV2 defaults', () => {
     expect(only.refsWritten).toEqual(['refs/heads/develop'])
     refWrites.length = 0
     const all = await forkRepoV2(sdk, auth, parent, { name: 'proj', defaultBranch: 'develop' })
-    expect(all.refsWritten).toEqual(['refs/heads/develop', 'refs/heads/master', 'refs/tags/v1'])
+    expect(all.refsWritten).toEqual(['refs/heads/master', 'refs/tags/v1', 'refs/heads/develop'])
     expect(refWrites).not.toContain('refs/mirror/pull/7/head')
   })
 })

@@ -39,7 +39,7 @@ vi.mock('./refs', async (orig) => ({
   resolveRefByHash: vi.fn(async () => (own.tip === null ? null : { refName: 'refs/heads/main', state: { state: 'resolved', oid: own.tip } })),
 }))
 
-const { checkFork, forkManifest, forkableRef, heldOnPlatform, planManifests, planRefs, planSyncManifests, recordedPacks, syncFork, withOwnCopy } = await import('./fork')
+const { checkFork, defaultBranchLast, forkManifest, forkableRef, heldOnPlatform, planManifests, planRefs, planSyncManifests, recordedPacks, syncFork, withOwnCopy } = await import('./fork')
 type ForkCopy = import('./fork').ForkCopy
 
 const FORGE: ForgeIds = { core: 'CORE', collab: 'COLLAB', community: 'COLLAB', group: 'G' }
@@ -279,6 +279,14 @@ describe('a fork\'s own copy', () => {
   it('drops a duplicate address and refuses an own address nobody else can read', () => {
     expect(withOwnCopy({ ...base, uris: ['ipfs://bafyx'] }, ['ipfs://bafyx']).uris).toEqual(['ipfs://bafyx'])
     expect(() => withOwnCopy({ ...base, uris: [] }, ['http://192.168.1.2/x'])).toThrow(/only public https/)
+  })
+})
+
+describe('defaultBranchLast', () => {
+  it('copies the default branch after everything else: a fork that has it is finished', () => {
+    const refs = ['refs/heads/a', 'refs/heads/main', 'refs/heads/z', 'refs/tags/main'].map((refName) => ({ refName }))
+    expect(defaultBranchLast(refs, 'main').map((r) => r.refName)).toEqual(['refs/heads/a', 'refs/heads/z', 'refs/tags/main', 'refs/heads/main'])
+    expect(defaultBranchLast([], 'main')).toEqual([])
   })
 })
 

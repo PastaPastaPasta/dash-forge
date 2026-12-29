@@ -12,7 +12,7 @@ import { useOrgMember } from '@/hooks/use-orgs'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Archive, Code2, GitFork, GitPullRequest, KanbanSquare, Lock, MessageSquare, MoreHorizontal, Settings, ShieldCheck, Tag, Users } from 'lucide-react'
-import { hasCode, type RepoHome } from '@/lib/view'
+import { hasCode, isLive, type RepoHome } from '@/lib/view'
 import { CopyLinkButton } from '@/components/ui/copy-link'
 import { Author } from '@/components/author'
 import { OwnerAuthor } from '@/components/org/owner-author'
@@ -58,6 +58,8 @@ function useMembersOnlyOpen(repo: RepoHome['repo']): { issues: number | null; pu
 function ForkedFrom({ home }: { home: RepoHome }): JSX.Element {
   const parent = useForkParent(home)
   const parentId = home.v2.forkOf ?? ''
+  // A fork still being copied (`unfinished-fork.tsx`) has nothing to propose yet.
+  const canPropose = home.refsPending === true || home.branches.some((b) => b.refName === `refs/heads/${home.defaultBranch}` && isLive(b))
   return (
     <p className="mt-1 flex flex-wrap items-center gap-1 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="forked-from">
       <GitFork className="h-3 w-3" aria-hidden /> forked from{' '}
@@ -68,14 +70,18 @@ function ForkedFrom({ home }: { home: RepoHome }): JSX.Element {
           <Link href={repoHref('/repo', { owner: parent.ownerId, name: parent.name })} className="font-mono hover:text-forge-800 dark:hover:text-forge-400">
             {parent.name}
           </Link>
-          <span aria-hidden>·</span>
-          <Link
-            href={contributeHref(parent, home.repo, forkHeadBranch(home))}
-            className="hit-area inline-flex items-center gap-1 text-forge-700 hover:underline dark:text-forge-400"
-            data-testid="fork-contribute"
-          >
-            <GitPullRequest className="h-3 w-3" aria-hidden /> Open a pull request to {parent.name}
-          </Link>
+          {canPropose ? (
+            <>
+              <span aria-hidden>·</span>
+              <Link
+                href={contributeHref(parent, home.repo, forkHeadBranch(home))}
+                className="hit-area inline-flex items-center gap-1 text-forge-700 hover:underline dark:text-forge-400"
+                data-testid="fork-contribute"
+              >
+                <GitPullRequest className="h-3 w-3" aria-hidden /> Open a pull request to {parent.name}
+              </Link>
+            </>
+          ) : null}
         </>
       ) : (
         <span className="font-mono">{shortId(parentId)}</span>
