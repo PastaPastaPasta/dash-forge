@@ -18,6 +18,7 @@ export function Author({
   className,
   fallbackName,
   nameOnly,
+  seenName,
 }: {
   identityId: string
   link?: boolean
@@ -26,8 +27,10 @@ export function Author({
   nameOnly?: boolean
   /** A self-chosen name (an organization's) shown, unlike a DPNS name, when the identity has none. */
   fallbackName?: string | null
+  /** The DPNS name this browser last showed for the identity, until it is read again. */
+  seenName?: string
 }): JSX.Element {
-  const dpns = useDpnsName(identityId)
+  const dpns = useDpnsName(identityId) ?? seenName
   const chosen = dpns === undefined ? fallbackName || undefined : undefined
   const name = dpns ?? chosen
   // Inside a thread's bot scope only: a verified bot carries a badge.

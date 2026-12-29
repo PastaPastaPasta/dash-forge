@@ -158,6 +158,58 @@ export function wasmPartUrls(url: URL, count: number): (string | URL)[] {
   return Array.from({ length: count }, (_, i) => url.href.replace(/\.wasm$/, `.${i}.wasm`))
 }
 
+/** Where a page notes the wasm this browser has downloaded: its first part's URL (content-hashed). */
+const SEEN_KEY = 'forge.sdkDownloaded.v1'
+/** A cached wasm is read well within this; past it the cache no longer holds it all. */
+const CACHED_MS = 2_500
+
+function seenUrl(): string | null {
+  try {
+    return localStorage.getItem(SEEN_KEY)
+  } catch {
+    return null
+  }
+}
+
+function noteSeen(url: string): void {
+  try {
+    if (localStorage.getItem(SEEN_KEY) !== url) localStorage.setItem(SEEN_KEY, url)
+  } catch {
+    // No storage: the next visit reads it as a first one does.
+  }
+}
+
+/**
+ * Compile the wasm from the browser's HTTP cache, when an earlier visit downloaded these very
+ * files: null when they are not (all) there any more, for {@link fetchAndCompile} to download. The
+ * parts are joined as blobs, so the compiler reads them natively: streaming 31 MB through the
+ * page's own code took the main thread a few tenths of a second while the page was starting. No
+ * progress is reported: nothing is downloaded.
+ */
+export async function compileCached(
+  parts: readonly (string | URL)[],
+  { fetchImpl = fetch, compile = compileResponse, cachedMs = CACHED_MS }: FetchWasmOptions & { readonly cachedMs?: number } = {},
+): Promise<WebAssembly.Module | null> {
+  if (seenUrl() !== String(parts[0])) return null
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), cachedMs)
+  const type = 'application/wasm'
+  try {
+    const blobs = await Promise.all(
+      parts.map(async (part) => {
+        const response = await fetchImpl(part, { cache: 'only-if-cached', mode: 'same-origin', signal: controller.signal })
+        if (!response.ok) throw new Error(`not cached (HTTP ${response.status})`)
+        return response.blob()
+      }),
+    )
+    return await compile(new Response(new Blob(blobs, { type }), { headers: { 'content-type': type } }))
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Waits before each automatic retry of a failed download (L-19). */
 export const DOWNLOAD_RETRY_MS: readonly number[] = [1_000, 3_000]
 
@@ -225,7 +277,13 @@ export function compileWasm(): Promise<WebAssembly.Module> {
     // `new URL` specifier is a URL, so the path is relative, not a package name).
     const url = new URL('../../node_modules/@dashevo/wasm-sdk/dist/raw/wasm_sdk_bg.wasm', import.meta.url)
     // Every failure names the download, so the connect's failure copy says what did not arrive.
-    const run = fetchAndCompileWithRetry(wasmPartUrls(url, WASM_PARTS), WASM_BYTES, (p) => listeners.forEach((l) => l(p))).catch((e: unknown) => {
+    const parts = wasmPartUrls(url, WASM_PARTS)
+    const download = async (): Promise<WebAssembly.Module> => {
+      const wasm = (await compileCached(parts)) ?? (await fetchAndCompileWithRetry(parts, WASM_BYTES, (p) => listeners.forEach((l) => l(p))))
+      noteSeen(String(parts[0]))
+      return wasm
+    }
+    const run = download().catch((e: unknown) => {
       // A body that is not wasm (a stale deploy) is not a failed download: it keeps its own error.
       if (isDownloadFailure(e) || e instanceof WebAssembly.CompileError) throw e
       throw new Error(`the Platform SDK download failed: ${e instanceof Error ? e.message : String(e)}`, { cause: e })

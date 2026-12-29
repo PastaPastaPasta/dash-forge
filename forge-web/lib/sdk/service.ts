@@ -1153,6 +1153,31 @@ export function seedSdkVersion(network: Network, floor: number): void {
   }
 }
 
+/** wasm-sdk's store of the contracts it fetched or was given (`contract_store.rs`), by contract id. */
+const SDK_CONTRACTS_KEY_PREFIX = 'dash-sdk.contracts.'
+
+/**
+ * Take the contracts this page is about to seed (`ids`, {@link seed}) out of wasm-sdk's store
+ * before the next SDK is built. `build()` decodes and fully validates every contract stored there
+ * on the main thread (about half a second on a desktop for Forge's), only for the seeding to
+ * replace each one. The rest of the store (contracts fetched, not bundled) is left as it is, and
+ * the seeding stores these again. A store this does not recognize is left alone.
+ */
+export function unstoreSeeded(network: Network, ids: readonly string[]): void {
+  if (network !== 'mainnet' && network !== 'testnet') return
+  try {
+    const key = SDK_CONTRACTS_KEY_PREFIX + network
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return
+    const kept = Object.entries(stored).filter(([id]) => !ids.includes(id))
+    if (kept.length === Object.keys(stored).length) return
+    if (kept.length === 0) localStorage.removeItem(key)
+    else localStorage.setItem(key, JSON.stringify(Object.fromEntries(kept)))
+  } catch {
+    // No storage, or not the JSON expected: the SDK loads what it can.
+  }
+}
+
 /** How long the warm-up waits for {@link learnVersion}'s request before going live without it. */
 export const LEARN_VERSION_MS = 5_000
 
@@ -1456,6 +1481,7 @@ async function connectAndWarm(
   const snapshots: ContractSnapshots = await loadContractSnapshots(NETWORKS[config.network].key).catch(() => ({}))
   const floor = Math.max(0, ...Object.values(snapshots).map((s) => s.platformVersion))
   seedSdkVersion(config.network, floor)
+  unstoreSeeded(config.network, Object.keys(snapshots).filter((id) => !carry.outdated.has(id)))
   step(signal, null)
   // `banFailedAddress: false`: a failed attempt only drops the node from the SDK's sticky
   // rotation and the next attempt goes to another node (rs-dapi-client

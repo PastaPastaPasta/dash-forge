@@ -2086,6 +2086,8 @@ export async function loadBrowseContext(
     manifests: ids,
   })
 
+  if (await newerThanIndex(sdk, repo, manifests, livePacks)) return behind('index-behind')
+
   // A public repo's large fragments are read a fanout slice at a time (QW3-001). A private repo's
   // are sealed, and read whole as before, as are a repository made public's (some may be sealed).
   const own = await publishedLocator(sdk, repo, manifests, livePacks, { ranged: repo.session === undefined && convertedReads(repo) === null })
@@ -2175,6 +2177,22 @@ async function membersOverlay(
 function coversSpace(locator: ObjectLocator, space: readonly PackManifest[]): boolean {
   const covered = locator.packRefsCovered()
   return space.every((m, i) => m.objectCount === 0 || covered.has(i))
+}
+
+/**
+ * Whether the pack list alone shows the published index cannot cover `space`: a pack holding
+ * objects was stored after the newest fragment, and a fragment is only published once the packs it
+ * indexes are listed. The fragments are then not worth downloading (a repo whose last change was a
+ * commit or merge made here): the in-browser clone starts at once instead of after them. Not asked
+ * of a fork, whose newer packs its parent's index may hold, nor of a repo that was made public,
+ * where a pack nobody can open needs no row ({@link coversReadable}).
+ */
+async function newerThanIndex(sdk: EvoSDK, repo: RepoRef, manifests: readonly PackManifest[], space: readonly PackManifest[]): Promise<boolean> {
+  const fragments = locatorFragments(manifests)
+  if (fragments.length === 0 || convertedReads(repo) !== null) return false
+  const newest = Math.max(...fragments.map((f) => f.createdAt))
+  if (!space.some((m) => m.objectCount > 0 && m.createdAt > newest)) return false
+  return readForkParent(sdk, repo).then((parent) => parent === null, () => false)
 }
 
 /**

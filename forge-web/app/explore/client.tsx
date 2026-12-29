@@ -47,6 +47,7 @@ import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
 import { resolveOwner } from '@/lib/repo'
 import { orgResults, repoResults, searchBoxText, searchTerms } from '@/lib/view/search'
 import { ORGS_ON, useOrgRecords } from '@/hooks/use-orgs'
+import { SeenNote, useKeepSeenRepos, useSeenRepos } from '@/components/seen-repos'
 import { SearchResults } from '@/components/explore/search-results'
 import { trendingNote, trendingWindowStart, type TrendingWindow } from '@/lib/repo/trending'
 import { useStarShape } from '@/hooks/use-star-shape'
@@ -153,6 +154,7 @@ export function ExploreClient(): JSX.Element {
     return recentShown.filter((r) => !isKnownEmpty({ ...r, pushedAt: pushedAt.get(r.key) ?? r.pushedAt }, now, known.has(r.key)))
   }, [activityLists, recentShown])
   const activeSection = activeState(recent, [starredShown, trendingShown, forkedShown], active)
+  const seen = useSeenRepos('active')
   // "More repos" lists the recent repos Recently active does not, once it has settled, so a card
   // never shows in both.
   const moreRepos = useMemo(() => {
@@ -179,6 +181,10 @@ export function ExploreClient(): JSX.Element {
     recent.loadMore()
   }, [filling, recent, network, autoFills])
   const reading = filling || (recent.loading && autoRead.current)
+  const activeSettled = activeSection.data !== null && !activeSection.loading && !reading
+  useKeepSeenRepos('active', activeSettled ? active : null)
+  // The last-seen cards stay until the list has settled, so its cards appear once, in their places.
+  const seenShown = !activeSettled && recent.error === null ? seen : null
   // The first page's repos, read once (later pages do not re-read releases).
   const recentRepos = useMemo(() => dropTestFixtures(recent.repos.slice(0, REPO_PAGE)), [recent.repos])
   const releases = useAsync(() => latestReleases(sdk!, forge!, recentRepos.map(repoLite)), [recentRepos.map((r) => r.key).join(',')], {
@@ -259,7 +265,7 @@ export function ExploreClient(): JSX.Element {
           </div>
         </header>
 
-        {sdkStatus.phase === 'error' ? <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={recent.settled} /> : null}
+        {sdkStatus.phase === 'error' ? <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={recent.settled || seenShown !== null} /> : null}
 
         <Suspense fallback={null}>
           <ExploreSearch on={on} network={network} known={known} knownSettled={knownSettled} knownFailed={knownFailed} onSearching={setSearching} />
@@ -288,8 +294,13 @@ export function ExploreClient(): JSX.Element {
             title="Recently active"
             testId="explore-recently-updated"
             icon={History}
-            state={activeSection}
-            skeleton={sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
+            state={seenShown === null ? activeSection : { ...activeSection, data: null }}
+            busy={seenShown === null ? undefined : <SeenNote at={seenShown.at} checking={sdkStatus.phase !== 'error'} />}
+            skeleton={seenShown !== null ? (
+              <div aria-busy={sdkStatus.phase !== 'error'} data-testid="seen-repos">
+                <RepoGrid repos={seenShown.repos} />
+              </div>
+            ) : sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
             empty="No repos to show yet."
             note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created.${recent.fallback ? '' : ' New repos read in full with no push are left out.'} Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
               pushesComplete ? '' : ' Each read looks at the newest 100 pushes of its repos; a push past those 100 is not counted here.'
@@ -623,6 +634,7 @@ function Section<T>({
   hideWhenEmpty = false,
   hideWhileLoading = hideWhenEmpty,
   skeleton,
+  busy,
   note,
   partial,
   children: [render, isEmpty],
@@ -643,6 +655,8 @@ function Section<T>({
   hideWhileLoading?: boolean
   /** What stands in for the rows until the first read settles, as tall as they are. */
   skeleton?: ReactNode
+  /** What the title says instead of the reading spinner (the last-seen cards' note). */
+  busy?: ReactNode
   note?: string
   partial?: (d: T) => string | null
   children: [(d: T) => ReactNode, (d: T) => boolean]
@@ -658,7 +672,7 @@ function Section<T>({
         <h2 id={id} className="flex items-center gap-2 text-lg">
           <Icon className="h-4 w-4 text-fg-muted" aria-hidden /> {title}
         </h2>
-        {state.loading ? <Spinner label="Reading" /> : null}
+        {busy ?? (state.loading ? <Spinner label="Reading" /> : null)}
         {headerAction ? <div className="ml-auto">{headerAction}</div> : null}
       </div>
       {state.error ? (

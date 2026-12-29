@@ -14,6 +14,8 @@ import { hexToBase64 } from '../sdk'
 import {
   branchesOf,
   configBundleOf,
+  keepOwner,
+  ownerGuess,
   publicRefKey,
   readConfigBundle,
   readRefs,
@@ -251,14 +253,22 @@ export async function loadRepoHome(
   const name = normalizeRepoName(params.name)
   if (forge !== null && name !== null) {
     onStage?.('owner')
-    const ownerId = await resolveOwner(sdk, params.owner)
-    if (ownerId === null) return null
-    onStage?.('repo')
     // A pinned repo is still read the plain way when the chrome read fails (a refused composite
     // whose plain fallback could not read the stars, say): `undefined` below.
-    const chrome = params.repoId
-      ? await readRepoChromeById(sdk, forge, ownerId, params.repoId, name, params.network).catch(() => undefined)
-      : await readRepoChrome(sdk, forge, ownerId, name, params.network)
+    const readChromeOf = (ownerId: string): Promise<RepoChrome | null | undefined> =>
+      params.repoId
+        ? readRepoChromeById(sdk, forge, ownerId, params.repoId, name, params.network).catch(() => undefined)
+        : readRepoChrome(sdk, forge, ownerId, name, params.network)
+    // A repeat visit reads the repo under the identity the name last resolved to while the name is
+    // resolved again: the read is used only when the two agree.
+    const guess = ownerGuess(params.network, params.owner)
+    const ahead = guess === null ? null : readChromeOf(guess)
+    ahead?.catch(() => undefined)
+    const ownerId = await resolveOwner(sdk, params.owner)
+    keepOwner(params.network, params.owner, ownerId)
+    if (ownerId === null) return null
+    onStage?.('repo')
+    const chrome = await (ahead !== null && ownerId === guess ? ahead : readChromeOf(ownerId))
     if (chrome === null) return null
     if (chrome !== undefined) {
       if (isHiddenRepo(chrome.repo.repoId, chrome.repo.ownerId)) return hiddenHome(chrome.repo, chrome.doc)

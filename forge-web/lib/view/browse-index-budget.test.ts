@@ -194,7 +194,7 @@ describe('the browse index on a dash-sized repo (QW3-001)', () => {
   it('says the index is behind a push whose own fragment never landed, without reading the index (D-920)', async () => {
     const sdk = dashSdk(DASH_OBJECTS, { objects: 3, fragment: false })
     expect(await loadBrowseContext(sdk, REPO)).toMatchObject({ kind: 'unindexed', reason: 'index-behind' })
-    expect(sdk.served.chunks).toBe(RESOLVE_CHUNKS)
+    expect(sdk.served.chunks).toBe(0)
   })
 
   it('reads a walk’s index whole, in large queries, rather than a chunk at a time', async () => {

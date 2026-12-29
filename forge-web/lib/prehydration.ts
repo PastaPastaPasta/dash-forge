@@ -46,6 +46,9 @@ import { MAX_AUTO_RELOADS, RELOAD_WINDOW_MS, RELOADS_KEY } from './auto-reload'
 /** The window property the inline script keeps its state on. */
 export const PREHYDRATION_KEY = '__forgePrehydration'
 
+/** Set to '1' once the reader closed the "mainnet is live" strip (`components/mainnet-live-banner.tsx`). */
+export const MAINNET_LIVE_DISMISS_KEY = 'forge.mainnet-live-banner.dismissed'
+
 /** How long the catcher waits for the app before giving up (and clearing the busy look). */
 export const STOP_AFTER_MS = 12_000
 
@@ -81,6 +84,9 @@ export function prehydrationScript(basePath = process.env.NEXT_PUBLIC_BASE_PATH 
       history.replaceState(null,'',p+location.search);
     }
   }
+  try {
+    if (window.localStorage.getItem(${JSON.stringify(MAINNET_LIVE_DISMISS_KEY)}) === '1') document.documentElement.setAttribute('data-mainnet-notice', 'closed');
+  } catch (_) {}
   var KEY=${JSON.stringify(PREHYDRATION_KEY)};
   if (window[KEY]) return;
   var busy = null, prior = null;

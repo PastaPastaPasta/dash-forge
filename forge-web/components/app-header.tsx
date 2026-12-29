@@ -142,7 +142,7 @@ export function AppHeader(): JSX.Element {
         )}
 
         <div className={cn('ml-1 hidden min-w-0 max-w-xs flex-1', signedIn ? 'xl:block' : 'sm:block')}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<JumpBoxPlaceholder />}>
             <JumpBox jumpShortcut={jumpShortcut} />
           </Suspense>
         </div>
@@ -197,7 +197,7 @@ export function AppHeader(): JSX.Element {
         {/* A link picked in the box's note or choices is a jump too. */}
         <div className="mx-auto flex max-w-[1280px] items-center gap-1" onClickCapture={(e) => (e.target as Element).closest('a[href]') && closeSearch()}>
           <div className="min-w-0 flex-1">
-            <Suspense fallback={null}>
+            <Suspense fallback={<JumpBoxPlaceholder />}>
               <JumpBox compact jumpShortcut={jumpShortcut} onDismiss={dismissSearch} onJump={closeSearch} />
             </Suspense>
           </div>
@@ -227,6 +227,18 @@ function DocumentTitle(): null {
     document.title = title
   }, [title])
   return null
+}
+
+const JUMP_BOX = 'h-8 w-full rounded-md border border-anvil-300 bg-white pl-8 pr-7 text-dense coarse:h-11 coarse:text-base dark:border-anvil-700 dark:bg-anvil-900'
+
+/** The jump box's place in the exported page, so nothing under the header moves when it comes. */
+function JumpBoxPlaceholder(): JSX.Element {
+  return (
+    <div aria-hidden className={cn(JUMP_BOX, 'relative flex items-center text-anvil-500 dark:text-anvil-400')}>
+      <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2" />
+      <span className="truncate">Search or owner/name</span>
+    </div>
+  )
 }
 
 /**
@@ -354,7 +366,7 @@ function JumpBox({ compact = false, jumpShortcut, onDismiss, onJump }: { compact
             onDismiss?.()
           }
         }}
-        className="peer h-8 w-full rounded-md border border-anvil-300 bg-white pl-8 pr-7 text-dense placeholder:text-anvil-500 focus-visible:border-forge-400 coarse:h-11 coarse:text-base dark:border-anvil-700 dark:bg-anvil-900 dark:placeholder:text-anvil-400"
+        className={cn(JUMP_BOX, 'peer placeholder:text-anvil-500 focus-visible:border-forge-400 dark:placeholder:text-anvil-400')}
       />
       {compact || !jumpShortcut ? null : (
         <kbd
