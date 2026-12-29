@@ -18,6 +18,11 @@ import type { RepoAddress } from '@/hooks/use-query-param'
 const state = vi.hoisted(() => ({
   homes: 0,
   fails: false,
+  /** A read answers "no such repo". */
+  missing: false,
+  /** How long a read takes (ms), on the clock the cache goes by. */
+  takes: 0,
+  unreachable: false,
   /** The members-key sessions read, by cache key: one is read again only once it is dropped. */
   sessions: new Map<string, { id: string; closed: boolean; resolution: { keys: Map<number, unknown> } }>(),
   read: 0,
@@ -63,12 +68,17 @@ vi.mock('@/lib/repo/members-access', () => ({
 vi.mock('@/lib/repo/converted', () => ({ knownConversion: () => undefined }))
 vi.mock('@/lib/repo/letter-session', () => ({ letterSessionFor: async () => null }))
 vi.mock('@/lib/repo/source', () => ({ contractOf: () => 'C', repoSource: () => ({ repoQuery: () => ({}) }) }))
-vi.mock('@/lib/sdk', () => ({ queryDocuments: async () => [], evoSdkService: { getStatus: () => ({ phase: 'ready' }) }, isUnreachableError: () => false }))
+vi.mock('@/lib/sdk', () => ({ queryDocuments: async () => [], evoSdkService: { getStatus: () => ({ phase: state.unreachable ? 'error' : 'ready' }) }, isUnreachableError: () => state.unreachable }))
 vi.mock('@/lib/view', () => ({
   // Every read is a new home object, as a real re-read is.
   loadRepoHome: async () => {
     state.homes++
+    if (state.takes > 0) {
+      const now = Date.now() + state.takes
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+    }
     if (state.fails) throw new Error('read timed out')
+    if (state.missing) return null
     return { repo: { repoId: 'R', name: 'demo', visibility: 'public', forge: {} }, branches: [], tags: [] }
   },
   invalidateBrowseContext: (key: string) => void state.invalidated.push(key),
@@ -122,11 +132,15 @@ beforeEach(() => {
   state.sessions.clear()
   state.invalidated = []
   state.fails = false
+  state.missing = false
+  state.takes = 0
+  state.unreachable = false
   keys = []
 })
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.restoreAllMocks()
 })
 
 async function memberPage(): Promise<string> {
@@ -184,6 +198,32 @@ describe('a quiet re-read (the first push arrived)', () => {
     await flush()
     expect(await read).toBe(true)
     expect(state.homes).toBe(before + 1)
+    expect(shows).toBe('R')
+  })
+
+  it('takes a slow read as it is, without a second one', async () => {
+    await memberPage()
+    const before = state.homes
+    state.takes = 45_000
+    let read: Promise<boolean> = Promise.resolve(false)
+    act(() => void (read = reload({ quiet: true })))
+    await flush()
+    expect(await read).toBe(true)
+    expect(state.homes).toBe(before + 1)
+  })
+
+  it('a re-read that finds no repo is not kept over the one shown', async () => {
+    await memberPage()
+    state.missing = true
+    let read: Promise<boolean> = Promise.resolve(true)
+    act(() => void (read = reload({ quiet: true })))
+    await flush()
+    expect(await read).toBe(false)
+    expect(shows).toBe('R')
+    // An outage then falls back to the last home this tab read.
+    state.fails = state.unreachable = true
+    act(() => void reload())
+    await flush()
     expect(shows).toBe('R')
   })
 

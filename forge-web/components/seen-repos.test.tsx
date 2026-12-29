@@ -18,20 +18,29 @@ const CARD = { key: 'K', ownerId: 'O', name: 'old', slug: 'old', description: ''
 function List({ settled }: { settled: boolean }): JSX.Element {
   const seen = useSeenRepos('active', settled)
   return (
-    <main>
+    <section>
       {seen !== null ? (
         <>
           <SeenNote at={seen.at} checking />
           <SeenCards checking>
-            <a href="/same">seen card</a>
+            <p data-repo-key="K">
+              <a href="/same">seen card</a>
+            </p>
           </SeenCards>
         </>
       ) : settled ? (
-        <a href="/same">live card</a>
+        <>
+          <p data-repo-key="other">
+            <a href="/same">other card</a>
+          </p>
+          <p data-repo-key="K">
+            <a href="/same">live card</a>
+          </p>
+        </>
       ) : (
         'reading more'
       )}
-    </main>
+    </section>
   )
 }
 
@@ -57,14 +66,14 @@ describe('last-seen cards', () => {
     expect(host.textContent).toContain('Last seen')
     expect(host.textContent).toContain('seen card')
     show(true)
-    expect(host.textContent).toBe('live card')
+    expect(host.textContent).toBe('other cardlive card')
     show(false)
     expect(host.textContent).toBe('reading more')
   })
 
   it('are not shown over a list that is already in', () => {
     show(true)
-    expect(host.textContent).toBe('live card')
+    expect(host.textContent).toBe('other cardlive card')
     show(false)
     expect(host.textContent).toBe('reading more')
   })

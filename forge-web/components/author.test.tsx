@@ -3,8 +3,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const s = vi.hoisted(() => ({ dpns: undefined as string | undefined }))
+const s = vi.hoisted(() => ({ dpns: undefined as string | undefined, cached: undefined as string | null | undefined }))
 vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => s.dpns }))
+vi.mock('@/lib/view/dpns', () => ({ cachedDpnsName: () => s.cached }))
 vi.mock('@/components/bot-badge', () => ({ useBotOperator: () => undefined, BotBadge: () => null }))
 
 const { Author } = await import('./author')
@@ -19,6 +20,7 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
   s.dpns = undefined
+  s.cached = undefined
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -44,6 +46,19 @@ it('shows a fallback name, styled as chosen rather than DPNS, only when the iden
     act(() => root.render(<Author key={`none-${String(fallbackName)}`} identityId={ORG} link={false} fallbackName={fallbackName} />))
     expect(shown()).toEqual({ name: null, kind: null })
   }
+})
+
+it('shows the name last seen until the read says otherwise, or finds none', () => {
+  const at = (key: string): void => act(() => root.render(<Author key={key} identityId={ORG} link={false} seenName="old.dash" />))
+  at('reading')
+  expect(shown()).toEqual({ name: 'old.dash', kind: 'dpns' })
+  s.dpns = 'new.dash'
+  at('renamed')
+  expect(shown()).toEqual({ name: 'new.dash', kind: 'dpns' })
+  s.dpns = undefined
+  s.cached = null
+  at('none')
+  expect(shown()).toEqual({ name: null, kind: null })
 })
 
 it('moves the short id into the title once a name shows, in a narrow list (nameOnly)', () => {

@@ -40,7 +40,7 @@ export function useKeepSeenRepos(list: SeenList, fresh: readonly DiscoveredRepo[
 
 /**
  * The last-seen cards (`children`). A reader on one of their links when the list's own cards
- * replace them stays on the same repo's link, where the list still has it.
+ * replace them stays on the same link of the same repo, where the list still has it.
  */
 export function SeenCards({ checking, children }: { checking: boolean; children: ReactNode }): JSX.Element {
   const box = useRef<HTMLDivElement>(null)
@@ -48,13 +48,16 @@ export function SeenCards({ checking, children }: { checking: boolean; children:
     const cards = box.current
     return () => {
       const on = document.activeElement
+      const list = cards?.closest('section')
       const href = cards?.contains(on) ? on?.getAttribute('href') : null
-      if (!href) return
+      const repo = on?.closest<HTMLElement>('[data-repo-key]')?.dataset.repoKey
+      if (!list || !href || repo === undefined) return
       requestAnimationFrame(() => {
-        if (document.activeElement !== document.body) return
-        const links = [...document.querySelectorAll('main a')]
-        const same = links.find((a) => a.getAttribute('href') === href) as HTMLElement | undefined
-        same?.focus({ preventScroll: true })
+        // Gone with the page (the reader followed the link): there is nothing to hand on.
+        if (!list.isConnected || document.activeElement !== document.body) return
+        const card = [...list.querySelectorAll<HTMLElement>('[data-repo-key]')].find((c) => c.dataset.repoKey === repo)
+        const links = [...(card?.querySelectorAll('a') ?? [])]
+        links.find((a) => a.getAttribute('href') === href)?.focus({ preventScroll: true })
       })
     }
   }, [])
