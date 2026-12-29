@@ -23,6 +23,9 @@ const state = vi.hoisted(() => ({
   /** How long a read takes (ms), on the clock the cache goes by. */
   takes: 0,
   unreachable: false,
+  visibility: 'public',
+  /** Reading a private repo through its session fails. */
+  privateFails: false,
   /** The members-key sessions read, by cache key: one is read again only once it is dropped. */
   sessions: new Map<string, { id: string; closed: boolean; resolution: { keys: Map<number, unknown> } }>(),
   read: 0,
@@ -80,12 +83,15 @@ vi.mock('@/lib/view', () => ({
     }
     if (state.fails) throw new Error('read timed out')
     if (state.missing) return null
-    return { repo: { repoId: 'R', name: 'demo', visibility: 'public', forge: {} }, branches: [], tags: [] }
+    return { repo: { repoId: 'R', name: 'demo', visibility: state.visibility, forge: {} }, branches: [], tags: [] }
   },
   invalidateBrowseContext: (key: string) => void state.invalidated.push(key),
   isPublicRef: () => true,
   loadBrowseContextCached: async () => null,
-  loadPrivateHome: async () => null,
+  loadPrivateHome: async (_sdk: unknown, h: RepoHome, session: unknown) => {
+    if (state.privateFails) throw new Error('session read timed out')
+    return { ...h, private: { access: 'member', session } }
+  },
   withLetterReader: (h: unknown) => h,
   withMembersRefs: async (_sdk: unknown, h: unknown) => h,
   withMembersSession: (home: RepoHome, session: unknown, access: string) => ({ ...home, repo: { ...home.repo, lane: session }, lane: { access, session } }),
@@ -108,6 +114,8 @@ let keys: string[] = []
 let reload: ReloadHome = async () => true
 /** What the page last showed: its error, or the repo it renders. */
 let shows = ''
+/** What a private repo's page last showed, and everything it showed on the way. */
+let member: string[] = []
 
 /** What the scaffold does: the plain home, then the viewer's home over it. */
 function Page(): null {
@@ -115,6 +123,7 @@ function Page(): null {
   const priv = usePrivateHome(home.data ?? null, ADDR)
   reload = home.reload
   shows = home.error ?? home.data?.repo.repoId ?? ''
+  if (priv !== null) member.push(priv.error ?? (priv.pending ? 'checking' : priv.home.private?.access === 'member' ? priv.home.private.session.id : 'sealed'))
   if (priv !== null && !priv.pending) keys.push(priv.home.repo.lane?.id ?? '')
   return null
 }
@@ -136,6 +145,8 @@ beforeEach(() => {
   state.missing = false
   state.takes = 0
   state.unreachable = false
+  state.visibility = 'public'
+  state.privateFails = false
   keys = []
 })
 afterEach(() => {
@@ -234,5 +245,30 @@ describe('a quiet re-read (the first push arrived)', () => {
     act(() => void reload())
     await flush()
     expect(shows).toBe('read timed out')
+  })
+
+  // Last: the private home stays in this file's module caches.
+  it('keeps a private repo’s page too, until its new home is in', async () => {
+    state.visibility = 'private'
+    act(() => root.render(<Page />))
+    await flush()
+    const first = member.at(-1)!
+    expect(first).toMatch(/^lane/)
+    let read: Promise<boolean> = Promise.resolve(true)
+    for (const fails of [true, true, false]) {
+      state.privateFails = fails
+      member = []
+      act(() => void (read = reload({ quiet: true })))
+      await flush()
+      expect(await read).toBe(!fails)
+      expect(new Set(member.slice(0, -1))).toEqual(new Set([first]))
+      if (fails) expect(member.at(-1)).toBe(first)
+      else expect(member.at(-1)).not.toBe(first)
+    }
+    // A press of Retry shows what went wrong.
+    state.privateFails = true
+    act(() => void reload())
+    await flush()
+    expect(member.at(-1)).toBe('session read timed out')
   })
 })

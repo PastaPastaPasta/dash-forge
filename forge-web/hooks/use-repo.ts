@@ -30,7 +30,7 @@ import { retryUntil, retryWhileMissing } from '@/lib/view/retry'
 import { homeStage, startHomeStages, subscribeHomeStage } from '@/lib/view/home-progress'
 import type { HomeStage } from '@/lib/view/home-progress'
 import { useParam } from '@/hooks/use-query-param'
-import { forgetPrivateHome } from '@/hooks/use-private-home'
+import { forgetPrivateHome, rereadPrivateHome } from '@/hooks/use-private-home'
 import { onRepoContentWritten, repoKey, type RepoRef } from '@/lib/repo'
 import type { Network } from '@/lib/constants'
 import type { EvoSDK } from '@dashevo/evo-sdk'
@@ -321,9 +321,13 @@ export function useRepoHome(
       again.at = Date.now()
     }
     // A private repo's session, or a public one's members-key session: read afresh too.
-    if (data !== null && options?.keepSession !== true) forgetPrivateHome(data.repo)
+    let privateIn: Promise<boolean> | null = null
+    if (data !== null && options?.keepSession !== true) {
+      if (quiet && data.repo.visibility === 'private') privateIn = rereadPrivateHome(data.repo)
+      else forgetPrivateHome(data.repo)
+    }
     rerun()
-    return true
+    return privateIn ?? true
   }, [key, data, rerun, sdk])
   // A page of the default branch alone may be joining a full home's read (recorded under its key).
   const stage = useSyncExternalStore(subscribeHomeStage, () => homeCacheKeys(key).map(homeStage).find((s) => s !== undefined), () => undefined)

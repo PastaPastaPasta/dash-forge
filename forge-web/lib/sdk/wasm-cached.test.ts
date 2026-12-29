@@ -10,7 +10,7 @@ const compile = async (r: Response): Promise<WebAssembly.Module> =>
   ({ bytes: [...new Uint8Array(await r.arrayBuffer())], type: r.headers.get('content-type') }) as unknown as WebAssembly.Module
 const part = async (u: string | URL | Request): Promise<Response> => new Response(new Uint8Array(String(u).endsWith('.0.wasm') ? [1, 2] : [3]))
 const kept = new Map<string, string>()
-vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) })
+vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) })
 beforeEach(() => {
   kept.clear()
   kept.set(SEEN, PARTS[0]!)
@@ -35,8 +35,12 @@ describe('compileCached', () => {
   it('is null when a part is gone, the read stalls, or it does not compile', async () => {
     const gone = vi.fn(async (u: string | URL | Request) => (String(u).endsWith('.1.wasm') ? new Response(null, { status: 504 }) : part(u)))
     expect(await compileCached(PARTS, { fetchImpl: gone, compile })).toBeNull()
+    expect(kept.get(SEEN)).toBe(PARTS[0])
     const stalls = vi.fn((_u: unknown, init?: RequestInit) => new Promise<Response>((_, no) => init!.signal!.addEventListener('abort', () => no(new Error('aborted')))))
     expect(await compileCached(PARTS, { fetchImpl: stalls as unknown as typeof fetch, compile, cachedMs: 5 })).toBeNull()
+    // Not waited for on the next visit too.
+    expect(kept.has(SEEN)).toBe(false)
+    kept.set(SEEN, PARTS[0]!)
     const bad = async (): Promise<WebAssembly.Module> => { throw new WebAssembly.CompileError('bad magic') }
     expect(await compileCached(PARTS, { fetchImpl: part, compile: bad })).toBeNull()
   })

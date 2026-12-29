@@ -205,6 +205,8 @@ export async function compileCached(
     )
     return await compile(new Response(new Blob(blobs, { type }), { headers: { 'content-type': type } }))
   } catch {
+    // Too slow a disk: not waited for on the next visit too.
+    if (controller.signal.aborted) noteSeen(null)
     controller.abort()
     return null
   } finally {
@@ -286,8 +288,8 @@ export function compileWasm(): Promise<WebAssembly.Module> {
       const cached = await compileCached(parts)
       if (cached !== null) return cached
       const wasm = await fetchAndCompileWithRetry(parts, WASM_BYTES, (p) => listeners.forEach((l) => l(p)))
-      // A cache that could not answer in time (a slow disk) is not waited for on the next visit too.
-      noteSeen(tried ? null : first)
+      const slow = tried && seenUrl() === null
+      if (!slow) noteSeen(first)
       return wasm
     }
     const run = download().catch((e: unknown) => {

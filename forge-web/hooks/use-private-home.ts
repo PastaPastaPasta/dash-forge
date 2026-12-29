@@ -106,6 +106,18 @@ export function forgetPrivateHome(repo: RepoHome['repo']): void {
   invalidatePrivateSession(repo)
 }
 
+/** Private repos being re-read quietly, by repo, with who is told whether the new home is in. */
+const quietReads = new Map<string, (ok: boolean) => void>()
+
+/**
+ * Have the page's next read of a private repo open a new session while the page keeps the home it
+ * shows, also when that read fails. Resolves to whether the new home is in.
+ */
+export function rereadPrivateHome(repo: RepoHome['repo']): Promise<boolean> {
+  invalidatePrivateSession(repo)
+  return new Promise((resolve) => quietReads.set(repo.repoId, resolve))
+}
+
 /**
  * Re-read a private repo after a write that changed its members or keys: the page keeps showing
  * what it has until the new session is ready (the old one is retired shortly after).
@@ -325,35 +337,53 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     if (letters === null || generation !== privateSessionGeneration()) return h
     return withLetterReader(h, letters)
   }
+  const readHome = async (signal: AbortSignal): Promise<RepoHome> => {
+    const base = home as RepoHome
+    const generation = privateSessionGeneration()
+    const written = writes.get(repoId) ?? 0
+    if (!isPrivate) {
+      const out = await withLetters(await membersHome(generation, written), generation)
+      if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
+      if ((out.lane?.access === 'member' || out.lane?.access === 'former') && out.refsPending !== true) keepWarm(key, repoId, written, out)
+      return out
+    }
+    if (identity === null) return { ...base, private: { access: 'signed-out' } }
+    const members = await readMembershipsCached(sdk!, base.repo, network)
+    if (!members.some((m) => m.identity === identity)) return { ...base, private: { access: 'outsider' } }
+    // a bot is never given the repo's key: nothing to unlock, add or repair for it
+    if (isBotOnly(members, identity)) return { ...base, private: { access: 'bot' } }
+    const ops = await encryptionOps(sdk!, network, identity, contractOf(base.repo.forge, DOC.repoKey))
+    if (ops === null) return { ...base, private: { access: 'no-key' } }
+    // A session picked up after a reload holds the signing key only: the encryption key needs
+    // an interactive unlock in this tab first.
+    if (controller.unlockScope() === 'signing') return { ...base, private: { access: 'locked' } }
+    const session = await loadPrivateSessionCached(sdk!, base.repo, network, identity, sessionUnwrapper(ops))
+    const decrypted = await withLetters(await readOwnMoves(base.repo, () => loadPrivateHome(sdk!, base, session), signal), generation)
+    // A lock while this ran ended the session: nothing decrypted may be kept or shown.
+    if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read this private repo')
+    // From here on, this repo's links carry tokens instead of decrypted names.
+    sealRepoUrls(addr)
+    keepWarm(key, repoId, written, decrypted)
+    return decrypted
+  }
   const state = useAsync<RepoHome>(
     async (signal) => {
-      const base = home as RepoHome
-      const generation = privateSessionGeneration()
-      const written = writes.get(repoId) ?? 0
-      if (!isPrivate) {
-        const out = await withLetters(await membersHome(generation, written), generation)
-        if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
-        if ((out.lane?.access === 'member' || out.lane?.access === 'former') && out.refsPending !== true) keepWarm(key, repoId, written, out)
-        return out
+      const tell = quietReads.get(repoId)
+      const settle = (ok: boolean): void => {
+        if (quietReads.get(repoId) === tell) quietReads.delete(repoId)
+        tell?.(ok)
       }
-      if (identity === null) return { ...base, private: { access: 'signed-out' } }
-      const members = await readMembershipsCached(sdk!, base.repo, network)
-      if (!members.some((m) => m.identity === identity)) return { ...base, private: { access: 'outsider' } }
-      // a bot is never given the repo's key: nothing to unlock, add or repair for it
-      if (isBotOnly(members, identity)) return { ...base, private: { access: 'bot' } }
-      const ops = await encryptionOps(sdk!, network, identity, contractOf(base.repo.forge, DOC.repoKey))
-      if (ops === null) return { ...base, private: { access: 'no-key' } }
-      // A session picked up after a reload holds the signing key only: the encryption key needs
-      // an interactive unlock in this tab first.
-      if (controller.unlockScope() === 'signing') return { ...base, private: { access: 'locked' } }
-      const session = await loadPrivateSessionCached(sdk!, base.repo, network, identity, sessionUnwrapper(ops))
-      const decrypted = await withLetters(await readOwnMoves(base.repo, () => loadPrivateHome(sdk!, base, session), signal), generation)
-      // A lock while this ran ended the session: nothing decrypted may be kept or shown.
-      if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read this private repo')
-      // From here on, this repo's links carry tokens instead of decrypted names.
-      sealRepoUrls(addr)
-      keepWarm(key, repoId, written, decrypted)
-      return decrypted
+      try {
+        const read = await readHome(signal)
+        settle(true)
+        return read
+      } catch (e) {
+        settle(false)
+        // None once the vault locked: that emptied `warm`.
+        const shown = tell === undefined ? undefined : warm.get(key)
+        if (shown === undefined) throw e
+        return shown
+      }
     },
     // An unlock in this tab (inline, or from the sign-in sheet) re-resolves the repo.
     [key, ready, epoch, revision, unlockScope, converted, publishedKnown, keys?.id ?? ''],
@@ -364,7 +394,8 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
       initial: () => {
         const hit = warm.get(key)
         if (hit === undefined) return undefined
-        if (hit.private?.access === 'member') return hit.private.session.closed ? undefined : hit
+        // A quiet re-read keeps the page it is on, whose session it retired.
+        if (hit.private?.access === 'member') return hit.private.session.closed && !quietReads.has(repoId) ? undefined : hit
         return (hit.lane?.access === 'member' || hit.lane?.access === 'former') && !hit.lane.session.closed ? hit : undefined
       },
     },
