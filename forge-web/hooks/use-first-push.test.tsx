@@ -18,7 +18,7 @@ const { FIRST_PUSH_POLL_MS, FIRST_PUSH_WAIT_MS, MAX_RELOADS, RELOAD_REST_MS, use
 let repo = { repoId: 'r0' } as RepoRef
 let n = 0
 let waiting = false
-const onPushed = vi.fn()
+const onPushed = vi.fn<() => void | Promise<boolean>>()
 let root: Root
 let visible: 'visible' | 'hidden' = 'visible'
 function Probe({ enabled }: { enabled: boolean }): null {
@@ -77,6 +77,18 @@ describe('useFirstPush', () => {
     await pass(RELOAD_REST_MS * (MAX_RELOADS + 3))
     expect(onPushed).toHaveBeenCalledTimes(MAX_RELOADS)
     expect(waiting).toBe(false)
+  })
+
+  it('looks again soon after a re-read that failed, without counting it', async () => {
+    hasAnyPush.mockResolvedValue(true)
+    onPushed.mockResolvedValue(false)
+    show(true)
+    await pass(FIRST_PUSH_POLL_MS * (MAX_RELOADS + 4))
+    expect(onPushed.mock.calls.length).toBeGreaterThan(MAX_RELOADS)
+    expect(waiting).toBe(true)
+    onPushed.mockReset().mockResolvedValue(true)
+    await pass(FIRST_PUSH_POLL_MS * 2)
+    expect(onPushed).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the count and the rest when a private repo’s re-read unmounts the page', async () => {

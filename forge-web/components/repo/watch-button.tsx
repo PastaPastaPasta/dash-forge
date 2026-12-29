@@ -55,7 +55,7 @@ export function WatchButton({ repo }: { repo: RepoRef }): JSX.Element | null {
         data-testid="watch-button"
       >
         <Eye className="h-3.5 w-3.5" aria-hidden />
-        {watching ? 'Watching' : 'Watch'}
+        <span className="max-sm:sr-only">{watching ? 'Watching' : 'Watch'}</span>
       </Button>
     </span>
   )

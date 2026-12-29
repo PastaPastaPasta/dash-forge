@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { ArchivedBanner, VIEWS_WITH_OWN_H1, activeRepoTab, settingsTabFor, showsBoardsTab } from './repo-header'
+import { ArchivedBanner, TabLabel, VIEWS_WITH_OWN_H1, activeRepoTab, settingsTabFor, showsBoardsTab } from './repo-header'
 
 describe('ArchivedBanner', () => {
   const addr = { owner: 'alice', name: 'notes' }
@@ -18,6 +18,14 @@ describe('ArchivedBanner', () => {
     const html = renderToStaticMarkup(createElement(ArchivedBanner, { addr, maintainer: false }))
     expect(html).toContain('This repo is archived: it is read-only.')
     expect(html).not.toContain('href')
+  })
+})
+
+describe('TabLabel', () => {
+  it('shortens Pull requests on a phone and keeps its name for a screen reader', () => {
+    const html = renderToStaticMarkup(createElement(TabLabel, { label: 'Pull requests' }))
+    expect(html).toBe('<span class="max-sm:sr-only">Pull requests</span><span class="sm:hidden" aria-hidden="true">PRs</span>')
+    expect(renderToStaticMarkup(createElement(TabLabel, { label: 'Issues' }))).toBe('Issues')
   })
 })
 

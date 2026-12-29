@@ -3,7 +3,8 @@
 /**
  * The empty repo page waits for its first push: a light read every {@link FIRST_PUSH_POLL_MS} while
  * the tab is visible, and as soon as it is shown again (the reader was in a terminal). When a push
- * is there, `onPushed` re-reads the page. It pauses after {@link FIRST_PUSH_WAIT_MS} in view, and
+ * is there, `onPushed` re-reads the page; a re-read it says failed (`false`) is not counted, and is
+ * tried again at the next look. It pauses after {@link FIRST_PUSH_WAIT_MS} in view, and
  * showing the tab again starts it over. It ends after {@link MAX_RELOADS} re-reads that still found
  * nothing to show (a ref update this page cannot list). The count and the rest between re-reads are
  * kept per repo for the tab, because a private repo's re-read unmounts the page.
@@ -26,7 +27,7 @@ export const MAX_RELOADS = 4
 /** Per repo: re-reads spent, and when the next look may be. */
 const reloadsOf = new Map<string, { readonly count: number; readonly nextAt: number }>()
 
-export function useFirstPush(repo: RepoRef, enabled: boolean, onPushed: () => void): boolean {
+export function useFirstPush(repo: RepoRef, enabled: boolean, onPushed: () => void | Promise<boolean>): boolean {
   const { sdk, ready } = useSdk()
   const { repoId } = repo
   const [paused, setPaused] = useState(false)
@@ -54,10 +55,15 @@ export function useFirstPush(repo: RepoRef, enabled: boolean, onPushed: () => vo
       try {
         const pushed = await hasAnyPush(sdk, latest.current.repo)
         if (!cancelled && pushed) {
+          const count = reloadsOf.get(repoId)?.count ?? 0
           next = Date.now() + RELOAD_REST_MS
-          reloadsOf.set(repoId, { count: (reloadsOf.get(repoId)?.count ?? 0) + 1, nextAt: next })
+          reloadsOf.set(repoId, { count: count + 1, nextAt: next })
           if (spent()) setPaused(true)
-          latest.current.onPushed()
+          if ((await latest.current.onPushed()) === false) {
+            next = Date.now() + FIRST_PUSH_POLL_MS / 2
+            reloadsOf.set(repoId, { count, nextAt: next })
+            if (!cancelled) setPaused(false)
+          }
         }
       } catch {
         // A failed read is no news: the next one asks again.

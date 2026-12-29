@@ -16,6 +16,7 @@ import { GitBranch, HardDrive, Rocket, Scale, Star, Tag } from 'lucide-react'
 import {
   hasCode,
   isLive,
+  neverPushed,
   prefetchDpnsNames,
   refParamFor,
   selectedTip,
@@ -73,7 +74,8 @@ export function RepoRail({
           {clone && hasCode(home) ? <CloneBox home={home} addr={addr} selected={selected} /> : null}
           <About home={home} addr={addr} selected={selected} />
           <Members repo={home.repo} />
-          <LatestRelease home={home} addr={addr} />
+          {/* A release needs a tag: a repo with nothing pushed has none. */}
+          {neverPushed(home) ? null : <LatestRelease home={home} addr={addr} />}
         </>
       )}
     </aside>
@@ -95,6 +97,8 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 function About({ home, addr, selected }: { home: RepoHome; addr: RepoAddress; selected: SelectedRef }): JSX.Element {
   const [countsRef, countsInView] = useInView<HTMLDivElement>()
   const totals = useAboutTotals(home.repo, countsInView)
+  // Nothing pushed yet: the rows that could only say 0 wait for the first push.
+  const pushed = !neverPushed(home)
   return (
     <Card title="About">
       <MirrorClaim home={home} />
@@ -123,27 +127,33 @@ function About({ home, addr, selected }: { home: RepoHome; addr: RepoAddress; se
         <Row icon={<GitBranch className="h-3.5 w-3.5" aria-hidden />} label="Default branch">
           <span className="font-mono">{home.defaultBranch}</span>
         </Row>
-        <Row icon={<GitBranch className="h-3.5 w-3.5" aria-hidden />} label="Branches" href={repoHref('/repo/branches', addr)}>
-          {home.branches.filter(isLive).length}
-        </Row>
-        <Row icon={<Tag className="h-3.5 w-3.5" aria-hidden />} label="Tags" href={repoHref('/repo/tags', addr)}>
-          {home.tags.filter(isLive).length}
-        </Row>
-        {/* A private repo's count is the member's decrypted list's, never the proved sum
-            (readAboutTotals); a reader without keys never gets this far. */}
-        <Row
-          icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
-          label="Releases"
-          href={repoHref('/repo/releases', addr)}
-          testId="repo-releases"
-          busy={totals === null}
-        >
-          {totals === null ? <ValuePending label="Reading the release count" /> : (totals.releases ?? <ValueUnavailable what="release count" />)}
-        </Row>
-        <Row icon={<Star className="h-3.5 w-3.5" aria-hidden />} label="Stars" href={repoHref('/repo/stargazers', addr)}>
-          {home.starCount ?? <ValueUnavailable what="star count" />}
-        </Row>
-        <RepoSize totals={totals} />
+        {pushed ? (
+          <>
+            <Row icon={<GitBranch className="h-3.5 w-3.5" aria-hidden />} label="Branches" href={repoHref('/repo/branches', addr)}>
+              {home.branches.filter(isLive).length}
+            </Row>
+            <Row icon={<Tag className="h-3.5 w-3.5" aria-hidden />} label="Tags" href={repoHref('/repo/tags', addr)}>
+              {home.tags.filter(isLive).length}
+            </Row>
+            {/* A private repo's count is the member's decrypted list's, never the proved sum
+                (readAboutTotals); a reader without keys never gets this far. */}
+            <Row
+              icon={<Rocket className="h-3.5 w-3.5" aria-hidden />}
+              label="Releases"
+              href={repoHref('/repo/releases', addr)}
+              testId="repo-releases"
+              busy={totals === null}
+            >
+              {totals === null ? <ValuePending label="Reading the release count" /> : (totals.releases ?? <ValueUnavailable what="release count" />)}
+            </Row>
+          </>
+        ) : null}
+        {pushed || home.starCount !== 0 ? (
+          <Row icon={<Star className="h-3.5 w-3.5" aria-hidden />} label="Stars" href={repoHref('/repo/stargazers', addr)}>
+            {home.starCount ?? <ValueUnavailable what="star count" />}
+          </Row>
+        ) : null}
+        {pushed ? <RepoSize totals={totals} /> : null}
       </div>
       <Facts home={home} addr={addr} selected={selected} />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-anvil-100 pt-2 dark:border-anvil-850">

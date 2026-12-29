@@ -41,10 +41,13 @@ export interface UseRepoResult extends AsyncState<RepoHome | null> {
   readonly ready: boolean
   readonly network: Network
   /** Re-read the home past the cache, dropping its browse context ({@link HomeReloadOptions}). */
-  readonly reload: (options?: HomeReloadOptions) => void
+  readonly reload: ReloadHome
   /** The step a cold read is on, for the loading view; undefined when none is running. */
   readonly stage: HomeStage | undefined
 }
+
+/** Re-read a repo's home. Resolves to false when a `quiet` re-read failed and the page kept what it shows. */
+export type ReloadHome = (options?: HomeReloadOptions) => Promise<boolean>
 
 /** How {@link UseRepoResult.reload} re-reads. */
 export interface HomeReloadOptions {
@@ -54,6 +57,11 @@ export interface HomeReloadOptions {
    * re-keys the page's reads (`contentKey`), which drops what the page shows (a merge box's outcome).
    */
   readonly keepSession?: boolean
+  /**
+   * A re-read nobody pressed for (the first push arrived): the page stays as it is until the new
+   * home is in, and stays if the read fails, instead of giving way to an error.
+   */
+  readonly quiet?: boolean
 }
 
 // NOTE for future write flows: anything that mutates what RepoHome composes (refs, config,
@@ -292,15 +300,26 @@ export function useRepoHome(
     },
   )
   const { data, reload: rerun } = state
-  const reload = useCallback((options?: HomeReloadOptions) => {
-    for (const k of homeCacheKeys(key)) homeCache.delete(k)
-    if (data !== null) {
-      invalidateBrowseContext(repoKey(data.repo))
-      // A private repo's session, or a public one's members-key session: read afresh too.
-      if (options?.keepSession !== true) forgetPrivateHome(data.repo)
+  const readAgain = useRef<() => Promise<RepoHome | null>>(() => Promise.resolve(null))
+  readAgain.current = () => startLoad(sdk!, key, network, addr, browse, totals, refs).promise
+  const reload = useCallback<ReloadHome>(async (options) => {
+    const quiet = options?.quiet === true && sdk !== null
+    const held = homeCacheKeys(key).map((k) => [k, homeCache.get(k)] as const)
+    for (const [k] of held) homeCache.delete(k)
+    if (data !== null) invalidateBrowseContext(repoKey(data.repo))
+    // `rerun` then joins this read, so the page changes only once it is in.
+    if (quiet && (await readAgain.current().catch(() => null)) === null) {
+      for (const [k, entry] of held) {
+        const now = homeCache.get(k)
+        if (entry !== undefined && (now === undefined || now.settled?.value === null)) homeCache.set(k, entry)
+      }
+      return false
     }
+    // A private repo's session, or a public one's members-key session: read afresh too.
+    if (data !== null && options?.keepSession !== true) forgetPrivateHome(data.repo)
     rerun()
-  }, [key, data, rerun])
+    return true
+  }, [key, data, rerun, sdk])
   // A page of the default branch alone may be joining a full home's read (recorded under its key).
   const stage = useSyncExternalStore(subscribeHomeStage, () => homeCacheKeys(key).map(homeStage).find((s) => s !== undefined), () => undefined)
   // A list page's home without its refs, from the moment its config is in until its own read

@@ -296,6 +296,26 @@ describe('CreateIdentityFlow: the username picked at sign-up', () => {
     }
   })
 
+  it('does not call a deposit that cannot create the identity needed to finish it', async () => {
+    const { IdentityNotCreatedError } = await vi.importActual<typeof import('@/lib/auth/create-identity')>('@/lib/auth/create-identity')
+    store.fail = new IdentityNotCreatedError(NEW_ID, 'refused', { kind: 'partly', remaining: 1n })
+    store.held = 0
+    try {
+      await createWith(null, vi.fn())
+      expect(host.textContent).toContain('trying again with this deposit cannot succeed')
+      store.journal = { network: 'testnet', depositAddress: 'yNewDepositAddress', identityId: null, lockTxid: 'ab', lockRaw: '00', startedAt: 1 }
+      await act(async () => byText('Discard this creation')!.click())
+      for (let i = 0; i < 5; i++) await flush()
+      expect(store.journal).not.toBeNull()
+      expect(host.textContent).toContain('there is nothing left to finish')
+      expect(host.textContent).not.toContain('needs to finish it')
+    } finally {
+      store.fail = null
+      store.held = 3_000_000
+      store.journal = null
+    }
+  })
+
   it('a resumed creation keeps the name it picked, for its passkey', async () => {
     act(() => root.unmount())
     store.journal = { network: 'devnet', depositAddress: 'yNewDepositAddress', identityId: null, lockTxid: null, lockRaw: null, startedAt: 1, username: 'alice2' }

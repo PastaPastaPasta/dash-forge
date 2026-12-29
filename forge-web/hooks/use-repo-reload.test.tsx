@@ -17,6 +17,7 @@ import type { RepoAddress } from '@/hooks/use-query-param'
 
 const state = vi.hoisted(() => ({
   homes: 0,
+  fails: false,
   /** The members-key sessions read, by cache key: one is read again only once it is dropped. */
   sessions: new Map<string, { id: string; closed: boolean; resolution: { keys: Map<number, unknown> } }>(),
   read: 0,
@@ -67,6 +68,7 @@ vi.mock('@/lib/view', () => ({
   // Every read is a new home object, as a real re-read is.
   loadRepoHome: async () => {
     state.homes++
+    if (state.fails) throw new Error('read timed out')
     return { repo: { repoId: 'R', name: 'demo', visibility: 'public', forge: {} }, branches: [], tags: [] }
   },
   invalidateBrowseContext: (key: string) => void state.invalidated.push(key),
@@ -82,7 +84,7 @@ vi.mock('@/lib/view/retry', () => ({ retryUntil: (load: () => Promise<unknown>) 
 vi.mock('@/lib/view/private-nav', () => ({ forgetPrivateNav: () => undefined, sealRepoUrls: () => undefined, sealMembersRefs: () => undefined }))
 
 import { usePrivateHome } from './use-private-home'
-import { useRepoHome, type HomeReloadOptions } from './use-repo'
+import { useRepoHome, type ReloadHome } from './use-repo'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -92,13 +94,16 @@ let host: HTMLDivElement
 let root: Root
 /** The members key each rendered home was read with ('' for none): the page's reads key by it. */
 let keys: string[] = []
-let reload: (options?: HomeReloadOptions) => void = () => undefined
+let reload: ReloadHome = async () => true
+/** What the page last showed: its error, or the repo it renders. */
+let shows = ''
 
 /** What the scaffold does: the plain home, then the viewer's home over it. */
 function Page(): null {
   const home = useRepoHome(ADDR)
   const priv = usePrivateHome(home.data ?? null, ADDR)
   reload = home.reload
+  shows = home.error ?? home.data?.repo.repoId ?? ''
   if (priv !== null && !priv.pending) keys.push(priv.home.repo.lane?.id ?? '')
   return null
 }
@@ -116,6 +121,7 @@ beforeEach(() => {
   root = createRoot(host)
   state.sessions.clear()
   state.invalidated = []
+  state.fails = false
   keys = []
 })
 afterEach(() => {
@@ -136,7 +142,7 @@ describe("a member's page re-read after a merge", () => {
   it('keeps the members-key session: every render reads with the same key, so the page is not mounted again', async () => {
     const lane = await memberPage()
     const before = state.homes
-    act(() => reload({ keepSession: true }))
+    act(() => void reload({ keepSession: true }))
     await flush()
     // the home was read again and its browse context dropped
     expect(state.homes).toBeGreaterThan(before)
@@ -147,11 +153,45 @@ describe("a member's page re-read after a merge", () => {
 
   it('a plain reload (a write that may change members or keys) reads a new session, the page re-keyed meanwhile', async () => {
     const lane = await memberPage()
-    act(() => reload())
+    act(() => void reload())
     await flush()
     // without a members key while the new session is read (''), then the new one
     expect(keys).toContain('')
     expect(keys.at(-1)).not.toBe(lane)
     expect(keys.at(-1)).toMatch(/^lane/)
+  })
+})
+
+describe('a quiet re-read (the first push arrived)', () => {
+  it('keeps the page when the read fails, says so, and shows the new home once one is in', async () => {
+    await memberPage()
+    state.fails = true
+    let read: Promise<boolean> = Promise.resolve(true)
+    act(() => void (read = reload({ quiet: true })))
+    await flush()
+    expect(await read).toBe(false)
+    expect(shows).toBe('R')
+    // The home read before is still what the next page of this repo takes.
+    const before = state.homes
+    act(() => root.unmount())
+    root = createRoot(host)
+    act(() => root.render(<Page />))
+    await flush()
+    expect(shows).toBe('R')
+    expect(state.homes).toBe(before)
+    state.fails = false
+    act(() => void (read = reload({ quiet: true })))
+    await flush()
+    expect(await read).toBe(true)
+    expect(state.homes).toBe(before + 1)
+    expect(shows).toBe('R')
+  })
+
+  it('a press of Retry still shows the error', async () => {
+    await memberPage()
+    state.fails = true
+    act(() => void reload())
+    await flush()
+    expect(shows).toBe('read timed out')
   })
 })

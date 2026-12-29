@@ -19,7 +19,7 @@ import { RepoHeader } from '@/components/repo/repo-header'
 import { RepoShellHeader } from '@/components/repo/repo-shell-header'
 import { RepoRail } from '@/components/repo/repo-rail'
 import { PhoneCloneProvider } from '@/components/repo/phone-clone'
-import { useRepoHome, type HomeReloadOptions } from '@/hooks/use-repo'
+import { useRepoHome, type ReloadHome } from '@/hooks/use-repo'
 import { useSdk } from '@/hooks/use-sdk'
 import { usePrivateHome } from '@/hooks/use-private-home'
 import { PrivateBanner } from '@/components/repo/private-banner'
@@ -55,7 +55,7 @@ export function RepoScaffold({
 }: {
   addr: RepoAddress
   /** The page body; `reload` re-reads the repo home (after a write that changes it). */
-  children: (home: RepoHome, reload: (options?: HomeReloadOptions) => void) => ReactNode
+  children: (home: RepoHome, reload: ReloadHome) => ReactNode
   rail?: boolean
   /** What of the rail follows the content on a phone ({@link RepoRail}): the repo home shows all of it. */
   phoneRail?: 'all' | 'verification'
@@ -123,7 +123,7 @@ function ScaffoldBody({
   onResolved,
 }: {
   addr: RepoAddress
-  children: (home: RepoHome, reload: (options?: HomeReloadOptions) => void) => ReactNode
+  children: (home: RepoHome, reload: ReloadHome) => ReactNode
   rail: boolean
   phoneRail: 'all' | 'verification'
   verification: boolean

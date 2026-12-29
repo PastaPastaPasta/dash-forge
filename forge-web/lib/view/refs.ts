@@ -44,6 +44,11 @@ export function hasCode(home: { readonly branches: readonly ResolvedRef[]; reado
   return home.branches.some(isLive) || home.tags.some(isLive)
 }
 
+/** Whether nothing was ever pushed to a repo: no ref of any kind, not even a deleted or a members-only one. */
+export function neverPushed(home: { readonly branches: readonly ResolvedRef[]; readonly tags: readonly ResolvedRef[]; readonly membersOnlyRefs?: boolean }): boolean {
+  return home.branches.length === 0 && home.tags.length === 0 && home.membersOnlyRefs !== true
+}
+
 /** Whether a ref is public: everyone reads it, unlike a members-only one a member's session folded in. */
 export function isPublicRef(ref: ResolvedRef): boolean {
   return ref.audience === undefined

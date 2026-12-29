@@ -58,3 +58,23 @@ it('offers Clone only once there is something to clone', () => {
   expect(clone({ ...home, tags: [{ ...tip, refName: 'refs/tags/v1' }] } as unknown as RepoHome)).toBe(true)
   act(() => root.unmount())
 })
+
+it('lists no zeroes and no Latest release before the first push', () => {
+  env.wide = true
+  const el = document.createElement('div')
+  const root = createRoot(el)
+  const text = (h: unknown): string => {
+    act(() => root.render(<RepoRail home={h as RepoHome} addr={{ owner: 'o', name: 'p' }} selected={selected} />))
+    return el.textContent ?? ''
+  }
+  const empty = text(home)
+  for (const row of ['Branches', 'Tags', 'Releases', 'Stars', 'Size', 'Latest release']) expect(empty).not.toContain(row)
+  expect(empty).toContain('Default branch')
+  expect(text({ ...home, starCount: 2 })).toContain('Stars2')
+  // An unread count is not a zero.
+  expect(text({ ...home, starCount: null })).toContain('Stars')
+  // Pushed to before (a deleted branch): a full rail, zeroes included.
+  const pushed = text({ ...home, branches: [{ refName: 'refs/heads/old', state: { state: 'deleted' } }] })
+  for (const row of ['Branches0', 'Tags0', 'Releases', 'Stars0', 'Latest release']) expect(pushed).toContain(row)
+  act(() => root.unmount())
+})

@@ -24,6 +24,7 @@ import {
   commitRootTree,
   decodeTextBlob,
   isLive,
+  neverPushed,
   pickReadme,
   readBlob,
   readTree,
@@ -70,6 +71,7 @@ import { useOrgRecords } from '@/hooks/use-orgs'
 import { asksOrgForMaintain, askMaintainHref, branchProtected, orgMemberRequestsApply } from '@/lib/org/repo-access'
 import { buttonClass } from '@/components/ui/button'
 import { useFirstPush } from '@/hooks/use-first-push'
+import type { ReloadHome } from '@/hooks/use-repo'
 import { fileEditAccess } from '@/components/repo/file-edit-access'
 import { CachedRootView, previewFits, UpdatedNote, useUpdatedNote, type RootPreview } from '@/components/repo/cached-root'
 import { rootCacheable, writeRootCache } from '@/lib/view/root-cache'
@@ -113,7 +115,7 @@ export function RepoHomeContent({
   addr: RepoAddress
   refParam?: string
   /** Re-read the repo home (after this page moved a branch: a fork's sync). */
-  reload?: () => void
+  reload?: ReloadHome
   /** The list this browser last showed here (`cached-root.tsx`): shown while the fresh one is read. */
   preview?: RootPreview | null
 }): JSX.Element {
@@ -429,7 +431,7 @@ function setToolsReady(on: boolean): void {
   }
 }
 
-function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: RepoAddress; branch: string; reload?: () => void }): JSX.Element {
+function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: RepoAddress; branch: string; reload?: ReloadHome }): JSX.Element {
   const cmd = repoCommands(addr.owner, addr.name)
   const configured = home.backend.kind !== 'platform' || home.backend.uris.length > 0
   const canConfigure = useCanConfigureStorage(home)
@@ -476,11 +478,10 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
   const onPushCopied = (): void => {
     pushCopied.current = true
   }
-  const unpushed = home.branches.length === 0 && home.tags.length === 0 && home.membersOnlyRefs !== true
-  const waiting = useFirstPush(home.repo, canConfigure && !askOrg && reload !== undefined && unpushed, () => {
+  const waiting = useFirstPush(home.repo, canConfigure && !askOrg && reload !== undefined && neverPushed(home), () => {
     // Someone else may have pushed: only a reader who took the command from here has the tools.
     if (pushCopied.current) setToolsReady(true)
-    reload?.()
+    return reload?.({ quiet: true })
   })
   const steps = (
     <>
