@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { nextBackoff, noteReadOutage, readOutages, subscribeReadOutages } from './reconnect'
+import { nextBackoff, noteReadOutage, QUIET_RETRY_MS, quietRetryLeft, readOutages, subscribeReadOutages } from './reconnect'
 
 describe('reconnect backoff (L-56)', () => {
   const mid = (): number => 0.5 // no jitter
@@ -21,6 +21,19 @@ describe('reconnect backoff (L-56)', () => {
     const t = 2_000_000_000
     expect(nextBackoff(t, () => 0)).toBe(1_400)
     expect(nextBackoff(t + 10_000_000, () => 1)).toBe(2_600)
+  })
+})
+
+describe('quietRetryLeft', () => {
+  it('keeps a read that is being retried a loading state for its first moments only', () => {
+    const t0 = 5_000_000_000
+    expect(quietRetryLeft(t0)).toBe(QUIET_RETRY_MS)
+    // The retry failed too: the same trouble, on the same clock.
+    expect(quietRetryLeft(t0 + 2_000)).toBe(QUIET_RETRY_MS - 2_000)
+    expect(quietRetryLeft(t0 + QUIET_RETRY_MS)).toBe(0)
+    expect(quietRetryLeft(t0 + 30_000)).toBe(0)
+    // Half a minute without any: new trouble.
+    expect(quietRetryLeft(t0 + 61_000)).toBe(QUIET_RETRY_MS)
   })
 })
 
