@@ -33,7 +33,7 @@ const TABS = [
 const BOARDS_TAB = { key: 'boards', label: 'Boards', path: '/repo/boards', icon: KanbanSquare, refAware: false } as const
 const TABS_WITH_BOARDS = [...TABS.slice(0, 3), BOARDS_TAB, ...TABS.slice(3)]
 
-const TAB_CLASS = 'inline-flex shrink-0 items-center gap-1 border-b-2 px-1.5 py-2 text-dense sm:gap-1.5 sm:px-3 coarse:min-h-11'
+const TAB_CLASS = 'inline-flex shrink-0 items-center justify-center gap-1 border-b-2 px-1.5 py-2 text-dense sm:gap-1.5 sm:px-3 coarse:min-h-11 coarse:min-w-11'
 const tabClass = (active: boolean): string =>
   cn(TAB_CLASS, active ? 'border-forge-500 text-anvil-900 dark:text-anvil-50' : 'border-transparent text-anvil-600 dark:text-anvil-400')
 

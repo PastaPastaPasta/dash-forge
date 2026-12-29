@@ -280,7 +280,7 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
               data-repo-tab={tab.key}
               aria-current={active ? 'page' : undefined}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1 border-b-2 px-1.5 py-2 text-dense transition-colors sm:gap-1.5 sm:px-3 coarse:min-h-11',
+                'inline-flex shrink-0 items-center justify-center gap-1 border-b-2 px-1.5 py-2 text-dense transition-colors sm:gap-1.5 sm:px-3 coarse:min-h-11 coarse:min-w-11',
                 active
                   ? 'border-forge-500 text-anvil-900 dark:text-anvil-50'
                   : 'border-transparent text-anvil-600 hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100',
