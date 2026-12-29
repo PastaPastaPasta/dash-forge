@@ -23,7 +23,7 @@ vi.mock('@/contexts/auth-context', () => ({
     storage: 'vault',
     origin: session.origin,
     balance: session.balance,
-    keyLimits: { remaining: 4_000_000_000n, total: 5_000_000_000n, expiresAt: Date.UTC(2027, 0, 1) },
+    keyLimits: { remaining: 4_000_000_000n, total: 5_000_000_000n, expiresAt: Date.UTC(2099, 0, 1) },
     funds: { level: 'comfortable', reason: null, spendable: 4_000_000_000n },
     refreshBalance: async () => {
       session.refreshed++

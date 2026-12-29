@@ -32,7 +32,7 @@ vi.mock('@/contexts/auth-context', () => ({
     identity: ID,
     keyId: 3,
     heldOnly: [],
-    keyLimits: { remaining: 400_000_000n, total: 500_000_000n, expiresAt: Date.UTC(2027, 2, 6) },
+    keyLimits: { remaining: 400_000_000n, total: 500_000_000n, expiresAt: Date.UTC(2099, 2, 6) },
     storage: session.storage,
     funds: session.low ? { level: 'low', reason: 'key-expiry', spendable: 1n } : { level: 'comfortable', reason: null, spendable: 1n },
     balance: '2644496260',

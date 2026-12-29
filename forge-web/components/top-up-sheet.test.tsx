@@ -17,7 +17,7 @@ import { ACTIVE_NETWORK } from '@/lib/constants'
 import { FIAT_RATES_KEY, FIAT_SETTINGS_KEY } from '@/lib/fiat/store'
 
 const ID = '9r27eDsuXEqoMNymW1A2MKFrpBhzSkepVKwXrGzq9dUD'
-const EXPIRES = Date.UTC(2026, 11, 29)
+const EXPIRES = Date.UTC(2099, 11, 29)
 
 /** Where the signed-in key came from: `app-connect` for a wallet's grant. */
 const session = vi.hoisted(() => ({ balance: '19312430240', identity: null as string | null | undefined, refresh: null as null | (() => Promise<void>), storage: 'vault' as 'vault' | 'session', remaining: 4_000_000_000n, origin: null as 'app-connect' | 'passkey' | null }))
