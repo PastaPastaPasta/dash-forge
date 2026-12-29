@@ -346,7 +346,7 @@ export function UnreachableState({ message, onRetry }: { message: string; onRetr
     arm()
     return () => cancel()
   }, [])
-  if (quiet && !offline) return <LoadingBlock label="Still reading from Platform" />
+  if (quiet && !offline) return <LoadingBlock label="Still reading" />
   return (
     <div
       data-testid="read-unreachable"

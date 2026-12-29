@@ -1004,7 +1004,9 @@ export function WorkflowStep({
   const noReleases = privateRepo && storage.kind === 'platform'
   // The runner key was saved in the step before: only what is still missing is asked for.
   const toAdd = secrets.filter((s) => s.name !== 'DASH_FORGE_KEY' || runnerKey?.saved !== true)
-  const problem = capError !== null || overBudget || yaml.error !== null || (master.error !== null && commit === '')
+  // Until the latest commit is read, the file has none: nothing for the person to fix.
+  const yamlError = commit === '' && master.loading ? null : yaml.error
+  const problem = capError !== null || overBudget || yamlError !== null
   const [optionsOpen, setOptionsOpen] = useState(false)
   const copies = `${noReleases ? 'code' : 'code and releases'}${collab ? ', issues and pull requests' : ''}`
 
@@ -1075,7 +1077,7 @@ export function WorkflowStep({
             </Button>
           </div>
         ) : null}
-        {yaml.error ? <Hint tone="danger">{yaml.error}</Hint> : null}
+        {yamlError ? <Hint tone="danger">{yamlError}</Hint> : null}
         <details className="text-dense" open={optionsOpen || problem} onToggle={(e) => setOptionsOpen(e.currentTarget.open)} data-testid="mirror-options">
           <summary className={foldClass}>
             Options: {copies}{capError === null ? `, at most ${costCap.trim()} DASH a run` : ''}

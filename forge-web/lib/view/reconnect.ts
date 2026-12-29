@@ -59,8 +59,11 @@ export function scheduleReconnect(retry: () => void): () => void {
  * that lags or drops a request is over by the first retry, and needs nothing from the reader.
  */
 export const QUIET_RETRY_MS = 6_000
-/** Trouble this long after the last is a new one, with a quiet start of its own. */
-const TROUBLE_GAP_MS = 30_000
+/**
+ * Trouble this long after the last is a new one, with a quiet start of its own. Longer than a
+ * hanging read takes to fail (`CALL_DEADLINE_MS`), so an outage is not quiet again at each retry.
+ */
+const TROUBLE_GAP_MS = 90_000
 
 let troubleSince = -Infinity
 let troubleAt = -Infinity

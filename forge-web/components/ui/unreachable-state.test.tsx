@@ -32,7 +32,7 @@ describe('a read nothing answered', () => {
   it('is a loading state while the first retries run, and names the trouble once it lasts', () => {
     const retry = show()
     expect(host.querySelector('[data-testid="read-unreachable"]')).toBeNull()
-    expect(host.textContent).toContain('Still reading from Platform')
+    expect(host.textContent).toContain('Still reading')
     wait(2_700)
     expect(retry).toHaveBeenCalled()
     expect(host.querySelector('[data-testid="read-unreachable"]')).toBeNull()

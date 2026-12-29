@@ -291,7 +291,9 @@ expect val 'Invalid input DASH_FORGE_KEY'
 reject val cWIFsecret
 bad DASH_FORGE_KEY=dfk1:mainnet:Id1:3:
 good DASH_FORGE_KEY=$'\n dfk1:mainnet:Id1:3:cWIFsecret '
-good DASH_FORGE_KEY='{"identityId":"Id1"}'
+bad DASH_FORGE_KEY='{"identityId":"Id1"}'
+expect val "allow-unlimited-key: true"
+good DASH_FORGE_KEY='{"identityId":"Id1"}' INPUT_ALLOW_UNLIMITED_KEY=true
 bad INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://x.example INPUT_S3_BUCKET=forge S3_SECRET_ACCESS_KEY=''
 expect val 'Missing secret S3_SECRET_ACCESS_KEY'
 bad INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa PINNING_TOKEN=''

@@ -445,6 +445,7 @@ export {
   type ForkStep,
   type SyncDecision,
   type SyncManifests,
+  watchForkRun,
 } from './fork'
 export { noteForkOf, noteRepoDoc, readForkParent, resetForkParents } from './fork-parent'
 export {

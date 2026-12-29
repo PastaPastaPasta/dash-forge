@@ -7,7 +7,7 @@
  * that finishes it; anyone else gets the original.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { GitFork } from 'lucide-react'
 
@@ -20,7 +20,7 @@ import { repoHref } from '@/hooks/use-query-param'
 import type { ReloadHome } from '@/hooks/use-repo'
 import { useSdk } from '@/hooks/use-sdk'
 import { useWriteGuard } from '@/hooks/use-write-guard'
-import { readBranchTip, readForkParent, repoKey } from '@/lib/repo'
+import { readBranchTip, readForkParent, repoKey, watchForkRun } from '@/lib/repo'
 import { neverPushed, type RepoHome } from '@/lib/view'
 
 /** `otherwise`: what the page shows of a repo with no default branch; also when the parent has none to copy. */
@@ -39,6 +39,20 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
     [ready, repoKey(home.repo), home.defaultBranch],
     { enabled: ready && sdk !== null && isPublic },
   )
+  // The run may still be going, in another tab or behind this page (the reader pressed Back).
+  const [running, setRunning] = useState(false)
+  const latest = useRef(reload)
+  latest.current = reload
+  const { repo } = home
+  useEffect(
+    () =>
+      watchForkRun(repo, (on) => {
+        setRunning(on)
+        if (!on) void latest.current?.({ quiet: true })
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the repo
+    [repoKey(repo)],
+  )
   if (!isPublic) return otherwise
   if (!source.settled) return <LoadingBlock label="Reading this fork" />
   if (source.error !== null) return <ErrorState message={source.error} cause={source.cause} onRetry={source.reload} />
@@ -54,30 +68,32 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
         <div className="mb-2 flex items-center gap-2">
           <GitFork className="h-5 w-5 text-fg-muted" aria-hidden />
           <h2 id="unfinished-fork-heading" className="text-prose">
-            This fork isn&apos;t finished
+            {running ? `Copying ${parent.name}…` : "This fork isn't finished"}
           </h2>
         </div>
         <p className="text-dense text-anvil-600 dark:text-anvil-300">
-          {mine ? `Copying ${parent.name} stopped part-way. Pick up where it left off: nothing is paid for twice.` : `${parent.name} has not been fully copied here yet. All of its code is in the original.`}
+          {running ? 'The copy is running in this browser. Keep its tab open; this page updates when it is done.' : mine ? `Copying ${parent.name} stopped part-way. Pick up where it left off: nothing is paid for twice.` : `${parent.name} has not been fully copied here yet. All of its code is in the original.`}
         </p>
-        <div className="mt-3">
-          {mine ? (
-            <Button
-              variant="primary"
-              disabled={guard.disabledReason !== null}
-              title={guard.disabledReason ?? undefined}
-              onClick={() => {
-                if (guard.check(0, 'core', 'finish this fork')) setOpen(true)
-              }}
-            >
-              Finish the fork
-            </Button>
-          ) : (
-            <Link href={original} className={buttonClass({ variant: 'primary' })}>
-              Open the original
-            </Link>
-          )}
-        </div>
+        {running ? null : (
+          <div className="mt-3">
+            {mine ? (
+              <Button
+                variant="primary"
+                disabled={guard.disabledReason !== null}
+                title={guard.disabledReason ?? undefined}
+                onClick={() => {
+                  if (guard.check(0, 'core', 'finish this fork')) setOpen(true)
+                }}
+              >
+                Finish the fork
+              </Button>
+            ) : (
+              <Link href={original} className={buttonClass({ variant: 'primary' })}>
+                Open the original
+              </Link>
+            )}
+          </div>
+        )}
       </section>
       {mine || !empty ? (
         <details className="text-dense">

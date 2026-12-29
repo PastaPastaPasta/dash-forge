@@ -198,7 +198,8 @@ export function ForkDialog({
 
   // GitHub's default: the default branch alone. A fork that has other refs of its parent's was
   // copying them all (its default branch goes last), so finishing it takes the rest too.
-  const defaultOnly = onlyPicked ?? !(copyMore || (plan.data?.forkRefs ?? []).some((r) => r !== defaultRef))
+  const copiedOthers = (plan.data?.parentRefs ?? []).some((r) => r.refName !== defaultRef && plan.data?.forkRefs.includes(r.refName))
+  const defaultOnly = onlyPicked ?? !(copyMore || copiedOthers)
   // The refs this fork copies: the default branch alone, or every branch and tag.
   const refs = useMemo(() => (plan.data?.refs ?? []).filter((r) => !defaultOnly || r.refName === defaultRef), [plan.data, defaultOnly, defaultRef])
   // The repository, its maintainer and its settings: an interrupted fork may lack the last two.
@@ -389,8 +390,13 @@ export function ForkDialog({
                 )}
 
                 {plan.error ? (
-                  <p className="text-dense text-danger-700 dark:text-danger-400">Couldn&apos;t read what to fork: {plan.error}</p>
-                ) : p === null ? (
+                  <p role="alert" className="text-dense text-danger-700 dark:text-danger-400">
+                    Couldn&apos;t read what to fork: {plan.error}{' '}
+                    <button type="button" className="hit-area underline" onClick={plan.reload}>
+                      Try again
+                    </button>
+                  </p>
+                ) : p === null && checkError !== null ? null : p === null ? (
                   <p className="text-dense text-anvil-600 dark:text-anvil-400">
                     <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" aria-hidden /> Reading the parent&apos;s packs and branches…
                   </p>
@@ -420,8 +426,10 @@ export function ForkDialog({
                       </p>
                     ) : (
                       <p className="text-dense text-anvil-700 dark:text-anvil-200" data-testid="fork-plan">
-                        {setup === 3 ? 'Repository, maintainer and config, ' : setup === 2 ? 'Still to write: maintainer and config, ' : 'Still to copy: '}{plural(p.manifests.length, 'pack manifest')}{' '}
-                        {copyTo && toCopy.length > 0 ? `(${toCopy.length} copied to ${copyTo.name}, ${formatBytes(toCopy.reduce((n, m) => n + m.sizeBytes, 0))})` : 'by reference'}, and {copiedRefs(refs)}{intoId === null ? ' copied' : ''}:{' '}
+                        {setup === 3 ? 'Repository, maintainer and config, ' : setup === 2 ? 'Still to write: maintainer and config, ' : 'Still to copy: '}{intoId !== null && p.manifests.length === 0
+                          ? null
+                          : `${plural(p.manifests.length, 'pack manifest')} ${copyTo && toCopy.length > 0 ? `(${toCopy.length} copied to ${copyTo.name}, ${formatBytes(toCopy.reduce((n, m) => n + m.sizeBytes, 0))})` : 'by reference'}, and `}
+                        {copiedRefs(refs)}{intoId === null ? ' copied' : ''}:{' '}
                         {plural(writes, 'signed write')}, {forkDuration(writes)}.
                       </p>
                     )}

@@ -190,7 +190,7 @@ describe('a fork that exists already', () => {
     await render()
     expect(host.querySelector<HTMLInputElement>('[data-testid="fork-default-only"]')?.checked).toBe(false)
     expect(host.textContent).toContain('has 2 branches and 1 tag')
-    expect(host.querySelector('[data-testid="fork-plan"]')?.textContent).toMatch(/^Still to copy: 0 pack manifests by reference, and 1 branch and 1 tag: 2 signed writes/)
+    expect(host.querySelector('[data-testid="fork-plan"]')?.textContent).toMatch(/^Still to copy: 1 branch and 1 tag: 2 signed writes/)
     await act(async () => button('Finish the fork').click())
     expect(state.fork.mock.calls[0]![3]).toMatchObject({ name: 'repo', defaultBranchOnly: false })
   })

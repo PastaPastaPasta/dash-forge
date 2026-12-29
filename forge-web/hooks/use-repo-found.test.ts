@@ -38,6 +38,11 @@ describe('onFound', () => {
     const also = vi.fn()
     onFound(sdk, 'testnet', false, false, also)!(repo)
     expect(also).toHaveBeenCalledWith(sdk, repo, 'testnet')
+    // Each re-read for this tab's own push would start it over.
+    own.awaiting = true
+    onFound(sdk, 'testnet', false, false, also)!(repo)
+    own.awaiting = false
+    expect(also).toHaveBeenCalledTimes(1)
   })
 
   it('a private repo starts neither (the browse context needs the session, the card is members-only)', async () => {

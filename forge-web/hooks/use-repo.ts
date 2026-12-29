@@ -166,7 +166,8 @@ onRepoContentWritten((repo) => {
 export function onFound(sdk: EvoSDK, network: Network, browse: boolean, totals: boolean, also?: FoundRepo): ((repo: RepoRef) => void) | undefined {
   if (!browse && !totals && also === undefined) return undefined
   return (repo) => {
-    also?.(sdk, repo, network)
+    // Not while the home re-reads for this tab's own push: each re-read would start another.
+    if (!awaitingOwnRefMoves()) also?.(sdk, repo, network)
     if (browse && repo.visibility !== 'private') loadBrowseContextCached(sdk, repo).catch(() => undefined)
     // A public repo's only: a member's are read under their session (other cache keys), and a
     // private repo's card shows only to members. Not while this tab waits to see its own push:

@@ -456,6 +456,38 @@ export async function planFork(sdk: EvoSDK, parent: RepoRef, fork: RepoRef | nul
   }
 }
 
+const forkLock = (fork: Pick<RepoRef, 'forge' | 'ownerId' | 'name'>): string => `forge:fork:${fork.forge.core}:${fork.ownerId}:${fork.name}`
+
+const webLocks = (): LockManager | undefined => (typeof navigator === 'undefined' ? undefined : navigator.locks)
+
+/** One run per fork across this browser's tabs: two would each sign, and pay for, the same refs. */
+async function exclusive<T>(fork: Parameters<typeof forkLock>[0], run: () => Promise<T>): Promise<T> {
+  const locks = webLocks()
+  if (locks === undefined) return run()
+  return locks.request(forkLock(fork), { ifAvailable: true }, async (held) => {
+    if (held === null) throw new Error('This fork is still being copied in another tab or window. Let it finish there.')
+    return run()
+  })
+}
+
+/**
+ * Tells `onChange` when `fork` is being copied by a tab of this browser (this one included), and
+ * again when that run ends. Returns how to stop watching.
+ */
+export function watchForkRun(fork: RepoRef, onChange: (running: boolean) => void): () => void {
+  const locks = webLocks()
+  const stop = new AbortController()
+  const watch = async (): Promise<void> => {
+    const { held } = await locks!.query()
+    if (stop.signal.aborted || !held?.some((l) => l.name === forkLock(fork))) return
+    onChange(true)
+    await locks!.request(forkLock(fork), { mode: 'shared', signal: stop.signal }, () => undefined)
+    onChange(false)
+  }
+  if (locks !== undefined) watch().catch(() => undefined)
+  return () => stop.abort()
+}
+
 /**
  * Fork `parent` as `name` under the signer. Resumable: rerun with the same name to finish an
  * interrupted fork; nothing is paid for twice. As on GitHub, the fork takes the parent's default
@@ -482,6 +514,12 @@ export async function forkRepoV2(
   const name = normalizeRepoName(input.name)
   const owner = auth.identityId
   if (owner === parent.ownerId && name === parent.name) throw new Error('this repository is yours already; pick another name for the fork')
+  return exclusive({ forge: parent.forge, ownerId: owner, name }, () => runFork(sdk, auth, parent, { ...input, name }, onProgress))
+}
+
+async function runFork(sdk: EvoSDK, auth: WriteAuth, parent: RepoRef, input: Parameters<typeof forkRepoV2>[3], onProgress: Parameters<typeof forkRepoV2>[4]): Promise<ForkResult> {
+  const { name } = input
+  const owner = auth.identityId
   const clash = await checkForkName(sdk, parent, owner, name)
   if (clash.kind === 'taken') {
     throw new Error(`you already have a repository named ${name} and it is not a fork of ${parent.name}; pick another name`)

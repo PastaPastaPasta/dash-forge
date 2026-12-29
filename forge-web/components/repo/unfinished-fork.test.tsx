@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RepoHome } from '@/lib/view'
 
-const s = vi.hoisted(() => ({ identity: null as string | null, parent: null as unknown, tip: null as string | null, dialog: null as null | { finish: { name: string; onDone: () => void } }, fail: false }))
+const s = vi.hoisted(() => ({ identity: null as string | null, parent: null as unknown, tip: null as string | null, dialog: null as null | { finish: { name: string; onDone: () => void } }, fail: false, run: null as null | ((running: boolean) => void) }))
 const SDK = {}
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: SDK, ready: true }) }))
@@ -30,6 +30,10 @@ vi.mock('@/lib/repo', async (orig) => ({
     return s.parent
   },
   readBranchTip: async () => s.tip,
+  watchForkRun: (_fork: unknown, onChange: (running: boolean) => void) => {
+    s.run = onChange
+    return () => undefined
+  },
 }))
 
 const { UnfinishedFork } = await import('./unfinished-fork')
@@ -79,6 +83,17 @@ describe('UnfinishedFork', () => {
     expect(host.textContent).not.toContain('is empty')
     await render(home(['refs/heads/dev']))
     expect(host.querySelector('summary')?.textContent).toBe('See what is here so far')
+  })
+
+  it('offers nothing to press while the copy still runs, and re-reads the page when it ends', async () => {
+    s.identity = 'me'
+    const reload = await render()
+    await act(async () => s.run!(true))
+    expect(host.querySelector('h2')?.textContent).toBe('Copying proj…')
+    expect(host.querySelector('button')).toBeNull()
+    await act(async () => s.run!(false))
+    expect(reload).toHaveBeenCalledWith({ quiet: true })
+    expect(host.querySelector('button')?.textContent).toBe('Finish the fork')
   })
 
   it('is an ordinary empty repo when the original has no such branch or is not public', async () => {

@@ -32,8 +32,10 @@ describe('quietRetryLeft', () => {
     expect(quietRetryLeft(t0 + 2_000)).toBe(QUIET_RETRY_MS - 2_000)
     expect(quietRetryLeft(t0 + QUIET_RETRY_MS)).toBe(0)
     expect(quietRetryLeft(t0 + 30_000)).toBe(0)
-    // Half a minute without any: new trouble.
-    expect(quietRetryLeft(t0 + 61_000)).toBe(QUIET_RETRY_MS)
+    // A retry that hung for its whole deadline before failing: still the same outage.
+    expect(quietRetryLeft(t0 + 105_000)).toBe(0)
+    // Well after the last: new trouble.
+    expect(quietRetryLeft(t0 + 196_000)).toBe(QUIET_RETRY_MS)
   })
 })
 

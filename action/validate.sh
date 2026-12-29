@@ -201,7 +201,11 @@ esac
 if secret DASH_FORGE_KEY "the runner key, from forge.dashhq.org/mirror/ or 'dg auth export --new-key --format dfk1'"; then
     key=${DASH_FORGE_KEY#"${DASH_FORGE_KEY%%[![:space:]]*}"}
     case "$key" in
-        dfk1:*:*:*:?* | '{'*) ;;
+        dfk1:*:*:*:?*) ;;
+        '{'*)
+            [ "${INPUT_ALLOW_UNLIMITED_KEY:-false}" = true ] ||
+                fail DASH_FORGE_KEY "is an identity file, whose keys have no spending budget. Use a limited runner key (forge.dashhq.org/mirror/ makes one), or set 'allow-unlimited-key: true' to accept the risk"
+            ;;
         *) fail DASH_FORGE_KEY "must be a whole dfk1:<network>:<identityId>:<keyId>:<wif> runner key or an identity JSON file's contents" ;;
     esac
     unset key
