@@ -144,7 +144,8 @@ test('iPhone SE: every repo tab is reachable, the strip scrolls with a visible e
   const nav = page.getByRole('navigation', { name: 'Repository' })
   await expect(nav.getByRole('link', { name: 'Releases' })).toHaveAttribute('aria-current', 'page')
   // The tabs fit this screen: a wider one (long counts, larger text) makes the strip scroll.
-  await page.addStyleTag({ content: 'nav[aria-label="Repository"] [data-repo-tab="issues"] { padding-right: 160px }' })
+  await page.addStyleTag({ content: 'nav[aria-label="Repository"] [data-repo-tab="issues"] { min-width: 240px }' })
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   // The active tab (the last one) was scrolled into view, inside the screen.
   const box = await nav.getByRole('link', { name: 'Releases' }).boundingBox()
   expect(box).not.toBeNull()
