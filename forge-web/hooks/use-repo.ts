@@ -339,7 +339,10 @@ export function useRepoHome(
         return true
       }
       // Another reload came in between: the page shows that one's home.
-      if (homeCache.get(key) !== again) return false
+      if (homeCache.get(key) !== again) {
+        if (prepared && data !== null) refreshPrivateHome(data.repo)
+        return false
+      }
       // `rerun` takes this read however long it took, so the page changes only once it is in.
       again.at = Date.now()
     }

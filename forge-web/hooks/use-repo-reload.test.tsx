@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   visibility: 'public',
   /** Reading a private repo through its session fails. */
   privateFails: false,
+  /** How many more reads of the viewer's encryption key answer. */
+  opsLeft: Infinity,
   /** The members-key sessions read, by cache key: one is read again only once it is dropped. */
   sessions: new Map<string, { id: string; closed: boolean; resolution: { keys: Map<number, unknown> } }>(),
   read: 0,
@@ -37,7 +39,10 @@ vi.mock('@/contexts/auth-context', () => ({
 }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet', status: { phase: 'ready' }, recoveries: 0 }) }))
 vi.mock('@/hooks/use-query-param', () => ({ useParam: () => '' }))
-vi.mock('@/lib/auth/encryption-key', () => ({ encryptionOps: async () => ({}) }))
+vi.mock('@/lib/auth/encryption-key', () => ({ encryptionOps: async () => {
+  if (state.opsLeft-- <= 0) throw new Error('key read timed out')
+  return {}
+} }))
 vi.mock('@/lib/repo', () => ({
   readMembershipsCached: async () => [{ identity: 'bob', role: 'writer', createdAt: 0 }],
   repoContractIds: () => [],
@@ -107,7 +112,7 @@ vi.mock('@/lib/view/own-ref-moves', () => ({ awaitingOwnRefMoves: () => false, f
 vi.mock('@/lib/view/retry', () => ({ retryUntil: (load: () => Promise<unknown>) => load(), retryWhileMissing: (load: () => Promise<unknown>) => load() }))
 vi.mock('@/lib/view/private-nav', () => ({ forgetPrivateNav: () => undefined, sealRepoUrls: () => undefined, sealMembersRefs: () => undefined }))
 
-import { usePrivateHome } from './use-private-home'
+import { refreshPrivateHome, usePrivateHome } from './use-private-home'
 import { useRepoHome, type ReloadHome } from './use-repo'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -154,6 +159,7 @@ beforeEach(() => {
   state.unreachable = false
   state.visibility = 'public'
   state.privateFails = false
+  state.opsLeft = Infinity
   keys = []
 })
 afterEach(() => {
@@ -272,6 +278,19 @@ describe('a quiet re-read (the first push arrived)', () => {
       else expect([member[0], member.at(-1) === first]).toEqual([first, false])
       expect(member).not.toContain('checking')
     }
+    // Nothing is read again once the new home is in, so nothing can fail then.
+    state.opsLeft = 1
+    act(() => void (read = reload({ quiet: true })))
+    await flush()
+    expect(await read).toBe(true)
+    expect(member.at(-1)).toMatch(/^lane/)
+    state.opsLeft = Infinity
+    // A member change then opens the repo afresh.
+    const renewed = member.at(-1)
+    act(() => refreshPrivateHome({ repoId: 'R' } as RepoHome['repo']))
+    await flush()
+    expect(member.at(-1)).toMatch(/^lane/)
+    expect(member.at(-1)).not.toBe(renewed)
     // A reload that comes in between is the one shown.
     act(() => {
       void (read = reload({ quiet: true }))

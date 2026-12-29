@@ -331,6 +331,8 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     if (letters === null || generation !== privateSessionGeneration()) return h
     return withLetterReader(h, letters)
   }
+  // What `renew` read from the home the page gets next: shown as it is, with no read left to fail.
+  const renewed = useRef<{ readonly from: RepoHome; readonly key: string; readonly generation: number; readonly home: RepoHome } | null>(null)
   const state = useAsync<RepoHome>(
     async (signal) => {
       const base = home as RepoHome
@@ -341,6 +343,14 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
         if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
         if ((out.lane?.access === 'member' || out.lane?.access === 'former') && out.refsPending !== true) keepWarm(key, repoId, written, out)
         return out
+      }
+      // Once only: a later read of the same home (a member change) reads for itself.
+      const opened = renewed.current
+      renewed.current = null
+      if (opened?.from === base && opened.key === key && opened.generation === generation && opened.home.private?.access === 'member' && !opened.home.private.session.closed) {
+        sealRepoUrls(addr)
+        keepWarm(key, repoId, written, opened.home)
+        return opened.home
       }
       if (identity === null) return { ...base, private: { access: 'signed-out' } }
       const members = await readMembershipsCached(sdk!, base.repo, network)
@@ -381,7 +391,11 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     if (!members.some((m) => m.identity === identity)) return
     const ops = await encryptionOps(sdk!, network, identity, contractOf(next.repo.forge, DOC.repoKey))
     if (ops === null) return
-    await renewPrivateSession(sdk!, next.repo, network, identity, sessionUnwrapper(ops), (session) => loadPrivateHome(sdk!, next, session))
+    const generation = privateSessionGeneration()
+    const opened = await renewPrivateSession(sdk!, next.repo, network, identity, sessionUnwrapper(ops), async (session) =>
+      withLetters(await loadPrivateHome(sdk!, next, session), generation),
+    )
+    renewed.current = { from: next, key, generation, home: opened }
   }
   const reload = (): void => {
     if (converted) published.reload()
