@@ -74,6 +74,7 @@ vi.mock('@/lib/view', () => ({
   loadRepoHome: async () => {
     state.homes++
     if (state.takes > 0) {
+      await Promise.resolve()
       const now = Date.now() + state.takes
       vi.spyOn(Date, 'now').mockReturnValue(now)
     }
