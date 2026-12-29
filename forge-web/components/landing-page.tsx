@@ -18,7 +18,7 @@ import { RepoCard } from '@/components/repo-card'
 import { buttonClass } from '@/components/ui/button'
 import { VerificationChip } from '@/components/ui/verification-chip'
 import { CardGridSkeleton, ErrorState, Spinner } from '@/components/ui/states'
-import { SeenNote, useKeepSeenRepos, useSeenRepos } from '@/components/seen-repos'
+import { SeenCards, SeenNote, useKeepSeenRepos, useSeenRepos } from '@/components/seen-repos'
 import { ForgeIntro } from '@/components/forge-intro'
 import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform-status'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
@@ -71,7 +71,7 @@ export function LandingContent(): JSX.Element {
   )
   const showcaseSettled = !(featured && showcase.loading)
   // Not over last-seen cards: those stay until the whole list is in.
-  const seen = useSeenRepos('landing')
+  const seen = useSeenRepos('landing', showcaseSettled && feedRun.data !== null)
   const partialShown = seen === null && feedRun.loading && feedRun.data === null && partialFeed !== null && showcaseSettled && listOf(partialFeed).shown.length > 0
   const feedPage = partialShown ? { ...feedRun, data: partialFeed } : feedRun
   const feed = { ...feedPage, data: feedPage.data?.repos ?? null }
@@ -79,7 +79,7 @@ export function LandingContent(): JSX.Element {
   const listed = settledFeed === null ? null : listOf(settledFeed)
   const recent = listed?.shown ?? null
   useKeepSeenRepos('landing', partialShown ? null : recent)
-  const seenShown = recent === null && feed.error === null ? seen : null
+  const seenShown = feed.error === null ? seen : null
   // The rows the feed can show at all: the test fixtures never are (landingRecent).
   const realRows = feed.data === null ? null : dropTestFixtures(feed.data)
   const feedNotFeatured = settledFeed === null ? null : dropTestFixtures(settledFeed.repos).filter((r) => !shown.has(r.key))
@@ -178,9 +178,9 @@ export function LandingContent(): JSX.Element {
             <RepoGrid repos={recent} />
           )
         ) : seenShown !== null ? (
-          <div aria-busy={sdkStatus.phase !== 'error'} data-testid="seen-repos">
+          <SeenCards checking={sdkStatus.phase !== 'error'}>
             <RepoGrid repos={seenShown.repos} />
-          </div>
+          </SeenCards>
         ) : sdkStatus.phase === 'error' ? null : (
           <CardGridSkeleton overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />
         )}

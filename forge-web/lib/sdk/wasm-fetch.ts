@@ -171,9 +171,10 @@ function seenUrl(): string | null {
   }
 }
 
-function noteSeen(url: string): void {
+function noteSeen(url: string | null): void {
   try {
-    if (localStorage.getItem(SEEN_KEY) !== url) localStorage.setItem(SEEN_KEY, url)
+    if (url === null) localStorage.removeItem(SEEN_KEY)
+    else localStorage.setItem(SEEN_KEY, url)
   } catch {
     // No storage: the next visit reads it as a first one does.
   }
@@ -204,6 +205,7 @@ export async function compileCached(
     )
     return await compile(new Response(new Blob(blobs, { type }), { headers: { 'content-type': type } }))
   } catch {
+    controller.abort()
     return null
   } finally {
     clearTimeout(timer)
@@ -279,8 +281,13 @@ export function compileWasm(): Promise<WebAssembly.Module> {
     // Every failure names the download, so the connect's failure copy says what did not arrive.
     const parts = wasmPartUrls(url, WASM_PARTS)
     const download = async (): Promise<WebAssembly.Module> => {
-      const wasm = (await compileCached(parts)) ?? (await fetchAndCompileWithRetry(parts, WASM_BYTES, (p) => listeners.forEach((l) => l(p))))
-      noteSeen(String(parts[0]))
+      const first = String(parts[0])
+      const tried = seenUrl() === first
+      const cached = await compileCached(parts)
+      if (cached !== null) return cached
+      const wasm = await fetchAndCompileWithRetry(parts, WASM_BYTES, (p) => listeners.forEach((l) => l(p)))
+      // A cache that could not answer in time (a slow disk) is not waited for on the next visit too.
+      noteSeen(tried ? null : first)
       return wasm
     }
     const run = download().catch((e: unknown) => {

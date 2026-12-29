@@ -300,20 +300,25 @@ export function useRepoHome(
     },
   )
   const { data, reload: rerun } = state
-  const readAgain = useRef<() => Promise<RepoHome | null>>(() => Promise.resolve(null))
-  readAgain.current = () => startLoad(sdk!, key, network, addr, browse, totals, refs).promise
+  const readAgain = useRef<() => HomeCacheEntry>(null!)
+  readAgain.current = () => startLoad(sdk!, key, network, addr, browse, totals, refs)
   const reload = useCallback<ReloadHome>(async (options) => {
     const quiet = options?.quiet === true && sdk !== null
-    const held = homeCacheKeys(key).map((k) => [k, homeCache.get(k)] as const)
+    const held = homeCacheKeys(key).map((k) => [k, homeCache.get(k), lastGood.get(k)] as const)
     for (const [k] of held) homeCache.delete(k)
     if (data !== null) invalidateBrowseContext(repoKey(data.repo))
-    // `rerun` then joins this read, so the page changes only once it is in.
-    if (quiet && (await readAgain.current().catch(() => null)) === null) {
-      for (const [k, entry] of held) {
-        const now = homeCache.get(k)
-        if (entry !== undefined && (now === undefined || now.settled?.value === null)) homeCache.set(k, entry)
+    if (quiet) {
+      const again = readAgain.current()
+      if ((await again.promise.catch(() => null)) === null) {
+        for (const [k, entry, good] of held) {
+          const now = homeCache.get(k)
+          if (entry !== undefined && (now === undefined || now.settled?.value === null)) homeCache.set(k, entry)
+          if (good !== undefined && lastGood.get(k)?.value === null) lastGood.set(k, good)
+        }
+        return false
       }
-      return false
+      // `rerun` takes this read however long it took, so the page changes only once it is in.
+      again.at = Date.now()
     }
     // A private repo's session, or a public one's members-key session: read afresh too.
     if (data !== null && options?.keepSession !== true) forgetPrivateHome(data.repo)

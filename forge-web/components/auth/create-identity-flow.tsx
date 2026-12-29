@@ -345,9 +345,9 @@ export function CreateIdentityFlow({ onDone }: { onDone: (created: CreatedIdenti
               ? <>The deposit address still holds {(held / 1e8).toFixed(4)} DASH<FiatNote dash={held / 1e8} balance />. Discarding forgets this creation; only your 12 words can recover those funds. Discard anyway?</>
               : locked && notCreated === 'final'
                 ? 'This deposit can no longer create an identity, so there is nothing left to finish. Discarding also gives up what remains of it. Discard anyway?'
-              : locked
-                ? 'Your deposit is already locked for this identity. Discarding forgets the record Forge needs to finish it, and the deposit could be lost. Discard anyway?'
-                : "Couldn't check the deposit address for funds. If you sent any, only your 12 words can recover them. Discard anyway?",
+                : locked
+                  ? 'Your deposit is already locked for this identity. Discarding forgets the record Forge needs to finish it, and the deposit could be lost. Discard anyway?'
+                  : "Couldn't check the deposit address for funds. If you sent any, only your 12 words can recover them. Discard anyway?",
           )
           return
         }

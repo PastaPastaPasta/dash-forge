@@ -47,7 +47,7 @@ import { MAX_TOPIC_CHARS, TOPIC_PATTERN } from '@/lib/repo/settings'
 import { resolveOwner } from '@/lib/repo'
 import { orgResults, repoResults, searchBoxText, searchTerms } from '@/lib/view/search'
 import { ORGS_ON, useOrgRecords } from '@/hooks/use-orgs'
-import { SeenNote, useKeepSeenRepos, useSeenRepos } from '@/components/seen-repos'
+import { SeenCards, SeenNote, useKeepSeenRepos, useSeenRepos } from '@/components/seen-repos'
 import { SearchResults } from '@/components/explore/search-results'
 import { trendingNote, trendingWindowStart, type TrendingWindow } from '@/lib/repo/trending'
 import { useStarShape } from '@/hooks/use-star-shape'
@@ -154,7 +154,6 @@ export function ExploreClient(): JSX.Element {
     return recentShown.filter((r) => !isKnownEmpty({ ...r, pushedAt: pushedAt.get(r.key) ?? r.pushedAt }, now, known.has(r.key)))
   }, [activityLists, recentShown])
   const activeSection = activeState(recent, [starredShown, trendingShown, forkedShown], active)
-  const seen = useSeenRepos('active')
   // "More repos" lists the recent repos Recently active does not, once it has settled, so a card
   // never shows in both.
   const moreRepos = useMemo(() => {
@@ -183,8 +182,9 @@ export function ExploreClient(): JSX.Element {
   const reading = filling || (recent.loading && autoRead.current)
   const activeSettled = activeSection.data !== null && !activeSection.loading && !reading
   useKeepSeenRepos('active', activeSettled ? active : null)
-  // The last-seen cards stay until the list has settled, so its cards appear once, in their places.
-  const seenShown = !activeSettled && recent.error === null ? seen : null
+  // The last-seen cards stay until the list has settled once, so its cards appear in their places.
+  const seen = useSeenRepos('active', activeSettled)
+  const seenShown = recent.error === null ? seen : null
   // The first page's repos, read once (later pages do not re-read releases).
   const recentRepos = useMemo(() => dropTestFixtures(recent.repos.slice(0, REPO_PAGE)), [recent.repos])
   const releases = useAsync(() => latestReleases(sdk!, forge!, recentRepos.map(repoLite)), [recentRepos.map((r) => r.key).join(',')], {
@@ -297,9 +297,9 @@ export function ExploreClient(): JSX.Element {
             state={seenShown === null ? activeSection : { ...activeSection, data: null }}
             busy={seenShown === null ? undefined : <SeenNote at={seenShown.at} checking={sdkStatus.phase !== 'error'} />}
             skeleton={seenShown !== null ? (
-              <div aria-busy={sdkStatus.phase !== 'error'} data-testid="seen-repos">
+              <SeenCards checking={sdkStatus.phase !== 'error'}>
                 <RepoGrid repos={seenShown.repos} />
-              </div>
+              </SeenCards>
             ) : sdkStatus.phase === 'error' ? undefined : <CardGridSkeleton cards={FIRST_CARDS} overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />}
             empty="No repos to show yet."
             note={`Newest push in the last ${Math.round(PUSH_WINDOW_MS / 86_400_000)} days first, else newest created.${recent.fallback ? '' : ' New repos read in full with no push are left out.'} Pushes have no cross-repo index, so this ranks only the repos read on this page; load more recent repos to widen it.${
