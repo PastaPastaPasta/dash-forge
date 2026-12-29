@@ -34,6 +34,17 @@ describe('onFound', () => {
     expect(onFound(sdk, 'testnet', false, false)).toBeUndefined()
   })
 
+  it('tells the page the repo, so its own first read starts beside the home', () => {
+    const also = vi.fn()
+    onFound(sdk, 'testnet', false, false, also)!(repo)
+    expect(also).toHaveBeenCalledWith(sdk, repo, 'testnet')
+    // Each re-read for this tab's own push would start it over.
+    own.awaiting = true
+    onFound(sdk, 'testnet', false, false, also)!(repo)
+    own.awaiting = false
+    expect(also).toHaveBeenCalledTimes(1)
+  })
+
   it('a private repo starts neither (the browse context needs the session, the card is members-only)', async () => {
     onFound(sdk, 'testnet', true, true)!({ ...repo, visibility: 'private' } as RepoRef)
     await new Promise((r) => setTimeout(r, 10))

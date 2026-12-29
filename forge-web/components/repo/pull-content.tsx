@@ -22,6 +22,7 @@
 
 import { Ticked } from '@/components/ui/ticked'
 import { checkoutCommand, prMergeCommand } from '@/lib/view/repo-commands'
+import { takePullAhead } from '@/lib/view/pull-ahead'
 import { aliasedReader } from '@/lib/view/blind-reader'
 import { membersLane } from '@/lib/repo'
 import { blindBook } from '@/lib/repo/members-blinds'
@@ -338,7 +339,9 @@ export function PullContent({
       const remote = otherTab.current
       otherTab.current = null
       const want = [...expectations.current, ...(draftPlan ? [draftPlan.want] : []), ...(remote ? [remote] : [])]
-      const loadOrTarget = () => loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: refreshed.current })
+      const readNow = () => loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: refreshed.current })
+      // The page's first read started with the repo's own; one that failed is made again.
+      const loadOrTarget = () => (refreshed.current ? null : takePullAhead(home.repo, number, network))?.catch(readNow) ?? readNow()
       const opened = await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal)
       // A members-only PR this reader cannot open: its public facts, re-read only for a reply posted from it.
       if (opened !== null && isMembersOnlyTarget(opened)) {

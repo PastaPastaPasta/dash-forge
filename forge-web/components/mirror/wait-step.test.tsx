@@ -69,10 +69,15 @@ describe('WaitStep: the GitHub run', () => {
     expect(host.textContent).toMatch(/On GitHub: running for \d+ (min|h|days)/)
     run({ status: 'completed', conclusion: 'failure' })
     await tick()
-    expect(host.textContent).toContain('the run ended (failure)')
-    expect(host.querySelector<HTMLAnchorElement>('a[href="https://github.com/bob/project-mirror/actions/runs/9"]')?.textContent).toBe('Open its log')
+    expect(host.querySelector('[data-testid="mirror-run-failed"]')?.textContent).toContain('The run on GitHub stopped')
+    expect(host.textContent).not.toContain('Waiting for the first copy')
+    const log = host.querySelector<HTMLAnchorElement>('a[href="https://github.com/bob/project-mirror/actions/runs/9"]')
+    expect(log?.textContent?.trim()).toBe('Open the run on GitHub')
+    expect(host.querySelector('details')?.open).toBe(true)
     run({ status: 'queued' })
     await tick()
+    expect(host.querySelector('[data-testid="mirror-run-failed"]')).toBeNull()
+    expect(host.querySelector('details')?.open).toBe(false)
     expect(host.textContent).toContain('On GitHub: queued.')
     run({ status: 'completed', conclusion: 'success' })
     await tick()
@@ -96,10 +101,11 @@ describe('WaitStep: the GitHub run', () => {
     expect(asked).toEqual([])
   })
 
-  it('stops, and drops the line, once GitHub’s anonymous allowance is spent', async () => {
+  it('stops, and says to look on GitHub, once GitHub’s anonymous allowance is spent', async () => {
     answer = { status: 403, body: {}, headers: { 'x-ratelimit-remaining': '0' } }
     await render()
     expect(host.textContent).not.toContain('On GitHub:')
+    expect(host.textContent).toContain("GitHub isn't telling this browser how the run is going")
     await tick()
     expect(asked).toHaveLength(1)
   })

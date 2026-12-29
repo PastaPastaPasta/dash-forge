@@ -54,6 +54,31 @@ export function scheduleReconnect(retry: () => void): () => void {
   }
 }
 
+/**
+ * How long a read that got no answer stays a loading state while it is retried: a single node
+ * that lags or drops a request is over by the first retry, and needs nothing from the reader.
+ */
+export const QUIET_RETRY_MS = 6_000
+/**
+ * Trouble this long after the last is a new one, with a quiet start of its own. Longer than a
+ * hanging read takes to fail (up to two minutes, with quorum recovery), so an outage is not quiet
+ * again at each retry.
+ */
+const TROUBLE_GAP_MS = 150_000
+
+let troubleSince = -Infinity
+let troubleAt = -Infinity
+
+/**
+ * A read got no answer, or still has none: how much longer to say only that it is loading (0:
+ * say that nothing answers). One clock for the page, since its retries come and go.
+ */
+export function quietRetryLeft(now: number): number {
+  if (now - troubleAt > TROUBLE_GAP_MS) troubleSince = now
+  troubleAt = now
+  return Math.max(0, troubleSince + QUIET_RETRY_MS - now)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Per-repo read outages
 // ---------------------------------------------------------------------------------------------

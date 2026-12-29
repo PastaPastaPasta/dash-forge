@@ -306,16 +306,23 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   const wf = step(page, 'workflow')
   await expect(wf).toHaveAttribute('data-state', 'active')
   const more = page.getByTestId('mirror-workflow-unlock')
-  await expect(more.or(page.getByLabel('Dash Forge commit'))).toBeVisible({ timeout: 30_000 })
+  await expect(more.or(page.getByTestId('mirror-options'))).toBeVisible({ timeout: 30_000 })
   if (await more.isVisible()) {
     await more.getByLabel('Passphrase').fill(PASSPHRASE)
     await more.getByRole('button', { name: 'Unlock' }).click()
   }
+  // One next step; the options and the file itself are folded.
+  await expect(page.getByTestId('mirror-create-workflow')).toBeVisible({ timeout: 60_000 })
+  await shot(page, 'mirror-06a-workflow-folded')
+  await page.getByTestId('mirror-options').locator('summary').first().click()
+  await page.getByTestId('mirror-file').locator('summary').click()
   // The build's own commit when it has one (a CI build), else the latest on master (faked here).
   await expect(page.getByLabel('Dash Forge commit')).toHaveValue(/^[0-9a-f]{40}$/, { timeout: 60_000 })
   const commit = await page.getByLabel('Dash Forge commit').inputValue()
   const secrets = page.getByTestId('mirror-secrets')
-  for (const name of ['DASH_FORGE_KEY', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY']) await expect(secrets).toContainText(name)
+  for (const name of ['S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY']) await expect(secrets).toContainText(name)
+  // Saved in the step before: not asked for again.
+  await expect(secrets).not.toContainText('DASH_FORGE_KEY')
   await expect(page.getByTestId('mirror-new-secret')).toHaveAttribute('href', `https://github.com/${GH.owner}/${GH.name}/settings/secrets/actions/new`)
   const yaml = await page.getByTestId('mirror-yaml').locator('pre').innerText()
   for (const line of [
@@ -366,6 +373,7 @@ test('m2. signed in: repo, storage, runner key and workflow, with no write reach
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: 'dark' })
   await step(page, 'setup').getByRole('button', { name: /^Change/ }).click()
+  await page.getByTestId('mirror-file').locator('summary').click()
   await expect(page.getByTestId('mirror-yaml')).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   expect(overflow).toBeLessThanOrEqual(0)

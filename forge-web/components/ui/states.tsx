@@ -17,7 +17,7 @@ import { isUnreachableError } from '@/lib/sdk/unreachable'
 import { clockSkewErrorCopy } from '@/lib/sdk/clock-skew'
 import { DEFAULT_NETWORK } from '@/lib/constants'
 import { proofFailureCopy, unreachableReadCopy, type FailureCopy } from '@/lib/view/platform-failure'
-import { scheduleReconnect } from '@/lib/view/reconnect'
+import { quietRetryLeft, scheduleReconnect } from '@/lib/view/reconnect'
 import { isOffline, subscribeOnlineStatus } from '@/lib/online'
 import { cn } from '@/lib/utils'
 
@@ -313,10 +313,20 @@ function ProofFailedState({ copy, message, onRetry }: { copy: FailureCopy; messa
 /**
  * Nothing answered the read: offline, or Platform or the repo's storage did not respond. Says
  * so in plain words, retries by itself once the connection is back (backing off while it
- * stays down), and keeps the raw error behind Details.
+ * stays down), and keeps the raw error behind Details. Online, the first moments of it are still
+ * a loading state ({@link quietRetryLeft}): most are over by the first retry.
  */
 export function UnreachableState({ message, onRetry }: { message: string; onRetry: () => void }): JSX.Element {
   const offline = useOffline()
+  const [quiet, setQuiet] = useState(() => quietRetryLeft(Date.now()) > 0)
+  useEffect(() => {
+    const left = quietRetryLeft(Date.now())
+    const t = setTimeout(() => setQuiet(false), left)
+    return () => {
+      clearTimeout(t)
+      quietRetryLeft(Date.now())
+    }
+  }, [])
   // A proof signed by a quorum whose key the app lacks is the key service lagging (#212), not
   // an outage: named as such (QW-056).
   const copy = unreachableReadCopy(message, { network: DEFAULT_NETWORK, offline })
@@ -336,6 +346,7 @@ export function UnreachableState({ message, onRetry }: { message: string; onRetr
     arm()
     return () => cancel()
   }, [])
+  if (quiet && !offline) return <LoadingBlock label="Still reading" />
   return (
     <div
       data-testid="read-unreachable"

@@ -991,11 +991,9 @@ export async function loadPullOrMembersOnly(
   ]
   // The base ref's history and config from the repo chrome store (no request), afresh after this page's own write.
   const base = baseRefReaders(sdk, repo, fresh ? { maxAgeMs: 0 } : {})
-  const [pullRead] = await Promise.all([
-    readPull(sdk, repo, doc, log, base.configHistory, base.refUpdates, { transitions }),
-    prefetchDpnsNames(sdk, shownIds.filter((x) => x !== ''), network).catch(() => undefined),
-  ])
-  // The proved verdict count needs the folded head: one grouped count, alongside what follows.
+  const names = prefetchDpnsNames(sdk, shownIds.filter((x) => x !== ''), network).catch(() => undefined)
+  const pullRead = await readPull(sdk, repo, doc, log, base.configHistory, base.refUpdates, { transitions })
+  // The proved verdict count needs the folded head: one grouped count, alongside the names.
   // Display only, so a failed read shows nothing rather than failing the page.
   const verdictsRead = readProvedVerdicts(sdk, repo, id, pullRead.headOid).catch(() => null)
   // A review list cut short still holds every review the approvals count: the member verdicts on
@@ -1024,7 +1022,7 @@ export async function loadPullOrMembersOnly(
   // The fold counts what the reader can read, with long bodies, plus the members-only verdicts it cannot.
   const readable = new Map(reviews.map((r) => [r.id, r]))
   const countedReviews = readReviews.counted.map((r) => readable.get(r.id) ?? r)
-  const [approvals, verdicts, hidesAreProved] = await Promise.all([readApprovals(members, policy, countedReviews, review, pull.author), verdictsRead, proved])
+  const [approvals, verdicts, hidesAreProved] = await Promise.all([readApprovals(members, policy, countedReviews, review, pull.author), verdictsRead, proved, names])
   // The repo's bans are not read here: the page applies them when they land (`withBans`), so
   // nothing on it, the diff included, waits on that read.
   const modInput = moderationInput({ events: log.events, thread: { id, author: pull.author }, owner: repo.ownerId, members: members ?? [], proved: hidesAreProved, comments, reviews, membersUnread: members === null })

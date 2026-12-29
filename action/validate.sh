@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Validate the Mirror Action's inputs (passed as INPUT_* environment variables, never
-# interpolated into a script). Exits non-zero with ::error:: lines naming each bad input.
+# interpolated into a script), and that the secrets the run needs are there: a source build takes
+# minutes, too long to wait to hear that one is missing. Exits non-zero with ::error:: lines naming each bad input.
 # Every accepted value is safe to pass as a single quoted argument, and none can start
 # an option (no leading '-').
 set -euo pipefail
@@ -16,6 +17,13 @@ wf_escape() {
 fail() {
     printf '::error title=Invalid input %s::%s\n' "$(wf_escape "$1")" "$(wf_escape "$2")"
     errors=$((errors + 1))
+}
+# secret <NAME> <what it is>: the secret reached this step with something in it.
+secret() {
+    [[ ${!1:-} =~ [^[:space:]] ]] && return 0
+    printf '::error title=Missing secret %s::%s\n' "$1" "$(wf_escape "$1 is empty. In this repository's Settings > Secrets and variables > Actions, add a secret named exactly $1 ($2), pass it to this step with 'env: $1: \${{ secrets.$1 }}', and re-run the job.")"
+    errors=$((errors + 1))
+    return 1
 }
 # match <input-name> <value> <ERE> <message>
 match() {
@@ -189,8 +197,30 @@ case "${INPUT_STORAGE_KIND:-}" in
     *) fail storage-kind "must be platform, s3, ipfs-pinning or ipfs-pinata" ;;
 esac
 
+# mirror.sh reads these; only their presence and the key's kind are checked here, never printed.
+if secret DASH_FORGE_KEY "the runner key, from forge.dashhq.org/mirror/ or 'dg auth export --new-key --format dfk1'"; then
+    key=${DASH_FORGE_KEY#"${DASH_FORGE_KEY%%[![:space:]]*}"}
+    case "$key" in
+        dfk1:*:*:*:?*) ;;
+        '{'*)
+            [ "${INPUT_ALLOW_UNLIMITED_KEY:-false}" = true ] ||
+                fail DASH_FORGE_KEY "is an identity file, whose keys have no spending budget. Use a limited runner key (forge.dashhq.org/mirror/ makes one), or set 'allow-unlimited-key: true' to accept the risk"
+            ;;
+        *) fail DASH_FORGE_KEY "must be a whole dfk1:<network>:<identityId>:<keyId>:<wif> runner key or an identity JSON file's contents" ;;
+    esac
+    unset key
+fi
+case "${INPUT_STORAGE_KIND:-}" in
+    s3)
+        secret S3_ACCESS_KEY_ID "the bucket's access key id" || true
+        secret S3_SECRET_ACCESS_KEY "the bucket's secret access key" || true
+        ;;
+    ipfs-pinning) secret PINNING_TOKEN "the pinning service's token" || true ;;
+    ipfs-pinata) secret PINATA_JWT "the Pinata JWT" || true ;;
+esac
+
 if [ "$errors" -ne 0 ]; then
-    echo "The Forge mirror action stopped before doing anything: $errors invalid input(s)." >&2
+    echo "The Forge mirror action stopped before doing anything: $errors problem(s)." >&2
     exit 1
 fi
 [ -z "${GITHUB_OUTPUT:-}" ] || echo "devnet-name=$devnet_name" >>"$GITHUB_OUTPUT"

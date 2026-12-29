@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EvoSDK } from '@dashevo/evo-sdk'
-import { AlertTriangle, CheckCircle2, ExternalLink, GitFork, Loader2 } from 'lucide-react'
+import { CheckCircle2, ExternalLink, GitFork, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
@@ -250,11 +250,11 @@ export function GithubStep({ initial, way = 'action', prefill = null, settled = 
                 <a href={found.htmlUrl} target="_blank" rel="noopener noreferrer" className="min-w-0 font-mono font-medium [overflow-wrap:anywhere] text-anvil-900 underline-offset-2 hover:underline dark:text-anvil-50">
                   github.com/{found.owner}/{found.name}
                 </a>
-                <span className="text-anvil-500 dark:text-anvil-400">public · default branch <span className="font-mono">{found.defaultBranch}</span> · {mib(found.sizeKib)}</span>
+                <span className="text-anvil-500 dark:text-anvil-400">public · default branch <span className="font-mono">{found.defaultBranch}</span>{found.sizeKib > 0 ? ` · ${mib(found.sizeKib)}` : ''}</span>
               </p>
               {found.description ? <p className="text-dense text-anvil-600 dark:text-anvil-300">{found.description}</p> : null}
               {found.archived ? <Hint tone="caution">Archived on GitHub: the mirror gets what is there now, and nothing new will arrive.</Hint> : null}
-              {found.sizeKib === 0 ? <Hint tone="caution">GitHub reports it as empty: the first run has nothing to push until something is pushed there.</Hint> : null}
+              {found.empty === true ? <Hint tone="caution">It has no commits yet: the first run has nothing to push until something is pushed there.</Hint> : null}
               {way === 'cli' ? <LicenseLine repo={found} /> : null}
               <AlreadyMirrored github={found} />
               <details className="text-[12px] text-anvil-500 dark:text-anvil-400">
@@ -576,13 +576,18 @@ export function RepoStep({
             <dt className="text-anvil-500 dark:text-anvil-400">Default branch</dt>
             <dd className="font-mono">{github.defaultBranch}</dd>
           </dl>
-          <MirrorCostSummary github={github} state={mirrorCost} kind={pricing.kind} label={pricing.label} />
-          <CostPreview cost={cost} label="One-time fee, this button: create the empty repository" />
-          <Hint>
-            {mustBePrivate
-              ? 'Pays for the private repo, you as maintainer, its key wrap and sealed settings. Not the mirror: its runs pay for copying, as priced above. The GitHub source name is kept out of the public description.'
-              : 'This button pays for the empty repo, you as its maintainer, and its settings. It is not the mirror: the mirror’s runs pay for copying, as priced above. The description names the GitHub source.'}
-          </Hint>
+          <CostPreview cost={cost} label="One-time fee: create the empty repository" />
+          <details className="text-dense" data-testid="mirror-repo-costs">
+            <summary className={foldClass}>What the mirror itself costs</summary>
+            <div className="mt-2 space-y-2">
+              <Hint>
+                {mustBePrivate
+                  ? 'The fee above pays for the private repo, you as maintainer, its key wrap and sealed settings. The mirror’s runs pay for copying. The GitHub source name is kept out of the public description.'
+                  : 'The fee above pays for the empty repo, you as its maintainer, and its settings. The mirror’s runs pay for copying.'}
+              </Hint>
+              <MirrorCostSummary github={github} state={mirrorCost} kind={pricing.kind} label={pricing.label} />
+            </div>
+          </details>
           {mustBePrivate && encState.data === 'locked' ? (
             <UnlockMore title="Unlock this tab to create a private repository" testId="mirror-repo-unlock" />
           ) : null}
@@ -630,6 +635,9 @@ export function storagePricing(name: string | null, profiles: readonly StoragePr
   if (p === undefined) return { kind: 'bucket', label: CHOICE_LABELS.bucket }
   return { kind: 'bucket', label: tileOf(p) === 'pinata' ? 'Pinata' : `${p.name} (your bucket)` }
 }
+
+/** The line that opens a folded part of a step. */
+const foldClass = 'w-fit cursor-pointer text-anvil-600 hover:text-anvil-900 coarse:inline-flex coarse:min-h-11 coarse:items-center dark:text-anvil-300 dark:hover:text-anvil-50'
 
 function optionClass(selected: boolean): string {
   return cn('flex items-start gap-2.5 rounded-md border p-3 text-dense', selected ? 'border-forge-500 bg-forge-500/5' : 'border-anvil-200 dark:border-anvil-750')
@@ -827,14 +835,14 @@ export function KeyStep({
         </p>
         <div className="space-y-1">
           <p className="text-dense font-medium">
-            Secret name: <span className="font-mono">DASH_FORGE_KEY</span>
+            Add this secret to <span className="font-mono [overflow-wrap:anywhere]">{home.owner}/{home.name}</span>, named <span className="font-mono">DASH_FORGE_KEY</span>
           </p>
           <SecretValue label="the DASH_FORGE_KEY value" value={secret} />
           <Hint tone="caution">Shown once: it is not stored in this browser. Copy it into GitHub now. If it is lost, make another.</Hint>
         </div>
         <div className="flex flex-wrap gap-2">
           <LinkButton href={newSecretUrl(home)} primary={!opened} onClick={() => setOpened(true)} testId="mirror-secret-link">
-            <ExternalLink className="h-4 w-4" aria-hidden /> Add it to {home.owner}/{home.name}&apos;s secrets
+            <ExternalLink className="h-4 w-4" aria-hidden /> Add it on GitHub
           </LinkButton>
           <Button variant={opened ? 'primary' : 'outline'} onClick={() => onDone({ ...record, saved: true })} data-testid="mirror-secret-saved">
             I saved DASH_FORGE_KEY
@@ -994,125 +1002,148 @@ export function WorkflowStep({
     }
   }
   const noReleases = privateRepo && storage.kind === 'platform'
+  // The runner key was saved in the step before: only what is still missing is asked for.
+  const toAdd = secrets.filter((s) => s.name !== 'DASH_FORGE_KEY' || runnerKey?.saved !== true)
+  // Until the latest commit is read, the file has none: nothing for the person to fix.
+  const yamlError = commit === '' && master.loading ? null : yaml.error
+  const problem = overBudget || yamlError !== null
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const copies = `${noReleases ? 'code' : 'code and releases'}${collab ? ', issues and pull requests' : ''}`
 
   return (
     <>
-      <section aria-labelledby="mirror-secrets-title" className="space-y-2">
-        <h3 id="mirror-secrets-title" className="text-dense font-medium">
-          a. Add {secrets.length === 1 ? 'the secret' : `the ${secrets.length} secrets`} first
-        </h3>
-        <p className="text-dense text-anvil-600 dark:text-anvil-300">
-          On GitHub: <span className="font-medium">{home.owner}/{home.name} → Settings → Secrets and variables → Actions → New repository secret</span>. Add each one with exactly this name. Committing the workflow starts the first run, so the secrets must be there before it.
-        </p>
-        <ol className="space-y-3" data-testid="mirror-secrets">
-          {secrets.map((s, i) => {
-            const v = valueOf(s.name)
-            return (
-              <li key={s.name} className="space-y-1 text-dense">
-                <p>
-                  {i + 1}. Name <span className="font-mono font-medium">{s.name}</span>, value: {s.what}.
-                </p>
-                <CopyRow text={s.name} label={`Copy the name ${s.name}`} />
-                {v !== null ? <SecretValue label={`the ${s.name} value`} value={v} /> : null}
-                {s.name === 'DASH_FORGE_REPO_KEY' ? (
-                  <>
-                    {repoKeyResult === null ? <Hint>Loading this repository&apos;s encryption key…</Hint> : null}
-                    {repoKeyResult?.status === 'locked' ? (
-                      <UnlockMore title="Unlock this tab to reveal this repository's encryption key" testId="mirror-repokey-unlock" />
-                    ) : null}
-                    {repoKeyResult?.status === 'none' ? (
-                      <Hint>
-                        This browser does not hold your encryption key. Add it in{' '}
-                        <Link href={PRIVATE_REPOS_SETTINGS} target="_blank" rel="noopener" className="font-medium text-forge-700 underline dark:text-forge-400">Settings → Members-only and private content</Link> (opens a new tab), then reload this page and unlock it: the value shows here.
-                      </Hint>
-                    ) : null}
-                    {repoKeyResult?.status === 'error' ? <Hint tone="danger">{repoKeyResult.reason}</Hint> : null}
-                    {repoKeyResult?.status === 'none' || repoKeyResult?.status === 'error' ? (
-                      <RepoKeyExportFallback repo={`${identity}/${repoName}`} github={home} commit={commit.trim()} />
-                    ) : null}
-                    <Hint>Scoped to this repository only — never exposes your other private repositories. If you rotate this repository&apos;s key later, update this secret.</Hint>
-                  </>
-                ) : null}
-              </li>
-            )
-          })}
-        </ol>
-        <LinkButton href={newSecretUrl(home)} testId="mirror-new-secret">
-          <ExternalLink className="h-4 w-4" aria-hidden /> Open New repository secret
-        </LinkButton>
-        {storage.kind === 's3' ? <Hint>The Action writes with these keys. A token limited to this bucket (Object Read &amp; Write) is enough.</Hint> : null}
-      </section>
+      {toAdd.length > 0 ? (
+        <section aria-labelledby="mirror-secrets-title" className="space-y-2">
+          <h3 id="mirror-secrets-title" className="text-dense font-medium">
+            First, add {toAdd.length === 1 ? 'this secret' : `these ${toAdd.length} secrets`} to {home.owner}/{home.name}
+          </h3>
+          <p className="text-dense text-anvil-600 dark:text-anvil-300">
+            Use exactly {toAdd.length === 1 ? 'this name' : 'these names'}. The first run starts when you commit the workflow, so {toAdd.length === 1 ? 'it' : 'they'} must be there before it.
+          </p>
+          <ol className="space-y-3" data-testid="mirror-secrets">
+            {toAdd.map((s, i) => {
+              const v = valueOf(s.name)
+              return (
+                <li key={s.name} className="space-y-1 text-dense">
+                  <p>
+                    {i + 1}. Name <span className="font-mono font-medium">{s.name}</span>, value: {s.what}.
+                  </p>
+                  <CopyRow text={s.name} label={`Copy the name ${s.name}`} />
+                  {v !== null ? <SecretValue label={`the ${s.name} value`} value={v} /> : null}
+                  {s.name === 'DASH_FORGE_REPO_KEY' ? (
+                    <>
+                      {repoKeyResult === null ? <Hint>Loading this repository&apos;s encryption key…</Hint> : null}
+                      {repoKeyResult?.status === 'locked' ? (
+                        <UnlockMore title="Unlock this tab to reveal this repository's encryption key" testId="mirror-repokey-unlock" />
+                      ) : null}
+                      {repoKeyResult?.status === 'none' ? (
+                        <Hint>
+                          This browser does not hold your encryption key. Add it in{' '}
+                          <Link href={PRIVATE_REPOS_SETTINGS} target="_blank" rel="noopener" className="font-medium text-forge-700 underline dark:text-forge-400">Settings → Members-only and private content</Link> (opens a new tab), then reload this page and unlock it: the value shows here.
+                        </Hint>
+                      ) : null}
+                      {repoKeyResult?.status === 'error' ? <Hint tone="danger">{repoKeyResult.reason}</Hint> : null}
+                      {repoKeyResult?.status === 'none' || repoKeyResult?.status === 'error' ? (
+                        <RepoKeyExportFallback repo={`${identity}/${repoName}`} github={home} commit={commit.trim()} />
+                      ) : null}
+                      <Hint>Scoped to this repository only — never exposes your other private repositories. If you rotate this repository&apos;s key later, update this secret.</Hint>
+                    </>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ol>
+          <LinkButton href={newSecretUrl(home)} testId="mirror-new-secret">
+            <ExternalLink className="h-4 w-4" aria-hidden /> Open New repository secret
+          </LinkButton>
+          {storage.kind === 's3' ? <Hint>The Action writes with these keys. A token limited to this bucket (Object Read &amp; Write) is enough.</Hint> : null}
+        </section>
+      ) : null}
 
       <section aria-labelledby="mirror-workflow-title" className="space-y-3">
         <h3 id="mirror-workflow-title" className="text-dense font-medium">
-          b. Then add the workflow
+          {toAdd.length > 0 ? 'Then add the workflow' : 'Add the workflow'}
         </h3>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <Field
-              label="Cost cap per run (DASH)"
-              htmlFor="mirror-cost-cap"
-              // Why it is above the Action's own default (QW4-045).
-              hint={<>{github.private === true || mirrorCost.uncounted !== null ? <>A starting guess: {github.private === true ? 'GitHub won’t tell this browser a private repo’s size' : 'GitHub didn’t give this repository’s counts'}. If the first run needs more, it stops safely at the cap (cap_exceeded): raise the cap and run it again. </> : <>Sized for this repository&apos;s first run{collab ? ', issues and PRs included' : ''}, with room for the run&apos;s own estimate, which prices every write high. </>}A run that would spend more stops first{capError === null ? <FiatNote dash={Number(costCap)} kind="bound" /> : null}. Lower it to the Action&apos;s default of {ACTION_COST_CAP} DASH<FiatNote dash={Number(ACTION_COST_CAP)} kind="bound" /> once the mirror is up.</>}
-            >
-              <Input id="mirror-cost-cap" inputMode="decimal" value={costCap} onChange={(e) => setCostCap(e.target.value)} className="font-mono" autoComplete="off" aria-invalid={capError !== null} />
-            </Field>
-            {capError ? <Hint tone="danger">{capError}</Hint> : null}
-            {overBudget && runnerKey ? (
-              <Hint tone="caution">
-                More than the runner key&apos;s whole budget of {creditsAsDash(Number(runnerKey.budgetCredits))} DASH<FiatNote dash={creditsToDash(Number(runnerKey.budgetCredits))} kind="bound" />: a run that needs it stops when the key runs out. Make a key with a larger budget in the runner key step.
-              </Hint>
-            ) : null}
-          </div>
-          <div>
-            <Field label="Dash Forge commit" htmlFor="mirror-commit" hint={BUILD_COMMIT ? 'The commit this site was built from.' : 'The latest on master. Pin one you have reviewed.'}>
-              <Input id="mirror-commit" value={commit} onChange={(e) => setCommit(e.target.value)} className="font-mono text-[12px]" spellCheck={false} autoComplete="off" />
-            </Field>
-            {master.error && commit === '' ? <Hint tone="danger">Could not read the latest commit from GitHub: {master.error}. Paste one.</Hint> : null}
-          </div>
-        </div>
-        <label className="flex items-start gap-2 text-dense">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-forge-700" checked={collab} onChange={(e) => setCollab(e.target.checked)} />
-          <span>
-            Mirror issues and pull requests too
-            <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">
-              {privateRepo
-                ? `The daily run copies them, encrypted to members. ${noReleases ? 'Code' : 'Code and releases'} still sync${noReleases ? 's' : ''}.`
-                : 'The daily run copies them. Anyone who opens one makes that run spend, up to the cap. Leave this off for a busy repo. Code and releases still sync.'}
-            </span>
-            <RecordsPrice state={mirrorCost} kind={kind} />
-          </span>
-        </label>
-        <MirrorCostSummary github={github} state={mirrorCost} kind={kind} label={profile ? storagePricing(profile.name, [profile]).label : undefined} records={collab} runnerKey heading="What this mirror costs" />
-        {noReleases ? <Hint>Releases are left out: a private repo&apos;s release files need storage of your own, and on Platform a release with files would leave every run partial.</Hint> : null}
-        {yaml.error ? <Hint tone="danger">{yaml.error}</Hint> : null}
+        <p className="text-dense text-anvil-600 dark:text-anvil-300">
+          GitHub opens with the file filled in. Commit it to <span className="font-mono">{home.defaultBranch}</span>: that starts the first copy.
+        </p>
         {yaml.text ? (
-          <>
-            <div className="flex flex-wrap gap-2">
-              <LinkButton href={newWorkflowUrl(home, home.defaultBranch, yaml.text)} primary={!opened} onClick={() => setOpened(true)} testId="mirror-create-workflow">
-                <GitFork className="h-4 w-4" aria-hidden /> Create this file on GitHub
-              </LinkButton>
-              <Button variant={opened ? 'primary' : 'outline'} onClick={onDone} data-testid="mirror-workflow-done">
-                Done: I committed it
-              </Button>
+          <div className="flex flex-wrap gap-2">
+            <LinkButton href={newWorkflowUrl(home, home.defaultBranch, yaml.text)} primary={!opened} onClick={() => setOpened(true)} testId="mirror-create-workflow">
+              <GitFork className="h-4 w-4" aria-hidden /> Create this file on GitHub
+            </LinkButton>
+            <Button variant={opened ? 'primary' : 'outline'} onClick={onDone} data-testid="mirror-workflow-done">
+              Done: I committed it
+            </Button>
+          </div>
+        ) : null}
+        {yamlError ? <Hint tone="danger">{yamlError}</Hint> : null}
+        <details className="text-dense" open={optionsOpen || problem} onToggle={(e) => setOptionsOpen(e.currentTarget.open)} data-testid="mirror-options">
+          <summary className={foldClass}>
+            Options: {copies}{capError === null ? `, at most ${costCap.trim()} DASH a run` : ''}
+          </summary>
+          <div className="mt-3 space-y-4">
+            <label className="flex items-start gap-2 text-dense">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-forge-700" checked={collab} onChange={(e) => setCollab(e.target.checked)} />
+              <span>
+                Mirror issues and pull requests too
+                <span className="block text-[12px] text-anvil-500 dark:text-anvil-400">
+                  {privateRepo
+                    ? `The daily run copies them, encrypted to members. ${noReleases ? 'Code' : 'Code and releases'} still sync${noReleases ? 's' : ''}.`
+                    : 'The daily run copies them. Anyone who opens one makes that run spend, up to the cap. Leave this off for a busy repo. Code and releases still sync.'}
+                </span>
+                <RecordsPrice state={mirrorCost} kind={kind} />
+              </span>
+            </label>
+            {noReleases ? <Hint>Releases are left out: a private repo&apos;s release files need storage of your own, and on Platform a release with files would leave every run partial.</Hint> : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Field
+                  label="Cost cap per run (DASH)"
+                  htmlFor="mirror-cost-cap"
+                  // Why it is above the Action's own default (QW4-045).
+                  hint={<>{github.private === true || mirrorCost.uncounted !== null ? <>A starting guess: {github.private === true ? 'GitHub won’t tell this browser a private repo’s size' : 'GitHub didn’t give this repository’s counts'}. If the first run needs more, it stops safely at the cap (cap_exceeded): raise the cap and run it again. </> : <>Sized for this repository&apos;s first run{collab ? ', issues and PRs included' : ''}, with room for the run&apos;s own estimate, which prices every write high. </>}A run that would spend more stops first{capError === null ? <FiatNote dash={Number(costCap)} kind="bound" /> : null}. Lower it to the Action&apos;s default of {ACTION_COST_CAP} DASH<FiatNote dash={Number(ACTION_COST_CAP)} kind="bound" /> once the mirror is up.</>}
+                >
+                  <Input id="mirror-cost-cap" inputMode="decimal" value={costCap} onChange={(e) => setCostCap(e.target.value)} className="font-mono" autoComplete="off" aria-invalid={capError !== null} />
+                </Field>
+                {capError ? <Hint tone="danger">{capError}</Hint> : null}
+                {overBudget && runnerKey ? (
+                  <Hint tone="caution">
+                    More than the runner key&apos;s whole budget of {creditsAsDash(Number(runnerKey.budgetCredits))} DASH<FiatNote dash={creditsToDash(Number(runnerKey.budgetCredits))} kind="bound" />: a run that needs it stops when the key runs out. Make a key with a larger budget in the runner key step.
+                  </Hint>
+                ) : null}
+              </div>
+              <div>
+                <Field label="Dash Forge commit" htmlFor="mirror-commit" hint={BUILD_COMMIT ? 'The commit this site was built from.' : 'The latest on master. Pin one you have reviewed.'}>
+                  <Input id="mirror-commit" value={commit} onChange={(e) => setCommit(e.target.value)} className="font-mono text-[12px]" spellCheck={false} autoComplete="off" />
+                </Field>
+                {master.error && commit === '' ? <Hint tone="danger">Could not read the latest commit from GitHub: {master.error}. Paste one.</Hint> : null}
+              </div>
             </div>
-            <Hint>
-              Opens GitHub&apos;s new-file page in <span className="font-mono">{home.owner}/{home.name}</span> with <span className="font-mono">.github/workflows/forge-mirror.yml</span> filled in. Commit it to <span className="font-mono">{home.defaultBranch}</span>: that starts the first copy. Or copy it:
-            </Hint>
-            <div data-testid="mirror-yaml">
-              <CopyBlock text={yaml.text} label="Copy the workflow file" />
+            <MirrorCostSummary github={github} state={mirrorCost} kind={kind} label={profile ? storagePricing(profile.name, [profile]).label : undefined} records={collab} runnerKey heading="What this mirror costs" />
+          </div>
+        </details>
+        {yaml.text ? (
+          <details className="text-dense" data-testid="mirror-file">
+            <summary className={foldClass}>See the file, or copy it</summary>
+            <div className="mt-3 space-y-2">
+              <Hint>
+                It goes to <span className="font-mono [overflow-wrap:anywhere]">.github/workflows/forge-mirror.yml</span> in <span className="font-mono [overflow-wrap:anywhere]">{home.owner}/{home.name}</span>.
+              </Hint>
+              <div data-testid="mirror-yaml">
+                <CopyBlock text={yaml.text} label="Copy the workflow file" />
+              </div>
+              <Hint>
+                {privateRepo && PRIVATE_MIRROR_RELEASE === null ? (
+                  <>Keep this commit: private mirrors need a release newer than {LATEST_RELEASE}, and there is none yet.</>
+                ) : storage.kind === 'ipfs' && PINATA_RELEASE === null ? (
+                  <>Keep this commit: Pinata storage needs a release newer than {LATEST_RELEASE}, and there is none yet.</>
+                ) : (
+                  <>Or use prebuilt binaries: pin a release tag (<span className="font-mono">action@{privateRepo ? PRIVATE_MIRROR_RELEASE : storage.kind === 'ipfs' ? PINATA_RELEASE : LATEST_RELEASE}</span> or later) and remove the <span className="font-mono">install</span> line.</>
+                )}
+              </Hint>
             </div>
-            <Hint>
-              The first run builds the tools from this site&apos;s commit, which takes a few minutes. Later runs reuse the cache.{' '}
-              {privateRepo && PRIVATE_MIRROR_RELEASE === null ? (
-                <>Keep this commit: private mirrors need a release newer than {LATEST_RELEASE}, and there is none yet.</>
-              ) : storage.kind === 'ipfs' && PINATA_RELEASE === null ? (
-                <>Keep this commit: Pinata storage needs a release newer than {LATEST_RELEASE}, and there is none yet.</>
-              ) : (
-                <>Or use prebuilt binaries: pin a release tag (<span className="font-mono">action@{privateRepo ? PRIVATE_MIRROR_RELEASE : storage.kind === 'ipfs' ? PINATA_RELEASE : LATEST_RELEASE}</span> or later) and remove the <span className="font-mono">install</span> line.</>
-              )}
-            </Hint>
-          </>
+          </details>
         ) : null}
       </section>
     </>
@@ -1206,14 +1237,9 @@ function useActionRun(home: GithubName, since: number, enabled: boolean): { run:
 function RunLine({ run, now }: { run: ActionRun | null; now: number }): JSX.Element {
   if (run === null) return <Hint>On GitHub: no run yet.</Hint>
   if (run.status !== 'completed') {
-    return <Hint>On GitHub: {run.status === 'in_progress' ? `running for ${minutes(now - run.createdAt)}` : 'queued'}. The first run builds Dash Forge&apos;s tools for a few minutes, then copies.</Hint>
+    return <Hint>On GitHub: {run.status === 'in_progress' ? `running for ${minutes(now - run.createdAt)}` : 'queued'}. The first run builds Dash Forge&apos;s tools for about 10 minutes, then copies.</Hint>
   }
-  if (run.conclusion === 'success') return <Hint tone="ok">On GitHub: the run finished. Checking Platform for the copy.</Hint>
-  return (
-    <Hint tone="danger">
-      On GitHub: the run ended ({run.conclusion ?? 'stopped'}). <a href={run.htmlUrl} target="_blank" rel="noopener noreferrer" className="underline">Open its log</a>, fix what it says, then re-run it there. This page follows the new run.
-    </Hint>
-  )
+  return <Hint tone="ok">On GitHub: the run finished. Checking Platform for the copy.</Hint>
 }
 
 /** How long after the first copy the page still says how long setup took. */
@@ -1266,6 +1292,9 @@ export function WaitStep({
   // A private source's Action runs in that private repository: GitHub shows its runs to members only.
   const runsHidden = github.private === true || home.hidden === true
   const actionRun = useActionRun(home, progress.startedAt, refs === null && progress.mirroredAt === null && !runsHidden)
+
+  // The newest run ended without a copy: what stopped it is in its log.
+  const failed = actionRun.run?.status === 'completed' && actionRun.run.conclusion !== 'success' ? actionRun.run : null
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
@@ -1357,12 +1386,19 @@ export function WaitStep({
           </p>
           <Hint>Watch the first run on GitHub Actions, then clone or check the repository with dg once it finishes.</Hint>
         </>
+      ) : failed !== null ? (
+        <div className="space-y-1" data-testid="mirror-run-failed">
+          <p role="status" className="text-dense font-medium">The run on GitHub stopped before it copied anything here</p>
+          <p className="text-dense text-anvil-600 dark:text-anvil-300">
+            Open the run to see why, fix it, then press <span className="font-medium">Re-run jobs</span> there. This page follows the new run.
+          </p>
+        </div>
       ) : (
         <>
           <p className="flex items-center gap-2 text-dense">
             <Loader2 className="h-4 w-4 animate-spin text-forge-600" aria-hidden /> Waiting for the first copy to reach <span className="font-mono">{repo.name}</span>…
           </p>
-          {actionRun.stopped || runsHidden ? null : <RunLine run={actionRun.run} now={now} />}
+          {runsHidden ? null : actionRun.stopped ? <Hint>GitHub isn&apos;t telling this browser how the run is going. Open it to check: a first run takes about 10 minutes.</Hint> : <RunLine run={actionRun.run} now={now} />}
           <Hint>
             Checking Platform every {POLL_MS / 1000} s{progress.startedAt > 0 ? `, ${minutes(now - progress.startedAt)} since you opened this page` : ''}. You can close this page: it picks up here.
           </Hint>
@@ -1377,8 +1413,8 @@ export function WaitStep({
       ) : null}
       {error ? <Hint tone="caution">Last check failed: {error}. Trying again.</Hint> : null}
       <div className="flex flex-wrap gap-2">
-        <LinkButton href={workflowRunsUrl(home)} testId="mirror-runs-link">
-          <ExternalLink className="h-4 w-4" aria-hidden /> Watch the run on GitHub
+        <LinkButton href={failed?.htmlUrl ?? workflowRunsUrl(home)} primary={failed !== null} testId="mirror-runs-link">
+          <ExternalLink className="h-4 w-4" aria-hidden /> {failed !== null ? 'Open the run on GitHub' : 'Watch the run on GitHub'}
         </LinkButton>
         {noKeyInBrowser ? (
           <Link href={href} className={linkButtonClass(false)}>
@@ -1386,13 +1422,11 @@ export function WaitStep({
           </Link>
         ) : null}
       </div>
-      <details className="text-dense">
-        <summary className="cursor-pointer text-anvil-600 dark:text-anvil-300">
-          <AlertTriangle className="mr-1 inline h-3.5 w-3.5" aria-hidden /> The run failed?
-        </summary>
+      <details key={failed === null ? 'waiting' : 'failed'} open={failed !== null} className="text-dense">
+        <summary className={foldClass}>{failed !== null ? 'What the log may say' : 'The run failed?'}</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-[12px] text-anvil-600 dark:text-anvil-300">
           <li>
-            <span className="font-mono">DASH_FORGE_KEY is empty</span>: the secret is missing or misnamed. Add it, then re-run the job.
+            <span className="font-mono">DASH_FORGE_KEY is empty</span>: the secret is missing or misnamed. <a href={newSecretUrl(home)} target="_blank" rel="noopener noreferrer" className="underline">Add it</a>, then re-run the job.
           </li>
           {isPrivateDest ? (
             <li>

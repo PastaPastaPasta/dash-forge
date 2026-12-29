@@ -109,6 +109,29 @@ describe('checkGithubRepo', () => {
     })
   })
 
+  it('takes a size of 0 for an empty repository only when GitHub says it has no commit', async () => {
+    const read = async (commits: number | 'down'): Promise<{ empty?: boolean; asked: string[]; modes: unknown[] }> => {
+      const asked: string[] = []
+      const modes: unknown[] = []
+      const repo = await checkGithubRepo({ owner: 'a', name: 'b' }, (async (url: string, init: RequestInit) => {
+        asked.push(url)
+        modes.push(init.cache)
+        if (!url.includes('/commits')) return new Response(JSON.stringify({ full_name: 'a/b', private: false, size: 0 }))
+        if (commits === 'down') throw new Error('down')
+        return new Response('[]', { status: commits })
+      }) as typeof fetch)
+      return { empty: repo.empty, asked, modes }
+    }
+    const full = await read(200)
+    expect(full.empty).toBeUndefined()
+    expect(full.asked[1]).toBe('https://api.github.com/repos/a/b/commits?per_page=1')
+    // A second look after a change on GitHub is never answered from the browser's cache.
+    expect(full.modes).toEqual(['no-cache', 'no-cache'])
+    expect((await read(409)).empty).toBe(true)
+    expect((await read(403)).empty).toBeUndefined()
+    expect((await read('down')).empty).toBeUndefined()
+  })
+
   it('reads the licence GitHub detected: none, one it cannot name, or a standard one', async () => {
     const read = async (license: unknown) => (await checkGithubRepo({ owner: 'a', name: 'b' }, answer(200, { full_name: 'a/b', private: false, license }).fetch)).license
     expect(await read(null)).toBeNull()
@@ -328,6 +351,9 @@ describe('workflowYaml', () => {
       INPUT_STATE_CACHE: 'true',
       INPUT_VERSION: '0.1.0',
       INPUT_INSTALL: 'true',
+      DASH_FORGE_KEY: 'dfk1:testnet:Id1:3:wif',
+      S3_ACCESS_KEY_ID: 'id',
+      S3_SECRET_ACCESS_KEY: 'key',
     }
     for (const line of workflowYaml(OPTIONS).split('\n')) {
       const m = /^ {10}([a-z0-9-]+): '(.*)'$/.exec(line)

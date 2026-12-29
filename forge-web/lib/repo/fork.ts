@@ -14,7 +14,8 @@
  *     PR heads (`refs/mirror/pull/<n>/head`) and any other namespace stay the parent's (QW3-009).
  *     A ref the fork already has is the fork owner's from then on and is never moved. No refs at
  *     all when some pack has no copy a fork could name (they could point at objects the fork
- *     cannot serve).
+ *     cannot serve). The default branch goes last ({@link defaultBranchLast}), so a fork that has
+ *     it has everything it was made with.
  *
  * Each by-reference manifest is external-only (`storage` 1, no chunks: RC1 `storageShape`) and
  * keeps the parent's `sizeBytes`, which the parent's own manifest already held to 0–1 TiB.
@@ -43,14 +44,14 @@ import { isRecordableUri } from '../net'
 import type { ForgeIds } from '../deployments'
 import { orderPackCopies, type Role } from '../rules/v2'
 import { bytesToBase64, queryAllDocuments, queryDocumentsWithProof, type WriteAuth } from '../sdk'
-import { readConfigBundle } from './config'
+import { readConfigBundle, type ConfigBundle } from './config'
 import { DOC, type RepoRef } from './contract'
 import { readRepoPackManifests, type PackManifest } from './packs'
 import { MANIFEST_MAX_URIS, MANIFEST_URI_MAX_LEN } from '../constants'
 import { manifestUrisProblem, refNameHash, writePackManifest, writeRefUpdate, type PackManifestInput } from './push'
 import { readRefs, resolveRefByHash, type ResolvedRef } from './refs'
 import { readRepoById, toRepoDoc, repoRefOf, type RepoDoc } from './resolveRepo'
-import { createRepo, normalizeRepoName } from './writes'
+import { createRepo, findMembership, normalizeRepoName } from './writes'
 
 /** One copy of a parent pack, as the plan needs it (a `PackManifest` fits). */
 export type ForkCopy = Pick<
@@ -209,6 +210,16 @@ export function planRefs(
   return out
 }
 
+/**
+ * `refs` with the default branch last: a fork is taken for finished once its default branch has a
+ * tip, so one stopped among its other branches must not have it yet. Parity: forge-core
+ * `fork::default_branch_last`.
+ */
+export function defaultBranchLast<R extends { readonly refName: string }>(refs: readonly R[], defaultBranch: string): R[] {
+  const last = `refs/heads/${defaultBranch}`
+  return [...refs.filter((r) => r.refName !== last), ...refs.filter((r) => r.refName === last)]
+}
+
 /** What syncing a fork's branch with its parent's does (GitHub's "Sync fork"). */
 export type SyncDecision =
   /** The parent's branch has no tip: nothing to sync with. */
@@ -244,8 +255,17 @@ export function syncDecision(forkTip: string | null, parentTip: string | null, f
 export async function readSyncTarget(sdk: EvoSDK, parent: RepoRef): Promise<{ readonly branch: string; readonly tip: string | null }> {
   const bundle = await readConfigBundle(sdk, parent)
   const branch = bundle.config?.defaultBranch || (await readRepoById(sdk, parent.forge, parent.repoId))?.defaultBranch || 'main'
-  const ref = await resolveRefByHash(sdk, parent, bytesToBase64(refNameHash(`refs/heads/${branch}`)), bundle.history)
-  return { branch, tip: ref === null ? null : refTip(ref) }
+  return { branch, tip: await branchTip(sdk, parent, branch, bundle.history) }
+}
+
+async function branchTip(sdk: EvoSDK, repo: RepoRef, branch: string, history: ConfigBundle['history']): Promise<string | null> {
+  const ref = await resolveRefByHash(sdk, repo, bytesToBase64(refNameHash(`refs/heads/${branch}`)), history)
+  return ref === null ? null : refTip(ref)
+}
+
+/** Where `branch` of `repo` points, or null (no such branch). */
+export async function readTipToCopy(sdk: EvoSDK, repo: RepoRef, branch: string): Promise<string | null> {
+  return branchTip(sdk, repo, branch, (await readConfigBundle(sdk, repo)).history)
 }
 
 /**
@@ -372,8 +392,8 @@ export async function checkForkName(sdk: EvoSDK, parent: RepoRef, owner: string,
 export type ForkCheck = ForkNameCheck | { readonly kind: 'ready'; readonly repoId: string }
 
 /**
- * {@link checkForkName} for the fork dialog. A fork writes its refs last, so one whose default
- * branch has a tip has every pack it needs: it is ready, whatever its parent pushed since.
+ * {@link checkForkName} for the fork dialog. A fork writes its default branch last, so one whose
+ * default branch has a tip is ready, whatever its parent pushed since.
  */
 export async function checkFork(sdk: EvoSDK, parent: RepoRef, owner: string, name: string): Promise<ForkCheck> {
   const check = await checkForkName(sdk, parent, owner, name)
@@ -403,18 +423,78 @@ export interface ForkResult {
   readonly refsWritten: readonly string[]
 }
 
+/** What a fork will write: packs to record, and the branches and tags it may copy. */
+export interface ForkPlan extends SyncManifests {
+  /** All it lacks: the dialog narrows them to the default branch when asked. */
+  readonly refs: readonly { readonly refName: string; readonly oid: string }[]
+  /** The parent's branches and tags a fork can copy, by name, whether the fork has them or not. */
+  readonly parentRefs: readonly { readonly refName: string }[]
+  /** The refs the fork has already (none for a new fork). */
+  readonly forkRefs: readonly string[]
+  /** What still has to be created before anything is copied, in order (none once the fork stands). */
+  readonly setup: readonly ('repo' | 'maintainer' | 'config')[]
+}
+
+/** {@link ForkPlan} for a new fork of `parent`, or for what `fork` (an existing one) still lacks. */
+export async function planFork(sdk: EvoSDK, parent: RepoRef, fork: RepoRef | null = null): Promise<ForkPlan> {
+  const [manifests, refs, forkManifests, forkRefs, config, maintainer] = await Promise.all([
+    readRepoPackManifests(sdk, parent),
+    readRefs(sdk, parent),
+    fork === null ? [] : readRepoPackManifests(sdk, fork),
+    fork === null ? [] : readRefs(sdk, fork),
+    fork === null ? null : readConfigBundle(sdk, fork),
+    fork === null ? null : findMembership(sdk, fork, 'maintainer', fork.ownerId),
+  ])
+  const plan = planSyncManifests(parent, manifests, fork === null ? [] : forkManifests.filter((m) => m.uploader === fork.ownerId))
+  const blocked = plan.unreferenceable.length > 0
+  return {
+    ...plan,
+    refs: blocked ? [] : planRefs(refs, forkRefs),
+    parentRefs: blocked ? [] : planRefs(refs, []),
+    forkRefs: forkRefs.filter((r) => refTip(r) !== null).map((r) => r.refName),
+    setup: [...(fork === null ? ['repo' as const] : []), ...(maintainer === null ? ['maintainer' as const] : []), ...(config?.config ? [] : ['config' as const])],
+  }
+}
+
+const forkLock = (fork: Pick<RepoRef, 'forge' | 'ownerId' | 'name'>): string => `forge:fork:${fork.forge.core}:${fork.ownerId}:${fork.name}`
+
+const webLocks = (): LockManager | undefined => (typeof navigator === 'undefined' ? undefined : navigator.locks)
+
+/** One run per fork across this browser's tabs: two would each sign, and pay for, the same refs. */
+async function exclusive<T>(fork: Parameters<typeof forkLock>[0], run: () => Promise<T>): Promise<T> {
+  const locks = webLocks()
+  if (locks === undefined) return run()
+  return locks.request(forkLock(fork), { ifAvailable: true }, async (held) => {
+    if (held === null) throw new Error('This fork is still being copied in another tab or window. Let it finish there.')
+    return run()
+  })
+}
+
+/** How often {@link watchForkRun} looks for a run: the lock says when one ends, not when one starts. */
+const RUN_CHECK_MS = 5_000
+
 /**
- * What a fork of `parent` will write (for the cost preview): packs to record and the branches and
- * tags it may copy (all of them: the dialog narrows them to the default branch when asked).
+ * Tells `onChange` when `fork` is being copied by a tab of this browser (this one included), and
+ * again when that run ends, until the returned function is called.
  */
-export async function planFork(
-  sdk: EvoSDK,
-  parent: RepoRef,
-): Promise<SyncManifests & { refs: { refName: string; oid: string }[] }> {
-  const [manifests, refs] = await Promise.all([readRepoPackManifests(sdk, parent), readRefs(sdk, parent)])
-  // A new fork records nothing yet: every parent pack, as a sync of an empty fork would.
-  const plan = planSyncManifests(parent, manifests, [])
-  return { ...plan, refs: plan.unreferenceable.length > 0 ? [] : planRefs(refs, []) }
+export function watchForkRun(fork: RepoRef, onChange: (running: boolean) => void): () => void {
+  const locks = webLocks()
+  if (locks === undefined) return () => undefined
+  const stop = new AbortController()
+  const watch = async (): Promise<void> => {
+    while (!stop.signal.aborted) {
+      const { held } = await locks.query()
+      if (stop.signal.aborted) return
+      if (held?.some((l) => l.name === forkLock(fork))) {
+        onChange(true)
+        await locks.request(forkLock(fork), { mode: 'shared', signal: stop.signal }, () => undefined)
+        onChange(false)
+      }
+      await new Promise((r) => setTimeout(r, RUN_CHECK_MS))
+    }
+  }
+  watch().catch(() => undefined)
+  return () => stop.abort()
 }
 
 /**
@@ -443,6 +523,12 @@ export async function forkRepoV2(
   const name = normalizeRepoName(input.name)
   const owner = auth.identityId
   if (owner === parent.ownerId && name === parent.name) throw new Error('this repository is yours already; pick another name for the fork')
+  return exclusive({ forge: parent.forge, ownerId: owner, name }, () => runFork(sdk, auth, parent, { ...input, name }, onProgress))
+}
+
+async function runFork(sdk: EvoSDK, auth: WriteAuth, parent: RepoRef, input: Parameters<typeof forkRepoV2>[3], onProgress: Parameters<typeof forkRepoV2>[4]): Promise<ForkResult> {
+  const { name } = input
+  const owner = auth.identityId
   const clash = await checkForkName(sdk, parent, owner, name)
   if (clash.kind === 'taken') {
     throw new Error(`you already have a repository named ${name} and it is not a fork of ${parent.name}; pick another name`)
@@ -488,7 +574,10 @@ export async function forkRepoV2(
   const refsWritten: string[] = []
   if (unreferenceable.length === 0) {
     const [parentRefs, forkRefs] = await Promise.all([readRefs(sdk, parent), readRefs(sdk, fork)])
-    const todo = planRefs(parentRefs, forkRefs, input.defaultBranchOnly === true ? input.defaultBranch || 'main' : undefined)
+    const defaultBranch = input.defaultBranch || 'main'
+    // An interrupted fork keeps the default branch it was made with, whatever its parent's is now.
+    const last = clash.kind === 'resume' ? (await readSyncTarget(sdk, fork)).branch : defaultBranch
+    const todo = defaultBranchLast(planRefs(parentRefs, forkRefs, input.defaultBranchOnly === true ? defaultBranch : undefined), last)
     for (const { refName, oid } of todo) {
       await writeRefUpdate(sdk, auth, fork, { refName, newOid: oid }, { intent: `fork:${fork.repoId}:ref:${refName}:${oid}` })
       refsWritten.push(refName)

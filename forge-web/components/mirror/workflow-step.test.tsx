@@ -47,7 +47,7 @@ afterEach(() => {
 
 async function render(storage: UsableMirrorStorage = S3): Promise<void> {
   await act(async () => {
-    root.render(<WorkflowStep identity="IdentityAAA" github={GITHUB} mirrorCost={staticMirrorCost(GITHUB.sizeKib)} repoName="project" storage={storage} profile={null} secret={null} runnerKey={{ keyId: 1, budgetCredits: '1', expiresAt: 1, saved: true }} onDone={() => undefined} />)
+    root.render(<WorkflowStep identity="IdentityAAA" github={GITHUB} mirrorCost={staticMirrorCost(GITHUB.sizeKib)} repoName="project" storage={storage} profile={null} secret={null} runnerKey={{ keyId: 1, budgetCredits: '50000000000', expiresAt: 1, saved: true }} onDone={() => undefined} />)
   })
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0))
@@ -64,14 +64,40 @@ describe('WorkflowStep defaults (QW4-045)', () => {
     expect(yaml()).toContain("sync: 'code,releases'")
     expect(yaml()).not.toContain('pull_request_target')
     expect(yaml()).toContain("cost-cap: '0.1'")
-    expect(host.textContent).toContain('Make a key with a larger budget in the runner key step.')
-    expect(host.textContent).not.toContain('in step 4')
     expect(host.textContent).toMatch(/Sized for this repository's first run, with room for the run's own estimate/)
     expect(host.textContent).toMatch(/Lower it to the Action's default of 0\.05 DASH once the mirror is up/)
     await act(async () => collabBox().click())
     expect(yaml()).toContain("sync: 'code,releases,labels,issues,prs'")
     // picked up by the daily run: no trigger a stranger can fire
     expect(yaml()).not.toContain('pull_request_target')
+  })
+
+  it('shows one next step: the file’s link, with the options and the file folded', async () => {
+    await render()
+    const options = host.querySelector<HTMLDetailsElement>('[data-testid="mirror-options"]')!
+    expect(options.open).toBe(false)
+    expect(options.querySelector('summary')?.textContent).toBe('Options: code and releases, at most 0.1 DASH a run')
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="mirror-file"]')?.open).toBe(false)
+    expect(host.querySelector('[data-testid="mirror-create-workflow"]')?.closest('details')).toBeNull()
+  })
+
+  it('asks only for the secrets still missing: the runner key was saved in the step before', async () => {
+    await render()
+    expect(host.querySelector('[data-testid="mirror-secrets"]')).toBeNull()
+    expect(host.querySelector('[data-testid="mirror-new-secret"]')).toBeNull()
+    await render({ ok: true, kind: 'ipfs', inputs: [['storage-kind', 'ipfs-pinata']], secrets: [{ name: 'PINATA_JWT', what: 'the Pinata JWT' }] })
+    expect(host.querySelector('[data-testid="mirror-secrets"]')?.textContent).toContain('PINATA_JWT')
+    expect(host.querySelector('[data-testid="mirror-secrets"]')?.textContent).not.toContain('DASH_FORGE_KEY')
+  })
+
+  it('opens the options when one of them needs fixing', async () => {
+    await render()
+    const cap = host.querySelector<HTMLInputElement>('#mirror-cost-cap')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(cap, 'no')
+      cap.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelector<HTMLDetailsElement>('[data-testid="mirror-options"]')?.open).toBe(true)
   })
 
   it('keeps a Pinata mirror on this commit: no release knows ipfs-pinata yet', async () => {

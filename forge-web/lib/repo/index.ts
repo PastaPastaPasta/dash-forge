@@ -428,6 +428,7 @@ export {
   copyGroups,
   type CopyPack,
   planFork,
+  readTipToCopy,
   planManifests,
   planRefs,
   planSyncManifests,
@@ -444,6 +445,7 @@ export {
   type ForkStep,
   type SyncDecision,
   type SyncManifests,
+  watchForkRun,
 } from './fork'
 export { noteForkOf, noteRepoDoc, readForkParent, resetForkParents } from './fork-parent'
 export {
