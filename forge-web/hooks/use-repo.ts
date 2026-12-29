@@ -20,7 +20,7 @@
  * it. Such a page takes a full home when one is cached, since that answers it too.
  */
 
-import { useCallback, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync, type AsyncState } from '@/hooks/use-async'
@@ -300,6 +300,14 @@ export function useRepoHome(
     },
   )
   const { data, reload: rerun } = state
+  /** The home this page is on; null once it is gone. */
+  const showing = useRef<string | null>(key)
+  useEffect(() => {
+    showing.current = key
+    return () => {
+      showing.current = null
+    }
+  }, [key])
   const readAgain = useRef<() => HomeCacheEntry>(null!)
   readAgain.current = () => startLoad(sdk!, key, network, addr, browse, totals, refs)
   const reload = useCallback<ReloadHome>(async (options) => {
@@ -317,6 +325,13 @@ export function useRepoHome(
         }
         return false
       }
+      // The reader left meanwhile: the next page of this repo reads it all again.
+      if (showing.current !== key) {
+        if (data !== null) forgetPrivateHome(data.repo)
+        return true
+      }
+      // Another reload came in between: the page shows that one's home.
+      if (homeCache.get(key) !== again) return false
       // `rerun` takes this read however long it took, so the page changes only once it is in.
       again.at = Date.now()
     }

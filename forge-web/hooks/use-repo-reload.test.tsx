@@ -265,6 +265,26 @@ describe('a quiet re-read (the first push arrived)', () => {
       if (fails) expect(member.at(-1)).toBe(first)
       else expect(member.at(-1)).not.toBe(first)
     }
+    // Leaving during the re-read ends it: the next visit's failed read is not hidden.
+    act(() => void (read = reload({ quiet: true })))
+    act(() => root.unmount())
+    await flush()
+    expect(await read).toBe(true)
+    state.privateFails = true
+    root = createRoot(host)
+    act(() => root.render(<Page />))
+    await flush()
+    expect(member.at(-1)).toBe('session read timed out')
+    state.privateFails = false
+    act(() => void reload())
+    await flush()
+    // So does a reload that comes in between.
+    act(() => {
+      void (read = reload({ quiet: true }))
+      void reload()
+    })
+    await flush()
+    expect(await read).toBe(false)
     // A press of Retry shows what went wrong.
     state.privateFails = true
     act(() => void reload())
