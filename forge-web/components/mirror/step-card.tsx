@@ -70,7 +70,7 @@ export function StepCard({
 /** The classes of a link styled as a button. */
 export function linkButtonClass(primary: boolean): string {
   return cn(
-    'inline-flex h-9 items-center justify-center gap-1.5 rounded-md px-3.5 text-dense font-medium transition-colors coarse:min-h-11',
+    'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-dense font-medium transition-colors coarse:min-h-11',
     primary
       ? 'bg-forge-700 text-white hover:bg-forge-800'
       : 'border border-anvil-300 text-anvil-800 hover:bg-anvil-100 dark:border-anvil-700 dark:text-anvil-100 dark:hover:bg-anvil-800',

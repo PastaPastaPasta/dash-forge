@@ -34,6 +34,8 @@ export interface GithubRepo extends GithubName {
   readonly defaultBranch: string
   /** GitHub's `size`, in KiB (0 when unknown, e.g. a private repo not checked anonymously). */
   readonly sizeKib: number
+  /** GitHub says it has no commits. */
+  readonly empty?: boolean
   readonly archived: boolean
   readonly fork: boolean
   readonly htmlUrl: string
@@ -114,7 +116,8 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
   const url = `${GITHUB_API}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`
   let res: Response
   try {
-    res = await fetchImpl(url, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit' })
+    // Asked again after a change on GitHub: never the browser's copy of the last answer.
+    res = await fetchImpl(url, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit', cache: 'no-cache' })
   } catch (e) {
     throw new GithubCheckError('unreachable', `Could not reach GitHub (${e instanceof Error ? e.message : String(e)}). Check your connection and try again.`)
   }
@@ -137,7 +140,10 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
   const fullName = typeof body['full_name'] === 'string' ? body['full_name'] : `${repo.owner}/${repo.name}`
   // A renamed or transferred repository redirects: GitHub's full name is the current one.
   const [owner = repo.owner, name = repo.name] = fullName.split('/')
+  // GitHub's size is 0 for a small or new repository too: only its commits tell whether it is empty.
+  const empty = body['size'] === 0 && (await hasNoCommits({ owner, name }, fetchImpl))
   return {
+    ...(empty ? { empty } : {}),
     owner,
     name,
     description: typeof body['description'] === 'string' ? body['description'] : '',
@@ -148,6 +154,20 @@ export async function checkGithubRepo(repo: GithubName, fetchImpl: typeof fetch 
     htmlUrl: typeof body['html_url'] === 'string' ? body['html_url'] : githubUrl({ owner, name }),
     license: licenseOf(body['license']),
     openIssues: typeof body['open_issues_count'] === 'number' ? body['open_issues_count'] : 0,
+  }
+}
+
+/** Whether GitHub says the repository has no commit (409 for its commit list); false when it does not say. */
+async function hasNoCommits(repo: GithubName, fetchImpl: typeof fetch): Promise<boolean> {
+  try {
+    const res = await fetchImpl(`${GITHUB_API}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/commits?per_page=1`, {
+      headers: { Accept: 'application/vnd.github+json' },
+      credentials: 'omit',
+      cache: 'no-cache',
+    })
+    return res.status === 409
+  } catch {
+    return false
   }
 }
 
