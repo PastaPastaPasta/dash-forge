@@ -30,7 +30,7 @@ import { retryUntil, retryWhileMissing } from '@/lib/view/retry'
 import { homeStage, startHomeStages, subscribeHomeStage } from '@/lib/view/home-progress'
 import type { HomeStage } from '@/lib/view/home-progress'
 import { useParam } from '@/hooks/use-query-param'
-import { forgetPrivateHome, rereadPrivateHome } from '@/hooks/use-private-home'
+import { forgetPrivateHome, refreshPrivateHome, rereadPrivateHome } from '@/hooks/use-private-home'
 import { onRepoContentWritten, repoKey, type RepoRef } from '@/lib/repo'
 import type { Network } from '@/lib/constants'
 import type { EvoSDK } from '@dashevo/evo-sdk'
@@ -325,9 +325,9 @@ export function useRepoHome(
         }
         return false
       }
-      // The reader left meanwhile: the next page of this repo reads it all again.
+      // The reader left meanwhile: the repo's next page, or the one now open, reads it again.
       if (showing.current !== key) {
-        if (data !== null) forgetPrivateHome(data.repo)
+        if (data !== null) refreshPrivateHome(data.repo)
         return true
       }
       // Another reload came in between: the page shows that one's home.
