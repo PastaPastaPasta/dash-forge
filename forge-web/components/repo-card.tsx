@@ -26,7 +26,8 @@ export function RepoCard({
   showOwner = true,
   badge,
 }: {
-  repo: DiscoveredRepo
+  /** `ownerName`: a last-seen card's owner as it showed (`lib/view/seen-repos.ts`). */
+  repo: DiscoveredRepo & { readonly ownerName?: string }
   /** False on the owner's own profile, where every card's owner is the page's (L-86). */
   showOwner?: boolean
   /** Optional right-aligned header badge (e.g. a ranked Explore row's `#1 · 5 stars`). */
@@ -69,7 +70,7 @@ export function RepoCard({
       )}
       <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 pt-3 text-[12px] text-anvil-500 dark:text-anvil-400">
         {/* An organization owner by the name its list read with the repos (no read per card). */}
-        {showOwner ? <Author identityId={repo.ownerId} fallbackName={orgOwnerName(listedOrgName(DEFAULT_NETWORK, repo.ownerId), repo.ownerId)} /> : null}
+        {showOwner ? <Author identityId={repo.ownerId} fallbackName={orgOwnerName(listedOrgName(DEFAULT_NETWORK, repo.ownerId), repo.ownerId)} seenName={repo.ownerName} /> : null}
         {typeof repo.pushedAt === 'number' ? (
           <span title="Newest push">{showOwner ? '· ' : ''}pushed {timeAgo(repo.pushedAt)}</span>
         ) : repo.createdAt ? (

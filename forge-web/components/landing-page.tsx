@@ -18,6 +18,7 @@ import { RepoCard } from '@/components/repo-card'
 import { buttonClass } from '@/components/ui/button'
 import { VerificationChip } from '@/components/ui/verification-chip'
 import { CardGridSkeleton, ErrorState, Spinner } from '@/components/ui/states'
+import { SeenCards, SeenNote, useKeepSeenRepos, useSeenRepos } from '@/components/seen-repos'
 import { ForgeIntro } from '@/components/forge-intro'
 import { DownloadProgressBar, UnreachableBanner } from '@/components/ui/platform-status'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
@@ -69,12 +70,16 @@ export function LandingContent(): JSX.Element {
     { enabled: deployed && ready && sdk !== null },
   )
   const showcaseSettled = !(featured && showcase.loading)
-  const partialShown = feedRun.loading && feedRun.data === null && partialFeed !== null && showcaseSettled && listOf(partialFeed).shown.length > 0
+  // Not over last-seen cards: those stay until the whole list is in.
+  const seen = useSeenRepos('landing', showcaseSettled && feedRun.data !== null)
+  const partialShown = seen === null && feedRun.loading && feedRun.data === null && partialFeed !== null && showcaseSettled && listOf(partialFeed).shown.length > 0
   const feedPage = partialShown ? { ...feedRun, data: partialFeed } : feedRun
   const feed = { ...feedPage, data: feedPage.data?.repos ?? null }
   const settledFeed = showcaseSettled && feedPage.data !== null ? feedPage.data : null
   const listed = settledFeed === null ? null : listOf(settledFeed)
   const recent = listed?.shown ?? null
+  useKeepSeenRepos('landing', partialShown ? null : recent)
+  const seenShown = feed.error === null ? seen : null
   // The rows the feed can show at all: the test fixtures never are (landingRecent).
   const realRows = feed.data === null ? null : dropTestFixtures(feed.data)
   const feedNotFeatured = settledFeed === null ? null : dropTestFixtures(settledFeed.repos).filter((r) => !shown.has(r.key))
@@ -128,7 +133,11 @@ export function LandingContent(): JSX.Element {
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 className="text-xl">Recent repos</h2>
           <div className="flex items-center gap-3">
-            {feed.loading ? <Spinner label="Loading recent repos" /> : null}
+            {seenShown !== null ? (
+              <SeenNote at={seenShown.at} checking={sdkStatus.phase !== 'error'} />
+            ) : feed.loading ? (
+              <Spinner label="Loading recent repos" />
+            ) : null}
             <Link href="/explore/" className="hit-area text-dense text-forge-700 underline dark:text-forge-300">
               Explore more
             </Link>
@@ -138,7 +147,7 @@ export function LandingContent(): JSX.Element {
         {!deployed ? (
           <NotDeployedState />
         ) : sdkStatus.phase === 'error' ? (
-          <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={feed.data !== null} />
+          <UnreachableBanner status={sdkStatus} onRetry={retrySdk} cached={feed.data !== null || seenShown !== null} />
         ) : null}
         {!deployed ? null : feed.error ? (
           <ErrorState message={feed.error} onRetry={feed.reload} />
@@ -168,6 +177,10 @@ export function LandingContent(): JSX.Element {
           ) : (
             <RepoGrid repos={recent} />
           )
+        ) : seenShown !== null ? (
+          <SeenCards checking={sdkStatus.phase !== 'error'}>
+            <RepoGrid repos={seenShown.repos} />
+          </SeenCards>
         ) : sdkStatus.phase === 'error' ? null : (
           <CardGridSkeleton overlay={sdkStatus.phase === 'downloading' ? <DownloadProgressBar status={sdkStatus} /> : undefined} />
         )}

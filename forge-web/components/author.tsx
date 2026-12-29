@@ -9,6 +9,8 @@
 import Link from 'next/link'
 import { IdentityPill } from '@/components/ui/identity-pill'
 import { useDpnsName } from '@/hooks/use-dpns-name'
+import { DEFAULT_NETWORK } from '@/lib/constants'
+import { cachedDpnsName } from '@/lib/view/dpns'
 import { identityHref } from '@/lib/view/profile-links'
 import { BotBadge, useBotOperator } from '@/components/bot-badge'
 
@@ -18,6 +20,7 @@ export function Author({
   className,
   fallbackName,
   nameOnly,
+  seenName,
 }: {
   identityId: string
   link?: boolean
@@ -26,8 +29,12 @@ export function Author({
   nameOnly?: boolean
   /** A self-chosen name (an organization's) shown, unlike a DPNS name, when the identity has none. */
   fallbackName?: string | null
+  /** The DPNS name this browser last showed for the identity, until it is read again. */
+  seenName?: string
 }): JSX.Element {
-  const dpns = useDpnsName(identityId)
+  const read = useDpnsName(identityId)
+  // A read that found no name (cached as null) drops the one seen before.
+  const dpns = read ?? (seenName !== undefined && cachedDpnsName(DEFAULT_NETWORK, identityId) !== null ? seenName : undefined)
   const chosen = dpns === undefined ? fallbackName || undefined : undefined
   const name = dpns ?? chosen
   // Inside a thread's bot scope only: a verified bot carries a badge.

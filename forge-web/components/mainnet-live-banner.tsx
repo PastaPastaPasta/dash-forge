@@ -11,8 +11,7 @@ import { Info, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ACTIVE_NETWORK, networkName, type NetworkConfig } from '@/lib/constants'
 import { otherNetworkSite, type OtherSite } from '@/lib/network-sites'
-
-export const MAINNET_LIVE_DISMISS_KEY = 'forge.mainnet-live-banner.dismissed'
+import { MAINNET_LIVE_DISMISS_KEY } from '@/lib/prehydration'
 
 const listeners = new Set<() => void>()
 /** Set when storage refused the dismissal (private mode): it lasts for this page only. */
@@ -43,9 +42,10 @@ export function MainnetLiveBanner({
   config?: NetworkConfig
   site?: OtherSite | null
 }): JSX.Element | null {
-  // Browser-only storage: hidden until mounted, so people who closed it see no flash. Also hidden
-  // on the mainnet site's own origin, should a test build be served there before the hosts move.
-  const hidden = useSyncExternalStore(subscribe, () => isDismissed() || window.location.origin === site?.url, () => true)
+  // In the exported page, so it does not push the page down when the app starts; people who closed
+  // it never see it there (`lib/prehydration.ts` marks the page, app/globals.css hides it). Also
+  // hidden on the mainnet site's own origin, should a test build be served there.
+  const hidden = useSyncExternalStore(subscribe, () => isDismissed() || window.location.origin === site?.url, () => false)
   const dismiss = useCallback(() => {
     try {
       window.localStorage.setItem(MAINNET_LIVE_DISMISS_KEY, '1')

@@ -193,7 +193,7 @@ describe('the empty repo’s first-push steps', () => {
   })
 
   it('waits for the first push and re-reads the repo when it arrives; a visitor’s page does not wait', () => {
-    const reload = vi.fn()
+    const reload = vi.fn(async (_options?: unknown) => true)
     const show = (h: RepoHome): void => act(() => root.render(<RepoHomeContent home={h} addr={addr} reload={reload} />))
     show(home([]))
     expect(q('empty-repo-waiting')).toBeNull()
@@ -201,8 +201,9 @@ describe('the empty repo’s first-push steps', () => {
     identity = OWNER
     show(home([]))
     expect(q('empty-repo-waiting')?.textContent).toContain('Waiting for your first push')
-    act(() => pushed?.())
-    expect(reload).toHaveBeenCalledOnce()
+    act(() => void pushed?.())
+    // Nobody pressed for it: a failed read must not take the page away.
+    expect(reload.mock.calls).toEqual([[{ quiet: true }]])
     // Copied nothing here: whoever pushed, this reader may still need the tools.
     expect(localStorage.getItem('forge:cli-tools-ready')).toBeNull()
     stillWaiting = false

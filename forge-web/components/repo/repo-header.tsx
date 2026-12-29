@@ -124,6 +124,19 @@ export function settingsTabFor(role: ViewerRole, orgMember: boolean): 'settings'
   return role === null ? null : 'members'
 }
 
+/** A tab's label: "Pull requests" is "PRs" on a phone, so every tab, Settings included, fits its width. */
+export function TabLabel({ label }: { label: string }): JSX.Element {
+  if (label !== 'Pull requests') return <>{label}</>
+  return (
+    <>
+      <span className="max-sm:sr-only">{label}</span>
+      <span className="sm:hidden" aria-hidden>
+        PRs
+      </span>
+    </>
+  )
+}
+
 /** Routes whose view renders its own h1 (an issue's title, a commit's subject): the repo name is not the page's heading there. */
 export const VIEWS_WITH_OWN_H1 = [
   '/repo/issue',
@@ -223,7 +236,7 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
           <MembersChip home={home} />
           <OwnerChip ownerId={home.repo.ownerId} />
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-1 sm:gap-2">
           <CodeSearchBox addr={addr} />
           <CopyLinkButton
             repo={addr}
@@ -267,16 +280,16 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
               data-repo-tab={tab.key}
               aria-current={active ? 'page' : undefined}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2 py-2 text-dense sm:px-3 transition-colors coarse:min-h-11',
+                'inline-flex shrink-0 items-center justify-center gap-1 border-b-2 px-1.5 py-2 text-dense transition-colors sm:gap-1.5 sm:px-3 coarse:min-h-11 coarse:min-w-11',
                 active
                   ? 'border-forge-500 text-anvil-900 dark:text-anvil-50'
                   : 'border-transparent text-anvil-600 hover:text-anvil-800 dark:text-anvil-400 dark:hover:text-anvil-100',
               )}
             >
               <Icon className="hidden h-3.5 w-3.5 sm:inline" aria-hidden />
-              {tab.label}
+              <TabLabel label={tab.label} />
               {tab.count !== null ? (
-                <span className="rounded-full bg-anvil-100 px-1.5 text-[11px] tabular-nums text-anvil-700 dark:bg-anvil-800 dark:text-anvil-200">
+                <span className={cn('rounded-full bg-anvil-100 px-1.5 text-[11px] tabular-nums text-anvil-700 dark:bg-anvil-800 dark:text-anvil-200', tab.count === 0 && 'max-sm:hidden')}>
                   {tab.count}
                 </span>
               ) : null}

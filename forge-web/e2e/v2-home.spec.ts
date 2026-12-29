@@ -126,7 +126,7 @@ test.describe('repo home launch UX (moutai fixture)', () => {
     // depend on that, hence the longer wait. Boards shows where forge-meta has them (testnet's
     // v3, docs/design/boards.md §3), for every reader.
     const boards = ON_TESTNET ? [/^Boards$/] : []
-    await expect(nav.getByRole('link')).toHaveText([/^Code$/, /^Issues\s*\d+$/, /^Pull requests\s*\d+$/, ...boards, /^Releases$/], {
+    await expect(nav.getByRole('link')).toHaveText([/^Code$/, /^Issues\s*\d+$/, /^Pull requests(PRs)?\s*\d+$/, ...boards, /^Releases$/], {
       timeout: 60_000,
     })
     // Signed out: no Settings, and the old Commits tab is gone (commits live under Code).

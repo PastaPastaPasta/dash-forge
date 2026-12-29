@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { NetworkConfig } from '@/lib/constants'
 import type { OtherSite } from '@/lib/network-sites'
-import { MAINNET_LIVE_DISMISS_KEY, MainnetLiveBanner } from './mainnet-live-banner'
+import { MAINNET_LIVE_DISMISS_KEY, prehydrationScript } from '@/lib/prehydration'
+import { MainnetLiveBanner } from './mainnet-live-banner'
 
 const TESTNET: NetworkConfig = { network: 'testnet', devnetName: null, key: 'testnet', dapiAddresses: [], quorumBaseUrl: null, dpnsContractId: 'dpns', v2: null }
 const MAINNET: NetworkConfig = { ...TESTNET, network: 'mainnet', key: 'mainnet' }
@@ -51,8 +52,17 @@ describe('MainnetLiveBanner', () => {
     expect(banner()).toBeNull()
   })
 
-  it('is not in the static HTML (it waits for storage)', () => {
-    expect(renderToString(<MainnetLiveBanner config={TESTNET} site={SITE} />)).toBe('')
+  it('is in the static HTML, which the head script marks for whoever closed it', () => {
+    expect(renderToString(<MainnetLiveBanner config={TESTNET} site={SITE} />)).toContain('mainnet is live at')
+    expect(renderToString(<MainnetLiveBanner config={MAINNET} site={SITE} />)).toBe('')
+    const mark = (): string | null => {
+      new Function(prehydrationScript())()
+      return document.documentElement.getAttribute('data-mainnet-notice')
+    }
+    expect(mark()).toBeNull()
+    window.localStorage.setItem(MAINNET_LIVE_DISMISS_KEY, '1')
+    expect(mark()).toBe('closed')
+    document.documentElement.removeAttribute('data-mainnet-notice')
   })
 
   it('says DASH here has no cash value and links the mainnet site', () => {

@@ -7,7 +7,7 @@
  */
 
 import { usePathname } from '@/hooks/use-route'
-import { useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { GitBranch } from 'lucide-react'
 import Link from 'next/link'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/states'
@@ -19,7 +19,7 @@ import { RepoHeader } from '@/components/repo/repo-header'
 import { RepoShellHeader } from '@/components/repo/repo-shell-header'
 import { RepoRail } from '@/components/repo/repo-rail'
 import { PhoneCloneProvider } from '@/components/repo/phone-clone'
-import { useRepoHome, type HomeReloadOptions } from '@/hooks/use-repo'
+import { useRepoHome, type ReloadHome } from '@/hooks/use-repo'
 import { useSdk } from '@/hooks/use-sdk'
 import { usePrivateHome } from '@/hooks/use-private-home'
 import { PrivateBanner } from '@/components/repo/private-banner'
@@ -55,7 +55,7 @@ export function RepoScaffold({
 }: {
   addr: RepoAddress
   /** The page body; `reload` re-reads the repo home (after a write that changes it). */
-  children: (home: RepoHome, reload: (options?: HomeReloadOptions) => void) => ReactNode
+  children: (home: RepoHome, reload: ReloadHome) => ReactNode
   rail?: boolean
   /** What of the rail follows the content on a phone ({@link RepoRail}): the repo home shows all of it. */
   phoneRail?: 'all' | 'verification'
@@ -123,7 +123,7 @@ function ScaffoldBody({
   onResolved,
 }: {
   addr: RepoAddress
-  children: (home: RepoHome, reload: (options?: HomeReloadOptions) => void) => ReactNode
+  children: (home: RepoHome, reload: ReloadHome) => ReactNode
   rail: boolean
   phoneRail: 'all' | 'verification'
   verification: boolean
@@ -134,7 +134,7 @@ function ScaffoldBody({
   pendingDescription?: string
   onResolved?: (home: RepoHome | null) => void
 }): JSX.Element {
-  const { data, loading, error, cause, settled, ready, reload } = repoHome
+  const { data, loading, error, cause, settled, ready, reload: rereadHome } = repoHome
   // Not a list page's early home (`refsPending`): its own read is still going.
   const resolved = settled && error === null && data?.refsPending !== true ? data : undefined
   useEffect(() => {
@@ -144,6 +144,9 @@ function ScaffoldBody({
   // A private repo is re-read through the viewer's decryption session (or shown as sealed).
   // A repo this build hides is never opened: no membership, keys or content are read after it resolved.
   const privateHome = usePrivateHome(data?.hidden ? null : (data ?? null), addr)
+  const renew = useRef(privateHome?.renew)
+  renew.current = privateHome?.renew
+  const reload = useCallback<ReloadHome>((options) => rereadHome({ ...options, prepare: async (home) => renew.current?.(home) }), [rereadHome])
   const expiredLink = useExpiredLink()
 
   if (!addr.owner || (!addr.name && !addr.repoId)) {
@@ -191,7 +194,7 @@ function ScaffoldBody({
   if (error) {
     return (
       <>
-        <ErrorState message={error} cause={cause} onRetry={reload} />
+        <ErrorState message={error} cause={cause} onRetry={() => reload()} />
       </>
     )
   }

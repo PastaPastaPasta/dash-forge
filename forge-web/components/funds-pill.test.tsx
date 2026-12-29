@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { KeyLimits } from '@/lib/view/funds'
 
 const DASH = 100_000_000_000n
-const EXPIRES = Date.UTC(2026, 11, 30, 12)
+const EXPIRES = Date.UTC(2099, 11, 30, 12)
 const auth = { balance: '2288800000', keyLimits: null as KeyLimits | null }
 
 vi.mock('@/contexts/auth-context', async () => {

@@ -673,6 +673,36 @@ export function loadPrivateSessionUncached(
   return loadPrivateSession({ repo, network, reader, source: sdkSessionSource(sdk, repo), unwrapper, ...(drop ? { drop } : {}) })
 }
 
+/**
+ * Read `repo` through a new session (`read`), and make that the cached one only once the read is in:
+ * until then, and if it fails, the session a page shows stays as it is. The one it replaces ends a
+ * little later. Rejects, too, when the cached session was replaced or dropped meanwhile (a lock, a
+ * membership or key change).
+ */
+export async function renewPrivateSession<T>(
+  sdk: EvoSDK,
+  repo: RepoRef,
+  network: Network,
+  reader: string,
+  unwrapper: SessionUnwrapper | null,
+  read: (session: PrivateSession) => Promise<T>,
+): Promise<T> {
+  const key = cacheKey(network, repo, reader)
+  const before = sessionCache.get(key)
+  const session = await loadPrivateSessionUncached(sdk, repo, network, reader, unwrapper)
+  try {
+    const out = await read(session)
+    if (session.closed || sessionCache.get(key) !== before) throw new Error('this private repo was opened again meanwhile')
+    const promise = Promise.resolve(session)
+    sessionCache.set(key, { at: Date.now(), promise, session })
+    if (before !== undefined) retire(before.promise, promise)
+    return out
+  } catch (e) {
+    session.close()
+    throw e
+  }
+}
+
 /** Drop the cached session of a repo (after a membership or key change). */
 export function invalidatePrivateSession(repo: RepoRef): void {
   for (const [key, entry] of [...sessionCache]) {

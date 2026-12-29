@@ -14,6 +14,7 @@ import { useWriteGuard } from '@/hooks/use-write-guard'
 import { Button } from '@/components/ui/button'
 import { watchRelation, type RepoRef } from '@/lib/repo'
 import { previewCreate, previewDelete } from '@/lib/sdk'
+import { cn } from '@/lib/utils'
 import { creditsAsDash, refundLabel } from '@/lib/view/format'
 
 export function WatchButton({ repo }: { repo: RepoRef }): JSX.Element | null {
@@ -54,8 +55,8 @@ export function WatchButton({ repo }: { repo: RepoRef }): JSX.Element | null {
         aria-label={`${watching ? 'Watching' : 'Watch'} (${price})`}
         data-testid="watch-button"
       >
-        <Eye className="h-3.5 w-3.5" aria-hidden />
-        {watching ? 'Watching' : 'Watch'}
+        <Eye className={cn('h-3.5 w-3.5', watching && 'max-sm:text-forge-600 dark:max-sm:text-forge-400')} aria-hidden />
+        <span className="max-sm:sr-only">{watching ? 'Watching' : 'Watch'}</span>
       </Button>
     </span>
   )

@@ -184,6 +184,7 @@ export {
   isDiverged,
   hasCode,
   isLive,
+  neverPushed,
   isPublicRef,
   matchesRefQuery,
   pinnedAt,

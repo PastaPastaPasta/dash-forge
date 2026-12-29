@@ -48,6 +48,8 @@ export {
   identityExists,
   isIdentifier,
   resolveOwner,
+  ownerGuess,
+  keepOwner,
   seedOwner,
   toRepoDoc,
   repoRefOf,

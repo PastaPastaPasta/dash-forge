@@ -17,6 +17,7 @@ import { DOCS } from '@/lib/docs-links'
 import { useRepoPin } from '@/hooks/use-repo-pin'
 import { usePinnable, usePrivatePinnable, usePublicPin } from '@/hooks/use-public-pin'
 import { formatBytes, plural } from '@/lib/view/format'
+import { cn } from '@/lib/utils'
 import { Button, buttonClass } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { CostPreview } from '@/components/ui/cost-preview'
@@ -64,7 +65,15 @@ const PIN_ABOUT = 'Pinning keeps a copy of this repo’s files on your own stora
 /** Anyone can pin a public repo: signed out, the button opens the sign-in sheet, as Fork does. */
 function SignedOutPinButton({ hidden }: { hidden: boolean }): JSX.Element {
   const guard = useWriteGuard()
-  return <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => guard.check(0, 'core', 'pin this repo', PIN_ABOUT)} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? 'Pin this repository'} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
+  return <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => guard.check(0, 'core', 'pin this repo', PIN_ABOUT)} disabled={guard.disabledReason !== null} title={guard.disabledReason ?? 'Pin this repository'} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> <span className="max-sm:sr-only">Pin</span></Button>
+}
+
+/** The pin's state in its icon, for phones, where the label is not shown: filled once pinned, dotted when there are files to add. */
+function PinIcon({ label }: { label: string }): JSX.Element {
+  return <span className="relative">
+    <Pin className={cn('h-3.5 w-3.5', label !== 'Pin' && 'max-sm:fill-current')} aria-hidden />
+    {label.startsWith('Update') ? <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-forge-600 dark:bg-forge-400 sm:hidden" aria-hidden /> : null}
+  </span>
 }
 
 function PublicPinButton({ repo, pinnable }: { repo: RepoRef; pinnable: boolean | null }): JSX.Element | null {
@@ -80,8 +89,9 @@ function PublicPinButton({ repo, pinnable }: { repo: RepoRef; pinnable: boolean 
   const hasRecords = (pin.status.data?.mine.length ?? 0) > 0
   if (pinnable === false && !hasRecords && !open) return null
   const hidden = pinnable === null && !hasRecords
+  const label = pinLabel(pin.status.data)
   return <>
-    <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => { pin.refresh(); setOpen(true) }} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> {pinLabel(pin.status.data)}</Button>
+    <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => { pin.refresh(); setOpen(true) }} data-testid="pin-button"><PinIcon label={label} /> <span className="max-sm:sr-only">{label}</span></Button>
     {open ? <PublicPinDialog repo={repo} pin={pin} onClose={() => setOpen(false)} /> : null}
   </>
 }
@@ -160,7 +170,7 @@ function privateSkipped(p: NonNullable<ReturnType<typeof useRepoPin>['plan']['da
 function PrivatePinButton({ repo, hidden }: { repo: RepoRef; hidden: boolean }): JSX.Element {
   const [open, setOpen] = useState(false)
   return <>
-    <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => setOpen(true)} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> Pin</Button>
+    <Button size="sm" className={hidden ? 'invisible' : undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined} onClick={() => setOpen(true)} data-testid="pin-button"><Pin className="h-3.5 w-3.5" aria-hidden /> <span className="max-sm:sr-only">Pin</span></Button>
     {open ? <PrivatePinDialog repo={repo} onClose={() => setOpen(false)} /> : null}
   </>
 }

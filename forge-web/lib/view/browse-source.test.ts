@@ -692,6 +692,13 @@ describe('loadBrowseContext', () => {
     })
   })
 
+  it('downloads no fragment when the newest pack is newer than every one of them', async () => {
+    const sdk = browseSdk([pack0, frag0, pack1].map(manifestDoc), artifacts)
+    const query = vi.spyOn(sdk.documents, 'query')
+    expect(await loadBrowseContext(sdk, REPO)).toMatchObject({ kind: 'unindexed', reason: 'index-behind' })
+    expect(query.mock.calls.some(([q]) => (q as { documentTypeName: string }).documentTypeName === DOC.chunk)).toBe(false)
+  })
+
   it('does not demand coverage for a pack that holds no objects', async () => {
     // An older client stored an empty pack (a branch or tag pushed at an already-stored
     // commit). It contributes no rows, so its packRef can never appear in the coverage set;

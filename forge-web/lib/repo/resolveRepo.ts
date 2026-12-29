@@ -16,6 +16,7 @@ import { normalizeRepoName, type Visibility } from '../rules/v2'
 import { queryDocumentsWithProof, type PlainDocument, type WhereClause } from '../sdk'
 import { authSdk } from '../sdk/facade'
 import { DOC, asIdentifierString, stringArray, type RepoRef } from './contract'
+import { rememberedOwner, rememberOwner } from './owner-memory'
 
 interface DpnsFacadeLike {
   dpns: { resolveName(name: string): Promise<string | undefined> }
@@ -82,6 +83,25 @@ export function isIdentifier(s: string): boolean {
   }
 }
 
+/** The DPNS name an owner segment writes (`Alice`, `@alice` and `alice.dash` are `alice.dash`). */
+function ownerDpnsName(owner: string): string {
+  const name = owner.toLowerCase().replace(/^@/, '')
+  return name.includes('.') ? name : `${name}.dash`
+}
+
+/**
+ * The identity `owner` resolved to on an earlier visit, to start reading under while
+ * {@link resolveOwner} asks again; null when it is an id, or none is kept.
+ */
+export function ownerGuess(network: string, owner: string): string | null {
+  return isIdentifier(owner) ? null : rememberedOwner(network, ownerDpnsName(owner))
+}
+
+/** Keep what `owner` resolved to for the next visit's {@link ownerGuess}. */
+export function keepOwner(network: string, owner: string, id: string | null): void {
+  if (!isIdentifier(owner)) rememberOwner(network, ownerDpnsName(owner), id)
+}
+
 const ownerCache = new Map<string, { at: number; promise: Promise<string | null> }>()
 /** How long a DPNS miss is believed (a name registered meanwhile resolves after it). */
 const OWNER_MISS_TTL_MS = 5 * 60_000
@@ -93,8 +113,7 @@ const OWNER_MISS_TTL_MS = 5 * 60_000
  */
 export function resolveOwner(sdk: EvoSDK, owner: string): Promise<string | null> {
   if (isIdentifier(owner)) return Promise.resolve(owner)
-  const name = owner.toLowerCase().replace(/^@/, '')
-  const full = name.includes('.') ? name : `${name}.dash`
+  const full = ownerDpnsName(owner)
   const hit = ownerCache.get(full)
   if (hit !== undefined) return hit.promise
   const promise = (sdk as unknown as DpnsFacadeLike).dpns
@@ -140,8 +159,7 @@ export function identityExists(sdk: EvoSDK, identityId: string): Promise<boolean
  * {@link OWNER_MISS_TTL_MS}, and `/alice/repo` would not resolve meanwhile.
  */
 export function seedOwner(name: string, identityId: string): void {
-  const lower = name.toLowerCase().replace(/^@/, '')
-  ownerCache.set(lower.includes('.') ? lower : `${lower}.dash`, { at: Date.now(), promise: Promise.resolve(identityId) })
+  ownerCache.set(ownerDpnsName(name), { at: Date.now(), promise: Promise.resolve(identityId) })
 }
 
 /** The one forge-v2 `repo` document `where` selects, or null. */

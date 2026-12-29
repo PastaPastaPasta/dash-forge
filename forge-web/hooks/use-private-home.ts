@@ -41,6 +41,7 @@ import {
   onPrivateSessionsClosed,
   privateSessionGeneration,
   peekPublishedSession,
+  renewPrivateSession,
   sessionUnwrapper,
   type PrivateSession,
 } from '@/lib/repo/private-session'
@@ -66,6 +67,11 @@ export interface PrivateHomeState {
   readonly pending: boolean
   readonly error: string | null
   readonly retry: () => void
+  /**
+   * Before a quiet re-read gives the page `home`: read a private repo's decrypted home from it, so
+   * the page then has it at hand. Rejects when that fails, leaving the page and its session alone.
+   */
+  readonly renew: (home: RepoHome) => Promise<void>
 }
 
 /** Decrypted homes of this tab, by (network, repo, viewer): warm navigations paint at once. */
@@ -325,6 +331,8 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     if (letters === null || generation !== privateSessionGeneration()) return h
     return withLetterReader(h, letters)
   }
+  // What `renew` read from the home the page gets next: shown as it is, with no read left to fail.
+  const renewed = useRef<{ readonly from: RepoHome; readonly key: string; readonly generation: number; readonly home: RepoHome } | null>(null)
   const state = useAsync<RepoHome>(
     async (signal) => {
       const base = home as RepoHome
@@ -335,6 +343,14 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
         if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
         if ((out.lane?.access === 'member' || out.lane?.access === 'former') && out.refsPending !== true) keepWarm(key, repoId, written, out)
         return out
+      }
+      // Once only: a later read of the same home (a member change) reads for itself.
+      const opened = renewed.current
+      renewed.current = null
+      if (opened?.from === base && opened.key === key && opened.generation === generation && opened.home.private?.access === 'member' && !opened.home.private.session.closed) {
+        sealRepoUrls(addr)
+        keepWarm(key, repoId, written, opened.home)
+        return opened.home
       }
       if (identity === null) return { ...base, private: { access: 'signed-out' } }
       const members = await readMembershipsCached(sdk!, base.repo, network)
@@ -369,6 +385,18 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
       },
     },
   )
+  const renew = async (next: RepoHome): Promise<void> => {
+    if (identity === null || state.data?.private?.access !== 'member') return
+    const members = await readMembershipsCached(sdk!, next.repo, network)
+    if (!members.some((m) => m.identity === identity)) return
+    const ops = await encryptionOps(sdk!, network, identity, contractOf(next.repo.forge, DOC.repoKey))
+    if (ops === null) return
+    const generation = privateSessionGeneration()
+    const opened = await renewPrivateSession(sdk!, next.repo, network, identity, sessionUnwrapper(ops), async (session) =>
+      withLetters(await loadPrivateHome(sdk!, next, session), generation),
+    )
+    renewed.current = { from: next, key, generation, home: opened }
+  }
   const reload = (): void => {
     if (converted) published.reload()
     state.reload()
@@ -396,7 +424,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
   if (!isPrivate) {
     // A repository made public waits for the keys its owner published (R9: its packs are skipped
     // or opened by them).
-    if (!publishedKnown) return { home, pending: true, error: null, retry: reload }
+    if (!publishedKnown) return { home, pending: true, error: null, retry: reload, renew }
     const data = current
     const fresh = data !== null && state.error === null && data.repo.repoId === home.repo.repoId ? data : loadingHome ?? publishedHome.outsider
     // Before anything renders a link: warm seeds are keyed by repoId, so an address form that
@@ -405,12 +433,12 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     if ((fresh.lane?.access === 'member' || fresh.lane?.access === 'former') && !fresh.lane.session.closed && fresh.refsPending !== true) {
       registerMembersRefs(addr, fresh, false)
     }
-    return { home: fresh, pending: false, error: null, retry: reload }
+    return { home: fresh, pending: false, error: null, retry: reload, renew }
   }
-  if (state.error !== null) return { home, pending: false, error: state.error, retry: state.reload }
-  if (state.data === null) return { home, pending: true, error: null, retry: state.reload }
+  if (state.error !== null) return { home, pending: false, error: state.error, retry: state.reload, renew }
+  if (state.data === null) return { home, pending: true, error: null, retry: state.reload, renew }
   // Before anything renders a link: whatever address form reached this repo (a pinned id, a DPNS
   // owner), its links carry tokens, including on a warm seed (idempotent).
   if (state.data.private?.access === 'member') sealRepoUrls(addr)
-  return { home: state.data, pending: false, error: null, retry: state.reload }
+  return { home: state.data, pending: false, error: null, retry: state.reload, renew }
 }
