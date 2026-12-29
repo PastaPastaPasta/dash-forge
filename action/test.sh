@@ -159,6 +159,8 @@ validate() {
         INPUT_REPLICAS=1 INPUT_COST_CAP=0.05 INPUT_DRY_RUN=false INPUT_INSTALL=true \
         INPUT_STATE_CACHE=true INPUT_VERSION=0.3.2 INPUT_S3_ENDPOINT='' INPUT_S3_BUCKET='' \
         INPUT_S3_REGION='' INPUT_S3_PUBLIC_URL='' INPUT_S3_PREFIX='' INPUT_PINNING_ENDPOINT='' \
+        DASH_FORGE_KEY=dfk1:mainnet:Id1:3:cWIFsecret S3_ACCESS_KEY_ID=ak S3_SECRET_ACCESS_KEY=sk \
+        PINNING_TOKEN=pt PINATA_JWT=pj \
         "$@" bash "$here/validate.sh" >"$tmp/val" 2>&1
 }
 good() {
@@ -279,6 +281,21 @@ good INPUT_ATTESTATION=require
 good INPUT_ATTESTATION=auto
 good INPUT_ATTESTATION=skip
 bad INPUT_ATTESTATION=off
+# A missing secret stops the run before anything is built, and is named; none is ever printed.
+bad DASH_FORGE_KEY=''
+expect val '::error title=Missing secret DASH_FORGE_KEY::DASH_FORGE_KEY is empty.'
+expect val "'env: DASH_FORGE_KEY: \${{ secrets.DASH_FORGE_KEY }}'"
+bad DASH_FORGE_KEY=$' \n'
+bad DASH_FORGE_KEY=cWIFsecret
+expect val 'Invalid input DASH_FORGE_KEY'
+reject val cWIFsecret
+bad DASH_FORGE_KEY=dfk1:mainnet:Id1:3:
+good DASH_FORGE_KEY=$'\n dfk1:mainnet:Id1:3:cWIFsecret '
+good DASH_FORGE_KEY='{"identityId":"Id1"}'
+bad INPUT_STORAGE_KIND=s3 INPUT_S3_ENDPOINT=https://x.example INPUT_S3_BUCKET=forge S3_SECRET_ACCESS_KEY=''
+expect val 'Missing secret S3_SECRET_ACCESS_KEY'
+bad INPUT_STORAGE_KIND=ipfs-pinning INPUT_PINNING_ENDPOINT=https://api.pinata.cloud/psa PINNING_TOKEN=''
+bad INPUT_STORAGE_KIND=ipfs-pinata PINATA_JWT=''
 
 # mirror.sh with stub binaries that record their arguments and environment.
 mkdir -p "$tmp/bin"
